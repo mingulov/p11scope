@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Fixture layer table (layers_path_attr). `nested` and `group` are
+# deliberately absent: the override map must redirect those files.
+schema = "p11scope-layers/1"
+layers = ["low", "high"]
+
+[modules]
+plain = "low"
+mapped = "high"
+team = "low"

@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! `p11scope-archcheck`: development-only architecture checks for the v0.7.3
+//! modularization.
+//!
+//! Five independent queries over Rust source text, parsed with `syn`
+//! (never with regular expressions):
+//!
+//! * [`moves::verify`] — the move-only verifier used by every wave 1 split
+//!   packet: every item present exactly once, bodies equal after
+//!   normalising `use` items, `mod` declarations, allowed visibility
+//!   widening and `pub(crate) use` re-exports.
+//! * [`layers::upward_edges`] — parser-based upward layer edges per module
+//!   pair, for the `layers.toml` ratchet.
+//! * [`census::collection_fields`] — the field census: every
+//!   collection-typed field of the paced owners, classified by container
+//!   and `Metered` wrapper; plus [`census::admit_sites`], which recognises
+//!   the pre-charged I/O metering pattern (`admit: &mut dyn FnMut() ->
+//!   bool`).
+//! * [`api::public_items`] — the public API listing with signatures, for
+//!   seam tables.
+//! * [`sites::calls_of`] / [`sites::allow_attrs`] — call-site and
+//!   `#[allow]`-attribute listings for site tables.
+
+pub mod api;
+pub mod census;
+pub mod layers;
+pub mod moves;
+pub mod sites;
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+/// Every failure of this crate. All variants carry the file or query that
+/// failed so a CI log names the site without a rerun.
+#[derive(Debug)]
+pub enum ArchError {
+    /// Filesystem failure while reading sources or tables.
+    Io {
+        /// File that could not be read (display form).
+        file: String,
+        /// The underlying OS error.
+        error: std::io::Error,
+    },
+    /// `syn` could not parse a source file.
+    Parse {
+        /// File that failed to parse (display form).
+        file: String,
+        /// The parser message (includes line/column).
+        message: String,
+    },
+    /// A TOML table file is missing, unreadable or has the wrong schema.
+    Schema {
+        /// Table file (display form).
+        file: String,
+        /// What was wrong.
+        message: String,
+    },
+    /// A module referenced by the sources has no row in the layer table.
+    UnknownModule {
+        /// Sorted, deduplicated module paths without a layer.
+        modules: Vec<String>,
+    },
+    /// A listed file exists on neither side, or CLI usage is wrong.
+    Usage(String),
+}
+
+impl fmt::Display for ArchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ArchError::Io { file, error } => write!(f, "{file}: I/O error: {error}"),
+            ArchError::Parse { file, message } => write!(f, "{file}: parse error: {message}"),
+            ArchError::Schema { file, message } => write!(f, "{file}: {message}"),
+            ArchError::UnknownModule { modules } => {
+                write!(f, "no layer for module(s): {}", modules.join(", "))
+            }
+            ArchError::Usage(message) => write!(f, "{message}"),
+        }
+    }
+}
+
+impl std::error::Error for ArchError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            ArchError::Io { error, .. } => Some(error),
+            ArchError::Parse { .. }
+            | ArchError::Schema { .. }
+            | ArchError::UnknownModule { .. }
+            | ArchError::Usage(_) => None,
+        }
+    }
+}
+
+/// Read one UTF-8 source file, mapping failures to [`ArchError::Io`].
+pub fn read_source(path: &Path) -> Result<String, ArchError> {
+    std::fs::read_to_string(path).map_err(|error| ArchError::Io {
+        file: path.display().to_string(),
+        error,
+    })
+}
+
+/// Recursively collect every `*.rs` file under `dir`, sorted by path
+/// bytes (so `engine.rs` sorts before `engine/tick.rs`, matching `ls`).
+///
+/// Symlinks are not followed. A missing directory is an [`ArchError::Io`].
+pub fn walk_rs_files(dir: &Path) -> Result<Vec<PathBuf>, ArchError> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let entries = std::fs::read_dir(&dir).map_err(|error| ArchError::Io {
+            file: dir.display().to_string(),
+            error,
+        })?;
+        let mut entries: Vec<_> =
+            entries
+                .collect::<Result<_, _>>()
+                .map_err(|error| ArchError::Io {
+                    file: dir.display().to_string(),
+                    error,
+                })?;
+        entries.sort_by_key(|entry| entry.path().as_os_str().to_owned());
+        for entry in entries {
+            let path = entry.path();
+            let kind = entry.file_type().map_err(|error| ArchError::Io {
+                file: path.display().to_string(),
+                error,
+            })?;
+            if kind.is_dir() {
+                stack.push(path);
+            } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    out.sort_by(|left, right| left.as_os_str().cmp(right.as_os_str()));
+    Ok(out)
+}
+
+/// Collapse every run of whitespace in `text` to a single space.
+///
+/// `TokenStream::to_string` already separates tokens with single spaces;
+/// this additionally normalises string literals and comments that carry
+/// newlines so fixtures can be compared across layouts.
+pub fn normalize_ws(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Module path of `file` relative to `src_root`, using `::` separators.
+///
+/// `engine.rs` becomes `engine`, `engine/tick.rs` becomes `engine::tick`,
+/// `engine/mod.rs` becomes `engine`, and `lib.rs` / `main.rs` / `mod.rs` at
+/// the root become the empty path (the crate root).
+pub fn module_path_for(src_root: &Path, file: &Path) -> String {
+    let rel = file.strip_prefix(src_root).unwrap_or(file);
+    let mut parts: Vec<String> = rel
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    if let Some(last) = parts.last_mut()
+        && let Some(stem) = last.strip_suffix(".rs")
+    {
+        *last = stem.to_owned();
+    }
+    if parts.last().is_some_and(|last| last == "mod") {
+        parts.pop();
+    }
+    if parts.len() == 1 && (parts[0] == "lib" || parts[0] == "main") {
+        parts.pop();
+    }
+    parts.join("::")
+}

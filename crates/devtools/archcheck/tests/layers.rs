@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Layer-edge tests (M0.3 step 1).
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use p11scope_archcheck::layers;
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn stage_fixture(name: &str) -> PathBuf {
+    let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir =
+        std::env::temp_dir().join(format!("archcheck-{}-{}-{}", name, std::process::id(), id));
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    copy_dir(&src, &dir);
+    dir
+}
+
+fn copy_dir(src: &Path, dst: &Path) {
+    std::fs::create_dir_all(dst).unwrap();
+    let mut entries: Vec<_> = std::fs::read_dir(src)
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let target = dst.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn layers_counts_upward_edges_per_module_pair() {
+    let root = stage_fixture("layers");
+    let table = layers::load_table(&root.join("layers.toml")).unwrap();
+    let edges = layers::upward_edges(&root.join("src"), &table).unwrap();
+    assert_eq!(edges.len(), 1, "expected one edge group, got {edges:?}");
+    let edge = &edges[0];
+    assert_eq!(edge.from_module, "discovery", "{edge:?}");
+    assert_eq!(edge.to_module, "inspect_system", "{edge:?}");
+    assert_eq!(edge.from_layer, "observer", "{edge:?}");
+    assert_eq!(edge.to_layer, "commands", "{edge:?}");
+    // One `use` plus two `crate::` paths (one nested in `assert_eq!`)
+    // in discovery.rs, one more path in the discovery/extra.rs child; the
+    // downward use in inspect_system.rs and the model use in discovery.rs
+    // are not upward edges.
+    assert_eq!(edge.count, 4, "{edge:?}");
+    assert!(edge.sample.contains("discovery.rs"), "{edge:?}");
+}
+
+#[test]
+fn layers_resolves_path_attr_modules() {
+    // Files loaded through `#[path]` attribute to their declared module,
+    // not to their directory: without the override map the layout tops
+    // `nested` and `group` would fail as unknown modules.
+    let root = stage_fixture("layers_path");
+    let table = layers::load_table(&root.join("layers.toml")).unwrap();
+    let edges = layers::upward_edges(&root.join("src"), &table).unwrap();
+    assert_eq!(edges.len(), 2, "expected two edge groups, got {edges:?}");
+    assert_eq!(edges[0].from_module, "plain", "{edges:?}");
+    assert_eq!(edges[0].to_module, "mapped", "{edges:?}");
+    assert_eq!(edges[0].count, 2, "{edges:?}");
+    assert_eq!(edges[1].from_module, "team", "{edges:?}");
+    assert_eq!(edges[1].to_module, "mapped", "{edges:?}");
+    assert_eq!(edges[1].count, 2, "{edges:?}");
+}
+
+#[test]
+fn layers_unknown_module_is_an_error() {
+    // A module without a table row must fail closed, not silently fall out
+    // of the ratchet.
+    let root = stage_fixture("layers");
+    let table_path = root.join("layers.toml");
+    let text = std::fs::read_to_string(&table_path).unwrap();
+    let shortened = text.replace("discovery = \"observer\"\n", "");
+    assert_ne!(text, shortened, "twin edit did not apply");
+    std::fs::write(&table_path, shortened).unwrap();
+    let table = layers::load_table(&table_path).unwrap();
+    let error = layers::upward_edges(&root.join("src"), &table).unwrap_err();
+    assert!(
+        error.to_string().contains("discovery"),
+        "unexpected error: {error}"
+    );
+}

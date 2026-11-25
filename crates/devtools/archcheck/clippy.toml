@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Lint configuration for the archcheck dev tool. Production disallowed-method
+# lists arrive with M0.5; this file exists so every member crate directory
+# already carries its own clippy.toml by then.

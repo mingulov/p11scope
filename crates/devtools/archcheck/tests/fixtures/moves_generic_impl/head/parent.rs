@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Fixture: the generic impl after the split (moves_generic_impl).
+
+mod child;
+
+pub trait ProcessSource {
+    fn load(&self) -> u64;
+}
+
+pub struct InventoryCoordinator<Source> {
+    pub source: Source,
+}
+
+impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    pub fn first(&self) -> u64 {
+        self.source.load()
+    }
+}

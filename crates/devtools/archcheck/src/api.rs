@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Public API listing with signatures, for seam tables.
+//!
+//! [`public_items`] walks the crate's `src` directory (or `crate_root`
+//! itself when it holds no `src` subdirectory, or the single file when
+//! `crate_root` is a file) and lists every unrestricted-`pub` item: top
+//! level functions, types, constants, statics, traits, re-exports and
+//! modules, `pub` methods and associated items of `impl` blocks, and the
+//! methods of `pub` traits. Module paths are derived from file layout, so
+//! `#[path]` modules resolve without following `mod` declarations.
+//!
+//! Effective publicity is tracked through inline modules (a `pub` item in
+//! a private inline module is not listed), but file segments are always
+//! treated as public: resolving `mod` declarations is out of scope, so a
+//! `pub` item in a file whose module is private is still listed.
+
+use std::path::Path;
+
+use proc_macro2::TokenStream;
+use quote::ToTokens;
+use serde::{Deserialize, Serialize};
+use syn::spanned::Spanned;
+use syn::visit::Visit;
+
+use crate::{ArchError, module_path_for, normalize_ws, read_source, walk_rs_files};
+
+/// Schema id written by the `api` CLI output.
+pub const SCHEMA: &str = "p11scope-archcheck-api/1";
+
+/// One public item with its signature.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApiItem {
+    /// Module-qualified path (`worker::Cache::insert`).
+    pub path: String,
+    /// `fn`, `struct`, `enum`, `union`, `const`, `static`, `type`,
+    /// `trait`, `trait-alias`, `trait-method`, `method`, `assoc-const`,
+    /// `assoc-type`, `mod`, `use`, `macro` or `extern-crate`.
+    pub kind: String,
+    /// The normalised signature (functions and methods) or declaration.
+    pub signature: String,
+    /// The file holding the item (display form).
+    pub file: String,
+    /// The 1-based line of the item.
+    pub line: usize,
+}
+
+/// List the public items of the crate rooted at `crate_root`, sorted by
+/// path.
+pub fn public_items(crate_root: &Path) -> Result<Vec<ApiItem>, ArchError> {
+    let (src_dir, single) = if crate_root.is_file() {
+        (None, true)
+    } else if crate_root.join("src").is_dir() {
+        (Some(crate_root.join("src")), false)
+    } else {
+        (Some(crate_root.to_path_buf()), false)
+    };
+    let files = if single {
+        vec![crate_root.to_path_buf()]
+    } else {
+        walk_rs_files(&src_dir.clone().unwrap_or_else(|| crate_root.to_path_buf()))?
+    };
+    let mut items = Vec::new();
+    for file in &files {
+        let text = read_source(file)?;
+        let parsed = syn::parse_file(&text).map_err(|error| ArchError::Parse {
+            file: file.display().to_string(),
+            message: error.to_string(),
+        })?;
+        let module = if single {
+            String::new()
+        } else {
+            let root = src_dir.clone().unwrap_or_else(|| crate_root.to_path_buf());
+            module_path_for(&root, file)
+        };
+        let mut stack = Vec::new();
+        if !module.is_empty() {
+            stack.push(ModFrame {
+                name: module,
+                public: true,
+            });
+        }
+        let mut visitor = ApiVisitor {
+            items: &mut items,
+            file: file.display().to_string(),
+            stack,
+        };
+        visitor.visit_file(&parsed);
+    }
+    items.sort_by(|left, right| {
+        left.path
+            .cmp(&right.path)
+            .then_with(|| left.kind.cmp(&right.kind))
+    });
+    Ok(items)
+}
+
+struct ModFrame {
+    name: String,
+    /// Effective publicity: every enclosing inline module is `pub`.
+    public: bool,
+}
+
+struct ApiVisitor<'a> {
+    items: &'a mut Vec<ApiItem>,
+    file: String,
+    stack: Vec<ModFrame>,
+}
+
+impl ApiVisitor<'_> {
+    fn prefix(&self) -> String {
+        self.stack
+            .iter()
+            .map(|frame| frame.name.as_str())
+            .collect::<Vec<_>>()
+            .join("::")
+    }
+
+    fn effective_public(&self) -> bool {
+        self.stack.iter().all(|frame| frame.public)
+    }
+
+    fn path(&self, name: &str) -> String {
+        let prefix = self.prefix();
+        if prefix.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{prefix}::{name}")
+        }
+    }
+
+    fn record(&mut self, name: &str, kind: &str, signature: String, line: usize) {
+        self.items.push(ApiItem {
+            path: self.path(name),
+            kind: kind.to_owned(),
+            signature,
+            file: self.file.clone(),
+            line,
+        });
+    }
+
+    fn signature_of(tokens: &TokenStream) -> String {
+        normalize_ws(&tokens.to_string())
+    }
+}
+
+fn is_public(vis: &syn::Visibility) -> bool {
+    matches!(vis, syn::Visibility::Public(_))
+}
+
+impl<'ast> Visit<'ast> for ApiVisitor<'_> {
+    fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
+        // No recursion into the body: nested items are not API.
+        if is_public(&node.vis) && self.effective_public() {
+            let signature = Self::signature_of(&node.sig.to_token_stream());
+            let line = node.span().start().line;
+            self.record(&node.sig.ident.to_string(), "fn", signature, line);
+        }
+    }
+
+    fn visit_item_struct(&mut self, node: &'ast syn::ItemStruct) {
+        if is_public(&node.vis) && self.effective_public() {
+            let signature = Self::signature_of(&node.to_token_stream());
+            let line = node.span().start().line;
+            self.record(&node.ident.to_string(), "struct", signature, line);
+        }
+    }
+
+    fn visit_item_enum(&mut self, node: &'ast syn::ItemEnum) {
+        if is_public(&node.vis) && self.effective_public() {
+            let signature = Self::signature_of(&node.to_token_stream());
+            let line = node.span().start().line;
+            self.record(&node.ident.to_string(), "enum", signature, line);
+        }
+    }
+
+    fn visit_item_union(&mut self, node: &'ast syn::ItemUnion) {
+        if is_public(&node.vis) && self.effective_public() {
+            let signature = Self::signature_of(&node.to_token_stream());
+            let line = node.span().start().line;
+            self.record(&node.ident.to_string(), "union", signature, line);
+        }
+    }
+
+    fn visit_item_const(&mut self, node: &'ast syn::ItemConst) {
+        if is_public(&node.vis) && self.effective_public() {
+            let signature = Self::signature_of(&node.to_token_stream());
+            let line = node.span().start().line;
+            self.record(&node.ident.to_string(), "const", signature, line);
+        }
+    }
+
+    fn visit_item_static(&mut self, node: &'ast syn::ItemStatic) {
+        if is_public(&node.vis) && self.effective_public() {
+            let signature = Self::signature_of(&node.to_token_stream());
+            let line = node.span().start().line;
+            self.record(&node.ident.to_string(), "static", signature, line);
+        }
+    }
+
+    fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
+        if is_public(&node.vis) && self.effective_public() {
+            let signature = Self::signature_of(&node.to_token_stream());
+            let line = node.span().start().line;
+            self.record(&node.ident.to_string(), "type", signature, line);
+        }
+    }
+
+    fn visit_item_trait(&mut self, node: &'ast syn::ItemTrait) {
+        if is_public(&node.vis) && self.effective_public() {
+            let signature = Self::signature_of(&node.to_token_stream());
+            let line = node.span().start().line;
+            let name = node.ident.to_string();
+            self.record(&name, "trait", signature, line);
+            for item in &node.items {
+                if let syn::TraitItem::Fn(method) = item {
+                    let signature = Self::signature_of(&method.sig.to_token_stream());
+                    let line = method.span().start().line;
+                    self.record(
+                        &format!("{name}::{}", method.sig.ident),
+                        "trait-method",
+                        signature,
+                        line,
+                    );
+                }
+            }
+        }
+    }
+
+    fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
+        // No recursion into method bodies.
+        if !self.effective_public() {
+            return;
+        }
+        let owner = simple_name(&node.self_ty);
+        for item in &node.items {
+            match item {
+                syn::ImplItem::Fn(method) => {
+                    if is_public(&method.vis) {
+                        let signature = Self::signature_of(&method.sig.to_token_stream());
+                        let line = method.span().start().line;
+                        self.record(
+                            &format!("{owner}::{}", method.sig.ident),
+                            "method",
+                            signature,
+                            line,
+                        );
+                    }
+                }
+                syn::ImplItem::Const(associated) => {
+                    if is_public(&associated.vis) {
+                        let signature = Self::signature_of(&associated.to_token_stream());
+                        let line = associated.span().start().line;
+                        self.record(
+                            &format!("{owner}::{}", associated.ident),
+                            "assoc-const",
+                            signature,
+                            line,
+                        );
+                    }
+                }
+                syn::ImplItem::Type(associated) => {
+                    let signature = Self::signature_of(&associated.to_token_stream());
+                    let line = associated.span().start().line;
+                    self.record(
+                        &format!("{owner}::{}", associated.ident),
+                        "assoc-type",
+                        signature,
+                        line,
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        if is_public(&node.vis) && self.effective_public() {
+            let line = node.span().start().line;
+            self.record(
+                &node.ident.to_string(),
+                "mod",
+                format!("pub mod {}", node.ident),
+                line,
+            );
+        }
+        if let Some((_, content)) = &node.content {
+            self.stack.push(ModFrame {
+                name: node.ident.to_string(),
+                public: is_public(&node.vis),
+            });
+            for item in content {
+                self.visit_item(item);
+            }
+            self.stack.pop();
+        }
+    }
+
+    fn visit_item_trait_alias(&mut self, node: &'ast syn::ItemTraitAlias) {
+        if is_public(&node.vis) && self.effective_public() {
+            let signature = Self::signature_of(&node.to_token_stream());
+            let line = node.span().start().line;
+            self.record(&node.ident.to_string(), "trait-alias", signature, line);
+        }
+    }
+
+    fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
+        if is_public(&node.vis) && self.effective_public() {
+            let signature = Self::signature_of(&node.to_token_stream());
+            let line = node.span().start().line;
+            for name in use_leaf_names(&node.tree) {
+                self.record(&name, "use", signature.clone(), line);
+            }
+        }
+    }
+
+    fn visit_item_macro(&mut self, node: &'ast syn::ItemMacro) {
+        // Only `#[macro_export]` macros escape their module.
+        let exported = node
+            .attrs
+            .iter()
+            .any(|attr| attr.path().is_ident("macro_export"));
+        if exported && self.effective_public() {
+            let name = node
+                .ident
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_else(|| "macro".to_owned());
+            let signature = Self::signature_of(&node.to_token_stream());
+            let line = node.span().start().line;
+            self.record(&name, "macro", signature, line);
+        }
+    }
+
+    fn visit_item_extern_crate(&mut self, node: &'ast syn::ItemExternCrate) {
+        if is_public(&node.vis) && self.effective_public() {
+            let name = node
+                .rename
+                .as_ref()
+                .map(|(_, renamed)| renamed.to_string())
+                .unwrap_or_else(|| node.ident.to_string());
+            let signature = Self::signature_of(&node.to_token_stream());
+            let line = node.span().start().line;
+            self.record(&name, "extern-crate", signature, line);
+        }
+    }
+}
+
+/// One display name per `pub use` leaf: the imported (or renamed)
+/// ident, or the glob target. Every leaf is listed so a grouped
+/// re-export never hides a name.
+fn use_leaf_names(tree: &syn::UseTree) -> Vec<String> {
+    let mut out = Vec::new();
+    collect_use_leaves(tree, &mut Vec::new(), &mut out);
+    out
+}
+
+fn collect_use_leaves(tree: &syn::UseTree, prefix: &mut Vec<String>, out: &mut Vec<String>) {
+    match tree {
+        syn::UseTree::Name(name) => out.push(name.ident.to_string()),
+        syn::UseTree::Rename(rename) => out.push(rename.rename.to_string()),
+        syn::UseTree::Glob(_) => {
+            prefix.push("*".to_owned());
+            out.push(prefix.join("::"));
+            prefix.pop();
+        }
+        syn::UseTree::Path(path) => {
+            prefix.push(path.ident.to_string());
+            collect_use_leaves(&path.tree, prefix, out);
+            prefix.pop();
+        }
+        syn::UseTree::Group(group) => {
+            for tree in &group.items {
+                collect_use_leaves(tree, prefix, out);
+            }
+        }
+    }
+}
+
+fn simple_name(ty: &syn::Type) -> String {
+    match ty {
+        syn::Type::Path(typed) if typed.qself.is_none() => typed
+            .path
+            .segments
+            .last()
+            .map(|segment| segment.ident.to_string())
+            .unwrap_or_else(|| normalize_ws(&ty.to_token_stream().to_string())),
+        syn::Type::Reference(reference) => simple_name(&reference.elem),
+        _ => normalize_ws(&ty.to_token_stream().to_string()),
+    }
+}

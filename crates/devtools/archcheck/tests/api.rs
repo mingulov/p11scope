@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Public-API tests (M0.3 step 1).
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use p11scope_archcheck::api;
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn stage_fixture(name: &str) -> PathBuf {
+    let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir =
+        std::env::temp_dir().join(format!("archcheck-{}-{}-{}", name, std::process::id(), id));
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    copy_dir(&src, &dir);
+    dir
+}
+
+fn copy_dir(src: &Path, dst: &Path) {
+    std::fs::create_dir_all(dst).unwrap();
+    let mut entries: Vec<_> = std::fs::read_dir(src)
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let target = dst.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn api_lists_public_items_with_signatures() {
+    let root = stage_fixture("api");
+    let items = api::public_items(&root).unwrap();
+    let paths: Vec<&str> = items.iter().map(|item| item.path.as_str()).collect();
+    for expected in [
+        "top",
+        "Pub",
+        "LIMIT",
+        "Pub::method",
+        "Worker",
+        "Worker::work",
+        "inner",
+        "inner::Helper",
+        "inner::Helper::help",
+        "Helper",
+        "HashMap",
+        "HashSet",
+    ] {
+        assert!(
+            paths.contains(&expected),
+            "missing {expected}; got {paths:?}"
+        );
+    }
+    for absent in ["Priv", "Pub::hidden", "crate_only"] {
+        assert!(
+            !paths.iter().any(|path| path.contains(absent)),
+            "private item {absent} leaked; got {paths:?}"
+        );
+    }
+    let top = items.iter().find(|item| item.path == "top").unwrap();
+    assert_eq!(top.kind, "fn", "{top:?}");
+    assert!(
+        top.signature.contains("level") && top.signature.contains("u32"),
+        "unexpected signature: {}",
+        top.signature
+    );
+    let method = items
+        .iter()
+        .find(|item| item.path == "Pub::method")
+        .unwrap();
+    assert_eq!(method.kind, "method", "{method:?}");
+    assert!(
+        method.signature.contains("method"),
+        "unexpected signature: {}",
+        method.signature
+    );
+    let helper = items
+        .iter()
+        .find(|item| item.path == "inner::Helper")
+        .unwrap();
+    assert_eq!(helper.kind, "struct", "{helper:?}");
+    assert!(helper.file.ends_with("inner.rs"), "{helper:?}");
+    for item in &items {
+        assert!(item.line > 0, "{item:?}");
+        assert!(!item.signature.is_empty(), "{item:?}");
+    }
+}

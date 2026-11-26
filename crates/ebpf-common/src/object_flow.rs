@@ -763,6 +763,15 @@ pub struct EvidenceStart {
     pub reserved: [u8; 12],
 }
 
+const _: () = assert!(core::mem::size_of::<EvidenceStart>() == 32);
+const _: () = assert!(core::mem::align_of::<EvidenceStart>() == 8);
+const _: () = assert!(core::mem::offset_of!(EvidenceStart, ev_cell) == 0);
+const _: () = assert!(core::mem::offset_of!(EvidenceStart, ev_ts_ns) == 8);
+const _: () = assert!(core::mem::offset_of!(EvidenceStart, ev_kind) == 16);
+const _: () = assert!(core::mem::offset_of!(EvidenceStart, ev_layout) == 17);
+const _: () = assert!(core::mem::offset_of!(EvidenceStart, ev_flags) == 18);
+const _: () = assert!(core::mem::offset_of!(EvidenceStart, reserved) == 20);
+
 /// Length-evidence return verdicts: a captured length word, an
 /// unavailable shape (trailer status 0, zero value), or a stash
 /// mismatch (trailer status 0 plus the mismatch count — deleted,
@@ -1024,6 +1033,15 @@ pub struct InfoStart {
     /// Reserved, always zero.
     pub reserved: [u8; 6],
 }
+
+const _: () = assert!(core::mem::size_of::<InfoStart>() == 32);
+const _: () = assert!(core::mem::align_of::<InfoStart>() == 8);
+const _: () = assert!(core::mem::offset_of!(InfoStart, info_ptr) == 0);
+const _: () = assert!(core::mem::offset_of!(InfoStart, slot) == 8);
+const _: () = assert!(core::mem::offset_of!(InfoStart, mechanism) == 16);
+const _: () = assert!(core::mem::offset_of!(InfoStart, kind) == 24);
+const _: () = assert!(core::mem::offset_of!(InfoStart, layout) == 25);
+const _: () = assert!(core::mem::offset_of!(InfoStart, reserved) == 26);
 
 /// Info-evidence return verdicts: packed payload ranges with the
 /// exact length, an unreadable struct (status-1 record, joins to

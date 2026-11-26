@@ -39,7 +39,12 @@ Readiness bounds are disclosed harness parameters, never a cold-start SLA.
 The following limits are current for v0.7.2. Each entry says what you
 see, when it happens, what to do, and when a fix is planned. Entries
 marked as code-review findings were not reproduced live. Older sections
-below retain their historical context.
+below retain their historical context. Four further known check failures
+are not product entries: the two 32-bit provider cells run only in the
+dedicated 32-bit job, because the shared test legs have no 32-bit
+provider installed; and two kernel-identity checks over btrfs fixtures
+still fail while it stays open whether the check or the product is at
+fault.
 
 <a id="ki-01"></a>
 ### KI-01: Calls into the p11-kit proxy itself can be missed under `run`
@@ -67,7 +72,7 @@ Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 <a id="ki-v072-proxy-phantom-inflight"></a>
 ### KI-03: A call can show as still running after a mid-call detach
 
-This shape is also named `KI-v072-proxy-phantom-inflight`.
+Test reports name this shape `KI-v072-proxy-phantom-inflight`.
 `in_flight_at_end` may read 1, and counted rows may show `in_flight`,
 although every call returned. This can happen when p11scope detaches
 a module during that call; no gap is filed. It has been seen with
@@ -165,7 +170,14 @@ Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 
 On slow virtual machines, admission can fail to keep up when `run` starts
 many overlapping short-lived children. Children not admitted in time are
-not counted; the report names the gap. Reduce the overlap.
+not counted; the report names the gap. A miss the report ties to a
+counter-slot replace — a second slot row for the endpoint, or a failed
+replacement — inside the calls before the last re-attach has that
+replace as its cause; timing the window exactly is follow-up work (see
+the [mid-load plan rebuild](#a-mid-load-plan-rebuild-can-lose-first-calls-in-its-replace-window)
+entry below). The never-pause short-lived cells passed strictly once
+descendants kept their first-map stop under `--pause never`. Reduce the
+overlap.
 
 Since: measured in a new test shape; v0.7.1 was not tested in that shape.
 Planned fix: 0.8.0.
@@ -327,25 +339,8 @@ v0.7.1 behaves the same. A fix is planned after the 0.7.3 restructuring.
 
 Since: v0.7.1 behaves the same. Planned fix: after the 0.7.3 restructuring.
 
-<a id="ki-29"></a>
-### KI-29: `inventory --cgroup` can report PARTIAL on a healthy workload
-
-**Conditional entry for the controller: drop this KI when the
-v072-cgroup-verdict fix lands.**
-
-An `inventory --cgroup` capture can end PARTIAL although nothing was
-missed: a deferred activation that recovers in the next pass, a member
-that exits with an unfinished scan cursor, or a long run whose resume
-history fills with dead processes. Counts stay exact.
-
-Since: reported against the 0.7.2 candidate. Planned fix: 0.7.2 if the
-fix lands, else this entry stays.
-
 <a id="ki-30"></a>
 ### KI-30: A client exit can turn `profile`/`trace` PARTIAL with exact counts
-
-**Conditional entry for the controller: drop this KI when the
-v072-retire-window fix lands.**
 
 On `profile --system` and `trace --system` (and `--cgroup`, and
 `--mode metrics`), a client that runs and exits can turn the report
@@ -353,32 +348,51 @@ PARTIAL with `counting probes were retired mid-capture; calls in the
 retire window were not observed`, although no call was possible after
 the exit and the counts are exact. v0.7.1 reported COMPLETE.
 
-Since: new in v0.7.2. Planned fix: 0.7.2 if the fix lands, else this
-entry stays.
+Since: new in v0.7.2. Planned fix: 0.8.0.
 
 <a id="ki-31"></a>
 ### KI-31: Captures under provider-file churn can show zero calls
 
-**Conditional entry for the controller: drop this KI when the
-v072-churn-attach fix lands.**
+A `run` capture can show zero calls when its provider file is replaced
+or touched while the observer attaches: the file-changed retry stages
+an identity the next scan has already moved past, so the file is
+rejected as changed and the provider never attaches. v0.7.1 attached
+in 2 of 6 runs in the same shape.
 
-Some captures under provider-file churn can show zero calls, where
-v0.7.1 observed 2 of 6 calls in the same shape.
-
-Since: new in v0.7.2 (v0.7.1 observed 2 of 6). Planned fix: 0.7.2 if the
-fix lands, else this entry stays.
+Since: new in v0.7.2 (v0.7.1 attached in 2 of 6 runs in the same
+shape). Planned fix: 0.8.0.
 
 <a id="ki-32"></a>
 ### KI-32: `departed_callers` can read children+1
 
-**Conditional entry for the controller: drop this KI when the
-v072-caller-overcount fix lands.**
+On `inventory --system` over a stream of short-lived children,
+`departed_callers` can read one over the true child count (up to three
+over in past runs), while the call entries stay exact. Cause: a child
+that execs while the observer collects its evidence is retired and
+re-minted for the same program image, so one child folds as two caller
+identities. The split usually shows beside the gap `exec successor
+minted without a held predecessor`.
 
-`departed_callers` can read one over the true child count
-(children+1).
+Since: seen since 11-18. Planned fix: 0.8.0.
 
-Since: reported against the 0.7.2 candidate. Planned fix: 0.7.2 if the
-fix lands, else this entry stays.
+<a id="ki-33"></a>
+### KI-33: `profile`/`trace` under `--cgroup` can show lossy observation gaps
+
+On `profile --cgroup`, fork children can be observed with gaps, so
+their calls are missed; on `trace --cgroup`, observation can read
+lossy or unknown. The gap class is named but the missed calls are not
+counted.
+
+Since: reported against the 0.7.2 candidate. Planned fix: 0.8.0.
+
+<a id="ki-34"></a>
+### KI-34: A clean process exit can leave a counted discovery truncation
+
+After a process exits, a benign provider-free exit looks the same as a
+sparse-provider exit with the same metadata, so the report always
+carries a counted truncation for the exit instead of settling it clean.
+
+Since: reported against the 0.7.2 candidate. Planned fix: 0.8.0.
 
 <a id="ki-35"></a>
 ### KI-35: Firefox without a PKCS#11 module can read PARTIAL under `run`
@@ -1341,7 +1355,7 @@ them intermittently (seen on 6.6, 6.12 and 7.3 CI legs); the CI gate
 records the witnessed
 shape as the reviewed `PLAN-REPLACE-GAP` expected failure (a miss the
 report ties to a replace, within the calls before the last re-attach)
-on the four affected cells, while overcounts, unwitnessed misses and
+on the two affected cells, while overcounts, unwitnessed misses and
 any other failure stay failed. Timing the interval and disclosing the
 window is planned (the `PLAN-REPLACE-GAP` fix lane). Rerunning the
 capture usually lands a clean run.

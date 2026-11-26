@@ -446,6 +446,7 @@ Known issues in 0.7.2 (details in [Known limitations in 0.7.2](docs/known-limita
 - [KI-31](docs/known-limitations.md#ki-31): captures under provider-file churn can show zero calls.
 - [KI-32](docs/known-limitations.md#ki-32): `departed_callers` can read children+1.
 - [KI-33](docs/known-limitations.md#ki-33): `profile`/`trace` under `--cgroup` can show lossy observation gaps.
+- [KI-34](docs/known-limitations.md#ki-34): a clean process exit can leave a counted discovery truncation.
 
 Other limits retained from earlier releases include:
 

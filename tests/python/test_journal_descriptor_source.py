@@ -96,6 +96,20 @@ def descriptor_source_case(section, name, lines, disassembly=None, gate="live"):
         DISASSEMBLY = saved
 
 
+def check_mutant_invariant(disassembly, mutant, symbols_before, function, pc, old, new):
+    """Non-vacuous helper invariant: exactly one instruction's text
+    changed, so the length delta is exactly the width delta and every
+    function symbol survives in order. A truncated mutant (e.g. a
+    dropped suffix) fails here instead of producing a bogus negative
+    control downstream."""
+    if len(mutant) - len(disassembly) != len(new) - len(old):
+        raise AssertionError(f"mutation changed the length beyond {function}:{pc}")
+    symbols_after = [symbol[1] for symbol in
+                     re.finditer(r"(?m)^[0-9a-f]+ <([^>]+)>:$", mutant)]
+    if symbols_after != [symbol[1] for symbol in symbols_before]:
+        raise AssertionError(f"mutation lost function symbols at {function}:{pc}")
+
+
 def mutate(disassembly, function, pc, old, new):
     """Change exactly one decoded instruction, retaining its actual-object origin."""
     symbols = list(re.finditer(r"(?m)^[0-9a-f]+ <([^>]+)>:$", disassembly))
@@ -110,7 +124,9 @@ def mutate(disassembly, function, pc, old, new):
     changed, count = re.subn(pattern, lambda match: match[1] + new + match[3], block)
     if count != 1 or changed == block:
         raise AssertionError(f"mutation did not change {function}:{pc}: {old!r}")
-    return disassembly[:start] + changed + disassembly[end]
+    mutant = disassembly[:start] + changed + disassembly[end:]
+    check_mutant_invariant(disassembly, mutant, symbols, function, pc, old, new)
+    return mutant
 
 
 class JournalDescriptorSourceTests(unittest.TestCase):
@@ -259,6 +275,26 @@ class JournalDescriptorSourceTests(unittest.TestCase):
                 if "SLOT_COUNT_ONLY" in targets:
                     readers.add(name)
         self.assertEqual(readers, proven)
+
+    def test_mutate_helper_rejects_truncation(self):
+        """The mutation helper keeps the whole object: a dropped suffix
+        or an out-of-width splice fails the helper invariant."""
+        section, name, lines = select(fragment=CAPTURE_ENTRY_FRAGMENT)
+        report = descriptor_source_case(section, name, lines)
+        lookup = report["switch_lookups"][0]
+        symbols = list(re.finditer(r"(?m)^[0-9a-f]+ <([^>]+)>:$", DISASSEMBLY))
+        good = mutate(DISASSEMBLY, name, lookup, "call 0x1", "r0 = 0x0")
+        self.assertEqual(len(good) - len(DISASSEMBLY), 0)
+        # The old truncation shape (suffix dropped past the block).
+        index = next(i for i, symbol in enumerate(symbols) if symbol[1] == name)
+        cut = symbols[index + 1].start() if index + 1 < len(symbols) else len(DISASSEMBLY)
+        with self.assertRaisesRegex(AssertionError, "beyond|symbols"):
+            check_mutant_invariant(DISASSEMBLY, good[:cut], symbols, name,
+                                   lookup, "call 0x1", "r0 = 0x0")
+        # An out-of-width splice (one byte smuggled in).
+        with self.assertRaisesRegex(AssertionError, "beyond"):
+            check_mutant_invariant(DISASSEMBLY, good + " ", symbols, name,
+                                   lookup, "call 0x1", "r0 = 0x0")
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@
 use std::process::Command;
 
 /// The suite's test count; update with the suite (it proves selection).
-const EXPECTED_TESTS: u32 = 7;
+const EXPECTED_TESTS: u32 = 8;
 
 #[test]
 fn journal_consumers_prove_the_switch_gated_descriptor_source() {

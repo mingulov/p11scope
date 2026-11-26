@@ -12,7 +12,8 @@ With ``--budgets FILE`` each root is also compared against its pinned
 per-kernel budget (``{"limit": L, "min_headroom_percent": M, "programs":
 {"<root>": {"<kernel>": N}}}``): a root over budget, a budgeted root with
 no row, or an observed root with no budget FAILs. Without it the gate is
-loaded + stats + 5% headroom. A repeated root (doctor loads twice) keeps
+loaded + stats + 25% headroom (the owner rule). A repeated root
+(doctor loads twice) keeps
 its largest count. Auxiliary rows never supply coverage and are ignored.
 
 With ``--object NAME`` loads are grouped by BTF id first and each
@@ -52,7 +53,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 DEFAULT_LIMIT = 1000000
-DEFAULT_MIN_HEADROOM_PERCENT = 5.0
+DEFAULT_MIN_HEADROOM_PERCENT = 25.0
 
 # Expected bpf_loop (helper 181) functional-probe shape: `call 181; exit`
 # (src/attach.rs BPF_LOOP_PROBE_INSNS), plain kprobe type, never attached.

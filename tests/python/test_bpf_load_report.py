@@ -378,6 +378,21 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("p11_return", result.stdout)
 
+    def test_unbudgeted_gate_enforces_the_owner_headroom(self):
+        # Without --budgets the gate enforces the owner 25%: a load at
+        # 24% headroom fails, a load at 26% passes. The constant pins
+        # the literal beside this behavioural pair.
+        text = SCRIPT.read_text(encoding="ascii")
+        self.assertIn("DEFAULT_MIN_HEADROOM_PERCENT = 25.0", text)
+        narrow = [load_row("p11_return", processed=760000)]
+        result = self.run_report(self.write_loads("narrow.jsonl", narrow))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("p11_return", result.stdout)
+        wide = [load_row("p11_return", processed=740000)]
+        result = self.run_report(self.write_loads("wide.jsonl", wide))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("740000", result.stdout)
+
     def test_low_headroom_fails_without_budgets(self):
         loads = [load_row("p11_return", processed=960000)]
         result = self.run_report(self.write_loads("probe.jsonl", loads))

@@ -22,17 +22,17 @@ mapped by running processes, so there is no shim to install and no restart.
 
 Get the bundles from the [Releases page](https://github.com/mingulov/p11scope/releases)
 (observer tarball, optional discovery helpers, DEB/RPM packages, source export).
-The 0.7.1 files are listed under the v0.7.1 release.
-For example, install **v0.7.1** after verifying its checksum:
+The 0.7.2 files are listed under the v0.7.2 release.
+For example, install **v0.7.2** after verifying its checksum:
 
 ```sh
 download_dir=$(mktemp -d /var/tmp/p11scope-install.XXXXXX)
 cd "$download_dir"
-curl -fLO https://github.com/mingulov/p11scope/releases/download/v0.7.1/p11scope-0.7.1-x86_64-linux-musl.tar.gz
-curl -fLO https://github.com/mingulov/p11scope/releases/download/v0.7.1/SHA256SUMS
+curl -fLO https://github.com/mingulov/p11scope/releases/download/v0.7.2/p11scope-0.7.2-x86_64-linux-musl.tar.gz
+curl -fLO https://github.com/mingulov/p11scope/releases/download/v0.7.2/SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf p11scope-0.7.1-x86_64-linux-musl.tar.gz
-sudo install -m 0755 p11scope-0.7.1-x86_64-linux-musl/p11scope /usr/local/bin/p11scope
+tar -xzf p11scope-0.7.2-x86_64-linux-musl.tar.gz
+sudo install -m 0755 p11scope-0.7.2-x86_64-linux-musl/p11scope /usr/local/bin/p11scope
 p11scope --version
 sudo p11scope doctor
 ```
@@ -43,7 +43,7 @@ with no interim output; that is normal.)
 System packages, the discovery helper and local builds are in [Install](docs/install.md#install).
 To check a download before installing, see [Verify a download](docs/install.md#verify-a-download).
 Container: the release publishes `ghcr.io/mingulov/p11scope:latest`
-(`:0.7.1` pins the exact version).
+(`:0.7.2` pins the exact version).
 Run `doctor` through it ([privileges](deploy/k8s/README.md)):
 
 ```sh
@@ -92,7 +92,7 @@ named miss — wrap such tools in `sudo p11scope run --user $USER --
 <tool>` (or pass `--prearm-module PATH`) when first-run coverage
 matters.
 
-`doctor` reports host readiness (real output, v0.7.2 on Ubuntu 26.04):
+`doctor` reports host readiness (real captured output; rows vary by host):
 
 ```
 Doctor: requested-lane checks passed.
@@ -109,7 +109,7 @@ Text is concise by default; `-v` shows full detail. Complete output: `--json` on
 ## Requirements
 
 - Linux x86-64 with BTF (`/sys/kernel/btf/vmlinux`).
-- Kernel 6.6+ (or a working backport) for full live-capture support.
+- Kernel 6.6+ (or a working backport) for live capture. Older kernels can only run scan inventory.
 - Root, or the [documented minimal capability set](docs/usage.md#run-without-sudo) (`CAP_BPF`, `CAP_CHECKPOINT_RESTORE`, `CAP_DAC_READ_SEARCH`, `CAP_PERFMON`, `CAP_SYS_PTRACE`; no `CAP_SYS_ADMIN` on the default lane).
 
 p11scope sends no telemetry and makes no network connections.

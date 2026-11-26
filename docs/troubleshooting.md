@@ -52,10 +52,10 @@ What you see (observed, unprivileged `doctor -v` on Ubuntu,
 kernel.perf_event_paranoid ........ warn  4 — uprobes need CAP_SYS_ADMIN on this host
 ```
 
-With privileges the same row reads (observed, `sudo doctor -v`):
+With privileges the same row reads (documented shape, `sudo doctor -v`):
 
 ```
-kernel.perf_event_paranoid ........ ok    4 — does not gate static uprobe-multi links, but refuses every perf_event_open without CAP_SYS_ADMIN (CAP_PERFMON does not lift it): the uretprobe self-probe (--cgroup, --system, run, confined --pid targets) and live-discovery loader/export probes; this process has CAP_SYS_ADMIN
+kernel.perf_event_paranoid ........ ok    4 - uprobe-multi links are not gated; this process holds CAP_SYS_ADMIN for the singles fallback
 ```
 
 Why: at paranoid 3 and above every `perf_event_open` needs
@@ -98,7 +98,7 @@ in the `Next:` step. See
 Why: live capture requires usable `uprobe_multi` load and self-link
 capability, normally Linux 6.6+ or a working backport; capability is
 tested, never admitted by version. Fix: boot a 6.6+ kernel (the
-release is qualified on 6.6 through 7.3;
+release is qualified on 6.6 through 7.4-rc3;
 [qualification record](../CHANGELOG.md#qualification-of-this-release)),
 or stay on the scan lane: `inventory --capture auto` falls back to it
 by itself there, and `inspect`, `inventory --capture scan` and

@@ -14,14 +14,12 @@ available function-table or export evidence, including stripped providers
 when their tables can be acquired; probes attach by file offset. Saved inventory
 snapshots support offline comparison; detailed profiles support investigation.
 
-> **Status: v0.6.0** answers "which application used which key, and how":
-> inventory captures gain opt-in live key operations with per-category
-> counts (`inventory --key-operations`), a counter capture can promote
-> one endpoint to full detail (`--select-endpoint`), repeatable
-> `--exclude-module` skips named providers, more provider tables prove
-> complete instead of reading PARTIAL, text output is concise by default
-> with `-v` for details, and live capture resolves 7.3 while the
-> Detailed object loads on 7.4-rc1. Read the
+> **Status: v0.7.2** names more of the keys behind observed calls:
+> per-key rows carry inferred families, opt-in size evidence and
+> creation-template metadata, including post-quantum use. Exited callers
+> fold into per-module `departed_use` aggregates, reports survive more
+> output failures, and several key-operation loss paths are named more
+> precisely. Read the
 > [known limitations](../CHANGELOG.md#known-limitations) and
 > [known-limitations.md](known-limitations.md) before relying on a
 > capture. `--system` selects whole-machine scope;
@@ -61,7 +59,7 @@ available and never calls `C_Initialize`; live observation remains passive.
 
 After installing, check host readiness, then start with a whole-machine
 inventory and inspect a process you found there. Below is real output
-from the v0.7.2 release binary on Ubuntu 26.04 (kernel 7.0.0-43,
+from the v0.7.1 release binary on Ubuntu 26.04 (kernel 7.0.0-43,
 `perf_event_paranoid=4`, lockdown `integrity`); the `--system` window
 is shortened to 15 s here and the `--pid` target is a long-lived
 SoftHSM caller:
@@ -175,7 +173,7 @@ known limitations, [Install](install.md#install) to build and install it, and
 [usage.md](usage.md) for the full operator's guide (privileges,
 kernel floor, overhead, and the evidence/completeness model — every
 quantitative claim there cites the script that measured it).
-The v0.6.0 user-facing limits live in
+The current user-facing limits live in
 [known-limitations.md](known-limitations.md).
 
 Saved inventories can be compared offline with
@@ -312,22 +310,22 @@ what you see.
 
 | Provider | Status | Evidence |
 | --- | --- | --- |
-| SoftHSM2 2.6 | Tested | Real-provider cells (`pkcs11-tool`, `p11tool`, `certutil` workloads under `run`; Fedora + Ubuntu pins in `tests/fixtures/real-providers/expected-causes.json`) and the live `inventory --pid` run in [First useful result](#first-useful-result) |
-| SoftHSM2 2.7 | Should work | Same `C_GetFunctionList`-only exports as 2.6 (`nm -D`; `tests/fixtures/real-providers/README.md`); compat wave pending |
-| Kryoptic | Tested | `run` and `profile --pid` sign flows PASS on Fedora 7.2.9 ([qualification](../CHANGELOG.md#qualification-of-this-release)) |
-| p11-kit-trust | Tested | Real-provider `trust list` cell, Fedora + Ubuntu pins |
-| p11-kit proxy | Should work | Forwarding-layer accounting is implemented and documented in the [operator's guide](usage.md); dedicated transparency cells are not in the release qualification |
+| SoftHSM2 2.6 | Tested on v0.6.0 | Real-provider cells (`pkcs11-tool`, `p11tool`, `certutil` workloads under `run`; Fedora + Ubuntu pins in `tests/fixtures/real-providers/expected-causes.json`); the live `inventory --pid` example above was recorded on v0.7.1 |
+| SoftHSM2 2.7 | Source-verified only | Same `C_GetFunctionList`-only exports as 2.6 (`nm -D`; `tests/fixtures/real-providers/README.md`); no recorded live cell yet |
+| Kryoptic | Tested on v0.6.0 | `run` and `profile --pid` sign flows PASS on Fedora 7.2.9 in the [v0.6.0 qualification](../CHANGELOG.md#qualification-of-this-release-2) |
+| p11-kit-trust | Tested on v0.6.0 | Real-provider `trust list` cell, Fedora + Ubuntu pins |
+| p11-kit proxy | Partly | Forwarding-layer accounting is implemented and documented in the [operator's guide](usage.md); calls into the proxy itself can be missed, see [KI-01](known-limitations.md#ki-01) |
 | OpenSC with a token | Not yet | No reader or virtual-reader path (W3-2 finding 4, `scripts/qualify-real-providers.sh`) |
 | opencryptoki | Not yet | Cells exist but carry no pins yet |
 | tpm2-pkcs11, NSS softoken, wolfPKCS11, BouncyHsm, FreeHSM, Haskoki, cloud/hardware HSMs | Not yet | No recorded runs; compat waves pending |
 
 | Application | Status | Evidence |
 | --- | --- | --- |
-| Firefox, Chromium (Playwright 1.64.0 pinned builds) | Tested | 48/48 strict browser cells plus the demo in both orders ([qualification](../CHANGELOG.md#qualification-of-this-release)) |
-| pkcs11-tool (OpenSC 0.27.1-2.fc44, 0.27.0~rc1-1) | Tested | Real-provider cell plus metrics twin, pins in `expected-causes.json` |
-| p11tool (GnuTLS 3.8.13-1.fc44, 3.8.12-2ubuntu1.1) | Tested | Same |
-| certutil (NSS 3.130.0-1.fc44, 2:3.120-1ubuntu2.2) | Tested | Same |
-| `trust list` (p11-kit 0.26.5-1.fc44, 0.26.2-2) | Tested | Same |
+| Firefox, Chromium (Playwright 1.64.0 pinned builds) | Tested on v0.6.0 | 48/48 strict browser cells plus the demo in both orders in the [v0.6.0 qualification](../CHANGELOG.md#qualification-of-this-release-2) |
+| pkcs11-tool (OpenSC 0.27.1-2.fc44, 0.27.0~rc1-1) | Tested on v0.6.0 | Real-provider cell plus metrics twin, pins in `expected-causes.json` |
+| p11tool (GnuTLS 3.8.13-1.fc44, 3.8.12-2ubuntu1.1) | Tested on v0.6.0 | Same |
+| certutil (NSS 3.130.0-1.fc44, 2:3.120-1ubuntu2.2) | Tested on v0.6.0 | Same |
+| `trust list` (p11-kit 0.26.5-1.fc44, 0.26.2-2) | Tested on v0.6.0 | Same |
 | OpenSSH, Java SunPKCS11, OpenVPN, curl, Thunderbird, systemd-cryptenroll, git signing, Vault/K8s integrations | Not yet | No recorded runs |
 
 Pins are version-specific: a new tool release needs a new pin before

@@ -1,6 +1,6 @@
 {
   "limit": 1000000,
-  "min_headroom_percent": 5,
+  "min_headroom_percent": 25,
   "programs": {
     "counter-counts/dl_debug_state": {
       "v6.12.111": 6537,

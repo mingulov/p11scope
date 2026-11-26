@@ -3286,6 +3286,7 @@ class _SwitchConsumer(Consumer):
         self.flag_branches = {}
         self.armed_branches = {}
         self.stored_branches = {}
+        self.stored_gating_loads = {}
 
     def transfer(self, pc, incoming):
         state = super().transfer(pc, incoming)
@@ -3295,6 +3296,18 @@ class _SwitchConsumer(Consumer):
                 state["r0"] = ("scope_flags", self.switch_identity)
             elif target.endswith("p11_owner_start_get"):
                 state["r0"] = ("owned", pc, 0)
+            elif target.endswith("p11_owner_start_begin"):
+                state["r0"] = ("owned", pc, 0)
+            elif target.endswith("p11_owner_start_remove") or target.endswith(
+                    "p11_owner_start_remove_reason"):
+                # Mirror the base lifetime rule: a removed row is dead,
+                # so owned tokens stop resolving (a store through a
+                # removed row's pointer must not count as a producer).
+                # Entries begin a single row (pinned by the producer
+                # proof), so dropping every owned token here is precise.
+                for key in list(state):
+                    if isinstance(state[key], tuple) and state[key] and state[key][0] == "owned":
+                        del state[key]
             return state
         if match := LOAD.fullmatch(self.text[pc]):
             dst, width, base, sign, offset = match.groups()
@@ -3306,7 +3319,7 @@ class _SwitchConsumer(Consumer):
             # entry-stored count-only bit; returns gate on it.
             if (width == "32" and sign == "+" and offset == "100" and raw
                     and raw[0] == "owned" and raw[2] == 0):
-                state[reg(dst)] = ("stored_flag", self.switch_identity)
+                state[reg(dst)] = ("stored_flag", self.switch_identity, pc)
             return state
         # Masked flag tests: unlike the raw switch cell (pure 0/nonzero,
         # never folded), bitfield flags must mask before testing. The
@@ -3319,7 +3332,7 @@ class _SwitchConsumer(Consumer):
             if old and old[0] == "scope_flags":
                 state[reg(match[1])] = ("scope_flags_masked", mask)
             elif old and old[0] == "stored_flag":
-                state[reg(match[1])] = ("stored_flag_masked", mask)
+                state[reg(match[1])] = ("stored_flag_masked", mask, old[2])
         # Bitwise/arithmetic folding over a gated selector distributes
         # over its set/unset values. The raw flag never folds (a masked
         # flag would mis-test nonzero cells); only ==/!= 0 refines it.
@@ -3478,6 +3491,7 @@ class _SwitchConsumer(Consumer):
             target = D.relative_target(pc, self.text[pc])
             fall = next(s for s in self.graph[pc] if s != target)
             self.stored_branches[pc] = (target, fall) if op == "!=" else (fall, target)
+            self.stored_gating_loads[pc] = left[2]
             state[("stored",)] = ("stored", "set" if is_set else "unset")
             return
         if (left and left[0] == "switch_gated" and right and right[0] == "constant"
@@ -3490,6 +3504,305 @@ class _SwitchConsumer(Consumer):
             elif sat_unset and not sat_set:
                 set_edge(not is_taken)
             return
+
+
+def _capture_bit8(fact):
+    """Bit 8 of a value fact: 1 (set), 0 (clear) or None (unknown)."""
+    if not isinstance(fact, tuple) or not fact:
+        return None
+    if fact[0] == "constant":
+        return (fact[1] >> 8) & 1
+    if fact[0] == "finite":
+        bits = {(n >> 8) & 1 for n in fact[1]}
+        return bits.pop() if len(bits) == 1 else None
+    if fact[0] == "switch_gated":
+        bits = {(fact[1] >> 8) & 1, (fact[2] >> 8) & 1}
+        return bits.pop() if len(bits) == 1 else None
+    return None
+
+
+def _writes_reg(text, digits):
+    """Whether a decoded instruction writes r<digits> (or w<digits>)."""
+    return re.search(rf"(?:^|\s)[rw]{digits}\b\s*(?:(?<!=)=(?!=)|\+=|-=|\*=|/=|&=|\|=|\^=|<<=|>>=)",
+                     text) is not None
+
+
+def owner_key_shape_contract(facts, begin_pc, identity, label):
+    """Pin the owner-row key struct: pid_tgid + cookie low word + zero."""
+    key = facts.get(begin_pc, {}).get("r1")
+    require(isinstance(key, tuple) and key[0] == "stack",
+            label + ": owner key is a caller stack struct")
+    state = facts.get(begin_pc, {})
+    require(state.get(("stack", key[1], 8)) == ("pid_tgid", identity),
+            label + ": owner key carries pid_tgid")
+    require(state.get(("stack", key[1] + 8, 4)) == ("low", identity),
+            label + ": owner key carries the cookie low word")
+    require(state.get(("stack", key[1] + 12, 4)) == ("constant", 0),
+            label + ": owner key carries the zero word")
+    return key[1]
+
+
+def _classify_capture_store(consumer, facts, store_pc, source, owner):
+    """Split a +0x100 store into RMW (load-fed mask chain) or initial.
+
+    Walks back over the value register: a straight-line chain of &= / |=
+    ending in a load from the same owned row's +0x100 is
+    read-modify-write (returns the mask ops); anything else (const def,
+    call result, other load, crossed branch/call) is an initial
+    full-word store.
+    """
+    if not re.fullmatch(r"[rw]\d+", source):
+        return ("initial", [])
+    digits = re.fullmatch(r"[rw](\d+)", source).group(1)
+    rv = "r" + digits
+    pcs = [pc for pc, _ in consumer.insns]
+    pos = {pc: i for i, pc in enumerate(pcs)}
+    rmw_op = re.compile(r"([rw]\d+) (&=|\|=) ([rw]\d+|-?0x[0-9a-f]+)")
+    ops, terminal = [], None
+    for q in reversed(pcs[:pos[store_pc]]):
+        text = consumer.text[q]
+        if text.startswith("call "):
+            if int(digits) <= 5:
+                terminal = ("call", q)
+                break
+            continue
+        if BRANCH.fullmatch(text) or text.startswith("goto "):
+            terminal = ("branch", q)
+            break
+        op = rmw_op.fullmatch(text)
+        if op and reg(op[1]) == rv:
+            ops.append((q, op[2], op[3]))
+            continue
+        if _writes_reg(text, digits):
+            terminal = ("def", q, text)
+            break
+    if terminal is not None and terminal[0] == "def":
+        load = LOAD.fullmatch(terminal[2])
+        if load:
+            dst, width, base, sign, offset = load.groups()
+            if (reg(dst) == rv and width == "32" and sign == "+" and offset == "100"
+                    and address(facts.get(terminal[1], {}), base, sign, offset)
+                    == ("owned", owner, 0x100)):
+                return ("rmw", ops)
+    return ("initial", [])
+
+
+def _require_rmw_preserves(consumer, facts, ops, label):
+    """Pin a read-modify-write mask chain to preserve bit 8."""
+    for q, op, operand in ops:
+        if re.fullmatch(r"-?0x[0-9a-f]+", operand):
+            mask = ("constant", int(operand, 16))
+        else:
+            mask = facts.get(q, {}).get(reg(operand))
+        bit = _capture_bit8(mask)
+        require(bit is not None and ((op == "|=" and bit == 0)
+                                     or (op == "&=" and bit == 1)),
+                consumer.label(q) + label)
+
+
+def producer_store_contract(prog, consumer, facts, identity):
+    """Prove the entry stores the switch-gated bit to START +0x100.
+
+    Cross-probe flow, producer half: the entry's owned START row must
+    carry (switch-set ? 0x100 : 0) in its capture word (CallStart.capture
+    at +0x100) on every row-bearing path, so the stored-gated consumers
+    resolve the entry-observed bit. Three pins: the producing begin
+    resolves its row by the owner key (pid_tgid + cookie low word +
+    zero); every initial +0x100 store (value independent of +0x100
+    loads) writes the gated join over a diamond testing a correlated
+    set->1/unset->0 selector, with matching arm polarity; every
+    read-modify-write +0x100 store preserves bit 8 through a
+    straight-line mask chain and is dominated by an initial store. The
+    recorded flag branches must test one shared cell value, which is
+    what the selector correlation means.
+    Returns the producer inventory the tests pin.
+    """
+    label = consumer.name
+    begins = [pc for pc, target in consumer.calls.items()
+              if target.endswith("p11_owner_start_begin")]
+    require(len(begins) == 1,
+            label + ": producer requires exactly one producing begin")
+    begin = begins[0]
+    key_base = owner_key_shape_contract(facts, begin, identity, consumer.label(begin))
+    stores = []
+    for pc, text in consumer.insns:
+        match = STORE.fullmatch(text)
+        if not match or match[1] != "32":
+            continue
+        if address(facts.get(pc, {}), match[2], match[3], match[4]) == ("owned", begin, 0x100):
+            stores.append((pc, match[5]))
+    require(stores, label + ": producer requires a START +0x100 store")
+    pcs = [pc for pc, _ in consumer.insns]
+    pos = {pc: i for i, pc in enumerate(pcs)}
+    initial, rmw, diamonds = [], [], {}
+    for store_pc, source in stores:
+        kind, ops = _classify_capture_store(consumer, facts, store_pc, source, begin)
+        if kind == "rmw":
+            _require_rmw_preserves(consumer, facts, ops,
+                                   ": producer read-modify-write preserves the stored bit")
+            rmw.append(store_pc)
+            continue
+        initial.append(store_pc)
+    for store_pc in initial:
+        source = next(source for pc, source in stores if pc == store_pc)
+        rv = "r" + re.fullmatch(r"[rw](\d+)", source).group(1) if re.fullmatch(r"[rw]\d+", source) else None
+        val = facts.get(store_pc, {}).get(rv) if rv else ("constant", int(source, 16))
+        if val == ("switch_gated", 0x100, 0):
+            diamonds[store_pc] = {"diamond": None, "flag": None, "correlated": True}
+            continue
+        require(isinstance(val, tuple) and val and val[0] == "finite"
+                and val[1] == frozenset({0, 0x100}),
+                consumer.label(store_pc) + ": producer stores the 0/0x100 join")
+        digits = re.fullmatch(r"[rw](\d+)", source).group(1)
+        rv = "r" + digits
+        const_write = re.compile(rf"[rw]{digits} = (-?0x[0-9a-f]+)")
+        # Side evidence: the recorded flag branches testing the raw
+        # cell form one consistency group (same register, operator
+        # and zero comparison, same reaching cell load, no clobber on
+        # any path between). Feasible paths agree within the group;
+        # mixed set/unset evidence is infeasible and excluded below.
+        groups = {}
+        for fpc in prog.flag_branches:
+            fbranch = BRANCH.fullmatch(consumer.text[fpc])
+            if not fbranch:
+                continue
+            freg, fop, frhs = fbranch.groups()
+            if fop not in ("==", "!=") or frhs != "0x0":
+                continue
+            groups.setdefault((reg(freg), fop), []).append(fpc)
+        require(len(groups) == 1,
+                label + ": producer requires one flag consistency group")
+        (greg, _gop), members = next(iter(groups.items()))
+        gx = int(greg[1:])
+        members = sorted(members)
+        for first, second in zip(members, members[1:]):
+            between = [wpc for wpc, wtext in consumer.insns
+                       if _writes_reg(wtext, str(gx))
+                       and wpc in D.reachable(consumer.graph, [first])
+                       and second in D.reachable(consumer.graph, [wpc])]
+            require(not between,
+                    consumer.label(second) + ": producer flag group shares one cell value")
+            if gx <= 5:
+                calls_between = [wpc for wpc, wtext in consumer.insns
+                                 if wtext.startswith("call ")
+                                 and wpc in D.reachable(consumer.graph, [first])
+                                 and second in D.reachable(consumer.graph, [wpc])]
+                require(not calls_between,
+                        consumer.label(second) + ": producer flag group shares one cell value")
+        for fpc in members:
+            f_taken = D.relative_target(fpc, consumer.text[fpc])
+            f_falls = [s for s in consumer.graph.get(fpc, []) if s != f_taken]
+            require(len(f_falls) == 1 and f_falls[0] != f_taken,
+                    consumer.label(fpc) + ": producer flag branch splits")
+        accepted = []
+        for dpc, dtext in consumer.insns:
+            branch = BRANCH.fullmatch(dtext)
+            if not branch:
+                continue
+            dreg, dop, drhs = branch.groups()
+            if dop not in ("==", "!=") or drhs != "0x0":
+                continue
+            taken = D.relative_target(dpc, dtext)
+            falls = [s for s in consumer.graph.get(dpc, []) if s != taken]
+            if len(falls) != 1:
+                continue
+            fall = falls[0]
+            reach_taken = set(D.reachable(consumer.graph, [taken]))
+            reach_fall = set(D.reachable(consumer.graph, [fall]))
+            if store_pc not in reach_taken or store_pc not in reach_fall:
+                continue
+            # The diamond tests rX = rY & 1 with rY in {0, 1}: the two
+            # nearest rX definitions must be the mask and the move, in
+            # that order, with no call or branch crossed.
+            dx = reg(dreg)
+            touches = []
+            for q in reversed(pcs[:pos[dpc]]):
+                text = consumer.text[q]
+                if text.startswith("call ") or BRANCH.fullmatch(text) or text.startswith("goto "):
+                    break
+                if _writes_reg(text, dx[1:]):
+                    touches.append((q, text))
+                    if len(touches) == 2:
+                        break
+            if len(touches) != 2:
+                continue
+            mask_match = re.fullmatch(r"[rw]\d+ &= (-?0x[0-9a-f]+)", touches[0][1])
+            mov_match = re.fullmatch(r"([rw]\d+) = ([rw]\d+)", touches[1][1])
+            if (not mask_match or mask_match[1] not in ("0x1", "0x01")
+                    or not mov_match or reg(mov_match[1]) != dx):
+                continue
+            ry = reg(mov_match[2])
+            ry_digits = ry[1:]
+            # The selector must already be correlated set->1/unset->0
+            # by the join analysis; a merely finite selector proves no
+            # correlation and fails closed.
+            if facts.get(dpc, {}).get(ry) != ("switch_gated", 1, 0):
+                continue
+            # No rY write strictly between the move and the store: the
+            # correlated value is the tested value.
+            mid = [q for q in range(touches[1][0] + 1, store_pc)
+                   if q in consumer.text and (_writes_reg(consumer.text[q], ry_digits)
+                                              or (int(ry_digits) <= 5
+                                                  and consumer.text[q].startswith("call ")))]
+            if mid:
+                continue
+            arm_taken, arm_fall, shadowed = [], [], False
+            for wpc, wtext in consumer.insns:
+                const = const_write.fullmatch(wtext)
+                if not const or store_pc not in D.reachable(consumer.graph, [wpc]):
+                    continue
+                in_taken, in_fall = wpc in reach_taken, wpc in reach_fall
+                if in_taken and not in_fall:
+                    arm_taken.append((wpc, int(const[1], 16) & 0xffffffff))
+                elif in_fall and not in_taken:
+                    arm_fall.append((wpc, int(const[1], 16) & 0xffffffff))
+                elif in_taken and in_fall:
+                    shadowed = True
+            if shadowed or len(arm_taken) > 1 or len(arm_fall) > 1:
+                continue
+            incoming = facts.get(dpc, {}).get(rv)
+            pre = (incoming[1] & 0xffffffff
+                   if isinstance(incoming, tuple) and incoming and incoming[0] == "constant"
+                   else None)
+            const_taken = arm_taken[0][1] if arm_taken else pre
+            const_fall = arm_fall[0][1] if arm_fall else pre
+            if const_taken is None or const_fall is None:
+                continue
+            if (const_taken == 0x100) != (dop == "!=") or (const_fall == 0x100) != (dop == "=="):
+                continue
+            accepted.append({"diamond": dpc, "taken_value": const_taken, "fall_value": const_fall,
+                             "selector": ry, "correlated": True})
+            break
+        require(accepted, consumer.label(store_pc) + ": producer join is switch-gated")
+        diamonds[store_pc] = accepted[0]
+    entry = consumer.insns[0][0]
+    for store_pc in rmw:
+        require(store_pc not in D.reachable(consumer.graph, [entry], blocked=set(initial)),
+                consumer.label(store_pc) + ": producer read-modify-write follows an initial store")
+    return {"producer_begin": begin, "producer_key_base": key_base,
+            "producer_initial_stores": sorted(initial),
+            "producer_rmw_stores": sorted(rmw), "producer_diamonds": diamonds}
+
+
+def stored_handoff_contract(caller, facts, call_pc, identity):
+    """Prove a caller hands its resolved START row to a stored consumer.
+
+    Cross-probe flow, ownership half: the r3 argument at the call must
+    be the owned row of the caller's own begin/get, resolved by the
+    owner key (pid_tgid + cookie low word + zero) -- the same key shape
+    the producer's begin uses, so both ends name the same row. Returns
+    the resolving call pc the consumer proof must be seeded with.
+    """
+    resolvers = [pc for pc, target in caller.calls.items()
+                 if target.endswith("p11_owner_start_begin") or target.endswith("p11_owner_start_get")]
+    require(resolvers, caller.name + ": handoff requires a resolving begin/get")
+    row = facts.get(call_pc, {}).get("r3")
+    owners = [pc for pc in resolvers if row == ("owned", pc, 0)]
+    require(len(owners) == 1,
+            caller.label(call_pc) + ": handoff passes the resolved row as r3")
+    key_base = owner_key_shape_contract(facts, owners[0], identity, caller.label(owners[0]))
+    return {"handoff_owner": owners[0], "handoff_key_base": key_base,
+            "handoff_resolvers": sorted(resolvers)}
 
 
 def descriptor_source_contract(consumer, variant, blocks, initial=None, outlined=False,
@@ -3537,6 +3850,25 @@ def descriptor_source_contract(consumer, variant, blocks, initial=None, outlined
     gate_key = ("stored",) if gate == "stored" else ("switch",)
     gate_off = ("stored", "unset") if gate == "stored" else ("switch", "unset")
     gate_branches = prog.stored_branches if gate == "stored" else prog.flag_branches
+    stored_rmw = []
+    if gate == "stored":
+        # The gated word is entry-written and return-read. A stored
+        # consumer may only read-modify-write it preserving bit 8 (a
+        # later reader of the same row, length before full, must see
+        # the entry's bit); a full-word overwrite fails outright.
+        for pc, text in consumer.insns:
+            match = STORE.fullmatch(text)
+            if not match or match[1] != "32":
+                continue
+            addr = address(facts.get(pc, {}), match[2], match[3], match[4])
+            if not addr or addr[0] != "owned" or addr[2] != 0x100:
+                continue
+            kind, ops = _classify_capture_store(consumer, facts, pc, match[5], addr[1])
+            require(kind == "rmw",
+                    consumer.label(pc) + ": stored-bit consumers must not overwrite the gated word")
+            _require_rmw_preserves(consumer, facts, ops,
+                                   ": stored read-modify-write preserves the gated bit")
+            stored_rmw.append(pc)
     lookups = [pc for pc, text in consumer.insns
                if pc in consumer.helper and text == "call 0x1"
                and facts0.get(pc, {}).get("r1") == ("map", "DESCRIPTORS")]
@@ -3572,12 +3904,20 @@ def descriptor_source_contract(consumer, variant, blocks, initial=None, outlined
     require(not set_reads,
             consumer.name + ": descriptor source set arm reads arguments: "
             + ", ".join(f"{pc} {kind} {target}" for pc, kind, target in sorted(set_reads)))
+    producer = producer_store_contract(prog, consumer, facts, identity) if gate == "live" else {}
     return {"descriptor_source": "count_only_gated", "switch_lookups": switches,
             "flag_branches": sorted(prog.flag_branches), "descriptors_lookups": lookups,
             "object_marker_lookups": obj_lookups, "object_marker_calls": marker_calls,
             "set_arm_argument_reads": sorted(set_reads),
             "stored_branches": sorted(prog.stored_branches),
-            "armed_branches": sorted(prog.armed_branches)}
+            "stored_gating_loads": dict(prog.stored_gating_loads),
+            "stored_rmw_stores": sorted(stored_rmw),
+            "armed_branches": sorted(prog.armed_branches),
+            "producer_begin": producer.get("producer_begin"),
+            "producer_key_base": producer.get("producer_key_base"),
+            "producer_initial_stores": producer.get("producer_initial_stores", []),
+            "producer_rmw_stores": producer.get("producer_rmw_stores", []),
+            "producer_diamonds": producer.get("producer_diamonds", {})}
 
 
 ARGUMENT_READER_SUFFIXES = ("capture_scalar", "arg_u64", "read_word", "walk_template",

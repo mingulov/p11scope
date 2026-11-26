@@ -60,7 +60,35 @@ def select_all(fragment=None, exact=None):
     return matches
 
 
-def consumer_case(section, name, lines):
+def stored_handoff_calls():
+    """Every (caller, call_pc, consumer) handoff into a stored consumer."""
+    split = CHECKER["sections"](DISASSEMBLY)
+    text = CHECKER["joined"](split, "uretprobe", ".text")
+    return sorted((caller, pc, target)
+                  for caller, _, pc, target in CHECKER["D"].internal_call_targets(text)
+                  if target is not None and (ORDINARY_RETURN_FRAGMENT in target
+                                              or OBJECT_RETURN_FRAGMENT in target))
+
+
+def handoff_case(section, caller, call_pc, disassembly=None):
+    """Prove caller hands its resolved row at call_pc; return the owner."""
+    global DISASSEMBLY
+    saved, DISASSEMBLY = DISASSEMBLY, DISASSEMBLY if disassembly is None else disassembly
+    try:
+        split = CHECKER["sections"](DISASSEMBLY)
+        text = CHECKER["joined"](split, section, ".text")
+        calls = {pc: target for caller_, _, pc, target in CHECKER["D"].internal_call_targets(text)
+                 if caller_ == caller and target is not None}
+        lines = CHECKER["D"].function_blocks(split[section])[caller]
+        consumer = CHECKER["_SwitchConsumer"](section, caller, lines, calls, set(), (section, caller))
+        facts = consumer.facts()
+        report = CHECKER["stored_handoff_contract"](consumer, facts, call_pc, (section, caller))
+        return report, consumer, facts
+    finally:
+        DISASSEMBLY = saved
+
+
+def consumer_case(section, name, lines, owned_token=7):
     split = CHECKER["sections"](DISASSEMBLY)
     text = CHECKER["joined"](split, section) if section == ".text" else CHECKER["joined"](split, section, ".text")
     calls = {pc: target for caller, _, pc, target in CHECKER["D"].internal_call_targets(text) if caller == name and target is not None}
@@ -74,14 +102,15 @@ def consumer_case(section, name, lines):
     # the owned row for the stored-bit proof either way.
     has_start_param = outlined or ORDINARY_RETURN_FRAGMENT in name
     initial = {"r1": ("context", 0), "r2": ("external_key", ("uretprobe", RETURN_ROOT), 0),
-        "r3": ("owned", 7, 0), "r4": ("scope_flags", ("uretprobe", RETURN_ROOT)),
+        "r3": ("owned", owned_token, 0), "r4": ("scope_flags", ("uretprobe", RETURN_ROOT)),
         "r5": ("constant", 0), "r10": ("stack", 0)} if has_start_param else None
     return cls(section, name, lines, calls), initial, CHECKER["D"].function_blocks(split[".text"]), outlined
 
 
-def descriptor_source_case(section, name, lines, disassembly=None, gate="live"):
+def descriptor_source_case(section, name, lines, disassembly=None, gate="live", owned_token=7):
     if disassembly is None:
-        consumer, initial, blocks, outlined = consumer_case(section, name, lines)
+        consumer, initial, blocks, outlined = consumer_case(section, name, lines,
+                                                            owned_token=owned_token)
         return CHECKER["descriptor_source_contract"](consumer, None, blocks, initial, outlined,
                                                       gate=gate)
     global DISASSEMBLY
@@ -89,7 +118,8 @@ def descriptor_source_case(section, name, lines, disassembly=None, gate="live"):
     try:
         split = CHECKER["sections"](DISASSEMBLY)
         mutated = CHECKER["D"].function_blocks(split[section])[name]
-        consumer, initial, blocks, outlined = consumer_case(section, name, mutated)
+        consumer, initial, blocks, outlined = consumer_case(section, name, mutated,
+                                                            owned_token=owned_token)
         return CHECKER["descriptor_source_contract"](consumer, None, blocks, initial, outlined,
                                                       gate=gate)
     finally:
@@ -211,6 +241,73 @@ class JournalDescriptorSourceTests(unittest.TestCase):
             with self.subTest(control=control), self.assertRaisesRegex(RuntimeError, "descriptor source"):
                 descriptor_source_case(section, name, lines,
                                        mutate(DISASSEMBLY, name, pc, old, new))
+        # Producer twins: the entry must store the switch-gated bit.
+        store = report["producer_initial_stores"][0]
+        store_text = consumer.text[store]
+        diamond = report["producer_diamonds"][store]["diamond"]
+        diamond_text = consumer.text[diamond]
+        diamond_flipped = diamond_text.replace("!=", "==", 1) \
+            if "!=" in diamond_text else diamond_text.replace("==", "!=", 1)
+        self.assertNotEqual(diamond_flipped, diamond_text)
+        arm_zero = next(pc for pc in sorted(consumer.graph.get(diamond, []))
+                        if consumer.text[pc].endswith("= 0x0"))
+        rmw = report["producer_rmw_stores"][0]
+        rmw_value = re.fullmatch(r"\*\(u32 \*\)\(r\d+ [+-] 0x[0-9a-f]+\) = ([rw]\d+)",
+                                 consumer.text[rmw]).group(1)
+        rmw_digits = re.fullmatch(r"[rw](\d+)", rmw_value).group(1)
+        rmw_mask = max(pc for pc, text in consumer.insns if pc < rmw
+                       and re.fullmatch(rf"[rw]{rmw_digits} (\|=|&=) (-?0x[0-9a-f]+)", text))
+        rmw_mask_text = consumer.text[rmw_mask]
+        rmw_op, rmw_const = re.fullmatch(r"[rw]\d+ (\|=|&=) (-?0x[0-9a-f]+)",
+                                         rmw_mask_text).groups()
+        rmw_bad = (int(rmw_const, 16) | 0x100) if rmw_op == "|=" \
+            else (int(rmw_const, 16) & ~0x100)
+        self.assertNotEqual(rmw_bad & 0x100, int(rmw_const, 16) & 0x100)
+        begin = report["producer_begin"]
+        begin_text = consumer.text[begin]
+        self.assertTrue(begin_text.startswith("call "))
+        begin_row = next(pc for pc, text in consumer.insns if pc > begin
+                         and re.fullmatch(r"r\d+ = r0", text))
+        key_base = report["producer_key_base"]
+        key_slot = f"*(u32 *)(r10 - {-(key_base + 8):#x})"
+        key_writes = [pc for pc, text in consumer.insns if text.startswith(key_slot + " = ")]
+        key_feeding = [key for key in key_writes
+                       if begin in CHECKER["D"].reachable(
+                               consumer.graph,
+                               [s for s in consumer.graph.get(key, []) if s != key],
+                               blocked=set(key_writes) - {key})]
+        self.assertTrue(key_feeding, "the begin key has a feeding write")
+        flags = sorted(report["flag_branches"])
+        pair_mid = min(pc for pc in consumer.text if flags[0] < pc < flags[-1])
+        producer_cases = [
+            ("producer store removed", store, store_text, "r0 = 0x0"),
+            ("producer store wrong offset", store, store_text,
+             store_text.replace("0x100", "0x104", 1)),
+            ("producer store wrong source", store, store_text,
+             re.sub(r"= w\d+$", "= w0", store_text)),
+            ("producer arm not gated", arm_zero, consumer.text[arm_zero],
+             consumer.text[arm_zero].replace("= 0x0", "= 0x100", 1)),
+            ("producer diamond polarity flipped", diamond, diamond_text, diamond_flipped),
+            ("producer rmw clobbers bit8", rmw_mask, rmw_mask_text,
+             re.sub(r"(-?0x[0-9a-f]+)$", f"{rmw_bad:#x}", rmw_mask_text)),
+            ("producer row zeroed", begin_row, consumer.text[begin_row],
+             re.sub(r"= r0$", "= 0x0", consumer.text[begin_row])),
+            ("producer begin removed", begin, begin_text, "r0 = 0x0"),
+            ("producer flag pair clobbered", pair_mid, consumer.text[pair_mid], "r1 = r1"),
+        ]
+        for control, pc, old, new in producer_cases:
+            with self.subTest(control=control), self.assertRaisesRegex(RuntimeError, "producer|owner key"):
+                descriptor_source_case(section, name, lines,
+                                       mutate(DISASSEMBLY, name, pc, old, new))
+        for key in key_feeding:
+            key_old = consumer.text[key]
+            key_source = key_old.rsplit(" = ", 1)[1]
+            key_new_source = "w0" if key_source != "w0" else "w1"
+            with self.subTest(control="producer key cookie corrupted", key=key), \
+                    self.assertRaisesRegex(RuntimeError, "owner key carries"):
+                descriptor_source_case(section, name, lines,
+                                       mutate(DISASSEMBLY, name, key, key_old,
+                                              key_slot + " = " + key_new_source))
 
     def test_journal_stored_removal_rejects_the_return_proof(self):
         """Stored-bit removal, polarity flip and mask change reject the return proof."""
@@ -237,6 +334,33 @@ class JournalDescriptorSourceTests(unittest.TestCase):
                                 self.assertRaisesRegex(RuntimeError, "descriptor source"):
                             descriptor_source_case(section, name, lines, gate="stored",
                                                    disassembly=mutate(DISASSEMBLY, name, pc, old, new))
+                    # P6: the return must read the produced word (+0x100).
+                    # Twin every gating load the proof recorded: reading
+                    # +0x104 instead must fail the stored proof.
+                    gating = sorted(set(report["stored_gating_loads"].values()))
+                    self.assertTrue(gating, "the stored proof records its gating loads")
+                    for load_pc in gating:
+                        load_text = consumer.text[load_pc]
+                        self.assertIn("+ 0x100", load_text)
+                        with self.subTest(control="stored read different word",
+                                          load=load_pc), \
+                                self.assertRaisesRegex(RuntimeError, "descriptor source"):
+                            descriptor_source_case(
+                                section, name, lines, gate="stored",
+                                disassembly=mutate(DISASSEMBLY, name, load_pc, load_text,
+                                                   load_text.replace("0x100", "0x104", 1)))
+                        # P8: a stored consumer must not write the word it
+                        # gates on (flip the gating load into a store).
+                        dst, _, body = load_text.partition(" = ")
+                        flipped_store = body + " = " + dst
+                        self.assertTrue(flipped_store.startswith("*(u32 *)"))
+                        with self.subTest(control="stored consumer writes the gated word",
+                                          load=load_pc), \
+                                self.assertRaisesRegex(RuntimeError, "must not overwrite the gated word"):
+                            descriptor_source_case(
+                                section, name, lines, gate="stored",
+                                disassembly=mutate(DISASSEMBLY, name, load_pc, load_text,
+                                                   flipped_store))
 
     def test_journal_return_reread_fails_the_stored_proof(self):
         """A return that re-reads the live cell fails the new proof."""
@@ -275,6 +399,49 @@ class JournalDescriptorSourceTests(unittest.TestCase):
                 if "SLOT_COUNT_ONLY" in targets:
                     readers.add(name)
         self.assertEqual(readers, proven)
+
+    def test_journal_stored_handoff_binds_the_owner_row(self):
+        """Every return call hands the caller's key-resolved START row."""
+        calls = stored_handoff_calls()
+        self.assertEqual(len(calls), 6, "base x2 + length x4 handoffs")
+        keyed = set()
+        for caller, call_pc, target in calls:
+            with self.subTest(caller=caller, call=call_pc):
+                handoff, consumer, _ = handoff_case("uretprobe", caller, call_pc)
+                owner = handoff["handoff_owner"]
+                fragment = ORDINARY_RETURN_FRAGMENT if ORDINARY_RETURN_FRAGMENT in target \
+                    else OBJECT_RETURN_FRAGMENT
+                section, name, lines = next(match for match in select_all(fragment=fragment)
+                                            if match[1] == target)
+                report = descriptor_source_case(section, name, lines, gate="stored",
+                                                owned_token=owner)
+                self.assertEqual(report["descriptor_source"], "count_only_gated")
+                mov = max(pc for pc, text in consumer.insns if pc < call_pc
+                          and text.startswith("r3 = "))
+                with self.subTest(control="wrong row handed"), \
+                        self.assertRaisesRegex(RuntimeError, "handoff passes the resolved row"):
+                    handoff_case("uretprobe", caller, call_pc,
+                                 mutate(DISASSEMBLY, caller, mov, consumer.text[mov], "r3 = r1"))
+                if (caller, owner) not in keyed:
+                    keyed.add((caller, owner))
+                    slot = f"*(u32 *)(r10 - {-(handoff['handoff_key_base'] + 8):#x})"
+                    writes = [pc for pc, text in consumer.insns
+                              if text.startswith(slot + " = ")]
+                    feeding = [key for key in writes
+                               if owner in CHECKER["D"].reachable(
+                                       consumer.graph,
+                                       [s for s in consumer.graph.get(key, []) if s != key],
+                                       blocked=set(writes) - {key})]
+                    self.assertTrue(feeding, "the get key has a feeding write")
+                    for key in feeding:
+                        key_old = consumer.text[key]
+                        key_source = key_old.rsplit(" = ", 1)[1]
+                        key_new = "w0" if key_source != "w0" else "w1"
+                        with self.subTest(control="key cookie corrupted", key=key), \
+                                self.assertRaisesRegex(RuntimeError, "owner key carries"):
+                            handoff_case("uretprobe", caller, call_pc,
+                                         mutate(DISASSEMBLY, caller, key, key_old,
+                                                slot + " = " + key_new))
 
     def test_mutate_helper_rejects_truncation(self):
         """The mutation helper keeps the whole object: a dropped suffix

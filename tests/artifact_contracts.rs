@@ -1757,7 +1757,10 @@ fn assert_static_descriptor_cookie_contract(
             "template-second START slot",
         ),
         ("owned_start_mut(&key)", "template-second START lookup"),
-        ("slot_count_only(slot)", "template-second count-only switch"),
+        (
+            "capture::switched_at_entry(start.capture)",
+            "template-second stored count-only bit",
+        ),
         ("semantics_of(&ctx)", "template-second descriptor consumer"),
     ] {
         require_contract_marker(template_second, marker, contract)?;
@@ -1808,7 +1811,10 @@ fn assert_static_descriptor_cookie_contract(
             "(*raw).base.event),\n                &*start,\n                key.slot,\n                &facts,",
             "object Event.slot",
         ),
-        ("slot_count_only(slot_of(ctx))", "return count-only switch"),
+        (
+            "capture::switched_at_entry(start.capture)",
+            "return stored count-only bit",
+        ),
         ("semantics_of(ctx)", "return descriptor consumer"),
     ] {
         require_contract_marker(returned, marker, contract)?;

@@ -3281,21 +3281,19 @@ fn p11_entry_template_second_impl(ctx: ProbeContext) -> u32 {
         bump_evidence(EVIDENCE_TEMPLATE_TAIL_FAILURES);
         return 0;
     };
+    // SAFETY: START owns this per-thread/per-slot value until the return
+    // probe removes it; the primary entry program has already inserted it.
+    let start = unsafe { &mut *start };
     // In-place downgrade (A′): the pair continuation narrows with the
-    // same switch the pair entry read. This second read is safe only
-    // because downgrade_in_place refuses unsafe-decoder builds (the
-    // sole switch writer): no flip can land between the pair's read
-    // and this one. A future relaxation of that refusal must thread
-    // the pair's effective bit through START instead of re-reading,
-    // or the call splits across the flip.
-    let semantics = if slot_count_only(slot) {
+    // bit the pair entry stored in START, never a re-read, so a flip
+    // between the pair's read and this one cannot split the call.
+    // The unsafe-decoder refusal in downgrade_in_place stays as
+    // defense in depth.
+    let semantics = if capture::switched_at_entry(start.capture) {
         SlotSemantics::COUNT_ONLY
     } else {
         semantics_of(&ctx)
     };
-    // SAFETY: START owns this per-thread/per-slot value until the return
-    // probe removes it; the primary entry program has already inserted it.
-    let start = unsafe { &mut *start };
     if let Some(template) = capture_scalar(&ctx, semantics.template1_arg, layout, start) {
         if let Some(count) = capture_scalar(&ctx, semantics.template_count1_arg, layout, start) {
             walk_template::<false, true>(template, count, layout, start);
@@ -4113,6 +4111,9 @@ fn p11_entry_impl<const TEMPLATE_MODE: u8, const ENTRY_ABI: u8, const JOURNAL: b
     // In-place downgrade (A′): one switch read per call. A set switch
     // narrows this call to count-only (effective descriptor 0) although
     // the link cookie still names the downgraded semantic descriptor.
+    // The observed bit is stored in START below: the return resolves
+    // the stored bit, never a re-read, so a flip between entry and
+    // return cannot split the call.
     let count_only = slot_count_only(slot);
     if flags & FLAG_POLICY_ALLOWLISTED != 0 {
         seed.object_required = if count_only {
@@ -4144,7 +4145,8 @@ fn p11_entry_impl<const TEMPLATE_MODE: u8, const ENTRY_ABI: u8, const JOURNAL: b
     start.mechanism = MECH_NONE;
     start.user_type = USER_TYPE_NONE;
     start.shape = shape::NONE;
-    start.capture = capture::MECHANISM_NONE | capture::OUTPUT_NONE;
+    start.capture =
+        capture::MECHANISM_NONE | capture::OUTPUT_NONE | capture::switched_flag(count_only);
     start.target_function = FUNCTION_NONE;
 
     // Materialized late on purpose: its fields stay out of entry's live set
@@ -4726,18 +4728,21 @@ fn capture_return_facts<const DEFER_ROUTING: bool>(
     layout: LinuxLayout,
     accounting: ReturnAccounting,
 ) -> ReturnEventFacts {
-    // In-place downgrade (A′): a set switch narrows the return facts
-    // to count-only. The object side-row descriptor below still comes
-    // from the link cookie: one link, so the cookie descriptor is the
-    // bound descriptor (object_required - 1), and a mismatch refuses
-    // on the existing fault arm.
-    let semantics = if slot_count_only(slot_of(ctx)) {
+    // In-place downgrade (A′): the return facts narrow exactly
+    // when the entry saw the switch set. The bit comes from START,
+    // never a live re-read, so a flip between entry and return
+    // cannot split the call; the transport bit is masked from the
+    // emitted capture word. The object side-row descriptor below
+    // still comes from the link cookie: one link, so the cookie
+    // descriptor is the bound descriptor (object_required - 1), and
+    // a mismatch refuses on the existing fault arm.
+    let semantics = if capture::switched_at_entry(start.capture) {
         SlotSemantics::COUNT_ONLY
     } else {
         semantics_of(ctx)
     };
     let mut mechanism = start.mechanism;
-    let mut capture_flags = start.capture;
+    let mut capture_flags = capture::without_switch_bit(start.capture);
     if flags & FLAG_POLICY_ALLOWLISTED != 0
         && return_allows_mechanism(accounting.rv)
         && start.mechanism_ptr != 0

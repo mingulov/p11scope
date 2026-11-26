@@ -6,9 +6,7 @@
 //! userspace flip between entry and return must not split the call.
 
 fn fn_body(source: &str, name: &str) -> String {
-    let start = source
-        .find(name)
-        .unwrap_or_else(|| panic!("{name} exists"));
+    let start = source.find(name).unwrap_or_else(|| panic!("{name} exists"));
     let tail = &source[start..];
     let end = tail.find("\n}\n").expect("function ends") + "\n}".len();
     tail[..end].to_string()
@@ -115,11 +113,7 @@ fn return_uses_the_entry_stored_bit_never_a_re_read() {
     assert!(!contract(&tail), "a return that emits the transport bit");
     // A return that stops gating the open-session handle read on the
     // resolved semantics must fail.
-    let tail = body.replacen(
-        "semantics.lifecycle == lifecycle::OPEN_SESSION",
-        "true",
-        1,
-    );
+    let tail = body.replacen("semantics.lifecycle == lifecycle::OPEN_SESSION", "true", 1);
     assert!(
         !contract(&tail),
         "a return that reads the handle regardless of the entry bit"

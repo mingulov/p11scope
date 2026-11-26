@@ -1605,6 +1605,37 @@ pub mod capture {
     /// object); the frozen journal BEGIN `CAPTURE_MASK` refuses it.
     /// Never cleared.
     pub const MECHANISM_UNREGISTERED: u32 = 1 << 7;
+
+    /// The slot's `SLOT_COUNT_ONLY` bit as the entry saw it,
+    /// stored in `CallStart.capture` for the return. Transport-only:
+    /// outside every capture state and flag (all masked comparisons
+    /// keep working with it set) and outside the frozen H7 capture
+    /// mask (a switched call Skips or Gaps in `begin_action`, never
+    /// Call, so the native BEGIN capture check never sees it). The
+    /// return resolves this stored bit and masks it from the emitted
+    /// capture word, so a userspace flip between entry and return
+    /// cannot split the call.
+    pub const COUNT_ONLY_SWITCHED: u32 = 1 << 8;
+
+    /// The stored-bit contribution for an entry that observed
+    /// `switched`: the transport bit, or zero.
+    pub const fn switched_flag(switched: bool) -> u32 {
+        if switched {
+            COUNT_ONLY_SWITCHED
+        } else {
+            0
+        }
+    }
+
+    /// Whether the entry observed the slot switched.
+    pub const fn switched_at_entry(capture: u32) -> bool {
+        capture & COUNT_ONLY_SWITCHED != 0
+    }
+
+    /// The emitted capture word: the transport bit cleared.
+    pub const fn without_switch_bit(capture: u32) -> u32 {
+        capture & !COUNT_ONLY_SWITCHED
+    }
 }
 
 /// Ring buffer capacity in bytes. Must be a power of two and page-aligned.
@@ -4395,15 +4426,7 @@ mod safe_capture {
 
     #[test]
     fn switch_flag_helpers_round_trip_exactly_one_bit() {
-        let mut words = vec![0u32, u32::MAX];
-        for bit in 0..32 {
-            words.push(1 << bit);
-        }
-        words.extend([
-            capture::MECHANISM_VALUE | capture::OUTPUT_NON_NULL | capture::ASYNC_SESSION,
-            capture::MECHANISM_UNREADABLE | capture::ARG_READ_FAILURE,
-        ]);
-        for word in words {
+        fn check(word: u32) {
             let stored = capture::switched_at_entry(word);
             assert_eq!(stored, word & capture::COUNT_ONLY_SWITCHED != 0);
             assert_eq!(
@@ -4420,6 +4443,17 @@ mod safe_capture {
                 capture::without_switch_bit(word) | capture::switched_flag(stored),
                 word
             );
+        }
+        for word in [
+            0u32,
+            u32::MAX,
+            capture::MECHANISM_VALUE | capture::OUTPUT_NON_NULL | capture::ASYNC_SESSION,
+            capture::MECHANISM_UNREADABLE | capture::ARG_READ_FAILURE,
+        ] {
+            check(word);
+        }
+        for bit in 0..32 {
+            check(1 << bit);
         }
     }
 

@@ -354,9 +354,10 @@ fn refusal_block_statements<'a>(lines: &[&'a str], start: usize) -> Option<(Vec<
 /// an unmatched return only for eligible (in-scope) calls, whose
 /// entries could have stashed. Out-of-scope returns — whose entries
 /// never stashed — delete any row silently and return early instead
-/// of polluting the diagnostic. The out-of-scope refusal is the
-/// exact non-negated `scope_auth().is_none()` block ahead of the
-/// unmatched count, and every mutation below must fail it.
+/// of polluting the diagnostic. The out-of-scope refusal reuses the
+/// single first scope evaluation in an exact `if !in_scope` block
+/// ahead of the unmatched count, and every mutation below must fail
+/// it.
 #[test]
 fn info_return_counts_unmatched_only_in_scope() {
     fn body_of(source: &str) -> &str {
@@ -372,23 +373,28 @@ fn info_return_counts_unmatched_only_in_scope() {
     }
     fn contract(body: &str) -> bool {
         let lines: Vec<&str> = body.lines().collect();
-        let scope = lines
+        // One scope evaluation, first: the refusal below reuses it
+        // instead of re-evaluating scope.
+        let scope = lines.iter().position(|line| {
+            is_code(line) && line.trim_start() == "let in_scope = scope_auth().is_some();"
+        });
+        let delete = lines
             .iter()
-            .position(|line| is_code(line) && line.trim_start() == "if scope_auth().is_none() {");
+            .position(|line| is_code(line) && line.trim_start() == "if !in_scope {");
         let unmatched = lines
             .iter()
             .position(|line| is_code(line) && line.contains("INFO_EVIDENCE_UNMATCHED_RETURNS"));
-        let (Some(scope), Some(unmatched)) = (scope, unmatched) else {
+        let (Some(scope), Some(delete), Some(unmatched)) = (scope, delete, unmatched) else {
             return false;
         };
-        if scope >= unmatched {
+        if !(scope < delete && delete < unmatched) {
             return false;
         }
         // The refused block itself deletes and returns early as its
         // direct statements, in order (later deletes — the
         // live-kind gate, the unconditional row delete — do not
         // count), and closes ahead of the unmatched count.
-        let Some((statements, end)) = refusal_block_statements(&lines, scope) else {
+        let Some((statements, end)) = refusal_block_statements(&lines, delete) else {
             return false;
         };
         end < unmatched && statements == ["let _ = INFO_START.remove(&key);", "return 0;"]
@@ -400,16 +406,16 @@ fn info_return_counts_unmatched_only_in_scope() {
         contract(&body),
         "p11_info_return must refuse out-of-scope returns before the unmatched count"
     );
-    // An inverted scope predicate must fail: in-scope calls would
+    // An inverted scope evaluation must fail: in-scope calls would
     // delete silently while out-of-scope calls count.
     let tail = body.replacen(
-        "if scope_auth().is_none() {",
-        "if scope_auth().is_some() {",
+        "let in_scope = scope_auth().is_some();",
+        "let in_scope = scope_auth().is_none();",
         1,
     );
-    assert!(!contract(&tail), "an inverted scope predicate");
+    assert!(!contract(&tail), "an inverted scope evaluation");
     // A scope check that deletes nothing must fail.
-    let scope = body.find("if scope_auth().is_none() {").unwrap();
+    let scope = body.find("if !in_scope {").unwrap();
     let tail = format!(
         "{}{}",
         &body[..scope],
@@ -425,9 +431,9 @@ fn info_return_counts_unmatched_only_in_scope() {
         !contract(&format!("{}{}", &body[..scope], tail)),
         "an out-of-scope path without the early return"
     );
-    // A missing scope check must fail.
-    let tail = body.replacen("if scope_auth().is_none() {", "if false {", 1);
-    assert!(!contract(&tail), "a return without the scope check");
+    // A missing scope evaluation must fail.
+    let tail = body.replacen("    let in_scope = scope_auth().is_some();\n", "", 1);
+    assert!(!contract(&tail), "a return without the scope evaluation");
     // A delete and return nested in a dead branch must fail: the
     // refusal path itself must delete and return, not merely sit
     // near the words.
@@ -441,13 +447,13 @@ fn info_return_counts_unmatched_only_in_scope() {
         !contract(&format!("{}{}", &body[..scope], tail)),
         "an out-of-scope path whose delete and return cannot execute"
     );
-    // A disabled scope check must fail (the exact-condition guard).
+    // A disabled scope evaluation must fail (the exact-condition guard).
     let tail = body.replacen(
-        "if scope_auth().is_none() {",
-        "if scope_auth().is_none() && false {",
+        "let in_scope = scope_auth().is_some();",
+        "let in_scope = scope_auth().is_some() && false;",
         1,
     );
-    assert!(!contract(&tail), "a disabled scope check");
+    assert!(!contract(&tail), "a disabled scope evaluation");
 }
 
 /// Task 7 revocation authority (spec §17.4): the info return
@@ -911,12 +917,12 @@ fn info_return_checks_scope_before_counting_config_or_cookie() {
         let scope = lines.iter().position(|line| {
             is_code(line) && line.trim_start() == "let in_scope = scope_auth().is_some();"
         });
-        let config = lines.iter().position(|line| {
-            is_code(line) && line.contains("USAGE_EVIDENCE_INVALID_CONFIG")
-        });
-        let cookie = lines.iter().position(|line| {
-            is_code(line) && line.contains("USAGE_EVIDENCE_INVALID_COOKIE")
-        });
+        let config = lines
+            .iter()
+            .position(|line| is_code(line) && line.contains("USAGE_EVIDENCE_INVALID_CONFIG"));
+        let cookie = lines
+            .iter()
+            .position(|line| is_code(line) && line.contains("USAGE_EVIDENCE_INVALID_COOKIE"));
         let (Some(scope), Some(config), Some(cookie)) = (scope, config, cookie) else {
             return false;
         };
@@ -939,12 +945,12 @@ fn info_return_checks_scope_before_counting_config_or_cookie() {
         // The out-of-scope refusal deletes silently as its direct
         // statements, in order, and closes ahead of the unmatched
         // count.
-        let delete = lines.iter().position(|line| {
-            is_code(line) && line.trim_start() == "if !in_scope {"
-        });
-        let unmatched = lines.iter().position(|line| {
-            is_code(line) && line.contains("INFO_EVIDENCE_UNMATCHED_RETURNS")
-        });
+        let delete = lines
+            .iter()
+            .position(|line| is_code(line) && line.trim_start() == "if !in_scope {");
+        let unmatched = lines
+            .iter()
+            .position(|line| is_code(line) && line.contains("INFO_EVIDENCE_UNMATCHED_RETURNS"));
         let (Some(delete), Some(unmatched)) = (delete, unmatched) else {
             return false;
         };
@@ -965,11 +971,7 @@ fn info_return_checks_scope_before_counting_config_or_cookie() {
          count only in scope, and delete silently out of scope"
     );
     // A return without the first scope evaluation must fail.
-    let tail = body.replacen(
-        "    let in_scope = scope_auth().is_some();\n",
-        "",
-        1,
-    );
+    let tail = body.replacen("    let in_scope = scope_auth().is_some();\n", "", 1);
     assert!(!contract(&tail), "a return without the first scope check");
     // A scope evaluation after the counted decodes must fail.
     let moved = body.replacen("    let in_scope = scope_auth().is_some();\n", "", 1);

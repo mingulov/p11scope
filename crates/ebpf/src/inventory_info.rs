@@ -170,11 +170,13 @@ fn stash_info_entry(ctx: &ProbeContext, endpoint: u32, kind: u8, layout: LinuxLa
     }
 }
 
-/// The info return: enforce the endpoint's LIVE kind, then copy
-/// the stash row and delete it unconditionally (every return
-/// deletes), then resolve the return adapter (RV + owned layout).
-/// Out-of-scope returns delete silently and count nothing (their
-/// entries never stashed). A revoked or unknown live kind deletes
+/// The info return: evaluate scope first, then decode config and
+/// cookie (counting only in scope), enforce the endpoint's LIVE
+/// kind, then copy the stash row and delete it unconditionally
+/// (every return deletes), then resolve the return adapter (RV +
+/// owned layout). Out-of-scope returns delete silently and count
+/// nothing (their entries never stashed). A revoked or unknown live
+/// kind deletes
 /// silently too — the entry stashed nothing there, a valid stash
 /// racing the revocation loses INFO authority here with its pointer
 /// never read, and later in-scope invocations after revocation
@@ -189,17 +191,29 @@ fn stash_info_entry(ctx: &ProbeContext, endpoint: u32, kind: u8, layout: LinuxLa
 pub fn p11_info_return(ctx: RetProbeContext) -> u32 {
     keep_endpoint_stack(&ctx);
     let pid_tgid = helpers::bpf_get_current_pid_tgid();
+    // Scope first: even malformed config/cookie evidence must not
+    // become an unscoped signal. One evaluation gates the counted
+    // decodes below and the silent out-of-scope delete.
+    let in_scope = scope_auth().is_some();
     let Some(config) = super::inventory::USAGE_CONFIG
         .get(0)
         .copied()
         .filter(|config| config.is_valid())
     else {
-        super::inventory::bump_usage_evidence(p11scope_ebpf_common::USAGE_EVIDENCE_INVALID_CONFIG);
+        if in_scope {
+            super::inventory::bump_usage_evidence(
+                p11scope_ebpf_common::USAGE_EVIDENCE_INVALID_CONFIG,
+            );
+        }
         return 0;
     };
     let Some(endpoint) = inventory_cookie_endpoint(cookie_of(&ctx), config.endpoint_capacity)
     else {
-        super::inventory::bump_usage_evidence(p11scope_ebpf_common::USAGE_EVIDENCE_INVALID_COOKIE);
+        if in_scope {
+            super::inventory::bump_usage_evidence(
+                p11scope_ebpf_common::USAGE_EVIDENCE_INVALID_COOKIE,
+            );
+        }
         return 0;
     };
     let key = StartKey {
@@ -207,7 +221,7 @@ pub fn p11_info_return(ctx: RetProbeContext) -> u32 {
         slot: endpoint,
         _pad: 0,
     };
-    if scope_auth().is_none() {
+    if !in_scope {
         // Out-of-scope returns never stashed (the entry refuses
         // them): delete any row silently and count nothing, so the
         // unmatched diagnostic counts only eligible calls.

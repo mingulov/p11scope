@@ -131,9 +131,18 @@ def consumer_contract(variant, suffix, disassembly=None):
     return CHECKER["consumer_contract"](consumer, variant, blocks, initial, outlined)
 
 
-def descriptor_source_case(variant, suffix, disassembly=None):
+def descriptor_source_case(variant, suffix, disassembly=None, gate="live"):
     consumer, initial, blocks, outlined = consumer_case(variant, suffix, disassembly)
-    return CHECKER["descriptor_source_contract"](consumer, variant, blocks, initial, outlined)
+    if gate == "stored" and initial is None:
+        # Monomorphized return names no longer end with the plain
+        # suffix, but the outlined START-parameter ABI still applies:
+        # seed the owned row for the stored-bit proof. Scoped to the
+        # descriptor proof; other contracts keep their inputs.
+        initial = {"r1": ("context", 0), "r2": ("external_key", ("uretprobe", "p11_return"), 0),
+            "r3": ("owned", 7, 0), "r4": ("scope_flags", ("uretprobe", "p11_return")),
+            "r5": ("constant", 0), "r10": ("stack", 0)}
+    return CHECKER["descriptor_source_contract"](consumer, variant, blocks, initial, outlined,
+                                                 gate=gate)
 
 
 def object_return_proof(variant, disassembly=None):
@@ -945,16 +954,26 @@ class EntryObjectTests(unittest.TestCase):
                         arm_values = {consumer.step(pred, facts.get(pred, {}).copy()).get("r0") for pred in predecessors}
                         self.assertEqual(arm_values, {("constant", 0), ("entry_marker", identity)},
                                          f"{name}:{seed_store} joins 0 and the current marker")
-                        goto_pred = next(pred for pred in predecessors if texts[pred].startswith("goto "))
-                        zero_pc = max(pc for pc, text in insns if pc < goto_pred and text == "r0 = 0x0")
+                        # The armed short-circuit restructured the
+                        # count-only join: the zero arm arrives via the
+                        # taken edge of the count-only branch, the
+                        # marker arm via fall-through (no goto). Either
+                        # incoming value corrupted loses the seed proof.
+                        zero_pred = next(pred for pred in predecessors
+                                         if consumer.step(pred, facts.get(pred, {}).copy()).get("r0") == ("constant", 0))
+                        zero_pc = max(pc for pc, text in insns if pc < zero_pred and text == "r0 = 0x0")
                         self.assertEqual(consumer.step(zero_pc, facts.get(zero_pc, {}).copy()).get("r0"), ("constant", 0),
                                          f"{name}:{zero_pc} defines the zero arm")
-                        self.assertFalse(any("r0 =" in text or text.startswith("call ") for pc, text in insns if zero_pc < pc < goto_pred),
+                        self.assertFalse(any("r0 =" in text or text.startswith("call ") for pc, text in insns if zero_pc < pc < zero_pred),
                                          f"{name}:{zero_pc} flows to the join without clobbering r0")
+                        self.assertIn(seed_store, consumer.graph[zero_pred],
+                                      f"{name}:{zero_pred} joins the store directly")
                         marker_join_call = max(pc for pc, target in consumer.calls.items()
                                               if target.endswith("object_marker_for") and pc < seed_store)
                         self.assertEqual(consumer.step(marker_join_call, facts.get(marker_join_call, {}).copy()).get("r0"),
                                          ("entry_marker", identity), f"{name}:{marker_join_call} defines the marker arm")
+                        self.assertFalse(any("r0 =" in text or text.startswith("call ") for pc, text in insns if marker_join_call < pc < seed_store),
+                                         f"{name}:{marker_join_call} flows to the join without clobbering r0")
                         for join_pc, join_old, join_new, join_arm in (
                                 (zero_pc, "r0 = 0x0", "r0 = 0x1", "count-only zero arm"),
                                 (marker_join_call, texts[marker_join_call], "r0 = 0x1", "marker arm")):
@@ -2198,40 +2217,55 @@ class EntryObjectTests(unittest.TestCase):
                          ("constant", 0), "a missing side cannot invent emission success")
 
     def test_slot_count_only_gates_every_entry_descriptor_source(self):
-        """Every entry/return descriptor use reads the count-only switch.
+        """Every entry/return descriptor use observes the count-only switch.
 
         In-place downgrade (A'): a slot whose SLOT_COUNT_ONLY cell is
         set observes descriptor 0 (COUNT_ONLY) although its link cookie
-        still names the downgraded semantic descriptor. The checker
-        proves, per consumer, that the DESCRIPTORS key is that gated
-        effective descriptor, never the raw cookie alone.
+        still names the downgraded semantic descriptor. Entries read
+        the live cell (with the armed short-circuit); returns and the
+        template continuation resolve the entry's START-stored bit.
+        The checker proves, per consumer, that the DESCRIPTORS key is
+        that gated effective descriptor, never the raw cookie alone.
         """
         self.assertIn("descriptor_source_contract", CHECKER,
                       "the entry checker proves the switch-gated descriptor source")
         for variant in OBJECTS:
-            names = ["p11_entry", "ordinary_return", "object_return_ordinary"] \
+            entries = ["p11_entry"] if variant == "default" else [
+                "p11_entry", "p11_entry_ia32", "p11_entry_template",
+                "p11_entry_template_pair", "p11_entry_template_types"]
+            stored = ["ordinary_return", "object_return_ordinary"] \
                 if variant == "default" else [
-                    "p11_entry", "p11_entry_ia32", "p11_entry_template",
-                    "p11_entry_template_pair", "p11_entry_template_second",
-                    "p11_entry_template_types", "ordinary_return",
+                    "p11_entry_template_second", "ordinary_return",
                     "object_return_ordinary"]
-            for name in names:
+            for name in entries:
                 with self.subTest(variant=variant, consumer=name):
                     report = descriptor_source_case(variant, name)
                     self.assertEqual(report["descriptor_source"], "count_only_gated",
                                      f"{name} keys DESCRIPTORS by the switch-gated descriptor")
                     self.assertGreaterEqual(len(report["switch_lookups"]), 1,
                                             f"{name} reads SLOT_COUNT_ONLY")
+                    self.assertGreaterEqual(len(report["armed_branches"]), 1,
+                                            f"{name} carries the armed short-circuit")
+            for name in stored:
+                with self.subTest(variant=variant, consumer=name):
+                    report = descriptor_source_case(variant, name, gate="stored")
+                    self.assertEqual(report["descriptor_source"], "count_only_gated",
+                                     f"{name} keys DESCRIPTORS by the stored-gated descriptor")
+                    self.assertEqual(report["switch_lookups"], [],
+                                     f"{name} resolves the stored bit, never a live read")
+                    self.assertGreaterEqual(len(report["stored_branches"]), 1,
+                                            f"{name} tests the stored bit")
 
     def test_slot_count_only_removal_rejects_the_descriptor_source(self):
         for variant in OBJECTS:
-            names = ["p11_entry", "ordinary_return", "object_return_ordinary"] \
+            entries = ["p11_entry"] if variant == "default" else [
+                "p11_entry", "p11_entry_ia32", "p11_entry_template",
+                "p11_entry_template_pair", "p11_entry_template_types"]
+            stored = ["ordinary_return", "object_return_ordinary"] \
                 if variant == "default" else [
-                    "p11_entry", "p11_entry_ia32", "p11_entry_template",
-                    "p11_entry_template_pair", "p11_entry_template_second",
-                    "p11_entry_template_types", "ordinary_return",
+                    "p11_entry_template_second", "ordinary_return",
                     "object_return_ordinary"]
-            for name in names:
+            for name in entries:
                 report = descriptor_source_case(variant, name)
                 self.assertGreaterEqual(len(report["switch_lookups"]), 1,
                                         f"{variant} {name} reads SLOT_COUNT_ONLY")
@@ -2245,10 +2279,22 @@ class EntryObjectTests(unittest.TestCase):
                 flipped = flag_text.replace("==", "!=", 1) \
                     if "==" in flag_text else flag_text.replace("!=", "==", 1)
                 self.assertNotEqual(flipped, flag_text)
+                armed = report["armed_branches"][0]
+                armed_text = consumer.text[armed]
+                armed_flipped = armed_text.replace("==", "!=", 1) \
+                    if "==" in armed_text else armed_text.replace("!=", "==", 1)
+                self.assertNotEqual(armed_flipped, armed_text)
+                masks = [pc for pc, text in consumer.text.items()
+                         if text.endswith("&= 0x200")]
+                self.assertEqual(len(masks), 1, f"{variant} {name} armed mask feeds the armed test")
+                mask_text = consumer.text[masks[0]]
                 changes = [
                     ("switch lookup removed", lookup, "call 0x1", "r0 = 0x0"),
                     ("flag test removed", flag, flag_text, "goto +0x0"),
                     ("flag polarity flipped", flag, flag_text, flipped),
+                    ("armed polarity flipped", armed, armed_text, armed_flipped),
+                    ("armed mask changed", masks[0], mask_text,
+                     mask_text.replace("0x200", "0x100", 1)),
                 ]
                 for control, pc, old, new in changes:
                     with self.subTest(variant=variant, consumer=name, control=control), \
@@ -2256,6 +2302,30 @@ class EntryObjectTests(unittest.TestCase):
                         descriptor_source_case(
                             variant, name,
                             mutate(OBJECTS[variant], consumer.name, pc, old, new))
+            for name in stored:
+                report = descriptor_source_case(variant, name, gate="stored")
+                consumer, _, _, _ = consumer_case(variant, name)
+                stored_pc = report["stored_branches"][0]
+                stored_text = consumer.text[stored_pc]
+                flipped = stored_text.replace("==", "!=", 1) \
+                    if "==" in stored_text else stored_text.replace("!=", "==", 1)
+                self.assertNotEqual(flipped, stored_text)
+                masks = [pc for pc, text in consumer.text.items()
+                         if text.endswith("&= 0x100")]
+                self.assertEqual(len(masks), 1, f"{variant} {name} stored mask feeds the stored test")
+                mask_text = consumer.text[masks[0]]
+                changes = [
+                    ("stored test removed", stored_pc, stored_text, "goto +0x0"),
+                    ("stored polarity flipped", stored_pc, stored_text, flipped),
+                    ("stored mask changed", masks[0], mask_text,
+                     mask_text.replace("0x100", "0x200", 1)),
+                ]
+                for control, pc, old, new in changes:
+                    with self.subTest(variant=variant, consumer=name, control=control), \
+                            self.assertRaisesRegex(RuntimeError, "descriptor source"):
+                        descriptor_source_case(
+                            variant, name, gate="stored",
+                            disassembly=mutate(OBJECTS[variant], consumer.name, pc, old, new))
 
     def test_slot_count_only_set_arm_reads_no_arguments(self):
         """Every consumer's switch-set arm reads no call arguments.
@@ -2266,6 +2336,8 @@ class EntryObjectTests(unittest.TestCase):
         and no user-memory helper read. The contract proves it per
         consumer; this test pins the empty inventory.
         """
+        stored_names = {"ordinary_return", "object_return_ordinary",
+                        "p11_entry_template_second"}
         for variant in OBJECTS:
             names = ["p11_entry", "ordinary_return", "object_return_ordinary"] \
                 if variant == "default" else [
@@ -2275,7 +2347,8 @@ class EntryObjectTests(unittest.TestCase):
                     "object_return_ordinary"]
             for name in names:
                 with self.subTest(variant=variant, consumer=name):
-                    report = descriptor_source_case(variant, name)
+                    gate = "stored" if name in stored_names else "live"
+                    report = descriptor_source_case(variant, name, gate=gate)
                     self.assertIn("set_arm_argument_reads", report,
                                   f"{name} reports its set-arm read inventory")
                     self.assertEqual(report["set_arm_argument_reads"], [],
@@ -2296,12 +2369,15 @@ class EntryObjectTests(unittest.TestCase):
         for variant in OBJECTS:
             entries = ["p11_entry"] if variant == "default" else [
                 "p11_entry", "p11_entry_ia32", "p11_entry_template",
-                "p11_entry_template_pair", "p11_entry_template_second",
-                "p11_entry_template_types"]
-            returns = ["ordinary_return", "object_return_ordinary"]
-            for name in entries + returns:
+                "p11_entry_template_pair", "p11_entry_template_types"]
+            stored = ["ordinary_return", "object_return_ordinary"] \
+                if variant == "default" else [
+                    "p11_entry_template_second", "ordinary_return",
+                    "object_return_ordinary"]
+            for name in entries + stored:
                 with self.subTest(variant=variant, consumer=name):
-                    report = descriptor_source_case(variant, name)
+                    gate = "stored" if name in stored else "live"
+                    report = descriptor_source_case(variant, name, gate=gate)
                     self.assertIn("object_marker_lookups", report,
                                   f"{name} reports its object-marker lookups")
                     self.assertIn("object_marker_calls", report,

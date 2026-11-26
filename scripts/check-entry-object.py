@@ -3284,16 +3284,42 @@ class _SwitchConsumer(Consumer):
         self.switch_pcs = switch_pcs
         self.switch_identity = identity
         self.flag_branches = {}
+        self.armed_branches = {}
+        self.stored_branches = {}
 
     def transfer(self, pc, incoming):
         state = super().transfer(pc, incoming)
+        if self.text[pc].startswith("call "):
+            target = self.calls.get(pc, "")
+            if target.endswith("scope_flags_word"):
+                state["r0"] = ("scope_flags", self.switch_identity)
+            elif target.endswith("p11_owner_start_get"):
+                state["r0"] = ("owned", pc, 0)
+            return state
         if match := LOAD.fullmatch(self.text[pc]):
             dst, width, base, sign, offset = match.groups()
             raw = incoming.get("r" + base)
             if (width == "32" and sign == "+" and offset == "0" and raw
                     and raw[0] == "result" and raw[1] in self.switch_pcs):
                 state[reg(dst)] = ("switch_flag", self.switch_identity)
+            # The START capture word (u32 at +0x100) carries the
+            # entry-stored count-only bit; returns gate on it.
+            if (width == "32" and sign == "+" and offset == "100" and raw
+                    and raw[0] == "owned" and raw[2] == 0):
+                state[reg(dst)] = ("stored_flag", self.switch_identity)
             return state
+        # Masked flag tests: unlike the raw switch cell (pure 0/nonzero,
+        # never folded), bitfield flags must mask before testing. The
+        # scope-flags word masks the armed bit (0x200); the stored
+        # capture word masks the entry bit (0x100).
+        if match := re.fullmatch(r"([rw]\d+) &= (-?0x[0-9a-f]+)", self.text[pc]):
+            old = incoming.get(reg(match[1]))
+            width = 32 if match[1].startswith("w") else 64
+            mask = int(match[2], 16) & ((1 << width) - 1)
+            if old and old[0] == "scope_flags":
+                state[reg(match[1])] = ("scope_flags_masked", mask)
+            elif old and old[0] == "stored_flag":
+                state[reg(match[1])] = ("stored_flag_masked", mask)
         # Bitwise/arithmetic folding over a gated selector distributes
         # over its set/unset values. The raw flag never folds (a masked
         # flag would mis-test nonzero cells); only ==/!= 0 refines it.
@@ -3427,6 +3453,33 @@ class _SwitchConsumer(Consumer):
             self.flag_branches[pc] = (target, fall) if op == "!=" else (fall, target)
             set_edge(is_set)
             return
+        if (left and left[0] == "scope_flags_masked" and left[1] == 0x200
+                and right == ("constant", 0) and op in ("==", "!=")):
+            # The armed short-circuit is an explicitly allowed shape:
+            # the bit-clear edge establishes narrowing-off WITHOUT a
+            # switch read. Sound by the userspace arming invariant
+            # (unarmed sessions never set a cell: downgrade refuses
+            # when unarmed, maps start zeroed, replace clears), so
+            # the clear edge joins ("switch", "unset") exactly like a
+            # live unset read. Any other mask or polarity establishes
+            # nothing here and fails closed downstream.
+            is_clear = (op == "==") == is_taken
+            target = D.relative_target(pc, self.text[pc])
+            fall = next(s for s in self.graph[pc] if s != target)
+            self.armed_branches[pc] = (fall, target) if op == "==" else (target, fall)
+            if is_clear:
+                set_edge(False)
+            return
+        if (left and left[0] == "stored_flag_masked" and left[1] == 0x100
+                and right == ("constant", 0) and op in ("==", "!=")):
+            # Returns gate on the entry-stored START bit, never a live
+            # read: the bit-clear edge establishes ("stored", "unset").
+            is_set = (op == "!=") == is_taken
+            target = D.relative_target(pc, self.text[pc])
+            fall = next(s for s in self.graph[pc] if s != target)
+            self.stored_branches[pc] = (target, fall) if op == "!=" else (fall, target)
+            state[("stored",)] = ("stored", "set" if is_set else "unset")
+            return
         if (left and left[0] == "switch_gated" and right and right[0] == "constant"
                 and op in ("==", "!=")):
             width = 32 if branch[1].startswith("w") else 64
@@ -3439,13 +3492,19 @@ class _SwitchConsumer(Consumer):
             return
 
 
-def descriptor_source_contract(consumer, variant, blocks, initial=None, outlined=False):
+def descriptor_source_contract(consumer, variant, blocks, initial=None, outlined=False,
+                               gate="live"):
     """Prove the switch-gated descriptor source of one consumer.
 
     Every DESCRIPTORS lookup must be keyed by the cookie high word on
-    the switch-unset side only: the joined must-facts at the lookup
-    must carry ("switch", "unset"), which a switch-set path reaching
-    the lookup would kill. The object marker joins the same
+    the narrowing-off side only. Live-gated consumers (entries) read
+    the switch cell, with the armed short-circuit as an explicitly
+    allowed shape: the joined must-facts at the lookup must carry
+    ("switch", "unset"), which a switch-set path reaching the lookup
+    would kill. Stored-gated consumers (returns) resolve the entry's
+    START-stored bit instead and must not read the live cell at all:
+    the joined must-facts must carry ("stored", "unset"). The object
+    marker joins the same
     inventory: every object_marker_for call must sit on the unset
     side too, and every in-consumer OBJECT_DESCRIPTORS lookup is
     reported and must not be cookie-keyed off the unset side. Code
@@ -3457,7 +3516,14 @@ def descriptor_source_contract(consumer, variant, blocks, initial=None, outlined
     switches = [pc for pc, text in consumer.insns
                 if pc in consumer.helper and text == "call 0x1"
                 and facts0.get(pc, {}).get("r1") == ("map", "SLOT_COUNT_ONLY")]
-    require(switches, consumer.name + ": descriptor source requires a SLOT_COUNT_ONLY read")
+    if gate == "stored":
+        # Stored-gated consumers (returns) resolve the entry's
+        # START-stored bit and must never read the live cell: a live
+        # re-read here fails the proof outright.
+        require(not switches,
+                consumer.name + ": stored-bit returns must not read the live switch")
+    else:
+        require(switches, consumer.name + ": descriptor source requires a SLOT_COUNT_ONLY read")
     for pc in switches:
         state = facts0.get(pc, {})
         require(stack_read(state, state.get("r2"), 4) == ("low", identity),
@@ -3465,12 +3531,18 @@ def descriptor_source_contract(consumer, variant, blocks, initial=None, outlined
     prog = _SwitchConsumer(consumer.section, consumer.name, consumer.lines, consumer.calls,
                            set(switches), identity)
     facts = prog.facts(initial)
+    # Live gates establish ("switch", "unset") (live reads plus the
+    # armed short-circuit edge); stored gates establish ("stored",
+    # "unset") from the START capture word.
+    gate_key = ("stored",) if gate == "stored" else ("switch",)
+    gate_off = ("stored", "unset") if gate == "stored" else ("switch", "unset")
+    gate_branches = prog.stored_branches if gate == "stored" else prog.flag_branches
     lookups = [pc for pc, text in consumer.insns
                if pc in consumer.helper and text == "call 0x1"
                and facts0.get(pc, {}).get("r1") == ("map", "DESCRIPTORS")]
     require(lookups, consumer.name + ": descriptor source requires a DESCRIPTORS read")
     for pc in lookups:
-        require(facts.get(pc, {}).get(("switch",)) == ("switch", "unset"),
+        require(facts.get(pc, {}).get(gate_key) == gate_off,
                 consumer.label(pc) + ": descriptor source joins the count-only arm")
     obj_lookups = [pc for pc, text in consumer.insns
                    if pc in consumer.helper and text == "call 0x1"
@@ -3484,26 +3556,28 @@ def descriptor_source_contract(consumer, variant, blocks, initial=None, outlined
         # least not be keyed by the live cookie: that combination —
         # cookie-keyed and set-reaching — would bypass the marker.
         key = stack_read(facts0.get(pc, {}), facts0.get(pc, {}).get("r2"), 4)
-        placed = facts.get(pc, {}).get(("switch",)) == ("switch", "unset")
+        placed = facts.get(pc, {}).get(gate_key) == gate_off
         require(placed or key != ("high", identity),
                 consumer.label(pc) + ": descriptor source (OBJECT_DESCRIPTORS) is cookie-keyed off the unset side")
     marker_calls = [pc for pc, target in consumer.calls.items()
                     if target.endswith("object_marker_for")]
     for pc in marker_calls:
-        require(facts.get(pc, {}).get(("switch",)) == ("switch", "unset"),
+        require(facts.get(pc, {}).get(gate_key) == gate_off,
                 consumer.label(pc) + ": descriptor source (object_marker_for) joins the count-only arm")
     exits = {pc for pc, text in consumer.insns if text == "exit"}
-    live_set = [pc for pc, (set_target, _) in prog.flag_branches.items()
+    live_set = [pc for pc, (set_target, _) in gate_branches.items()
                 if exits & D.reachable(consumer.graph, [set_target])]
     require(live_set, consumer.name + ": descriptor source set arm reaches no exit")
-    set_reads = set_arm_argument_reads(consumer, prog)
+    set_reads = set_arm_argument_reads(consumer, prog, gate_branches)
     require(not set_reads,
             consumer.name + ": descriptor source set arm reads arguments: "
             + ", ".join(f"{pc} {kind} {target}" for pc, kind, target in sorted(set_reads)))
     return {"descriptor_source": "count_only_gated", "switch_lookups": switches,
             "flag_branches": sorted(prog.flag_branches), "descriptors_lookups": lookups,
             "object_marker_lookups": obj_lookups, "object_marker_calls": marker_calls,
-            "set_arm_argument_reads": sorted(set_reads)}
+            "set_arm_argument_reads": sorted(set_reads),
+            "stored_branches": sorted(prog.stored_branches),
+            "armed_branches": sorted(prog.armed_branches)}
 
 
 ARGUMENT_READER_SUFFIXES = ("capture_scalar", "arg_u64", "read_word", "walk_template",
@@ -3511,19 +3585,21 @@ ARGUMENT_READER_SUFFIXES = ("capture_scalar", "arg_u64", "read_word", "walk_temp
 USER_READ_HELPERS = ("call 0x70", "call 0x72")
 
 
-def set_arm_argument_reads(consumer, prog):
-    """Inventory argument reads on switch-set-exclusive code.
+def set_arm_argument_reads(consumer, prog, branches=None):
+    """Inventory argument reads on set-exclusive code.
 
-    For every recorded switch-flag branch, the pcs reachable only via
-    its set edge must hold no argument-reader internal call and no
-    user-memory helper read: post-switch entries materialize COUNT_ONLY
-    constants there, never a call argument. Shared tails are excluded
-    by construction (reachable from the unset edge too); descriptor and
-    marker uses anywhere must additionally pass the unset-side proof
-    above, which a set-reaching use would kill.
+    For every recorded gate branch (switch-flag or stored-bit), the
+    pcs reachable only via its set edge must hold no argument-reader
+    internal call and no user-memory helper read: narrowed code
+    materializes COUNT_ONLY constants there, never a call argument.
+    Shared tails are excluded by construction (reachable from the
+    unset edge too); descriptor and marker uses anywhere must
+    additionally pass the unset-side proof above, which a
+    set-reaching use would kill.
     """
     reads = set()
-    for _, (set_target, unset_target) in prog.flag_branches.items():
+    for _, (set_target, unset_target) in (branches if branches is not None
+                                           else prog.flag_branches).items():
         set_only = (set(D.reachable(consumer.graph, [set_target]))
                     - set(D.reachable(consumer.graph, [unset_target])))
         for pc in set_only:

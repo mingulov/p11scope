@@ -3,16 +3,18 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 """Journal descriptor-source proof; supply the object via P11SCOPE_JOURNAL_DESCRIPTOR_OBJECT.
 
-In-place downgrade (A′): the journal entry/return path narrows through
-the same per-slot SLOT_COUNT_ONLY switch as Detailed. The generic
-outlined `object_return` monomorphization lives only in the journal
-object (the Oct 29 split removed it from default/unsafe), and its
-mangled name carries a build hash, so consumers are selected by exact
-C name or by exact mangled fragment — never by the loose
-"object_return" suffix, which matches nothing. Since v0.8.0 keymeta
-Task 2 each return consumer instantiates twice (the base 632-byte
-form and the 648-byte END+length form); every instantiation is proven
-individually, and completeness covers the grown proven set.
+In-place downgrade (A′): the journal entry reads the live per-slot
+SLOT_COUNT_ONLY switch (with the armed short-circuit as an explicitly
+allowed shape), while every return resolves the entry's START-stored
+bit and reads no live cell. The generic outlined `object_return`
+monomorphization lives only in the journal object (the Oct 29 split
+removed it from default/unsafe), and its mangled name carries a build
+hash, so consumers are selected by exact C name or by exact mangled
+fragment — never by the loose "object_return" suffix, which matches
+nothing. Since v0.8.0 keymeta Task 2 each return consumer instantiates
+twice (the base 632-byte form and the 648-byte END+length form); every
+instantiation is proven individually, and completeness covers exactly
+the live-gated entry: any return-side live read fails.
 """
 
 import os
@@ -67,23 +69,29 @@ def consumer_case(section, name, lines):
         cls = CHECKER["_JournalReturnCaller"]
     else:
         cls = CHECKER["_ReturnCaller"] if outlined or name == RETURN_ROOT else CHECKER["_SeedCaller"]
+    # Monomorphized ordinary_return names no longer end with the plain
+    # suffix, but the outlined START-parameter ABI still applies: seed
+    # the owned row for the stored-bit proof either way.
+    has_start_param = outlined or ORDINARY_RETURN_FRAGMENT in name
     initial = {"r1": ("context", 0), "r2": ("external_key", ("uretprobe", RETURN_ROOT), 0),
         "r3": ("owned", 7, 0), "r4": ("scope_flags", ("uretprobe", RETURN_ROOT)),
-        "r5": ("constant", 0), "r10": ("stack", 0)} if outlined else None
+        "r5": ("constant", 0), "r10": ("stack", 0)} if has_start_param else None
     return cls(section, name, lines, calls), initial, CHECKER["D"].function_blocks(split[".text"]), outlined
 
 
-def descriptor_source_case(section, name, lines, disassembly=None):
+def descriptor_source_case(section, name, lines, disassembly=None, gate="live"):
     if disassembly is None:
         consumer, initial, blocks, outlined = consumer_case(section, name, lines)
-        return CHECKER["descriptor_source_contract"](consumer, None, blocks, initial, outlined)
+        return CHECKER["descriptor_source_contract"](consumer, None, blocks, initial, outlined,
+                                                      gate=gate)
     global DISASSEMBLY
     saved, DISASSEMBLY = DISASSEMBLY, disassembly
     try:
         split = CHECKER["sections"](DISASSEMBLY)
         mutated = CHECKER["D"].function_blocks(split[section])[name]
         consumer, initial, blocks, outlined = consumer_case(section, name, mutated)
-        return CHECKER["descriptor_source_contract"](consumer, None, blocks, initial, outlined)
+        return CHECKER["descriptor_source_contract"](consumer, None, blocks, initial, outlined,
+                                                      gate=gate)
     finally:
         DISASSEMBLY = saved
 
@@ -113,21 +121,25 @@ class JournalDescriptorSourceTests(unittest.TestCase):
         report = descriptor_source_case(section, name, lines)
         self.assertEqual(report["descriptor_source"], "count_only_gated")
         self.assertGreaterEqual(len(report["switch_lookups"]), 1)
+        self.assertEqual(len(report["armed_branches"]), 1,
+                         "the entry carries exactly the armed short-circuit")
         self.assertEqual(report["set_arm_argument_reads"], [])
         seen = len(report["object_marker_lookups"]) + len(report["object_marker_calls"])
         self.assertGreaterEqual(seen, 1, "the journal entry consults the object marker")
 
     def test_journal_returns_prove_their_descriptor_source(self):
-        """Every journal return instantiation gates DESCRIPTORS on the unset side."""
+        """Every journal return instantiation gates DESCRIPTORS on the stored bit."""
         for fragment in (ORDINARY_RETURN_FRAGMENT, OBJECT_RETURN_FRAGMENT):
             matches = select_all(fragment=fragment)
             self.assertEqual(len(matches), 2, f"{fragment}: base + length instantiations")
             for section, name, lines in matches:
                 with self.subTest(fragment=fragment, name=name):
                     self.assertEqual(section, ".text")
-                    report = descriptor_source_case(section, name, lines)
+                    report = descriptor_source_case(section, name, lines, gate="stored")
                     self.assertEqual(report["descriptor_source"], "count_only_gated")
-                    self.assertGreaterEqual(len(report["switch_lookups"]), 1)
+                    self.assertEqual(report["switch_lookups"], [],
+                                     "returns resolve the stored bit, never a live read")
+                    self.assertGreaterEqual(len(report["stored_branches"]), 1)
                     self.assertEqual(report["set_arm_argument_reads"], [])
 
     def test_journal_roots_delegate_to_proven_consumers(self):
@@ -153,7 +165,7 @@ class JournalDescriptorSourceTests(unittest.TestCase):
                       "p11_entry_journal_length must call the proven capture entry")
 
     def test_journal_removal_rejects_the_descriptor_source(self):
-        """Switch/flag removal and polarity flip reject the journal proof."""
+        """Switch/flag/armed removal and polarity flip reject the journal proof."""
         section, name, lines = select(fragment=CAPTURE_ENTRY_FRAGMENT)
         report = descriptor_source_case(section, name, lines)
         self.assertEqual(report["set_arm_argument_reads"], [])
@@ -165,22 +177,81 @@ class JournalDescriptorSourceTests(unittest.TestCase):
         flipped = flag_text.replace("==", "!=", 1) \
             if "==" in flag_text else flag_text.replace("!=", "==", 1)
         self.assertNotEqual(flipped, flag_text)
+        armed = report["armed_branches"][0]
+        armed_text = consumer.text[armed]
+        armed_flipped = armed_text.replace("==", "!=", 1) \
+            if "==" in armed_text else armed_text.replace("!=", "==", 1)
+        self.assertNotEqual(armed_flipped, armed_text)
+        masks = [pc for pc, text in consumer.text.items() if text.endswith("&= 0x200")]
+        self.assertEqual(len(masks), 1, "exactly the armed mask feeds the armed test")
+        mask_text = consumer.text[masks[0]]
         for control, pc, old, new in [
                 ("switch lookup removed", lookup, "call 0x1", "r0 = 0x0"),
                 ("flag test removed", flag, flag_text, "goto +0x0"),
-                ("flag polarity flipped", flag, flag_text, flipped)]:
+                ("flag polarity flipped", flag, flag_text, flipped),
+                ("armed polarity flipped", armed, armed_text, armed_flipped),
+                ("armed mask changed", masks[0], mask_text,
+                 mask_text.replace("0x200", "0x100", 1))]:
             with self.subTest(control=control), self.assertRaisesRegex(RuntimeError, "descriptor source"):
                 descriptor_source_case(section, name, lines,
                                        mutate(DISASSEMBLY, name, pc, old, new))
 
+    def test_journal_stored_removal_rejects_the_return_proof(self):
+        """Stored-bit removal, polarity flip and mask change reject the return proof."""
+        for fragment in (ORDINARY_RETURN_FRAGMENT, OBJECT_RETURN_FRAGMENT):
+            for section, name, lines in select_all(fragment=fragment):
+                with self.subTest(fragment=fragment, name=name):
+                    report = descriptor_source_case(section, name, lines, gate="stored")
+                    consumer, _, _, _ = consumer_case(section, name, lines)
+                    stored = report["stored_branches"][0]
+                    stored_text = consumer.text[stored]
+                    flipped = stored_text.replace("==", "!=", 1) \
+                        if "==" in stored_text else stored_text.replace("!=", "==", 1)
+                    self.assertNotEqual(flipped, stored_text)
+                    masks = [pc for pc, text in consumer.text.items()
+                             if text.endswith("&= 0x100")]
+                    self.assertEqual(len(masks), 1, "exactly the stored mask feeds the stored test")
+                    mask_text = consumer.text[masks[0]]
+                    for control, pc, old, new in [
+                            ("stored test removed", stored, stored_text, "goto +0x0"),
+                            ("stored polarity flipped", stored, stored_text, flipped),
+                            ("stored mask changed", masks[0], mask_text,
+                             mask_text.replace("0x100", "0x200", 1))]:
+                        with self.subTest(control=control), \
+                                self.assertRaisesRegex(RuntimeError, "descriptor source"):
+                            descriptor_source_case(section, name, lines, gate="stored",
+                                                   disassembly=mutate(DISASSEMBLY, name, pc, old, new))
+
+    def test_journal_return_reread_fails_the_stored_proof(self):
+        """A return that re-reads the live cell fails the new proof."""
+        matches = select_all(fragment=ORDINARY_RETURN_FRAGMENT)
+        self.assertEqual(len(matches), 2, "base + length instantiations")
+        section, name, lines = matches[0]
+        symbols = list(re.finditer(r"(?m)^[0-9a-f]+ <([^>]+)>:$", DISASSEMBLY))
+        index = next(i for i, symbol in enumerate(symbols) if symbol[1] == name)
+        start = symbols[index].end()
+        end = symbols[index + 1].start() if index + 1 < len(symbols) else len(DISASSEMBLY)
+        block = DISASSEMBLY[start:end]
+        pattern = r"(?m)(^\s*[0-9a-f]+:\s+R_BPF_64_64\t)DESCRIPTORS(\s*$)"
+        changed, count = re.subn(pattern, r"\1SLOT_COUNT_ONLY\2", block, count=1)
+        self.assertEqual(count, 1, "one DESCRIPTORS relocation becomes a live re-read")
+        mutant = DISASSEMBLY[:start] + changed + DISASSEMBLY[end:]
+        # The completeness scan names the rereading return.
+        split = CHECKER["sections"](mutant)
+        readers = {candidate
+                   for part in ("uprobe", "uretprobe", ".text")
+                   for candidate, candidate_lines in CHECKER["D"].function_blocks(split[part]).items()
+                   if "SLOT_COUNT_ONLY" in [target for _, _, target in CHECKER["D"].relocation_targets(candidate_lines)]}
+        self.assertIn(name, readers, "the mutant return reads the live cell")
+        # The stored-mode contract refuses it by name.
+        with self.assertRaisesRegex(RuntimeError, "must not read the live switch"):
+            descriptor_source_case(section, name, lines, disassembly=mutant, gate="stored")
+
     def test_journal_switch_reads_live_only_in_proven_consumers(self):
-        """Completeness: only the proven consumers read the switch."""
+        """Completeness: only the live-gated entry reads the switch."""
         split = CHECKER["sections"](DISASSEMBLY)
-        proven = {name for fragment in (
-            CAPTURE_ENTRY_FRAGMENT, ORDINARY_RETURN_FRAGMENT, OBJECT_RETURN_FRAGMENT)
-            for _, name, _ in select_all(fragment=fragment)}
-        # Capture plus both instantiations of each return consumer.
-        self.assertEqual(len(proven), 5)
+        proven = {name for _, name, _ in select_all(fragment=CAPTURE_ENTRY_FRAGMENT)}
+        self.assertEqual(len(proven), 1)
         readers = set()
         for section in ("uprobe", "uretprobe", ".text"):
             for name, lines in CHECKER["D"].function_blocks(split[section]).items():

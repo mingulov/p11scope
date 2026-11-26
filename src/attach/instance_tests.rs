@@ -343,6 +343,18 @@ impl Harness {
         Self::start_with_scope(plan, &Scope::Pid(pid), pins, backend)
     }
 
+    /// Armed twin of [`Harness::start_with_backend`]: the session arms
+    /// in-place count-only narrowing at load, so downgrade tests
+    /// exercise the production gate.
+    fn start_armed_with_backend(
+        plan: &AttachPlan,
+        pid: u32,
+        pins: &PinnedObjects,
+        backend: BackendSelection,
+    ) -> Result<Self> {
+        Self::start_armed_with_scope(plan, &Scope::Pid(pid), pins, backend)
+    }
+
     /// Cgroup-scoped twin of [`Harness::start`]: the same Session start and
     /// the same checks, with the caller's cgroup scope instead of a PID.
     fn start_cgroup(plan: &AttachPlan, scope: &Scope, pins: &PinnedObjects) -> Result<Self> {
@@ -361,6 +373,13 @@ impl Harness {
     /// so call pumping stays with the ordinary harness.
     fn start_journal(plan: &AttachPlan, pid: u32, pins: &PinnedObjects) -> Result<Self> {
         Self::start_journal_with_scope(plan, &Scope::Pid(pid), pins)
+    }
+
+    /// Armed twin of [`Harness::start_journal`]: the session arms
+    /// in-place count-only narrowing at load, so downgrade tests
+    /// exercise the production gate.
+    fn start_journal_armed(plan: &AttachPlan, pid: u32, pins: &PinnedObjects) -> Result<Self> {
+        Self::start_journal_armed_with_scope(plan, &Scope::Pid(pid), pins)
     }
 
     /// Cgroup-scoped twin of [`Harness::start_journal`].
@@ -440,6 +459,70 @@ impl Harness {
         })
     }
 
+    fn start_journal_armed_with_scope(
+        plan: &AttachPlan,
+        scope: &Scope,
+        pins: &PinnedObjects,
+    ) -> Result<Self> {
+        let spec = super::journal::JournalSpec { key_sizes: false };
+        spec.prepare().map_err(anyhow::Error::msg)?;
+        let session = Session::start_with_selected(
+            plan,
+            scope,
+            pins,
+            CapturePolicy::Allowlisted,
+            None,
+            None,
+            None,
+            BackendSelection::Singles,
+            None,
+            None,
+            Some(&spec),
+            false,
+            true,
+            super::require_multi_capable_host(),
+            || crate::uretprobe_hazard::admit(None, false),
+        )?;
+        ensure!(
+            session.attach_failures().is_empty(),
+            "attach failures: {:?}",
+            session.attach_failures()
+        );
+        let tracking = session.instance_tracking();
+        ensure!(
+            tracking.refused().is_none(),
+            "instance tracking refused: {:?}",
+            tracking.refused()
+        );
+        let object = plan.slots[0].object;
+        let watched = tracking
+            .watched(object)
+            .with_context(|| format!("not watched: {:?}", tracking.watch_refusal(object)))?
+            .clone();
+        let offsets = plan
+            .slots
+            .iter()
+            .map(|slot| (slot.index, slot.file_offset))
+            .collect();
+        let capture = SemanticCapture::new(&session, TickLimits::default())?;
+        Ok(Self {
+            session,
+            capture,
+            file_slot: watched.file_slot,
+
+            offsets,
+
+            routed: Vec::new(),
+            images: Vec::new(),
+            retired_images: Vec::new(),
+            retired_instances: Vec::new(),
+            retired_tasks: Vec::new(),
+            misses: 0,
+            scan: ScanStats::default(),
+            events: 0,
+        })
+    }
+
     fn start_with_scope(
         plan: &AttachPlan,
         scope: &Scope,
@@ -447,6 +530,62 @@ impl Harness {
         backend: BackendSelection,
     ) -> Result<Self> {
         let session = Session::start(
+            plan,
+            scope,
+            pins,
+            CapturePolicy::Allowlisted,
+            None,
+            None,
+            None,
+            backend,
+        )?;
+        ensure!(
+            session.attach_failures().is_empty(),
+            "attach failures: {:?}",
+            session.attach_failures()
+        );
+        let tracking = session.instance_tracking();
+        ensure!(
+            tracking.refused().is_none(),
+            "instance tracking refused: {:?}",
+            tracking.refused()
+        );
+        let object = plan.slots[0].object;
+        let watched = tracking
+            .watched(object)
+            .with_context(|| format!("not watched: {:?}", tracking.watch_refusal(object)))?
+            .clone();
+        let offsets = plan
+            .slots
+            .iter()
+            .map(|slot| (slot.index, slot.file_offset))
+            .collect();
+        let capture = SemanticCapture::new(&session, TickLimits::default())?;
+        Ok(Self {
+            session,
+            capture,
+            file_slot: watched.file_slot,
+
+            offsets,
+
+            routed: Vec::new(),
+            images: Vec::new(),
+            retired_images: Vec::new(),
+            retired_instances: Vec::new(),
+            retired_tasks: Vec::new(),
+            misses: 0,
+            scan: ScanStats::default(),
+            events: 0,
+        })
+    }
+
+    fn start_armed_with_scope(
+        plan: &AttachPlan,
+        scope: &Scope,
+        pins: &PinnedObjects,
+        backend: BackendSelection,
+    ) -> Result<Self> {
+        let session = Session::start_armed(
             plan,
             scope,
             pins,
@@ -980,7 +1119,8 @@ fn privileged_downgrade_in_place_object_straddle_keeps_exact_rows_lp64() -> Resu
     } = spawn_cmd_target()?;
     let pid = target.pid();
     let (_view, pins, plan, _) = pin_and_plan(pid, &provider, &["C_SignInit"])?;
-    let mut harness = Harness::start_with_backend(&plan, pid, &pins, BackendSelection::Multi)?;
+    let mut harness =
+        Harness::start_armed_with_backend(&plan, pid, &pins, BackendSelection::Multi)?;
     ensure!(harness.session.static_multi_attached());
     ensure!(harness.session.backend_fallback().is_none());
     ensure!(
@@ -1280,7 +1420,7 @@ fn privileged_downgrade_in_place_journal_skips_begin_lp64() -> Result<()> {
     } = spawn_cmd_target()?;
     let pid = target.pid();
     let (_view, pins, plan, _) = pin_and_plan(pid, &provider, &["C_SignInit"])?;
-    let mut harness = Harness::start_journal(&plan, pid, &pins)?;
+    let mut harness = Harness::start_journal_armed(&plan, pid, &pins)?;
     ensure!(
         harness.session.attach_failures().is_empty(),
         "attach failures: {:?}",
@@ -1454,7 +1594,7 @@ fn privileged_downgrade_in_place_journal_irrelevant_skips_silently_lp64() -> Res
     } = spawn_cmd_target()?;
     let pid = target.pid();
     let (_view, pins, plan, _) = pin_and_plan(pid, &provider, &["C_GetSlotInfo"])?;
-    let mut harness = Harness::start_journal(&plan, pid, &pins)?;
+    let mut harness = Harness::start_journal_armed(&plan, pid, &pins)?;
     ensure!(
         harness.session.attach_failures().is_empty(),
         "attach failures: {:?}",

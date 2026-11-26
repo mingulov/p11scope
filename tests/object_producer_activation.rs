@@ -3385,6 +3385,15 @@ fn login_user_type_capture_uses_full_width_finite_policy() {
 /// lines):
 /// 155307 B, measured with this same lexer on the integrated source;
 /// the previous pin matches its parent.
+/// Re-baselined for the count-only pairing and arming fixes (the only
+/// BPF source changes since the Task 7 pin: `usage_entry` returning
+/// the admitted endpoint with `info_entry` reusing it, scope-first
+/// `p11_info_return`, the entry-stored count-only bit with stored-bit
+/// returns and template continuation, the armed-gate switch read, and
+/// the narrowed length-path comment correction, plus their comment
+/// lines):
+/// 155504 B, measured with this same lexer on the integrated source;
+/// the previous pin matches its parent.
 #[test]
 fn strip_rust_prose_real_bpf_source_dump_stable() {
     use sha2::{Digest as _, Sha256};
@@ -3394,8 +3403,8 @@ fn strip_rust_prose_real_bpf_source_dump_stable() {
     assert_eq!(
         (stripped.len(), hex.as_str()),
         (
-            155307,
-            "685600c0c2c4c6ef3b2e27a4dda466593e3522d1b425cd56d81038f22db8084a"
+            155504,
+            "71bf1b8b891be4b58892daba7f063e755da8ccaf4edf05b517c0e6b881291a3f"
         ),
         "stripped BPF dump must stay byte-identical"
     );

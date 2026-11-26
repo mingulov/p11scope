@@ -230,6 +230,8 @@ versioned separately and are opaque, exact dispatch keys.
   ignores it.
 - CBOM now classifies `CKM_*_MAC` mechanisms as `mac`; in v0.7.1
   these fell through to the block-cipher family.
+- `run --pause never` now stops descendants at first map (intended
+  change from v0.7.1; opt-out planned after v0.8.0).
 
 ### Fixed
 
@@ -415,7 +417,7 @@ Known issues in 0.7.2 (details in [Known limitations in 0.7.2](docs/known-limita
 
 - [KI-01](docs/known-limitations.md#ki-01): calls into the p11-kit proxy may not be counted on some hosts.
 - [KI-02](docs/known-limitations.md#ki-02): a wrapper module loaded at run time can show zero calls.
-- [KI-03](docs/known-limitations.md#ki-03): a call can show as still running after a mid-call detach (also `KI-v072-proxy-phantom-inflight`).
+- [KI-03](docs/known-limitations.md#ki-03): a call can show as still running after a mid-call detach (test reports name this `KI-v072-proxy-phantom-inflight`).
 - [KI-04](docs/known-limitations.md#ki-04): Firefox client-certificate calls can be missing or incomplete under `run`.
 - [KI-05](docs/known-limitations.md#ki-05): mechanism rows can be empty or incomplete.
 - [KI-06](docs/known-limitations.md#ki-06): `inventory --system` can undercount a slow, long-running caller.
@@ -440,10 +442,10 @@ Known issues in 0.7.2 (details in [Known limitations in 0.7.2](docs/known-limita
 - [KI-26](docs/known-limitations.md#ki-26): a stop can drop the last inventory calls without counting them.
 - [KI-27](docs/known-limitations.md#ki-27): a folded key operation can lose its provider/application join.
 - [KI-28](docs/known-limitations.md#ki-28): with the p11-kit proxy, some `run` captures can show zero calls.
-- [KI-29](docs/known-limitations.md#ki-29): `inventory --cgroup` can report PARTIAL on a healthy workload.
 - [KI-30](docs/known-limitations.md#ki-30): a client exit can turn `profile`/`trace` PARTIAL with exact counts.
 - [KI-31](docs/known-limitations.md#ki-31): captures under provider-file churn can show zero calls.
 - [KI-32](docs/known-limitations.md#ki-32): `departed_callers` can read children+1.
+- [KI-33](docs/known-limitations.md#ki-33): `profile`/`trace` under `--cgroup` can show lossy observation gaps.
 
 Other limits retained from earlier releases include:
 

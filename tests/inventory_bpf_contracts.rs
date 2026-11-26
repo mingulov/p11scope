@@ -674,3 +674,219 @@ fn info_ring_reserve_failure_counts_its_own_evidence_cell() {
     tail.insert_str(import, "DISCOVERY_COUNTER_RING_LOSS, ");
     assert!(!contract(&tail), "a leftover discovery import");
 }
+
+/// The info entry's admit gates: `info_entry` runs the unchanged
+/// `usage_entry` body first and reuses its admitted endpoint, so one
+/// bad call counts exactly once per probe firing in each shared
+/// counter. The info entry itself counts nothing: no second ABI
+/// refusal, config, cookie or scope evaluation. (The info *return*
+/// probe counts its own refusals once each; that is a separate
+/// firing, pinned by the return-order test below.)
+fn info_entry_body_of(source: &str) -> &str {
+    let start = source
+        .find("fn info_entry(")
+        .expect("info_entry exists");
+    let tail = &source[start..];
+    let end = tail.find("\n}\n").expect("info_entry ends") + "\n}".len();
+    &tail[..end]
+}
+
+fn usage_entry_body_of(source: &str) -> &str {
+    let start = source
+        .find("fn usage_entry(")
+        .expect("usage_entry exists");
+    let tail = &source[start..];
+    let end = tail.find("\n}\n").expect("usage_entry ends") + "\n}".len();
+    &tail[..end]
+}
+
+fn single_count_contract(info_body: &str, usage_body: &str, counter: &str) -> bool {
+    fn is_code(line: &str) -> bool {
+        !line.trim_start().starts_with("//")
+    }
+    let info_hits = info_body
+        .lines()
+        .filter(|line| is_code(line) && line.contains(counter))
+        .count();
+    let usage_hits = usage_body
+        .lines()
+        .filter(|line| is_code(line) && line.contains(counter))
+        .count();
+    info_hits == 0 && usage_hits == 1
+}
+
+#[test]
+fn info_entry_counts_abi_refusals_exactly_once_via_usage_entry() {
+    let info =
+        std::fs::read_to_string("crates/ebpf/src/inventory_info.rs").expect("read info BPF source");
+    let usage =
+        std::fs::read_to_string("crates/ebpf/src/inventory.rs").expect("read usage BPF source");
+    let info_body = info_entry_body_of(&info).to_string();
+    let usage_body = usage_entry_body_of(&usage).to_string();
+    assert!(
+        single_count_contract(&info_body, &usage_body, "EVIDENCE_ABI_REFUSALS"),
+        "info_entry must count no ABI refusal itself; usage_entry counts exactly once"
+    );
+    // A second count site in the info entry must fail.
+    let mut tail = info_body.clone();
+    tail.push_str("\n        bump_evidence(EVIDENCE_ABI_REFUSALS);\n");
+    assert!(
+        !single_count_contract(&tail, &usage_body, "EVIDENCE_ABI_REFUSALS"),
+        "an info entry with its own ABI refusal count"
+    );
+    // A missing count site in the usage entry must fail.
+    let tail = usage_body.replacen("bump_evidence(EVIDENCE_ABI_REFUSALS);", "REMOVED;", 1);
+    assert!(
+        !single_count_contract(&info_body, &tail, "EVIDENCE_ABI_REFUSALS"),
+        "a usage entry that counts no ABI refusal"
+    );
+    // A doubled count site in the usage entry must fail.
+    let mut tail = usage_body.clone();
+    tail.push_str("\n        bump_evidence(EVIDENCE_ABI_REFUSALS);\n");
+    assert!(
+        !single_count_contract(&info_body, &tail, "EVIDENCE_ABI_REFUSALS"),
+        "a usage entry that counts ABI refusals twice"
+    );
+}
+
+#[test]
+fn info_entry_counts_invalid_config_exactly_once_via_usage_entry() {
+    let info =
+        std::fs::read_to_string("crates/ebpf/src/inventory_info.rs").expect("read info BPF source");
+    let usage =
+        std::fs::read_to_string("crates/ebpf/src/inventory.rs").expect("read usage BPF source");
+    let info_body = info_entry_body_of(&info).to_string();
+    let usage_body = usage_entry_body_of(&usage).to_string();
+    assert!(
+        single_count_contract(&info_body, &usage_body, "USAGE_EVIDENCE_INVALID_CONFIG"),
+        "info_entry must count no invalid config itself; usage_entry counts exactly once"
+    );
+    let mut tail = info_body.clone();
+    tail.push_str("\n        super::inventory::bump_usage_evidence(\n            p11scope_ebpf_common::USAGE_EVIDENCE_INVALID_CONFIG,\n        );\n");
+    assert!(
+        !single_count_contract(&tail, &usage_body, "USAGE_EVIDENCE_INVALID_CONFIG"),
+        "an info entry with its own invalid-config count"
+    );
+    let tail = usage_body.replacen("USAGE_EVIDENCE_INVALID_CONFIG", "REMOVED", 1);
+    assert!(
+        !single_count_contract(&info_body, &tail, "USAGE_EVIDENCE_INVALID_CONFIG"),
+        "a usage entry that counts no invalid config"
+    );
+    let mut tail = usage_body.clone();
+    tail.push_str("\n        bump_usage_evidence(USAGE_EVIDENCE_INVALID_CONFIG);\n");
+    assert!(
+        !single_count_contract(&info_body, &tail, "USAGE_EVIDENCE_INVALID_CONFIG"),
+        "a usage entry that counts invalid config twice"
+    );
+}
+
+#[test]
+fn info_entry_counts_invalid_cookie_exactly_once_via_usage_entry() {
+    let info =
+        std::fs::read_to_string("crates/ebpf/src/inventory_info.rs").expect("read info BPF source");
+    let usage =
+        std::fs::read_to_string("crates/ebpf/src/inventory.rs").expect("read usage BPF source");
+    let info_body = info_entry_body_of(&info).to_string();
+    let usage_body = usage_entry_body_of(&usage).to_string();
+    assert!(
+        single_count_contract(&info_body, &usage_body, "USAGE_EVIDENCE_INVALID_COOKIE"),
+        "info_entry must count no invalid cookie itself; usage_entry counts exactly once"
+    );
+    let mut tail = info_body.clone();
+    tail.push_str("\n        super::inventory::bump_usage_evidence(\n            p11scope_ebpf_common::USAGE_EVIDENCE_INVALID_COOKIE,\n        );\n");
+    assert!(
+        !single_count_contract(&tail, &usage_body, "USAGE_EVIDENCE_INVALID_COOKIE"),
+        "an info entry with its own invalid-cookie count"
+    );
+    let tail = usage_body.replacen("USAGE_EVIDENCE_INVALID_COOKIE", "REMOVED", 1);
+    assert!(
+        !single_count_contract(&info_body, &tail, "USAGE_EVIDENCE_INVALID_COOKIE"),
+        "a usage entry that counts no invalid cookie"
+    );
+    let mut tail = usage_body.clone();
+    tail.push_str("\n        bump_usage_evidence(USAGE_EVIDENCE_INVALID_COOKIE);\n");
+    assert!(
+        !single_count_contract(&info_body, &tail, "USAGE_EVIDENCE_INVALID_COOKIE"),
+        "a usage entry that counts invalid cookie twice"
+    );
+}
+
+#[test]
+fn info_entry_reuses_the_admitted_usage_endpoint() {
+    fn contract(info_source: &str, usage_source: &str) -> bool {
+        fn is_code(line: &str) -> bool {
+            !line.trim_start().starts_with("//")
+        }
+        // No second scope evaluation in the info entry: the cgroup
+        // scope-failure cell and the owner-health/PID/cgroup checks
+        // run once, inside the shared entry.
+        let info_body = info_entry_body_of(info_source);
+        if info_body
+            .lines()
+            .any(|line| is_code(line) && line.contains("scope_auth"))
+        {
+            return false;
+        }
+        // The shared entry still evaluates scope.
+        if !usage_entry_body_of(usage_source)
+            .lines()
+            .any(|line| is_code(line) && line.contains("scope_auth"))
+        {
+            return false;
+        }
+        // The shared entry returns the admitted endpoint.
+        if !usage_source.contains(
+            "fn usage_entry(ctx: ProbeContext, declared_layout: LinuxLayout) -> Option<u32>",
+        ) {
+            return false;
+        }
+        // The info entry binds that endpoint instead of discarding it.
+        info_body.lines().any(|line| {
+            is_code(line) && line.contains("usage_entry(") && line.trim_start().starts_with("let ")
+        })
+    }
+    let info =
+        std::fs::read_to_string("crates/ebpf/src/inventory_info.rs").expect("read info BPF source");
+    let usage =
+        std::fs::read_to_string("crates/ebpf/src/inventory.rs").expect("read usage BPF source");
+    assert!(
+        contract(&info, &usage),
+        "info_entry must reuse usage_entry's admitted endpoint with no second scope check"
+    );
+    // A second scope check in the info entry must fail.
+    let tail = info.replacen(
+        "    let regs = ctx.regs as *mut c_void;",
+        "    let regs = ctx.regs as *mut c_void;\n    let _ = scope_auth();",
+        1,
+    );
+    assert!(
+        !contract(&tail, &usage),
+        "an info entry with its own scope check"
+    );
+    // A shared entry without scope evaluation must fail.
+    let tail = usage.replace("scope_auth", "REMOVED");
+    assert!(
+        !contract(&info, &tail),
+        "a shared entry that evaluates no scope"
+    );
+    // A shared entry that returns no endpoint must fail.
+    let tail = usage.replacen(
+        "fn usage_entry(ctx: ProbeContext, declared_layout: LinuxLayout) -> Option<u32>",
+        "fn usage_entry(ctx: ProbeContext, declared_layout: LinuxLayout) -> u32",
+        1,
+    );
+    assert!(
+        !contract(&info, &tail),
+        "a shared entry that returns no endpoint"
+    );
+    // A discarded admission must fail: the call without its binding.
+    let tail = info.replacen(
+        "let Some(endpoint) = super::inventory::usage_entry(",
+        "super::inventory::usage_entry(",
+        1,
+    );
+    assert!(
+        !contract(&tail, &usage),
+        "an info entry that discards the admission"
+    );
+}

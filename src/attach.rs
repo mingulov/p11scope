@@ -25223,6 +25223,13 @@ mod tests {
             Ok(())
         }
 
+        fn send_open_burst(&mut self, count: u64) -> anyhow::Result<()> {
+            use std::io::Write as _;
+            writeln!(self.input, "OS {count}")?;
+            self.input.flush()?;
+            Ok(())
+        }
+
         fn await_held(&mut self) -> anyhow::Result<()> {
             use std::io::BufRead as _;
             let mut line = String::new();
@@ -25266,6 +25273,19 @@ mod tests {
         fn pin_and_plan_semantic(
             &self,
             offsets: &[u64],
+        ) -> anyhow::Result<(super::PinnedObjects, super::AttachPlan)> {
+            let endpoints: Vec<(&str, u64)> = offsets
+                .iter()
+                .map(|offset| ("C_Initialize", *offset))
+                .collect();
+            self.pin_and_plan(&endpoints)
+        }
+
+        /// Pin the owned provider in the child and plan one semantic
+        /// endpoint per (name, file offset) pair.
+        fn pin_and_plan(
+            &self,
+            endpoints: &[(&str, u64)],
         ) -> anyhow::Result<(super::PinnedObjects, super::AttachPlan)> {
             use anyhow::Context as _;
             use p11scope_manifest::identity::{mapping_file_key, open_object};
@@ -25316,16 +25336,16 @@ mod tests {
             );
             let pinned = pins.pinned().next().context("owned provider pin")?;
             anyhow::ensure!(pinned.key == key);
-            let (descriptor, ambiguous) =
-                crate::kinds::descriptor_index(&["C_Initialize".to_string()]);
-            anyhow::ensure!(
-                !ambiguous && descriptor != 0,
-                "C_Initialize takes a semantic descriptor"
-            );
-            let semantics = crate::kinds::DESCRIPTORS[descriptor as usize];
             let mut slots = Vec::new();
-            for (index, offset) in offsets.iter().enumerate() {
+            for (index, (name, offset)) in endpoints.iter().enumerate() {
                 let index = u32::try_from(index)?;
+                let (descriptor, ambiguous) =
+                    crate::kinds::descriptor_index(&[(*name).to_string()]);
+                anyhow::ensure!(
+                    !ambiguous && descriptor != 0,
+                    "{name} takes a semantic descriptor"
+                );
+                let semantics = crate::kinds::DESCRIPTORS[descriptor as usize];
                 anyhow::ensure!(elf.is_executable_offset(*offset));
                 slots.push(super::Slot {
                     index,
@@ -25333,7 +25353,7 @@ mod tests {
                     object: pinned.id,
                     object_path: self.provider.display().to_string(),
                     file_offset: *offset,
-                    names: vec!["C_Initialize".into()],
+                    names: vec![(*name).into()],
                     aliased: false,
                     semantics,
                     semantic_authorized: true,
@@ -25347,13 +25367,17 @@ mod tests {
         }
 
         fn provider_init_offset(&self) -> anyhow::Result<u64> {
+            self.provider_symbol_offset("C_Initialize")
+        }
+
+        fn provider_symbol_offset(&self, name: &str) -> anyhow::Result<u64> {
             use anyhow::Context as _;
             use p11scope_manifest::identity::open_object;
             let file = open_object(&self.provider).map_err(anyhow::Error::msg)?;
             let elf =
                 p11scope_manifest::elf::ElfSnapshot::read(&file).map_err(anyhow::Error::msg)?;
             let symbol = elf
-                .defined_symbol("C_Initialize")
+                .defined_symbol(name)
                 .map_err(anyhow::Error::msg)?
                 .context("owned provider function")?;
             Ok(symbol.file_offset)
@@ -25412,6 +25436,43 @@ mod tests {
             .iter()
             .map(|link| (link.slots().to_vec(), link.producer()))
             .collect()
+    }
+
+    /// Drain every pending EVENTS record through the session's own
+    /// retained consumer, so the next burst starts from an empty ring.
+    fn downgrade_drain_events(session: &mut super::Session) -> anyhow::Result<()> {
+        use core::ops::ControlFlow;
+        session
+            .event_drain()?
+            .poll(None, |_| ControlFlow::Continue(()));
+        Ok(())
+    }
+
+    /// Collect exactly `want` call events through the session's own
+    /// retained consumer, failing loudly on timeout.
+    fn downgrade_collect_events(
+        session: &mut super::Session,
+        want: usize,
+    ) -> anyhow::Result<Vec<p11scope_ebpf_common::Event>> {
+        use core::ops::ControlFlow;
+        let mut out = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while out.len() < want {
+            session.event_drain()?.poll(None, |event| {
+                out.push(event);
+                ControlFlow::Continue(())
+            });
+            if out.len() >= want {
+                break;
+            }
+            anyhow::ensure!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for {want} events, got {}",
+                out.len()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        Ok(out)
     }
 
     /// In-place downgrade (A′) tight loop: fifty semantic→count-only
@@ -25659,6 +25720,214 @@ mod tests {
             "a set switch admits the count-only attach: failed={failed:?}"
         );
         eprintln!("attach guard: unset admits, set refuses semantic and admits count-only");
+        rig.finish()?;
+        Ok(())
+    }
+
+    /// Stale-switch recovery, behavioral: downgrade a semantic slot,
+    /// detach it, then replace it with the semantic descriptor
+    /// through the sanctioned detach+replace path. The replacement
+    /// clears the count-only cell before the new link goes live, so
+    /// the reattached slot captures arguments again. A narrowed
+    /// control burst between downgrade and detach proves the rig
+    /// distinguishes narrowed from captured calls on the same slot.
+    #[ignore = "privileged: detach+replace over a set switch recovers semantic capture"]
+    #[test]
+    fn downgrade_detach_replace_to_semantic_captures_arguments_lp64() -> anyhow::Result<()> {
+        use anyhow::Context as _;
+        use p11scope_ebpf_common::SESSION_NONE;
+        const BURST: u64 = 5;
+        let mut rig = DowngradeTightLoopCell::build()?;
+        let open = rig.provider_symbol_offset("C_OpenSession")?;
+        let (pins, mut plan) = rig.pin_and_plan(&[("C_OpenSession", open)])?;
+        let mut session = super::Session::start(
+            &plan,
+            &super::Scope::Pid(rig.child.id()),
+            &pins,
+            super::CapturePolicy::Allowlisted,
+            None,
+            None,
+            None,
+            super::BackendSelection::Singles,
+        )?;
+        anyhow::ensure!(
+            session.attach_failures().is_empty(),
+            "attach failures: {:?}",
+            session.attach_failures()
+        );
+        anyhow::ensure!(session.has_slot_link(0));
+        let original = session
+            .retained_static
+            .get(&0)
+            .context("retained slot 0")?
+            .slot
+            .clone();
+        anyhow::ensure!(original.descriptor_index != 0, "the cell starts semantic");
+        // Narrowed control: downgrade, then prove the same slot's
+        // calls carry no captured arguments.
+        let mut narrowed = original.clone();
+        narrowed.descriptor_index = 0;
+        narrowed.semantics = super::SlotSemantics::COUNT_ONLY;
+        let outcome = session.downgrade_in_place(std::slice::from_ref(&narrowed));
+        anyhow::ensure!(
+            outcome.downgraded == vec![0] && outcome.refused.is_empty(),
+            "downgrade outcome: {outcome:?}"
+        );
+        downgrade_drain_events(&mut session)?;
+        rig.send_open_burst(BURST)?;
+        rig.await_done(BURST)?;
+        let events = downgrade_collect_events(&mut session, BURST as usize)?;
+        anyhow::ensure!(events.len() == BURST as usize);
+        for event in &events {
+            anyhow::ensure!(
+                event.slot == 0
+                    && event.rv == 0
+                    && event.slot_id == 0
+                    && event.flags == 0
+                    && event.session == SESSION_NONE,
+                "narrowed call must carry no arguments: slot={} rv={} slot_id={} flags={} session={}",
+                event.slot,
+                event.rv,
+                event.slot_id,
+                event.flags,
+                event.session
+            );
+        }
+        // Detach, then replace with the semantic descriptor: the
+        // replacement clears the cell before the new link goes live.
+        session.detach_slots(&plan.slots)?;
+        anyhow::ensure!(!session.has_slot_link(0), "the detach closed the link");
+        let failures_before = session.attach_failures().len();
+        let outcome = session.replace_targets(&mut plan, std::slice::from_ref(&original), &pins)?;
+        anyhow::ensure!(
+            outcome.completed.iter().any(|(index, _)| *index == 0) && !outcome.failed_detach,
+            "the semantic replacement must complete without a failed detach"
+        );
+        anyhow::ensure!(
+            session.attach_failures().len() == failures_before,
+            "the replacement must record no attach failure: {:?}",
+            session.attach_failures()
+        );
+        anyhow::ensure!(session.has_slot_link(0), "the replacement opened no link");
+        anyhow::ensure!(
+            downgrade_tight_loop_switch(&session, 0)? == 0,
+            "the replacement left the switch set"
+        );
+        anyhow::ensure!(
+            session
+                .retained_static
+                .get(&0)
+                .is_some_and(|retained| retained.slot.descriptor_index
+                    == original.descriptor_index),
+            "retained slot did not follow the semantic replacement"
+        );
+        // The reattached slot captures arguments again.
+        downgrade_drain_events(&mut session)?;
+        rig.send_open_burst(BURST)?;
+        rig.await_done(BURST)?;
+        let events = downgrade_collect_events(&mut session, BURST as usize)?;
+        anyhow::ensure!(events.len() == BURST as usize);
+        for event in &events {
+            anyhow::ensure!(
+                event.slot == 0
+                    && event.rv == 0
+                    && event.slot_id == 7
+                    && event.flags == 6
+                    && event.session == 0x1234,
+                "replaced call must capture arguments: slot={} rv={} slot_id={} flags={} session={}",
+                event.slot,
+                event.rv,
+                event.slot_id,
+                event.flags,
+                event.session
+            );
+        }
+        eprintln!("replace: downgraded slot reattached semantic captures arguments");
+        rig.finish()?;
+        Ok(())
+    }
+
+    /// Stale-switch rebuild guard, behavioral: a white-box set cell
+    /// under a retained semantic survivor — exactly what a refused
+    /// downgrade commit leaves behind — must refuse the survivor's
+    /// reattach during a partial multi-group rebuild instead of
+    /// silently running it count-only. The refusal names the set
+    /// switch; the requested detach still completes.
+    #[ignore = "privileged: rebuild refuses a semantic survivor over a set switch"]
+    #[test]
+    fn rebuild_refuses_semantic_survivor_over_a_set_switch_lp64() -> anyhow::Result<()> {
+        use anyhow::Context as _;
+        let mut rig = DowngradeTightLoopCell::build()?;
+        let init = rig.provider_symbol_offset("C_Initialize")?;
+        let open = rig.provider_symbol_offset("C_OpenSession")?;
+        let (pins, plan) = rig.pin_and_plan(&[("C_Initialize", init), ("C_OpenSession", open)])?;
+        let mut session = super::Session::start(
+            &plan,
+            &super::Scope::Pid(rig.child.id()),
+            &pins,
+            super::CapturePolicy::Allowlisted,
+            None,
+            None,
+            None,
+            super::BackendSelection::Multi,
+        )?;
+        anyhow::ensure!(
+            session.attach_failures().is_empty(),
+            "attach failures: {:?}",
+            session.attach_failures()
+        );
+        anyhow::ensure!(session.has_slot_link(0) && session.has_slot_link(1));
+        // Precondition: both slots share one multi group, so detaching
+        // one member rebuilds the survivor.
+        let grouped = session.links.iter().any(|link| {
+            matches!(link, super::RegisteredLink::MultiUProbe { slots, .. }
+                if slots.contains(&0) && slots.contains(&1))
+        });
+        anyhow::ensure!(grouped, "both slots must share one multi group");
+        // White-box disputed state: a set cell under the retained
+        // semantic survivor.
+        {
+            let switch = session
+                .ebpf
+                .map_mut("SLOT_COUNT_ONLY")
+                .context("switch map")?;
+            let mut gate = aya::maps::Array::<_, u32>::try_from(switch)?;
+            gate.set(1, 1, 0)?;
+            anyhow::ensure!(gate.get(&1, 0)? == 1, "the white-box write did not stick");
+        }
+        anyhow::ensure!(
+            session
+                .retained_static
+                .get(&1)
+                .is_some_and(|retained| retained.slot.descriptor_index != 0),
+            "the survivor stays retained semantic"
+        );
+        // Detach one member: the survivor reattaches (pre-fix) or
+        // refuses by name (fixed).
+        let outcome = session.detach_slots(&plan.slots[0..1])?;
+        anyhow::ensure!(
+            outcome.rebuilt_groups == 1,
+            "the partial detach must rebuild the group: {} groups, failures {:?}",
+            outcome.rebuilt_groups,
+            outcome.rebuild_failures
+        );
+        anyhow::ensure!(
+            !session.has_slot_link(0),
+            "the requested detach closed slot 0"
+        );
+        anyhow::ensure!(
+            outcome
+                .rebuild_failures
+                .iter()
+                .any(|(slot, reason)| *slot == 1 && reason.contains("count-only switch is set")),
+            "the survivor must refuse over the set switch: {:?}",
+            outcome.rebuild_failures
+        );
+        anyhow::ensure!(
+            !session.has_slot_link(1),
+            "the refused survivor opened no link"
+        );
+        eprintln!("rebuild: semantic survivor over a set switch refuses by name");
         rig.finish()?;
         Ok(())
     }

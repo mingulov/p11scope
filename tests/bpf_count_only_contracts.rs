@@ -127,6 +127,91 @@ fn return_uses_the_entry_stored_bit_never_a_re_read() {
     );
 }
 
+/// Sanctioned reattach transition: `replace_targets` clears the
+/// slot's count-only cell before the new link goes live, so a
+/// downgraded slot can return to semantic capture. The clear
+/// precedes the attach; uncleared slots refuse instead of attaching
+/// over a set cell.
+#[test]
+fn replace_targets_clears_the_count_only_cell_before_reattach() {
+    fn body_of(source: &str) -> String {
+        let start = source
+            .find("    pub fn replace_targets(")
+            .expect("replace_targets exists");
+        let tail = &source[start..];
+        let end = tail.find("\n    }\n").expect("replace_targets ends") + "\n    }".len();
+        tail[..end].to_string()
+    }
+    fn contract(source: &str, body: &str) -> bool {
+        if !source.contains("const SLOT_COUNT_ONLY_CLEARED: u32 = 0;") {
+            return false;
+        }
+        let Some(clear) = body.find("clear_count_only_switches(&mut self.ebpf, replace)") else {
+            return false;
+        };
+        let Some(attach) = body.find("attach_targets(") else {
+            return false;
+        };
+        clear < attach
+    }
+    let source = std::fs::read_to_string("src/attach.rs").expect("read attach source");
+    let body = body_of(&source);
+    assert!(
+        contract(&source, &body),
+        "replace_targets must clear count-only cells before reattaching"
+    );
+    // A replacement without the clear must fail.
+    let tail = body.replacen(
+        "clear_count_only_switches(&mut self.ebpf, replace)",
+        "REMOVED",
+        1,
+    );
+    assert!(!contract(&source, &tail), "a replacement without the clear");
+    // A replacement without the cleared-state constant must fail.
+    let tail = source.replacen("const SLOT_COUNT_ONLY_CLEARED: u32 = 0;", "REMOVED", 1);
+    assert!(
+        !contract(&tail, &body),
+        "a replacement without the cleared-state constant"
+    );
+}
+
+/// Stale-switch rebuild guard: a survivor retained semantic over a
+/// set count-only cell refuses its reattach during a partial
+/// multi-group rebuild instead of silently running count-only. The
+/// refusal names the set switch; downgraded (descriptor 0)
+/// survivors stay admitted.
+#[test]
+fn rebuild_refuses_semantic_survivors_over_a_set_switch() {
+    fn body_of(source: &str) -> String {
+        let start = source
+            .find("    fn rebuild_affected_groups(")
+            .expect("rebuild_affected_groups exists");
+        let tail = &source[start..];
+        let end = tail.find("\n    }\n").expect("rebuild ends") + "\n    }".len();
+        tail[..end].to_string()
+    }
+    fn contract(body: &str) -> bool {
+        body.contains("\"SLOT_COUNT_ONLY\"")
+            && body.contains("count-only switch is set for a semantic reattach")
+    }
+    let source = std::fs::read_to_string("src/attach.rs").expect("read attach source");
+    let body = body_of(&source);
+    assert!(
+        contract(&body),
+        "rebuild_affected_groups must refuse semantic survivors over a set switch"
+    );
+    // A rebuild without the switch gate must fail.
+    let tail = body.replacen("\"SLOT_COUNT_ONLY\"", "REMOVED", 1);
+    assert!(!contract(&tail), "a rebuild without the switch gate");
+    // A rebuild without the named refusal must fail.
+    let tail = body.replacen(
+        "count-only switch is set for a semantic reattach",
+        "REMOVED",
+        1,
+    );
+    assert!(!contract(&tail), "a rebuild without the named refusal");
+}
+
 /// The template-pair continuation narrows with the bit the pair
 /// entry stored in START, never a re-read: the flip window the old
 /// comment named closes by threading the bit through.

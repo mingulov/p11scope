@@ -4215,7 +4215,7 @@ mod tests {
             let generation = NonZeroU64::new(41).unwrap();
             let read = acquire(&source, generation, &history, limits, &pool.reserver()).unwrap();
             assert!(
-                matches!(read.view().rows, Ok(_)),
+                read.view().rows.is_ok(),
                 "retired scope bit with rv bit {rv:#x} must keep the rows: {:?}",
                 read.view().rows.as_ref().map(|rows| rows.len())
             );

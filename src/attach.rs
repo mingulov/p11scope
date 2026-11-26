@@ -25957,6 +25957,69 @@ mod tests {
         Ok(())
     }
 
+    /// Unarmed downgrade refusal, behavioral: a session started
+    /// without count-only arming refuses in-place downgrade before
+    /// any map write — the BPF entry of such a session never reads
+    /// the switch — so the slot keeps its links, its retained
+    /// descriptor and a cleared cell.
+    #[ignore = "privileged: unarmed sessions refuse in-place downgrade"]
+    #[test]
+    fn unarmed_session_refuses_in_place_downgrade_lp64() -> anyhow::Result<()> {
+        use anyhow::Context as _;
+        let mut rig = DowngradeTightLoopCell::build()?;
+        let init = rig.provider_init_offset()?;
+        let (pins, plan) = rig.pin_and_plan_semantic(&[init])?;
+        let mut session = super::Session::start(
+            &plan,
+            &super::Scope::Pid(rig.child.id()),
+            &pins,
+            super::CapturePolicy::Allowlisted,
+            None,
+            None,
+            None,
+            super::BackendSelection::Singles,
+        )?;
+        anyhow::ensure!(
+            session.attach_failures().is_empty(),
+            "attach failures: {:?}",
+            session.attach_failures()
+        );
+        anyhow::ensure!(session.has_slot_link(0));
+        let original = session
+            .retained_static
+            .get(&0)
+            .context("retained slot 0")?
+            .slot
+            .clone();
+        anyhow::ensure!(original.descriptor_index != 0, "the cell starts semantic");
+        let mut narrowed = original.clone();
+        narrowed.descriptor_index = 0;
+        narrowed.semantics = super::SlotSemantics::COUNT_ONLY;
+        let outcome = session.downgrade_in_place(std::slice::from_ref(&narrowed));
+        anyhow::ensure!(
+            outcome.downgraded.is_empty()
+                && outcome.refused.len() == 1
+                && outcome.refused[0].0 == 0,
+            "unarmed downgrade must refuse without narrowing: {outcome:?}"
+        );
+        anyhow::ensure!(
+            downgrade_tight_loop_switch(&session, 0)? == 0,
+            "the refused downgrade wrote the switch"
+        );
+        anyhow::ensure!(session.has_slot_link(0), "the refusal closed the link");
+        anyhow::ensure!(
+            session
+                .retained_static
+                .get(&0)
+                .is_some_and(|retained| retained.slot.descriptor_index
+                    == original.descriptor_index),
+            "the refusal moved the retained descriptor"
+        );
+        eprintln!("unarmed: in-place downgrade refuses without narrowing");
+        rig.finish()?;
+        Ok(())
+    }
+
     /// Stale-switch rebuild guard, behavioral: a white-box set cell
     /// under a retained semantic survivor — exactly what a refused
     /// downgrade commit leaves behind — must refuse the survivor's

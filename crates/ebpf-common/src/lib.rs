@@ -3123,6 +3123,35 @@ mod tests {
     }
 
     #[test]
+    fn count_only_armed_bit_rides_detailed_configs_only() {
+        // Count-only arming RED: the bit rides every Detailed scope +
+        // policy combination (the BPF entry gates its switch read on
+        // it), and both inventory gates refuse it (no switch there).
+        // Written against the literal bit; the named constant lands
+        // with the implementation.
+        const ARMED: u64 = 1 << 9;
+        for scope in [FLAG_PID_FILTER, FLAG_CGROUP_FILTER, FLAG_SYSTEM_FILTER] {
+            for policy in [
+                FLAG_POLICY_ALLOWLISTED,
+                FLAG_POLICY_UNSAFE_UNVALIDATED_METADATA,
+                FLAG_POLICY_AGGREGATE,
+            ] {
+                assert!(valid_config(scope | policy), "scope {scope:#x}");
+                assert!(
+                    valid_config(scope | policy | ARMED),
+                    "armed scope {scope:#x}"
+                );
+            }
+            assert!(!valid_inventory_config(
+                FLAG_POLICY_INVENTORY | scope | ARMED
+            ));
+            assert!(!valid_inventory_config_exact(
+                FLAG_POLICY_INVENTORY | scope | ARMED
+            ));
+        }
+    }
+
+    #[test]
     fn inventory_config_accepts_exe_identity_bit_with_one_scope() {
         // Unidentified-caller executables: inventory-callers captures arm the extensive bit for
         // the EXEC exe-identity read (the EXEC ticket rides the record

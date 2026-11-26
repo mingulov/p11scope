@@ -299,6 +299,74 @@ fn stash_rows_carry_compile_time_layout_asserts() {
     );
 }
 
+/// Armed-gate shape: the Detailed entry reads the switch cell
+/// only when the session armed count-only narrowing at load. Unarmed
+/// sessions — everything today, since downgrade has no production
+/// writer — pay zero switch lookups: the flags word is already in
+/// hand, so the gate is one test on a live scalar.
+#[test]
+fn entry_gates_the_switch_read_behind_the_armed_bit() {
+    fn contract(body: &str) -> bool {
+        let Some(gate) = body.find("FLAG_COUNT_ONLY_ARMED") else {
+            return false;
+        };
+        let Some(read) = body.find("slot_count_only(slot)") else {
+            return false;
+        };
+        gate < read
+    }
+    let source =
+        std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read Detailed BPF source");
+    let body = fn_body(&source, "fn p11_entry_impl");
+    assert!(
+        contract(&body),
+        "p11_entry_impl must gate its switch read behind the armed bit"
+    );
+    // An entry without the armed gate must fail.
+    let tail = body.replacen("flags & FLAG_COUNT_ONLY_ARMED != 0 && ", "", 1);
+    assert!(!contract(&tail), "an entry without the armed gate");
+    // An entry without the live read must fail.
+    let tail = body.replacen("slot_count_only(slot)", "false", 1);
+    assert!(!contract(&tail), "an armed entry without the live read");
+}
+
+/// Unarmed sessions refuse in-place downgrade by name before any
+/// map write, falling back to the detach+replace path: the BPF entry
+/// of an unarmed session never reads the switch, so narrowing there
+/// would silently disagree with userspace metadata.
+#[test]
+fn downgrade_in_place_refuses_when_unarmed() {
+    fn body_of(source: &str) -> String {
+        let start = source
+            .find("    pub fn downgrade_in_place(")
+            .expect("downgrade_in_place exists");
+        let tail = &source[start..];
+        let end = tail.find("\n    }\n").expect("downgrade ends") + "\n    }".len();
+        tail[..end].to_string()
+    }
+    fn contract(body: &str) -> bool {
+        let Some(armed) = body.find("count_only_armed") else {
+            return false;
+        };
+        let Some(eligible) = body.find("let mut eligible") else {
+            return false;
+        };
+        body.contains("SwitchNotArmed") && armed < eligible
+    }
+    let source = std::fs::read_to_string("src/attach.rs").expect("read attach source");
+    let body = body_of(&source);
+    assert!(
+        contract(&body),
+        "downgrade_in_place must refuse unarmed sessions before any write"
+    );
+    // A downgrade without the armed check must fail.
+    let tail = body.replacen("count_only_armed", "REMOVED", 1);
+    assert!(!contract(&tail), "a downgrade without the armed check");
+    // A downgrade without the named refusal must fail.
+    let tail = body.replacen("SwitchNotArmed", "REMOVED", 1);
+    assert!(!contract(&tail), "a downgrade without the named refusal");
+}
+
 /// The template-pair continuation narrows with the bit the pair
 /// entry stored in START, never a re-read: the flip window the old
 /// comment named closes by threading the bit through.

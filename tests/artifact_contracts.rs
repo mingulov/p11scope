@@ -8352,7 +8352,7 @@ fn call_start_initializer_is_straight_line_and_caller_owned() {
         "start.mechanism = MECH_NONE;",
         "start.user_type = USER_TYPE_NONE;",
         "start.target_function = FUNCTION_NONE;",
-        "start.capture = capture::MECHANISM_NONE | capture::OUTPUT_NONE;",
+        "start.capture =\n        capture::MECHANISM_NONE | capture::OUTPUT_NONE | capture::switched_flag(count_only);",
     ] {
         assert!(normal.contains(default), "normal start misses {default}");
         assert!(

@@ -470,9 +470,13 @@ pub(super) mod program {
             // the trailer validator matches the kind against the
             // function-addressed evidence row: stamp the
             // cookie-derived ordinal so the 648 decodes. The root's
-            // length dispatch guarantees a valid length descriptor
-            // (misrouted and narrowed endpoints degrade to the base
-            // flow before this runs), so descriptor - 1 is in range.
+            // length dispatch guarantees a valid length descriptor:
+            // misrouted endpoints degrade to the base flow before this
+            // runs, while narrowed endpoints keep their length links
+            // and take this path (their entry stashes nothing, so the
+            // return completes with an unavailable trailer). Either
+            // way the cookie descriptor is a valid length descriptor
+            // here, so descriptor - 1 is in range.
             let descriptor = cookie_descriptor(cookie_of(&ctx));
             unsafe {
                 core::ptr::addr_of_mut!((*raw).event.target_function).write(descriptor - 1);

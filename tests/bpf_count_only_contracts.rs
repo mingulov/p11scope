@@ -212,6 +212,50 @@ fn rebuild_refuses_semantic_survivors_over_a_set_switch() {
     assert!(!contract(&tail), "a rebuild without the named refusal");
 }
 
+/// Length dispatch shape: the length return dispatches on the
+/// cookie descriptor alone — misrouted endpoints degrade to the base
+/// flow, while narrowed endpoints keep their length links and take
+/// the length path with an unavailable trailer (their entry stashes
+/// nothing). No switch check in the dispatch: the return facts
+/// resolve the entry's stored bit instead.
+#[test]
+fn length_return_dispatches_on_the_cookie_descriptor_alone() {
+    fn body_of(source: &str) -> String {
+        let start = source
+            .find("    pub fn p11_return_journal_length(")
+            .expect("p11_return_journal_length exists");
+        let tail = &source[start..];
+        let end = tail.find("\n    }\n").expect("return ends") + "\n    }".len();
+        tail[..end].to_string()
+    }
+    fn is_code(line: &str) -> bool {
+        !line.trim_start().starts_with("//")
+    }
+    fn contract(body: &str) -> bool {
+        if !body.contains("length_kind_for_descriptor(descriptor)") {
+            return false;
+        }
+        !body.lines().any(|line| {
+            is_code(line) && (line.contains("slot_count_only") || line.contains("switched"))
+        })
+    }
+    let source =
+        std::fs::read_to_string("crates/ebpf/src/journal_roots.rs").expect("read journal roots");
+    let body = body_of(&source);
+    assert!(
+        contract(&body),
+        "p11_return_journal_length must dispatch on the cookie descriptor alone"
+    );
+    // A dispatch without the cookie-descriptor check must fail.
+    let tail = body.replacen("length_kind_for_descriptor(descriptor)", "REMOVED", 1);
+    assert!(!contract(&tail), "a dispatch without the descriptor check");
+    // A dispatch that consults the switch must fail: the return facts
+    // own the stored bit, not the dispatch.
+    let mut tail = body.clone();
+    tail.push_str("\n    let _ = slot_count_only(slot_of(ctx));\n");
+    assert!(!contract(&tail), "a dispatch that consults the live switch");
+}
+
 /// The template-pair continuation narrows with the bit the pair
 /// entry stored in START, never a re-read: the flip window the old
 /// comment named closes by threading the bit through.

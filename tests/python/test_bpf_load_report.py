@@ -192,6 +192,19 @@ def check_budgets_cap(path):
                 f"limit {limit} x (1 - {headroom}/100)")
 
 
+def check_budgets_owner_headroom(path):
+    """The file enforces the owner 25% headroom rule.
+
+    The gate refuses a re-record up to 95% of the limit; pins past
+    75% need restructuring, never a mechanical pin (BUD-1). Raises
+    AssertionError when the file carries any other percent.
+    """
+    document = json.loads(Path(path).read_text(encoding="ascii"))
+    headroom = document["min_headroom_percent"]
+    assert headroom == 25, (
+        f"min_headroom_percent {headroom!r} is not the owner 25")
+
+
 def check_counter_budgets_shape(path):
     """Counter banks pin their own kernel set and the six bank programs."""
     document = json.loads(Path(path).read_text(encoding="ascii"))
@@ -456,6 +469,17 @@ class ReportTests(unittest.TestCase):
         for path in files:
             try:
                 check_budgets_cap(path)
+            except AssertionError as error:
+                self.fail(f"{path.name}: {error}")
+
+    def test_budgets_files_enforce_the_owner_headroom(self):
+        try:
+            files = budgets_files()
+        except AssertionError as error:
+            self.fail(str(error))
+        for path in files:
+            try:
+                check_budgets_owner_headroom(path)
             except AssertionError as error:
                 self.fail(f"{path.name}: {error}")
 

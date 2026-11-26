@@ -3239,6 +3239,11 @@ pub struct ReplacementOutcome {
 /// treat any nonzero cell as count-only.
 const SLOT_COUNT_ONLY_SET: u32 = 1;
 
+/// The cleared state of one `SLOT_COUNT_ONLY` cell: the sanctioned
+/// detach+replace path writes it before the new link goes live, so a
+/// downgraded slot index can return to semantic capture.
+const SLOT_COUNT_ONLY_CLEARED: u32 = 0;
+
 /// Outcome of one [`Session::downgrade_in_place`] batch: slots now
 /// count-only through their live links, and slots that refused with
 /// their reason and must take today's detach+replace path instead.
@@ -7610,6 +7615,44 @@ fn read_pid_health_with(
     health.check(owner, loss, prepared_owner_limit, tap)
 }
 
+/// Clear every replaced slot's count-only cell and read it back:
+/// only an exact cleared state lets the new link go live. Returns
+/// one named refusal per slot that did not clear; those slots must
+/// not attach. Objects without the switch (Inventory, counter) or
+/// with an unreadable shape clear nothing and refuse nothing: the
+/// BPF cell read fails open (unset, so the probes run the cookie
+/// descriptor), matching the attach gate.
+fn clear_count_only_switches(ebpf: &mut Ebpf, slots: &[Slot]) -> Vec<(u32, String)> {
+    let Some(map) = ebpf.map_mut("SLOT_COUNT_ONLY") else {
+        return Vec::new();
+    };
+    let Ok(mut switch) = Array::<_, u32>::try_from(map) else {
+        return Vec::new();
+    };
+    let mut failed = Vec::new();
+    for slot in slots {
+        let cleared = (|| -> Result<()> {
+            switch.set(slot.index, SLOT_COUNT_ONLY_CLEARED, 0)?;
+            let read: u32 = switch.get(&slot.index, 0)?;
+            anyhow::ensure!(
+                read == SLOT_COUNT_ONLY_CLEARED,
+                "read back {read}, expected cleared"
+            );
+            Ok(())
+        })();
+        if let Err(error) = cleared {
+            failed.push((
+                slot.index,
+                format!(
+                    "slot {} refused: cannot clear its count-only switch: {error:#}",
+                    slot.index
+                ),
+            ));
+        }
+    }
+    failed
+}
+
 impl Session {
     fn require_return_probe_admission(&mut self) -> Result<()> {
         crate::uretprobe_hazard::ensure_admission(&mut self.return_probe_admission)
@@ -10517,6 +10560,29 @@ impl Session {
                 slot.index
             );
         }
+        // A′ reattach rule: a replaced slot's count-only cell clears
+        // before its new link goes live, so a downgraded slot index
+        // can return to semantic capture. Slots that do not clear
+        // refuse like failed fresh targets and never attach.
+        let switch_failed = clear_count_only_switches(&mut self.ebpf, replace);
+        let replace_filtered: Vec<Slot>;
+        let replace: &[Slot] = if switch_failed.is_empty() {
+            replace
+        } else {
+            let refused: BTreeSet<u32> = switch_failed.iter().map(|(index, _)| *index).collect();
+            self.attach_failures.extend(switch_failed);
+            for slot in replace {
+                if refused.contains(&slot.index) {
+                    plan.deactivate(slot.index);
+                }
+            }
+            replace_filtered = replace
+                .iter()
+                .filter(|slot| !refused.contains(&slot.index))
+                .cloned()
+                .collect();
+            &replace_filtered
+        };
         // The rebuild replace path has no engine access for the ended-watch
         // set; unreachable in-packet (ends happen at capture end, after all
         // attaches) — mid-capture evaluation threads the real set here.
@@ -10958,6 +11024,47 @@ impl Session {
                 None => missing.push(*member),
             }
         }
+        // A′ rebuild rule: a survivor retained semantic over a set
+        // count-only switch refuses its reattach instead of silently
+        // running count-only. Downgraded (descriptor 0) survivors stay
+        // admitted; objects without the switch skip the check like the
+        // attach gate. Refused survivors join the rebuild failures
+        // below; their links still detach with the group.
+        let mut switch_refused: Vec<(u32, String)> = Vec::new();
+        {
+            let gate: Option<Array<_, u32>> = self
+                .ebpf
+                .map("SLOT_COUNT_ONLY")
+                .and_then(|map| Array::try_from(map).ok());
+            if let Some(gate) = gate {
+                for target in &survivors {
+                    if target.slot.descriptor_index == 0 {
+                        continue;
+                    }
+                    match gate.get(&target.slot.index, 0) {
+                        Ok(0) => {}
+                        Ok(_) => switch_refused.push((
+                            target.slot.index,
+                            format!(
+                                "slot {} refused: count-only switch is set for a semantic reattach",
+                                target.slot.index
+                            ),
+                        )),
+                        Err(error) => switch_refused.push((
+                            target.slot.index,
+                            format!(
+                                "slot {} refused: cannot read its count-only switch: {error:#}",
+                                target.slot.index
+                            ),
+                        )),
+                    }
+                }
+            }
+        }
+        if !switch_refused.is_empty() {
+            let refused: BTreeSet<u32> = switch_refused.iter().map(|(index, _)| *index).collect();
+            survivors.retain(|target| !refused.contains(&target.slot.index));
+        }
         // Regroup and resolve program fds before the first link mutation:
         // a failure here leaves every old link untouched.
         let regrouped: Vec<Slot> = survivors.iter().map(|target| target.slot.clone()).collect();
@@ -11092,6 +11199,9 @@ impl Session {
                      no retained attach facts for a live group member"
                 ),
             ));
+        }
+        for (index, reason) in switch_refused {
+            rebuild_failures.push((index, reason));
         }
         self.attach_failures
             .extend(rebuild_failures.iter().cloned());

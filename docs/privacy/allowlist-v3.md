@@ -64,8 +64,7 @@ which approves the widened read/retention contract below,
 and [offline CBOM export re-projection](#offline-cbom-export-re-projection-v070),
 which describes the implemented offline report and grants no capture authority,
 and [app identity hints](#app-identity-hints-owner-ruling-2026-11-08),
-whose status is privacy review accepted 2026-11-08; owner
-approval/installed qualification pending,
+which is IMPLEMENTED since v0.7.0 by the owner ruling cited there,
 and [copy-up layer publication](#copy-up-layer-publication-f11-2026-11-07),
 which attributes a witness-proven pre-copy-up lower file as its own
 module row with the finite `pre_copy_up` marker,
@@ -77,26 +76,23 @@ and [foreign target root path in gap reasons](#foreign-target-root-path-in-gap-r
 which documents the implemented chroot/container gap publication below; owner approval pending,
 and [learned provider file first loader](#learned-provider-file-first-loader-v070),
 which names the fanotify-learned file's first loading program below (owner direction 2026-11-11: program paths publish).**
-The [New-site key metadata (R2, 2026-11-13)](#new-site-key-metadata-r2-2026-11-13)
+The [New-site key metadata (2026-11-13)](#new-site-key-metadata-2026-11-13)
 section below (re-proposed with the per-field `source` refinement) is
 APPROVED and IMPLEMENTED (owner/Opus privacy reviews
 `opus-rv-v080-keymeta-t0-privacy` + `t0-fix1`, 2026-11-14, plus the
 controller KEYMETA-T1 rulings 2026-11-16; Opus tier 3 is the final
 privacy review and no separate re-review is outstanding). The
-[Key metadata: inferred family and size class (v0.8.0 keymeta)](#key-metadata-inferred-family-and-size-class-v080-keymeta)
-section is APPROVED and its length capture is IMPLEMENTED behind
-`--key-sizes` (controller ruling 2026-11-18: privacy wording is
-ours, owner sign-off at 0.9.x; Task 2 reviews `rv-v080-keymeta-t2`
-+ `rv-v080-keymeta-t2-sr` + `hy4-rv-v080-keymeta-t2` with 8 fix
-rounds including the codex B1 fetch-mask over-read fix; Task 3
-join/publication landed; the Task 4 `--key-sizes` canary passed on
+[Key metadata: inferred family and size class (v0.7.2 key metadata)](#key-metadata-inferred-family-and-size-class-v072-key-metadata)
+section is APPROVED and its length capture is IMPLEMENTED in v0.7.2
+behind `--key-sizes` (controller ruling 2026-11-18: privacy wording is
+ours, owner sign-off at 0.9.x; the Task 4 `--key-sizes` canary passed on
 2026-11-25, recorded in the keymeta section). The
-[Provider, token and mechanism info (v0.8.0 keymeta Task 7)](#provider-token-and-mechanism-info-v080-keymeta-task-7)
+[Provider, token and mechanism info (v0.7.2 provider information)](#provider-token-and-mechanism-info-v072-provider-information)
 section is APPROVED and its info capture is IMPLEMENTED behind
-`--provider-info` (owner direction 2026-11-19 via the Task 7 fix8
+`--provider-info` (owner direction 2026-11-19 via the provider-information
 brief: finish the section without privacy questions to the owner;
-evidence below; owner sign-off at 0.9.x like Task 2).
-The R2 section also amends in place, APPROVED under the same reviews
+evidence below; owner sign-off at 0.9.x).
+The new-site key metadata section also amends in place, APPROVED under the same reviews
 (outside OD11's 2026-10-24 scope, which never covered these rows):
 the DeriveKey scalar-result set (four to seven), the `CKA_TOKEN`,
 `CKA_VALUE_LEN` and `CKA_EC_PARAMS` rows, the finite vocabulary (key
@@ -119,11 +115,16 @@ environment bytes. The implemented boundary is EC parameter lengths
 the seven-member derive set and promotion with per-field source and
 reason, plus the classified length shapes (§5.2) with the `length`
 source.
-Apart from the sections the status line lists, this document does not
-enable capture, describe implemented fields, or qualify a release. The
+Apart from the sections whose own status says IMPLEMENTED or APPROVED,
+this document does not enable capture, describe implemented fields, or
+qualify a release. The
 implemented contracts remain
-[v1](allowlist-v1.md) and [v2](allowlist-v2.md), whose bytes and existing
-exclusions are unchanged.
+[v1](allowlist-v1.md) and [v2](allowlist-v2.md), whose bytes are unchanged.
+Their existing exclusions are unchanged except the opt-in operation-length
+rows (`Operation length cell`, `Operation length scalar`, `KEM length lift`)
+and the token PIN-bound fields (the PIN min/max fields in `Token info
+ranges`). The v1 length exclusion still governs profile, trace and default
+inventory.
 Implementation, schema changes, decoder review and the evidence below must
 precede activation. This proposal extends the default `allowlisted` policy;
 it never enables `unsafe-unvalidated-metadata`. Metrics remains aggregate-only
@@ -298,7 +299,7 @@ Numeric IDs are pinned by the
 
 Before reading/retaining arg 5 or reading the requested template, classify
 one target-width `CK_MECHANISM.mechanism` word at arg 1's pointer by exact
-equality to this seven-member set (four initial plus the R2 HKDF/concat
+equality to this seven-member set (four initial plus the HKDF/concat
 rows, all standard derives outside the may-leave-`phKey`-untouched
 family). This is an explicitly proposed entry-time
 read, separate from v1's return-time mechanism read. Retain only the finite
@@ -362,7 +363,7 @@ explicit, narrow internal exceptions, not finite attribute values.
 | Attribute entry capacity / returned length | Read the named selector's `ulValueLen`; target word, exact accepted value size and full-span checks. GetAttribute retains capacity and reads returned length. | Private in-flight validation; only finite state such as `size_only`, `unavailable`, `invalid_length`, `changed`, `unreadable` is public. | Width-correct unavailable sentinel, growing length, zero/wrong length, insufficient entry capacity, read failure: no value read. C5/C6. |
 | `CKA_CLASS` | Exact selector 0x0000; one target word, exact width, finite set below. | Six-field request/result snapshot (seven with F16); public finite class plus source/state. Raw unmatched word discarded in probe scratch. | Unsupported/conflicting value stays unknown. C5/C6. |
 | `CKA_KEY_TYPE` | Exact selector 0x0100; one target word, exact width, finite set below. | As class, with finite key-type label. No vendor numeric fallback. | Unsupported/conflicting value stays unknown. C5/C6. |
-| `CKA_TOKEN` | Exact selector 0x0001; exactly one byte and exact equality to 0 or 1. | Requested or established `session`/`token`, with provenance; only established result may drive object lifetime. | Other byte/length is unknown; a TOKEN request is never promoted by CKR_OK creation alone (R2 new-site: other finite facts promote; TOKEN stays query-established). C3/C5/C6. |
+| `CKA_TOKEN` | Exact selector 0x0001; exactly one byte and exact equality to 0 or 1. | Requested or established `session`/`token`, with provenance; only established result may drive object lifetime. | Other byte/length is unknown; a TOKEN request is never promoted by CKR_OK creation alone (new-site metadata: other finite facts promote; TOKEN stays query-established). C3/C5/C6. |
 | `CKA_VALUE_LEN` | Exact selector 0x0161; one target word equal to 12, 16, 24, 32 or 48 only. | Finite byte-size code; label in bits only with an independently established matching AES/HKDF/generic-secret type. | Other values unknown; no `CKA_VALUE` read and no inference from mechanism alone. C5/C6. |
 | `CKA_MODULUS_BITS` | Exact selector 0x0121; one target word equal to a selected RSA size below. | Finite size code; RSA label requires matching RSA type/provenance. | Other values unknown; no modulus or exponent buffer read. C5/C6. |
 | `CKA_EC_PARAMS` | Exact selector 0x0180; exact length 5, 7, 10 or 11 and byte-for-byte equality to one complete encoding below. At most eleven bytes in probe scratch. | Only curve enum; scratch bytes never leave the probe's stack frame and are not copied to any map, record or output, including recognized encodings. The buffer is not explicitly zeroed. Curve label requires a matching EC type with provenance: 0x03 with any established curve, 0x40 with ed25519/ed448, 0x41 with x25519/x448; a mismatched curve stays unlabeled with its named reason, as does an unestablished curve on a `C_CreateObject` or public-half `C_GenerateKeyPair` creation with a complete seen template (no other creation family carries it). | No hash-only, prefix, permissive DER, explicit-parameter or arbitrary-string fallback. C5/C6. |
@@ -371,9 +372,9 @@ explicit, narrow internal exceptions, not finite attribute values.
 | Operation length cell (S-protocol) | Named out positions only (the §5.1 S-cells); entry retention with an entry capacity read plus the `1<<20` cap, full-span validation of the cell word and disjointness against the call's own output buffer (NULL base skips the check: query shapes read); return read on terminal CKR_OK, BUFFER_TOO_SMALL and query-shape OK only; PENDING and every other return never. | Private in-flight plus completed-call transport; cleared on every terminal path; public numeric value only from CLASSIFIED shapes per §5.2 — query values never classify, BUFFER_TOO_SMALL corroborates only (§5.4). | Null cell, absurd capacity, overlap, overflow or refused shape: unavailable with a named reason, never a guessed bound. Gated by `--key-sizes` (off by default, §10.5): without the flag no length word is acquired on any path. |
 | Operation length scalar (V-protocol) | Named in positions only (the §5.1 V-scalars); entry snapshot of the register or stack word; no dereference, no pointer retention. | Private in-flight plus completed-call transport; cleared on every terminal path; admitted userspace-side on CKR_OK only (SIGNATURE_INVALID excluded); same publication as the S-cell row. | Non-OK or ambiguous evidence: unavailable, never classified. Gated by `--key-sizes` as above. |
 | KEM length lift | `C_EncapsulateKey` arg 6 cell and `C_DecapsulateKey` arg 6 scalar snapshot as evidence under the S/V guards above; the LP64 seventh-argument word is read from the caller user stack, as are the approved words on ia32 — that stack fetch acquires argument words only, never a pointee; the EncapsulateKey cell dereference is the separately authorized S-row read above. T0 stays for template headers, values, ciphertext bytes and bounds — arg 6 as a bound stays forbidden, as evidence it is snapshotted. | Same retention and publication as the S/V rows. | Same failure rules; T0 withholds still apply. Gated by `--key-sizes` as above. |
-| Provider info struct (`C_GetInfo`) — **APPROVED for `--provider-info` opt-in** (v0.8.0 keymeta Task 7; off by default, owner sign-off at 0.9.x; see the Provider, token and mechanism info section below) | Named position only (arg 0); entry retention with a full-span guard of the per-ABI struct size (LP64 88, ia32 76); return read of the two §17.1 field ranges on CKR_OK only (§17.1). The struct pads are never fetched, not read-and-scrubbed. | Private in-flight plus info-record transport; clear on every terminal path; public parsed fields only: cryptoki/library versions, manufacturer, description, flags. | Null/unreadable pointer or a non-OK return: unavailable, never a guessed value. Ships with `--provider-info` (off by default) in inventory and CBOM (§17.7), independent of `--key-sizes`. |
-| Token info ranges (`C_GetTokenInfo`) — **APPROVED for `--provider-info` opt-in** (v0.8.0 keymeta Task 7; off by default, owner sign-off at 0.9.x; see the Provider, token and mechanism info section below) | Named positions only (slot scalar arg 0, pointer arg 1); entry retention with a full-span guard of the per-ABI struct size (LP64 208, ia32 160) plus the slot-scalar snapshot; return read of the four §17.1 ranges on CKR_OK only. §17.2 bytes (serial, label, session counts, memory sizes, utcTime) are never fetched, not read-and-scrubbed. | Private in-flight plus info-record transport with the slot scalar from the record header; clear on every terminal path; public parsed fields only: manufacturer, model, flags (incl. the PIN-state bits), PIN min/max lens, hardware/firmware versions. | Null/unreadable pointer or a non-OK return: unavailable, never a guessed value. Ships with `--provider-info` (off by default) in inventory and CBOM (§17.7), independent of `--key-sizes`. |
-| Mechanism info struct (`C_GetMechanismInfo`) — **APPROVED for `--provider-info` opt-in** (v0.8.0 keymeta Task 7; off by default, owner sign-off at 0.9.x; see the Provider, token and mechanism info section below) | Named positions only (slot scalar arg 0, mechanism scalar arg 1, pointer arg 2); entry retention with a full-span guard of the per-ABI struct size (LP64 24, ia32 12) plus the slot/mechanism-scalar snapshot; return read of the whole `CK_MECHANISM_INFO` on CKR_OK only. | Private in-flight plus info-record transport with the slot/mechanism scalars from the record header; clear on every terminal path; public min/max key size as raw mechanism-dependent numbers and flags (incl. `CKF_HW`). | Null/unreadable pointer or a non-OK return: unavailable, never a guessed value. Ships with `--provider-info` (off by default) in inventory and CBOM (§17.7), independent of `--key-sizes`. |
+| Provider info struct (`C_GetInfo`) — **APPROVED for `--provider-info` opt-in** (v0.7.2 provider information; off by default, owner sign-off at 0.9.x; see the Provider, token and mechanism info section below) | Named position only (arg 0); entry retention with a full-span guard of the per-ABI struct size (LP64 88, ia32 76); return read of the two §17.1 field ranges on CKR_OK only (§17.1). The struct pads are never fetched, not read-and-scrubbed. | Private in-flight plus info-record transport; clear on every terminal path; public parsed fields only: cryptoki/library versions, manufacturer, description, flags. | Null/unreadable pointer or a non-OK return: unavailable, never a guessed value. Ships with `--provider-info` (off by default) in inventory and CBOM (§17.7), independent of `--key-sizes`. |
+| Token info ranges (`C_GetTokenInfo`) — **APPROVED for `--provider-info` opt-in** (v0.7.2 provider information; off by default, owner sign-off at 0.9.x; see the Provider, token and mechanism info section below) | Named positions only (slot scalar arg 0, pointer arg 1); entry retention with a full-span guard of the per-ABI struct size (LP64 208, ia32 160) plus the slot-scalar snapshot; return read of the four §17.1 ranges on CKR_OK only. §17.2 bytes (serial, label, session counts, memory sizes, utcTime) are never fetched, not read-and-scrubbed. | Private in-flight plus info-record transport with the slot scalar from the record header; clear on every terminal path; public parsed fields only: manufacturer, model, flags (incl. the PIN-state bits), PIN min/max lens, hardware/firmware versions. | Null/unreadable pointer or a non-OK return: unavailable, never a guessed value. Ships with `--provider-info` (off by default) in inventory and CBOM (§17.7), independent of `--key-sizes`. |
+| Mechanism info struct (`C_GetMechanismInfo`) — **APPROVED for `--provider-info` opt-in** (v0.7.2 provider information; off by default, owner sign-off at 0.9.x; see the Provider, token and mechanism info section below) | Named positions only (slot scalar arg 0, mechanism scalar arg 1, pointer arg 2); entry retention with a full-span guard of the per-ABI struct size (LP64 24, ia32 12) plus the slot/mechanism-scalar snapshot; return read of the whole `CK_MECHANISM_INFO` on CKR_OK only. | Private in-flight plus info-record transport with the slot/mechanism scalars from the record header; clear on every terminal path; public min/max key size as raw mechanism-dependent numbers and flags (incl. `CKF_HW`). | Null/unreadable pointer or a non-OK return: unavailable, never a guessed value. Ships with `--provider-info` (off by default) in inventory and CBOM (§17.7), independent of `--key-sizes`. |
 
 ## Finite attribute vocabulary
 
@@ -427,12 +428,12 @@ attributes. Requested `CKA_TOKEN` never promotes: token persistence stays
 query-established. Failed creation must not attach its requested facts to
 an existing handle incarnation.
 
-R2 new-site promotion: a successful creation return (`CKR_OK` with a
+New-site creation metadata promotion: a successful creation return (`CKR_OK` with a
 retained result handle) promotes the fresh view's finite requested
 facts — class, key type, value length, modulus bits, curve, parameter
 set — to **established**, except `CKA_TOKEN`. Promoted fields carry
 per-field `source: creation_success`; queried fields carry `source:
-query` (keymeta §6/K5 refinement of R2's sourceless promotion).
+query` (keymeta §6/K5 refinement of the sourceless promotion).
 Soundness: success means the provider honored the exact finite
 template or failed the call (`CKR_TEMPLATE_INCOMPLETE`,
 `CKR_TEMPLATE_INCONSISTENT` and friends refuse); unknown/conflict
@@ -480,7 +481,7 @@ For each selected slot, in order:
    current facts. Keep historical provenance separate from current validity.
 
 Only an observed result may establish the six fields (seven with F16):
-a `C_GetAttributeValue` result, or — since R2 — a successful creation
+a `C_GetAttributeValue` result, or — since the 2026-11-13 metadata update — a successful creation
 return promoting its own finite template (never another object's, never
 a mechanism-derived value). Incomplete, unsupported or unreadable values
 never acquire a label from another attribute, another object, an
@@ -555,9 +556,11 @@ sorting alone must not settle concurrent handle reuse. Terminal shutdown
 drains known producers before publishing observation-ended status, and marks
 an incomplete drain as loss.
 
-## Stage A continuity witness (Task 3; PROPOSED addendum)
+## Stage A continuity witness (Task 3; IMPLEMENTED addendum)
 
-This addendum is additive and PROPOSED like the rest of this document. It
+This addendum is additive and IMPLEMENTED: the hooks are built into the
+wide Detailed objects, gated by the program classifier, and consumed
+by instance attach. It
 names the only new state the Task 3 Stage A continuity mechanism keeps. It
 does not enable any semantic field above; it only supplies the private
 load-instance authority that "Instance, session and object lifetime"
@@ -842,7 +845,7 @@ Observed attribute values live only on these surfaces, with these lifetimes:
 
 ## Inventory caller identity (owner ruling FB-PRIV)
 
-**Status: PROPOSED row; records the owner ruling of 2026-10-03.** It adds no
+**Status: IMPLEMENTED in v0.2.0 by owner ruling FB-PRIV (2026-10-03).** It adds no
 capture: every field comes from `/proc` reads the inventory scan lane
 already makes, and it changes no v1/v2 exclusion (trace, profile and
 inspect outputs are untouched).
@@ -1779,7 +1782,7 @@ key material or payload is read or published.
 **Status: IMPLEMENTED for v0.6.0 behind `--track-short-lived` (owner OD15/B4),
 default off.** Additive in v3; v1 and v2 are unchanged. It adds no hook, map,
 task-storage row, VMA field or user-memory read beyond the
-[Stage A continuity witness](#stage-a-continuity-witness-task-3-proposed-addendum).
+[Stage A continuity witness](#stage-a-continuity-witness-task-3-implemented-addendum).
 
 | Field | Source, authority and validation | Retention and public output | Failure and required evidence |
 | --- | --- | --- | --- |
@@ -1827,7 +1830,7 @@ bytes are unchanged.
 
 | Field | Source, authority and validation | Retention and public output | Failure and required evidence |
 | --- | --- | --- | --- |
-| Unregistered mechanism id (`registered: false`) | The existing guarded return-time `CK_MECHANISM.mechanism` word, read under `allowlisted` with the same descriptor, span and `return_allows_mechanism` gates as a registered publication; only the membership outcome differs, so no new read exists. Published only when the value is at most `0xFFFFFFFF` (every standard and portable vendor id; `CK_ULONG` is 32-bit on ILP32 and Windows); a wider word stays unpublished. `pParameter` and `ulParameterLen` are never touched for these ids. Mechanism numbers are allowed; parameters, keys, PINs and payloads never. Detailed object only; the journal object keeps withholding (its validator pins the capture transition set). Unsafe diagnostic builds, whose allowlisted return gate is off, flag membership misses at entry; they never carry the journal object. | The id beside `MECHANISM_VALUE` with the `MECHANISM_UNREGISTERED` capture bit, aggregated per id through the existing bounded semantic path (256-id per-id table with its named overflow count, inside the 262,144-key capture budget, event ring), private until publication. Public: `mechanisms[]` rows with `registered: false`, numeric id, hex id, the display-only `name` when the id is a known standard or listed vendor mechanism (else null), calls, errors and null params; `cgroups[].mechanisms[]` rows with `registered: false`, numeric id, hex id, the same display-only `name`, calls and errors (no `params` key); inventory `edges[].mechanisms[]` with the display-only name when listed (else null) and no `registered` key; profile text shows the `CKM_*` name for known standard and listed vendor ids, else `vendor-defined 0x…` (vendor range) or `unknown 0x…` (other unknown ids), with counts; inventory snapshot/dashboard text shows the display-only name beside the hex id when listed, else the bare hex id; trace text shows the bare hex id with counts. Key-operation rows never carry an unregistered id. No name is assigned or guessed from any header: unlisted ids keep the generic number. | An unreadable id stays `MECHANISM_UNREADABLE` with `ARG_READ_FAILURE`. Every occurrence, including wider-than-32-bit values and journal-lane occurrences, counts in `evidence.unregistered_mechanisms` under `allowlisted` (unsafe documents mark rows, total stays 0); ring loss, state-budget refusals and per-id-table overflow disclose through their existing or named `PARTIAL`-forcing evidence (`evidence.mechanism_id_overflow` for the table cap), never silently. Required evidence: unregistered/registered/sticky/overflow twins, a table-cap overflow twin (256 rows plus the named count) and a wider-than-32-bit twin (counted, unpublished) at the semantic seam; journal withholding pins; the bits-aware live canary on 32- and 64-bit targets; a live before/after capture listing every remaining unregistered id. |
+| Unregistered mechanism id (`registered: false`) | The existing guarded return-time `CK_MECHANISM.mechanism` word, read under `allowlisted` with the same descriptor, span and `return_allows_mechanism` gates as a registered publication; only the membership outcome differs, so no new read exists. Published only when the value is at most `0xFFFFFFFF` (every standard and portable vendor id; `CK_ULONG` is 32-bit on ILP32 and Windows); a wider word stays unpublished. `pParameter` and `ulParameterLen` are never touched for these ids. Mechanism numbers are allowed; parameters, keys, PINs and payloads never. Detailed object only; the journal object keeps withholding (its validator pins the capture transition set). Unsafe diagnostic builds, whose allowlisted return gate is off, flag membership misses at entry; they never carry the journal object. | The id beside `MECHANISM_VALUE` with the `MECHANISM_UNREGISTERED` capture bit, aggregated per id through the existing bounded semantic path (256-id per-id table with its named overflow count, inside the 262,144-key capture budget, event ring), private until publication. Public: `mechanisms[]` rows with `registered: false`, numeric id, hex id, the display-only `name` when the id is a known standard or listed vendor mechanism (else null), calls, errors and null params; `cgroups[].mechanisms[]` rows with `registered: false`, numeric id, hex id, the same display-only `name`, calls and errors (no `params` key); inventory `edges[].mechanisms[]` with the display-only name when listed (else null) and no `registered` key; profile text shows the `CKM_*` name for known standard and listed vendor ids, else `vendor-defined 0x…` (vendor range) or `unknown 0x…` (other unknown ids), with counts; inventory snapshot/dashboard text shows the display-only name beside the hex id when listed, else the bare hex id; trace text shows the bare hex id with counts. Key-operation rows never carry an unregistered id; listed vendor ids publish by number and, when known, by name. No name is assigned or guessed from any header: unlisted ids keep the generic number. | An unreadable id stays `MECHANISM_UNREADABLE` with `ARG_READ_FAILURE`. Every occurrence, including wider-than-32-bit values and key-operation occurrences, counts in `evidence.unregistered_mechanisms` under `allowlisted` (unsafe documents mark rows, total stays 0); ring loss, state-budget refusals and per-id-table overflow disclose through their existing or named `PARTIAL`-forcing evidence (`evidence.mechanism_id_overflow` for the table cap), never silently. Required evidence: unregistered/registered/sticky/overflow twins, a table-cap overflow twin (256 rows plus the named count) and a wider-than-32-bit twin (counted, unpublished) at the semantic seam; journal withholding pins; the bits-aware live canary on 32- and 64-bit targets; a live before/after capture listing every remaining unregistered id. |
 
 For a conforming provider the value is one of its mechanism ids.
 Residual risk: a provider that accepts any value, together with a caller
@@ -1992,9 +1995,9 @@ unchanged.**
 | --- | --- | --- | --- |
 | Bank gap object (`evidence.counter_collection.bank_gaps`) | A pure projection of the counter acquisition's per-bank failure flags: how many slots failed to fold, and whether the health or kernel evidence read failed. No target-memory, argument, pointer, map-content or file read happens for this field beyond the already-attempted bank reads; a missing bank map or a global quarantine/routing refusal still voids via the existing failure cause. The key stays absent (never null) when the acquisition was exact. | Public profile/metrics JSON only, inside `counter_collection`: `failed_slots` (saturating u64 count of slots that failed to fold), `health_failed` (whether the health read failed), and `kernel_failed` (whether the kernel evidence read failed). Counts and finite flags only; no per-slot index, offset, timing, RV value, health word or control word reaches output. A gap read publishes the last good values (stale) until the next exact read telescopes, except the first read of a generation, which publishes its current rows with zeros as unknown for the failed slots; either way the report reads PARTIAL with cause `counter_collection`. | No slot index, file offset, ordinal, name, RV value, timing, bucket, health word, control word, address, session, PID, argv, environ, PIN, key or payload value reaches output. A gap object with zero counts and false flags is never emitted. Required evidence: per-bank partition and evidence-degradation twins at the counter acquisition seam, an exact-read omission twin, and the matching shape in `docs/schema/observed-profile-v3.md`. |
 
-## RV lower-bound flag (v0.8.0)
+## RV lower-bound flag (v0.7.2)
 
-**Status: IMPLEMENTED in v0.8.0: an RV-table exhaustion renders as a
+**Status: IMPLEMENTED in v0.7.2: an RV-table exhaustion renders as a
 flag in text and JSON counter evidence instead of staying a set-but-unread
 field. No new capture exists; the flag projects the RV-exhaustion fact the
 observer already holds. Allowlist-v1 bytes are unchanged.**
@@ -2161,11 +2164,9 @@ fabricated or otherwise untrusted saved input.
 
 ## App identity hints (owner ruling 2026-11-08)
 
-**Status: privacy review accepted 2026-11-08; owner approval/installed
-qualification pending (v0.7.0 if approved by 2026-11-09 03:00, else
-a later release).** Owner ruling recorded in
-`docs/superpowers/decisions/2026-11-06-schedule-dl10.md`, as corrected the
-same day: runtime basenames (`python3`, `java`, `node`, `perl`, `ruby`) do
+**Status: IMPLEMENTED since v0.7.0 by owner ruling 2026-11-08.** The
+ruling, as corrected the same day, authorizes the following: runtime
+basenames (`python3`, `java`, `node`, `perl`, `ruby`) do
 not tell the operator who called; a narrow app-identity extension is
 authorized for those runtimes only. Shells (`sh`/`bash`/`dash`) get no
 labels — a shell cannot load a provider — and native executables keep the
@@ -2292,7 +2293,8 @@ no record (no path, no name) beyond counts.
 
 | Field | Source, authority and validation | Retention and public output | Failure and required evidence |
 | --- | --- | --- | --- |
-| First loading program (`first_loaded_by.exe`) on a learned provider module record | The `/proc/<pid>/exe` link text (readlink, lossy UTF-8) of the process whose `FAN_OPEN` the drain received, where the pid comes from the event pidfd's fdinfo and the read is bracketed by pidfd liveness (not exited before, same pid and not exited after), read at event receipt before the ELF proof. A run-tree-learned file (owned `run` captures, no fanotify) names the same field from the same link, where the pid comes from the proving scan view's retained pidfd instead, bracketed the same way and captured at scan time while the view is held; staging never re-resolves the bare pid. A file a stopped run member maps (the run-tree first-map stop below) names it from that member's own pidfd the same way, while the member is stopped. No pid number, argv, environ, cwd, comm, payload, key, or PIN is read or retained. The exe is program identity only; it proves no operator attestation and no trust. | Public as `first_loaded_by: {exe, exe_unknown_reason, pre_attach_loads}` on the learned module's discovery record, exactly one of exe / reason non-null, plus the distinct-loader opens count before staging. The learned file's own path publishes as the module path (existing module-path disclosure). Files first staged at capture end publish the same record explicitly unattached. | A loader already exited, unreadable, or lost to the bracket reads the finite `loader exe link unreadable` reason and the file still stages. A recycled pid is never named (bracket). Residual: a loader that exec's a different program between the open and the drain's read can be named by its new image; one-shot loaders usually exit first and read unknown. Required evidence: live/exited pidfd-bracket twins, pin-refusal twin, terminal-record twin, and the two-round system cell. |
+| First loading program (`first_loaded_by.exe`) on a learned provider module record | The `/proc/<pid>/exe` link text (readlink, lossy UTF-8) of the process whose `FAN_OPEN` the drain received, where the pid comes from the event pidfd's fdinfo and the read is bracketed by pidfd liveness (not exited before, same pid and not exited after), read at event receipt before the ELF proof. A run-tree-learned file (owned `run` captures, no fanotify) names the same field from the same link, where the pid comes from the proving scan view's retained pidfd instead, bracketed the same way and captured at scan time while the view is held; staging never re-resolves the bare pid. A file a stopped run member maps (the run-tree first-map stop below) names it from that member's own pidfd the same way, while the member is stopped. No pid number is published; no argv, environ, cwd, comm, payload, key, or PIN is read or retained. The exe is program identity only; it proves no operator attestation and no trust. | Public as `first_loaded_by: {exe, exe_unknown_reason, pre_attach_loads}` on the learned module's discovery record, exactly one of exe / reason non-null, plus the distinct-loader opens count before staging. The learned file's own path publishes as the module path (existing module-path disclosure). Files first staged at capture end publish the same record explicitly unattached. | A loader already exited, unreadable, or lost to the bracket reads the finite `loader exe link unreadable` reason and the file still stages. A recycled pid is never named (bracket). Residual: a loader that exec's a different program between the open and the drain's read can be named by its new image; one-shot loaders usually exit first and read unknown. Required evidence: live/exited pidfd-bracket twins, pin-refusal twin, terminal-record twin, and the two-round system cell. |
+| Foreign-loader mount namespace pin inputs (planned; not implemented in v0.7.2) | The pidfd-bracketed, budgeted `/proc/<pid>/stat` start time, the loader's mount namespace, and `/proc/<pid>/mountinfo`, with an exact mount-id match only. The pid is used only through the held pidfd bracket; no pid number is published. | In memory for the lookup, then dropped; publication: none. | Failure falls back to the first error text; no mount table content, argv, environ, payload, key or PIN reaches output. |
 | Run-tree first-map stop (owned `run` on its own run cgroup, whatever the pause policy) | A standalone kernel hook on `uprobe_mmap` reads, for a task in the run cgroup other than the owned child, only the new mapping's `VM_EXEC` flag, its address range and its file's superblock device and inode number, and keeps one pending row per stopped member tgid (tgid, that file identity, the hook's monotonic time, the mapping range) plus a bounded clearance table of file identities. Before reading a stopped member, userspace confirms the pinned member is still in the run cgroup tree (its `/proc/<pid>/cgroup` line). It then reads the member's `/proc/<pid>/maps` rows (ranges, permissions, device, inode, path spelling) through its retained pidfd custody, and after them its whole `mountinfo` (bounded at 4 MiB), keeping only the device numbers of FUSE (`fuse`, `fuse.*`, `fuseblk`, `fuseblk.*`) and overlay mounts. A file on a listed FUSE device is not opened (its server may be a stopped member); two FUSE cases are still opened: a neighbor file on an overlay whose layer is FUSE (its row names the overlay device) and a FUSE superblock not mounted in the member's namespace. Each other executable mapped file is opened read-only through `map_files` (with `CAP_CHECKPOINT_RESTORE` or `CAP_SYS_ADMIN`) or, without either or after a failed `map_files` open, by path through the member's root; it is accepted only with the inode number maps printed (or, through `map_files`, the kernel row's), and the stopping mapping only with the kernel row's inode (by path also the one maps printed), matched by exact range and, on another device than the hook's, only on an overlay mount. It runs the same ELF provider proof as file learning, and names `first_loaded_by.exe` from the stopped member's pidfd (row above). A stopped member that cannot be pinned or placed in the run tree is resumed at its 1 s bound (through a fresh pidfd when one opens, else by number), only while its `/proc/<pid>/stat` start time precedes the stop (or, unreadable, while its `cgroup` line does not place it outside). The run's watchdog (a separate `p11scope` process in its own session, outside the run cgroup) reads its own `/proc/self/mountinfo` once at start (whether `/proc` uses `hidepid`), and, only after an observer death, a capture end that left a member it could not resume, or a capture end whose grace-period wait was not proven, the run cgroup tree's `cgroup.procs`, and each listed process's per-task `stat` states and `cgroup` line; it keeps only `CAP_KILL` (plus `CAP_SYS_PTRACE` when `/proc` uses `hidepid`) and sets no-new-privileges, and reports a failed drop under `-v`. At capture end and at a watchdog loss the observer switches the hook off and waits one RCU grace period (an update of a private map-in-map, else `membarrier`) before any table read. No memory content, argv, environ, cwd, comm, payload, key or PIN is read. | Nothing new publishes: a proved provider stages as an ordinary run-learned file with its existing module record and `first_loaded_by`; non-provider files leave only a kernel clearance row (file identity) and counts. Kernel rows and engine state are dropped at capture end; `-v` diagnostics print counts, member PIDs and error text. | Every refusal (table full, signal refused, identity unread, maps or file unreadable) lets the member run unprotected and counts; a row is withdrawn only once its member's resume is certain or the member is proven gone, and a non-member's row is withdrawn untouched. The fixed learned first-use row is filed for: a hold past 1 s from the kernel stop; a refused staging; unreadable maps or mountinfo; an unproven stopping file (also when another mapped file holds the member for its provider); a FUSE-backed mapped file; a move out of the run cgroup; any kernel stop refusal (read at release, after the grace-period wait, or an unreadable counter); a lost watchdog with a held or pending member, or with a stop-staged provider not attached yet. Capture end detaches the hook, waits the grace period and resumes every held member; without a proven wait it reads each member's maps before its resume, yields 20 ms, scans the table again and ends the watchdog by its sweeps (after a lost watchdog no sweep remains: a stop landing after those rescans stays until a manual SIGCONT). An observer death leaves members to the watchdog's SIGCONT sweeps (scheduled up to 1.6 s; a bounded walk of 256 cgroups, depth 8; the direct child is exempt), a start failure ends the watchdog in order, and a lost watchdog disables the stops and resumes every held and pending member at once (an unpinnable one by number, under the same start-time check). Residual: a kill of observer and watchdog together can leave a member stopped (SIGCONT resumes it); a suspended or hung observer keeps a held member stopped until it runs again; the watchdog's sweep also resumes a member stopped on purpose; a job-control shell sees a brief stop of its child; a file a member maps first between its resume and its row's withdrawal is not stopped, and its first-use row can be missed when another stop staged it. Required evidence: non-provider resume, provider hold-until-attach, bound and release twins, the grace-period ordering seam and the unsettled fallback twins (engine tests), the map-in-map wait in the privileged cell, and the live first-child repros. |
 
 Capture cost is bounded and disclosed: finite fanotify queue and marks,
@@ -2304,19 +2306,19 @@ re-marking a filesystem first mounted mid-capture may then fail, which
 the retained-mark coverage check turns into the unavailable gap instead
 of silence, whatever traffic already-marked filesystems produce.
 
-## New-site key metadata (R2, 2026-11-13)
+## New-site key metadata (2026-11-13)
 
 § references are to `docs/superpowers/specs/2026-11-14-v080-keymeta-design.md`.
 
-**Status: APPROVED and IMPLEMENTED (v0.8.0 keymeta Task 0
-2026-11-14, R2 re-proposed with the per-field `source` refinement,
+**Status: APPROVED and IMPLEMENTED in v0.7.2
+(2026-11-14, re-proposed with the per-field `source` refinement,
 keymeta §6/K5; owner/Opus privacy reviews
 `opus-rv-v080-keymeta-t0-privacy` + `t0-fix1`, 2026-11-14, plus the
 controller KEYMETA-T1 rulings 2026-11-16; Opus tier 3 is the final
 privacy review and no separate re-review is outstanding).**
 This section scopes section version 6 of
 `inventory-v1-object-observations-v6.schema.json`
-(landed in Task 1): the finite rows below plus the
+(landed with section version 6): the finite rows below plus the
 sixteen-label publication. It partially supersedes the "requested
 metadata never labels" clause: complete finite creation templates
 establish on success (see the promotion rule above), and a
@@ -2327,7 +2329,7 @@ reason and nothing is inferred from the unobserved tail
 unknown/conflict shapes and incomplete triples still never label.
 It also partially supersedes the finite-vocabulary rule that
 Edwards and Montgomery key-type labels do not authorize curve
-decoding for those types, which the R2 rows remove: `ec_edwards`
+decoding for those types, which the new-site rows remove: `ec_edwards`
 (0x40) with an established ed25519/ed448 curve, and
 `ec_montgomery` (0x41) with an established x25519/x448 curve, from
 the same view's established facts (creation or query reads alike)
@@ -2384,16 +2386,14 @@ and ChaCha20 key types were not measured and stay refused.
 Version 6 is emitted exactly when new-site content is present;
 versions 1–5 stay frozen and byte-stable.
 
-## Key metadata: inferred family and size class (v0.8.0 keymeta)
+## Key metadata: inferred family and size class (v0.7.2 key metadata)
 
 § references are to `docs/superpowers/specs/2026-11-14-v080-keymeta-design.md`.
 
-**Status: APPROVED and length-capture IMPLEMENTED behind `--key-sizes`
-(controller ruling 2026-11-18: privacy wording is ours, owner
-sign-off at 0.9.x; Task 2 reviews `rv-v080-keymeta-t2` +
-`rv-v080-keymeta-t2-sr` + `hy4-rv-v080-keymeta-t2` with 8 fix
-rounds including the codex B1 fetch-mask over-read fix; Task 3
-join/publication landed). The Task 4 `--key-sizes` canary passed on
+**Status: APPROVED and length-capture IMPLEMENTED in v0.7.2 behind
+`--key-sizes` (controller ruling 2026-11-18: privacy wording is ours,
+owner sign-off at 0.9.x; join/publication landed). The Task 4 `--key-sizes`
+canary passed on
 2026-11-25 (live sentinel runs, lane v080-keysizes-canary on Fedora
 kernel 7.3.4-200.fc44: the committed cell passed 1/1 at rev
 9bb09cc4e with cells=106695, after 1/1 at 16e255cb9 on the same
@@ -2415,9 +2415,9 @@ This section scopes section version 7 of
 `inventory-v1-object-observations-v7.schema.json`: the
 `inferred_family`/`inferred_size` row keys and the finite
 family/length vocabulary below (per-field `source` on
-established/requested blocks is v6, via the R2 block above). It
+established/requested blocks is v6, via the new-site block above). It
 partially supersedes "requested metadata never labels" only via
-the R2 promotion (§6, v6); it partially supersedes the F16 rule
+the new-site promotion (§6, v6); it partially supersedes the F16 rule
 "a code alone, a type alone, or a recognized mechanism never
 labels" for inferred facts only: a recognized mechanism infers a
 family (§4.2, display "probably …"), never an established label.
@@ -2479,8 +2479,8 @@ in the base journal pair. Without the flag no length word is
 acquired on any path, and family, creation-template and
 token-reported facts are still published as above.
 
-Required evidence for the lane series (Task 2 records its portion;
-later tasks record theirs): the §12 twin tables (host RED/GREEN at
+Required evidence for the length-capture series (the capture portion
+records its portion; later activation evidence records theirs): the §12 twin tables (host RED/GREEN at
 the journal seam, hostile-width, overlap/alias, 2041-bit and
 DER/padding negative controls), the §12.1 off-mode identity contract
 (byte-identical records, same linked set, base-program
@@ -2489,16 +2489,16 @@ positions on every §5.1 shape (LP64+ia32) proving no payload byte
 reaches output/maps/logs and that unclassified lengths (the
 AES-GCM canary) publish nowhere, verifier headroom + `bpf loads`
 for base journal AND length programs (§8.5), full
-`artifact_contracts`, and the Task 5 live matrix
+`artifact_contracts`, and the live matrix
 (Firefox/Chromium/pkcs11-tool/OpenSSL provider, ≥5 runs each, 6.6+).
 
-## Provider, token and mechanism info (v0.8.0 keymeta Task 7)
+## Provider, token and mechanism info (v0.7.2 provider information)
 
-**Status: APPROVED for `--provider-info` opt-in (v0.8.0 keymeta
-Task 7); capture stays off by default. Owner direction 2026-11-19
-via the Task 7 fix8 brief: finish the section without privacy
-questions to the owner; owner sign-off at 0.9.x like Task 2.**
-This section scopes the Task 7 schema section
+**Status: APPROVED for `--provider-info` opt-in and IMPLEMENTED in
+v0.7.2; capture stays off by default. Owner direction 2026-11-19
+via the provider-information brief: finish the section without privacy
+questions to the owner; owner sign-off at 0.9.x.**
+This section scopes the provider-information schema section
 (§17.5): the per-module `provider_info`, per-(module, caller,
 slot) `tokens[]` and per-(module, caller, slot, mechanism)
 `mechanisms[]` keys. Reads are fixed-size struct/range reads at
@@ -2507,7 +2507,7 @@ with a full-span guard. Evidence reads ride already-admitted
 entries only (the §8.4 rule, never provider-gating).
 `CK_TOKEN_INFO.serialNumber`, `label`, session counts, memory
 sizes and `utcTime` are never fetched (§17.2); there is no
-opt-in flag for the serial in v0.8.0, and the schema has no keys
+opt-in flag for the serial in v0.7.2, and the schema has no keys
 for any excluded byte. Padded fixed-width strings publish
 trimmed (§17.1). Provider build metadata, token
 manufacturer/model/versions/flags (incl. PIN-state bits),
@@ -2515,11 +2515,11 @@ PIN min/max lengths, and mechanism limits/flags are not secrets
 (owner stance 2026-11-14 — policy state, not PINs). Terminal
 states, `CKA_ID`/payload/PIN prohibitions and every other
 exclusion stay in force. Allowlist-v1 bytes are unchanged.
-Task 7 ships with `--provider-info` (off by default) in
+Provider information ships with `--provider-info` (off by default) in
 inventory and CBOM, not only under `--key-operations`, and
 independent of `--key-sizes` (§17.7).
 
-Activation evidence (recorded 2026-11-19, Task 7 fix8 lane):
+Activation evidence (recorded 2026-11-19, provider-information lane):
 the §17.6 host twins (LP64+ia32 layouts, sentinel
 non-publication, 129th-mechanism cap, CBOM serial-absence);
 live SoftHSM end-to-end positive (LP64, PID with manifest: 2
@@ -2537,3 +2537,21 @@ joined under 88-churn); instance attribution degrades to unknown
 under churn instead of guessing. Wiring the same sentinel
 positions into the verify-canaries.sh matrix remains recommended
 hardening.
+
+## Observer environment evidence (v0.7.2)
+
+**Status: IMPLEMENTED in v0.7.2.** The observer records its own
+operator switches in run evidence. No target environ is ever read.
+
+| Field | Source, authority and validation | Retention and public output | Failure and required evidence |
+| --- | --- | --- | --- |
+| Observer switches (`evidence.p11scope_env`) | The observer's own process environment, read at evidence assembly: `P11SCOPE_BROAD_ADMIT` (experiment-only broad provider admission; anything but exactly `1` keeps the narrow default), `P11SCOPE_LOADER_ENV_SANITIZED` (discover loader-environment marker; a forged value is rejected, never trusted), `P11SCOPE_DISABLE_FILE_LEARNING` (disables kernel file-open learning under `--system`; exactly `1` disables it, anything else keeps learning on). No target environ read. | Published verbatim as `{name, effect, value}` per switch (`value` null when unset or empty); a finite-state (unset / `1` / other) output comes later. | Unset or empty reads null. |
+
+## Internal routing reads (v0.7.2)
+
+**Status: IMPLEMENTED in v0.7.2.** These reads route internal
+decisions; no target content publishes from them.
+
+| Field | Source, authority and validation | Retention and public output | Failure and required evidence |
+| --- | --- | --- | --- |
+| Status fields, own label, mem probe | `/proc/<pid>/status` `Seccomp:`/`Seccomp_filters:` (target) and the observer's own `/proc/self` and `/proc/thread-self` status for the uretprobe hazard verdict; `NSpid:` parsed for namespace-aware pid mapping; `Tgid:` from `/proc/<pid>/status` for the fallback pin; the observer's own AppArmor label (`/proc/self/attr/apparmor/current`, else `/proc/self/attr/current`); `/proc/<pid>/mem` opened, never read, as an access probe. | Verdicts, mappings and pins stay internal. The observer's own label appears in the confinement gap reason and the same one-time stderr warning on confined hosts; counts ride gap reasons. | Unreadable inputs fail open to unknown with a named gap. |

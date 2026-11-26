@@ -29,7 +29,7 @@ versioned separately and are opaque, exact dispatch keys.
   still starts. Final-name security refusals still keep the temp
   beside the destination without a fallback.
 
-- R2 new-site key metadata on `--key-operations` object views
+- Creation-site key metadata on `--key-operations` object views
   (section version 6): a successful creation return promotes its own
   observed finite template cells to established with per-field
   `source` (`creation_success` for promoted facts, `query` for
@@ -39,30 +39,28 @@ versioned separately and are opaque, exact dispatch keys.
   keys — name a closed per-field `reason` in JSON with `-v` counts.
   HKDF (`CKK_HKDF`, value lengths 12/48) and Edwards/Montgomery
   (`ec_edwards`/`ec_montgomery` with ed25519/ed448/x25519/x448) keys
-  label without a query; versions 1–5 stay frozen and byte-stable.
+  label without a query; versions 1–5 stay frozen.
 - Inferred key families and sizes on `--key-operations` rows
   (section version 7): families infer from operation mechanisms in
-  both modes, sizes infer from operation lengths with the new
-  `--key-sizes` opt-in (needs `--key-operations` and a build with
-  key-size capture, off by default; without it operation-length
-  sizes read unknown and no length word is acquired, while families
-  and creation/token-reported sizes still show). A refused sizes
-  start
+  native and scan-backed captures, sizes infer from operation lengths with the new
+  `--key-sizes` opt-in (needs `--key-operations` and the full feature build,
+  off by default; without it operation-length sizes read unknown
+  and no length word is acquired, while families and
+  creation/token-reported sizes still show). A refused sizes start
   retries the journal without sizes behind a `key sizes unavailable`
   gap instead of voiding key rows, and ECDSA lengths publish the
   size class unless the curve is established. Text gains
   parenthetical tallies plus `-v` per-row lines, CBOM qualification
   counts inferred use without reading inferred facts, and versions
-  1–6 stay frozen and byte-stable.
+  1–6 stay frozen.
 - Provider, token and mechanism facts on inventory runs with the new
   `--provider-info` opt-in (section version 8; standalone, off by
-  default; needs `--capture auto` or `native` and a build with
-  provider-info capture).
+  default; needs `--capture auto` or `native` and the full feature build).
   Observed content decides the output: modules with completed
   `C_GetInfo` evidence gain per-module `provider_info` records and
   one concise provider text line each, `--json` gains the optional
   top-level `provider_observations` section when token rows,
-  mechanism rows or Task 7 gaps exist, `-v` adds token and
+  mechanism rows or provider-information gaps exist, `-v` adds token and
   mechanism lines for the rows present, and CBOM projects
   manufacturer and library version onto library components, token
   rows onto devices and mechanism limits onto algorithms. Token
@@ -79,8 +77,8 @@ versioned separately and are opaque, exact dispatch keys.
   the Firefox example in the operator's guide). NSS vendor PQC
   ids are covered by the next item.
 - NSS vendor post-quantum key exchange on `--key-operations` rows
-  (section version 9): the journal lane publishes the 53 listed
-  vendor mechanism ids by number (previously withheld), so Firefox
+  (section version 9): key-operation tracking publishes the 53 listed
+  vendor mechanism ids across NSS, CloudHSM, YubiHSM and Luna by number (previously withheld), so Firefox
   TLS key creation through `CKM_NSS_ML_KEM_KEY_PAIR_GEN`
   (`0xCE534380`) reaches the tables by number and by name; the NSS
   ML-KEM ids infer the ML-KEM family (the encapsulate/decapsulate
@@ -91,11 +89,8 @@ versioned separately and are opaque, exact dispatch keys.
   (`mechanisms`, sorted, at most 8 per row, further ids refused
   into the `unknown_mechanism_rows_refused` gap), with `-v`
   per-row lines; mechanism-less terminals keep no entry and row
-  counters stay exact. Version 8 is taken by the separate Task 7
-  provider section; versions 1–7 stay frozen and byte-stable.
-- More providers' creation templates yield curves and parameter
-  sets for every key type, so fewer new-key fields stay unknown;
-  unknowns keep their named reasons.
+  counters stay exact. Version 8 is taken by the separate
+  provider-information section; versions 1–7 stay frozen.
 - The tested kernel matrix moves from Linux 7.4-rc2 to 7.4-rc3.
 
 ### Changed
@@ -107,7 +102,7 @@ versioned separately and are opaque, exact dispatch keys.
   presentation has rendered it, then the row leaves `callers[]` and
   its edges and instances leave `edges[]`, `instances[]` and
   `semantic_edges[]`, folding into the new per-module `departed_use`
-  aggregate (exact counts, mechanism rows in the edge-row shape, and
+  aggregate (call counts, mechanism rows in the edge-row shape, and
   named identities up to the documented bounds). Consumers that
   enumerate callers, edges or instances must also read `departed_use`:
   pre-fold snapshots keep exited rows in place, post-fold snapshots
@@ -116,7 +111,7 @@ versioned separately and are opaque, exact dispatch keys.
   `instances.folded`, `departed_use`) account the fold. The event
   stream keeps its shape but its edge and instance keys are a
   superset of the final snapshot (every folded row streamed at least
-  once); the missing keys count exactly into `budgets.edges.folded`
+  once); the missing keys count into `budgets.edges.folded`
   and `budgets.instances.folded`. `inventory diff`, the text views
   and `inventory cbom` (application components, app-to-provider
   joins and mechanism totals rejoin from `departed_use`, with drops,
@@ -150,40 +145,91 @@ versioned separately and are opaque, exact dispatch keys.
   narrowing the capture: when an attached counting slot retires
   mid-capture (a `run` member exits, a scope detaches), the
   affected records carry a `coverage_retired` unobserved window
-  and `evidence.coverage_retired_slots` counts the distinct retired
-  probe points. Run-tree retire windows attribute to the member that
-  actually retired. A retire whose every scanned mapper exited or
+  and `evidence.coverage_retired_slots` counts the retired slots.
+  Run-tree retire windows attribute to the member that actually
+  retired. A retire whose every scanned mapper exited or
   provably left the scope discloses nothing unless a process is later
-  seen mapping the provider. Each module
-  keeps at most 8 windows; a retire after the module's last window
-  closed folds into the last one past the cap and counts in the
-  record's `coverage_retired_folded`.
-- Key-operations watchdog recovery is now scoped to the stuck
-  session: a transient audit refusal or an audit no-progress trip on
-  a running lane discards only the stuck session's staged calls,
-  counted under a named `semantic quantum abandoned; lane continues`
-  gap, while healthy sessions keep staged proof and continue exact
-  and the lane continues. A seal consumer stalled without tripping
-  is parked past its stall with its counted loss under a new `joint
-  stuck consumer parked` gap instead of stopping the lane. Only
-  finish trips, other-step refusals, or a spent continuation bound
-  still stop tracking.
-- A key-operations view whose only evidence is per-key loss now
-  degrades to partial instead of voiding to unavailable: pending
-  keys lost to an H3 audit gap record one named `outcome_lost` gap
-  each.
-- A function table decoded from memory now binds only when every
-  entry starts a function (an export, a `STT_FUNC` symbol or an
-  `.eh_frame_hdr` entry) or a live getter return or manifest backs it;
-  otherwise the table is refused with a named row instead of probing
-  unproven offsets. This matters for stripped providers without
-  `.eh_frame_hdr`, under `run --pause never` and when attaching to an
-  already-running process (`profile`, `trace` or `inventory` with
-  `--pid` or `--system`), where no getter return is seen.
+  seen mapping the provider. Each module keeps at most 8 windows;
+  a retire after the module's last window closed folds into the last
+  one past the cap and counts in the record's `coverage_retired_folded`.
+- Operation counts changed for length-query conventions: `wrap`,
+  `encapsulate` and `wrap_authenticated` no longer count a NULL-buffer
+  length query as a completed operation. Total API calls and successful
+  mechanism-call claims still count both calls.
+- Observed-profile v3 requires four new evidence fields under the same
+  schema id: `pid_descendant_gaps_admitted`, `member_stop_attached`,
+  `member_stop_unattached` and `coverage_retired_slots`. Saved v0.7.1
+  profiles fail the v0.7.2 schema file; validate 0.7.2 files with the
+  0.7.2 schema files. 0.7.1 tools misread 0.7.2 inventories: departed
+  callers folded out of `callers[]`/`edges[]` read as removed or added.
+- JSON-consumer note: three `skipped[].reason` values changed names
+  (`process exited mid-flight`, `scan budget exhausted` and `no unique
+  attached loader context`, all formerly `discovery unavailable`), and
+  retired counting coverage adds the `unobserved_windows` reason
+  `coverage_retired`. Consumers that match the old reason string or pin
+  the v0.7.1 reason enum must update.
+- The `pid_descendant_gaps` text now splits short-lived process gaps
+  into admitted/scanned and never-observed counts (`N short-lived
+  process gaps (A admitted/scanned, B never observed)`), backed by the
+  new `pid_descendant_gaps_admitted`, `member_stop_attached` and
+  `member_stop_unattached` evidence keys.
+- `inspect --system` now reports refused static entries as skipped,
+  while `inspect --pid` still lists them: only the system scope
+  applies the strict bind proof.
+- The strict function-start proof (export agreement, or an `STT_FUNC`
+  definition or `.eh_frame_hdr` FDE start at the offset) is the only
+  way in for `profile`, `trace` and `inventory` attaching to a process
+  that loaded its provider before the observer started, where no live
+  getter return is ever seen and no manifest corroborates the table.
+  The same named refusal appears for any stripped provider without
+  `.eh_frame_hdr`.
   The closed native-witness `unbound_reasons` vocabulary also gains
   `clocks_incomparable`: a live cookie answer matched, but BPF hook
   stamps and admission stamps may not share a clock, so the observer
   refuses the first binding instead of risking wrong attribution.
+- `inventory diff` flags `departed_use` and module-facet changes on
+  every application that shares the module: departed aggregates are
+  module-level facts, so one app's folded caller marks every SoftHSM
+  user as changed.
+- `inventory cbom` on an input that predates provider info (v0.7.1 or
+  older) counts every qualified established fact under
+  `p11scope:established_source_unrecorded` without naming the cause,
+  and folded caller pairs report only as
+  `p11scope:departed_links_withheld`: a CBOM built from a 0.7.2
+  inventory links fewer applications to mechanisms than the same CBOM
+  from 0.7.1.
+
+- Key-operations watchdog recovery is now scoped where proof allows:
+  a transient audit refusal or an audit no-progress trip on a running
+  lane discards the staged calls of the sessions the watchdog proves
+  stuck, or, when it cannot tell, of every session with calls in the
+  interrupted batch. Those calls are counted under a named `semantic
+  quantum abandoned; lane continues` gap. Sessions outside that batch
+  keep staged proof and continue exact. Other sessions in the same
+  process can share the stuck session's loss when it left an
+  unresolved state-changing call. A seal consumer stalled without
+  tripping is parked past its stall with its counted loss under a new
+  `joint stuck consumer parked` gap instead of stopping the lane.
+  Finish trips, refusals a re-arm cannot dispose (a permanent refusal,
+  another step, a lane that cannot re-sync, an unreadable clock), or a
+  spent continuation bound still stop tracking; the stop gap names
+  the cause. After a counted per-session loss, retained rows stay
+  exact beside the line `per-key tracking lost some calls; exact rows
+  continue`; only a counts-only section reads `per-key tracking
+  stopped`.
+- A key-operations view whose only evidence is per-key loss now
+  degrades to partial instead of voiding to unavailable: an audit-history
+  gap counts one named `outcome_lost` loss per pending key.
+- Some calls are slightly slower in rare cases than in v0.7.1;
+  optimization is planned.
+- Concise coverage text now carries a `discovery retries: …` row when
+  retries were recorded (previously only `-v`, as `dominant retry
+  class`).
+- Local glibc builds cap malloc arenas at 2 unless `MALLOC_ARENA_MAX`
+  is set; the static musl release build has no arena support and
+  ignores it.
+- CBOM now classifies `CKM_*_MAC` mechanisms as `mac`; in v0.7.1
+  these fell through to the block-cipher family.
 
 ### Fixed
 
@@ -211,21 +257,20 @@ versioned separately and are opaque, exact dispatch keys.
   the temp entry is re-checked against the written file (device and
   inode) immediately before the rename, so a swapped entry fails
   closed with the final name untouched.
-- Counter-bank return evidence is now counted per item: RV insert
-  failures count `rv_update_failures` (a lost race counts into the
-  winner's row; only a re-lookup miss latches the RV fault), and
-  scope-only losses count `unmatched_returns` instead of latching a
-  scope fault; the metrics reader now tracks whether the RV table
-  is a lower bound.
+- Return-value breakdowns now count loss per item: a lost update is
+  counted on the affected row, and scope-only losses count as unmatched
+  returns instead of being mistaken for a scope-wide fault. When the
+  return-value table fills, the breakdown is marked incomplete while
+  endpoint totals stay exact.
 - A profile/metrics `-o` failure the recovery dir already saved no
   longer also rescues the report to stdout; the stdout rescue now
   fires only as the last resort, after the recovery save failed. The
   saved-fallback line names the actual owner (`mode 0600, readable
   only by <user>`; `root-only` only for root-owned files).
 - `run`, `inventory --cgroup` and `inventory --system` captures no
-  longer drop attached providers when processes turn over; calls no
-  longer go missing without a gap row (verified on 6.6.157, 6.12.111
-  and 7.4-rc2; 7.3.1 was not re-run).
+  longer drop an attached provider when processes turn over; loss in
+  that turnover case is disclosed with a gap row (verified on 6.6.157,
+  6.12.111 and 7.4-rc2; 7.3.1 was not re-run).
 - Retiring the last Joint feed no longer hides proved key-operation
   rows or erases named loss counts: the fold carries the departing
   feed's finite counters and final authority into bounded
@@ -325,21 +370,18 @@ versioned separately and are opaque, exact dispatch keys.
   rows in text beside a one-line coverage note, instead of
   `unavailable` with no rows. Completions with no mechanism
   name family `unknown` with the `no mechanism` reason.
-- Late providers attach promptly under process churn: newcomer
-  admission keeps up with floods (501/501 admitted at 500
-  newcomers, 1001/1001 at 1,000, 0 rejected), so a provider
-  first loaded after capture start no longer attaches late or
-  never — measured before at 0 of 309,861 joined calls. An
-  overloaded pass defers work with a named unfinished row
-  instead of dropping it.
-- High-rate key operations lose no records to the reservation
-  table: lookups and allocation stay indexed at any occupancy,
-  removing the 13.8–19.1% record loss measured at 5,000 calls/s
-  over 4 endpoints (0 in 3/3 fixed cells). The 4096 bound is
-  unchanged.
-- A run's repeated gaps fold into counted aggregates, so gap
-  volume stays flat on long captures while every loss keeps its
-  name and exact count.
+- High-rate key operations no longer lose records when the tracking
+  tables fill: lookups and allocation stay indexed at any occupancy
+  in the fixed cells. The documented 4096 bound is unchanged.
+- Run-wide unidentified caller images now fold past a 512-image
+  retention window into per-exe aggregates with a counted overflow,
+  so process churn flattens instead of climbing toward the caller
+  budget. Memory still grows slowly on long busy captures; see KI-16.
+- Departed tasks are now evicted from enumeration memory every pass,
+  so the enumeration set no longer grows across a long capture.
+- Repeated copies of the same run gap fold into counted aggregates,
+  so gap volume stays flat on long captures while each folded repeat
+  keeps its gap name and count.
 - Same-thread nested provider calls now bind the outer creation's
   outputs (previously reported unbound):
   a call that starts and ends on one native thread strictly inside
@@ -350,8 +392,6 @@ versioned separately and are opaque, exact dispatch keys.
   `same_thread_nested` unknown row (object-observations section
   version 9) instead of `unbound`. Cross-thread or otherwise
   unprovable overlap keeps the conservative shape.
-- Release qualification never accepts the folded mid-flight row as
-  proof of an exit; mixed shapes stay refused.
 - Inventory newcomer counts exclude the uncounted setup seed exactly
   where it is proven: an on-time row whose first recorded entry
   passed through a plan-proven function-table-hook endpoint, whose
@@ -371,40 +411,60 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Known limitations
 
-- Firefox RSA client-certificate rows can be lost: a Firefox run
-  that presents an RSA client certificate can lose those per-key
-  rows while call counts stay exact. A fix is planned for 0.8.0.
-- On a busy host, per-key coverage stays low after an audit void:
-  the lane continues past a transient interruption at the audit
-  step (up to 32 per rolling 2 minutes), but callers already
-  running then keep exact call counts and lose per-key rows for
-  the rest of the run, with no re-entry — so a void early in a
-  long run leaves most of it without per-key rows for those
-  callers. Re-entry after a void is planned for 0.8.x. Workaround:
-  rerun the capture or narrow the scope (`--pid`).
-- Inventory memory still grows slowly with process churn (about
-  3 MiB/h on a busy host), even though exited callers now fold
-  into exact per-module aggregates and retained callers plateau:
-  the run-wide unbound-image census, the ever-enumerated set and
-  other saturating structures keep climbing toward their caps. That
-  rate was measured on glibc; the shipped static musl build has not
-  been measured. A bound on the remainder is planned for 0.8.0.
-- Getter-only manifests stay `PARTIAL` (see 0.7.1): the window
-  before the run-time table attaches is always named, and names
-  are not layout-proved.
-- Of the earlier remaining limits, the late-provider admission
-  delay is fixed (late providers attach promptly under
-  churn) and the RSS-growth bound is partially shipped (retained
-  callers plateau, see above); silent stderr diagnostics in three
-  cases and exact per-call rows above 6,250 key operations/s
-  still wait for their 0.9 fixes.
-- `run` member stops can still surface one `EINTR` (see 0.7.1);
-  unproven mid-scan exits still file skips with exact counts; a
-  mid-load plan rebuild can still lose first calls in its replace
-  window (fix planned for 0.8.0); `run` with many short-lived
-  children can still rarely miss seconds of calls (fix planned
-  for 0.8.0); stub-pool manifests still cover one getter-call
-  order.
+Known issues in 0.7.2 (details in [Known limitations in 0.7.2](docs/known-limitations.md#known-limitations-in-072)):
+
+- [KI-01](docs/known-limitations.md#ki-01): calls into the p11-kit proxy may not be counted on some hosts.
+- [KI-02](docs/known-limitations.md#ki-02): a wrapper module loaded at run time can show zero calls.
+- [KI-03](docs/known-limitations.md#ki-03): a call can show as still running after a mid-call detach (also `KI-v072-proxy-phantom-inflight`).
+- [KI-04](docs/known-limitations.md#ki-04): Firefox client-certificate calls can be missing or incomplete under `run`.
+- [KI-05](docs/known-limitations.md#ki-05): mechanism rows can be empty or incomplete.
+- [KI-06](docs/known-limitations.md#ki-06): `inventory --system` can undercount a slow, long-running caller.
+- [KI-07](docs/known-limitations.md#ki-07): per-caller operation counts need `--key-operations`.
+- [KI-08](docs/known-limitations.md#ki-08): browsers started during `inventory --system` can be pid-only or missed.
+- [KI-09](docs/known-limitations.md#ki-09): `sudo` and setuid programs cannot gain privilege inside `run`.
+- [KI-11](docs/known-limitations.md#ki-11): short-lived Chromium can miss key rows under `--system --key-operations`.
+- [KI-12](docs/known-limitations.md#ki-12): heavily threaded callers on a small host can lose events.
+- [KI-13](docs/known-limitations.md#ki-13): slow virtual machines can miss overlapping short-lived children.
+- [KI-14](docs/known-limitations.md#ki-14): Firefox RSA client-certificate rows can be lost.
+- [KI-15](docs/known-limitations.md#ki-15): per-key coverage can stay low after an audit void.
+- [KI-16](docs/known-limitations.md#ki-16): inventory memory still grows slowly with process churn.
+- [KI-17](docs/known-limitations.md#ki-17): a late-loaded provider can attach late under churn.
+- [KI-18](docs/known-limitations.md#ki-18): a key row can be lost when a process exits mid-call.
+- [KI-19](docs/known-limitations.md#ki-19): getter-only manifests can show extra skips.
+- [KI-20](docs/known-limitations.md#ki-20): a reused internal process slot can inherit old state in long system captures.
+- [KI-21](docs/known-limitations.md#ki-21): calls completed just before stop can be missing on a very busy host.
+- [KI-22](docs/known-limitations.md#ki-22): counters miss calls made while a probe is being attached.
+- [KI-23](docs/known-limitations.md#ki-23): `--provider-info` can drop unreadable facts without naming them.
+- [KI-24](docs/known-limitations.md#ki-24): default `run -- chromium` can miss the browser's own provider.
+- [KI-25](docs/known-limitations.md#ki-25): Firefox without a PKCS#11 module can read PARTIAL under `run`.
+- [KI-26](docs/known-limitations.md#ki-26): a stop can drop the last inventory calls without counting them.
+- [KI-27](docs/known-limitations.md#ki-27): a folded key operation can lose its provider/application join.
+- [KI-28](docs/known-limitations.md#ki-28): with the p11-kit proxy, some `run` captures can show zero calls.
+- [KI-29](docs/known-limitations.md#ki-29): `inventory --cgroup` can report PARTIAL on a healthy workload.
+- [KI-30](docs/known-limitations.md#ki-30): a client exit can turn `profile`/`trace` PARTIAL with exact counts.
+- [KI-31](docs/known-limitations.md#ki-31): captures under provider-file churn can show zero calls.
+- [KI-32](docs/known-limitations.md#ki-32): `departed_callers` can read children+1.
+
+Other limits retained from earlier releases include:
+
+- `run` member stops can still surface one `EINTR`.
+- Unproven mid-scan exits still file skips while call counts stay exact.
+- A mid-load plan rebuild can still lose first calls in its replace window;
+  disclosing that window is planned for 0.8.0.
+- Stub-pool provider manifests still cover one getter-call order.
+- Silent stderr diagnostics in three cases remain planned for 0.9.
+- Exact per-call rows above 6,250 key operations/s need the independent
+  event reader, now planned for 0.9 (was 0.8.0).
+- The live `--key-sizes` sentinel canary covers LP64 only; see the
+  assurance limit in the
+  [known limitations](docs/known-limitations.md#key-sizes-canary-lp64-only).
+
+### Qualification of this release
+
+The tag identity, hosted CI runs on the tagged commit, toolchain
+versions, artifact hashes and the container digest are recorded here
+after the tag is published; the release notes carry the draft
+[verification record](docs/releases/v0.7.2.md#verification-record).
 
 ## [0.7.1] - 2026-11-17
 

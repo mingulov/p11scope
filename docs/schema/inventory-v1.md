@@ -11,7 +11,12 @@ Consumers must dispatch on the exact `schema` string
 a new schema id means a new contract. Within v1, additive evolution
 only — new optional fields and new enum labels, each documented here
 (a label this document does not list must be read as unknown) —
-never a changed meaning for an existing field.
+never a changed meaning for an existing field. The one named exception
+is the v0.7.2 departed-caller fold below: exited callers leave
+`callers[]`, `edges[]`, `instances[]` and `semantic_edges[]` for
+`departed_use`, so consumers that sum those arrays without reading
+`departed_use` undercount. The schema id stays
+`p11scope/inventory/v1`.
 
 ## PID numbering
 
@@ -242,10 +247,10 @@ and never proves an app identity. See the app identity rows of
   never reused: PID reuse and exec retire the old incarnation and mint
   a new one. A caller whose process is proven exited or exec-retired
   keeps its row until a published presentation has rendered it; the
-  coordinator then folds the row into the exact
-  `budgets.callers.retired` aggregate (additive within v1) and removes
+  coordinator then folds the row into
+  `budgets.callers.retired` (additive within v1) and removes
   it; rows that carried attributed calls fold their edges and instances
-  into the per-module `departed_use` aggregate first (v0.8.0; counted
+  into the per-module `departed_use` aggregate first (v0.7.2; counted
   in `budgets.callers.retired_with_calls`), so a busy host never fills
   the caller budget with churn. Contract change: exited callers no
   longer appear in `callers[]`, and their rows no longer appear in
@@ -445,7 +450,7 @@ and never proves an app identity. See the app identity rows of
   Witness gaps never carry a `pid`; the sole published tgid of an
   unbound row is its image's historical `pid_host` in `pids` above —
   the incarnation behind it is still what could not be identified.
-  `departed_use` (v0.8.0) is `null`, or this module's exact
+  `departed_use` (v0.7.2) is `null`, or this module's
   aggregate of folded departed callers: proven-exited caller rows
   whose edges and instances left the snapshot after a presentation
   rendered them. The key is new but the fold moves rows out of
@@ -455,7 +460,7 @@ and never proves an app identity. See the app identity rows of
   fold into each, so per-module caller counts may name one caller
   twice; `budgets.callers` counts each caller once. `first_ns` is the
   earliest fold instant, `callers`/`edges` the folded rows,
-  `entries` the exact sums (`count`, `saturated` and `in_flight`
+  `entries` the sums (`count`, `saturated` and `in_flight`
   rows, `first_min_ns`/`last_max_ns` bounds, `logical`/`forwarding`
   split as classified at the fold, per-observation counts and the
   coverage distribution with its instant bounds), `mapping` the
@@ -1053,11 +1058,11 @@ and never proves an app identity. See the app identity rows of
 - `budgets`: every budgeted resource with its own limit, occupancy
   source, and loss counter — `callers` (additive within v1:
   `retired` counts proven-ended caller rows removed after rendering;
-  `retired_with_calls` (v0.8.0) counts those that folded attributed
+  `retired_with_calls` (v0.7.2) counts those that folded attributed
   calls; `occupied` is the retained census, so `occupied + retired`
   is every caller incarnation the capture ever admitted), `modules`
   (physical module instances), `edges` (caller relationships;
-  additive within v1, v0.8.0: `folded`/`folded_entries` count the
+  additive within v1, v0.7.2: `folded`/`folded_entries` count the
   edge rows and entries folded into the departed aggregate),
   `endpoints` (the
   retained attach-endpoint census: the sum of admitted per-module
@@ -1176,20 +1181,20 @@ Additive budgets are:
 
 - `callers.retired`: proven-ended caller-incarnation rows retired into the
   counted aggregate after a presentation rendered them (see `callers[]`).
-- `callers.retired_with_calls` (v0.8.0): of those, rows that folded
+- `callers.retired_with_calls` (v0.7.2): of those, rows that folded
   attributed calls into `modules[].departed_use`, counted once per
   caller. The remainder exited without attributed calls.
 - `callers.late_refused`: late mapping notes refused for a retired caller
   incarnation. Counted, never merged into a fresh `callers[]` row; the
   refusal is retained as bounded caller-ID ranges, so a long capture still
   refuses every retired ID exactly without one entry per retired caller.
-- `edges.folded`, `edges.folded_entries` (v0.8.0): edge rows folded
+- `edges.folded`, `edges.folded_entries` (v0.7.2): edge rows folded
   into the departed aggregate and their summed entry counts. A
   streamed edge missing from the final snapshot is folded, never
   lost, exactly when these count it.
-- `instances.folded` (v0.8.0): instance rows folded into the
+- `instances.folded` (v0.7.2): instance rows folded into the
   departed aggregate.
-- `departed_use` (v0.8.0): `{mech_overflow, identities_dropped}` —
+- `departed_use` (v0.7.2): `{mech_overflow, identities_dropped}` —
   run-wide departed-fold overflow totals (the per-module rows carry
   the detail).
 - `native_departed`: `{pair_dropped_rows, pair_dropped_base,
@@ -1783,8 +1788,8 @@ entry observed at both layers counts once, on its provider edge.
 consumers that sum entry counts must skip those modules' edges to count
 logical entries once, except for callers with no entries at any non-closure
 module, whose edges never split out. Folded edges keep the class the
-fold classified from their frozen exited state, so both totals stay
-exact across the fold. Layer-self-answered entries appear
+fold classified from their frozen exited state, so both totals use the
+same classification across the fold. Layer-self-answered entries appear
 only in the forwarding split, and one layer entry reaching several providers
 counts at each.
 

@@ -24,8 +24,8 @@ New to p11scope? Start here:
 > per-edge entry counts, FULL object-attribute capture in release builds
 > (P0 stays an explicit option), repeatable `--exclude-module`, and schema v3; its
 > [known limitations](../CHANGELOG.md#known-limitations) apply throughout,
-> [Install](install.md#install) distinguishes the source build from the
-> older v0.3.0 binary downloads, and
+> [Install](install.md#install) describes the release bundles and
+> building from source, and
 > [CHANGELOG.md](../CHANGELOG.md#qualification-of-this-release) records what
 > this release was qualified on. The [privacy boundary](#what-it-does-not-intentionally-decode)
 > combines unchanged allowlists v1/v2 with the approved FULL sections of v3; the
@@ -164,8 +164,8 @@ window. It is never proof of what the application *cannot* do — see
 
 ## Installing system packages
 
-The v0.7.1 release provides `p11scope_0.7.1_amd64.deb` (Debian/Ubuntu) and
-`p11scope-0.7.1-1.x86_64.rpm` (Fedora/RHEL) alongside the tarballs. The 0.7.1
+The v0.7.2 release provides `p11scope_0.7.2_amd64.deb` (Debian/Ubuntu) and
+`p11scope-0.7.2-1.x86_64.rpm` (Fedora/RHEL) alongside the tarballs. The 0.7.2
 packages appear under the release tag. Each
 installs the same static observer plus the glibc discovery helper to
 `/usr/bin`, with licenses and provenance under `/usr/share/doc/p11scope`,
@@ -179,18 +179,18 @@ package and `SHA256SUMS`, verify both, then install the file:
 ```sh
 download_dir=$(mktemp -d /var/tmp/p11scope-install.XXXXXX)
 cd "$download_dir"
-curl -fLO https://github.com/mingulov/p11scope/releases/download/v0.7.1/p11scope_0.7.1_amd64.deb
-curl -fLO https://github.com/mingulov/p11scope/releases/download/v0.7.1/SHA256SUMS
+curl -fLO https://github.com/mingulov/p11scope/releases/download/v0.7.2/p11scope_0.7.2_amd64.deb
+curl -fLO https://github.com/mingulov/p11scope/releases/download/v0.7.2/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
-gh attestation verify p11scope_0.7.1_amd64.deb --repo mingulov/p11scope
-sudo apt install ./p11scope_0.7.1_amd64.deb
+gh attestation verify p11scope_0.7.2_amd64.deb --repo mingulov/p11scope
+sudo apt install ./p11scope_0.7.2_amd64.deb
 p11scope --version
 sudo p11scope doctor
 ```
 
-On Fedora/RHEL, download `p11scope-0.7.1-1.x86_64.rpm` instead, verify it
-with `gh attestation verify p11scope-0.7.1-1.x86_64.rpm --repo mingulov/p11scope`,
-and install with `sudo dnf install ./p11scope-0.7.1-1.x86_64.rpm`.
+On Fedora/RHEL, download `p11scope-0.7.2-1.x86_64.rpm` instead, verify it
+with `gh attestation verify p11scope-0.7.2-1.x86_64.rpm --repo mingulov/p11scope`,
+and install with `sudo dnf install ./p11scope-0.7.2-1.x86_64.rpm`.
 
 ## PKCS #11 versions and interface names
 
@@ -821,7 +821,7 @@ Provider entry points are hooked through five built-ins
 `NSC_GetFunctionList`, `FC_GetFunctionList`). `--hook-symbol NAME[:ABI]`
 adds one more symbol to hook; `:ABI` is `functionlist` (the default),
 `interfacelist`, or `interface`, and may be repeated. It is accepted by
-profile, trace, run, and inspect.
+profile, trace, run, inspect, and inventory.
 
 `doctor` has no module-specific probe lane. `doctor --module` is rejected as
 unsupported instead of accepting and ignoring operator input; use
@@ -893,8 +893,8 @@ you trust to run as that user. The observer never launches it automatically.
 Both `profile` and `trace` require exactly one of `--pid`, `--cgroup`, or
 `--system`; `--module` and `--manifest` are repeatable optional discovery
 inputs. `--cgroup` matches that
-cgroup and every descendant beneath it
-(kernel ≥5.15 due to attach cookies), so pointing it at a container's or pod's
+cgroup and every descendant beneath it,
+so pointing it at a container's or pod's
 directory reaches the workload's actual nested cgroup. The path must be a
 cgroup v2 directory (under `/sys/fs/cgroup`): any other directory, `/`
 included, is refused with `not a cgroup v2 directory` before discovery, by
@@ -1714,12 +1714,10 @@ Limits that matter in pods:
   argument error before output files open. Subset preparation preserves broad
   physical counting; this
   preparation gate alone does not activate positive Inventory instance delivery.
-  `--key-operations` (default off) opts in to per-key tracking through a linked
-  journal session; it requires `--capture auto` or `native`. `--key-sizes`
-  (default off) additionally infers key sizes from operation lengths; it needs
-  `--key-operations` and a build with key-size capture (check
-  `p11scope --version`: a limited build was made without it). On a
-  kernel
+  `--key-operations` (default off) opts in to per-key tracking; it requires
+  `--capture auto` or `native`. `--key-sizes`
+  (experimental, default off) additionally infers key sizes from operation lengths; it needs
+  `--key-operations` and the full feature build (the minimal build omits length capture). On a kernel
   that refuses only the length programs, the run keeps key operations and
   records a `key sizes unavailable` gap instead. Without it,
   token-reported and creation-template sizes and inferred families are still
@@ -1729,17 +1727,17 @@ Limits that matter in pods:
   return; tables with export-name agreement alone never qualify (for example
   SoftHSM, which publishes no standard interface, when the observer attached
   after the application fetched the list). Then the subset refuses with
-  `incomplete_provider`, the summary reads `key operations: <file>'s
-  function table cannot be verified without --manifest; rerun with --manifest`
-  (naming the provider by its file name; with zero or several modules
-  the line stays generic, `provider function tables ...`),
-  and per-key rows need a rerun with `--manifest <manifest.json>`. When
+  `incomplete_provider`, the summary reads `key operations: the function
+  table of <path> cannot be verified without --manifest; rerun with
+  --manifest` (naming the provider by its full path; with zero or
+  several modules the line stays generic, `provider function tables
+  ...`), and per-key rows need a rerun with `--manifest <manifest.json>`. When
   manifests were supplied but the subset still refuses, the gap and
   summary instead name checking the manifest inputs. A sealed
   scan lane carries a `semantic subset scan-derived` gap naming that provenance;
-  a manifest still adds operator attestation when supplied. A build without the
-  journal object, or a refused journal start, keeps the S1 capture with a
-  finite reason instead of refusing the inventory. Attaching to an
+  a manifest still adds operator attestation when supplied. A build without per-key
+  tracking support, or a refused tracking start, keeps the ordinary call
+  capture with a finite reason instead of refusing the inventory. Attaching to an
   already-running application needs no restart: operations that start
   after attach attribute per key (a key whose type was not established
   in the observed window rows with type `unknown` until an observed
@@ -1825,10 +1823,10 @@ Limits that matter in pods:
   `  pqc keys: ML-DSA-65 sign: 12`), with failed/active terminals
   under `-v`; `--json` carries the matching `metadata_at_use` label
   (`ml_dsa_65`) on every key row.
-  `--key-sizes` (needs `--key-operations`; off by default) also
-  infers key families from operation mechanisms and key sizes from
-  operation lengths: families infer in both modes, sizes only with
-  the flag (without it no length word is acquired on any path).
+  Key families infer from operation mechanisms without a size flag.
+  `--key-sizes` (needs `--key-operations`; off by default) infers key
+  sizes from operation lengths; without it no length word is acquired
+  on any path.
   The summary line then carries a parenthetical tally (for example
   `(probably RSA: 2; probably RSA 2048: 1)`); with `-v`, one row line per
   key names the inference (`  key row test-instance object 11 sign
@@ -1849,12 +1847,12 @@ Limits that matter in pods:
   unwrap it leaves no park and contributes no wrapped-size
   evidence to the subsequent row.
   Listed vendor mechanism ids publish by number in every lane: the
-  journal lane admits the same 53 listed vendor ids (NSS, CloudHSM,
+  key-operation tracking admits the same 53 listed vendor ids (NSS, CloudHSM,
   YubiHSM, Luna) the profile and trace mechanism tables name, so a
   vendor key-creation call such as NSS
   `CKM_NSS_ML_KEM_KEY_PAIR_GEN` reaches the key-operation tables by
-  number and by name. Unlisted ids still withhold in the journal
-  lane (their occurrences count in the evidence totals) while the
+  number and by name. Unlisted ids still withhold in key-operation
+  tracking (their occurrences count in the evidence totals) while the
   profile and trace tables keep publishing them by number with
   counts.
   Operations the observer cannot attribute with certainty are counted
@@ -1867,18 +1865,20 @@ Limits that matter in pods:
   short-lived caller, for example), the section is partial instead:
   the text shows the retained rows beside a one-line coverage note
   naming why live tracking is unavailable, like the JSON section.
-  Without the opt-in, or on a build without the journal object, the line
+  Without the opt-in, or on a build without per-key tracking support, the line
   reads `key operations: not reported (per-key tracking is off)`. With the
   opt-in but a refused semantic subset (unverifiable scan tables, see
-  above), it names the rerun instead: `key operations: <file>'s
-  function table cannot be verified without --manifest; rerun with
+  above), it names the rerun instead: `key operations: the function
+  table of <path> cannot be verified without --manifest; rerun with
   --manifest` (with zero or several modules the line stays generic,
   `provider function tables ...`); when the refusal happens on the
-  manifest path, it instead reads `key operations: <file>'s function
-  table cannot be verified from the supplied --manifest inputs; check
-  the manifest`. When the journal start itself is refused, the line
+  manifest path, it instead reads `key operations: the function table
+  of <path> cannot be verified from the supplied --manifest inputs;
+  check the manifest`. When per-key tracking fails to start, the line
   names the request and the cause: `key operations: requested, but
-  per-key tracking did not start (<cause>)`.
+  per-key tracking did not start (<cause>)`; when tracking needs a
+  manifest it reads `key operations: requested, but per-key tracking
+  needs --manifest`.
   The block shows counts per operation category from the
   `object_observations` section of the JSON report; `--json` has the
   full rows.
@@ -1886,9 +1886,8 @@ Limits that matter in pods:
   `--provider-info` (standalone, off by default) additionally captures
   provider, token and mechanism facts from observed application
   `C_GetInfo`, `C_GetTokenInfo` and `C_GetMechanismInfo` calls. It
-  needs `--capture auto` or `native` and a build with provider-info
-  capture (check `p11scope --version`: a limited build was made
-  without it), and refuses under `--capture scan`; it needs no other
+  needs `--capture auto` or `native` and the full feature build (the minimal build omits info
+  capture), and refuses under `--capture scan`; it needs no other
   flag, so info appears in default inventory as well as under
   `--key-operations`, and identically with `--key-sizes` on or off.
   Observation needs the native lane: an `auto` run that stays
@@ -1898,13 +1897,13 @@ Limits that matter in pods:
   `C_GetInfo` evidence (token or mechanism facts alone add no
   provider line), and `--json` gains the optional top-level
   `provider_observations` section only when token rows, mechanism
-  rows or Task 7 gaps exist; `-v` adds per-slot token and
+  rows or provider-information gaps exist; `-v` adds per-slot token and
   per-mechanism limit lines for the rows present. CBOM projects
   available manufacturer and library version onto `library`
   components, token rows onto `device` components and mechanism
   limits onto `algorithm` components (see the [CBOM
   export](cbom-export.md#provider-token-and-mechanism-info-task-7-v1-only)
-  mapping); Task 7 gaps have no CBOM projection. Without the flag,
+  mapping); provider-information gaps have no CBOM projection. Without the flag,
   `provider_observations` stays absent and info functions remain
   plain usage endpoints. Token serials and labels, session counts,
   memory sizes and clock readings are never captured. Inventory
@@ -1921,13 +1920,13 @@ Limits that matter in pods:
   up by number and by name (counts vary by run):
 
   ```sh
-  p11scope inventory --pid "$firefox_pid" --manifest softoken.json --key-operations --key-sizes -v -o firefox-pqc.json
+  sudo p11scope inventory --pid "$firefox_pid" --manifest softoken.json --key-operations --key-sizes -v -o firefox-pqc.json
   ```
 
   ```text
   key operations: 103 keys on 1 provider; rev 58 partial; 48 sessions
     per-key tracking lost some calls; exact rows continue (reason: authority_lost)
-    /home/user/p11scope-live/browser/ms-playwright/firefox-1555/firefox/libsoftokn3.so: decapsulate 1 completed, 0 returned errors, 0 active operations (probably ML-KEM-768: 1) (i0)
+    /opt/firefox/libsoftokn3.so: decapsulate 1 completed, 0 returned errors, 0 active operations (probably ML-KEM-768: 1) (i0)
     unknown keys: generate_key_pair 22 completed, 0 returned errors, 0 active operations (not_applicable)
     key row i0 object 16 decapsulate decapsulation_key (unknown): probably ML-KEM (from mechanism); ML-KEM-768 (from ciphertext length)
     unknown key row generate_key_pair/not_applicable: CKM_NSS_ECDHE_NO_PAIRWISE_CHECK_KEY_PAIR_GEN terminals=15, CKM_NSS_ML_KEM_KEY_PAIR_GEN terminals=7
@@ -1987,8 +1986,6 @@ Limits that matter in pods:
   head (totals plus application/module edges) and silences scan
   progress, and `--json`, `-o`, and logs are unchanged and always
   complete.
-
-  <!-- EXCERPT: p11scope inventory --system --duration 30s -->
 
   `--dashboard` runs the live dashboard on
   stdout when it is a terminal (scrollable edge table with
@@ -2865,8 +2862,11 @@ Grant the set on the static release binary only: a file-capable dynamic
 binary runs under glibc `AT_SECURE`, which strips `LD_*` and `TMPDIR`
 for `run` children. Package upgrades replace the binary and drop its
 file-capability xattr, so re-grant after every upgrade; `nosuid` mounts
-ignore file capabilities entirely. As a service, prefer ambient
-capabilities in the unit over file caps:
+ignore file capabilities entirely. On a packaged `/usr/bin/p11scope`,
+every upgrade also resets the mode and group this recipe sets: keep
+them with `dpkg-statoverride` (or the rpm equivalent) and re-run the
+`chgrp`/`chmod`/`setcap` lines after each upgrade. As a service, prefer
+ambient capabilities in the unit over file caps:
 
 ```ini
 [Service]

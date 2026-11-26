@@ -2559,6 +2559,51 @@ class EntryObjectTests(unittest.TestCase):
                                              "the continuation reads its resolved row")
                             reads.append(pc)
                     self.assertTrue(reads, "the continuation reads the produced word")
+                    key_base = facts.get(gets[0], {}).get("r1")[1]
+                    slot = f"*(u32 *)(r10 - {-(key_base + 8):#x})"
+                    writes = [pc for pc, text in consumer.insns
+                              if text.startswith(slot + " = ")]
+                    feeding = [key for key in writes
+                               if gets[0] in CHECKER["D"].reachable(
+                                       consumer.graph,
+                                       [s for s in consumer.graph.get(key, []) if s != key],
+                                       blocked=set(writes) - {key})]
+                    self.assertTrue(feeding, "the continuation key has a feeding write")
+                    for key in feeding:
+                        key_old = consumer.text[key]
+                        key_source = key_old.rsplit(" = ", 1)[1]
+                        key_new = "w0" if key_source != "w0" else "w1"
+                        mutant = mutate(OBJECTS[variant], consumer.name, key, key_old,
+                                        slot + " = " + key_new)
+                        with self.subTest(control="continuation key cookie corrupted",
+                                          key=key), \
+                                self.assertRaisesRegex(RuntimeError, "owner key carries"):
+                            mutated = CHECKER["D"].function_blocks(
+                                CHECKER["sections"](mutant)["uprobe"])["p11_entry_template_second"]
+                            mcon = CHECKER["_SwitchConsumer"]("uprobe", "p11_entry_template_second",
+                                                              mutated, calls, set(),
+                                                              ("uprobe", "p11_entry_template_second"))
+                            CHECKER["owner_key_shape_contract"](mcon.facts(), gets[0],
+                                                                ("uprobe", mcon.name),
+                                                                mcon.label(gets[0]))
+                    stored = descriptor_source_case(variant, "p11_entry_template_second",
+                                                      gate="stored")
+                    gating = sorted(set(stored["stored_gating_loads"].values()))
+                    self.assertTrue(gating, "the continuation proof records its gating loads")
+                    for load_pc in gating:
+                        load_text = consumer.text[load_pc]
+                        load_base = re.fullmatch(r"[rw]\d+ = \*\(u32 \*\)\(r(\d+) \+ 0x100\)",
+                                                 load_text).group(1)
+                        with self.subTest(control="continuation reads another row",
+                                          load=load_pc), \
+                                self.assertRaisesRegex(RuntimeError, "descriptor source"):
+                            descriptor_source_case(
+                                variant, "p11_entry_template_second", gate="stored",
+                                disassembly=mutate(
+                                    OBJECTS[variant], consumer.name, load_pc, load_text,
+                                    load_text.replace(f"(r{load_base} +",
+                                                      "(r9 +" if load_base != "9" else "(r7 +",
+                                                      1)))
 
     def test_switch_correlation_keeps_no_unsided_constant(self):
         """The vestigial None-side keep is gone from _correlate.

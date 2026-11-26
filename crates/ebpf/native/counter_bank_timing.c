@@ -25,6 +25,9 @@
 #define BANK_ROUTE_FAULT 1ULL
 #define BANK_START_FAULT 2ULL
 #define BANK_RV_FAULT 4ULL
+/* Bit 3 is retired (reserved): a scope loss counts an unmatched
+ * return instead of latching a fault, so this bit is never set and
+ * the reader ignores it. The value stays reserved. */
 #define BANK_SCOPE_FAULT 8ULL
 /* Exact fixed layout/capacity binding, not a collection generation. One
  * word per mode; the reader pins the same three words. */

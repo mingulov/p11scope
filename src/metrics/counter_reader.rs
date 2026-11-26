@@ -527,7 +527,11 @@ impl CounterSource for BankedSource<'_> {
         let values = self.fault.get(&0, 0).map_err(|_| ReadStage::Health)?;
         self.native.cpu_count(values.len(), ReadStage::Health)?;
         let bits = values.iter().fold(0u64, |bits, &value| bits | value);
-        let fatal = BANK_ROUTE_FAULT | BANK_START_FAULT | BANK_SCOPE_FAULT;
+        let fatal = BANK_ROUTE_FAULT | BANK_START_FAULT;
+        // Bit 3 (`BANK_SCOPE_FAULT`) is retired: the bank programs never
+        // set it — a scope loss counts an unmatched return instead — so
+        // the reader ignores it like the RV-only bit.
+        let ignored = BANK_RV_FAULT | BANK_SCOPE_FAULT;
         Ok(match status {
             BankReadStatus::Quarantined => Some(CounterIssue::BankQuarantined),
             BankReadStatus::Routing => Some(CounterIssue::BankRouting),
@@ -535,7 +539,7 @@ impl CounterSource for BankedSource<'_> {
             // An RV-only fault keeps endpoint counts exact; the RV table is a
             // lower bound reported via `rv_exhausted`, and existing keys keep
             // counting.
-            BankReadStatus::Healthy if bits & !BANK_RV_FAULT == 0 => None,
+            BankReadStatus::Healthy if bits & !ignored == 0 => None,
             BankReadStatus::Healthy => Some(CounterIssue::BankRouting),
         })
     }
@@ -1131,10 +1135,16 @@ mod tests {
         }
         fn routing(&self) -> Result<Option<CounterIssue>, ReadStage> {
             use crate::attach::counter_banks::{
-                BANK_ROUTE_FAULT, BANK_SCOPE_FAULT, BANK_START_FAULT,
+                BANK_ROUTE_FAULT, BANK_RV_FAULT, BANK_SCOPE_FAULT, BANK_START_FAULT,
             };
-            if self.fault_bits & (BANK_ROUTE_FAULT | BANK_START_FAULT | BANK_SCOPE_FAULT) != 0 {
+            if self.fault_bits & (BANK_ROUTE_FAULT | BANK_START_FAULT) != 0 {
                 return Ok(Some(CounterIssue::BankRouting));
+            }
+            // A nonzero retired scope bit is ignored like the RV-only
+            // bit; zero bits defer to the scripted routing, as before.
+            let ignored = BANK_RV_FAULT | BANK_SCOPE_FAULT;
+            if self.fault_bits != 0 && self.fault_bits & !ignored == 0 {
+                return Ok(None);
             }
             Ok(self.routing)
         }

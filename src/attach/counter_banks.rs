@@ -32,11 +32,14 @@ const GROWTH_BANKS: usize = 16;
 pub(super) const PROGRAMS: [&str; 2] = ["p11_counter_bank_entry", "p11_counter_bank_return"];
 
 /// Sticky `COUNTER_BANK_FAULT` bits, matching the native bank programs.
-/// Route/start/scope faults fail the read; an RV-only fault keeps endpoint
+/// Route/start faults fail the read; an RV-only fault keeps endpoint
 /// counts exact while the RV table is a lower bound.
 pub(crate) const BANK_ROUTE_FAULT: u64 = 1;
 pub(crate) const BANK_START_FAULT: u64 = 2;
 pub(crate) const BANK_RV_FAULT: u64 = 4;
+/// Retired (reserved) scope-fault bit: the bank programs never set it —
+/// a scope loss counts an unmatched return instead — and the reader
+/// ignores it. The value stays reserved so the ABI bit keeps its place.
 pub(crate) const BANK_SCOPE_FAULT: u64 = 8;
 
 /// Caller-requested allocation envelope. Payload capacities and this explicit

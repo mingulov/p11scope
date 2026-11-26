@@ -21965,33 +21965,66 @@ fn joint_watchdog_recovery_scopes_to_the_stuck_session() {
 
 // Doc-accuracy pins (scoped watchdog recovery): the operator doc
 // must describe the scoped behavior the table above pins — loss
-// scoped to the stuck session, running audit trips re-arming, and
+// scoped to the stuck sessions, running audit trips re-arming, and
 // the parked-consumer gap — never the pre-refactor whole-view stop.
+// The positive phrases pin the replacement wording mandated by lane
+// brief items 1a/1b/1c implementing Opus B2/I5 (the pre-refactor
+// sentences they replace were the false claims the ruling ordered
+// removed); each asserted phrase is one contiguous doc line because
+// the prose is hard-wrapped.
 const WATCHDOG_KNOWN_LIMITATIONS_MD: &str = include_str!("../../../../docs/known-limitations.md");
+
+fn contiguous_doc_section(start: &str, end: &str) -> String {
+    let at = WATCHDOG_KNOWN_LIMITATIONS_MD
+        .find(start)
+        .unwrap_or_else(|| panic!("missing watchdog doc section start {start:?}"));
+    let tail = &WATCHDOG_KNOWN_LIMITATIONS_MD[at..];
+    let end_at = tail
+        .find(end)
+        .unwrap_or_else(|| panic!("missing watchdog doc section end {end:?}"));
+    tail[..end_at]
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 #[test]
 fn known_limitations_scopes_watchdog_loss_to_the_stuck_session() {
+    let paragraph = contiguous_doc_section(
+        "the watchdog discards the staged calls",
+        "Sessions outside that batch",
+    );
     assert!(
         !WATCHDOG_KNOWN_LIMITATIONS_MD.contains("lose per-key rows for the rest of the run"),
         "the whole-view stop claim must not return"
     );
-    assert!(
-        WATCHDOG_KNOWN_LIMITATIONS_MD.contains("only the stuck session loses its per-key detail"),
-        "the scoped loss is disclosed"
-    );
-    assert!(
-        WATCHDOG_KNOWN_LIMITATIONS_MD
-            .contains("only the stuck session's waiting calls are affected"),
-        "the running re-arm discards only the stuck session"
-    );
+    for phrase in [
+        "the watchdog discards the staged calls of the sessions it proves stuck",
+        "when it cannot tell, of every session with calls in the interrupted batch",
+        "Those calls are counted under a named gap.",
+    ] {
+        assert!(
+            paragraph.contains(phrase),
+            "the scoped watchdog paragraph must carry {phrase:?}; got {paragraph:?}"
+        );
+    }
 }
 
 #[test]
 fn known_limitations_names_the_parked_consumer_gap() {
-    assert!(
-        WATCHDOG_KNOWN_LIMITATIONS_MD.contains("joint stuck consumer parked"),
-        "the parked-consumer gap subject is disclosed"
+    let paragraph = contiguous_doc_section(
+        "consumer stalled without tripping the lane",
+        "`--prearm-module` pins the named provider",
     );
+    for phrase in [
+        "joint stuck consumer parked",
+        "gap naming the caller and the counted loss",
+    ] {
+        assert!(
+            paragraph.contains(phrase),
+            "the parked-consumer paragraph must carry {phrase:?}; got {paragraph:?}"
+        );
+    }
 }
 
 #[test]
@@ -22000,11 +22033,19 @@ fn known_limitations_running_audit_trips_rearm() {
         !WATCHDOG_KNOWN_LIMITATIONS_MD.contains("This ends tracking"),
         "a running audit trip re-arms instead of ending tracking"
     );
-    assert!(
-        WATCHDOG_KNOWN_LIMITATIONS_MD
-            .contains("the lane re-arms past the trip with the stuck session's loss counted"),
-        "the audit-trip re-arm is disclosed"
+    let paragraph = contiguous_doc_section(
+        "A stall that never clears",
+        "The memory of refused processes holds",
     );
+    for phrase in [
+        "keeps re-arming about every 6 s",
+        "does not stop the lane on its own",
+    ] {
+        assert!(
+            paragraph.contains(phrase),
+            "the audit-trip paragraph must carry {phrase:?}; got {paragraph:?}"
+        );
+    }
 }
 
 /// Storm twin: a dense burst of re-arms back to back still stops.

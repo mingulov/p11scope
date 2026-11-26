@@ -343,6 +343,18 @@ attach::tests::attach_over_a_set_switch_refuses_semantic_admits_count_only_lp64
 # In-place downgrade (A′) refused commit: a set switch under an
 # unchanged semantic retained entry disputes attested revalidation.
 attach::tests::refused_downgrade_commit_disputes_identical_slot_revalidation_lp64
+# In-place downgrade (A′) stale-switch recovery: downgrade, detach,
+# then replace with the semantic descriptor; the replacement clears
+# the cell before the new link goes live, so calls capture again.
+attach::tests::downgrade_detach_replace_to_semantic_captures_arguments_lp64
+# Count-only arming: an unarmed session refuses in-place downgrade
+# before any map write, keeping links, retained descriptors and a
+# cleared cell.
+attach::tests::unarmed_session_refuses_in_place_downgrade_lp64
+# In-place downgrade (A′) rebuild guard: a semantic survivor over a
+# set switch refuses reattach by name during a partial multi-group
+# rebuild instead of running silently count-only.
+attach::tests::rebuild_refuses_semantic_survivor_over_a_set_switch_lp64
 # Installed linked control: a real Session sealed over the loaded journal
 # pair drains linked through the live wiring (behavioral seal-to-drain
 # linkage, 6.06). Same owned fixture Session shape as the retirement

@@ -2423,6 +2423,24 @@
       "cell": "privileged"
     },
     {
+      "file": "src/attach.rs",
+      "path": "attach::tests::downgrade_detach_replace_to_semantic_captures_arguments_lp64",
+      "reason": "privileged: detach+replace over a set switch recovers semantic capture",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/attach.rs",
+      "path": "attach::tests::unarmed_session_refuses_in_place_downgrade_lp64",
+      "reason": "privileged: unarmed sessions refuse in-place downgrade",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/attach.rs",
+      "path": "attach::tests::rebuild_refuses_semantic_survivor_over_a_set_switch_lp64",
+      "reason": "privileged: rebuild refuses a semantic survivor over a set switch",
+      "cell": "privileged"
+    },
+    {
       "file": "src/discovery/identity.rs",
       "path": "discovery::identity::tests::btrfs_live_two_subvolumes_merge_per_file",
       "reason": "privileged: btrfs two-subvolume merge lock, staged by the btrfs campaign (root, loop-mounted btrfs)",

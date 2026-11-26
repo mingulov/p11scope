@@ -17,10 +17,10 @@ use p11scope_ebpf_common::object_flow::{
     InfoReturnVerdict, InfoStart, adapter_info_entry, adapter_info_return,
 };
 use p11scope_ebpf_common::{
-    EVIDENCE_ABI_REFUSALS, INFO_EVIDENCE_CELLS, INFO_EVIDENCE_INSERT_FAILURES,
-    INFO_EVIDENCE_NESTED_OVERWRITES, INFO_EVIDENCE_RING_LOSS, INFO_EVIDENCE_STASH_MISMATCHES,
-    INFO_EVIDENCE_UNMATCHED_RETURNS, INVENTORY_INFO_BYTES, ImageIdentity, InfoByteReader,
-    LinuxLayout, PRODUCED_INFO, StartKey, inventory_cookie_endpoint,
+    INFO_EVIDENCE_CELLS, INFO_EVIDENCE_INSERT_FAILURES, INFO_EVIDENCE_NESTED_OVERWRITES,
+    INFO_EVIDENCE_RING_LOSS, INFO_EVIDENCE_STASH_MISMATCHES, INFO_EVIDENCE_UNMATCHED_RETURNS,
+    INVENTORY_INFO_BYTES, ImageIdentity, InfoByteReader, LinuxLayout, PRODUCED_INFO, StartKey,
+    inventory_cookie_endpoint,
 };
 
 /// In-flight info-call stash (spec §17.4): one 32-byte row per
@@ -48,8 +48,7 @@ static INFO_KIND: Array<u64> = Array::with_max_entries(1, BPF_F_RDONLY_PROG);
 /// returns, nested overwrites, stash mismatches and INFO ring
 /// losses — never silent, never folded into `EVIDENCE`.
 #[map]
-static INFO_EVIDENCE: PerCpuArray<u64> =
-    PerCpuArray::with_max_entries(INFO_EVIDENCE_CELLS, 0);
+static INFO_EVIDENCE: PerCpuArray<u64> = PerCpuArray::with_max_entries(INFO_EVIDENCE_CELLS, 0);
 
 fn bump_info_evidence(index: u32) {
     if let Some(value) = INFO_EVIDENCE.get_ptr_mut(index) {
@@ -82,42 +81,22 @@ pub fn p11_info_entry_ia32(ctx: ProbeContext) -> u32 {
 
 /// The info entry: the UNCHANGED `usage_entry` body first (so the
 /// usage witness — Global bitmap or Callers `CALLER_USE` row — still
-/// records), then the re-evaluated admit gates and the stash.
-/// `usage_entry` returns 0 on every path, so its return value cannot
-/// gate the stash (fix9 R3): without re-evaluation, processes
-/// outside the operator's scope would have their info captured.
+/// records), then the stash under the admitted endpoint. `usage_entry`
+/// returns `Some(endpoint)` only after scope, layout, config and
+/// cookie admission, so binding its return reuses the admitted
+/// (scope, endpoint, config) with no second evaluation (fix9 R3
+/// holds without re-evaluation: out-of-scope processes refuse in the
+/// shared entry and never reach the stash).
 #[inline(always)]
 fn info_entry(ctx: ProbeContext, declared_layout: LinuxLayout) -> u32 {
     // Rebuilt below for the stash after the shared entry consumes
     // `ctx` (ProbeContext is move-only): the regs pointer stays valid
     // for the whole probe invocation.
     let regs = ctx.regs as *mut c_void;
-    super::inventory::usage_entry(ctx, declared_layout);
+    let Some(endpoint) = super::inventory::usage_entry(ctx, declared_layout) else {
+        return 0;
+    };
     let ctx = ProbeContext::new(regs);
-    if scope_auth().is_none() {
-        return 0;
-    }
-    if probe_layout(&ctx) != Some(declared_layout) {
-        bump_evidence(EVIDENCE_ABI_REFUSALS);
-        return 0;
-    }
-    let Some(config) = super::inventory::USAGE_CONFIG
-        .get(0)
-        .copied()
-        .filter(|config| config.is_valid())
-    else {
-        super::inventory::bump_usage_evidence(
-            p11scope_ebpf_common::USAGE_EVIDENCE_INVALID_CONFIG,
-        );
-        return 0;
-    };
-    let Some(endpoint) = inventory_cookie_endpoint(cookie_of(&ctx), config.endpoint_capacity)
-    else {
-        super::inventory::bump_usage_evidence(
-            p11scope_ebpf_common::USAGE_EVIDENCE_INVALID_COOKIE,
-        );
-        return 0;
-    };
     let kind = INFO_KIND.get(endpoint).copied().unwrap_or(0) as u8;
     if !info_kind_valid(kind) {
         // Usage-only, return-deferred or revoked endpoint (kind 0,
@@ -215,16 +194,12 @@ pub fn p11_info_return(ctx: RetProbeContext) -> u32 {
         .copied()
         .filter(|config| config.is_valid())
     else {
-        super::inventory::bump_usage_evidence(
-            p11scope_ebpf_common::USAGE_EVIDENCE_INVALID_CONFIG,
-        );
+        super::inventory::bump_usage_evidence(p11scope_ebpf_common::USAGE_EVIDENCE_INVALID_CONFIG);
         return 0;
     };
     let Some(endpoint) = inventory_cookie_endpoint(cookie_of(&ctx), config.endpoint_capacity)
     else {
-        super::inventory::bump_usage_evidence(
-            p11scope_ebpf_common::USAGE_EVIDENCE_INVALID_COOKIE,
-        );
+        super::inventory::bump_usage_evidence(p11scope_ebpf_common::USAGE_EVIDENCE_INVALID_COOKIE);
         return 0;
     };
     let key = StartKey {

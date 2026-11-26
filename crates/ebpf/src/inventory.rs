@@ -27,29 +27,36 @@ pub(super) fn bump_usage_evidence(index: u32) {
 #[uprobe]
 pub fn p11_usage_entry_lp64(ctx: ProbeContext) -> u32 {
     keep_endpoint_stack(&ctx);
-    usage_entry(ctx, LinuxLayout::Lp64)
+    let _ = usage_entry(ctx, LinuxLayout::Lp64);
+    0
 }
 
 #[uprobe]
 pub fn p11_usage_entry_ia32(ctx: ProbeContext) -> u32 {
     keep_endpoint_stack(&ctx);
-    usage_entry(ctx, LinuxLayout::Ilp32)
+    let _ = usage_entry(ctx, LinuxLayout::Ilp32);
+    0
 }
 
+/// The single admission for usage and info entries: scope, layout,
+/// config and cookie evaluate once, each refusal counts once, and
+/// `Some(endpoint)` attests the admitted (scope, endpoint, config).
+/// The info entry binds this return instead of re-evaluating the
+/// gates, so one bad call counts exactly once per probe firing.
 #[inline(always)]
-pub(super) fn usage_entry(ctx: ProbeContext, declared_layout: LinuxLayout) -> u32 {
+pub(super) fn usage_entry(ctx: ProbeContext, declared_layout: LinuxLayout) -> Option<u32> {
     // Even malformed config/cookie evidence must not become an unscoped signal.
     #[cfg(not(feature = "inventory-callers"))]
     if scope_auth().is_none() {
-        return 0;
+        return None;
     }
     #[cfg(feature = "inventory-callers")]
     let Some(scope) = scope_auth() else {
-        return 0;
+        return None;
     };
     if probe_layout(&ctx) != Some(declared_layout) {
         bump_evidence(EVIDENCE_ABI_REFUSALS);
-        return 0;
+        return None;
     }
     let Some(config) = USAGE_CONFIG
         .get(0)
@@ -57,12 +64,12 @@ pub(super) fn usage_entry(ctx: ProbeContext, declared_layout: LinuxLayout) -> u3
         .filter(|config| config.is_valid())
     else {
         bump_usage_evidence(USAGE_EVIDENCE_INVALID_CONFIG);
-        return 0;
+        return None;
     };
     let Some(endpoint) = inventory_cookie_endpoint(cookie_of(&ctx), config.endpoint_capacity)
     else {
         bump_usage_evidence(USAGE_EVIDENCE_INVALID_COOKIE);
-        return 0;
+        return None;
     };
     #[cfg(not(feature = "inventory-callers"))]
     if !mark_usage(endpoint) {
@@ -78,7 +85,7 @@ pub(super) fn usage_entry(ctx: ProbeContext, declared_layout: LinuxLayout) -> u3
             CallerEntryFailure::Caller(kind) => inventory_callers::bump_evidence(kind),
         }
     }
-    0
+    Some(endpoint)
 }
 
 #[inline(always)]

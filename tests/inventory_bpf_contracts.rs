@@ -683,18 +683,14 @@ fn info_ring_reserve_failure_counts_its_own_evidence_cell() {
 /// probe counts its own refusals once each; that is a separate
 /// firing, pinned by the return-order test below.)
 fn info_entry_body_of(source: &str) -> &str {
-    let start = source
-        .find("fn info_entry(")
-        .expect("info_entry exists");
+    let start = source.find("fn info_entry(").expect("info_entry exists");
     let tail = &source[start..];
     let end = tail.find("\n}\n").expect("info_entry ends") + "\n}".len();
     &tail[..end]
 }
 
 fn usage_entry_body_of(source: &str) -> &str {
-    let start = source
-        .find("fn usage_entry(")
-        .expect("usage_entry exists");
+    let start = source.find("fn usage_entry(").expect("usage_entry exists");
     let tail = &source[start..];
     let end = tail.find("\n}\n").expect("usage_entry ends") + "\n}".len();
     &tail[..end]

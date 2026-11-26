@@ -137,8 +137,8 @@ use p11scope_ebpf_common::{
     DiscoveryRecord, EVIDENCE_ABI_REFUSALS, EVIDENCE_CELLS, EVIDENCE_CGROUP_SCOPE_FAILURES,
     EVIDENCE_RING_LOSS, EVIDENCE_RV_UPDATE_FAILURES, EVIDENCE_SEMANTIC_CAPTURE_FAILURES,
     EVIDENCE_START_INSERT_FAILURES, EVIDENCE_UNMATCHED_RETURNS, EVIDENCE_UNREGISTERED_MECHANISMS,
-    Event, EventRecord, FLAG_CGROUP_FILTER, FLAG_PID_FILTER, FLAG_POLICY_AGGREGATE,
-    FLAG_POLICY_ALLOWLISTED, FLAG_SYSTEM_FILTER, FLAG_TRACK_SHORT_LIVED,
+    Event, EventRecord, FLAG_CGROUP_FILTER, FLAG_COUNT_ONLY_ARMED, FLAG_PID_FILTER,
+    FLAG_POLICY_AGGREGATE, FLAG_POLICY_ALLOWLISTED, FLAG_SYSTEM_FILTER, FLAG_TRACK_SHORT_LIVED,
     FUNCTION_NAME_MAX_BYTES, FUNCTION_NONE,
     FunctionNameKey, ImageIdentity, InstanceContinuity, LOADER_STATE_PRESENT, LinuxLayout,
     MAX_DESCRIPTORS, MAX_MECH_SHAPES, MAX_SLOTS, MECH_NONE, NATIVE_OWNER_SLOT_BOUND, PAUSE_ARMED,
@@ -4108,13 +4108,15 @@ fn p11_entry_impl<const TEMPLATE_MODE: u8, const ENTRY_ABI: u8, const JOURNAL: b
             seed.image.exec_id,
         )
     };
-    // In-place downgrade (A′): one switch read per call. A set switch
+    // In-place downgrade (A′): at most one switch read per call, and
+    // only when the session armed narrowing at load. A set switch
     // narrows this call to count-only (effective descriptor 0) although
     // the link cookie still names the downgraded semantic descriptor.
-    // The observed bit is stored in START below: the return resolves
-    // the stored bit, never a re-read, so a flip between entry and
-    // return cannot split the call.
-    let count_only = slot_count_only(slot);
+    // Unarmed sessions skip the map read entirely: the flags word is
+    // already in hand. The observed bit is stored in START below: the
+    // return resolves the stored bit, never a re-read, so a flip
+    // between entry and return cannot split the call.
+    let count_only = flags & FLAG_COUNT_ONLY_ARMED != 0 && slot_count_only(slot);
     if flags & FLAG_POLICY_ALLOWLISTED != 0 {
         seed.object_required = if count_only {
             0

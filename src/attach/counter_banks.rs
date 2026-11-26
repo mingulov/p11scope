@@ -3454,6 +3454,8 @@ pub(crate) fn counter_object_preflight(mode: CounterMode) -> Result<(), String> 
         Some(prepared),
         None,
         false,
+        // Counter objects carry no count-only switch.
+        false,
         // Counter objects keep their own fixed STATS: no resize.
         None,
     )
@@ -3587,6 +3589,8 @@ impl Session {
                     Some(preparation),
                     None,
                     false,
+                    // Counter objects carry no count-only switch.
+                    false,
                     // Counter objects keep their own fixed STATS: no resize.
                     None,
                 )
@@ -3641,6 +3645,8 @@ impl Session {
             None,
             Some(preparation),
             None,
+            false,
+            // Counter objects carry no count-only switch.
             false,
             // Counter objects keep their own fixed STATS: no resize.
             None,

@@ -21,11 +21,11 @@ use p11scope_bpf_multi::{
 };
 use p11scope_ebpf_common::object_wire::{ObjectDescriptorWire, publish_object_descriptors};
 use p11scope_ebpf_common::{
-    ARG_NONE, CounterMode, DISCOVERY_COUNTER_EXPORT_BOUNDED_READ_FAILURES,
+    ARG_NONE, CFG_FLAGS, CounterMode, DISCOVERY_COUNTER_EXPORT_BOUNDED_READ_FAILURES,
     DISCOVERY_COUNTER_EXPORT_STATE_FAILURES, DISCOVERY_COUNTER_LOADER_HITS,
     DISCOVERY_COUNTER_LOADER_STATE_READ_FAILURES, DISCOVERY_COUNTER_RING_LOSS,
     EVIDENCE_ABI_REFUSALS, EVIDENCE_LENGTH_INSERT_FAILURES, EVIDENCE_LENGTH_STASH_MISMATCHES,
-    EVIDENCE_RING_LOSS, FLAG_POLICY_AGGREGATE, FLAG_POLICY_ALLOWLISTED,
+    EVIDENCE_RING_LOSS, FLAG_COUNT_ONLY_ARMED, FLAG_POLICY_AGGREGATE, FLAG_POLICY_ALLOWLISTED,
     FLAG_POLICY_UNSAFE_UNVALIDATED_METADATA, FUNCTION_NAME_MAX_BYTES, FunctionNameKey,
     IMAGE_IDENTITY_TICKET_LIMIT, ImageBankSelect, ImageIdentityControl, LoaderGateControl,
     MAX_DESCRIPTORS, PAIR_CALLS_SECOND_SLOT, PAUSE_ARMED, PRODUCED_DISCOVERY, PRODUCED_EVENTS,
@@ -1189,6 +1189,19 @@ impl CapturePolicy {
         }
     }
 
+    /// Whether this policy may arm in-place count-only narrowing:
+    /// Detailed objects gate their switch read on the armed bit, so
+    /// only sessions that may downgrade set it at load. Counter
+    /// objects carry no switch. Explicit match, not
+    /// `counter_mode().is_none()`: a future variant must decide here
+    /// at compile time.
+    pub const fn allows_count_only_armed(self) -> bool {
+        match self {
+            Self::Allowlisted | Self::UnsafeUnvalidatedMetadata | Self::AggregateOnly => true,
+            Self::Counter(_) => false,
+        }
+    }
+
     /// Whether the policy can consume load-instance continuity (Task 3 Stage
     /// A): profile/trace join per-call records to load instances, so their
     /// sessions attach the three mapping hooks; metrics (aggregate-only)
@@ -1938,6 +1951,10 @@ pub struct Session {
     /// would otherwise hide them from the switched-semantic refusal.
     /// Sticky and fail-closed: Packet 2's detach+replace owns clearing.
     count_only_disputed: BTreeSet<u32>,
+    /// Whether this session armed in-place count-only narrowing at
+    /// load (`FLAG_COUNT_ONLY_ARMED` in CONFIG): only armed sessions
+    /// downgrade, and only their BPF entries read the switch cells.
+    count_only_armed: bool,
     pid_pairs: pid_continuity::PairBook,
     global_retirements: global_retirement::Retirements,
     native_retirement: native_retirement::NativeRetirement,
@@ -3291,6 +3308,10 @@ pub enum InPlaceDowngradeRefusal {
         /// The program the slot's links carry.
         expected: &'static str,
     },
+    /// The session never armed count-only narrowing at load, so its
+    /// BPF entries never read the switch: narrowing would silently
+    /// disagree with userspace metadata.
+    SwitchNotArmed,
     /// The session embeds no `SLOT_COUNT_ONLY` map.
     NoSwitchMap,
     /// The switch map has an unexpected shape.
@@ -3328,6 +3349,7 @@ impl std::fmt::Display for InPlaceDowngradeRefusal {
             Self::ResolvedEntryProgramMismatch { resolved, expected } => {
                 write!(f, "count-only entry program is {resolved}, not {expected}")
             }
+            Self::SwitchNotArmed => write!(f, "session never armed count-only narrowing"),
             Self::NoSwitchMap => write!(f, "session has no SLOT_COUNT_ONLY map"),
             Self::SwitchMapShape(error) => {
                 write!(f, "switch map has an unexpected shape: {error}")
@@ -7781,6 +7803,42 @@ impl Session {
             None,
             None,
             false,
+            false,
+            require_multi_capable_host(),
+            || crate::uretprobe_hazard::admit(None, false),
+        )
+    }
+
+    /// Test-only armed start: like [`Session::start`], but the session
+    /// arms in-place count-only narrowing at load, so downgrade tests
+    /// exercise the production gate. Production constructors stay
+    /// unarmed: downgrade has no production writer yet.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn start_armed(
+        plan: &AttachPlan,
+        scope: &Scope,
+        objects: &PinnedObjects,
+        policy: CapturePolicy,
+        pause_generation: Option<OwnedPauseGeneration>,
+        ring_bytes: Option<u32>,
+        owned_child: Option<&OwnedChild>,
+        selection: BackendSelection,
+    ) -> Result<Self> {
+        Self::start_with_selected(
+            plan,
+            scope,
+            objects,
+            policy,
+            pause_generation,
+            ring_bytes,
+            owned_child,
+            selection,
+            None,
+            None,
+            None,
+            false,
+            true,
             require_multi_capable_host(),
             || crate::uretprobe_hazard::admit(None, false),
         )
@@ -7813,6 +7871,7 @@ impl Session {
             None,
             Some(counter),
             None,
+            false,
             false,
             require_multi_capable_host(),
             || crate::uretprobe_hazard::admit(None, false),
@@ -7848,6 +7907,7 @@ impl Session {
             counter,
             None,
             track_short_lived,
+            false,
             require_multi_capable_host(),
             || match admission {
                 Some(admission) => Ok(admission),
@@ -7870,6 +7930,7 @@ impl Session {
         counter: Option<&counter_banks::CounterSpec>,
         journal: Option<&journal::JournalSpec>,
         track_short_lived: bool,
+        count_only_armed: bool,
         host: MultiHostVerdict,
         admission: impl FnOnce() -> std::result::Result<
             crate::uretprobe_hazard::ReturnProbeAdmission,
@@ -7881,6 +7942,17 @@ impl Session {
         if track_short_lived && !policy.allows_track_short_lived() {
             bail!(
                 "--track-short-lived arms Detailed captures only; refusing it for counter mode {}",
+                policy
+                    .counter_mode()
+                    .expect("non-Detailed policy here is a counter policy")
+                    .name()
+            );
+        }
+        // Count-only arming rides Detailed objects only: counter
+        // objects carry no switch cell to gate.
+        if count_only_armed && !policy.allows_count_only_armed() {
+            bail!(
+                "count-only arming needs a Detailed object; refusing it for counter mode {}",
                 policy
                     .counter_mode()
                     .expect("non-Detailed policy here is a counter policy")
@@ -7913,6 +7985,7 @@ impl Session {
             counter,
             journal,
             track_short_lived,
+            count_only_armed,
             &admission,
         ) {
             Ok(session) => Ok((session, fallback)),
@@ -7945,6 +8018,7 @@ impl Session {
                     counter,
                     journal,
                     track_short_lived,
+                    count_only_armed,
                     &admission,
                 )
                 .map(|session| (session, Some(reason)))
@@ -7994,6 +8068,7 @@ impl Session {
             None,
             None,
             journal,
+            false,
             false,
             require_multi_capable_host(),
             || crate::uretprobe_hazard::admit(None, false),
@@ -8143,6 +8218,7 @@ impl Session {
         counter: Option<&counter_banks::CounterSpec>,
         journal: Option<&journal::JournalSpec>,
         track_short_lived: bool,
+        count_only_armed: bool,
         admission: &crate::uretprobe_hazard::ReturnProbeAdmission,
     ) -> Result<Self> {
         if !objects.check_unchanged().map_err(anyhow::Error::msg)? {
@@ -8169,6 +8245,7 @@ impl Session {
             counter,
             journal,
             track_short_lived,
+            count_only_armed,
             stats_slots,
         )
         .map_err(|error| {
@@ -8239,6 +8316,7 @@ impl Session {
             None,
             None,
             false,
+            false,
             host_stats_slots(),
         )?;
         Ok(AttachPreflight {
@@ -8259,6 +8337,7 @@ impl Session {
         counter: Option<&counter_banks::CounterSpec>,
         journal: Option<&journal::JournalSpec>,
         track_short_lived: bool,
+        count_only_armed: bool,
         stats_slots: Option<u32>,
     ) -> Result<Self> {
         let (mut session, prepared_instance) = Self::prepare_inner_unlinked(
@@ -8272,6 +8351,7 @@ impl Session {
             counter,
             journal,
             track_short_lived,
+            count_only_armed,
             stats_slots,
         )?;
         *session.links = activate_after_preparation_with(Ok(()), || {
@@ -8327,6 +8407,7 @@ impl Session {
         counter: Option<&counter_banks::CounterSpec>,
         journal: Option<&journal::JournalSpec>,
         track_short_lived: bool,
+        count_only_armed: bool,
         stats_slots: Option<u32>,
     ) -> Result<(Self, instance::PreparedInstanceTracking)> {
         match (counter, journal) {
@@ -8341,6 +8422,7 @@ impl Session {
                 None,
                 None,
                 track_short_lived,
+                count_only_armed,
                 stats_slots,
             ),
             (Some(spec), None) => {
@@ -8356,6 +8438,7 @@ impl Session {
                     Some(prepared),
                     None,
                     track_short_lived,
+                    count_only_armed,
                     stats_slots,
                 )
             }
@@ -8372,6 +8455,7 @@ impl Session {
                     None,
                     Some(prepared),
                     track_short_lived,
+                    count_only_armed,
                     stats_slots,
                 )
             }
@@ -8396,6 +8480,7 @@ impl Session {
         counter: Option<counter_banks::CounterPreparation<'_>>,
         journal: Option<journal::JournalPreparation<'_>>,
         track_short_lived: bool,
+        count_only_armed: bool,
         stats_slots: Option<u32>,
     ) -> Result<(Self, instance::PreparedInstanceTracking)> {
         if counter.is_some() && journal.is_some() {
@@ -8571,6 +8656,21 @@ impl Session {
                             owned_child.map(|child| child.pid()),
                         )
                         .context("publishing scope and capture policy")?;
+                        // Count-only arming publishes with the scope,
+                        // before CONFIG freezes: armed sessions may
+                        // downgrade in place, and only their BPF
+                        // entries read the switch cells.
+                        if count_only_armed {
+                            let mut config: Array<_, u64> =
+                                Array::try_from(ebpf.map_mut("CONFIG").context("CONFIG map")?)?;
+                            let flags = config.get(&CFG_FLAGS, 0).context("CONFIG flags")?
+                                | FLAG_COUNT_ONLY_ARMED;
+                            anyhow::ensure!(
+                                p11scope_ebpf_common::valid_config(flags),
+                                "refusing invalid armed CONFIG {flags:#x}"
+                            );
+                            config.set(CFG_FLAGS, flags, 0).context("arming CONFIG")?;
+                        }
                         debug_assert!(process_creation_capture_enabled(scope, policy));
                     }
                     SessionPreparation::PrepareIdentity => {
@@ -8824,6 +8924,7 @@ impl Session {
                 process_creation_tracking_unavailable: None,
                 retained_static: BTreeMap::new(),
                 count_only_disputed: BTreeSet::new(),
+                count_only_armed,
                 pid_pairs: pid_continuity::PairBook::default(),
                 global_retirements: global_retirement::Retirements::default(),
                 native_retirement: native_retirement::NativeRetirement::default(),
@@ -10342,6 +10443,18 @@ impl Session {
     /// untouched: there is no physical gap to disclose.
     pub fn downgrade_in_place(&mut self, slots: &[Slot]) -> InPlaceDowngradeOutcome {
         let mut outcome = InPlaceDowngradeOutcome::default();
+        // Unarmed sessions refuse before any map write: their BPF
+        // entries never read the switch, so narrowing would silently
+        // disagree with userspace metadata. The caller takes today's
+        // detach+replace path instead.
+        if !self.count_only_armed {
+            for slot in slots {
+                outcome
+                    .refused
+                    .push((slot.index, InPlaceDowngradeRefusal::SwitchNotArmed));
+            }
+            return outcome;
+        }
         let mut eligible: Vec<Slot> = Vec::new();
         for slot in slots {
             let Some(retained) = self.retained_static.get(&slot.index) else {
@@ -11709,6 +11822,7 @@ impl Session {
             None,
             None,
             None,
+            false,
             false,
             host_stats_slots(),
         )
@@ -13343,6 +13457,7 @@ mod tests {
             AttachKeyChanged,
             NoLiveLink,
             UnsafeDecoderBuild,
+            SwitchNotArmed,
             NoLiveEntryLink,
             LiveEntryProgramMismatch {
                 expected: "p11_entry",
@@ -13758,13 +13873,12 @@ mod tests {
         }
     }
 
-    /// Template pair calls read the count-only switch twice (pair entry
-    /// plus the tail-called continuation), so a flip landing between
-    /// the reads would split the call. That cannot happen while
-    /// `downgrade_in_place` refuses unsafe-decoder builds — the only
-    /// template programs — and this twin pins the conjunction: a
-    /// future relaxation of the refusal must thread the pair's
-    /// effective bit through START instead of re-reading.
+    /// Template pair calls narrow through the pair entry's stored
+    /// bit: the tail-called continuation resolves START instead of
+    /// re-reading the switch, so a flip landing between the pair's
+    /// read and the continuation cannot split the call. The
+    /// `downgrade_in_place` unsafe-decoder refusal stays as defense
+    /// in depth, and this twin pins the conjunction.
     #[test]
     fn template_pair_continuation_cannot_split_across_a_flip() {
         fn blocked<'a>(source: &'a str, signature: &str, end: &str) -> Option<&'a str> {
@@ -13781,14 +13895,14 @@ mod tests {
                 return false;
             };
             downgrade.contains("unsafe-decoder build takes today's path")
-                && continuation.contains("slot_count_only(slot)")
-                && continuation.contains("downgrade_in_place refuses unsafe")
+                && continuation.contains("switched_at_entry(start.capture)")
+                && !continuation.contains("slot_count_only")
         }
         let attach = include_str!("attach.rs");
         let bpf = include_str!("../crates/ebpf/src/main.rs");
         assert!(
             contract(attach, bpf),
-            "the template continuation re-read stays pinned to the unsafe refusal"
+            "the template continuation resolves the stored bit with no re-read"
         );
         let start = attach.find("    pub fn downgrade_in_place(").unwrap();
         let tail =
@@ -13798,13 +13912,26 @@ mod tests {
             "removed the unsafe refusal"
         );
         let start = bpf.find("fn p11_entry_template_second_impl(").unwrap();
-        for marker in ["slot_count_only(slot)", "downgrade_in_place refuses unsafe"] {
-            let tail = bpf[start..].replacen(marker, "REMOVED", 1);
-            assert!(
-                !contract(attach, &format!("{}{}", &bpf[..start], tail)),
-                "removed {marker}"
-            );
-        }
+        let head = &bpf[..start];
+        let rest = &bpf[start..];
+        // A continuation-side re-read must fail: the bit threads
+        // through START instead.
+        let first_nl = rest.find('\n').unwrap();
+        let tail = format!(
+            "{}\n    let _ = slot_count_only(slot);{}",
+            &rest[..first_nl],
+            &rest[first_nl..]
+        );
+        assert!(
+            !contract(attach, &format!("{head}{tail}")),
+            "added a continuation re-read"
+        );
+        // A continuation that ignores the stored bit must fail.
+        let tail = rest.replacen("switched_at_entry(start.capture)", "REMOVED", 1);
+        assert!(
+            !contract(attach, &format!("{head}{tail}")),
+            "removed the stored-bit read"
+        );
     }
 
     /// Loader parity: the capture loader resizes the count-only switch
@@ -14158,6 +14285,7 @@ mod tests {
                     None,
                     None,
                     false,
+                    false,
                     Ok(super::multi_host::MultiCapableHost::for_test()),
                     || Err(refusal),
                 )
@@ -14195,6 +14323,7 @@ mod tests {
                     None,
                     None,
                     None,
+                    false,
                     false,
                     Err(refusal),
                     || panic!("host refusal must precede the return-probe assessment"),
@@ -15850,6 +15979,7 @@ mod tests {
             None,
             None,
             None,
+            false,
             false,
             super::host_stats_slots(),
         )?;
@@ -18594,6 +18724,7 @@ mod tests {
             None,
             Some(&journal::JournalSpec { key_sizes: false }),
             false,
+            false,
             None,
         )
         .err()
@@ -18623,6 +18754,7 @@ mod tests {
             None,
             None,
             Some(prepared),
+            false,
             false,
             None,
         )
@@ -18655,6 +18787,7 @@ mod tests {
             None,
             None,
             Some(prepared),
+            false,
             false,
             None,
         )
@@ -18692,6 +18825,7 @@ mod tests {
             Some(&counter),
             Some(&journal::JournalSpec { key_sizes: false }),
             false,
+            false,
             None,
         )
         .err()
@@ -18724,6 +18858,7 @@ mod tests {
             None,
             None,
             Some(prepared),
+            false,
             false,
             None,
         )
@@ -25605,7 +25740,7 @@ mod tests {
         let mut rig = DowngradeTightLoopCell::build()?;
         let init = rig.provider_init_offset()?;
         let (pins, plan) = rig.pin_and_plan_semantic(&[init])?;
-        let mut session = super::Session::start(
+        let mut session = super::Session::start_armed(
             &plan,
             &super::Scope::Pid(rig.child.id()),
             &pins,
@@ -25751,7 +25886,7 @@ mod tests {
         let mut rig = DowngradeTightLoopCell::build()?;
         let init = rig.provider_init_offset()?;
         let (pins, plan) = rig.pin_and_plan_semantic(&[init])?;
-        let mut session = super::Session::start(
+        let mut session = super::Session::start_armed(
             &plan,
             &super::Scope::Pid(rig.child.id()),
             &pins,
@@ -25850,7 +25985,7 @@ mod tests {
         let mut rig = DowngradeTightLoopCell::build()?;
         let open = rig.provider_symbol_offset("C_OpenSession")?;
         let (pins, mut plan) = rig.pin_and_plan(&[("C_OpenSession", open)])?;
-        let mut session = super::Session::start(
+        let mut session = super::Session::start_armed(
             &plan,
             &super::Scope::Pid(rig.child.id()),
             &pins,
@@ -26122,7 +26257,7 @@ mod tests {
         let mut rig = DowngradeTightLoopCell::build()?;
         let init = rig.provider_init_offset()?;
         let (pins, plan) = rig.pin_and_plan_semantic(&[init])?;
-        let mut session = super::Session::start(
+        let mut session = super::Session::start_armed(
             &plan,
             &super::Scope::Pid(rig.child.id()),
             &pins,
@@ -27760,6 +27895,7 @@ mod tests {
                 None,
                 None,
                 journal,
+                false,
                 false,
                 super::require_multi_capable_host(),
                 || crate::uretprobe_hazard::admit(None, false),

@@ -396,6 +396,7 @@ impl Harness {
             None,
             Some(&spec),
             false,
+            false,
             super::require_multi_capable_host(),
             || crate::uretprobe_hazard::admit(None, false),
         )?;

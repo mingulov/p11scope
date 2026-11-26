@@ -427,6 +427,13 @@ pub const FLAG_POLICY_INVENTORY: u64 = 1 << 7;
 /// scope, and userspace arms it only where the (ticket, exe) join is
 /// possible (the Callers flavor outside PID scope).
 pub const FLAG_TRACK_SHORT_LIVED: u64 = 1 << 8;
+/// In-place count-only downgrades may occur in this capture: the
+/// Detailed entry reads the slot's `SLOT_COUNT_ONLY` cell only when
+/// this bit is set, so unarmed sessions pay zero switch lookups.
+/// Published once at load (CONFIG freezes right after); userspace
+/// arms only sessions that may downgrade, and downgrade refuses
+/// when unarmed. Inventory objects refuse it (no switch there).
+pub const FLAG_COUNT_ONLY_ARMED: u64 = 1 << 9;
 
 /// Inventory accepts one external scope and its own policy, without detail or pause.
 /// Exe identity for unidentified callers: the bit rides beside one scope in the
@@ -545,7 +552,8 @@ pub const fn valid_config(flags: u64) -> bool {
         | FLAG_POLICY_UNSAFE_UNVALIDATED_METADATA
         | FLAG_POLICY_AGGREGATE
         | FLAG_PAUSE_ENABLED
-        | FLAG_TRACK_SHORT_LIVED;
+        | FLAG_TRACK_SHORT_LIVED
+        | FLAG_COUNT_ONLY_ARMED;
     matches!(
         scope,
         FLAG_PID_FILTER | FLAG_CGROUP_FILTER | FLAG_SYSTEM_FILTER
@@ -3124,12 +3132,10 @@ mod tests {
 
     #[test]
     fn count_only_armed_bit_rides_detailed_configs_only() {
-        // Count-only arming RED: the bit rides every Detailed scope +
+        // Count-only arming: the bit rides every Detailed scope +
         // policy combination (the BPF entry gates its switch read on
         // it), and both inventory gates refuse it (no switch there).
-        // Written against the literal bit; the named constant lands
-        // with the implementation.
-        const ARMED: u64 = 1 << 9;
+        assert_eq!(FLAG_COUNT_ONLY_ARMED, 1 << 9);
         for scope in [FLAG_PID_FILTER, FLAG_CGROUP_FILTER, FLAG_SYSTEM_FILTER] {
             for policy in [
                 FLAG_POLICY_ALLOWLISTED,
@@ -3138,15 +3144,15 @@ mod tests {
             ] {
                 assert!(valid_config(scope | policy), "scope {scope:#x}");
                 assert!(
-                    valid_config(scope | policy | ARMED),
+                    valid_config(scope | policy | FLAG_COUNT_ONLY_ARMED),
                     "armed scope {scope:#x}"
                 );
             }
             assert!(!valid_inventory_config(
-                FLAG_POLICY_INVENTORY | scope | ARMED
+                FLAG_POLICY_INVENTORY | scope | FLAG_COUNT_ONLY_ARMED
             ));
             assert!(!valid_inventory_config_exact(
-                FLAG_POLICY_INVENTORY | scope | ARMED
+                FLAG_POLICY_INVENTORY | scope | FLAG_COUNT_ONLY_ARMED
             ));
         }
     }

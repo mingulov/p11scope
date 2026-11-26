@@ -250,9 +250,9 @@ fn object_producer_missing_side_state_faults_before_return() {
 #[test]
 fn object_producer_scalar_scope_flags_preserve_authority_discriminant() {
     use p11scope_ebpf_common::{
-        FLAG_CGROUP_FILTER, FLAG_PAUSE_ENABLED, FLAG_PID_FILTER, FLAG_POLICY_AGGREGATE,
-        FLAG_POLICY_ALLOWLISTED, FLAG_POLICY_UNSAFE_UNVALIDATED_METADATA, FLAG_SYSTEM_FILTER,
-        FLAG_TRACK_SHORT_LIVED, valid_config,
+        FLAG_CGROUP_FILTER, FLAG_COUNT_ONLY_ARMED, FLAG_PAUSE_ENABLED, FLAG_PID_FILTER,
+        FLAG_POLICY_AGGREGATE, FLAG_POLICY_ALLOWLISTED, FLAG_POLICY_UNSAFE_UNVALIDATED_METADATA,
+        FLAG_SYSTEM_FILTER, FLAG_TRACK_SHORT_LIVED, valid_config,
     };
     let source = std::fs::read_to_string("crates/ebpf/src/main.rs").expect("BPF scope source");
     let word = source_between(&source, "fn scope_flags_word() -> u64 {", "\n}\n");
@@ -282,17 +282,27 @@ fn object_producer_scalar_scope_flags_preserve_authority_discriminant() {
         ] {
             valid.push(scope | policy);
             valid.push(scope | policy | FLAG_TRACK_SHORT_LIVED);
+            valid.push(scope | policy | FLAG_COUNT_ONLY_ARMED);
+            valid.push(scope | policy | FLAG_TRACK_SHORT_LIVED | FLAG_COUNT_ONLY_ARMED);
             // Run-tree sessions pause the owned child beside a cgroup
             // scope; system scope never pauses.
             if scope != FLAG_SYSTEM_FILTER {
                 valid.push(scope | policy | FLAG_PAUSE_ENABLED);
                 valid.push(scope | policy | FLAG_PAUSE_ENABLED | FLAG_TRACK_SHORT_LIVED);
+                valid.push(scope | policy | FLAG_PAUSE_ENABLED | FLAG_COUNT_ONLY_ARMED);
+                valid.push(
+                    scope
+                        | policy
+                        | FLAG_PAUSE_ENABLED
+                        | FLAG_TRACK_SHORT_LIVED
+                        | FLAG_COUNT_ONLY_ARMED,
+                );
             }
         }
     }
     // Independent finite configuration oracle, including every unknown bit.
     assert!(!valid_config(0));
-    for flags in (0..512).chain((9..64).map(|bit| (1u64 << bit) | valid[0])) {
+    for flags in (0..1024).chain((10..64).map(|bit| (1u64 << bit) | valid[0])) {
         assert_eq!(
             valid_config(flags),
             valid.contains(&flags),

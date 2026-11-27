@@ -1,0 +1,513 @@
+[
+ {
+  "base_overmatch": false,
+  "name": "plain-n08",
+  "review": "devin12-F1-P2/F4-P1;devin13-F1-P1/P4;devin14-R1;devin15-P3;devin16-F1-P4",
+  "row": "L08",
+  "snippet": "Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "wrapped-n08",
+  "review": "hy12-F1a;devin12-V2",
+  "row": "L08",
+  "snippet": "Folded edges keep the class the fold classified from their frozen exited\nstate, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "wrapped-bullet-n08",
+  "review": "devin12-V2",
+  "row": "L08",
+  "snippet": "- Folded edges keep the class the fold classified from their frozen exited\nstate, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "wrapped-heading-n08",
+  "review": "devin12-V2",
+  "row": "L08",
+  "snippet": "## Head\nFolded edges keep the class the fold classified from their frozen exited\nstate, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "plain-l15",
+  "review": "control for devin16-F1",
+  "row": "L15",
+  "snippet": "The pid is used only through the held pidfd bracket; no pid number is published."
+ },
+ {
+  "base_overmatch": false,
+  "name": "plain-n04",
+  "review": "devin13-F3-P1",
+  "row": "L04",
+  "snippet": "A run member other than the command you named is briefly stopped the first time it maps an executable file the capture has not seen, under every pause policy; the observer proves the file, attaches a provider's probes, and resumes it before that file's code runs, so even a descendant that cold-loads the provider is caught."
+ },
+ {
+  "base_overmatch": false,
+  "name": "plain-n01",
+  "review": "hy14-P-1c;devin14-F1",
+  "row": "L01",
+  "snippet": "Caller, incarnation and pair state stays bounded: a proven-exited caller row is retired only after a published presentation rendered it, into the exact `budgets.callers.retired` aggregate; rows that carried attributed calls fold their edges and instances into the exact per-module `modules[].departed_use` aggregate first (every count summed, every function/rv breakdown unioned, every folded caller named up to the shared identity bounds), counted in `budgets.callers.retired_with_calls`, so churn alone never fills the 4096-caller budget."
+ },
+ {
+  "base_overmatch": false,
+  "name": "bullet-l01",
+  "review": "hy14-P-1a",
+  "row": "L01",
+  "snippet": "- Caller, incarnation and pair state stays bounded: a proven-exited caller row is retired only after a published presentation rendered it, into the exact `budgets.callers.retired` aggregate; rows that carried attributed calls fold their edges and instances into the exact per-module `modules[].departed_use` aggregate first (every count summed, every function/rv breakdown unioned, every folded caller named up to the shared identity bounds), counted in `budgets.callers.retired_with_calls`, so churn alone never fills the 4096-caller budget."
+ },
+ {
+  "base_overmatch": false,
+  "name": "plain-l02",
+  "review": "hy14-P-1c",
+  "row": "L02",
+  "snippet": "The stop-time scan gap now says `processes missed by the latest scan` rather than `processes missed by every scan`; the detail explains that the processes were live at stop but absent from the latest completed pass."
+ },
+ {
+  "base_overmatch": false,
+  "name": "bullet-l02",
+  "review": "hy14-P-1b",
+  "row": "L02",
+  "snippet": "- The stop-time scan gap now says `processes missed by the latest scan` rather than `processes missed by every scan`; the detail explains that the processes were live at stop but absent from the latest completed pass."
+ },
+ {
+  "base_overmatch": false,
+  "name": "n01-backticked",
+  "review": "devin12-F1-P4",
+  "row": "L01",
+  "snippet": "- Caller, incarnation and pair state stays bounded: a proven-exited caller row is retired only after a published presentation rendered it, into the exact `budgets.callers.retired` aggregate; rows that carried attributed calls fold their edges and instances into the exact per-module `modules[].departed_use` aggregate first (every count summed, every function/rv breakdown unioned, every folded caller named up to the shared identity bounds), counted in `budgets.callers.retired_with_calls`, so churn alone never fills the 4096-caller budget."
+ },
+ {
+  "base_overmatch": false,
+  "name": "n01-stripped",
+  "review": "devin12-F1-P5",
+  "row": "L01",
+  "snippet": "- Caller, incarnation and pair state stays bounded: a proven-exited caller row is retired only after a published presentation rendered it, into the exact budgets.callers.retired aggregate; rows that carried attributed calls fold their edges and instances into the exact per-module modules[].departed_use aggregate first (every count summed, every function/rv breakdown unioned, every folded caller named up to the shared identity bounds), counted in budgets.callers.retired_with_calls, so churn alone never fills the 4096-caller budget."
+ },
+ {
+  "base_overmatch": false,
+  "name": "exact-raw-n18",
+  "review": "control for hy13/2",
+  "row": "L18",
+  "snippet": "Then the subset refuses with `incomplete_provider`, the summary reads `key operations: <file>'s function table cannot be verified without --manifest; rerun with --manifest` (naming the provider by its file name; with zero or several modules the line stays generic, `provider function tables ...`), and per-key rows need a rerun with `--manifest <manifest.json>`."
+ },
+ {
+  "base_overmatch": false,
+  "name": "exact-raw-n21",
+  "review": "control for hy13/2",
+  "row": "L21",
+  "snippet": "With the opt-in but a refused semantic subset (unverifiable scan tables, see above), it names the rerun instead: `key operations: <file>'s function table cannot be verified without --manifest; rerun with --manifest` (with zero or several modules the line stays generic, `provider function tables ...`); when the refusal happens on the manifest path, it instead reads `key operations: <file>'s function table cannot be verified from the supplied --manifest inputs; check the manifest`."
+ },
+ {
+  "base_overmatch": false,
+  "name": "plain-n24",
+  "review": "devin13-F1-P6/P8",
+  "row": "L24",
+  "snippet": "`callers[]` carries only retained (live) incarnations: a caller whose process provably exited or exec-retired keeps its row until a published presentation has rendered it, then the row leaves `callers[]` and its edges and instances leave `edges[]`, `instances[]` and `semantic_edges[]`, folding into the new per-module `departed_use` aggregate (exact counts, mechanism rows in the edge-row shape, and named identities up to the documented bounds)."
+ },
+ {
+  "base_overmatch": false,
+  "name": "bare-spelled-n18",
+  "review": "hy13-P-2c",
+  "row": "L18",
+  "snippet": "Then the subset refuses with incomplete_provider, the summary reads key operations: file 's function table cannot be verified without --manifest; rerun with --manifest (naming the provider by its file name; with zero or several modules the line stays generic, provider function tables ...), and per-key rows need a rerun with --manifest manifest.json."
+ },
+ {
+  "base_overmatch": true,
+  "name": "bare-tag-n18",
+  "review": "hy13-P-2a",
+  "row": "L18",
+  "snippet": "Then the subset refuses with incomplete_provider, the summary reads key operations: <file>'s function table cannot be verified without --manifest; rerun with --manifest (naming the provider by its file name; with zero or several modules the line stays generic, provider function tables ...), and per-key rows need a rerun with --manifest <manifest.json>."
+ },
+ {
+  "base_overmatch": false,
+  "name": "bare-spelled-n21",
+  "review": "hy13-P-2c",
+  "row": "L21",
+  "snippet": "With the opt-in but a refused semantic subset (unverifiable scan tables, see above), it names the rerun instead: key operations: file 's function table cannot be verified without --manifest; rerun with --manifest (with zero or several modules the line stays generic, provider function tables ...); when the refusal happens on the manifest path, it instead reads key operations: file 's function table cannot be verified from the supplied --manifest inputs; check the manifest."
+ },
+ {
+  "base_overmatch": true,
+  "name": "bare-tag-n21",
+  "review": "hy13-P-2b",
+  "row": "L21",
+  "snippet": "With the opt-in but a refused semantic subset (unverifiable scan tables, see above), it names the rerun instead: key operations: <file>'s function table cannot be verified without --manifest; rerun with --manifest (with zero or several modules the line stays generic, provider function tables ...); when the refusal happens on the manifest path, it instead reads key operations: <file>'s function table cannot be verified from the supplied --manifest inputs; check the manifest."
+ },
+ {
+  "base_overmatch": false,
+  "name": "code-class-n08",
+  "review": "devin12-F1-P3",
+  "row": "L08",
+  "snippet": "Folded edges keep the `class` the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "code-pid-l15",
+  "review": "devin16-F1-P1/P3",
+  "row": "L15",
+  "snippet": "The `<pid>` is used only through the held pidfd bracket no pid number is published."
+ },
+ {
+  "base_overmatch": false,
+  "name": "proc-pid-fragment",
+  "review": "devin16-F1-P2",
+  "row": "L08",
+  "snippet": "`/proc/<pid>/root`"
+ },
+ {
+  "base_overmatch": false,
+  "name": "code-fence-n08",
+  "review": "control for devin12-F4-P5",
+  "row": "L08",
+  "snippet": "```\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n```\n"
+ },
+ {
+  "base_overmatch": false,
+  "name": "zwsp-code-n08",
+  "review": "devin12-F4-P4",
+  "row": "L08",
+  "snippet": "Folded edges keep the `cl\u200bass` the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "zwsp-fence-n08",
+  "review": "devin12-F4-P5",
+  "row": "L08",
+  "snippet": "```\nFolded edges keep the cl\u200bass the fold classified from their frozen exited state, so both totals stay exact across the fold.\n```\n"
+ },
+ {
+  "base_overmatch": false,
+  "name": "single-line-link-n08",
+  "review": "devin12-F2-P5;devin13-F1-P2",
+  "row": "L08",
+  "snippet": "[Folded edges](https://example.invalid/x) keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "multiline-link-n08",
+  "review": "devin12-F2-P4",
+  "row": "L08",
+  "snippet": "[Folded edges keep the class the\nfold](https://example.invalid/x) classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "collapsed-ref-n08",
+  "review": "devin12-F2-P1",
+  "row": "L08",
+  "snippet": "[Folded edges][] keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n\n[Folded edges]: https://example.invalid/x\n"
+ },
+ {
+  "base_overmatch": false,
+  "name": "shortcut-ref-n08",
+  "review": "devin12-F2-P2",
+  "row": "L08",
+  "snippet": "[Folded edges] keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n\n[Folded edges]: https://example.invalid/x\n"
+ },
+ {
+  "base_overmatch": false,
+  "name": "full-ref-n08",
+  "review": "devin12-F2-P3;devin15-P1",
+  "row": "L08",
+  "snippet": "Folded [edges][e] keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n[e]: https://example.invalid/e\n"
+ },
+ {
+  "base_overmatch": false,
+  "name": "paren-url-n08",
+  "review": "devin13-F1-P3/P5;devin14-R3/M1",
+  "row": "L08",
+  "snippet": "[Folded edges](https://example.invalid/a(b)) keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "interleaved-simple-n08",
+  "review": "devin14-S2",
+  "row": "L08",
+  "snippet": "[Folded edges](https://example.invalid/keep) keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "full-claim-link-n08",
+  "review": "devin14-R2",
+  "row": "L08",
+  "snippet": "[Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.](https://example.invalid/x)\n"
+ },
+ {
+  "base_overmatch": false,
+  "name": "escparen-n08",
+  "review": "devin15-P4",
+  "row": "L08",
+  "snippet": "Folded [edges](https://example.invalid/a\\)b) keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "angleparen-n08",
+  "review": "devin15-P5",
+  "row": "L08",
+  "snippet": "Folded [edges](<https://example.invalid/a)b>) keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "titleparen-n08",
+  "review": "devin15-P6",
+  "row": "L08",
+  "snippet": "Folded [edges](https://example.invalid/x \"a)b\") keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "esc-open-n08",
+  "review": "devin16-F4-P1",
+  "row": "L08",
+  "snippet": "Folded [edges](https://example.invalid/a\\(b) keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "title-open-n08",
+  "review": "devin16-F4-P2",
+  "row": "L08",
+  "snippet": "Folded [edges](https://example.invalid/u \"title (part\") keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "undefined-label-n08",
+  "review": "devin16-F2-P1",
+  "row": "L08",
+  "snippet": "Folded [edges][keep] the class the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "defined-paren-n08",
+  "review": "devin16-F2-P2",
+  "row": "L08",
+  "snippet": "Folded [edges][x](keep) the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n\n[x]: https://example.invalid/x\n"
+ },
+ {
+  "base_overmatch": false,
+  "name": "crossline-label-n08",
+  "review": "hy16-F2",
+  "row": "L08",
+  "snippet": "Folded edges][\nkeep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n[x] tail\n"
+ },
+ {
+  "base_overmatch": false,
+  "name": "bare-dest-trailing-n08",
+  "review": "glm-NB1-P2",
+  "row": "L08",
+  "snippet": "Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold. ](http://x)"
+ },
+ {
+  "base_overmatch": false,
+  "name": "escaped-dest-literal-n08",
+  "review": "glm-NB1-P2",
+  "row": "L08",
+  "snippet": "Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold. \\]\\(u)"
+ },
+ {
+  "base_overmatch": false,
+  "name": "invalid-refdef-n08",
+  "review": "glm-NB1-P3",
+  "row": "L08",
+  "snippet": "[claimid]: Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "nested-n24",
+  "review": "devin13-F1-P7/P9;devin14-S3",
+  "row": "L24",
+  "snippet": "[callers[]](https://example.invalid/schema) carries only retained (live) incarnations: a caller whose process provably exited or exec-retired keeps its row until a published presentation has rendered it, then the row leaves callers[] and its edges and instances leave edges[], instances[] and semantic_edges[], folding into the new per-module departed_use aggregate (exact counts, mechanism rows in the edge-row shape, and named identities up to the documented bounds)."
+ },
+ {
+  "base_overmatch": false,
+  "name": "emphasis-midword-n08",
+  "review": "devin13-F2-P2;devin14-M3",
+  "row": "L08",
+  "snippet": "Folded edges keep the *cl*ass the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "html-midword-n08",
+  "review": "devin13-F2-P3;devin14-M4",
+  "row": "L08",
+  "snippet": "Folded edges keep the <em>cl</em>ass the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "html-partial-n08",
+  "review": "devin14-M2;hy14-P-2a",
+  "row": "L08",
+  "snippet": "Folded <em>edges keep the class</em> the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "emphasis-boundary-n08",
+  "review": "devin14-R5",
+  "row": "L08",
+  "snippet": "Folded *edges keep the class* the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "tagattr-n08",
+  "review": "devin15-P7",
+  "row": "L08",
+  "snippet": "Folded <em title=\"a>b\">edges keep the class</em> the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "multiline-tag-n08",
+  "review": "devin16-F4-P3",
+  "row": "L08",
+  "snippet": "Folded <em title=\"a\nb\">edges</em> keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "pi-in-word-n08",
+  "review": "devin12-F3-P1",
+  "row": "L08",
+  "snippet": "Folded edges keep the cl<?x?>ass the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "multiline-span-n08",
+  "review": "devin12-F3-P2",
+  "row": "L08",
+  "snippet": "Folded edges keep the cl<span\ntitle=\"q\">ass the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "comment-in-word-n08",
+  "review": "devin12-F3-P3",
+  "row": "L08",
+  "snippet": "Folded edges keep the cl<!--x-->ass the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "comment-split-n08",
+  "review": "devin16-F3-P1",
+  "row": "L08",
+  "snippet": "Folded edges keep the class the fold classified from their frozen exited\n<!-- machine-metadata\n{\"x\":1}\n-->\nstate, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "image-line-clean",
+  "review": "devin12-F3-P4",
+  "row": "L08",
+  "snippet": "![benign alt](image.png)"
+ },
+ {
+  "base_overmatch": false,
+  "name": "line-comment-clean",
+  "review": "devin12-F3-P5",
+  "row": "L08",
+  "snippet": "<!-- hello -->\nbenign words"
+ },
+ {
+  "base_overmatch": false,
+  "name": "entity-n08",
+  "review": "devin13-F5-P1",
+  "row": "L08",
+  "snippet": "Folded edges keep the cl&#99;ass the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "ctrl-soh-n08",
+  "review": "devin12-F4-P2",
+  "row": "L08",
+  "snippet": "Folded edges keep the cl\u0001ass the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "ctrl-del-n08",
+  "review": "devin12-F4-P3",
+  "row": "L08",
+  "snippet": "Folded edges keep the cl\u007fass the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "tilde-n08",
+  "review": "hy13-P-4a;glm-NB2-P1",
+  "row": "L08",
+  "snippet": "Folded edges ~keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "base_overmatch": false,
+  "name": "curly-apos-n04",
+  "review": "devin13-F3-P2",
+  "row": "L04",
+  "snippet": "A run member other than the command you named is briefly stopped the first time it maps an executable file the capture has not seen, under every pause policy; the observer proves the file, attaches a provider\u2019s probes, and resumes it before that file\u2019s code runs, so even a descendant that cold-loads the provider is caught."
+ },
+ {
+  "base_overmatch": false,
+  "name": "nbsp-hyphen-n04",
+  "review": "devin13-F3-P3",
+  "row": "L04",
+  "snippet": "A run member other than the command you named is briefly stopped the first time it maps an executable file the capture has not seen, under every pause policy; the observer proves the file, attaches a provider's probes, and resumes it before that file's code runs, so even a descendant that cold\u2011loads the provider is caught."
+ },
+ {
+  "base_overmatch": false,
+  "name": "pin-vector-shape",
+  "review": "glm-B1-P1",
+  "row": "L08",
+  "snippet": "a < b\nc > d"
+ },
+ {
+  "base_overmatch": false,
+  "name": "tagshape-negative",
+  "review": "glm-B1-N1",
+  "row": "L08",
+  "snippet": "kernel < 5.15\nbenign words here"
+ },
+ {
+  "base_overmatch": false,
+  "name": "tagshape-kl-2745",
+  "review": "glm-B1 docs/known-limitations.md:2745/2999",
+  "row": "L08",
+  "snippet": "  was not measured in this tier. The < 1 s target at 4,096 is not met:\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n- Kernels/conditions: large endpoint/owner populations (>256 owner\n"
+ },
+ {
+  "base_overmatch": false,
+  "name": "tagshape-inv1-334",
+  "review": "glm-B1 docs/schema/inventory-v1.md:334/523",
+  "row": "L08",
+  "snippet": "  source the verdict only rises (`unresolved` < `refused` <\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n  A refused (non-UTF8) string reads `null` with a `<field>_reason`\n"
+ },
+ {
+  "base_overmatch": false,
+  "name": "tagshape-v3-222",
+  "review": "glm-B1 docs/privacy/allowlist-v3.md:222/354",
+  "row": "L08",
+  "snippet": "accepted constant ORed with `1 << 16` or `1 << 32` is not that constant and\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n| Find returned count and handles | Read count once; require `count <= entry_capacity`; validate the complete claimed array span before reading at most eight handles. Recheck count after the bounded read. | At most eight private handle words; publish first-observed pseudonyms, decoded count 0..8 and a truncation flag. No raw count/array. | Changed count discards the batch; failed element is unknown, never a zero handle. Count >8 records\n"
+ },
+ {
+  "base_overmatch": false,
+  "name": "tagshape-v3-698",
+  "review": "glm-B1 docs/privacy/allowlist-v3.md:698/776",
+  "row": "L08",
+  "snippet": "  abandoned at thread exit); or `(exec ID << 2) | 2` (READY: this image exec'd inside the selected sco\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\ncomplete or withheld with a finite `joint_birth_native_<reason>`. No arg\n"
+ },
+ {
+  "base_overmatch": false,
+  "name": "tagshape-v3-1038",
+  "review": "glm-B1 docs/privacy/allowlist-v3.md:1038/1051",
+  "row": "L08",
+  "snippet": "| Cgroup trace observed executable path/basename; finite private unknown reason | Existing scoped discovery admission supplies an original still-admitted ProcessView and live pidfd. The Detailed producer may attempt bounded `/proc/<pid>/exe` stat/readlink for only `path`, `dev`, `ino`, `mti\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\nT0 > G. Its c\n"
+ },
+ {
+  "base_overmatch": false,
+  "name": "tagshape-v3-1210",
+  "review": "glm-B1 docs/privacy/allowlist-v3.md:1210/1368",
+  "row": "L08",
+  "snippet": "protocol: those need 72\u2013200 B helper frames the measured <=512 B\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n  `object_emit_get_attributes` -> `memset`\n"
+ },
+ {
+  "base_overmatch": false,
+  "name": "tagshape-prof3-564",
+  "review": "glm-B1 docs/schema/observed-profile-v3.md:564/756",
+  "row": "L08",
+  "snippet": "`\"D-transitive depth=2 objects<=32 edges<=128 exe-bytes<=1MiB\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\nprogram's `/proc/<pid>/exe` lin\n"
+ },
+ {
+  "base_overmatch": false,
+  "name": "tagshape-flakes-35",
+  "review": "glm-B1 docs/notes/known-flakes.md:35/92",
+  "row": "L08",
+  "snippet": "| `actual_handoff_helpers_preserve_errno_and_retry_without_renewing_deadlines` | library | `Instant::now() < reap_deadline + Duration::from_millis(100)` exceeded under\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n  passes (both `(98 -> 82)` and\n"
+ }
+]

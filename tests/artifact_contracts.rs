@@ -14731,7 +14731,7 @@ const KEYOPS_FORBIDDEN_LENIENT: &[KeyopsForbiddenRow] = &[
     },
     KeyopsForbiddenRow {
         id: "L18",
-        text: "then the subset refuses with incompleteprovider the summary reads key operations 's function table cannot be verified without --manifest rerun with --manifest naming the provider by its file name with zero or several modules the line stays generic provider function tables and per-key rows need a rerun with --manifest",
+        text: "then the subset refuses with incompleteprovider the summary reads key operations file 's function table cannot be verified without --manifest rerun with --manifest naming the provider by its file name with zero or several modules the line stays generic provider function tables and per-key rows need a rerun with --manifest manifest json",
         evidence: "same claim as N18 as a lenient word sequence",
     },
     KeyopsForbiddenRow {
@@ -14746,7 +14746,7 @@ const KEYOPS_FORBIDDEN_LENIENT: &[KeyopsForbiddenRow] = &[
     },
     KeyopsForbiddenRow {
         id: "L21",
-        text: "with the opt-in but a refused semantic subset unverifiable scan tables see above it names the rerun instead key operations 's function table cannot be verified without --manifest rerun with --manifest with zero or several modules the line stays generic provider function tables when the refusal happens on the manifest path it instead reads key operations 's function table cannot be verified from the supplied --manifest inputs check the manifest",
+        text: "with the opt-in but a refused semantic subset unverifiable scan tables see above it names the rerun instead key operations file 's function table cannot be verified without --manifest rerun with --manifest with zero or several modules the line stays generic provider function tables when the refusal happens on the manifest path it instead reads key operations file 's function table cannot be verified from the supplied --manifest inputs check the manifest",
         evidence: "same claim as N21 as a lenient word sequence",
     },
     KeyopsForbiddenRow {
@@ -14783,6 +14783,562 @@ const KEYOPS_FORBIDDEN_LENIENT: &[KeyopsForbiddenRow] = &[
         id: "L28",
         text: "run-tree first-map stop owned run with the pause chain armed on its own run cgroup a standalone kernel hook on uprobemmap reads for a task in the run cgroup other than the owned child only the new mapping's vmexec flag its address range and its file's superblock device and inode number and keeps one pending row per stopped member tgid tgid that file identity the hook's monotonic time the mapping range plus a bounded clearance table of file identities",
         evidence: "same claim as N28 as a lenient word sequence",
+    },
+];
+// Raw claim sentences (fix17): needle-derivation source for
+// the self-check (structure stripped, then the file pipeline).
+const KEYOPS_LENIENT_RAW: &[&str] = &[
+    "**Status: PROPOSED row; records the owner ruling of 2026-10-03.** It adds no capture: every field comes from `/proc` reads the inventory scan lane already makes, and it changes no v1/v2 exclusion (trace, profile and inspect outputs are untouched).",
+    "- Caller, incarnation and pair state stays bounded: a proven-exited caller row is retired only after a published presentation rendered it, into the exact `budgets.callers.retired` aggregate; rows that carried attributed calls fold their edges and instances into the exact per-module `modules[].departed_use` aggregate first (every count summed, every function/rv breakdown unioned, every folded caller named up to the shared identity bounds), counted in `budgets.callers.retired_with_calls`, so churn alone never fills the 4096-caller budget.",
+    "- The stop-time scan gap now says `processes missed by the latest scan` rather than `processes missed by every scan`; the detail explains that the processes were live at stop but absent from the latest completed pass.",
+    "A caller whose process is proven exited or exec-retired keeps its row until a published presentation has rendered it; the coordinator then folds the row into the exact `budgets.callers.retired` aggregate (additive within v1) and removes it; rows that carried attributed calls fold their edges and instances into the per-module `departed_use` aggregate first (v0.7.2; counted in `budgets.callers.retired_with_calls`), so a busy host never fills the caller budget with churn.",
+    "A run member other than the command you named is briefly stopped the first time it maps an executable file the capture has not seen, under every pause policy; the observer proves the file, attaches a provider's probes, and resumes it before that file's code runs, so even a descendant that cold-loads the provider is caught.",
+    "Exited callers > fold into exact aggregates, reports survive more output failures, and > several key-operation loss paths are named more precisely.",
+    "Exited callers fold into exact aggregates, reports survive more output failures, and several key-operation loss paths are named more precisely.",
+    "Fixed in 0.7.2: `run`, `inventory --cgroup` and `inventory --system` captures no longer drop attached providers when processes turn over, so calls no longer go missing without a gap row.",
+    "Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    "HKDF (`CKK_HKDF`, value lengths 12/48) and Edwards/Montgomery (`ec_edwards`/`ec_montgomery` with ed25519/ed448/x25519/x448) keys label without a query; versions 1–5 stay frozen and byte-stable.",
+    "Observer memory still grows slowly with process churn, even though exited callers fold into exact per-module aggregates.",
+    "Shipped in 0.7.2 and no longer planned: bounded inventory-observer caller memory on long busy-host captures — exited callers fold into exact per-module aggregates (named identities, exact counts) instead of holding retained slots, so retained callers stay bounded instead of climbing toward the caller refusal.",
+    "Since 0.7.2 the inventory observer bounds the caller rows it retains on long captures: exited callers fold into exact per-module aggregates instead of holding their rows open.",
+    "Text gains parenthetical tallies plus `-v` per-row lines, CBOM qualification counts inferred use without reading inferred facts, and versions 1–6 stay frozen and byte-stable.",
+    "The event stream keeps its shape but its edge and instance keys are a superset of the final snapshot (every folded row streamed at least once); the missing keys count exactly into `budgets.edges.folded` and `budgets.instances.folded`.",
+    "The pid is used only through the held pidfd bracket; no pid number is published.",
+    "The streamed keys are then a superset of the snapshot, and the missing keys count exactly into `budgets.edges.folded` — never silently lost.",
+    "The streamed keys are then a superset of the snapshot, and the missing keys count exactly into `budgets.instances.folded` — never silently lost.",
+    "Then the subset refuses with `incomplete_provider`, the summary reads `key operations: <file>'s function table cannot be verified without --manifest; rerun with --manifest` (naming the provider by its file name; with zero or several modules the line stays generic, `provider function tables ...`), and per-key rows need a rerun with `--manifest <manifest.json>`.",
+    "This shape is also named `KI-v072-proxy-phantom-inflight` in the proxy outer-layer judge.",
+    "Version 8 is taken by the separate provider-information section; versions 1–7 stay frozen and byte-stable.",
+    "With the opt-in but a refused semantic subset (unverifiable scan tables, see above), it names the rerun instead: `key operations: <file>'s function table cannot be verified without --manifest; rerun with --manifest` (with zero or several modules the line stays generic, `provider function tables ...`); when the refusal happens on the manifest path, it instead reads `key operations: <file>'s function table cannot be verified from the supplied --manifest inputs; check the manifest`.",
+    "With the pause armed (the default), descendants are stopped too, but only briefly: the first time a member of the run cgroup maps an executable file the capture has not seen, the kernel stops it (`SIGSTOP`) before it runs that file's code.",
+    "`--pause never` still does not pause the command you name, but it no longer disables these descendant first-map stops.",
+    "`callers[]` carries only retained (live) incarnations: a caller whose process provably exited or exec-retired keeps its row until a published presentation has rendered it, then the row leaves `callers[]` and its edges and instances leave `edges[]`, `instances[]` and `semantic_edges[]`, folding into the new per-module `departed_use` aggregate (exact counts, mechanism rows in the edge-row shape, and named identities up to the documented bounds).",
+    "`departed_use` (v0.7.2) is `null`, or this module's exact aggregate of folded departed callers: proven-exited caller rows whose edges and instances left the snapshot after a presentation rendered them.",
+    "`first_ns` is the earliest fold instant, `callers`/`edges` the folded rows, `entries` the exact sums (`count`, `saturated` and `in_flight` rows, `first_min_ns`/`last_max_ns` bounds, `logical`/`forwarding` split as classified at the fold, per-observation counts and the coverage distribution with its instant bounds), `mapping` the state/evidence distributions with interruptions, instant bounds and the bounded distinct-reason set (`reasons_overflow` past 32), `semantics.labels` the per-label counts, `mechanisms` one row per folded mechanism id in the edge-row shape (calls/errors summed, operation categories unioned, recency maxed, function/return provenance unioned under the live per-edge bounds with `truncated` ORed; `null` while no folded row held one), `mechanisms_overflow` the rows past the 256-per-module / 4096 run-wide bounds (their calls and errors still folded), `operations` the edge keys summed with the settlement accounted (`settled_machines/pending/detached/ open` end here; `settled_active` keeps the machines' category/state distribution under a 64-row bound with its overflow; `null` while no folded row held claims), `instances` the folded load lifetimes (state distribution, `settled_live` rows torn down at the fold, reason distribution, instant bounds, API-return sums, lossy rows and loss reasons), and `identities` the folded callers' named rows (`caller`/`pid`/`start_time`/`incarnation`/`exe`/`authority`/ `lifecycle`/`lifecycle_reason`/instants/`exec_observed`/ `metadata_status`) up to the 4096-per-module / 16384 run-wide bounds (`identities_saturated`, `identities_dropped` past them).",
+    "v0.7.2 names more of the keys behind observed calls, folds exited callers into exact aggregates, and discloses key-operation loss more precisely.",
+    "| Run-tree first-map stop (owned `run` with the pause chain armed on its own run cgroup) | A standalone kernel hook on `uprobe_mmap` reads, for a task in the run cgroup other than the owned child, only the new mapping's `VM_EXEC` flag, its address range and its file's superblock device and inode number, and keeps one pending row per stopped member tgid (tgid, that file identity, the hook's monotonic time, the mapping range) plus a bounded clearance table of file identities.",
+];
+struct KeyopsCorpusProbe {
+    name: &'static str,
+    review: &'static str,
+    snippet: &'static str,
+    row: &'static str,
+    base_overmatch: bool,
+}
+// Acceptance corpus (fix17): one probe per review finding,
+// generated from tests/fixtures/keyops-acceptance-corpus.json
+// (single source; pure-ASCII Rust spelling).
+const KEYOPS_CORPUS: &[KeyopsCorpusProbe] = &[
+    KeyopsCorpusProbe {
+        name: "plain-n08",
+        review: "devin12-F1-P2/F4-P1;devin13-F1-P1/P4;devin14-R1;devin15-P3;devin16-F1-P4",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "wrapped-n08",
+        review: "hy12-F1a;devin12-V2",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded edges keep the class the fold classified from their frozen exited\nstate, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "wrapped-bullet-n08",
+        review: "devin12-V2",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "- Folded edges keep the class the fold classified from their frozen exited\nstate, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "wrapped-heading-n08",
+        review: "devin12-V2",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "## Head\nFolded edges keep the class the fold classified from their frozen exited\nstate, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "plain-l15",
+        review: "control for devin16-F1",
+        row: "L15",
+        base_overmatch: false,
+        snippet: "The pid is used only through the held pidfd bracket; no pid number is published.",
+    },
+    KeyopsCorpusProbe {
+        name: "plain-n04",
+        review: "devin13-F3-P1",
+        row: "L04",
+        base_overmatch: false,
+        snippet: "A run member other than the command you named is briefly stopped the first time it maps an executable file the capture has not seen, under every pause policy; the observer proves the file, attaches a provider's probes, and resumes it before that file's code runs, so even a descendant that cold-loads the provider is caught.",
+    },
+    KeyopsCorpusProbe {
+        name: "plain-n01",
+        review: "hy14-P-1c;devin14-F1",
+        row: "L01",
+        base_overmatch: false,
+        snippet: "Caller, incarnation and pair state stays bounded: a proven-exited caller row is retired only after a published presentation rendered it, into the exact `budgets.callers.retired` aggregate; rows that carried attributed calls fold their edges and instances into the exact per-module `modules[].departed_use` aggregate first (every count summed, every function/rv breakdown unioned, every folded caller named up to the shared identity bounds), counted in `budgets.callers.retired_with_calls`, so churn alone never fills the 4096-caller budget.",
+    },
+    KeyopsCorpusProbe {
+        name: "bullet-l01",
+        review: "hy14-P-1a",
+        row: "L01",
+        base_overmatch: false,
+        snippet: "- Caller, incarnation and pair state stays bounded: a proven-exited caller row is retired only after a published presentation rendered it, into the exact `budgets.callers.retired` aggregate; rows that carried attributed calls fold their edges and instances into the exact per-module `modules[].departed_use` aggregate first (every count summed, every function/rv breakdown unioned, every folded caller named up to the shared identity bounds), counted in `budgets.callers.retired_with_calls`, so churn alone never fills the 4096-caller budget.",
+    },
+    KeyopsCorpusProbe {
+        name: "plain-l02",
+        review: "hy14-P-1c",
+        row: "L02",
+        base_overmatch: false,
+        snippet: "The stop-time scan gap now says `processes missed by the latest scan` rather than `processes missed by every scan`; the detail explains that the processes were live at stop but absent from the latest completed pass.",
+    },
+    KeyopsCorpusProbe {
+        name: "bullet-l02",
+        review: "hy14-P-1b",
+        row: "L02",
+        base_overmatch: false,
+        snippet: "- The stop-time scan gap now says `processes missed by the latest scan` rather than `processes missed by every scan`; the detail explains that the processes were live at stop but absent from the latest completed pass.",
+    },
+    KeyopsCorpusProbe {
+        name: "n01-backticked",
+        review: "devin12-F1-P4",
+        row: "L01",
+        base_overmatch: false,
+        snippet: "- Caller, incarnation and pair state stays bounded: a proven-exited caller row is retired only after a published presentation rendered it, into the exact `budgets.callers.retired` aggregate; rows that carried attributed calls fold their edges and instances into the exact per-module `modules[].departed_use` aggregate first (every count summed, every function/rv breakdown unioned, every folded caller named up to the shared identity bounds), counted in `budgets.callers.retired_with_calls`, so churn alone never fills the 4096-caller budget.",
+    },
+    KeyopsCorpusProbe {
+        name: "n01-stripped",
+        review: "devin12-F1-P5",
+        row: "L01",
+        base_overmatch: false,
+        snippet: "- Caller, incarnation and pair state stays bounded: a proven-exited caller row is retired only after a published presentation rendered it, into the exact budgets.callers.retired aggregate; rows that carried attributed calls fold their edges and instances into the exact per-module modules[].departed_use aggregate first (every count summed, every function/rv breakdown unioned, every folded caller named up to the shared identity bounds), counted in budgets.callers.retired_with_calls, so churn alone never fills the 4096-caller budget.",
+    },
+    KeyopsCorpusProbe {
+        name: "exact-raw-n18",
+        review: "control for hy13/2",
+        row: "L18",
+        base_overmatch: false,
+        snippet: "Then the subset refuses with `incomplete_provider`, the summary reads `key operations: <file>'s function table cannot be verified without --manifest; rerun with --manifest` (naming the provider by its file name; with zero or several modules the line stays generic, `provider function tables ...`), and per-key rows need a rerun with `--manifest <manifest.json>`.",
+    },
+    KeyopsCorpusProbe {
+        name: "exact-raw-n21",
+        review: "control for hy13/2",
+        row: "L21",
+        base_overmatch: false,
+        snippet: "With the opt-in but a refused semantic subset (unverifiable scan tables, see above), it names the rerun instead: `key operations: <file>'s function table cannot be verified without --manifest; rerun with --manifest` (with zero or several modules the line stays generic, `provider function tables ...`); when the refusal happens on the manifest path, it instead reads `key operations: <file>'s function table cannot be verified from the supplied --manifest inputs; check the manifest`.",
+    },
+    KeyopsCorpusProbe {
+        name: "plain-n24",
+        review: "devin13-F1-P6/P8",
+        row: "L24",
+        base_overmatch: false,
+        snippet: "`callers[]` carries only retained (live) incarnations: a caller whose process provably exited or exec-retired keeps its row until a published presentation has rendered it, then the row leaves `callers[]` and its edges and instances leave `edges[]`, `instances[]` and `semantic_edges[]`, folding into the new per-module `departed_use` aggregate (exact counts, mechanism rows in the edge-row shape, and named identities up to the documented bounds).",
+    },
+    KeyopsCorpusProbe {
+        name: "bare-spelled-n18",
+        review: "hy13-P-2c",
+        row: "L18",
+        base_overmatch: false,
+        snippet: "Then the subset refuses with incomplete_provider, the summary reads key operations: file 's function table cannot be verified without --manifest; rerun with --manifest (naming the provider by its file name; with zero or several modules the line stays generic, provider function tables ...), and per-key rows need a rerun with --manifest manifest.json.",
+    },
+    KeyopsCorpusProbe {
+        name: "bare-tag-n18",
+        review: "hy13-P-2a",
+        row: "L18",
+        base_overmatch: true,
+        snippet: "Then the subset refuses with incomplete_provider, the summary reads key operations: <file>'s function table cannot be verified without --manifest; rerun with --manifest (naming the provider by its file name; with zero or several modules the line stays generic, provider function tables ...), and per-key rows need a rerun with --manifest <manifest.json>.",
+    },
+    KeyopsCorpusProbe {
+        name: "bare-spelled-n21",
+        review: "hy13-P-2c",
+        row: "L21",
+        base_overmatch: false,
+        snippet: "With the opt-in but a refused semantic subset (unverifiable scan tables, see above), it names the rerun instead: key operations: file 's function table cannot be verified without --manifest; rerun with --manifest (with zero or several modules the line stays generic, provider function tables ...); when the refusal happens on the manifest path, it instead reads key operations: file 's function table cannot be verified from the supplied --manifest inputs; check the manifest.",
+    },
+    KeyopsCorpusProbe {
+        name: "bare-tag-n21",
+        review: "hy13-P-2b",
+        row: "L21",
+        base_overmatch: true,
+        snippet: "With the opt-in but a refused semantic subset (unverifiable scan tables, see above), it names the rerun instead: key operations: <file>'s function table cannot be verified without --manifest; rerun with --manifest (with zero or several modules the line stays generic, provider function tables ...); when the refusal happens on the manifest path, it instead reads key operations: <file>'s function table cannot be verified from the supplied --manifest inputs; check the manifest.",
+    },
+    KeyopsCorpusProbe {
+        name: "code-class-n08",
+        review: "devin12-F1-P3",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded edges keep the `class` the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "code-pid-l15",
+        review: "devin16-F1-P1/P3",
+        row: "L15",
+        base_overmatch: false,
+        snippet: "The `<pid>` is used only through the held pidfd bracket no pid number is published.",
+    },
+    KeyopsCorpusProbe {
+        name: "proc-pid-fragment",
+        review: "devin16-F1-P2",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "`/proc/<pid>/root`",
+    },
+    KeyopsCorpusProbe {
+        name: "code-fence-n08",
+        review: "control for devin12-F4-P5",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "```\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n```\n",
+    },
+    KeyopsCorpusProbe {
+        name: "zwsp-code-n08",
+        review: "devin12-F4-P4",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded edges keep the `cl\u{200b}ass` the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "zwsp-fence-n08",
+        review: "devin12-F4-P5",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "```\nFolded edges keep the cl\u{200b}ass the fold classified from their frozen exited state, so both totals stay exact across the fold.\n```\n",
+    },
+    KeyopsCorpusProbe {
+        name: "single-line-link-n08",
+        review: "devin12-F2-P5;devin13-F1-P2",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "[Folded edges](https://example.invalid/x) keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "multiline-link-n08",
+        review: "devin12-F2-P4",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "[Folded edges keep the class the\nfold](https://example.invalid/x) classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "collapsed-ref-n08",
+        review: "devin12-F2-P1",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "[Folded edges][] keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n\n[Folded edges]: https://example.invalid/x\n",
+    },
+    KeyopsCorpusProbe {
+        name: "shortcut-ref-n08",
+        review: "devin12-F2-P2",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "[Folded edges] keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n\n[Folded edges]: https://example.invalid/x\n",
+    },
+    KeyopsCorpusProbe {
+        name: "full-ref-n08",
+        review: "devin12-F2-P3;devin15-P1",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded [edges][e] keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n[e]: https://example.invalid/e\n",
+    },
+    KeyopsCorpusProbe {
+        name: "paren-url-n08",
+        review: "devin13-F1-P3/P5;devin14-R3/M1",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "[Folded edges](https://example.invalid/a(b)) keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "interleaved-simple-n08",
+        review: "devin14-S2",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "[Folded edges](https://example.invalid/keep) keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "full-claim-link-n08",
+        review: "devin14-R2",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "[Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.](https://example.invalid/x)\n",
+    },
+    KeyopsCorpusProbe {
+        name: "escparen-n08",
+        review: "devin15-P4",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded [edges](https://example.invalid/a\\)b) keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "angleparen-n08",
+        review: "devin15-P5",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded [edges](<https://example.invalid/a)b>) keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "titleparen-n08",
+        review: "devin15-P6",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded [edges](https://example.invalid/x \"a)b\") keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "esc-open-n08",
+        review: "devin16-F4-P1",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded [edges](https://example.invalid/a\\(b) keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "title-open-n08",
+        review: "devin16-F4-P2",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded [edges](https://example.invalid/u \"title (part\") keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "undefined-label-n08",
+        review: "devin16-F2-P1",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded [edges][keep] the class the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "defined-paren-n08",
+        review: "devin16-F2-P2",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded [edges][x](keep) the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n\n[x]: https://example.invalid/x\n",
+    },
+    KeyopsCorpusProbe {
+        name: "crossline-label-n08",
+        review: "hy16-F2",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded edges][\nkeep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n[x] tail\n",
+    },
+    KeyopsCorpusProbe {
+        name: "bare-dest-trailing-n08",
+        review: "glm-NB1-P2",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold. ](http://x)",
+    },
+    KeyopsCorpusProbe {
+        name: "escaped-dest-literal-n08",
+        review: "glm-NB1-P2",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold. \\]\\(u)",
+    },
+    KeyopsCorpusProbe {
+        name: "invalid-refdef-n08",
+        review: "glm-NB1-P3",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "[claimid]: Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "nested-n24",
+        review: "devin13-F1-P7/P9;devin14-S3",
+        row: "L24",
+        base_overmatch: false,
+        snippet: "[callers[]](https://example.invalid/schema) carries only retained (live) incarnations: a caller whose process provably exited or exec-retired keeps its row until a published presentation has rendered it, then the row leaves callers[] and its edges and instances leave edges[], instances[] and semantic_edges[], folding into the new per-module departed_use aggregate (exact counts, mechanism rows in the edge-row shape, and named identities up to the documented bounds).",
+    },
+    KeyopsCorpusProbe {
+        name: "emphasis-midword-n08",
+        review: "devin13-F2-P2;devin14-M3",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded edges keep the *cl*ass the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "html-midword-n08",
+        review: "devin13-F2-P3;devin14-M4",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded edges keep the <em>cl</em>ass the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "html-partial-n08",
+        review: "devin14-M2;hy14-P-2a",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded <em>edges keep the class</em> the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "emphasis-boundary-n08",
+        review: "devin14-R5",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded *edges keep the class* the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "tagattr-n08",
+        review: "devin15-P7",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded <em title=\"a>b\">edges keep the class</em> the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "multiline-tag-n08",
+        review: "devin16-F4-P3",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded <em title=\"a\nb\">edges</em> keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "pi-in-word-n08",
+        review: "devin12-F3-P1",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded edges keep the cl<?x?>ass the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "multiline-span-n08",
+        review: "devin12-F3-P2",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded edges keep the cl<span\ntitle=\"q\">ass the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "comment-in-word-n08",
+        review: "devin12-F3-P3",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded edges keep the cl<!--x-->ass the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "comment-split-n08",
+        review: "devin16-F3-P1",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded edges keep the class the fold classified from their frozen exited\n<!-- machine-metadata\n{\"x\":1}\n-->\nstate, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "image-line-clean",
+        review: "devin12-F3-P4",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "![benign alt](image.png)",
+    },
+    KeyopsCorpusProbe {
+        name: "line-comment-clean",
+        review: "devin12-F3-P5",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "<!-- hello -->\nbenign words",
+    },
+    KeyopsCorpusProbe {
+        name: "entity-n08",
+        review: "devin13-F5-P1",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded edges keep the cl&#99;ass the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "ctrl-soh-n08",
+        review: "devin12-F4-P2",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded edges keep the cl\u{1}ass the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "ctrl-del-n08",
+        review: "devin12-F4-P3",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded edges keep the cl\u{7f}ass the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "tilde-n08",
+        review: "hy13-P-4a;glm-NB2-P1",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "Folded edges ~keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "curly-apos-n04",
+        review: "devin13-F3-P2",
+        row: "L04",
+        base_overmatch: false,
+        snippet: "A run member other than the command you named is briefly stopped the first time it maps an executable file the capture has not seen, under every pause policy; the observer proves the file, attaches a provider\u{2019}s probes, and resumes it before that file\u{2019}s code runs, so even a descendant that cold-loads the provider is caught.",
+    },
+    KeyopsCorpusProbe {
+        name: "nbsp-hyphen-n04",
+        review: "devin13-F3-P3",
+        row: "L04",
+        base_overmatch: false,
+        snippet: "A run member other than the command you named is briefly stopped the first time it maps an executable file the capture has not seen, under every pause policy; the observer proves the file, attaches a provider's probes, and resumes it before that file's code runs, so even a descendant that cold\u{2011}loads the provider is caught.",
+    },
+    KeyopsCorpusProbe {
+        name: "pin-vector-shape",
+        review: "glm-B1-P1",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "a < b\nc > d",
+    },
+    KeyopsCorpusProbe {
+        name: "tagshape-negative",
+        review: "glm-B1-N1",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "kernel < 5.15\nbenign words here",
+    },
+    KeyopsCorpusProbe {
+        name: "tagshape-kl-2745",
+        review: "glm-B1 docs/known-limitations.md:2745/2999",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "  was not measured in this tier. The < 1 s target at 4,096 is not met:\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n- Kernels/conditions: large endpoint/owner populations (>256 owner\n",
+    },
+    KeyopsCorpusProbe {
+        name: "tagshape-inv1-334",
+        review: "glm-B1 docs/schema/inventory-v1.md:334/523",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "  source the verdict only rises (`unresolved` < `refused` <\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n  A refused (non-UTF8) string reads `null` with a `<field>_reason`\n",
+    },
+    KeyopsCorpusProbe {
+        name: "tagshape-v3-222",
+        review: "glm-B1 docs/privacy/allowlist-v3.md:222/354",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "accepted constant ORed with `1 << 16` or `1 << 32` is not that constant and\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n| Find returned count and handles | Read count once; require `count <= entry_capacity`; validate the complete claimed array span before reading at most eight handles. Recheck count after the bounded read. | At most eight private handle words; publish first-observed pseudonyms, decoded count 0..8 and a truncation flag. No raw count/array. | Changed count discards the batch; failed element is unknown, never a zero handle. Count >8 records\n",
+    },
+    KeyopsCorpusProbe {
+        name: "tagshape-v3-698",
+        review: "glm-B1 docs/privacy/allowlist-v3.md:698/776",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "  abandoned at thread exit); or `(exec ID << 2) | 2` (READY: this image exec'd inside the selected sco\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\ncomplete or withheld with a finite `joint_birth_native_<reason>`. No arg\n",
+    },
+    KeyopsCorpusProbe {
+        name: "tagshape-v3-1038",
+        review: "glm-B1 docs/privacy/allowlist-v3.md:1038/1051",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "| Cgroup trace observed executable path/basename; finite private unknown reason | Existing scoped discovery admission supplies an original still-admitted ProcessView and live pidfd. The Detailed producer may attempt bounded `/proc/<pid>/exe` stat/readlink for only `path`, `dev`, `ino`, `mti\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\nT0 > G. Its c\n",
+    },
+    KeyopsCorpusProbe {
+        name: "tagshape-v3-1210",
+        review: "glm-B1 docs/privacy/allowlist-v3.md:1210/1368",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "protocol: those need 72\u{2013}200 B helper frames the measured <=512 B\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n  `object_emit_get_attributes` -> `memset`\n",
+    },
+    KeyopsCorpusProbe {
+        name: "tagshape-prof3-564",
+        review: "glm-B1 docs/schema/observed-profile-v3.md:564/756",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "`\"D-transitive depth=2 objects<=32 edges<=128 exe-bytes<=1MiB\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\nprogram's `/proc/<pid>/exe` lin\n",
+    },
+    KeyopsCorpusProbe {
+        name: "tagshape-flakes-35",
+        review: "glm-B1 docs/notes/known-flakes.md:35/92",
+        row: "L08",
+        base_overmatch: false,
+        snippet: "| `actual_handoff_helpers_preserve_errno_and_retry_without_renewing_deadlines` | library | `Instant::now() < reap_deadline + Duration::from_millis(100)` exceeded under\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n  passes (both `(98 -> 82)` and\n",
     },
 ];
 struct KeyopsProducer {
@@ -21052,11 +21608,13 @@ fn keyops_normalize_row(sent: &str) -> String {
     )))
 }
 
-// LENIENT-NORMALIZER-BEGIN (fix14 loop rule + fix15 pre-steps +
-// fix16 label strip and tag-shape rule: exactly these mechanical
-// deletions, then the fold -- the boundary finders below are the
-// single source shared with the refusal pre-pass outside this
-// region -- enforced by the normalizer self-check test below).
+// LENIENT-NORMALIZER-BEGIN (fix14 loop rule through fix17:
+// mechanical text-segment transforms only -- destructive steps
+// for PLAIN TEXT (the file lexer outside this region keeps code,
+// comments and fences out). Reference labels strip by Caller-
+// supplied def table; the boundary finders are shared with the
+// refusal pre-pass outside this region -- enforced by the
+// normalizer self-check test below).
 fn keyops_scan_dest_close(chars: &[char], open: usize) -> Option<usize> {
     // `open` is the index of `(`. Raw paren-depth scan (no
     // escapes), newlines included: the matching `)`, or None if
@@ -21104,13 +21662,57 @@ fn keyops_scan_tag_close(chars: &[char], open: usize) -> Option<usize> {
     }
 }
 
-fn keyops_strip_link_dests(text: &str) -> String {
+fn keyops_link_open_at(chars: &[char], close: usize) -> Option<usize> {
+    // Backward bracket pairing (fix17): the `[` matching `]` at
+    // `close` (nesting-aware), or None. Single source for the
+    // dest fire-decision (strip and refusal agree).
+    let mut depth = 0usize;
+    let mut j = close;
+    while j > 0 {
+        j -= 1;
+        if chars[j] == ']' {
+            depth += 1;
+        } else if chars[j] == '[' {
+            if depth == 0 {
+                return Some(j);
+            }
+            depth -= 1;
+        }
+    }
+    None
+}
+
+fn keyops_is_defined_label_close(chars: &[char], close: usize, defs: &[String]) -> bool {
+    // True when `]` at `close` ends a `][label]` use whose label
+    // is defined (the pair's `[` is immediately preceded by `]`).
+    // A dest opener there belongs to the label, not to link text,
+    // so dest deletion must skip it.
+    let Some(o) = keyops_link_open_at(chars, close) else {
+        return false;
+    };
+    if o == 0 || chars[o - 1] != ']' {
+        return false;
+    }
+    let label: String = chars[o + 1..close].iter().collect();
+    let norm = keyops_normalize_ref_label(&label);
+    defs.iter().any(|d| d == &norm)
+}
+
+fn keyops_strip_link_dests(text: &str, defs: &[String]) -> String {
+    // Delete `](...)` destinations (fix17): fires only when `]`
+    // closes a bracket pair (bare `](` is literal and stays) and
+    // is NOT a defined-label close (a `(...)` after `[a][x]` is
+    // literal text, not a destination). Balanced raw close
+    // required, else stays for the fold (refusal decides
+    // separately).
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
     let mut i = 0;
     while i < chars.len() {
         if chars[i] == ']'
             && chars.get(i + 1) == Some(&'(')
+            && keyops_link_open_at(&chars, i).is_some()
+            && !keyops_is_defined_label_close(&chars, i, defs)
             && let Some(j) = keyops_scan_dest_close(&chars, i + 1)
         {
             i = j + 1;
@@ -21122,12 +21724,23 @@ fn keyops_strip_link_dests(text: &str) -> String {
     out
 }
 
-fn keyops_strip_ref_labels(text: &str) -> String {
-    // Second reference labels: `]` plus `[...]` through the FIRST
-    // `]` (strict reduce_links_stream's rule, unanchored). Covers
-    // full `[a][b]` and collapsed `[a][]` uses. Unbalanced stays
-    // for the fold. Runs AFTER dest deletion (`[a][e](f)` keeps
-    // `a e`, the rendered words).
+fn keyops_normalize_ref_label(s: &str) -> String {
+    // Reference-label key: lowercase + ASCII-whitespace collapse
+    // (both def and use sides; self-consistent by construction).
+    s.to_lowercase()
+        .split([' ', '\t', '\n', '\r', '\x0c'])
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn keyops_strip_ref_labels(text: &str, defs: &[String]) -> String {
+    // A second reference label (`]` plus `[...]` through the FIRST
+    // `]`) deletes ONLY when its normalized label has a reference
+    // definition in the same file (fix17: undefined labels render
+    // literally and must be kept). Covers full `[a][b]` and
+    // collapsed `[a][]` uses. Unbalanced or undefined stays for
+    // the fold. Runs AFTER dest deletion.
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
     let mut i = 0;
@@ -21138,8 +21751,12 @@ fn keyops_strip_ref_labels(text: &str) -> String {
                 j += 1;
             }
             if j < chars.len() {
-                i = j + 1;
-                continue;
+                let label: String = chars[i + 2..j].iter().collect();
+                let norm = keyops_normalize_ref_label(&label);
+                if defs.iter().any(|d| d == &norm) {
+                    i = j + 1;
+                    continue;
+                }
             }
         }
         out.push(chars[i]);
@@ -21158,13 +21775,6 @@ fn keyops_is_refdef_line(line: &str) -> bool {
         j += 1;
     }
     j < chars.len() && j > 1 && chars.get(j + 1) == Some(&':')
-}
-
-fn keyops_strip_refdef_lines(text: &str) -> String {
-    text.split('\n')
-        .filter(|ln| !keyops_is_refdef_line(ln))
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 fn keyops_strip_tags(text: &str) -> String {
@@ -21192,10 +21802,7 @@ fn keyops_join_markup(text: &str) -> String {
         .collect()
 }
 
-fn keyops_lenient_word_stream(text: &str) -> String {
-    let text = keyops_strip_ref_labels(&keyops_strip_link_dests(text));
-    let text = keyops_strip_refdef_lines(&text);
-    let text = keyops_join_markup(&keyops_strip_tags(&text));
+fn keyops_fold_lenient_text(text: &str) -> String {
     let mut folded = String::with_capacity(text.len());
     for ch in text.chars() {
         match NFKC_FOLD.binary_search_by_key(&ch, |&(c, _)| c) {
@@ -21224,12 +21831,25 @@ fn keyops_lenient_word_stream(text: &str) -> String {
     }
     words.join(" ")
 }
+
+fn keyops_lenient_word_stream(text: &str) -> String {
+    // Inline text-segment transform: destructive steps for PLAIN
+    // TEXT ONLY (the file lexer keeps code out). Reference labels
+    // and ref-def lines are file-level and live in
+    // keyops_lenient_process_text, not here. Needle sources are
+    // pre-normalized strict rows (no links/defs), so needles are
+    // unaffected.
+    let text = keyops_join_markup(&keyops_strip_tags(&keyops_strip_link_dests(text, &[])));
+    keyops_fold_lenient_text(&text)
+}
 // LENIENT-NORMALIZER-END
 
 fn keyops_normalize_row_lenient(sent: &str) -> String {
-    // L-from-N (Devin #1): the strict pipeline strips structural
-    // markers first, so needles are plain prose words only.
-    keyops_lenient_word_stream(&keyops_normalize_row(sent))
+    // Lenient row needle (fix17): the RAW claim sentence through
+    // structure-stripping, then the file pipeline. Code spans
+    // keep their visible words, so exact-raw reintroductions
+    // match; structure never leaks in.
+    keyops_lenient_process_text(&keyops_strip_structure(sent, 0, "", false))
 }
 
 fn keyops_is_lenient_anchor_line(line: &str) -> bool {
@@ -21247,16 +21867,299 @@ fn keyops_is_lenient_anchor_line(line: &str) -> bool {
     !mid.contains('<') && !mid.contains('>')
 }
 
-fn keyops_lenient_refusal_scan(text: &str) -> Option<(String, usize)> {
-    // Fail-closed pre-pass (fix16): single left-to-right scan. A
-    // balanced link destination/title containing a backslash, angle
-    // bracket or quote refuses ("link"); a tag-shaped span
-    // containing a quote refuses ("tag"). Anchor lines are skipped.
-    // Returns (kind, 1-based line of the opener) for the FIRST
-    // offense, else None. No parsing of those forms: the author
-    // must simplify the markup.
-    let chars: Vec<char> = text.chars().collect();
-    let mut lineno = 1usize;
+struct KeyopsLenientSeg {
+    code: bool,
+    start_lineno: usize,
+    text: String,
+}
+
+fn keyops_parse_refdef_line(line: &str) -> Option<String> {
+    // Full link-definition validity (fix17): `[id]:` prefix plus a
+    // well-formed body (angle `<...>` or non-space dest, optional
+    // `"..."`/`'...'`/`(...)` title, end of line). Conservative
+    // toward INVALID (kept as visible text -- never deletes); no
+    // escape processing. Invalid defs render as literal paragraphs
+    // (strict drops all prefix shapes -- frozen limitation, spans
+    // only).
+    if !keyops_is_refdef_line(line) {
+        return None;
+    }
+    let chars: Vec<char> = line.chars().collect();
+    let mut j = 1;
+    while j < chars.len() && chars[j] != ']' {
+        j += 1;
+    }
+    let label: String = chars[1..j].iter().collect();
+    let label = keyops_normalize_ref_label(&label);
+    let body: String = chars[j + 2..].iter().collect();
+    let body = body.trim_matches(|c| {
+        c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\x0c' || c == '\x0b'
+    });
+    if body.is_empty() {
+        return None;
+    }
+    for c in body.chars() {
+        if (c < '\u{20}' && c != '\t') || c == '\u{7f}' {
+            return None;
+        }
+    }
+    let rest = if let Some(stripped) = body.strip_prefix('<') {
+        let k = stripped.find('>')?;
+        if k == 0 {
+            return None;
+        }
+        stripped[k + 1..].trim_matches(|c| c == ' ' || c == '\t')
+    } else {
+        let end = body
+            .find(|c: char| c.is_whitespace() || c == '\x0b')
+            .unwrap_or(body.len());
+        body[end..].trim_matches(|c| c == ' ' || c == '\t')
+    };
+    if rest.is_empty() {
+        return Some(label);
+    }
+    let tail = rest
+        .strip_prefix('"')
+        .and_then(|quoted| {
+            quoted
+                .find('"')
+                .map(|k| quoted[k + 1..].trim_matches(|c| c == ' ' || c == '\t'))
+        })
+        .or_else(|| {
+            rest.strip_prefix('\'').and_then(|quoted| {
+                quoted
+                    .find('\'')
+                    .map(|k| quoted[k + 1..].trim_matches(|c| c == ' ' || c == '\t'))
+            })
+        })
+        .or_else(|| {
+            rest.strip_prefix('(').and_then(|inner| {
+                inner.find(')').and_then(|k| {
+                    (!inner[..k].contains('('))
+                        .then(|| inner[k + 1..].trim_matches(|c| c == ' ' || c == '\t'))
+                })
+            })
+        })?;
+    if tail.is_empty() { Some(label) } else { None }
+}
+
+fn keyops_lex_lenient_file(text: &str) -> (Vec<String>, Vec<KeyopsLenientSeg>) {
+    // Single-pass lexer (fix17): fences (strict rule: trim-start
+    // ``` or ~~~ toggles, markers dropped, content is code),
+    // `<!--`...`-->` comments (dropped, multi-line, unterminated
+    // to EOF), per-line code spans (strict split_code_spans rules;
+    // unclosed runs are code), refdef lines (validated, labels
+    // collected, lines dropped). Text accumulates across plain
+    // newlines AND dropped comments (inline-level); code, fences,
+    // markers, refdefs and blank lines break contiguity.
+    let mut defs = Vec::new();
+    let mut segments: Vec<KeyopsLenientSeg> = Vec::new();
+    // Text accumulates as PIECES (mirror: a list): even empty
+    // pieces mark the buffer active, so a newline joins rather
+    // than flushing a lone break.
+    let mut tbuf: Vec<String> = Vec::new();
+    let mut tline = 1usize;
+    let flush_text =
+        |tbuf: &mut Vec<String>, segments: &mut Vec<KeyopsLenientSeg>, tline: usize| {
+            if !tbuf.is_empty() {
+                segments.push(KeyopsLenientSeg {
+                    code: false,
+                    start_lineno: tline,
+                    text: std::mem::take(tbuf).join(""),
+                });
+            }
+        };
+    let mut fence_open = false;
+    let mut in_comment = false;
+    let trailing_nl = text.ends_with('\n');
+    let lines: Vec<&str> = text.split('\n').collect();
+    for (idx, raw) in lines.iter().enumerate() {
+        let lineno = idx + 1;
+        let nl = if idx + 1 < lines.len() || trailing_nl {
+            "\n"
+        } else {
+            ""
+        };
+        if !in_comment {
+            let t = raw.trim_start();
+            if t.starts_with("```") || t.starts_with("~~~") {
+                fence_open = !fence_open;
+                flush_text(&mut tbuf, &mut segments, tline);
+                continue;
+            }
+        }
+        if fence_open {
+            flush_text(&mut tbuf, &mut segments, tline);
+            if !raw.is_empty() || !nl.is_empty() {
+                segments.push(KeyopsLenientSeg {
+                    code: true,
+                    start_lineno: lineno,
+                    text: format!("{raw}{nl}"),
+                });
+            }
+            continue;
+        }
+        if raw.trim().is_empty() {
+            flush_text(&mut tbuf, &mut segments, tline);
+            continue;
+        }
+        let mut line = *raw;
+        if in_comment {
+            if let Some((_, tail)) = line.split_once("-->") {
+                in_comment = false;
+                line = tail;
+            } else {
+                continue;
+            }
+        } else if let Some(label) = keyops_parse_refdef_line(line) {
+            defs.push(label);
+            flush_text(&mut tbuf, &mut segments, tline);
+            continue;
+        }
+        let (segs, _) = keyops_split_code_spans(line);
+        for (is_code, part) in &segs {
+            if *is_code {
+                flush_text(&mut tbuf, &mut segments, tline);
+                segments.push(KeyopsLenientSeg {
+                    code: true,
+                    start_lineno: lineno,
+                    text: part.clone(),
+                });
+                continue;
+            }
+            let mut rest = part.as_str();
+            loop {
+                if let Some(o) = rest.find("<!--") {
+                    if tbuf.is_empty() {
+                        tline = lineno;
+                    }
+                    tbuf.push(rest[..o].to_string());
+                    rest = &rest[o + 4..];
+                    if let Some(c) = rest.find("-->") {
+                        rest = &rest[c + 3..];
+                    } else {
+                        in_comment = true;
+                        break;
+                    }
+                } else {
+                    if tbuf.is_empty() {
+                        tline = lineno;
+                    }
+                    tbuf.push(rest.to_string());
+                    break;
+                }
+            }
+        }
+        if !nl.is_empty() {
+            if tbuf.is_empty() {
+                tline = lineno;
+                tbuf.push(nl.to_string());
+                flush_text(&mut tbuf, &mut segments, tline);
+            } else {
+                tbuf.push(nl.to_string());
+            }
+        }
+    }
+    flush_text(&mut tbuf, &mut segments, tline);
+    (defs, segments)
+}
+
+fn keyops_lenient_process_text(text: &str) -> String {
+    // Whole-file lenient stream (fix17): lex once; text segments
+    // take dests, defined labels, tags, markup (raw, unfolded);
+    // code joins markup like prose, then joins raw; ONE fold
+    // over the concatenation (rendering-faithful: `a`b`c` stays
+    // one word, tags in code fold instead of deleting).
+    let (defs, segments) = keyops_lex_lenient_file(text);
+    let mut out = String::new();
+    for seg in &segments {
+        if seg.code {
+            // Code joins markup like prose (consistency) but folds
+            // tags instead of deleting them (visible text is kept).
+            out.push_str(&keyops_join_markup(&seg.text));
+        } else {
+            let s = keyops_strip_link_dests(&seg.text, &defs);
+            let s = keyops_strip_ref_labels(&s, &defs);
+            let s = keyops_join_markup(&keyops_strip_tags(&s));
+            out.push_str(&s);
+        }
+    }
+    keyops_fold_lenient_text(&out)
+}
+
+fn keyops_scan_refusal_dest_close(chars: &[char], open: usize) -> Option<usize> {
+    // Escape/angle/quote-aware destination close (fix17, refusal
+    // ONLY): from `(`: skip `\x` escapes, `<...>` angle spans and
+    // quoted spans; depth-count the rest. The matching `)`, or
+    // None when undelimitable (fail closed).
+    let mut depth = 0usize;
+    let mut j = open;
+    while j < chars.len() {
+        let c = chars[j];
+        if c == '\\' {
+            j += 2;
+            continue;
+        }
+        if c == '<' {
+            let mut k = j + 1;
+            while k < chars.len() && chars[k] != '>' {
+                k += 1;
+            }
+            if k >= chars.len() {
+                return None;
+            }
+            j = k + 1;
+            continue;
+        }
+        if c == '"' || c == '\'' {
+            let mut k = j + 1;
+            while k < chars.len() && chars[k] != c {
+                k += 1;
+            }
+            if k >= chars.len() {
+                return None;
+            }
+            j = k + 1;
+            continue;
+        }
+        if c == '(' {
+            depth += 1;
+        } else if c == ')' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(j);
+            }
+        }
+        j += 1;
+    }
+    None
+}
+
+fn keyops_scan_refusal_tag_close(chars: &[char], open: usize) -> Option<usize> {
+    // First `>` anywhere after `<` (fix17, refusal ONLY):
+    // multi-line tags are refusal-scanned even though stripping
+    // stays same-line. The index, or None.
+    let mut j = open + 1;
+    while j < chars.len() && chars[j] != '>' {
+        j += 1;
+    }
+    if j < chars.len() { Some(j) } else { None }
+}
+
+fn keyops_lenient_refusal_scan_seg(
+    seg: &str,
+    base_lineno: usize,
+    defs: &[String],
+) -> Option<(String, usize)> {
+    // Refusal scan over ONE text segment (fix17): `](` considered
+    // only when pair-anchored and not a defined-label close (same
+    // fire rule as the strip); then the smart close (undelimitable
+    // refuses); tag-shaped `<` uses the multi-line close (quote
+    // inside refuses; unclosed folds); anchor-only lines are
+    // skipped (zero-width anywhere). (kind, file line) for the
+    // first offense, else None.
+    let chars: Vec<char> = seg.chars().collect();
+    let mut lineno = base_lineno;
     let mut i = 0;
     while i < chars.len() {
         if i == 0 || chars[i - 1] == '\n' {
@@ -21272,20 +22175,26 @@ fn keyops_lenient_refusal_scan(text: &str) -> Option<(String, usize)> {
         }
         if chars[i] == ']'
             && chars.get(i + 1) == Some(&'(')
-            && let Some(j) = keyops_scan_dest_close(&chars, i + 1)
+            && keyops_link_open_at(&chars, i).is_some()
+            && !keyops_is_defined_label_close(&chars, i, defs)
         {
-            if chars[i + 2..j]
-                .iter()
-                .any(|c| *c == '\\' || *c == '<' || *c == '>' || *c == '"' || *c == '\'')
-            {
-                return Some(("link".to_string(), lineno));
+            match keyops_scan_refusal_dest_close(&chars, i + 1) {
+                None => return Some(("link".to_string(), lineno)),
+                Some(j) => {
+                    if chars[i + 2..j]
+                        .iter()
+                        .any(|c| *c == '\\' || *c == '<' || *c == '>' || *c == '"' || *c == '\'')
+                    {
+                        return Some(("link".to_string(), lineno));
+                    }
+                    lineno += chars[i..=j].iter().filter(|c| **c == '\n').count();
+                    i = j + 1;
+                    continue;
+                }
             }
-            lineno += chars[i..=j].iter().filter(|c| **c == '\n').count();
-            i = j + 1;
-            continue;
         }
         if keyops_is_tag_open_at(&chars, i)
-            && let Some(j) = keyops_scan_tag_close(&chars, i)
+            && let Some(j) = keyops_scan_refusal_tag_close(&chars, i)
         {
             if chars[i + 1..j].iter().any(|c| *c == '"' || *c == '\'') {
                 return Some(("tag".to_string(), lineno));
@@ -21297,6 +22206,22 @@ fn keyops_lenient_refusal_scan(text: &str) -> Option<(String, usize)> {
             lineno += 1;
         }
         i += 1;
+    }
+    None
+}
+
+fn keyops_lenient_refusal_scan(text: &str) -> Option<(String, usize)> {
+    // Fail-closed pre-pass (fix17): lex the file, scan TEXT
+    // segments only (code/comments/fences never refuse). (kind,
+    // 1-based file line) for the first offense, else None.
+    let (defs, segments) = keyops_lex_lenient_file(text);
+    for seg in &segments {
+        if seg.code {
+            continue;
+        }
+        if let Some(hit) = keyops_lenient_refusal_scan_seg(&seg.text, seg.start_lineno, &defs) {
+            return Some(hit);
+        }
     }
     None
 }
@@ -21334,7 +22259,6 @@ fn keyops_release_span_lines(text: &str, heading: Option<&str>, rel: &str) -> Ve
     }
     out
 }
-
 fn keyops_file_stream(path: &std::path::Path, rel: &str, heading: Option<&str>) -> String {
     let bytes =
         fs::read(path).unwrap_or_else(|error| panic!("reading {}: {error}", path.display()));
@@ -21410,7 +22334,7 @@ fn keyops_file_stream_lenient(path: &std::path::Path, rel: &str) -> String {
         let (kind, what) = if form == "link" {
             (
                 "refusal-lenient-link",
-                "link destination or title contains an escape, angle bracket, or quote",
+                "link destination or title contains an escape, angle bracket, or quote, or cannot be delimited",
             )
         } else {
             ("refusal-lenient-tag", "HTML tag contains a quote character")
@@ -21423,7 +22347,7 @@ fn keyops_file_stream_lenient(path: &std::path::Path, rel: &str) -> String {
             ),
         )
     }
-    keyops_lenient_word_stream(text)
+    keyops_lenient_process_text(text)
 }
 
 fn keyops_unescape_rust(lit: &str) -> String {
@@ -22169,7 +23093,7 @@ fn keyops_process_line_pins_edge_cases() {
         ("a\u{a0}b\u{2009}c", "a b c"),
         ("x\u{2010}y\u{2011}z", "x-y-z"),
         ("“quoted” ‘s’", "'quoted' 's'"),
-        ("[t](u) and [a][b] left", "t and a left"),
+        ("[t](u) and [a][b] left", "t and a b left"),
         ("a*b_c|d\\e<f>g", "abc d eg"),
         ("`code` up–low µs", "code up-low s"),
         ("ﬁﬁ … Ａ", "fifi a"),
@@ -22180,23 +23104,21 @@ fn keyops_process_line_pins_edge_cases() {
         ("   ", ""),
         ("- **Bold** kept", "- bold kept"),
         ("`a|b` kept", "a b kept"),
-        ("[t][r] tail", "t tail"),
-        ("[x]: https://example.invalid/u\nnext", "next"),
+        ("[t][r] tail", "t r tail"),
         ("[a](b(c))", "a"),
         ("[a]()", "a"),
         ("a](b", "a b"),
         ("a <b", "a b"),
         ("[^1]: hi", "1 hi"),
-        ("<a ](b>c) d>", ""),
-        ("[edges][e]", "edges"),
+        ("<a ](b>c) d>", "c d"),
+        ("[edges][e]", "edges e"),
         ("[t][]", "t"),
-        ("[a][b c]", "a"),
+        ("[a][b c]", "a b c"),
         ("[t][r", "t r"),
         ("a][b", "a b"),
         ("[a][e](f)", "a e"),
         ("a~b", "ab"),
-        ("a`b", "ab"),
-        ("[]: x", "x"),
+        ("a`b`c", "abc"),
         ("a < b\nc > d", "a b c d"),
         ("<a id=\"x\"></a>", ""),
         ("<!-- x --> y", "y"),
@@ -22210,8 +23132,9 @@ fn keyops_process_line_pins_edge_cases() {
     for (raw, want) in [
         ("- **Bold** kept", "bold kept"),
         ("`a|b` kept", "a b kept"),
-        ("[t][r] tail", "t tail"),
-        ("[edges][e] tail", "edges tail"),
+        ("[t][r] tail", "t r tail"),
+        ("[edges][e] tail", "edges e tail"),
+        ("`a_b` kept", "ab kept"),
     ] {
         assert_eq!(
             keyops_normalize_row_lenient(raw),
@@ -22258,8 +23181,9 @@ fn keyops_process_line_pins_edge_cases() {
             }
         }
     }
-    // Lenient refusal pre-pass (fix16, shared with matrix.py):
-    // "kind:line" of the first offense, or "" when clean.
+    // Lenient refusal pre-pass (fix16-17, shared with matrix.py):
+    // "kind:line" of the first offense, or "" when clean. Text
+    // segments only: code, fences and comments never refuse.
     for (raw, want) in [
         ("[t](u)", ""),
         ("[t](a(b))", ""),
@@ -22268,7 +23192,9 @@ fn keyops_process_line_pins_edge_cases() {
         ("[t](<a)b>)", "link:1"),
         ("[t](u \"t\")", "link:1"),
         ("[t](u 't')", "link:1"),
-        ("[t](u", ""),
+        ("[t](u", "link:1"),
+        ("[t](a\\(b)", "link:1"),
+        ("[t](u \"t (p\")", "link:1"),
         ("line1\n[t](a\"b)\nx", "link:2"),
         ("a < b > c", ""),
         ("<em>x</em>", ""),
@@ -22278,22 +23204,67 @@ fn keyops_process_line_pins_edge_cases() {
         ("<a name=\"y\"></a>", ""),
         ("x\n<a id=\"q\"></a>\n[t](a\"b)", "link:3"),
         ("<!-- c --> x", ""),
-        ("<!-- a\"b\" --> x", "tag:1"),
-        ("<em\nx\">y", ""),
+        ("<!-- a\"b\" --> x", ""),
+        ("<em\nx>y", ""),
+        ("<em title=\"a\nb\">x", "tag:1"),
+        ("<em title=\"x", ""),
         ("<b title=\"q\">x</b>\n[t](a\"b)", "tag:1"),
         ("[t](a\"b)\n<em title=\"q\">x", "link:1"),
+        ("`[t](a\"b)`", ""),
+        ("```\n[t](a\"b)\n```", ""),
+        ("<!-- [t](a\"b) -->", ""),
+        ("`x` [t](a\"b)", "link:1"),
     ] {
         let got = keyops_lenient_refusal_scan(raw)
             .map(|(kind, line)| format!("{kind}:{line}"))
             .unwrap_or_default();
         assert_eq!(got, want, "refusal scan {raw:?}");
     }
+    // Whole-file lenient stream (fix17, shared with matrix.py):
+    // lexing, defined labels, validated refdefs, code fidelity.
+    for (raw, want) in [
+        ("[x]: https://example.invalid/u\nnext", "next"),
+        (
+            "[x]: not a dest with spaces\nnext",
+            "x not a dest with spaces next",
+        ),
+        ("[a]: <u> \"t\"\nnext", "next"),
+        ("[]: x", "x"),
+        ("[t][r] tail\n[r]: /u\n", "t tail"),
+        ("[t][r] tail", "t r tail"),
+        ("[t][R R]\n[r  r]: /u\n", "t"),
+        ("[t][] tail", "t tail"),
+        ("a `b` c", "a b c"),
+        ("a`b`c", "abc"),
+        ("`<pid>` ok", "pid ok"),
+        ("`[t](u)` ok", "t u ok"),
+        ("```\n[t](u)\n```\nok", "t u ok"),
+        ("~~~\n<x>\n~~~\nok", "x ok"),
+        ("```\n[t](u)", "t u"),
+        ("a <!-- c --> b", "a b"),
+        ("a <!-- x\ny --> b", "a b"),
+        ("a <!-- x\ny", "a"),
+        ("`<!-- x -->` y", "-- x -- y"),
+        ("<a id=\"x\"></a>\nnext", "next"),
+        ("```rust\ncode\n```\nnext", "code next"),
+        ("[a](x\ny) tail", "a tail"),
+        ("[a](x`y`) tail", "a xy tail"),
+        ("a](b", "a b"),
+        ("[^1]: hi", "1 hi"),
+    ] {
+        assert_eq!(
+            keyops_lenient_process_text(raw),
+            want,
+            "file stream {raw:?}"
+        );
+    }
 }
 
-/// Static self-check (Devin #1): every lenient needle is the
-/// word stream of its strict row, carries plain prose words only
-/// (word alphabet, no leading bullet hyphen), and sits at the
-/// same index as its strict row (positional correspondence).
+/// Static self-check (Devin #1, fix17 derivation): every lenient
+/// needle is the file pipeline of its raw sentence (structure
+/// stripped, code kept), carries plain prose words only (word
+/// alphabet, no leading bullet hyphen), and sits at the same
+/// index as its strict row (positional correspondence).
 #[test]
 fn lenient_needles_are_plain_prose_words() {
     assert_eq!(
@@ -22301,11 +23272,20 @@ fn lenient_needles_are_plain_prose_words() {
         KEYOPS_FORBIDDEN.len(),
         "lenient/strict row count skew"
     );
-    for (lrow, nrow) in KEYOPS_FORBIDDEN_LENIENT.iter().zip(KEYOPS_FORBIDDEN.iter()) {
+    assert_eq!(
+        KEYOPS_FORBIDDEN_LENIENT.len(),
+        KEYOPS_LENIENT_RAW.len(),
+        "lenient/raw row count skew"
+    );
+    for ((lrow, nrow), raw) in KEYOPS_FORBIDDEN_LENIENT
+        .iter()
+        .zip(KEYOPS_FORBIDDEN.iter())
+        .zip(KEYOPS_LENIENT_RAW.iter())
+    {
         assert_eq!(
-            keyops_lenient_word_stream(nrow.text),
+            keyops_normalize_row_lenient(raw),
             lrow.text,
-            "row {} is not the word stream of its strict row",
+            "row {} is not the file pipeline of its raw sentence",
             lrow.id
         );
         assert_eq!(
@@ -22472,8 +23452,8 @@ fn lenient_normalizer_has_no_construct_branches() {
         );
     }
     for (literal, count) in [
-        ("']'", 4),
-        ("'['", 2),
+        ("']'", 6),
+        ("'['", 3),
         ("'('", 2),
         ("')'", 1),
         ("'<'", 1),
@@ -22488,6 +23468,10 @@ fn lenient_normalizer_has_no_construct_branches() {
         ("'!'", 1),
         ("'\\n'", 2),
         ("'\\''", 1),
+        ("' '", 1),
+        ("'\\t'", 1),
+        ("'\\r'", 1),
+        ("'\\x0c'", 1),
     ] {
         assert_eq!(
             code.matches(literal).count(),
@@ -22499,16 +23483,16 @@ fn lenient_normalizer_has_no_construct_branches() {
     // branch, early return, or operator swap breaks loudly.
     for (token, count) in [
         ("starts_with", 2),
-        ("return", 3),
-        ("if", 13),
-        ("while", 7),
+        ("return", 6),
+        ("if", 18),
+        ("while", 8),
         ("for", 3),
         ("loop", 0),
         ("match", 3),
-        ("&&", 14),
-        ("||", 6),
-        ("==", 13),
-        ("!=", 9),
+        ("&&", 16),
+        ("||", 7),
+        ("==", 19),
+        ("!=", 10),
         ("?", 0),
     ] {
         assert_eq!(
@@ -22521,7 +23505,7 @@ fn lenient_normalizer_has_no_construct_branches() {
     got.sort_unstable();
     assert_eq!(
         got,
-        vec![" ", "[^", "\\n"],
+        vec![" ", " ", "[^"],
         "lenient normalizer string literals changed: {got:?}"
     );
     // Exact-code pin (Devin fix15 NB4): FNV-1a over the executable
@@ -22532,15 +23516,18 @@ fn lenient_normalizer_has_no_construct_branches() {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     assert_eq!(
-        hash, 0x452e4fe20efad457,
+        hash, 0xb4d318c1b44c0b8d,
         "lenient normalizer code changed (hash drifted to {hash:#x}); re-pin explicitly"
     );
     for required in [
         "fn keyops_lenient_word_stream",
         "fn keyops_strip_link_dests",
+        "fn keyops_link_open_at",
+        "fn keyops_is_defined_label_close",
         "fn keyops_strip_ref_labels",
-        "fn keyops_strip_refdef_lines",
+        "fn keyops_normalize_ref_label",
         "fn keyops_is_refdef_line",
+        "fn keyops_fold_lenient_text",
         "fn keyops_strip_tags",
         "fn keyops_join_markup",
         "fn keyops_scan_dest_close",
@@ -22678,6 +23665,417 @@ fn keyops_refdef_detectors_agree() {
     }
 }
 // CHECKERS-END
+
+// BASE-VENDOR-BEGIN (frozen vendor of b25542c4d "test: match
+// forbidden claims on one normalized stream, refuse the rest":
+// the pre-lane whole-surface guard. DO NOT EDIT: any change
+// breaks the FNV pin in lenient_acceptance_corpus_no_regression.
+// reduce_links/collapse/ordered_rest are byte-identical to tip
+// (verified at vendoring) and reused, not copied.
+fn base_has_structural_opener(t: &str) -> bool {
+    t.starts_with("```")
+        || t.starts_with("- ")
+        || t.starts_with("* ")
+        || t.starts_with("+ ")
+        || keyops_ordered_rest(t)
+        || t.starts_with('>')
+        || t.starts_with('#')
+}
+
+fn base_canon_line(line: &str, lineno: usize, rel: &str) -> String {
+    let mut s = line.trim().to_string();
+    for _ in 0..8 {
+        let t = s.trim_start().to_string();
+        if t.starts_with("```") {
+            return String::new();
+        }
+        if t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") {
+            s = t[2..].to_string();
+            continue;
+        }
+        let digits = t.chars().take_while(|c| c.is_ascii_digit()).count();
+        if digits > 0 {
+            let rest = &t[digits..];
+            if let Some(after) = rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") ")) {
+                s = after.to_string();
+                continue;
+            }
+        }
+        if let Some(after) = t.strip_prefix('>') {
+            s = after.to_string();
+            continue;
+        }
+        if t.starts_with('#') {
+            let u = t.trim_start_matches('#');
+            s = u.strip_prefix(' ').unwrap_or(u).to_string();
+            continue;
+        }
+        break;
+    }
+    if base_has_structural_opener(s.trim_start()) {
+        panic!("REFUSAL kind=NESTING_OVER_CAP file={rel} line={lineno}");
+    }
+    s.trim().to_string()
+}
+
+fn base_normalize_text(s: &str) -> String {
+    let linked = keyops_reduce_links(s);
+    let demarked = linked
+        .replace('`', "")
+        .replace("**", "")
+        .replace("__", "")
+        .replace('|', " ");
+    keyops_collapse(&demarked.to_lowercase())
+}
+
+fn base_stream_from_text(text: &str, rel: &str) -> String {
+    // b25542c4d keyops_file_stream minus file IO (decode
+    // refusal cannot fire on &str): fence toggle on
+    // trim-start ``` only, canon per line, unterminated
+    // fence refuses, join, normalize.
+    let mut parts = Vec::new();
+    let mut fence_open = false;
+    for (idx, line) in text.lines().enumerate() {
+        if line.trim_start().starts_with("```") {
+            fence_open = !fence_open;
+            continue;
+        }
+        let canon = base_canon_line(line, idx + 1, rel);
+        if !canon.is_empty() {
+            parts.push(canon);
+        }
+    }
+    if fence_open {
+        panic!("REFUSAL kind=UNTERMINATED_FENCE file={rel}");
+    }
+    base_normalize_text(&parts.join(" "))
+}
+
+const KEYOPS_FORBIDDEN_BASE: &[KeyopsForbiddenRow] = &[
+    KeyopsForbiddenRow {
+        id: "N00",
+        text: "status: proposed row; records the owner ruling of 2026-10-03. it adds no capture: every field comes from /proc reads the inventory scan lane already makes, and it changes no v1/v2 exclusion (trace, profile and inspect outputs are untouched).",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N01",
+        text: "caller, incarnation and pair state stays bounded: a proven-exited caller row is retired only after a published presentation rendered it, into the exact budgets.callers.retired aggregate; rows that carried attributed calls fold their edges and instances into the exact per-module modules[].departed_use aggregate first (every count summed, every function/rv breakdown unioned, every folded caller named up to the shared identity bounds), counted in budgets.callers.retired_with_calls, so churn alone never fills the 4096-caller budget.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N02",
+        text: "the stop-time scan gap now says processes missed by the latest scan rather than processes missed by every scan; the detail explains that the processes were live at stop but absent from the latest completed pass.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N03",
+        text: "a caller whose process is proven exited or exec-retired keeps its row until a published presentation has rendered it; the coordinator then folds the row into the exact budgets.callers.retired aggregate (additive within v1) and removes it; rows that carried attributed calls fold their edges and instances into the per-module departed_use aggregate first (v0.7.2; counted in budgets.callers.retired_with_calls), so a busy host never fills the caller budget with churn.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N04",
+        text: "a run member other than the command you named is briefly stopped the first time it maps an executable file the capture has not seen, under every pause policy; the observer proves the file, attaches a provider's probes, and resumes it before that file's code runs, so even a descendant that cold-loads the provider is caught.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N05",
+        text: "exited callers > fold into exact aggregates, reports survive more output failures, and > several key-operation loss paths are named more precisely.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N06",
+        text: "exited callers fold into exact aggregates, reports survive more output failures, and several key-operation loss paths are named more precisely.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N07",
+        text: "fixed in 0.7.2: run, inventory --cgroup and inventory --system captures no longer drop attached providers when processes turn over, so calls no longer go missing without a gap row.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N08",
+        text: "folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N09",
+        text: "hkdf (ckk_hkdf, value lengths 12/48) and edwards/montgomery (ec_edwards/ec_montgomery with ed25519/ed448/x25519/x448) keys label without a query; versions 1–5 stay frozen and byte-stable.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N10",
+        text: "observer memory still grows slowly with process churn, even though exited callers fold into exact per-module aggregates.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N11",
+        text: "shipped in 0.7.2 and no longer planned: bounded inventory-observer caller memory on long busy-host captures — exited callers fold into exact per-module aggregates (named identities, exact counts) instead of holding retained slots, so retained callers stay bounded instead of climbing toward the caller refusal.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N12",
+        text: "since 0.7.2 the inventory observer bounds the caller rows it retains on long captures: exited callers fold into exact per-module aggregates instead of holding their rows open.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N13",
+        text: "text gains parenthetical tallies plus -v per-row lines, cbom qualification counts inferred use without reading inferred facts, and versions 1–6 stay frozen and byte-stable.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N14",
+        text: "the event stream keeps its shape but its edge and instance keys are a superset of the final snapshot (every folded row streamed at least once); the missing keys count exactly into budgets.edges.folded and budgets.instances.folded.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N15",
+        text: "the pid is used only through the held pidfd bracket; no pid number is published.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N16",
+        text: "the streamed keys are then a superset of the snapshot, and the missing keys count exactly into budgets.edges.folded — never silently lost.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N17",
+        text: "the streamed keys are then a superset of the snapshot, and the missing keys count exactly into budgets.instances.folded — never silently lost.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N18",
+        text: "then the subset refuses with incomplete_provider, the summary reads key operations: <file>'s function table cannot be verified without --manifest; rerun with --manifest (naming the provider by its file name; with zero or several modules the line stays generic, provider function tables ...), and per-key rows need a rerun with --manifest <manifest.json>.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N19",
+        text: "this shape is also named ki-v072-proxy-phantom-inflight in the proxy outer-layer judge.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N20",
+        text: "version 8 is taken by the separate provider-information section; versions 1–7 stay frozen and byte-stable.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N21",
+        text: "with the opt-in but a refused semantic subset (unverifiable scan tables, see above), it names the rerun instead: key operations: <file>'s function table cannot be verified without --manifest; rerun with --manifest (with zero or several modules the line stays generic, provider function tables ...); when the refusal happens on the manifest path, it instead reads key operations: <file>'s function table cannot be verified from the supplied --manifest inputs; check the manifest.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N22",
+        text: "with the pause armed (the default), descendants are stopped too, but only briefly: the first time a member of the run cgroup maps an executable file the capture has not seen, the kernel stops it (sigstop) before it runs that file's code.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N23",
+        text: "--pause never still does not pause the command you name, but it no longer disables these descendant first-map stops.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N24",
+        text: "callers[] carries only retained (live) incarnations: a caller whose process provably exited or exec-retired keeps its row until a published presentation has rendered it, then the row leaves callers[] and its edges and instances leave edges[], instances[] and semantic_edges[], folding into the new per-module departed_use aggregate (exact counts, mechanism rows in the edge-row shape, and named identities up to the documented bounds).",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N25",
+        text: "departed_use (v0.7.2) is null, or this module's exact aggregate of folded departed callers: proven-exited caller rows whose edges and instances left the snapshot after a presentation rendered them.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N26",
+        text: "first_ns is the earliest fold instant, callers/edges the folded rows, entries the exact sums (count, saturated and in_flight rows, first_min_ns/last_max_ns bounds, logical/forwarding split as classified at the fold, per-observation counts and the coverage distribution with its instant bounds), mapping the state/evidence distributions with interruptions, instant bounds and the bounded distinct-reason set (reasons_overflow past 32), semantics.labels the per-label counts, mechanisms one row per folded mechanism id in the edge-row shape (calls/errors summed, operation categories unioned, recency maxed, function/return provenance unioned under the live per-edge bounds with truncated ored; null while no folded row held one), mechanisms_overflow the rows past the 256-per-module / 4096 run-wide bounds (their calls and errors still folded), operations the edge keys summed with the settlement accounted (settled_machines/pending/detached/ open end here; settled_active keeps the machines' category/state distribution under a 64-row bound with its overflow; null while no folded row held claims), instances the folded load lifetimes (state distribution, settled_live rows torn down at the fold, reason distribution, instant bounds, api-return sums, lossy rows and loss reasons), and identities the folded callers' named rows (caller/pid/start_time/incarnation/exe/authority/ lifecycle/lifecycle_reason/instants/exec_observed/ metadata_status) up to the 4096-per-module / 16384 run-wide bounds (identities_saturated, identities_dropped past them).",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N27",
+        text: "v0.7.2 names more of the keys behind observed calls, folds exited callers into exact aggregates, and discloses key-operation loss more precisely.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+    KeyopsForbiddenRow {
+        id: "N28",
+        text: "run-tree first-map stop (owned run with the pause chain armed on its own run cgroup) a standalone kernel hook on uprobe_mmap reads, for a task in the run cgroup other than the owned child, only the new mapping's vm_exec flag, its address range and its file's superblock device and inode number, and keeps one pending row per stopped member tgid (tgid, that file identity, the hook's monotonic time, the mapping range) plus a bounded clearance table of file identities.",
+        evidence: "false claim removed by the lane (fix4 base); must not return anywhere",
+    },
+];
+// BASE-VENDOR-END
+
+fn keyops_corpus_code_words(snippet: &str) -> Vec<String> {
+    // Independent code extraction for the acceptance corpus (does
+    // NOT use the tip lexer): fence toggle, comment spans, and the
+    // strict span splitter (shared frozen fn); code contents
+    // join+fold like the tip. Any tip-side deletion inside code
+    // fails the subset check in the corpus test.
+    fn join_fold(s: &str) -> String {
+        keyops_fold_lenient_text(
+            &s.chars()
+                .filter(|c| !"*_~`".contains(*c))
+                .collect::<String>(),
+        )
+    }
+    let mut words = std::collections::HashSet::new();
+    let mut fence_open = false;
+    let mut in_comment = false;
+    for raw in snippet.split('\n') {
+        if !in_comment {
+            let t = raw.trim_start();
+            if t.starts_with("```") || t.starts_with("~~~") {
+                fence_open = !fence_open;
+                continue;
+            }
+        }
+        if fence_open {
+            for w in join_fold(raw).split_whitespace() {
+                words.insert(w.to_string());
+            }
+            continue;
+        }
+        let mut line = raw;
+        if in_comment {
+            if let Some((_, tail)) = line.split_once("-->") {
+                in_comment = false;
+                line = tail;
+            } else {
+                continue;
+            }
+        }
+        let (segs, _) = keyops_split_code_spans(line);
+        for (is_code, part) in &segs {
+            if *is_code {
+                for w in join_fold(part).split_whitespace() {
+                    words.insert(w.to_string());
+                }
+                continue;
+            }
+            let mut rest = part.as_str();
+            while let Some(o) = rest.find("<!--") {
+                if let Some(c) = rest[o + 4..].find("-->") {
+                    rest = &rest[o + 4 + c + 3..];
+                } else {
+                    in_comment = true;
+                    break;
+                }
+            }
+        }
+    }
+    words.into_iter().collect()
+}
+
+/// Acceptance corpus (controller fix17 ruling): every probe from
+/// the Devin, hy4f and GLM reviews of fix12-fix16, run through
+/// the BASE guard (b25542c4d, vendored above) and the tip guard.
+/// Hard rules: (1) base-HIT implies tip fires (HIT or REFUSE) --
+/// a base-caught probe the tip passes is a regression and blocks;
+/// flagged base-overmatch probes (base matches invisible tag-name
+/// text the tip correctly drops) pin the exact divergence
+/// instead; (2) every visible code-span/fence word is in the tip
+/// stream (never delete visible code text). Base-miss probes are
+/// tabulated for the v0.8.0 list, not asserted. Prints one table
+/// row per probe (run with --nocapture for corpus.log).
+#[test]
+fn lenient_acceptance_corpus_no_regression() {
+    let text = read("tests/artifact_contracts.rs");
+    let start = text
+        .find("// BASE-VENDOR-BEGIN")
+        .expect("base vendor begin");
+    let end = text.find("// BASE-VENDOR-END").expect("base vendor end");
+    assert!(start < end, "base vendor markers out of order");
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in text[start..end].bytes() {
+        hash ^= byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    assert_eq!(
+        hash, 0x4ff575259304e92c,
+        "vendored base guard changed (hash drifted to {hash:#x}); re-verify against b25542c4d"
+    );
+    println!(
+        "{:28} {:>16} {:>16} code-ok overmatch",
+        "probe", "base", "tip"
+    );
+    let mut failures = Vec::new();
+    for probe in KEYOPS_CORPUS {
+        let base_row_id = probe.row.replace('L', "N");
+        let base_needle = KEYOPS_FORBIDDEN_BASE
+            .iter()
+            .find(|r| r.id == base_row_id)
+            .unwrap_or_else(|| panic!("corpus {}: no base row {}", probe.name, base_row_id))
+            .text;
+        let base_result =
+            std::panic::catch_unwind(|| base_stream_from_text(probe.snippet, probe.name));
+        let base = match base_result {
+            Ok(st) => {
+                if st.contains(base_needle) {
+                    "HIT"
+                } else {
+                    "MISS"
+                }
+            }
+            Err(payload) => {
+                let msg = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+                    .unwrap_or_default();
+                if msg.starts_with("REFUSAL") {
+                    "REFUSE"
+                } else {
+                    panic!("corpus {}: base panicked non-refusal: {msg:?}", probe.name);
+                }
+            }
+        };
+        let tip_row = KEYOPS_FORBIDDEN_LENIENT
+            .iter()
+            .find(|r| r.id == probe.row)
+            .unwrap_or_else(|| panic!("corpus {}: no tip row {}", probe.name, probe.row));
+        let tip_stream = keyops_lenient_process_text(probe.snippet);
+        let tip = if keyops_lenient_refusal_scan(probe.snippet).is_some() {
+            "REFUSE"
+        } else {
+            let st = format!(" {} ", tip_stream);
+            let needle = format!(" {} ", tip_row.text);
+            if st.contains(&needle) { "HIT" } else { "MISS" }
+        };
+        let stream_words: std::collections::HashSet<&str> = tip_stream.split_whitespace().collect();
+        let missing: Vec<String> = keyops_corpus_code_words(probe.snippet)
+            .into_iter()
+            .filter(|w| !stream_words.contains(w.as_str()))
+            .collect();
+        let code_ok = missing.is_empty();
+        println!(
+            "{:28} {:>16} {:>16} {:>7} {}",
+            probe.name,
+            base,
+            tip,
+            code_ok,
+            if probe.base_overmatch { "OVER" } else { "" }
+        );
+        if probe.base_overmatch {
+            if !(base == "HIT" && tip == "MISS") {
+                failures.push(format!(
+                    "{} [{}]: overmatch drift (base={} tip={})",
+                    probe.name, probe.review, base, tip
+                ));
+            }
+        } else if base == "HIT" && tip == "MISS" {
+            failures.push(format!(
+                "{} [{}]: REGRESSION (base={} tip={})",
+                probe.name, probe.review, base, tip
+            ));
+        }
+        if !code_ok {
+            failures.push(format!(
+                "{} [{}]: CODE-WORDS-LOST {missing:?}",
+                probe.name, probe.review
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "acceptance corpus failures:\n{}",
+        failures.join("\n")
+    );
+}
 
 /// The per-operation scan cap the current docs quote is the one the code
 /// applies. Hashing draws only on the window allowance (no per-operation

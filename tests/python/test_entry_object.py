@@ -2322,6 +2322,44 @@ class EntryObjectTests(unittest.TestCase):
                         descriptor_source_case(
                             variant, name,
                             mutate(OBJECTS[variant], consumer.name, pc, old, new))
+                # Group-membership evaporation mutants: clobbering
+                # the shared flag load unrecords every member (the
+                # flag fact is load-fed), so no group forms and the
+                # count require fires. Per-member load-shape and
+                # lookup-row guards are pinned by object-free models
+                # instead: single-insn mutants cannot forge a
+                # recorded non-load member.
+                flag_reg = CHECKER["BRANCH"].fullmatch(flag_text)[1]
+                flag_digits = CHECKER["reg"](flag_reg)[1:]
+                flag_writes = [wpc for wpc, wtext in consumer.insns
+                               if CHECKER["_writes_reg"](wtext, flag_digits)]
+                member_loads = [wpc for wpc in flag_writes if flag in CHECKER["_creach"](
+                    consumer, [s for s in consumer.graph.get(wpc, []) if s != wpc],
+                    blocked=set(flag_writes) - {wpc})]
+                self.assertTrue(member_loads, f"{variant} {name} flag member has a reaching load")
+                load_pc = member_loads[0]
+                load_text = consumer.text[load_pc]
+                load = CHECKER["LOAD"].fullmatch(load_text)
+                self.assertIsNotNone(load, f"{variant} {name} member load shape")
+                tgt = load[1]
+                src = next(s for s in ("2", "3") if s != tgt[1:])
+                src = ("w" if tgt.startswith("w") else "r") + src
+                with self.subTest(variant=variant, consumer=name,
+                                  control="flag member load replaced"), \
+                        self.assertRaisesRegex(RuntimeError, "needs one flag group"):
+                    descriptor_source_case(
+                        variant, name, mutate(
+                            OBJECTS[variant], consumer.name, load_pc, load_text,
+                            f"{tgt} = {src}"))
+                load_base = load[3]
+                new_base = "7" if load_base != "7" else "8"
+                with self.subTest(variant=variant, consumer=name,
+                                  control="flag member load base moved"), \
+                        self.assertRaisesRegex(RuntimeError, "needs one flag group"):
+                    descriptor_source_case(
+                        variant, name, mutate(
+                            OBJECTS[variant], consumer.name, load_pc, load_text,
+                            load_text.replace(f"(r{load_base} +", f"(r{new_base} +", 1)))
                 # Producer twins: the entry must store the switch-gated
                 # bit (every live entry; the pin-twins live on journal).
                 store = report["producer_initial_stores"][0]
@@ -2443,6 +2481,32 @@ class EntryObjectTests(unittest.TestCase):
                     descriptor_source_case(
                         "unsafe", "p11_entry",
                         mutate(OBJECTS["unsafe"], consumer.name, diamond, old, new))
+        # Merge bypasses: taken joins falls, so r1 setup still runs
+        # (classification preserved) while set-consistent paths reach
+        # the lookup. At least one must die exactly at placement,
+        # isolating the set-region require marginally.
+        placement_kills = 0
+        for diamond, old in branches:
+            branch = CHECKER["BRANCH"].fullmatch(old)
+            taken = CHECKER["D"].relative_target(diamond, old)
+            falls = [s for s in consumer.graph.get(diamond, []) if s != taken][0]
+            off = falls - diamond - 1
+            new = f"if {branch[1]} {branch[2]} 0x0 goto +{off:#x}" \
+                if off >= 0 else f"if {branch[1]} {branch[2]} 0x0 goto -{-off:#x}"
+            if new == old:
+                continue
+            with self.subTest(diamond=diamond, merge=falls):
+                try:
+                    descriptor_source_case(
+                        "unsafe", "p11_entry",
+                        mutate(OBJECTS["unsafe"], consumer.name, diamond, old, new))
+                except RuntimeError as failed:
+                    if "reaches only via unset evidence" in str(failed):
+                        placement_kills += 1
+                else:
+                    self.fail(f"merge bypass {diamond}->{falls} evaded the proof")
+        self.assertGreaterEqual(placement_kills, 1,
+                                "no merge bypass isolates the placement require")
 
     def test_selector_clobber_kills_every_live_diamond(self):
         """Unknown on any load-bearing diamond input fails the proof.
@@ -2561,10 +2625,11 @@ class EntryObjectTests(unittest.TestCase):
     def test_diluted_store_base_cannot_evict_a_producer_store(self):
         """A +0x100 store with a diluted base fails closed (B2).
 
-        Clobbering the reaching definition of a producer store's base
-        register must not silently drop the store from the RMW/initial
-        checks: an unresolved +0x100 address is rejected, never
-        skipped. Base pcs are derived from the checker's own graph.
+        Clobbering the reaching definition of a producer (live) or
+        read-modify-write (stored) store's base register must not
+        silently drop the store from its checks: an unresolved +0x100
+        address is rejected, never skipped. Base pcs are derived from
+        the checker's own graph.
         """
         for variant in OBJECTS:
             names = ["p11_entry"] if variant == "default" else [
@@ -2600,6 +2665,34 @@ class EntryObjectTests(unittest.TestCase):
                             mutant = mutate(mutant, consumer.name, pc, text, "r0 = 0x0")
                     with self.assertRaisesRegex(RuntimeError, "requires a START \\+0x100 store"):
                         descriptor_source_case(variant, name, mutant)
+        for variant in OBJECTS:
+            names = ["ordinary_return", "object_return_ordinary"] \
+                if variant == "default" else [
+                    "p11_entry_template_second", "ordinary_return",
+                    "object_return_ordinary"]
+            for name in names:
+                consumer, _, _, _ = consumer_case(variant, name)
+                report = descriptor_source_case(variant, name, gate="stored")
+                for store in report["stored_rmw_stores"][:1]:
+                    base = CHECKER["STORE"].fullmatch(consumer.text[store])[2]
+                    writes = [wpc for wpc, wtext in consumer.insns
+                              if CHECKER["_writes_reg"](wtext, base)]
+                    reaching = [wpc for wpc in writes if store in CHECKER["_creach"](
+                        consumer, [s for s in consumer.graph.get(wpc, []) if s != wpc],
+                        blocked=set(writes) - {wpc})]
+                    self.assertTrue(reaching, f"{variant} {name}:{store} base has a reaching def")
+                    for wpc in reaching:
+                        old = consumer.text[wpc]
+                        src = next(s for s in ("r1", "r2", "r3", "r4", "r5")
+                                   if s != "r" + base and f"r{base} = {s}" != old)
+                        with self.subTest(variant=variant, consumer=name, store=store,
+                                          clobber=wpc), \
+                                self.assertRaisesRegex(
+                                    RuntimeError, "stored \\+0x100 store resolves its address"):
+                            descriptor_source_case(
+                                variant, name, gate="stored",
+                                disassembly=mutate(OBJECTS[variant], consumer.name, wpc, old,
+                                                   f"r{base} = {src}"))
 
     def test_slot_count_only_set_arm_reads_no_arguments(self):
         """Every consumer's switch-set arm reads no call arguments.

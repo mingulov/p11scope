@@ -16,10 +16,17 @@ from pathlib import Path
 CHECKER = runpy.run_path(str(Path(__file__).resolve().parents[2] / "scripts/check-entry-object.py"))
 
 
-def consumer_of(*texts):
+def consumer_of(*texts, calls=None):
     """A _SwitchConsumer over synthetic objdump lines."""
     lines = [f"   {pc}:\t{text}" for pc, text in enumerate(texts)]
-    return CHECKER["_SwitchConsumer"]("uprobe", "synth", lines, {}, set(), ("uprobe", "synth"))
+    return CHECKER["_SwitchConsumer"]("uprobe", "synth", lines, calls or {}, set(),
+                                      ("uprobe", "synth"))
+
+
+def flag_group_prog(branches, switch_pcs):
+    """A declared flag-group shape (membership given, recording bypassed)."""
+    from types import SimpleNamespace
+    return SimpleNamespace(flag_branches=dict(branches), switch_pcs=set(switch_pcs))
 
 
 def lastwrite_index(consumer):
@@ -316,6 +323,125 @@ class SwitchProofModelTests(unittest.TestCase):
         with self.subTest(arm="state clobbered"):
             joined = merge({"r1": fact}, {"r1": clobbered})
             self.assertNotEqual(joined.get("r1"), fact)
+
+
+    def test_flag_group_fires_on_two_recorded_groups(self):
+        """Conflicting member shapes are refused, not subsetted."""
+        consumer = consumer_of(
+            "r1 = 0x0",
+            "if r1 != 0x0 goto +0x1",
+            "goto +0x2",
+            "r2 = 0x0",
+            "if r2 != 0x0 goto +0x1",
+            "exit",
+            "exit",
+        )
+        prog = flag_group_prog({1: (3, 2), 4: (6, 5)}, {0})
+        with self.assertRaisesRegex(RuntimeError, "needs one flag group"):
+            CHECKER["flag_consistency_group"](prog, consumer)
+
+    def test_flag_group_fires_on_two_cell_loads(self):
+        consumer = consumer_of(
+            "call 0x1",
+            "r1 = *(u32 *)(r0 + 0x0)",
+            "if r1 != 0x0 goto +0x3",
+            "r1 = *(u32 *)(r0 + 0x0)",
+            "if r1 != 0x0 goto +0x1",
+            "exit",
+            "exit",
+        )
+        prog = flag_group_prog({2: (6, 3), 4: (6, 5)}, {0})
+        with self.assertRaisesRegex(RuntimeError, "shares one cell load"):
+            CHECKER["flag_consistency_group"](prog, consumer)
+
+    def test_flag_group_fires_on_two_switch_lookups(self):
+        consumer = consumer_of(
+            "call 0x1",
+            "r1 = *(u32 *)(r0 + 0x0)",
+            "if r1 != 0x0 goto +0x1",
+            "exit",
+            "exit",
+        )
+        prog = flag_group_prog({2: (4, 3)}, {0, 7})
+        with self.assertRaisesRegex(RuntimeError, "needs one switch lookup"):
+            CHECKER["flag_consistency_group"](prog, consumer)
+
+    def test_flag_group_fires_on_looped_cell_load(self):
+        consumer = consumer_of(
+            "call 0x1",
+            "r1 = *(u32 *)(r0 + 0x0)",
+            "if r1 != 0x0 goto +0x1",
+            "goto -0x3",
+            "exit",
+        )
+        prog = flag_group_prog({2: (4, 3)}, {0})
+        with self.assertRaisesRegex(RuntimeError, "load executes once"):
+            CHECKER["flag_consistency_group"](prog, consumer)
+
+    def test_flag_group_fires_on_non_load_member(self):
+        consumer = consumer_of(
+            "call 0x1",
+            "r1 = r2",
+            "if r1 != 0x0 goto +0x1",
+            "exit",
+            "exit",
+        )
+        prog = flag_group_prog({2: (4, 3)}, {0})
+        with self.assertRaisesRegex(RuntimeError, "shares one cell load"):
+            CHECKER["flag_consistency_group"](prog, consumer)
+
+    def test_flag_group_fires_on_foreign_row_load(self):
+        consumer = consumer_of(
+            "call 0x1",
+            "r7 = r0",
+            "call 0x1",
+            "r1 = *(u32 *)(r7 + 0x0)",
+            "if r1 != 0x0 goto +0x1",
+            "exit",
+            "exit",
+        )
+        prog = flag_group_prog({4: (6, 5)}, {0})
+        with self.assertRaisesRegex(RuntimeError, "reads the lookup row"):
+            CHECKER["flag_consistency_group"](prog, consumer)
+
+    def test_owner_key_shape_pins_each_word(self):
+        identity = ("uprobe", "synth")
+        good = {0: {"r1": ("stack", -64),
+                    ("stack", -64, 8): ("pid_tgid", identity),
+                    ("stack", -56, 4): ("low", identity),
+                    ("stack", -52, 4): ("constant", 0)}}
+        self.assertEqual(
+            CHECKER["owner_key_shape_contract"](good, 0, identity, "test"), -64)
+        for facts, message in (
+                ({0: {"r1": ("stack", -64),
+                       ("stack", -56, 4): ("low", identity),
+                       ("stack", -52, 4): ("constant", 0)}}, "carries pid_tgid"),
+                ({0: {"r1": ("stack", -64),
+                       ("stack", -64, 8): ("pid_tgid", identity),
+                       ("stack", -56, 4): ("high", identity),
+                       ("stack", -52, 4): ("constant", 0)}}, "carries the cookie low word"),
+                ({0: {"r1": ("stack", -64),
+                       ("stack", -64, 8): ("pid_tgid", identity),
+                       ("stack", -56, 4): ("low", identity),
+                       ("stack", -52, 4): ("constant", 1)}}, "carries the zero word"),
+                ({0: {"r1": ("constant", 0)}}, "caller stack struct")):
+            with self.subTest(message=message), self.assertRaisesRegex(RuntimeError, message):
+                CHECKER["owner_key_shape_contract"](facts, 0, identity, "test")
+
+    def test_set_exclusive_scan_reports_unset_free_readers(self):
+        consumer = consumer_of(
+            "r1 = 0x0",
+            "r1 = 0x1",
+            "call 0x99",
+            "exit",
+            calls={2: "p11_capture_scalar"},
+        )
+        evidence = {"set_edges": {(0, 1)}, "set_region": {0, 1, 2}}
+        self.assertEqual(
+            CHECKER["set_exclusive_readers"](consumer, evidence),
+            {(2, "internal", "p11_capture_scalar")})
+        evidence = {"set_edges": set(), "set_region": {0, 1, 2}}
+        self.assertEqual(CHECKER["set_exclusive_readers"](consumer, evidence), set())
 
 
 if __name__ == "__main__":

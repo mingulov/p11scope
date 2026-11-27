@@ -3360,13 +3360,19 @@ class _SwitchConsumer(Consumer):
             # evidence alongside the flag branches.
             if op in ("==", "!="):
                 target = D.relative_target(pc, self.text[pc])
-                fall = next(s for s in self.graph[pc] if s != target)
-                self.null_branches[pc] = target if op == "==" else fall
+                falls = [s for s in self.graph[pc] if s != target]
+                if len(falls) != 1:
+                    # Degenerate branch (taken == falls): no fork, no
+                    # evidence either way. Skipping is exact.
+                    return
+                self.null_branches[pc] = target if op == "==" else falls[0]
             return
         if left and left[0] == "switch_flag" and right == ("constant", 0) and op in ("==", "!="):
             target = D.relative_target(pc, self.text[pc])
-            fall = next(s for s in self.graph[pc] if s != target)
-            self.flag_branches[pc] = (target, fall) if op == "!=" else (fall, target)
+            falls = [s for s in self.graph[pc] if s != target]
+            if len(falls) != 1:
+                return
+            self.flag_branches[pc] = (target, falls[0]) if op == "!=" else (falls[0], target)
             return
         if (left and left[0] == "scope_flags_masked" and left[1] == 0x200
                 and right == ("constant", 0) and op in ("==", "!=")):
@@ -3379,8 +3385,10 @@ class _SwitchConsumer(Consumer):
             # live unset read. Any other mask or polarity establishes
             # nothing here and fails closed downstream.
             target = D.relative_target(pc, self.text[pc])
-            fall = next(s for s in self.graph[pc] if s != target)
-            self.armed_branches[pc] = (fall, target) if op == "==" else (target, fall)
+            falls = [s for s in self.graph[pc] if s != target]
+            if len(falls) != 1:
+                return
+            self.armed_branches[pc] = (falls[0], target) if op == "==" else (target, falls[0])
             return
         if (left and left[0] == "stored_flag_masked" and left[1] == 0x100
                 and right == ("constant", 0) and op in ("==", "!=")):
@@ -3388,8 +3396,10 @@ class _SwitchConsumer(Consumer):
             # read: the bit-clear edge establishes ("stored", "unset").
             is_set = (op == "!=") == is_taken
             target = D.relative_target(pc, self.text[pc])
-            fall = next(s for s in self.graph[pc] if s != target)
-            self.stored_branches[pc] = (target, fall) if op == "!=" else (fall, target)
+            falls = [s for s in self.graph[pc] if s != target]
+            if len(falls) != 1:
+                return
+            self.stored_branches[pc] = (target, falls[0]) if op == "!=" else (falls[0], target)
             self.stored_gating_loads[pc] = left[2]
             state[("stored",)] = ("stored", "set" if is_set else "unset")
             return

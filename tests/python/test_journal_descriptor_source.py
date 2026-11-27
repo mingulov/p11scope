@@ -241,6 +241,35 @@ class JournalDescriptorSourceTests(unittest.TestCase):
             with self.subTest(control=control), self.assertRaisesRegex(RuntimeError, "descriptor source"):
                 descriptor_source_case(section, name, lines,
                                        mutate(DISASSEMBLY, name, pc, old, new))
+        # Membership evaporation: clobbering the shared flag load
+        # unrecords every member, so no group forms.
+        flag_reg = CHECKER["BRANCH"].fullmatch(flag_text)[1]
+        flag_digits = CHECKER["reg"](flag_reg)[1:]
+        flag_writes = [wpc for wpc, wtext in consumer.insns
+                       if CHECKER["_writes_reg"](wtext, flag_digits)]
+        member_loads = [wpc for wpc in flag_writes if flag in CHECKER["_creach"](
+            consumer, [s for s in consumer.graph.get(wpc, []) if s != wpc],
+            blocked=set(flag_writes) - {wpc})]
+        self.assertTrue(member_loads, "flag member has a reaching load")
+        load_pc = member_loads[0]
+        load_text = consumer.text[load_pc]
+        load = CHECKER["LOAD"].fullmatch(load_text)
+        self.assertIsNotNone(load, "member load shape")
+        tgt = load[1]
+        src = next(s for s in ("2", "3") if s != tgt[1:])
+        src = ("w" if tgt.startswith("w") else "r") + src
+        with self.subTest(control="flag member load replaced"), \
+                self.assertRaisesRegex(RuntimeError, "needs one flag group"):
+            descriptor_source_case(section, name, lines, mutate(
+                DISASSEMBLY, name, load_pc, load_text, f"{tgt} = {src}"))
+        with self.subTest(control="all producer stores removed"):
+            mutant = DISASSEMBLY
+            for pc, text in consumer.insns:
+                match = CHECKER["STORE"].fullmatch(text)
+                if match and match[1] == "32" and match[3] == "+" and match[4] == "100":
+                    mutant = mutate(mutant, name, pc, text, "r0 = 0x0")
+            with self.assertRaisesRegex(RuntimeError, "requires a START \\+0x100 store"):
+                descriptor_source_case(section, name, lines, mutant)
         # Producer twins: the entry must store the switch-gated bit.
         store = report["producer_initial_stores"][0]
         store_text = consumer.text[store]
@@ -361,6 +390,9 @@ class JournalDescriptorSourceTests(unittest.TestCase):
                                 section, name, lines, gate="stored",
                                 disassembly=mutate(DISASSEMBLY, name, load_pc, load_text,
                                                    flipped_store))
+                    # Journal returns hold no +0x100 RMW store, so
+                    # stored base dilution is pinned on the entry
+                    # stored consumers instead (entry suite).
 
     def test_journal_return_reread_fails_the_stored_proof(self):
         """A return that re-reads the live cell fails the new proof."""

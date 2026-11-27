@@ -211,6 +211,45 @@ type QuarantineEndCase<'a> = (
 /// (incarnations, quarantine ends) re-entry counts, and how many of
 /// this batch's claims still sit on incarnation 0 after staging.
 fn quarantine_end_batch(pose: QuarantineEndPose, order: &[&str]) -> QuarantineEndBatch {
+    let (mut fixture, mut ingested2, before) = quarantine_end_claimed(pose, order);
+    let coordinator = &mut fixture.real.scene.coordinator;
+    let claims: Vec<u32> = coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .claims()
+        .map(|(_, claim)| {
+            claim
+                .as_ref()
+                .map_or(REFUSED_CLAIM, |proof| proof.incarnation_for_test())
+        })
+        .collect();
+    let mut staged = Vec::new();
+    loop {
+        let step = coordinator
+            .stage_next_prepared_admission_with_disposition(&fixture.producers, &mut ingested2);
+        let more = step == Ok(true);
+        staged.push(step);
+        if !more {
+            break;
+        }
+    }
+    let counts = coordinator.joint_capture().adapter().joint_reentry_counts();
+    let left = predecessor_claims(coordinator.joint_capture().adapter()).saturating_sub(before);
+    (
+        claims,
+        staged,
+        (counts.incarnations, counts.quarantine_ends),
+        left,
+    )
+}
+
+/// The scene of [`quarantine_end_batch`] after the second quantum's
+/// real claim scan: the fixture, its ingested quantum, and the
+/// incarnation-0 claim count before the scan.
+fn quarantine_end_claimed(
+    pose: QuarantineEndPose,
+    order: &[&str],
+) -> (JointScene, IngestedRaw, usize) {
     let mut fixture = JointScene::from_held(
         HeldProviders::with_functions(1, &["C_SignInit", "C_GenerateKey"]),
         None,
@@ -249,7 +288,7 @@ fn quarantine_end_batch(pose: QuarantineEndPose, order: &[&str]) -> QuarantineEn
         }
     }
     let raw2 = fixture.prepare(order.len());
-    let (mut ingested2, _) = fixture.ingest(raw2);
+    let (ingested2, _) = fixture.ingest(raw2);
     let coordinator = &mut fixture.real.scene.coordinator;
     let before = predecessor_claims(coordinator.joint_capture().adapter());
     let mut steps = 0usize;
@@ -273,34 +312,60 @@ fn quarantine_end_batch(pose: QuarantineEndPose, order: &[&str]) -> QuarantineEn
                 .taint_image_for_test((image.task_cookie, image.exec_id));
         }
     }
-    let claims: Vec<u32> = coordinator
-        .prepared_semantic_batch()
-        .unwrap()
+    (fixture, ingested2, before)
+}
+
+/// The successor's birth follows stream order too: after the real
+/// claim scan, only admissions that are not the dead predecessor's
+/// may govern the image's birth, so a use that executed before the
+/// batch's new object proof never binds the successor's birth to the
+/// dead key (live: the reseeded feed's birth on the dead key left
+/// every successor call unconverted until the running re-arm
+/// discarded them). Returns the claim incarnations of the governing
+/// admissions, in batch order.
+fn quarantine_end_birth_governors(pose: QuarantineEndPose, order: &[&str]) -> Vec<u32> {
+    let (fixture, _, _) = quarantine_end_claimed(pose, order);
+    let coordinator = &fixture.real.scene.coordinator;
+    let batch = coordinator.prepared_semantic_batch().unwrap();
+    let governing = batch.birth_governing_tokens_for_test(coordinator.joint_capture().adapter());
+    batch
         .claims()
+        .filter(|(token, _)| governing.contains(token))
         .map(|(_, claim)| {
             claim
                 .as_ref()
                 .map_or(REFUSED_CLAIM, |proof| proof.incarnation_for_test())
         })
+        .collect()
+}
+
+#[test]
+fn joint_quarantine_end_birth_follows_the_successor_claim() {
+    use QuarantineEndPose::{Doom, Live};
+    let cases: [(&str, QuarantineEndPose, &[&str], &[u32]); 4] = [
+        (
+            "use first",
+            Doom,
+            &["C_SignInit", "C_GenerateKey", "C_SignInit"],
+            &[1, 1],
+        ),
+        (
+            "uses around the proof",
+            Doom,
+            &["C_SignInit", "C_SignInit", "C_GenerateKey", "C_SignInit"],
+            &[1, 1],
+        ),
+        ("uses alone", Doom, &["C_SignInit", "C_SignInit"], &[0, 0]),
+        ("live key", Live, &["C_SignInit", "C_GenerateKey"], &[0, 0]),
+    ];
+    let wrong: Vec<String> = cases
+        .iter()
+        .filter_map(|(case, pose, order, want)| {
+            let got = quarantine_end_birth_governors(*pose, order);
+            (got != *want).then(|| format!("{case}: governing claims {got:?}, want {want:?}"))
+        })
         .collect();
-    let mut staged = Vec::new();
-    loop {
-        let step = coordinator
-            .stage_next_prepared_admission_with_disposition(&fixture.producers, &mut ingested2);
-        let more = step == Ok(true);
-        staged.push(step);
-        if !more {
-            break;
-        }
-    }
-    let counts = coordinator.joint_capture().adapter().joint_reentry_counts();
-    let left = predecessor_claims(coordinator.joint_capture().adapter()).saturating_sub(before);
-    (
-        claims,
-        staged,
-        (counts.incarnations, counts.quarantine_ends),
-        left,
-    )
+    assert!(wrong.is_empty(), "birth governors: {wrong:#?}");
 }
 
 /// Quarantine-end keeps stream order through the real claim scan and

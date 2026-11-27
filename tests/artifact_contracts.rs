@@ -10785,7 +10785,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 17,
         parts: &[
-            "- `run --pause never` now stops descendants at first map (intended change from v0.7.1; opt-out planned after v0.8.0).",
+            "- `run --pause never` now stops descendants at first map (intended change from v0.7.1).",
         ],
         evidence: "0.7.2 Changed incl fold + watchdog claims",
     },
@@ -12687,7 +12687,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 13,
         parts: &[
-            "- Descendants in the run tree can be stopped briefly at a first unseen executable mapping even under `--pause never`.",
+            "- Descendants in the run tree can be stopped briefly at a first unseen executable mapping even under `--pause never`: one brief `SIGSTOP` per new file, which a job-control shell can see as `CLD_STOPPED`, and one `EINTR` to another blocked thread of the member is possible after the resume.",
         ],
         evidence: "upgrade notes; false notes removed",
     },
@@ -15311,31 +15311,50 @@ fn keyops_extract_units(scope: &[&str]) -> Vec<String> {
     units
 }
 
+fn keyops_raw_is_ordered(t: &str) -> bool {
+    let digits = t.chars().take_while(|c| c.is_ascii_digit()).count();
+    if digits == 0 {
+        return false;
+    }
+    let rest = &t[digits..];
+    rest.starts_with(". ") || rest.starts_with(") ")
+}
+
+fn keyops_raw_is_structural(line: &str) -> bool {
+    let t = line.trim_start();
+    t.starts_with('#')
+        || line.starts_with("<a ")
+        || t.starts_with("- ")
+        || t.starts_with("* ")
+        || t.starts_with("+ ")
+        || keyops_raw_is_ordered(t)
+        || t.starts_with('>')
+        || t.starts_with("```")
+}
+
 fn keyops_extract_units_forbidden(raw: &[&str], canon: &[String]) -> Vec<String> {
     let mut units = Vec::new();
-    let mut cur: Vec<&str> = Vec::new();
-    let mut mode: Option<char> = None;
+    let mut block: Vec<&str> = Vec::new();
+    let mut seg: Vec<&str> = Vec::new();
     for (line, canon_line) in raw.iter().zip(canon.iter()) {
         let text = canon_line.as_str();
         if line.trim().is_empty() || text.trim().is_empty() {
-            keyops_push_unit(&mut cur, &mut units);
-            mode = None;
-        } else if line.starts_with('#') || line.starts_with("<a ") {
-            keyops_push_unit(&mut cur, &mut units);
-            units.push(keyops_collapse(text));
-            mode = None;
-        } else if line.starts_with("- ") {
-            keyops_push_unit(&mut cur, &mut units);
-            cur.push(text);
-            mode = Some('b');
-        } else {
-            if mode != Some('b') && mode != Some('p') {
-                mode = Some('p');
+            keyops_push_unit(&mut seg, &mut units);
+            keyops_push_unit(&mut block, &mut units);
+        } else if keyops_raw_is_structural(line) {
+            keyops_push_unit(&mut seg, &mut units);
+            block.push(text);
+            let norm = keyops_collapse(text);
+            if !norm.is_empty() {
+                units.push(norm);
             }
-            cur.push(text);
+        } else {
+            block.push(text);
+            seg.push(text);
         }
     }
-    keyops_push_unit(&mut cur, &mut units);
+    keyops_push_unit(&mut seg, &mut units);
+    keyops_push_unit(&mut block, &mut units);
     units
 }
 

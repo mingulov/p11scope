@@ -123,13 +123,9 @@ def narrow(fact, width):
         return fact
     if fact[0] == "list_flags" and width == 8:
         return fact
-    # In-place downgrade (A′): the switch-gated selector narrows by
-    # value (a 0/1 bool survives every width); the raw switch flag is
-    # only meaningful at 32 bits and up (a byte-narrowed flag would
+    # In-place downgrade (A′): the raw switch flag is only
+    # meaningful at 32 bits and up (a byte-narrowed flag would
     # mis-test nonzero cells).
-    if fact[0] == "switch_gated":
-        mask = (1 << width) - 1
-        return ("switch_gated", fact[1] & mask, fact[2] & mask)
     if fact[0] == "switch_flag" and width >= 32:
         return fact
     if width == 64 or fact[0] in ("field", "object_field"):
@@ -3273,10 +3269,14 @@ class _SwitchConsumer(Consumer):
     the link cookie still names the downgraded semantic descriptor. The
     DESCRIPTORS lookups stay keyed by the cookie high word (the existing
     cookie-key proof covers them); this pass proves they sit on the
-    switch-unset side only: every lookup must carry ("switch", "unset")
-    in the joined must-facts, which holds exactly when no switch-set
-    path reaches it. The set arm's COUNT_ONLY content is reviewed and
-    runtime-tested, not proved here.
+    switch-unset side only: every lookup must be unreachable by any
+    feasible set-consistent path (switch evidence: one flag group over
+    a shared cell value, null-lookup-fail, armed-clear, and
+    proven-correlated diamonds). No joined switch must-facts exist:
+    a bypass join could dilute them below what the evidence still
+    proves, so the pass records edges only.
+    The set arm's COUNT_ONLY content is reviewed and runtime-tested,
+    not proved here.
     """
 
     def __init__(self, section, name, lines, calls, switch_pcs, identity):
@@ -3285,6 +3285,7 @@ class _SwitchConsumer(Consumer):
         self.switch_identity = identity
         self.flag_branches = {}
         self.armed_branches = {}
+        self.null_branches = {}
         self.stored_branches = {}
         self.stored_gating_loads = {}
 
@@ -3333,110 +3334,9 @@ class _SwitchConsumer(Consumer):
                 state[reg(match[1])] = ("scope_flags_masked", mask)
             elif old and old[0] == "stored_flag":
                 state[reg(match[1])] = ("stored_flag_masked", mask, old[2])
-        # Bitwise/arithmetic folding over a gated selector distributes
-        # over its set/unset values. The raw flag never folds (a masked
-        # flag would mis-test nonzero cells); only ==/!= 0 refines it.
-        if match := re.fullmatch(
-                r"([rw]\d+) (\+=|<<=|>>=|&=|\|=|\^=) ([rw]\d+|-?0x[0-9a-f]+)(?: ll)?",
-                self.text[pc]):
-            dst, op, src = match.groups()
-            old, amount = incoming.get(reg(dst)), value(incoming, src)
-            if (old and old[0] == "switch_gated" and amount and amount[0] == "constant"):
-                width = 32 if dst.startswith("w") else 64
-                mask = (1 << width) - 1
-                count = amount[1] & 63 if op in ("<<=", ">>=") else amount[1]
-                if op == "+=":
-                    folded = ((old[1] + count) & mask, (old[2] + count) & mask)
-                elif op == "<<=":
-                    folded = ((old[1] << count) & mask, (old[2] << count) & mask)
-                elif op == ">>=":
-                    folded = ((old[1] % (1 << width)) >> count, (old[2] % (1 << width)) >> count)
-                elif op == "&=":
-                    folded = (old[1] & count, old[2] & count)
-                elif op == "|=":
-                    folded = (old[1] | count, old[2] | count)
-                else:
-                    folded = (old[1] ^ count, old[2] ^ count)
-                state[reg(dst)] = ("switch_gated", folded[0] & mask, folded[1] & mask)
+        # The raw flag never folds (a masked flag would mis-test
+        # nonzero cells); only ==/!= 0 refines it.
         return state
-
-    @staticmethod
-    def merge_facts(previous, state):
-        merged = Consumer.merge_facts(previous, state)
-        if previous is None:
-            return merged
-        for key in previous.keys() & state.keys():
-            if key == ("switch",):
-                continue
-            kept = _SwitchConsumer._correlate(
-                previous[key], previous.get(("switch",)),
-                state[key], state.get(("switch",)))
-            if kept is not None:
-                merged[key] = kept
-        # The fixpoint re-delivers refined edges after the accumulated
-        # state already spans both sides: a gated selector grown from
-        # an earlier arrival must survive a re-arriving edge that has
-        # not learned it yet (single-predecessor re-visits), and a
-        # gated selector on a re-arriving edge must land even when the
-        # accumulated state learned it from another edge first. A
-        # conflicting present fact still kills it through _correlate.
-        # Soundness pin (review F2): these keeps preserve an
-        # already-built correlation across the asymmetric join; they
-        # never build one (only opposite-side constants do, in
-        # _correlate) and never override a conflicting present fact
-        # (that kills the gate and the joined fact stands). The
-        # ("switch",) side facts are excluded here and stay plain
-        # must-join. A gate kept where a stricter join would drop it
-        # can only refine a gated compare the accumulated state
-        # already spans; the entry-root verdicts built on these keeps
-        # were additionally audited consumer by consumer against the
-        # compiled objects, and the removal/polarity mutations pin
-        # that no verdict survives its switch wiring removed.
-        for key, fact in state.items():
-            if (key not in previous and key != ("switch",)
-                    and isinstance(fact, tuple) and fact and fact[0] == "switch_gated"):
-                merged[key] = fact
-        for key, fact in previous.items():
-            if (key not in state and key != ("switch",)
-                    and isinstance(fact, tuple) and fact and fact[0] == "switch_gated"):
-                merged[key] = fact
-        return merged
-
-    @staticmethod
-    def _correlate(first, first_side, second, second_side):
-        """Keep or build a switch-gated selector across one join.
-
-        A gated selector means "this value on set paths, that value on
-        unset paths". Two constants from opposite switch sides build
-        one; a gated selector meeting a re-arriving constant keeps its
-        correlation when the constant agrees with that side's value
-        (the fixpoint re-delivers refined edges after the accumulated
-        state already spans both sides, so without this the second
-        arrival would kill the correlation). Anything else returns
-        None and the joined fact stands. A gate that no longer
-        discriminates collapses to its constant.
-        """
-        consts = [fact for fact in (first, second)
-                  if isinstance(fact, tuple) and fact and fact[0] == "constant"]
-        gated = [fact for fact in (first, second)
-                 if isinstance(fact, tuple) and fact and fact[0] == "switch_gated"]
-        if len(consts) == 2 and len(gated) == 0:
-            sides = {first_side, second_side}
-            if sides != {("switch", "set"), ("switch", "unset")}:
-                return None
-            values = dict(((first_side, first[1]), (second_side, second[1])))
-            if values[("switch", "set")] == values[("switch", "unset")]:
-                return None
-            return ("switch_gated", values[("switch", "set")], values[("switch", "unset")])
-        if len(gated) == 1 and len(consts) == 1:
-            gate = gated[0]
-            const, side = (first, first_side) if consts[0] is first else (second, second_side)
-            if side == ("switch", "set") and const[1] == gate[1]:
-                return gate
-            if side == ("switch", "unset") and const[1] == gate[2]:
-                return gate
-            return None
-        return None
 
     def flow_edges(self, pc, before, after):
         branch = BRANCH.fullmatch(self.text[pc])
@@ -3451,20 +3351,22 @@ class _SwitchConsumer(Consumer):
             yield (successor, state)
 
     def _refine_switch(self, state, pc, branch, left, op, right, is_taken):
-        def set_edge(is_set):
-            state[("switch",)] = ("switch", "set" if is_set else "unset")
-
+        # Edge recording only: verdicts rest on the recorded
+        # flag/null/armed/stored edges (switch evidence), never on
+        # joined must-facts, which a bypass join can dilute.
         if left and left[0] == "result" and left[1] in self.switch_pcs and right == ("constant", 0):
-            # A failed switch lookup reads as unset (fail open).
-            if op == "==" and is_taken or op == "!=" and not is_taken:
-                set_edge(False)
+            # A failed switch lookup reads as unset (fail open): no row
+            # means the slot was never switched. Recorded for unset
+            # evidence alongside the flag branches.
+            if op in ("==", "!="):
+                target = D.relative_target(pc, self.text[pc])
+                fall = next(s for s in self.graph[pc] if s != target)
+                self.null_branches[pc] = target if op == "==" else fall
             return
         if left and left[0] == "switch_flag" and right == ("constant", 0) and op in ("==", "!="):
-            is_set = (op == "!=") == is_taken
             target = D.relative_target(pc, self.text[pc])
             fall = next(s for s in self.graph[pc] if s != target)
             self.flag_branches[pc] = (target, fall) if op == "!=" else (fall, target)
-            set_edge(is_set)
             return
         if (left and left[0] == "scope_flags_masked" and left[1] == 0x200
                 and right == ("constant", 0) and op in ("==", "!=")):
@@ -3473,15 +3375,12 @@ class _SwitchConsumer(Consumer):
             # switch read. Sound by the userspace arming invariant
             # (unarmed sessions never set a cell: downgrade refuses
             # when unarmed, maps start zeroed, replace clears), so
-            # the clear edge joins ("switch", "unset") exactly like a
+            # the clear edge counts as unset evidence exactly like a
             # live unset read. Any other mask or polarity establishes
             # nothing here and fails closed downstream.
-            is_clear = (op == "==") == is_taken
             target = D.relative_target(pc, self.text[pc])
             fall = next(s for s in self.graph[pc] if s != target)
             self.armed_branches[pc] = (fall, target) if op == "==" else (target, fall)
-            if is_clear:
-                set_edge(False)
             return
         if (left and left[0] == "stored_flag_masked" and left[1] == 0x100
                 and right == ("constant", 0) and op in ("==", "!=")):
@@ -3494,16 +3393,6 @@ class _SwitchConsumer(Consumer):
             self.stored_gating_loads[pc] = left[2]
             state[("stored",)] = ("stored", "set" if is_set else "unset")
             return
-        if (left and left[0] == "switch_gated" and right and right[0] == "constant"
-                and op in ("==", "!=")):
-            width = 32 if branch[1].startswith("w") else 64
-            sat_set = compare(left[1], op, right[1], width)
-            sat_unset = compare(left[2], op, right[1], width)
-            if sat_set and not sat_unset:
-                set_edge(is_taken)
-            elif sat_unset and not sat_set:
-                set_edge(not is_taken)
-            return
 
 
 def _capture_bit8(fact):
@@ -3515,16 +3404,13 @@ def _capture_bit8(fact):
     if fact[0] == "finite":
         bits = {(n >> 8) & 1 for n in fact[1]}
         return bits.pop() if len(bits) == 1 else None
-    if fact[0] == "switch_gated":
-        bits = {(fact[1] >> 8) & 1, (fact[2] >> 8) & 1}
-        return bits.pop() if len(bits) == 1 else None
     return None
 
 
 def _writes_reg(text, digits):
     """Whether a decoded instruction writes r<digits> (or w<digits>)."""
-    return re.search(rf"(?:^|\s)[rw]{digits}\b\s*(?:(?<!=)=(?!=)|\+=|-=|\*=|/=|&=|\|=|\^=|<<=|>>=)",
-                     text) is not None
+    return re.search(rf"(?:^|\s)[rw]{digits}\b\s*(?:(?<!=)=(?!=)|\+=|-=|\*=|/=|%=|&=|\|=|\^=|<<=|>>=|s>>=|s\*=|s/=|s%=)",
+                      text) is not None
 
 
 def owner_key_shape_contract(facts, begin_pc, identity, label):
@@ -3600,7 +3486,7 @@ def _require_rmw_preserves(consumer, facts, ops, label):
                 consumer.label(q) + label)
 
 
-def producer_store_contract(prog, consumer, facts, identity):
+def producer_store_contract(prog, consumer, facts, identity, evidence):
     """Prove the entry stores the switch-gated bit to START +0x100.
 
     Cross-probe flow, producer half: the entry's owned START row must
@@ -3609,12 +3495,11 @@ def producer_store_contract(prog, consumer, facts, identity):
     resolve the entry-observed bit. Three pins: the producing begin
     resolves its row by the owner key (pid_tgid + cookie low word +
     zero); every initial +0x100 store (value independent of +0x100
-    loads) writes the gated join over a diamond testing a correlated
-    set->1/unset->0 selector, with matching arm polarity; every
-    read-modify-write +0x100 store preserves bit 8 through a
-    straight-line mask chain and is dominated by an initial store. The
-    recorded flag branches must test one shared cell value, which is
-    what the selector correlation means.
+    loads) writes the gated join over a proven-correlated diamond with
+    matching arm polarity; every read-modify-write +0x100 store
+    preserves bit 8 through a straight-line mask chain and is dominated
+    by an initial store. Correlation comes from the shared switch
+    evidence, never from joined must-facts.
     Returns the producer inventory the tests pin.
     """
     label = consumer.name
@@ -3629,11 +3514,16 @@ def producer_store_contract(prog, consumer, facts, identity):
         match = STORE.fullmatch(text)
         if not match or match[1] != "32":
             continue
+        if match[3] == "+" and match[4] == "100":
+            # Unknown-poisonous store classification (B2 bypass-path):
+            # a +0x100 store whose address does not resolve might be
+            # the gated word with a diluted base; dropping it would
+            # evade the RMW/initial checks below.
+            require(address(facts.get(pc, {}), match[2], match[3], match[4]) is not None,
+                    consumer.label(pc) + ": producer +0x100 store resolves its address")
         if address(facts.get(pc, {}), match[2], match[3], match[4]) == ("owned", begin, 0x100):
             stores.append((pc, match[5]))
     require(stores, label + ": producer requires a START +0x100 store")
-    pcs = [pc for pc, _ in consumer.insns]
-    pos = {pc: i for i, pc in enumerate(pcs)}
     initial, rmw, diamonds = [], [], {}
     for store_pc, source in stores:
         kind, ops = _classify_capture_store(consumer, facts, store_pc, source, begin)
@@ -3647,137 +3537,69 @@ def producer_store_contract(prog, consumer, facts, identity):
         source = next(source for pc, source in stores if pc == store_pc)
         rv = "r" + re.fullmatch(r"[rw](\d+)", source).group(1) if re.fullmatch(r"[rw]\d+", source) else None
         val = facts.get(store_pc, {}).get(rv) if rv else ("constant", int(source, 16))
-        if val == ("switch_gated", 0x100, 0):
-            diamonds[store_pc] = {"diamond": None, "flag": None, "correlated": True}
-            continue
         require(isinstance(val, tuple) and val and val[0] == "finite"
                 and val[1] == frozenset({0, 0x100}),
                 consumer.label(store_pc) + ": producer stores the 0/0x100 join")
         digits = re.fullmatch(r"[rw](\d+)", source).group(1)
         rv = "r" + digits
         const_write = re.compile(rf"[rw]{digits} = (-?0x[0-9a-f]+)")
-        # Side evidence: the recorded flag branches testing the raw
-        # cell form one consistency group (same register, operator
-        # and zero comparison, same reaching cell load, no clobber on
-        # any path between). Feasible paths agree within the group;
-        # mixed set/unset evidence is infeasible and excluded below.
-        groups = {}
-        for fpc in prog.flag_branches:
-            fbranch = BRANCH.fullmatch(consumer.text[fpc])
-            if not fbranch:
-                continue
-            freg, fop, frhs = fbranch.groups()
-            if fop not in ("==", "!=") or frhs != "0x0":
-                continue
-            groups.setdefault((reg(freg), fop), []).append(fpc)
-        require(len(groups) == 1,
-                label + ": producer requires one flag consistency group")
-        (greg, _gop), members = next(iter(groups.items()))
-        gx = int(greg[1:])
-        members = sorted(members)
-        for first, second in zip(members, members[1:]):
-            between = [wpc for wpc, wtext in consumer.insns
-                       if _writes_reg(wtext, str(gx))
-                       and wpc in D.reachable(consumer.graph, [first])
-                       and second in D.reachable(consumer.graph, [wpc])]
-            require(not between,
-                    consumer.label(second) + ": producer flag group shares one cell value")
-            if gx <= 5:
-                calls_between = [wpc for wpc, wtext in consumer.insns
-                                 if wtext.startswith("call ")
-                                 and wpc in D.reachable(consumer.graph, [first])
-                                 and second in D.reachable(consumer.graph, [wpc])]
-                require(not calls_between,
-                        consumer.label(second) + ": producer flag group shares one cell value")
-        for fpc in members:
-            f_taken = D.relative_target(fpc, consumer.text[fpc])
-            f_falls = [s for s in consumer.graph.get(fpc, []) if s != f_taken]
-            require(len(f_falls) == 1 and f_falls[0] != f_taken,
-                    consumer.label(fpc) + ": producer flag branch splits")
         accepted = []
-        for dpc, dtext in consumer.insns:
-            branch = BRANCH.fullmatch(dtext)
-            if not branch:
-                continue
-            dreg, dop, drhs = branch.groups()
-            if dop not in ("==", "!=") or drhs != "0x0":
-                continue
-            taken = D.relative_target(dpc, dtext)
+        for dpc, proven in evidence["diamonds"].items():
+            taken = D.relative_target(dpc, consumer.text[dpc])
             falls = [s for s in consumer.graph.get(dpc, []) if s != taken]
-            if len(falls) != 1:
-                continue
             fall = falls[0]
-            reach_taken = set(D.reachable(consumer.graph, [taken]))
-            reach_fall = set(D.reachable(consumer.graph, [fall]))
+            reach_taken = set(_creach(consumer, [taken]))
+            reach_fall = set(_creach(consumer, [fall]))
             if store_pc not in reach_taken or store_pc not in reach_fall:
                 continue
-            # The diamond tests rX = rY & 1 with rY in {0, 1}: the two
-            # nearest rX definitions must be the mask and the move, in
-            # that order, with no call or branch crossed.
-            dx = reg(dreg)
-            touches = []
-            for q in reversed(pcs[:pos[dpc]]):
-                text = consumer.text[q]
-                if text.startswith("call ") or BRANCH.fullmatch(text) or text.startswith("goto "):
+            # Every reaching definition of the value register must be
+            # a plain const classified to exactly one arm; movs, loads,
+            # ops, calls and post-join overwrites fail closed.
+            writes = [wpc for wpc, wtext in consumer.insns
+                      if _writes_reg(wtext, digits)
+                      or (int(digits) <= 5 and wtext.startswith("call "))]
+            clean_defs = [wpc for wpc in writes
+                          if store_pc in _creach(
+                              consumer,
+                              [s for s in consumer.graph.get(wpc, []) if s != wpc],
+                              blocked=set(writes) - {wpc})]
+            arm_taken, arm_fall, usable = [], [], True
+            for wpc in clean_defs:
+                const = const_write.fullmatch(consumer.text[wpc])
+                if not const:
+                    usable = False
                     break
-                if _writes_reg(text, dx[1:]):
-                    touches.append((q, text))
-                    if len(touches) == 2:
-                        break
-            if len(touches) != 2:
-                continue
-            mask_match = re.fullmatch(r"[rw]\d+ &= (-?0x[0-9a-f]+)", touches[0][1])
-            mov_match = re.fullmatch(r"([rw]\d+) = ([rw]\d+)", touches[1][1])
-            if (not mask_match or mask_match[1] not in ("0x1", "0x01")
-                    or not mov_match or reg(mov_match[1]) != dx):
-                continue
-            ry = reg(mov_match[2])
-            ry_digits = ry[1:]
-            # The selector must already be correlated set->1/unset->0
-            # by the join analysis; a merely finite selector proves no
-            # correlation and fails closed.
-            if facts.get(dpc, {}).get(ry) != ("switch_gated", 1, 0):
-                continue
-            # No rY write strictly between the move and the store: the
-            # correlated value is the tested value.
-            mid = [q for q in range(touches[1][0] + 1, store_pc)
-                   if q in consumer.text and (_writes_reg(consumer.text[q], ry_digits)
-                                              or (int(ry_digits) <= 5
-                                                  and consumer.text[q].startswith("call ")))]
-            if mid:
-                continue
-            arm_taken, arm_fall, shadowed = [], [], False
-            for wpc, wtext in consumer.insns:
-                const = const_write.fullmatch(wtext)
-                if not const or store_pc not in D.reachable(consumer.graph, [wpc]):
-                    continue
-                in_taken, in_fall = wpc in reach_taken, wpc in reach_fall
+                in_taken = wpc in reach_taken and wpc not in reach_fall
+                in_fall = wpc in reach_fall and wpc not in reach_taken
                 if in_taken and not in_fall:
-                    arm_taken.append((wpc, int(const[1], 16) & 0xffffffff))
+                    arm_taken.append(int(const[1], 16) & 0xffffffff)
                 elif in_fall and not in_taken:
-                    arm_fall.append((wpc, int(const[1], 16) & 0xffffffff))
-                elif in_taken and in_fall:
-                    shadowed = True
-            if shadowed or len(arm_taken) > 1 or len(arm_fall) > 1:
+                    arm_fall.append(int(const[1], 16) & 0xffffffff)
+                elif wpc in reach_taken and wpc in reach_fall:
+                    usable = False
+                    break
+            if not usable or len(arm_taken) > 1 or len(arm_fall) > 1:
                 continue
             incoming = facts.get(dpc, {}).get(rv)
             pre = (incoming[1] & 0xffffffff
                    if isinstance(incoming, tuple) and incoming and incoming[0] == "constant"
                    else None)
-            const_taken = arm_taken[0][1] if arm_taken else pre
-            const_fall = arm_fall[0][1] if arm_fall else pre
+            const_taken = arm_taken[0] if arm_taken else pre
+            const_fall = arm_fall[0] if arm_fall else pre
             if const_taken is None or const_fall is None:
                 continue
-            if (const_taken == 0x100) != (dop == "!=") or (const_fall == 0x100) != (dop == "=="):
+            taken_is_set = proven["set_edge"] == taken
+            if (const_taken == 0x100) != taken_is_set or \
+                    (const_fall == 0x100) != (not taken_is_set):
                 continue
             accepted.append({"diamond": dpc, "taken_value": const_taken, "fall_value": const_fall,
-                             "selector": ry, "correlated": True})
+                             "selector": proven["selector"], "correlated": True})
             break
         require(accepted, consumer.label(store_pc) + ": producer join is switch-gated")
         diamonds[store_pc] = accepted[0]
     entry = consumer.insns[0][0]
     for store_pc in rmw:
-        require(store_pc not in D.reachable(consumer.graph, [entry], blocked=set(initial)),
+        require(store_pc not in _creach(consumer, [entry], blocked=set(initial)),
                 consumer.label(store_pc) + ": producer read-modify-write follows an initial store")
     return {"producer_begin": begin, "producer_key_base": key_base,
             "producer_initial_stores": sorted(initial),
@@ -3805,6 +3627,667 @@ def stored_handoff_contract(caller, facts, call_pc, identity):
             "handoff_resolvers": sorted(resolvers)}
 
 
+def _creach(consumer, starts, blocked=frozenset(), forbidden=frozenset()):
+    """Cached reachability over one consumer's static CFG.
+
+    Results are frozensets (callers must not mutate them) cached on
+    the consumer object, whose lifetime bounds the cache: mutants
+    rebuild consumers, so no stale entry can survive. Graph-only:
+    sound regardless of fixpoint facts.
+    """
+    key = (tuple(sorted(starts)), frozenset(blocked), frozenset(forbidden))
+    cache = consumer.__dict__.setdefault("_reach_cache", {})
+    hit = cache.get(key)
+    if hit is not None:
+        return hit
+    seen, pending = set(), list(starts)
+    blocked, forbidden = set(blocked), set(forbidden)
+    while pending:
+        pc = pending.pop()
+        if pc in seen or pc in blocked:
+            continue
+        seen.add(pc)
+        for successor in consumer.graph.get(pc, ()):
+            if (pc, successor) not in forbidden:
+                pending.append(successor)
+    result = frozenset(seen)
+    cache[key] = result
+    return result
+
+
+def _dominates(consumer, entry, dominator, node):
+    """Whether every entry->node path passes dominator (itself included)."""
+    return node not in _creach(consumer, [entry], blocked={dominator})
+
+
+def _writes_between(consumer, digits, lo, hi, follow_calls, exclude=()):
+    """Register writes strictly between lo and hi on some lo->hi path.
+
+    Calls count as clobbers for r1-r5 (caller-saved) when follow_calls
+    is set; r6+ survive calls per the BPF ABI. Endpoints and excluded
+    pcs (chain links) never count.
+    """
+    found = []
+    for wpc, wtext in consumer.insns:
+        if wpc == lo or wpc == hi or wpc in exclude:
+            continue
+        if _writes_reg(wtext, digits) or (follow_calls and wtext.startswith("call ")):
+            if (wpc in _creach(consumer, [lo])
+                    and hi in _creach(consumer, [wpc])):
+                found.append(wpc)
+    return found
+
+
+def flag_consistency_group(prog, consumer):
+    """The recorded flag branches testing one shared cell value.
+
+    Returns members plus set/unset edge targets. Feasible paths agree
+    within the group (same register, operator and zero comparison, no
+    clobber or clobbering call on any path between adjacent members),
+    so mixed set/unset evidence is infeasible and excluded downstream.
+    """
+    groups = {}
+    for fpc in prog.flag_branches:
+        fbranch = BRANCH.fullmatch(consumer.text[fpc])
+        if not fbranch:
+            continue
+        freg, fop, frhs = fbranch.groups()
+        if fop not in ("==", "!=") or frhs != "0x0":
+            continue
+        groups.setdefault((reg(freg), fop), []).append(fpc)
+    require(len(groups) == 1,
+            consumer.name + ": descriptor source producer evidence needs one flag group")
+    (greg, _gop), members = next(iter(groups.items()))
+    gx = int(greg[1:])
+    members = sorted(members)
+    entry = consumer.insns[0][0]
+    for fpc in members:
+        f_taken = D.relative_target(fpc, consumer.text[fpc])
+        f_falls = [s for s in consumer.graph.get(fpc, []) if s != f_taken]
+        require(len(f_falls) == 1 and f_falls[0] != f_taken,
+                consumer.label(fpc) + ": descriptor source producer flag branch splits")
+    # Every member must test the value of the same single cell load,
+    # executed once, fed by the single switch lookup: two loads could
+    # observe different values (concurrent switch), which would make
+    # mixed evidence feasible and the exclusion below unsound.
+    require(len(prog.switch_pcs) == 1,
+            consumer.name + ": descriptor source producer evidence needs one switch lookup")
+    (lookup,) = sorted(prog.switch_pcs)
+    loads = set()
+    for fpc in members:
+        writes = [wpc for wpc, wtext in consumer.insns
+                  if _writes_reg(wtext, str(gx))
+                  or (gx <= 5 and wtext.startswith("call "))]
+        clean = [wpc for wpc in writes
+                 if wpc in _creach(consumer, [entry])
+                 and fpc in _creach(
+                     consumer,
+                     [s for s in consumer.graph.get(wpc, []) if s != wpc],
+                     blocked=set(writes) - {wpc})]
+        require(len(clean) == 1,
+                consumer.label(fpc) + ": descriptor source producer group shares one cell load")
+        load = re.fullmatch(rf"[rw]{gx} = \*\(u32 \*\)\(r(\d+) \+ 0x0\)",
+                            consumer.text[clean[0]])
+        require(load is not None,
+                consumer.label(fpc) + ": descriptor source producer group shares one cell load")
+        loads.add(clean[0])
+        base_writes = [wpc for wpc, wtext in consumer.insns
+                       if _writes_reg(wtext, load[1])
+                       or (int(load[1]) <= 5 and wtext.startswith("call "))]
+        base_clean = [wpc for wpc in base_writes
+                      if wpc in _creach(consumer, [entry])
+                      and clean[0] in _creach(
+                          consumer,
+                          [s for s in consumer.graph.get(wpc, []) if s != wpc],
+                          blocked=set(base_writes) - {wpc})]
+        require(base_clean == [lookup],
+                consumer.label(fpc) + ": descriptor source producer load reads the lookup row")
+        require(clean[0] not in _creach(
+                consumer,
+                [s for s in consumer.graph.get(clean[0], []) if s != clean[0]]),
+                consumer.label(fpc) + ": descriptor source producer load executes once")
+    require(len(loads) == 1,
+            consumer.name + ": descriptor source producer group shares one cell load")
+    set_edges, unset_edges = set(), set()
+    for fpc in members:
+        set_target, unset_target = prog.flag_branches[fpc]
+        set_edges.add((fpc, set_target))
+        unset_edges.add((fpc, unset_target))
+    return {"members": members, "set_edges": set_edges, "unset_edges": unset_edges}
+
+
+def evidence_regions(graph, entry, set_edges, unset_edges):
+    """Partition reachability by switch evidence.
+
+    Returns (set_consistent, no_evidence): pcs reachable by a path
+    that traverses a set edge but no unset edge, and pcs reachable
+    avoiding every evidence edge. Mixed set/unset evidence is
+    infeasible by the consistency pins, so verdicts exclude it.
+    """
+    seen_set, seen_clean = set(), set()
+    pending = [(entry, False)]
+    seen = set()
+    while pending:
+        pc, has_set = pending.pop()
+        if (pc, has_set) in seen:
+            continue
+        seen.add((pc, has_set))
+        if has_set:
+            seen_set.add(pc)
+        else:
+            seen_clean.add(pc)
+        for successor in graph.get(pc, ()):
+            if (pc, successor) in unset_edges:
+                continue
+            pending.append((successor, has_set or (pc, successor) in set_edges))
+    return seen_set, seen_clean
+
+
+def _slot_calls_preserve(consumer, facts, slot, store_pc, reload_pc):
+    """Whether every call on any store->reload path preserves the slot.
+
+    Mirrors the checker's own call model (probe_read 0x70/0x72, memset,
+    scope_auth/capture_scalar/link_current_identity r1-outputs,
+    instance_return r2-output); unknown destinations or dynamic sizes
+    fail closed, strictly stronger than the checker's 512 default.
+    """
+    for q, text in consumer.insns:
+        if not text.startswith("call ") or q == store_pc or q == reload_pc:
+            continue
+        if not (q in _creach(consumer, [store_pc])
+                and reload_pc in _creach(consumer, [q])):
+            continue
+        state = facts.get(q, {})
+        output = None
+        if q in consumer.helper:
+            if text not in ("call 0x70", "call 0x72"):
+                continue
+            size = state.get("r2")
+            if not size or size[0] != "constant":
+                return False
+            output = ("r1", size[1])
+        else:
+            target = consumer.calls.get(q, "")
+            if target == "memset":
+                size = state.get("r3")
+                if not size or size[0] != "constant":
+                    return False
+                output = ("r1", size[1])
+            elif target.endswith("scope_auth") or target.endswith("capture_scalar"):
+                output = ("r1", 16)
+            elif target == "p11_link_current_identity":
+                output = ("r1", 16)
+            elif target == "p11_instance_return":
+                output = ("r2", 40)
+            else:
+                continue
+        pointer = state.get(output[0])
+        if not pointer:
+            return False
+        if pointer[0] != "stack":
+            continue
+        if pointer[1] < slot + 8 and slot < pointer[1] + output[1]:
+            return False
+    return True
+
+
+def _prove_diamond_lastwrite(consumer, facts, dpc, base, index):
+    """Last-write correlation rule for branch dpc.
+
+    Masked (rX = rY & 1 with the mask dominating the branch and a
+    move dominating the mask), direct (the branch tests the
+    register itself) and spill/reload shapes: every reaching last
+    write must be a 0/1 constant on an evidence-consistent side (0
+    never set-consistent, 1 never set-free). Proven against base
+    evidence only. Returns set/unset edges or None.
+    """
+    branch = BRANCH.fullmatch(consumer.text[dpc])
+    if not branch:
+        return None
+    dreg, dop, drhs = branch.groups()
+    if dop not in ("==", "!=") or drhs != "0x0":
+        return None
+    taken = D.relative_target(dpc, consumer.text[dpc])
+    falls = [s for s in consumer.graph.get(dpc, []) if s != taken]
+    if len(falls) != 1 or falls[0] == taken:
+        return None
+    dx = reg(dreg)
+    entry = consumer.insns[0][0]
+
+    def nearest(candidates, target):
+        """The unique candidate dominating target that no other
+        candidate strictly dominates (dominators chain, so the
+        nearest feeds; anything else fails closed)."""
+        dom = [q for q in candidates if _dominates(consumer, entry, q, target)]
+        near = [q for q in dom
+                if not any(other != q and _dominates(consumer, entry, q, other)
+                           for other in dom)]
+        return near[0] if len(near) == 1 else None
+
+    if dpc not in _creach(consumer, [entry]):
+        return None
+    ry = None
+    uses = None
+    mask = nearest(index.get(("mask", dx), []), dpc)
+    if mask is not None:
+        defs = {q: (kind, payload) for q, kind, payload in index.get(("def", dx), [])}
+        mov = nearest(list(defs), mask)
+    else:
+        mov = None
+    if mov is None:
+        # Direct shape: the branch tests the selector register
+        # itself; its reaching definitions must be 0/1 consts.
+        ry, uses = dx, [dpc]
+    elif defs[mov][0] == "mov":
+        ry = defs[mov][1]
+        uses = [mov]
+    else:
+        # Spill/reload chain: rX reloads a stack slot whose every
+        # reaching store wrote the same source register, with no
+        # overlapping store and no modeled call clobbering the slot
+        # between store and reload. Later clobbers cannot touch the
+        # tested value because use points are the stores themselves.
+        slot = defs[mov][1]
+        stores = [q for q, text in consumer.insns
+                  if re.fullmatch(rf"\*\(u64 \*\)\(r10 - 0x{-slot:x}\) = ([rw]\d+)", text)]
+        for q, text in consumer.insns:
+            store = re.fullmatch(
+                r"\*\(u(8|16|32|64) \*\)\(r10 - 0x([0-9a-f]+)\) = ([rw]\d+|-?0x[0-9a-f]+)",
+                text)
+            if not store or q in stores:
+                continue
+            width, offset = int(store[1]) // 8, -int(store[2], 16)
+            if offset >= slot + 8 or slot >= offset + width:
+                continue
+            if mov in _creach(consumer, [q]):
+                return None
+        uses = [q for q in stores
+                if q in _creach(consumer, [entry])
+                and mov in _creach(
+                    consumer,
+                    [s for s in consumer.graph.get(q, []) if s != q],
+                    blocked=set(stores) - {q})]
+        if not uses:
+            return None
+        if mov in _creach(consumer, [entry], blocked=set(stores)):
+            return None
+        sources = {reg(re.fullmatch(r"\*\(u64 \*\)\(r10 - 0x[0-9a-f]+\) = ([rw]\d+)",
+                                    consumer.text[q])[1]) for q in uses}
+        if len(sources) != 1:
+            return None
+        for store in uses:
+            if not _slot_calls_preserve(consumer, facts, slot, store, mov):
+                return None
+        ry = next(iter(sources))
+    if mask is not None and _writes_between(consumer, dx[1:], mov, dpc,
+                                            int(dx[1:]) <= 5, exclude=(mask,)):
+        return None
+    ry_digits = ry[1:]
+    writes = [wpc for wpc, wtext in consumer.insns
+              if _writes_reg(wtext, ry_digits)
+              or (int(ry_digits) <= 5 and wtext.startswith("call "))]
+    if not uses:
+        return None
+    set_edges, unset_edges = base["set_edges"], base["unset_edges"]
+    no_unset = _creach(consumer, [entry], forbidden=unset_edges)
+    no_set = _creach(consumer, [entry], forbidden=set_edges)
+    for use in uses:
+        if use in _creach(consumer, [entry], blocked=set(writes)):
+            return None
+        clean = [wpc for wpc in writes
+                 if wpc in _creach(consumer, [entry])
+                 and use in _creach(
+                     consumer,
+                     [s for s in consumer.graph.get(wpc, []) if s != wpc],
+                     blocked=set(writes) - {wpc})]
+        if not clean:
+            return None
+        for wpc in clean:
+            const = re.fullmatch(rf"[rw]{ry_digits} = (-?0x[0-9a-f]+)", consumer.text[wpc])
+            value = int(const[1], 16) & 0xffffffff if const else None
+            if value not in (0, 1):
+                return None
+            # A 0 needs unset evidence on every clean full path
+            # through it; a 1 needs set evidence. Either side missing
+            # (including no evidence at all) fails closed.
+            other = set(writes) - {wpc}
+            mid = [s for s in consumer.graph.get(wpc, []) if s != wpc]
+            tail = [use]
+            if value == 0:
+                reaches_use = use in _creach(
+                    consumer, mid, forbidden=unset_edges, blocked=other)
+                reaches_dpc = dpc in _creach(
+                    consumer, tail, forbidden=unset_edges)
+                if wpc in no_unset and reaches_use and reaches_dpc:
+                    return None
+            else:
+                reaches_use = use in _creach(
+                    consumer, mid, forbidden=set_edges, blocked=other)
+                reaches_dpc = dpc in _creach(
+                    consumer, tail, forbidden=set_edges)
+                if wpc in no_set and reaches_use and reaches_dpc:
+                    return None
+    if dop == "!=":
+        return {"diamond": dpc, "selector": ry, "set_edge": taken, "unset_edge": falls[0]}
+    return {"diamond": dpc, "selector": ry, "set_edge": falls[0], "unset_edge": taken}
+
+
+def _prove_diamond_product(consumer, facts, dpc, base):
+    """Product-graph rule: track the selector and its spill slots.
+
+    Forward reachability over (pc, selector value, slot values)
+    with values 0/1/unknown from entry. The falls value must be
+    unreachable while avoiding unset base evidence and the taken
+    value unreachable while avoiding set base evidence. Consts,
+    masks, spills, reloads and loop-carried values are exact;
+    anything untracked (loads, foreign registers, ALU on unknown,
+    calls clobbering r1-r5) widens to unknown and explores both
+    values, so the product over-approximates the true pairs and an
+    unreachable (dpc, value) is genuinely impossible. Stack slots
+    survive calls only where _slot_calls_preserve verifies every
+    reaching store->reload pair. Proven against base evidence
+    only. Returns set/unset edges or None.
+    """
+    branch = BRANCH.fullmatch(consumer.text[dpc])
+    if not branch:
+        return None
+    dreg, dop, drhs = branch.groups()
+    if dop not in ("==", "!=") or drhs != "0x0":
+        return None
+    taken = D.relative_target(dpc, consumer.text[dpc])
+    falls = [s for s in consumer.graph.get(dpc, []) if s != taken]
+    if len(falls) != 1 or falls[0] == taken:
+        return None
+    dx = reg(dreg)
+    digits = dx[1:]
+    entry = consumer.insns[0][0]
+    if dpc not in _creach(consumer, [entry]):
+        return None
+    const_assign = re.compile(rf"[rw]{digits} = (-?0x[0-9a-f]+)( ll)?")
+    same_mov = re.compile(rf"[rw]{digits} = [rw]{digits}")
+    mask_op = re.compile(rf"[rw]{digits} &= (-?0x[0-9a-f]+)")
+    # Slots that can influence dx at dpc: a reload matters where a
+    # path to dpc kills no intermediate dx value (masks and same
+    # moves preserve 0/1 and are transparent); stores of dx recurse
+    # to the reloads feeding them. Anything else widens to unknown,
+    # which is sound and dies at the next killing write.
+    kill = {q for q, text in consumer.insns
+            if _writes_reg(text or "", digits)
+            and not mask_op.fullmatch(text or "")
+            and not same_mov.fullmatch(text or "")}
+
+    def influences(target):
+        found = []
+        for q, text in consumer.insns:
+            load = LOAD.fullmatch(text or "")
+            if not load or load[1] not in (dx, "w" + digits) or load[2] != "64" \
+                    or load[3] != "10":
+                continue
+            mid = [s for s in consumer.graph.get(q, []) if s != q]
+            if target in _creach(consumer, mid, blocked=kill - {q}):
+                found.append((q, int(load[5], 16) * (1 if load[4] == "+" else -1)))
+        return found
+
+    slots = set()
+    for _q, slot in influences(dpc):
+        slots.add(slot)
+    while True:
+        extra = set()
+        for slot in slots:
+            for q, text in consumer.insns:
+                store = STORE.fullmatch(text or "")
+                if not store or store[1] != "64" or store[2] != "10" or store[5] != dx \
+                        or int(store[4], 16) * (1 if store[3] == "+" else -1) != slot:
+                    continue
+                for _r, other in influences(q):
+                    extra.add(other)
+        if extra <= slots:
+            break
+        slots |= extra
+    if len(slots) > 4:
+        return None
+    slots = sorted(slots)
+    actions = {}
+    for q, text in consumer.insns:
+        t = text or ""
+        br = BRANCH.fullmatch(t)
+        if br:
+            if reg(br[1]) == dx and br[3] == "0x0" and br[2] in ("==", "!="):
+                took = D.relative_target(q, t)
+                fell = [s for s in consumer.graph.get(q, []) if s != took]
+                if len(fell) != 1 or fell[0] == took:
+                    return None
+                actions[q] = ("split", br[2], took, fell[0])
+            else:
+                actions[q] = ("both",)
+            continue
+        const = const_assign.fullmatch(t)
+        if const:
+            value = int(const[1], 16) & (0xffffffff if t[0] == "w" else 0xffffffffffffffff)
+            actions[q] = ("const", value if value in (0, 1) else None)
+            continue
+        mask = mask_op.fullmatch(t)
+        if mask:
+            actions[q] = ("maskbit", int(mask[1], 16) & 1)
+            continue
+        if same_mov.fullmatch(t):
+            actions[q] = ("same",)
+            continue
+        load = LOAD.fullmatch(t)
+        if load and load[1] in (dx, "w" + digits) and load[3] == "10":
+            off = int(load[5], 16) * (1 if load[4] == "+" else -1)
+            actions[q] = ("reload", off) if load[2] == "64" and off in slots else ("top",)
+            continue
+        if _writes_reg(t, digits):
+            actions[q] = ("top",)
+            continue
+        if t.startswith("call "):
+            actions[q] = ("top",) if int(digits) <= 5 else ("same",)
+            continue
+        store = STORE.fullmatch(t)
+        if store and store[2] == "10":
+            width, off = int(store[1]) // 8, \
+                int(store[4], 16) * (1 if store[3] == "+" else -1)
+            hits = [s for s in slots if off < s + 8 and s < off + width]
+            if hits:
+                if width == 8 and store[5] == dx:
+                    kind = ("dx",)
+                elif width == 8 and re.fullmatch(r"-?0x[0-9a-f]+", store[5] or ""):
+                    value = int(store[5], 16) & 0xffffffffffffffff
+                    kind = ("const", value if value in (0, 1) else None)
+                else:
+                    kind = ("top",)
+                actions[q] = ("store", hits, kind)
+                continue
+        actions[q] = ("same",)
+    for slot in slots:
+        stores, reloads = [], []
+        for q, text in consumer.insns:
+            store = STORE.fullmatch(text or "")
+            # Only value-carrying stores need call preservation; a
+            # foreign-register store widens the slot to unknown,
+            # which no call can invalidate.
+            if store and store[1] == "64" and store[2] == "10" and \
+                    int(store[4], 16) * (1 if store[3] == "+" else -1) == slot and \
+                    (store[5] == dx or re.fullmatch(r"-?0x[0-9a-f]+", store[5] or "")):
+                stores.append(q)
+            load = LOAD.fullmatch(text or "")
+            if load and load[1] in (dx, "w" + digits) and load[2] == "64" \
+                    and load[3] == "10" and int(load[5], 16) \
+                    * (1 if load[4] == "+" else -1) == slot:
+                reloads.append(q)
+        for store_pc in stores:
+            reached = _creach(consumer, [store_pc])
+            for reload_pc in reloads:
+                if reload_pc in reached and not _slot_calls_preserve(
+                        consumer, facts, slot, store_pc, reload_pc):
+                    return None
+
+    def successors(values, action):
+        """Successor value tuples (index 0 tracks dx itself)."""
+        kind = action[0]
+        if kind == "const":
+            if action[1] is not None:
+                return {(action[1],) + values[1:]}
+            return {(0,) + values[1:], (1,) + values[1:]}
+        if kind == "maskbit":
+            return {((0 if values[0] == 0 else action[1]),) + values[1:]}
+        if kind == "reload":
+            slot_value = values[1 + slots.index(action[1])]
+            return {(slot_value,) + values[1:]}
+        if kind == "top":
+            return {(v,) + values[1:] for v in (0, 1)}
+        if kind == "store":
+            _label, hits, skind = action
+            if skind[0] == "dx":
+                repl = (values[0],)
+            elif skind[0] == "const" and skind[1] is not None:
+                repl = (skind[1],)
+            else:
+                repl = (0, 1)
+            current = {values}
+            for h in hits:
+                idx = 1 + slots.index(h)
+                current = {v[:idx] + (r,) + v[idx + 1:] for v in current for r in repl}
+            return current
+        return {values}
+
+    def reachable(forbidden):
+        seen = set()
+        stack = [(entry,) + tuple(values)
+                 for values in _product_values(len(slots) + 1)]
+        while stack:
+            state = stack.pop()
+            if state in seen:
+                continue
+            seen.add(state)
+            pc, values = state[0], state[1:]
+            action = actions[pc]
+            for next_values in successors(values, action):
+                if action[0] == "split":
+                    _split, op, took, fell = action
+                    dest = took if (next_values[0] == 1) == (op == "!=") else fell
+                    if (pc, dest) not in forbidden:
+                        stack.append((dest,) + next_values)
+                else:
+                    for dest in consumer.graph.get(pc, []):
+                        if (pc, dest) not in forbidden:
+                            stack.append((dest,) + next_values)
+        return seen
+
+    # Value-side obligations, independent of taken/falls polarity: a
+    # 0 must be unreachable while avoiding unset evidence and a 1
+    # while avoiding set evidence.
+    fell = reachable(base["unset_edges"])
+    if any(pc == dpc and values[0] == 0 for pc, *values in fell):
+        return None
+    took = reachable(base["set_edges"])
+    if any(pc == dpc and values[0] == 1 for pc, *values in took):
+        return None
+    if dop == "!=":
+        return {"diamond": dpc, "selector": dx, "set_edge": taken, "unset_edge": falls[0]}
+    return {"diamond": dpc, "selector": dx, "set_edge": falls[0], "unset_edge": taken}
+
+
+def _product_values(count):
+    """All 0/1 tuples of length count (unknown widens to both)."""
+    if count == 1:
+        yield from ((0,), (1,))
+        return
+    for rest in _product_values(count - 1):
+        yield (0,) + rest
+        yield (1,) + rest
+
+
+def prove_diamond_correlation(consumer, facts, dpc, base, index):
+    """Prove branch dpc tests a set-correlated 0/1 selector.
+
+    Either rule suffices (a disjunction of sound proofs): the
+    last-write rule for masked/direct/spill shapes, or the product
+    rule tracking the selector and its spill slots across loops.
+    Diamonds prove against flag/null/armed base evidence only,
+    never each other, so there is no circularity. Returns set/unset
+    edges or None.
+    """
+    proven = _prove_diamond_lastwrite(consumer, facts, dpc, base, index)
+    if proven is not None:
+        return proven
+    return _prove_diamond_product(consumer, facts, dpc, base)
+
+
+def switch_evidence(prog, consumer, facts):
+    """Set/unset evidence edges plus reachability regions for verdicts.
+
+    Flag group (same cell), null-lookup-fail (no row means unset),
+    armed-clear (unarmed means unset by the arming invariant) and
+    every proven-correlated diamond. Mixed set/unset evidence is
+    infeasible by the pins above, so verdicts exclude it.
+    """
+    group = flag_consistency_group(prog, consumer)
+    set_edges = set(group["set_edges"])
+    unset_edges = set(group["unset_edges"])
+    for npc, fail in prog.null_branches.items():
+        unset_edges.add((npc, fail))
+    for apc, (_armed, clear) in prog.armed_branches.items():
+        unset_edges.add((apc, clear))
+    base = {"set_edges": set_edges, "unset_edges": unset_edges}
+    index = {}
+    for q, text in consumer.insns:
+        mask = re.fullmatch(r"([rw]\d+) &= 0x1", text)
+        if mask:
+            index.setdefault(("mask", reg(mask[1])), []).append(q)
+            continue
+        mov = re.fullmatch(r"([rw]\d+) = ([rw]\d+)", text)
+        if mov:
+            index.setdefault(("def", reg(mov[1])), []).append((q, "mov", reg(mov[2])))
+            continue
+        put = re.fullmatch(r"([rw]\d+) = \*\(u64 \*\)\(r10 - 0x([0-9a-f]+)\)", text)
+        if put:
+            index.setdefault(("def", reg(put[1])), []).append((q, "reload", -int(put[2], 16)))
+    diamonds = {}
+    for dpc, _ in consumer.insns:
+        proven = prove_diamond_correlation(consumer, facts, dpc, base, index)
+        if proven is not None:
+            diamonds[dpc] = proven
+    for dpc, proven in diamonds.items():
+        set_edges.add((dpc, proven["set_edge"]))
+        unset_edges.add((dpc, proven["unset_edge"]))
+    entry = consumer.insns[0][0]
+    region, no_evidence = evidence_regions(consumer.graph, entry, set_edges, unset_edges)
+    return {"diamonds": diamonds, "set_edges": set_edges, "unset_edges": unset_edges,
+            "flag_members": group["members"], "set_region": region,
+            "no_evidence": no_evidence}
+
+
+def set_exclusive_readers(consumer, evidence):
+    """Argument readers on code only a set-consistent path reaches.
+
+    A pc is set-exclusive when some feasible set-consistent path
+    reaches it and no path avoiding every set edge does. Returns
+    (pc, kind, target) triples like set_arm_argument_reads.
+    """
+    entry = consumer.insns[0][0]
+    clean = _creach(consumer, [entry], forbidden=evidence["set_edges"])
+    reads = set()
+    for pc in evidence["set_region"]:
+        if pc in clean:
+            continue
+        target = consumer.calls.get(pc, "")
+        if any(target.endswith(suffix) for suffix in ARGUMENT_READER_SUFFIXES):
+            reads.add((pc, "internal", target))
+        if pc in consumer.helper and consumer.text[pc] in USER_READ_HELPERS:
+            reads.add((pc, "helper", consumer.text[pc]))
+    return reads
+
+
+def require_unset_placed(consumer, evidence, pc, label):
+    """Pin pc off every feasible set-consistent path, with evidence."""
+    require(pc not in evidence["set_region"],
+            label + ": descriptor source reaches only via unset evidence")
+    require(pc not in evidence["no_evidence"],
+            label + ": descriptor source reaches without switch evidence")
+
+
 def descriptor_source_contract(consumer, variant, blocks, initial=None, outlined=False,
                                gate="live"):
     """Prove the switch-gated descriptor source of one consumer.
@@ -3812,20 +4295,25 @@ def descriptor_source_contract(consumer, variant, blocks, initial=None, outlined
     Every DESCRIPTORS lookup must be keyed by the cookie high word on
     the narrowing-off side only. Live-gated consumers (entries) read
     the switch cell, with the armed short-circuit as an explicitly
-    allowed shape: the joined must-facts at the lookup must carry
-    ("switch", "unset"), which a switch-set path reaching the lookup
-    would kill. Stored-gated consumers (returns) resolve the entry's
-    START-stored bit instead and must not read the live cell at all:
-    the joined must-facts must carry ("stored", "unset"). The object
-    marker joins the same
-    inventory: every object_marker_for call must sit on the unset
-    side too, and every in-consumer OBJECT_DESCRIPTORS lookup is
-    reported and must not be cookie-keyed off the unset side. Code
-    reachable only via a set edge must read no call arguments.
-    Returns the switch inventory the tests pin.
+    allowed shape: every lookup, marker call and cookie-keyed object
+    use must be unreachable by any feasible set-consistent path and
+    must carry switch evidence. Stored-gated consumers (returns)
+    resolve the entry's START-stored bit instead and must not read
+    the live cell at all: the joined must-facts must carry ("stored",
+    "unset"). Code reachable only via a set edge must read no call
+    arguments. Returns the switch inventory the tests pin.
     """
     facts0 = consumer.facts(initial)
     identity = getattr(consumer, "identity", (consumer.section, consumer.name))
+    # Unknown-poisonous lookup classification (B2 bypass-path): every
+    # reachable helper lookup must resolve its map. A bypass join
+    # diluting r1 below a known map would otherwise drop the site
+    # from every check set below and evade silently.
+    for call_pc, call_text in consumer.insns:
+        if call_pc in consumer.helper and call_text == "call 0x1" and call_pc in facts0:
+            r1 = facts0[call_pc].get("r1")
+            require(isinstance(r1, tuple) and r1 and r1[0] == "map",
+                    consumer.label(call_pc) + ": helper lookup resolves its map")
     switches = [pc for pc, text in consumer.insns
                 if pc in consumer.helper and text == "call 0x1"
                 and facts0.get(pc, {}).get("r1") == ("map", "SLOT_COUNT_ONLY")]
@@ -3844,12 +4332,13 @@ def descriptor_source_contract(consumer, variant, blocks, initial=None, outlined
     prog = _SwitchConsumer(consumer.section, consumer.name, consumer.lines, consumer.calls,
                            set(switches), identity)
     facts = prog.facts(initial)
-    # Live gates establish ("switch", "unset") (live reads plus the
-    # armed short-circuit edge); stored gates establish ("stored",
-    # "unset") from the START capture word.
-    gate_key = ("stored",) if gate == "stored" else ("switch",)
-    gate_off = ("stored", "unset") if gate == "stored" else ("switch", "unset")
+    # Live verdicts rest on switch evidence (flag group, null-fail,
+    # armed-clear and proven-correlated diamonds). Stored gates
+    # establish ("stored", "unset") from the START capture word.
+    gate_key = ("stored",)
+    gate_off = ("stored", "unset")
     gate_branches = prog.stored_branches if gate == "stored" else prog.flag_branches
+    evidence = switch_evidence(prog, consumer, facts) if gate == "live" else None
     stored_rmw = []
     if gate == "stored":
         # The gated word is entry-written and return-read. A stored
@@ -3861,6 +4350,9 @@ def descriptor_source_contract(consumer, variant, blocks, initial=None, outlined
             if not match or match[1] != "32":
                 continue
             addr = address(facts.get(pc, {}), match[2], match[3], match[4])
+            if match[3] == "+" and match[4] == "100":
+                require(addr, consumer.label(pc)
+                        + ": stored +0x100 store resolves its address")
             if not addr or addr[0] != "owned" or addr[2] != 0x100:
                 continue
             kind, ops = _classify_capture_store(consumer, facts, pc, match[5], addr[1])
@@ -3874,8 +4366,11 @@ def descriptor_source_contract(consumer, variant, blocks, initial=None, outlined
                and facts0.get(pc, {}).get("r1") == ("map", "DESCRIPTORS")]
     require(lookups, consumer.name + ": descriptor source requires a DESCRIPTORS read")
     for pc in lookups:
-        require(facts.get(pc, {}).get(gate_key) == gate_off,
-                consumer.label(pc) + ": descriptor source joins the count-only arm")
+        if gate == "stored":
+            require(facts.get(pc, {}).get(gate_key) == gate_off,
+                    consumer.label(pc) + ": descriptor source joins the count-only arm")
+        else:
+            require_unset_placed(consumer, evidence, pc, consumer.label(pc))
     obj_lookups = [pc for pc, text in consumer.insns
                    if pc in consumer.helper and text == "call 0x1"
                    and facts0.get(pc, {}).get("r1") == ("map", "OBJECT_DESCRIPTORS")]
@@ -3888,26 +4383,39 @@ def descriptor_source_contract(consumer, variant, blocks, initial=None, outlined
         # least not be keyed by the live cookie: that combination —
         # cookie-keyed and set-reaching — would bypass the marker.
         key = stack_read(facts0.get(pc, {}), facts0.get(pc, {}).get("r2"), 4)
-        placed = facts.get(pc, {}).get(gate_key) == gate_off
+        if gate == "stored":
+            placed = facts.get(pc, {}).get(gate_key) == gate_off
+        else:
+            placed = (pc not in evidence["set_region"]
+                      and pc not in evidence["no_evidence"])
         require(placed or key != ("high", identity),
                 consumer.label(pc) + ": descriptor source (OBJECT_DESCRIPTORS) is cookie-keyed off the unset side")
     marker_calls = [pc for pc, target in consumer.calls.items()
                     if target.endswith("object_marker_for")]
     for pc in marker_calls:
-        require(facts.get(pc, {}).get(gate_key) == gate_off,
-                consumer.label(pc) + ": descriptor source (object_marker_for) joins the count-only arm")
+        if gate == "stored":
+            require(facts.get(pc, {}).get(gate_key) == gate_off,
+                    consumer.label(pc) + ": descriptor source (object_marker_for) joins the count-only arm")
+        else:
+            require_unset_placed(consumer, evidence, pc, consumer.label(pc))
     exits = {pc for pc, text in consumer.insns if text == "exit"}
     live_set = [pc for pc, (set_target, _) in gate_branches.items()
                 if exits & D.reachable(consumer.graph, [set_target])]
     require(live_set, consumer.name + ": descriptor source set arm reaches no exit")
-    set_reads = set_arm_argument_reads(consumer, prog, gate_branches)
+    if gate == "stored":
+        set_reads = set_arm_argument_reads(consumer, prog, gate_branches)
+    else:
+        set_reads = set_exclusive_readers(consumer, evidence)
     require(not set_reads,
             consumer.name + ": descriptor source set arm reads arguments: "
             + ", ".join(f"{pc} {kind} {target}" for pc, kind, target in sorted(set_reads)))
-    producer = producer_store_contract(prog, consumer, facts, identity) if gate == "live" else {}
+    producer = producer_store_contract(prog, consumer, facts, identity, evidence) \
+        if gate == "live" else {}
     return {"descriptor_source": "count_only_gated", "switch_lookups": switches,
             "flag_branches": sorted(prog.flag_branches), "descriptors_lookups": lookups,
             "object_marker_lookups": obj_lookups, "object_marker_calls": marker_calls,
+            "diamonds": {dpc: dict(proven) for dpc, proven in sorted(evidence["diamonds"].items())}
+            if evidence is not None else {},
             "set_arm_argument_reads": sorted(set_reads),
             "stored_branches": sorted(prog.stored_branches),
             "stored_gating_loads": dict(prog.stored_gating_loads),

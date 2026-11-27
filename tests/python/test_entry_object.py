@@ -2418,6 +2418,189 @@ class EntryObjectTests(unittest.TestCase):
                                                re.sub(r"(-?0x[0-9a-f]+)$", f"{bad:#x}",
                                                       mask_text)))
 
+    def test_bypass_path_cannot_dilute_a_lookup_off_the_check_set(self):
+        """A set-side bypass onto a lookup must fail, never evade (B2).
+
+        Retargeting a set-consistent edge onto a DESCRIPTORS lookup
+        either lands the lookup in the set region or dilutes its map
+        identity at the join. Both must fail closed: an unclassified
+        helper lookup is rejected, never silently unchecked.
+        """
+        consumer, _, _, _ = consumer_case("unsafe", "p11_entry")
+        report = descriptor_source_case("unsafe", "p11_entry")
+        branches = [(dpc, consumer.text[dpc]) for dpc, entry in report["diamonds"].items()
+                    if CHECKER["D"].relative_target(dpc, consumer.text[dpc]) == entry["set_edge"]]
+        self.assertTrue(branches, "a taken-set diamond feeds the bypass sweep")
+        for diamond, old in branches:
+            reg = CHECKER["BRANCH"].fullmatch(old)[1]
+            for lookup in report["descriptors_lookups"]:
+                off = lookup - diamond - 1
+                new = f"if {reg} != 0x0 goto +{off:#x}" if off >= 0 else f"if {reg} != 0x0 goto -{-off:#x}"
+                if new == old:
+                    continue
+                with self.subTest(diamond=diamond, lookup=lookup), \
+                        self.assertRaisesRegex(RuntimeError, "resolves its map|descriptor source"):
+                    descriptor_source_case(
+                        "unsafe", "p11_entry",
+                        mutate(OBJECTS["unsafe"], consumer.name, diamond, old, new))
+
+    def test_selector_clobber_kills_every_live_diamond(self):
+        """Unknown on any load-bearing diamond input fails the proof.
+
+        Clobbering any reaching definition of a load-bearing
+        diamond's selector (a const source, a spill reload, or the
+        mask itself forced to a constant) must fail closed: the value
+        is no longer evidence-correlated. Load-bearing means removing
+        the diamond's edges moves a checked lookup into the set
+        region (or the diamond gates a producer store); redundant
+        downstream diamonds are skipped. Mask pcs and reaching writes
+        are derived from the checker's own graph, never hardcoded. A
+        mask forced to its unset-side value may pass (forcing the
+        safe side preserves the property); every other direction
+        kills.
+        """
+        for variant in OBJECTS:
+            names = ["p11_entry"] if variant == "default" else [
+                "p11_entry", "p11_entry_ia32", "p11_entry_template",
+                "p11_entry_template_pair", "p11_entry_template_types"]
+            for name in names:
+                consumer, initial, _, _ = consumer_case(variant, name)
+                report = descriptor_source_case(variant, name)
+                facts0 = consumer.facts(initial)
+                identity = getattr(consumer, "identity", (consumer.section, consumer.name))
+                switches = [pc for pc, text in consumer.insns
+                            if pc in consumer.helper and text == "call 0x1"
+                            and facts0.get(pc, {}).get("r1") == ("map", "SLOT_COUNT_ONLY")]
+                prog = CHECKER["_SwitchConsumer"](
+                    consumer.section, consumer.name, consumer.lines, consumer.calls,
+                    set(switches), identity)
+                facts = prog.facts(initial)
+                evidence = CHECKER["switch_evidence"](prog, consumer, facts)
+                group = CHECKER["flag_consistency_group"](prog, consumer)
+                base_set = set(group["set_edges"])
+                base_unset = set(group["unset_edges"])
+                for npc, fail in prog.null_branches.items():
+                    base_unset.add((npc, fail))
+                for apc, (_armed, clear) in prog.armed_branches.items():
+                    base_unset.add((apc, clear))
+                entry = consumer.insns[0][0]
+                lookups = list(report["descriptors_lookups"])
+                for pc in report["object_marker_lookups"]:
+                    key = CHECKER["stack_read"](facts0.get(pc, {}),
+                                               facts0.get(pc, {}).get("r2"), 4)
+                    if key == ("high", identity):
+                        lookups.append(pc)
+                for pc, target in consumer.calls.items():
+                    if target.endswith("object_marker_for"):
+                        lookups.append(pc)
+                producer_needed = {entry["diamond"]
+                                   for entry in report["producer_diamonds"].values()}
+                bearing = 0
+                for dpc, proven in sorted(report["diamonds"].items()):
+                    if dpc in producer_needed:
+                        load_bearing = True
+                    else:
+                        set_edges = set(evidence["set_edges"]) - (
+                            {(dpc, proven["set_edge"])} - base_set)
+                        unset_edges = set(evidence["unset_edges"]) - (
+                            {(dpc, proven["unset_edge"])} - base_unset)
+                        region, no_evidence = CHECKER["evidence_regions"](
+                            consumer.graph, entry, set_edges, unset_edges)
+                        load_bearing = any(pc in region or pc in no_evidence for pc in lookups)
+                    if not load_bearing:
+                        continue
+                    bearing += 1
+                    branch = CHECKER["BRANCH"].fullmatch(consumer.text[dpc])
+                    digits = CHECKER["reg"](branch[1])[1:]
+                    writes = [wpc for wpc, wtext in consumer.insns
+                              if CHECKER["_writes_reg"](wtext, digits)]
+                    masks = [wpc for wpc in writes
+                             if consumer.text[wpc].endswith("& 0x1")
+                             and wpc < dpc and dpc in CHECKER["_creach"](
+                                 consumer,
+                                 [s for s in consumer.graph.get(wpc, []) if s != wpc],
+                                 blocked=set(writes) - {wpc})]
+                    use = masks[0] if masks else dpc
+                    blocked = set(writes) - ({use} if masks else set())
+                    reaching = [wpc for wpc in writes if wpc != use and use in CHECKER["_creach"](
+                        consumer, [s for s in consumer.graph.get(wpc, []) if s != wpc],
+                        blocked=blocked - {wpc})]
+                    for wpc in reaching:
+                        old = consumer.text[wpc]
+                        reg = "r" + digits
+                        src = next(s for s in ("r1", "r2", "r3", "r4", "r5")
+                                   if s != reg and f"{reg} = {s}" != old)
+                        new = f"{reg} = {src}"
+                        with self.subTest(variant=variant, consumer=name, diamond=dpc,
+                                          clobber=wpc), \
+                                self.assertRaisesRegex(RuntimeError, "descriptor source"):
+                            descriptor_source_case(
+                                variant, name,
+                                mutate(OBJECTS[variant], consumer.name, wpc, old, new))
+                    for mask in masks:
+                        old = consumer.text[mask]
+                        reg = old.split()[0]
+                        kills = 0
+                        for const in ("0x0", "0x1"):
+                            with self.subTest(variant=variant, consumer=name, diamond=dpc,
+                                              mask=mask, force=const):
+                                try:
+                                    descriptor_source_case(
+                                        variant, name, mutate(
+                                            OBJECTS[variant], consumer.name, mask, old,
+                                            f"{reg} = {const}"))
+                                except RuntimeError:
+                                    kills += 1
+                        self.assertGreaterEqual(
+                            kills, 1,
+                            f"{variant} {name}:{mask} feeds diamond {dpc} but neither "
+                            "forced constant kills the proof")
+                self.assertGreaterEqual(
+                    bearing, 1, f"{variant} {name} pins no load-bearing diamond")
+
+    def test_diluted_store_base_cannot_evict_a_producer_store(self):
+        """A +0x100 store with a diluted base fails closed (B2).
+
+        Clobbering the reaching definition of a producer store's base
+        register must not silently drop the store from the RMW/initial
+        checks: an unresolved +0x100 address is rejected, never
+        skipped. Base pcs are derived from the checker's own graph.
+        """
+        for variant in OBJECTS:
+            names = ["p11_entry"] if variant == "default" else [
+                "p11_entry", "p11_entry_ia32", "p11_entry_template",
+                "p11_entry_template_pair", "p11_entry_template_types"]
+            for name in names:
+                consumer, _, _, _ = consumer_case(variant, name)
+                report = descriptor_source_case(variant, name)
+                for store in report["producer_initial_stores"][:1]:
+                    base = CHECKER["STORE"].fullmatch(consumer.text[store])[2]
+                    writes = [wpc for wpc, wtext in consumer.insns
+                              if CHECKER["_writes_reg"](wtext, base)]
+                    reaching = [wpc for wpc in writes if store in CHECKER["_creach"](
+                        consumer, [s for s in consumer.graph.get(wpc, []) if s != wpc],
+                        blocked=set(writes) - {wpc})]
+                    self.assertTrue(reaching, f"{variant} {name}:{store} base has a reaching def")
+                    for wpc in reaching:
+                        old = consumer.text[wpc]
+                        src = next(s for s in ("r1", "r2", "r3", "r4", "r5")
+                                   if s != "r" + base and f"r{base} = {s}" != old)
+                        with self.subTest(variant=variant, consumer=name, store=store,
+                                          clobber=wpc), \
+                                self.assertRaisesRegex(RuntimeError, "resolves its address"):
+                            descriptor_source_case(
+                                variant, name,
+                                mutate(OBJECTS[variant], consumer.name, wpc, old,
+                                       f"r{base} = {src}"))
+                with self.subTest(variant=variant, consumer=name, control="all stores removed"):
+                    mutant = OBJECTS[variant]
+                    for pc, text in consumer.insns:
+                        match = CHECKER["STORE"].fullmatch(text)
+                        if match and match[1] == "32" and match[3] == "+" and match[4] == "100":
+                            mutant = mutate(mutant, consumer.name, pc, text, "r0 = 0x0")
+                    with self.assertRaisesRegex(RuntimeError, "requires a START \\+0x100 store"):
+                        descriptor_source_case(variant, name, mutant)
+
     def test_slot_count_only_set_arm_reads_no_arguments(self):
         """Every consumer's switch-set arm reads no call arguments.
 
@@ -2605,20 +2788,28 @@ class EntryObjectTests(unittest.TestCase):
                                                       "(r9 +" if load_base != "9" else "(r7 +",
                                                       1)))
 
-    def test_switch_correlation_keeps_no_unsided_constant(self):
-        """The vestigial None-side keep is gone from _correlate.
 
-        A switch-gated selector meeting a re-arriving constant from an
-        unrefined (None-side) edge must not keep its correlation: only
-        a constant agreeing with its own side's value keeps it. The
-        unilateral absent-key keeps in merge_facts stay (they are
-        load-bearing for fixpoint re-delivery), with their soundness
-        argument pinned beside them.
+    def test_producer_fast_path_is_gone(self):
+        """No switch-gated fast path bypasses the diamond checks (B2).
+
+        The removed fast path accepted a switch_gated(0x100, 0) value
+        with no diamond, no polarity and no consistency proof. Every
+        producer diamond record must name its proving diamond.
         """
         source = (Path(__file__).resolve().parents[2] / "scripts/check-entry-object.py").read_text()
-        correlate = source.split("    def _correlate(")[1].split("\n    def flow_edges(")[0]
-        self.assertNotIn("side is None", correlate,
-                         "_correlate must not keep a gated selector for an unsided constant")
+        self.assertNotIn('"diamond": None', source,
+                         "no fast-path record without a proving diamond")
+        for variant in OBJECTS:
+            names = ["p11_entry"] if variant == "default" else [
+                "p11_entry", "p11_entry_ia32", "p11_entry_template",
+                "p11_entry_template_pair", "p11_entry_template_types"]
+            for name in names:
+                report = descriptor_source_case(variant, name)
+                for store, entry in report["producer_diamonds"].items():
+                    with self.subTest(variant=variant, consumer=name, store=store):
+                        self.assertIsNotNone(entry["diamond"])
+                        self.assertTrue(entry["correlated"])
+
 
 
 if __name__ == "__main__":

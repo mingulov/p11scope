@@ -1283,6 +1283,51 @@ fn joint_machine_staging_refusal_names_its_sub_exit() {
     assert_eq!(detail.to_string(), format!("stage_next:Admission@{stage}"));
 }
 
+/// Staging names an incomplete batch: when the staging cursor finds the
+/// claim scan short of the batch end, the completion check refuses
+/// `Unavailable` and the machine retains the `Finish` cursor state
+/// (the abandon producer the Running re-arm then discards). Healthy
+/// twin: the same batch with its scan complete stages, completes and
+/// leaves Staging with no detail.
+#[test]
+fn joint_machine_staging_finish_refusal_names_its_cursors() {
+    use crate::inventory_semantics::{SemanticRefusal, StagingDetail};
+    for incomplete in [false, true] {
+        let mut scene = MachineScene::new(1);
+        let pid = std::process::id();
+        for seq in 1..=2u64 {
+            scene.scene.push(pid, 0, "C_SignInit", seq);
+        }
+        scene.machine.begin_commit(true).unwrap();
+        scene.reach_phase("Staging");
+        if incomplete {
+            scene
+                .scene
+                .real
+                .scene
+                .coordinator
+                .pose_incomplete_claim_scan_for_test();
+        }
+        let result = scene.service(1024);
+        let detail = scene.machine.staging_detail_for_test();
+        if incomplete {
+            assert_eq!(result.unwrap_err(), SemanticRefusal::Unavailable);
+            assert_eq!(phase_of(&scene), "Staging");
+            assert!(
+                matches!(
+                    detail,
+                    Some(StagingDetail::Finish { claim, len, domain: true, .. }) if claim + 1 == len
+                ),
+                "the Finish refusal names the short claim scan: {detail:?}"
+            );
+        } else {
+            assert!(result.is_ok(), "the complete batch stages: {result:?}");
+            assert_ne!(phase_of(&scene), "Staging");
+            assert_eq!(detail, None, "no refusal, no detail");
+        }
+    }
+}
+
 /// Push one bare CALL row (the live H8-absent shape: no journal
 /// BEGIN/END enters the drain, so ingest opens no H8 entry).
 fn push_bare_call(scene: &mut MachineScene, pid: u32, name: &str, seq: u64) {

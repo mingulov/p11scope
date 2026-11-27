@@ -3496,7 +3496,8 @@ def _require_rmw_preserves(consumer, facts, ops, label):
                 consumer.label(q) + label)
 
 
-def producer_store_contract(prog, consumer, facts, identity, evidence):
+def producer_store_contract(prog, consumer, facts, identity, evidence,
+                            blocks=None):
     """Prove the entry stores the switch-gated bit to START +0x100.
 
     Cross-probe flow, producer half: the entry's owned START row must
@@ -3550,7 +3551,7 @@ def producer_store_contract(prog, consumer, facts, identity, evidence):
     for pc, text in consumer.insns:
         if not text.startswith("call "):
             continue
-        clobbers, why = _gated_call_clobbers(consumer, facts, pc, begin=begin)
+        clobbers, why = _gated_call_clobbers(consumer, facts, pc, blocks=blocks)
         if clobbers and not _call_reestablished(consumer, pc, begin, initial):
             require(False, consumer.label(pc) + ": producer call clobbers the gated word: "
                     + "; ".join(why))
@@ -5144,23 +5145,120 @@ _CALLEE_GATED_FOOTPRINT = {
     "p11_walk_template_types": (("r4", 0, 80),),
 }
 
-# Async-id writes the gated rule skips: (section, consumer, pc) of
-# capture_async_target call sites whose r2 is the producer's owned
-# row base. Async role-16 calls carry no switch (unjournaled), so
-# no SET bit exists on their paths to destroy, and same-call role
-# consistency keeps switch readers off async rows; the u64 at
-# +0x100 is their async-id field, not a switch bit. Pinned
-# per-site (target, r2 fact, completeness, freshness); drift or a
-# new async site fails loudly. See the lane report for the role
-# justification; the role architecture itself is a filed residual.
-_GATED_ASYNC_SKIP = {
-    ("uprobe", "p11_entry"): frozenset({1712}),
-    ("uprobe", "p11_entry_ia32"): frozenset({4073}),
-}
+def _bit8_preserve_body(section, name, lines):
+    """Whether a callee body preserves bit 8 through its args.
+
+    Fresh derivation from the given body lines (no tables): True
+    iff every +0x100-overlapping arg-channeled body store is a
+    bit-8-preserving load/op/store triple over the bare arg
+    (offset 0, so the preserved bit coincides with the gated bit
+    for any passed row) and every other arg-channeled write
+    provably misses. Absent bases, nonzero arg offsets on
+    overlap, atomics, overwriting buffer ranges and unparseable
+    writes fail closed to False, as does any internal call (leaf
+    scope: nested effects stay on the fail-closed clobber path
+    until a real nested case forces composition). Non-arg channels
+    belong to _CALLEE_GATED and are skipped here. Runs on demand
+    from the caller rule only where an arg effect already gated,
+    so body mutants flip live proofs instead of passing against
+    a stale summary.
+    """
+    consumer = Consumer(section, name, lines, {})
+    initial = {"r10": ("stack", 0)}
+    for index, reg in enumerate(["r1", "r2", "r3", "r4", "r5"]):
+        initial[reg] = ("context", _ARG_STRIDE * (index + 1))
+    return _bit8_preserve_consumer(consumer, consumer.facts(initial))
+
+
+def _bit8_preserve_consumer(consumer, facts):
+    """Core of _bit8_preserve_body over a prepared consumer.
+
+    Takes the consumer and its arg-seeded facts directly so model
+    tests can feed synthetic bodies. Returns (preserves, reasons).
+    """
+    reasons = []
+    failed = False
+
+    def hit(why):
+        reasons.append(why)
+        return True
+
+    def arg_offset(ref, pc):
+        """(arg, offset) for a present bare-or-shifted arg; else a tag."""
+        fact = facts.get(pc, {}).get(ref)
+        if fact is None:
+            return ("absent",)
+        if fact[0] != "context" or not isinstance(fact[1], int):
+            return None
+        for n in range(1, 6):
+            off = fact[1] - _ARG_STRIDE * n
+            if abs(off) < _ARG_STRIDE // 2:
+                return (n, off)
+        return ("absent",)
+
+    def overlaps(lo, width):
+        return lo < 0x104 and 0x100 < lo + width
+
+    for pc, text in consumer.insns:
+        if pc in consumer.helper and text.startswith("call "):
+            if text in _BUFFER_HELPERS:
+                size = facts.get(pc, {}).get("r2")
+                if size is None or size[0] != "constant":
+                    got = arg_offset("r1", pc)
+                    if got is not None:
+                        failed = hit(f"buf@{pc}: dynamic arg write")
+                    continue
+                got = arg_offset("r1", pc)
+                if got is None:
+                    continue
+                if got == ("absent",):
+                    failed = hit(f"buf@{pc}: unanchored arg write")
+                    continue
+                _, off = got
+                if overlaps(off, size[1]):
+                    failed = hit(f"buf@{pc}: arg overwrite hits +0x100")
+                continue
+            if text == "call 0x2":
+                r1 = facts.get(pc, {}).get("r1")
+                if r1 is not None and r1[0] == "map" and r1[1] == "START":
+                    if facts.get(pc, {}).get("r4") != ("constant", 1):
+                        failed = hit(f"{pc}: START overwrite without NOEXIST")
+                elif r1 is None or r1[0] != "map":
+                    failed = hit(f"{pc}: update of unknown map")
+                continue
+            if text in _NON_WRITING_HELPERS:
+                continue
+            failed = hit(f"{pc}: unknown helper {text}")
+            continue
+        if text.startswith("call "):
+            failed = hit(f"{pc}: internal call beyond leaf scope")
+            continue
+        mem = _product_mem_write(text or "")
+        if mem is None or mem[0] == "r10":
+            continue
+        if mem[0] == "unknown":
+            failed = hit(f"{pc}: unparseable write {text}")
+            continue
+        _, mbase, sign, off, width = mem
+        store = STORE.fullmatch(text or "")
+        got = arg_offset("r" + mbase, pc)
+        if got is None:
+            continue
+        if got == ("absent",):
+            failed = hit(f"{pc}: unanchored arg write")
+            continue
+        _, base_off = got
+        total = base_off + int(off, 16) * (1 if sign == "+" else -1)
+        if not overlaps(total, width):
+            continue
+        if store is None or base_off != 0 \
+                or not _bit8_shape_holds(consumer, pc):
+            failed = hit(f"{pc}: arg write hits +0x100 unverified")
+    return not failed, reasons
 
 
 def _gated_call_clobbers(consumer, facts, pc, gated=None, bounds=None,
-                           shapes=None, begin=None):
+                           shapes=None, blocks=None):
     """Whether the call at pc may write a gated word.
 
     Returns (clobbers, reasons). Unlisted or gated callees, calls
@@ -5168,12 +5266,18 @@ def _gated_call_clobbers(consumer, facts, pc, gated=None, bounds=None,
     create-only semantics, unknown helper IDs and unresolved
     internal targets clobber; otherwise every bounded arg effect
     classifies through the gated-word base classifier (caller-side
-    context-0 is the BPF context, never a row). Walker callees use
-    the engine-consistent footprint instead of the derived dynamic
-    extent. Pinned async-id sites skip (see _GATED_ASYNC_SKIP).
-    Tables default to the audited _CALLEE_GATED/_CALLEE_BOUNDS/
-    _CALLEE_RETURN_SHAPE; callers may inject stub tables (models
-    do). begin scopes the async skip to the producer's row.
+    context-0 is the BPF context, never a row). A gated arg effect
+    clears only when a fresh bit-8 derivation over the callee body
+    proves every overlapping arg-channeled store preserves the
+    bit, so body mutants flip live proofs instead of passing
+    against a stale summary. Walker callees use the
+    engine-consistent footprint instead of the derived dynamic
+    extent. Tables default to the audited _CALLEE_GATED/
+    _CALLEE_BOUNDS/_CALLEE_RETURN_SHAPE; callers may inject stub
+    tables (models do). blocks maps callee names to body lines for
+    the on-demand derivation; without it gated effects clobber. No
+    pc-pinned exemptions exist: an overlapping write is either
+    preserved by derivation or it clobbers.
     """
     if gated is None:
         gated = _CALLEE_GATED
@@ -5220,12 +5324,6 @@ def _gated_call_clobbers(consumer, facts, pc, gated=None, bounds=None,
             return (True, [f"{pc}: memset caller-side {verdict[1]}"])
         return (False, [])
     key = _normalize_callee(target)
-    if target.endswith("capture_async_target") and begin is not None \
-            and pc in _GATED_ASYNC_SKIP.get((consumer.section, consumer.name), ()):
-        r2 = facts.get(pc, {}).get("r2")
-        if r2 == ("owned", begin, 0):
-            return (False, [])
-        return (True, [f"{pc}: async skip site drifted, r2={r2!r}"])
     if key not in gated:
         return (True, [f"{pc}: unlisted callee {target}"])
     if gated[key]:
@@ -5235,11 +5333,18 @@ def _gated_call_clobbers(consumer, facts, pc, gated=None, bounds=None,
         if key not in bounds:
             return (True, [f"{pc}: callee {target} bounds unknown"])
         effects = bounds[key]
+    derived = None
     for ref, lo, hi in effects:
         width = 0x1000 if hi is None else hi - lo
         verdict = _classify_base(consumer, facts, ref, pc, width, lo,
                                  shapes)
         if verdict[0] == "gated":
+            if derived is None:
+                body = blocks.get(target) if blocks else None
+                derived = _bit8_preserve_body(".text", target, body)[0] \
+                    if body is not None else False
+            if derived:
+                continue
             return (True, [f"{pc}: {target} {why}" for why in verdict[-1]])
         if verdict[0] == "caller-side" and any(n != 0 for n in verdict[1]):
             return (True, [f"{pc}: {target} caller-side {verdict[1]}"])
@@ -5975,7 +6080,7 @@ def descriptor_source_contract(consumer, variant, blocks, initial=None, outlined
         for pc, text in consumer.insns:
             if not text.startswith("call "):
                 continue
-            clobbers, why = _gated_call_clobbers(consumer, facts, pc)
+            clobbers, why = _gated_call_clobbers(consumer, facts, pc, blocks=blocks)
             require(not clobbers, consumer.label(pc)
                     + ": stored call clobbers the gated word: " + "; ".join(why))
     lookups = [pc for pc, text in consumer.insns
@@ -6026,7 +6131,8 @@ def descriptor_source_contract(consumer, variant, blocks, initial=None, outlined
     require(not set_reads,
             consumer.name + ": descriptor source set arm reads arguments: "
             + ", ".join(f"{pc} {kind} {target}" for pc, kind, target in sorted(set_reads)))
-    producer = producer_store_contract(prog, consumer, facts, identity, evidence) \
+    producer = producer_store_contract(prog, consumer, facts, identity, evidence,
+                                        blocks) \
         if gate == "live" else {}
     return {"descriptor_source": "count_only_gated", "switch_lookups": switches,
             "flag_branches": sorted(prog.flag_branches), "descriptors_lookups": lookups,

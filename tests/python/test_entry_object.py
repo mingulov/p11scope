@@ -3606,6 +3606,8 @@ class EntryObjectTests(unittest.TestCase):
         to may-return-owner or not (frame taint, nested begin/get or
         owner-True callee, START lookup flow), each exit r0 to a
         return shape, and each body to gated-word-clean or not.
+        (Bit-8 preservation derives fresh inside proofs, never
+        from a table, so body mutants flip live verdicts.)
         Leaves derive first; nested callees compose through the
         derived leaf summaries (onboarded nested before the older
         nested keys: journal bodies nest onboarded). Drift, a new
@@ -3714,64 +3716,43 @@ class EntryObjectTests(unittest.TestCase):
             with self.subTest(variant=variant):
                 self.assertTrue(gated, "bit-clearing callee re-derives gated")
 
-    def test_async_skip_sites_pinned(self):
-        """Every async-id skip site is pinned, complete and fresh.
+    def test_capture_async_bit_mutants_refuse(self):
+        """Bit-changing mutants of the async triple refuse at full proof.
 
-        The gated rule skips capture_async_target's async-id write
-        only at pinned (section, consumer, pc) sites whose r2 is
-        the producer's owned row base. A new async site, a moved
-        site, a drifted target or r2, or a stale pin fails loudly.
+        The real `capture_async_target` body preserves bit 8 through
+        a load/or/store triple at pc 1877 (`r1 |= 0x10`). Replacing
+        the mask op with a clearing overwrite (`w1 = 0x10`) or a
+        setting overwrite (`w1 = 0x100`) must flip the bit-8
+        derivation to False and refuse both producer proofs whose
+        call sites pass the owned row (`p11_entry@1712`,
+        `p11_entry_ia32@4073`).
         """
-        self.assertTrue(OBJECTS, "async pins need --default-object/--unsafe-object")
-        skip = CHECKER["_GATED_ASYNC_SKIP"]
-        seen = set()
-        roots = {"p11_entry", "p11_entry_ia32", "p11_entry_template",
-                 "p11_entry_template_pair", "p11_entry_template_types",
-                 "p11_entry_template_second", "p11_return"}
-        for variant in OBJECTS:
-            split = CHECKER["sections"](OBJECTS[variant])
-            text = CHECKER["joined"](split, ".text")
-            dottext = [caller for caller, _, _, target
-                       in CHECKER["D"].internal_call_targets(text)
-                       if target is not None and target.endswith("capture_async_target")]
-            self.assertEqual(dottext, [], "no .text caller of capture_async_target")
-            for section in ("uprobe", "uretprobe"):
-                calls = {}
-                sectext = CHECKER["joined"](split, section, ".text")
-                for caller, _, pc, target in CHECKER["D"].internal_call_targets(sectext):
-                    if target is not None:
-                        calls.setdefault(caller, {})[pc] = target
-                blocks = CHECKER["D"].function_blocks(split[section])
-                for name, lines in blocks.items():
-                    if name not in roots:
-                        continue
-                    if not any(target.endswith("capture_async_target")
-                               for target in calls.get(name, {}).values()):
-                        continue
-                    consumer = CHECKER["_SeedCaller"](section, name, lines,
-                                                       calls.get(name, {}))
-                    facts = consumer.facts()
-                    begins = [pc for pc, target in consumer.calls.items()
-                              if target.endswith("p11_owner_start_begin")]
-                    self.assertEqual(len(begins), 1,
-                                     f"{variant}:{section}:{name}: one producing begin")
-                    for pc, target in sorted(consumer.calls.items()):
-                        if not target.endswith("capture_async_target"):
-                            continue
-                        seen.add((section, name, pc))
-                        with self.subTest(variant=variant, site=(section, name, pc)):
-                            self.assertIn((section, name), skip,
-                                          "async site pinned")
-                            self.assertIn(pc, skip[(section, name)],
-                                          "async site pc pinned")
-                            self.assertEqual(facts.get(pc, {}).get("r2"),
-                                             ("owned", begins[0], 0),
-                                             "async r2 is the producer row base")
-        for key, pcs in skip.items():
-            for pc in pcs:
-                self.assertIn((key[0], key[1], pc), seen,
-                              f"stale async pin {key}:{pc}")
-
+        self.assertTrue(OBJECTS, "mutant needs --default-object/--unsafe-object")
+        self.assertIn("unsafe", OBJECTS, "async body is unsafe-only")
+        bodies = _audit_bodies("unsafe", "_RNv_13p11scope_ebpf20capture_async_target")
+        self.assertTrue(bodies, "async body present")
+        name = bodies[0]
+        split = CHECKER["sections"](OBJECTS["unsafe"])
+        texts = dict(CHECKER["D"].instructions(
+            CHECKER["D"].function_blocks(split[".text"])[name]))
+        self.assertEqual(texts[1877], "r1 |= 0x10", "pinned triple op shape")
+        real_lines = CHECKER["D"].function_blocks(split[".text"])[name]
+        keeps, _ = CHECKER["_bit8_preserve_body"](".text", name, real_lines)
+        self.assertTrue(keeps, "real body preserves bit 8")
+        for tag, new in (("clear", "w1 = 0x10"), ("set", "w1 = 0x100")):
+            mutant = mutate(OBJECTS["unsafe"], name, 1877, texts[1877], new)
+            mutant_lines = CHECKER["D"].function_blocks(
+                CHECKER["sections"](mutant)[".text"])[name]
+            keeps, _ = CHECKER["_bit8_preserve_body"](".text", name, mutant_lines)
+            self.assertFalse(keeps, f"{tag}: derivation still preserves")
+            saved, OBJECTS["unsafe"] = OBJECTS["unsafe"], mutant
+            try:
+                for entry in ("p11_entry", "p11_entry_ia32"):
+                    with self.subTest(direction=tag, entry=entry), \
+                            self.assertRaisesRegex(RuntimeError, "clobbers the gated word"):
+                        descriptor_source_case("unsafe", entry)
+            finally:
+                OBJECTS["unsafe"] = saved
 
 
 if __name__ == "__main__":

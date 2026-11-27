@@ -1639,19 +1639,36 @@ class SwitchProofModelTests(unittest.TestCase):
             consumer, facts, 0, gated=gated, bounds=bounds, shapes={})
         self.assertTrue(clobbers)
 
-    def test_gated_call_async_skip_pinned(self):
-        """Pinned async-id sites skip; drifted or unpinned clobber."""
-        consumer = CHECKER["_SeedCaller"](
-            "uprobe", "p11_entry",
-            ["   1712:\tcall -0x1", "   1713:\texit"],
-            {1712: "_RNvCskkDvu4Gli8Z_13p11scope_ebpf20capture_async_target"})
-        facts = {1712: {"r2": ("owned", 1063, 0)}}
+    def test_gated_call_preserve_hatch_derives_fresh(self):
+        """A gated arg effect clears only on a fresh preserving derivation."""
+        consumer = consumer_of(
+            "call -0x1",
+            "exit",
+            calls={0: "synth_writer"},
+        )
+        gated = {"synth_writer": False}
+        bounds = {"synth_writer": (("r1", 0x100, 0x104),)}
+        facts = {0: {"r1": ("owned", 9, 0)}}
+        preserving = ["   0:\tr6 = r2",
+                      "   1:\tw1 = *(u32 *)(r6 + 0x100)",
+                      "   2:\tr1 |= 0x10",
+                      "   3:\t*(u32 *)(r6 + 0x100) = w1",
+                      "   4:\texit"]
         clobbers, _ = CHECKER["_gated_call_clobbers"](
-            consumer, facts, 1712, shapes={}, begin=1063)
+            consumer, facts, 0, gated=gated, bounds=bounds, shapes={},
+            blocks={"synth_writer": preserving})
         self.assertFalse(clobbers)
-        facts = {1712: {"r2": ("owned", 1063, 8)}}
         clobbers, _ = CHECKER["_gated_call_clobbers"](
-            consumer, facts, 1712, shapes={}, begin=1063)
+            consumer, facts, 0, gated=gated, bounds=bounds, shapes={},
+            blocks={})
+        self.assertTrue(clobbers)
+        clearing = ["   0:\tr6 = r2",
+                    "   1:\tw1 = 0x0",
+                    "   2:\t*(u32 *)(r6 + 0x100) = w1",
+                    "   3:\texit"]
+        clobbers, _ = CHECKER["_gated_call_clobbers"](
+            consumer, facts, 0, gated=gated, bounds=bounds, shapes={},
+            blocks={"synth_writer": clearing})
         self.assertTrue(clobbers)
 
     def test_gated_call_unresolved_internal_clobbers(self):
@@ -1681,6 +1698,72 @@ class SwitchProofModelTests(unittest.TestCase):
         self.assertFalse(CHECKER["_call_reestablished"](before, 1, 0, [0]))
         # Pre-begin calls need nothing (no row exists yet).
         self.assertTrue(CHECKER["_call_reestablished"](before, 1, 2, [0]))
+
+    def test_preserve_off_nonzero_overlap_fails(self):
+        """An overlapping triple over arg+off cannot anchor the gated bit."""
+        stride = CHECKER["_ARG_STRIDE"]
+        consumer = consumer_of(
+            "w1 = *(u32 *)(r6 + 0xf0)",
+            "r1 |= 0x10",
+            "*(u32 *)(r6 + 0xf0) = w1",
+            "exit",
+        )
+        facts = {2: {"r6": ("context", 2 * stride + 0x10)}}
+        keeps, _ = CHECKER["_bit8_preserve_consumer"](consumer, facts)
+        self.assertFalse(keeps)
+
+    def test_preserve_absent_arg_base_fails(self):
+        """An unanchorable arg-channeled store fails closed."""
+        stride = CHECKER["_ARG_STRIDE"]
+        consumer = consumer_of(
+            "r6 = r2",
+            "*(u32 *)(r6 + 0x100) = w1",
+            "exit",
+        )
+        facts = {0: {"r2": ("context", 2 * stride)}}
+        keeps, _ = CHECKER["_bit8_preserve_consumer"](consumer, facts)
+        self.assertFalse(keeps)
+
+    def test_preserve_internal_call_fails_closed(self):
+        """Any internal call exceeds leaf scope and fails closed."""
+        consumer = consumer_of(
+            "call -0x1",
+            "exit",
+            calls={0: "synth_nested"},
+        )
+        keeps, reasons = CHECKER["_bit8_preserve_consumer"](consumer, {})
+        self.assertFalse(keeps)
+        self.assertTrue(any("leaf scope" in why for why in reasons))
+
+    def test_preserve_buffer_and_atomic_overlap_fail(self):
+        """Overwriting buffer ranges and atomics cannot preserve bit 8."""
+        stride = CHECKER["_ARG_STRIDE"]
+        buf = consumer_of(
+            "85 00 00 00 70 00 00 00 call 0x70",
+            "exit",
+        )
+        facts = {0: {"r1": ("context", 2 * stride), "r2": ("constant", 512)}}
+        keeps, _ = CHECKER["_bit8_preserve_consumer"](buf, facts)
+        self.assertFalse(keeps)
+        atomic = consumer_of(
+            "lock *(u64 *)(r6 + 0x100) += r1",
+            "exit",
+        )
+        facts = {0: {"r6": ("context", 2 * stride)}}
+        keeps, _ = CHECKER["_bit8_preserve_consumer"](atomic, facts)
+        self.assertFalse(keeps)
+
+    def test_preserve_miss_vacuous_true(self):
+        """An arg-channeled store missing +0x100 preserves vacuously."""
+        stride = CHECKER["_ARG_STRIDE"]
+        consumer = consumer_of(
+            "w1 = 0x0",
+            "*(u32 *)(r6 + 0x0) = w1",
+            "exit",
+        )
+        facts = {1: {"r6": ("context", 2 * stride)}}
+        keeps, _ = CHECKER["_bit8_preserve_consumer"](consumer, facts)
+        self.assertTrue(keeps)
 
     def test_owned_offset_call_def_is_unknown(self):
         """A call-produced value has no single-step offset."""

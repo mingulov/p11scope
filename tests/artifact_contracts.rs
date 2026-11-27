@@ -10286,23 +10286,8 @@ fn release_docs_describe_the_built_version() {
 /// markers or candidate conditionals in the source tree.
 #[test]
 fn release_docs_carry_no_conditional_markers() {
-    fn collect_markdown(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-        for entry in
-            fs::read_dir(dir).unwrap_or_else(|error| panic!("read {}: {error}", dir.display()))
-        {
-            let path = entry.expect("docs directory entry").path();
-            if path.is_dir() {
-                collect_markdown(&path, out);
-            } else if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
-                out.push(path);
-            }
-        }
-    }
-
-    let mut paths = vec![std::path::PathBuf::from("CHANGELOG.md")];
-    collect_markdown(std::path::Path::new("docs"), &mut paths);
     let mut offenders = Vec::new();
-    for path in paths {
+    for path in keyops_surface_files() {
         let text = read(path.to_str().expect("UTF-8 documentation path"));
         for marker in [
             "DEPENDS:",

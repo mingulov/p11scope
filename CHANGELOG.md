@@ -231,7 +231,7 @@ versioned separately and are opaque, exact dispatch keys.
 - CBOM now classifies `CKM_*_MAC` mechanisms as `mac`; in v0.7.1
   these fell through to the block-cipher family.
 - `run --pause never` now stops descendants at first map (intended
-  change from v0.7.1; opt-out planned after v0.8.0).
+  change from v0.7.1).
 
 ### Fixed
 

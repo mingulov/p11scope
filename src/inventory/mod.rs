@@ -7967,14 +7967,25 @@ impl ClassicDriver<'_> {
     /// Fold the Joint first error into a retained outcome or an abandoned
     /// terminal Finish. An earlier outcome error stays first. Ordinary
     /// completion must not revive a prior promotion-winding refusal.
+    /// Overload degradation: a joint `Unavailable` finish with S1 data
+    /// degrades to its already-staged counted gaps with rc 0, never rc 1.
+    /// Calls happened, so the report shows data; the gaps name the loss.
+    /// Only the exact `Unavailable` code degrades; every other failure
+    /// still ends the run, and an `Unavailable` with no observed S1 edge
+    /// keeps today's refusal.
     fn fold_retained_joint_error(&mut self, error: Option<anyhow::Error>) -> Option<anyhow::Error> {
         if self.suspended
             || (self.stop_requested && matches!(self.joint_finish, JointFinishDriver::Abandoned))
         {
+            let first = self.joint_first_error.take();
             error.or_else(|| {
-                self.joint_first_error
-                    .take()
-                    .map(|first| anyhow::anyhow!(first))
+                let first = first?;
+                if first == crate::inventory_semantics::SemanticRefusal::Unavailable.code()
+                    && self.coordinator.registry().counter_census().0 > 0
+                {
+                    return None;
+                }
+                Some(anyhow::anyhow!(first))
             })
         } else {
             error
@@ -24589,6 +24600,157 @@ mod tests {
         assert!(
             driver.fold_retained_joint_error(None).is_none(),
             "the retained run folds no error from the conversion"
+        );
+    }
+
+    fn stage_observed_s1_edge(coordinator: &mut InventoryCoordinator<OsProcessSource>) {
+        let pid = std::process::id();
+        let caller = coordinator
+            .adapter_mut()
+            .admit(pid, ImageAuthority::ScanPinned, 100)
+            .unwrap();
+        let key = ModuleKey::physical(8, 1, 11, Some("sha0011".into()), "/lib/a.so");
+        coordinator.registry_mut().note_mapping(
+            caller,
+            pid,
+            ModuleInfo {
+                path: "/lib/a.so".into(),
+                key: key.clone(),
+                double_loaded: false,
+                build_id: None,
+                identity_source: Some("mountinfo".into()),
+                admission: AdmissionState::Admitted,
+                admission_class: Some("exact".into()),
+                admission_endpoints: Some(2),
+                admission_reasons: Vec::new(),
+            },
+            100,
+        );
+        coordinator
+            .registry_mut()
+            .note_counted_use(caller, &key, 336, 100, 200, 0);
+        coordinator.registry_mut().publish();
+        assert_eq!(
+            coordinator.registry().counter_census(),
+            (1, 0),
+            "the staged edge is observed and unsaturated"
+        );
+    }
+
+    #[test]
+    fn joint_unavailable_fold_degrades_with_observed_s1() {
+        // Overload healthy twin: a joint Unavailable finish with S1 data
+        // degrades to its counted gaps with rc 0, never rc 1. Calls
+        // happened, so the report shows data.
+        let mut coordinator = coordinator();
+        stage_observed_s1_edge(&mut coordinator);
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.suspended = true;
+        driver.joint_first_error = Some(
+            crate::inventory_semantics::SemanticRefusal::Unavailable
+                .code()
+                .to_string(),
+        );
+        assert!(
+            driver.fold_retained_joint_error(None).is_none(),
+            "an Unavailable finish with observed S1 folds no run error"
+        );
+        assert!(
+            driver.joint_first_error.is_none(),
+            "the degraded error is consumed, never revived later"
+        );
+    }
+
+    #[test]
+    fn joint_unavailable_fold_refuses_without_observed_s1() {
+        // Failure twin: the same Unavailable finish with no observed S1
+        // edge keeps today's refusal, so an empty run still ends rc 1.
+        let mut coordinator = coordinator();
+        assert_eq!(
+            coordinator.registry().counter_census(),
+            (0, 0),
+            "the twin stages no observed edge"
+        );
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.suspended = true;
+        driver.joint_first_error = Some(
+            crate::inventory_semantics::SemanticRefusal::Unavailable
+                .code()
+                .to_string(),
+        );
+        let error = driver.fold_retained_joint_error(None);
+        assert_eq!(
+            error.as_ref().map(|error| error.to_string()).as_deref(),
+            Some("semantic_unavailable"),
+            "an Unavailable finish with no S1 data still ends the run"
+        );
+        assert!(
+            driver.joint_first_error.is_none(),
+            "the folded error is consumed"
+        );
+    }
+
+    #[test]
+    fn joint_other_fold_still_fails_with_observed_s1() {
+        // Only the exact Unavailable code degrades: any other joint
+        // finish error still ends the run even with S1 data.
+        let mut coordinator = coordinator();
+        stage_observed_s1_edge(&mut coordinator);
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.suspended = true;
+        driver.joint_first_error = Some("joint finish disposition required".to_string());
+        let error = driver.fold_retained_joint_error(None);
+        assert_eq!(
+            error.as_ref().map(|error| error.to_string()).as_deref(),
+            Some("joint finish disposition required"),
+            "a non-Unavailable finish still ends the run with S1 data"
+        );
+    }
+
+    #[test]
+    fn joint_unavailable_fold_degrades_on_stop_requested_abandoned() {
+        // Stop-requested twin of the overload degradation: the same
+        // Unavailable finish with S1 data folds no error through the
+        // stop-requested plus abandoned arm either.
+        let mut coordinator = coordinator();
+        stage_observed_s1_edge(&mut coordinator);
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.stop_requested = true;
+        driver.joint_finish = JointFinishDriver::Abandoned;
+        driver.joint_first_error = Some(
+            crate::inventory_semantics::SemanticRefusal::Unavailable
+                .code()
+                .to_string(),
+        );
+        assert!(
+            driver.fold_retained_joint_error(None).is_none(),
+            "the stop-requested arm degrades with observed S1 too"
+        );
+    }
+
+    #[test]
+    fn joint_unavailable_fold_refuses_on_stop_requested_abandoned_without_s1() {
+        // Stop-requested failure twin: no S1 data, so the Unavailable
+        // finish still ends the run through that arm.
+        let mut coordinator = coordinator();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.stop_requested = true;
+        driver.joint_finish = JointFinishDriver::Abandoned;
+        driver.joint_first_error = Some(
+            crate::inventory_semantics::SemanticRefusal::Unavailable
+                .code()
+                .to_string(),
+        );
+        let error = driver.fold_retained_joint_error(None);
+        assert_eq!(
+            error.as_ref().map(|error| error.to_string()).as_deref(),
+            Some("semantic_unavailable"),
+            "the stop-requested arm keeps the refusal without S1 data"
         );
     }
 

@@ -9296,54 +9296,80 @@ impl JournalAdapter {
         Ok(JournalDomainProof { key, era })
     }
 
-    /// Whether binding this admission now mints a quarantine-end
-    /// successor: no incarnation of its binding is live, and the
-    /// successor rule [`Self::resolve_binding_key`] applies picks
-    /// quarantine-end (an establishing call with its own post-fence
-    /// proof). The same predicates, in the same order, as the mint.
-    fn quarantine_end_mints(&self, admitted: &AdmittedInstanceCall) -> bool {
-        let (domain, image, router, caller) = admitted.journal_binding();
-        let base = JournalDomainKey {
-            domain_tag: domain.journal_tag(),
-            caller: caller.0,
-            cookie: image.task_cookie,
-            exec: image.exec_id,
-            router: router.get(),
-            incarnation: 0,
-        };
-        let (live, latest) = self.binding_incarnations(base);
-        if live.is_some() {
+    /// Whether one claim proof names a dead predecessor of its binding
+    /// while a strictly later incarnation of the same binding is live:
+    /// the call executed before the binding's quarantine-end proof
+    /// later in the same stream, so it is the predecessor's, never the
+    /// successor's. Stream order alone decides; nothing back-dates.
+    pub(crate) fn predecessor_claimed(&self, proof: &JournalDomainProof) -> bool {
+        if self.key_is_live(proof.key) {
             return false;
         }
-        let Some(last) = latest else {
-            return false;
+        let base = JournalDomainKey {
+            incarnation: 0,
+            ..proof.key
         };
-        let permanently_dead = self
-            .keys
-            .get(&last)
-            .is_some_and(|state| state.refused || state.tainted || state.era_ended);
-        self.successor_mint_rule(admitted, last, permanently_dead)
-            == Some(SuccessorRule::QuarantineEnd)
+        self.binding_incarnations(base)
+            .0
+            .is_some_and(|live| live.incarnation > proof.key.incarnation)
     }
 
-    /// Claim-scan lookahead for one batch admission: when binding it
-    /// would end its binding's quarantine, bind it now, before any
-    /// claim of the batch is filed. Quarantine-end is the one mint
-    /// that depends on the admission (an establishing call), so
-    /// without the lookahead every earlier use of the same binding in
-    /// the batch claims the dead predecessor while the establishing
-    /// call mints the successor: the S1-only subject check then reads
-    /// the successor and refuses its own staged originals, the
-    /// successor's seal skips them as dead-claimed and never drains
-    /// them, and the birth reads the dead first proof. Minting at the
-    /// batch's first claim keeps every same-binding claim of the batch
-    /// on one incarnation, exactly as the admission-independent death
-    /// rule already does. Returns whether it minted.
-    pub(crate) fn bind_ahead_of_quarantine_end(&mut self, admitted: &AdmittedInstanceCall) -> bool {
-        if !self.quarantine_end_mints(admitted) {
+    /// Whether an image taint removed this admission's retained original
+    /// after its claim scan: the taint blocks the image and no retained
+    /// original still names the admission. Staging then reduces it as
+    /// plain S1 under the cause the claim step gives a stashed admission
+    /// whose original a taint removed ([`PlainS1Cause::Unretained`]),
+    /// instead of refusing the whole quantum.
+    pub(crate) fn original_removed_by_taint(&self, admitted: &AdmittedInstanceCall) -> bool {
+        let (_, image, _, _) = admitted.journal_binding();
+        self.image_taint_blocks((image.task_cookie, image.exec_id), *self.voided_through)
+            && self.retained_admission_entry(admitted).is_none()
+    }
+
+    /// Account one predecessor-claimed original under the incarnation
+    /// its claim holds: its own exact claim leaves the store and its
+    /// retained original and custody release, so no successor seal
+    /// waits on a call it can never attribute. The call itself reduces
+    /// as plain S1 under a named counted gap (the caller retains it).
+    /// Returns whether the exact original was retired; anything but a
+    /// sole own claim naming this admission's retained original leaves
+    /// the store unchanged (the successor's seal then skips it as
+    /// solely dead-claimed, as before).
+    pub(crate) fn retire_predecessor_original(
+        &mut self,
+        admitted: &AdmittedInstanceCall,
+        proof: &JournalDomainProof,
+    ) -> bool {
+        if !self.predecessor_claimed(proof) {
             return false;
         }
-        self.bind_admitted_key(admitted).is_ok()
+        let Some(entry) = self.retained_admission_entry(admitted) else {
+            return false;
+        };
+        if entry.s1only_subject.is_some()
+            || !matches!(self.s1only_original_claim(entry, proof.key), Some(Some(_)))
+            || !self.ledger.matches_unconverted_original(
+                entry.begin_ordinal,
+                admitted
+                    .joint_resource_origin()
+                    .expect("checked original")
+                    .reservation(),
+                None,
+            )
+        {
+            return false;
+        }
+        let native = admitted
+            .joint_resource_origin()
+            .expect("checked original")
+            .invocation();
+        let identity = identity_of_begin(&entry.begin);
+        self.consume_claim(&identity, proof.key)
+            .expect("checked sole own claim");
+        let entry = self.take_open(native).expect("checked retained original");
+        self.retained_member_dec(identity, RetainedMember::Open(native));
+        self.ledger.release_h8open(entry.begin_ordinal);
+        true
     }
 
     /// Preserve normal attestation semantics: bind the key, then claim this
@@ -32974,14 +33000,13 @@ pub(crate) mod tests {
         assert_eq!(stale.gap, JournalGap::DomainTainted);
     }
 
-    /// A capable doom plus a void, then one post-fence batch whose use
-    /// (a staged `C_DestroyObject`, which proves nothing) precedes its
-    /// new object proof (`C_CreateObject`).
-    /// `ahead` runs the claim scan's quarantine-end lookahead on the
-    /// creation before either claim. Returns the use's attribution
-    /// under the creation's key, both claim incarnations, and the
+    /// A capable doom plus a void, then one post-fence pair: a use (a
+    /// staged `C_DestroyObject`, which proves nothing) and new object
+    /// proof (`C_CreateObject`), attested in stream order (`use_first`:
+    /// the use executed first). Returns the use's attribution under the
+    /// creation's key, both claim incarnations (use, creation), and the
     /// quarantine-end count.
-    fn quarantine_end_use_first(ahead: bool) -> (CallAttribution, (u32, u32), u64, bool) {
+    fn quarantine_end_stream_order(use_first: bool) -> (CallAttribution, (u32, u32), u64) {
         use p11scope_ebpf_common::object_journal::JOURNAL_REASON_SCOPE_LOST;
         use p11scope_ebpf_common::object_wire::{OBJECT_ACTION_CREATE, OBJECT_ACTION_DESTROY};
         use pkcs11_types::CkRv;
@@ -33044,23 +33069,21 @@ pub(crate) mod tests {
         let usage = scene
             .fixture
             .admit_original_event("C_DestroyObject", staged_event(&scene, destroy));
-        // The lookahead never mints on a use, only on new proof.
-        let use_minted = scene.adapter.bind_ahead_of_quarantine_end(&usage);
-        if ahead {
-            assert!(
-                scene.adapter.bind_ahead_of_quarantine_end(&creation),
-                "the lookahead mints on the batch's new proof"
-            );
-            assert!(
-                !scene.adapter.bind_ahead_of_quarantine_end(&creation),
-                "a live successor mints nothing more"
-            );
-        }
-        let used = scene.adapter.attest_key(&usage).expect("the use attests");
-        let reborn = scene
-            .adapter
-            .attest_key(&creation)
-            .expect("new proof attests");
+        let (used, reborn) = if use_first {
+            let used = scene.adapter.attest_key(&usage).expect("the use attests");
+            let reborn = scene
+                .adapter
+                .attest_key(&creation)
+                .expect("new proof attests");
+            (used, reborn)
+        } else {
+            let reborn = scene
+                .adapter
+                .attest_key(&creation)
+                .expect("new proof attests");
+            let used = scene.adapter.attest_key(&usage).expect("the use attests");
+            (used, reborn)
+        };
         let entry = scene
             .adapter
             .open
@@ -33075,30 +33098,26 @@ pub(crate) mod tests {
             attribution,
             (used.key.incarnation, reborn.key.incarnation),
             scene.adapter.joint_reentry_counts().quarantine_ends,
-            use_minted,
         )
     }
 
-    /// Quarantine-end lookahead at the adapter seam, healthy/failure
-    /// twins. Without it, a use claimed before the batch's creation
-    /// sits on the dead predecessor while the creation mints the
-    /// successor: the successor's seal attributes the use `Sibling`
-    /// (dead-claimed) and never converts it, which holds the audit
-    /// bound below it (the live audit no-progress abandon). With it,
-    /// both claims land on the one successor and the use is `Mine`.
+    /// Quarantine-end keeps stream order, reversed-order twins. A use
+    /// that executed before the new proof binds the dead predecessor
+    /// (incarnation 0) and the successor never attributes it (`Sibling`:
+    /// solely dead-claimed), as the older destroy-then-recreate rule
+    /// pins; a later proof never back-dates an earlier call. The same
+    /// use after the proof binds the live successor and is its own.
     #[test]
-    fn object_journal_quarantine_end_lookahead_keeps_batch_uses_on_successor() {
-        let (attribution, claims, ends, use_minted) = quarantine_end_use_first(false);
+    fn object_journal_quarantine_end_claims_follow_stream_order() {
         assert_eq!(
-            (attribution, claims, ends, use_minted),
-            (CallAttribution::Sibling, (0, 1), 1, false),
-            "without the lookahead the use claims the dead predecessor"
+            quarantine_end_stream_order(true),
+            (CallAttribution::Sibling, (0, 1), 1),
+            "a use before the proof stays on the dead predecessor"
         );
-        let (attribution, claims, ends, use_minted) = quarantine_end_use_first(true);
         assert_eq!(
-            (attribution, claims, ends, use_minted),
-            (CallAttribution::Mine, (1, 1), 1, false),
-            "the lookahead keeps the batch's use on the successor"
+            quarantine_end_stream_order(false),
+            (CallAttribution::Mine, (1, 1), 1),
+            "a use after the proof binds the successor"
         );
     }
 

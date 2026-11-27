@@ -1278,6 +1278,10 @@ pub(crate) enum PlainS1Cause {
     /// consistent original (a replay, a duplicate, a tainted row or a
     /// foreign origin).
     Unclaimable,
+    /// The call's own claim sits on a dead predecessor of its binding
+    /// while a later incarnation is live: it executed before the
+    /// binding's quarantine-end proof, so the successor never owns it.
+    Predecessor,
 }
 
 impl PlainS1Cause {
@@ -1287,6 +1291,7 @@ impl PlainS1Cause {
             Self::Voided => "joint_void_stashed_claim_history_loss",
             Self::Unretained => "joint_unretained_claim_history_loss",
             Self::Unclaimable => "joint_unclaimable_claim_history_loss",
+            Self::Predecessor => "joint_predecessor_claim_history_loss",
         }
     }
 }
@@ -1384,8 +1389,10 @@ impl AdmittedInstanceCall {
         self.plain_s1
     }
 
-    /// Route this uncertifiable admission to plain S1. Set only by the
-    /// claim step; no other path may clear a Joint evidence claim.
+    /// Route this uncertifiable admission to plain S1. Set by the claim
+    /// step, or by the staging step for a predecessor-claimed original
+    /// (whose own claim the adapter accounts first); no other path may
+    /// clear a Joint evidence claim.
     pub(crate) fn retain_as_plain_s1(&mut self, cause: PlainS1Cause) {
         debug_assert!(
             self.plain_s1.is_none(),

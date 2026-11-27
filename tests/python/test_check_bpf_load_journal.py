@@ -83,6 +83,16 @@ def key_sizes_rows():
     ]
 
 
+def over_floor_rows():
+    """journal_rows() with interface_return at processed=750806
+    (24.92% headroom): an unbudgeted linked run over these rows must
+    fail the headroom gate (negative twin of the passing fixture)."""
+    return [dict(row, processed=750806)
+            if row["root"] == "interface_return" and row["btf_id"] == 61
+            else row
+            for row in journal_rows()]
+
+
 LINKED_TEXT = """p11scope: native usage lane active (Inventory capture activated, uprobe-multi links, --attach-backend auto)
 p11scope: semantic lane ready; mechanisms and API results are recorded from now on (key operations: recorded only with --key-operations)
 p11scope: semantic calls: collected 233, joined 203, shed 30, lost 0, bindings 1, refused 0, hook misses 0, eras 0, instances 1
@@ -527,6 +537,7 @@ class JournalGateTests(unittest.TestCase):
             "unlinked": [row for row in rows if row["btf_id"] == 48],
             "refused-build": [row for row in rows if row["btf_id"] == 48],
             "over-budget": rows,
+            "linked-over-floor": over_floor_rows(),
             "timeout": [],
             "crash": rows,
             "refusal-515": [],
@@ -654,6 +665,7 @@ class JournalGateTests(unittest.TestCase):
                 "semantic_attachment_refused; broad inventory continues "
                 "with S1 mechanisms and API results\n"},
             "over-budget": {"rc": 0, "text": LINKED_TEXT},
+            "linked-over-floor": {"rc": 0, "text": LINKED_TEXT},
             "timeout": {"rc": 124, "text": ""},
             "crash": {"rc": 1, "text": LINKED_TEXT + "thread 'main' panicked at src/x.rs:1\n"},
             "refusal-515": {"rc": 1, "text":
@@ -931,6 +943,20 @@ class JournalGateTests(unittest.TestCase):
         self.assertEqual(row["qualification"], "failed")
         self.assertIn("over budget", row["detail"])
         self.assertIn("journal/p11_return_journal", row["detail"])
+
+    def test_unbudgeted_over_floor_row_fails(self):
+        # Non-vacuity for the unbudgeted headroom floor: a linked run
+        # whose journal rows clear every other gate but sit at 24.92%
+        # headroom fails with the headroom verdict (negative twin of
+        # test_linked_run_passes_unbudgeted).
+        result, out = self.run_gate(KERNEL, mode="linked-over-floor")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        (row,) = self.read_rows(out)
+        self.assertFalse(row["pass"])
+        self.assertEqual(row["qualification"], "failed")
+        self.assertIn("headroom", row["detail"])
+        self.assertIn("below 25%", row["detail"])
+        self.assertIn("interface_return", row["detail"])
 
     def test_budgeted_run_passes(self):
         budgets = self.owned_budgets()

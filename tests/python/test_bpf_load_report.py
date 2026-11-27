@@ -399,6 +399,35 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("p11_return", result.stdout)
 
+    def test_unbudgeted_gate_pins_the_exact_floor_boundary(self):
+        # The floor comparison is strict: exactly 25.00% headroom
+        # passes, one instruction less fails.
+        edge = [load_row("p11_return", processed=750000)]
+        result = self.run_report(self.write_loads("edge.jsonl", edge))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        over = [load_row("p11_return", processed=750001)]
+        result = self.run_report(self.write_loads("over.jsonl", over))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("below 25%", result.stdout)
+
+    def test_consumer_scripts_name_the_same_unbudgeted_floor(self):
+        # Every gate script that falls back to the unbudgeted gate
+        # must advertise the same floor the evaluator enforces, so a
+        # constant change cannot silently desync consumer text.
+        text = SCRIPT.read_text(encoding="ascii")
+        floor = re.fullmatch(
+            r".*DEFAULT_MIN_HEADROOM_PERCENT = (\d+)\.0.*", text,
+            re.DOTALL).group(1)
+        for name in ("check-bpf-load-journal.sh",
+                     "check-bpf-load-kernels.sh",
+                     "check-bpf-load-gate1.sh"):
+            body = (ROOT / "scripts" / name).read_text(encoding="ascii")
+            mentions = re.findall(r"(\d+)% headroom", body)
+            self.assertTrue(mentions, f"{name} names no headroom floor")
+            for mention in mentions:
+                self.assertEqual(mention, floor,
+                                 f"{name} advertises {mention}% not {floor}%")
+
     def test_empty_file_fails(self):
         result = self.run_report(self.write_jsonl("empty.jsonl", []))
         self.assertEqual(result.returncode, 1, result.stdout)

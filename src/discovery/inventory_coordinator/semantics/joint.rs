@@ -1012,39 +1012,6 @@ impl PendingSemanticBatch {
     }
 }
 
-/// The claim scan's read-only decision for one admitted input, shared
-/// by the scan and its quarantine-end lookahead so both select exactly
-/// the same admissions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ScanDecision {
-    /// Already retained as plain S1: no claim to make.
-    Retained,
-    /// A recorded void wiped its exact original.
-    Voided,
-    /// It no longer certifies its current or retained original.
-    Unowned,
-    /// The scan binds and claims it.
-    Claim,
-}
-
-fn scan_decision(
-    input: &AdmittedInstanceCall,
-    adapter: &JournalAdapter,
-    ingested: &IngestedRaw,
-) -> ScanDecision {
-    if input.plain_s1() {
-        ScanDecision::Retained
-    } else if ingested.admission_voided(input, adapter) {
-        ScanDecision::Voided
-    } else if !ingested.matches_admission(input)
-        && !ingested.matches_retained_admission(input, adapter)
-    {
-        ScanDecision::Unowned
-    } else {
-        ScanDecision::Claim
-    }
-}
-
 pub(super) struct PreparedAdmission {
     caller: Option<CallerId>,
     token: u64,
@@ -1102,9 +1069,6 @@ pub(crate) struct PreparedSemanticBatch {
     /// batches with neither set, so a refused batch recounts nothing
     /// at the hold's abandon.
     birth_funnel_accounted: bool,
-    /// The claim scan's quarantine-end lookahead ran (once, before the
-    /// batch's first claim).
-    quarantine_lookahead: bool,
     // Buffers and nested owned payloads drop before their retained charge.
     storage: Option<ResourceLease>,
     /// Test-only legacy switch: file fingerprint claims even without
@@ -1142,7 +1106,6 @@ impl PreparedSemanticBatch {
             stage_cursor: 0,
             births_decided: false,
             birth_funnel_accounted: false,
-            quarantine_lookahead: false,
             storage: None,
             #[cfg(test)]
             test_legacy_claims: false,
@@ -1252,10 +1215,6 @@ impl PreparedSemanticBatch {
     ) -> Result<ClaimStep, RawQuantumRefusal> {
         #[cfg(test)]
         let journal_feed = journal_feed || self.test_legacy_claims;
-        if !self.quarantine_lookahead {
-            self.quarantine_lookahead = true;
-            self.bind_quarantine_ends_ahead(adapter, ingested);
-        }
         let mut next = self.claim_cursor;
         while let Some(entry) = self.entries.get_mut(next) {
             // Conversion refusals need no journal claim. Their original
@@ -1263,8 +1222,7 @@ impl PreparedSemanticBatch {
             if let Some(Ok(input)) = &mut entry.input {
                 // An already-retained admission has no claim to make; a
                 // rescan must not re-decide or re-count it.
-                let decision = scan_decision(input, adapter, ingested);
-                if decision == ScanDecision::Retained {
+                if input.plain_s1() {
                     next += 1;
                     continue;
                 }
@@ -1276,12 +1234,14 @@ impl PreparedSemanticBatch {
                 // ingested admissions are unaffected. The gap is
                 // counted once at reduction, where the caller is
                 // known; no claim classification stops the lane.
-                if decision == ScanDecision::Voided {
+                if ingested.admission_voided(input, adapter) {
                     input.retain_as_plain_s1(PlainS1Cause::Voided);
                     next += 1;
                     continue;
                 }
-                if decision == ScanDecision::Unowned {
+                if !ingested.matches_admission(input)
+                    && !ingested.matches_retained_admission(input, adapter)
+                {
                     // A stashed admission may no longer certify its
                     // retained original (a void wiped it, a taint
                     // removed it, a replay/duplicate/foreign row owns
@@ -1331,24 +1291,6 @@ impl PreparedSemanticBatch {
         }
         self.claim_cursor = next;
         Ok(self.claim_step(None))
-    }
-
-    /// Before the batch's first claim, bind every admission whose binding
-    /// would mint a quarantine-end successor (see
-    /// [`JournalAdapter::bind_ahead_of_quarantine_end`]), so earlier
-    /// same-binding uses of the batch claim the successor, not the dead
-    /// predecessor. Only admissions the scan itself would claim take
-    /// part: the same voided and ownership filters, read-only. One
-    /// pass over the batch; each binding mints at most once (after the
-    /// mint its successor is live and the lookahead is a no-op).
-    fn bind_quarantine_ends_ahead(&self, adapter: &mut JournalAdapter, ingested: &IngestedRaw) {
-        for entry in &self.entries[self.claim_cursor..] {
-            if let Some(Ok(input)) = &entry.input
-                && scan_decision(input, adapter, ingested) == ScanDecision::Claim
-            {
-                adapter.bind_ahead_of_quarantine_end(input);
-            }
-        }
     }
 
     /// The next claim-scan step. Admissions retained as plain S1 ride
@@ -2372,9 +2314,28 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if batch.claim_cursor != batch.entries.len() || batch.stage_cursor >= batch.claim_cursor {
             return Ok(false);
         }
+        // Stream order: an admission whose own claim sits on a dead
+        // predecessor while a later incarnation of its binding is live
+        // executed before that binding's quarantine-end proof. It is the
+        // predecessor's call: account its claim and original under the
+        // predecessor and reduce it as plain S1 under a named counted
+        // gap, on either feed mode. Neither the successor's S1-only
+        // subject check nor its seal ever sees it (one O(1) decision per
+        // staging step).
+        {
+            let entry = &mut batch.entries[batch.stage_cursor];
+            if let (Some(Ok(input)), Some(Ok(proof))) = (entry.input.as_mut(), entry.claim.as_ref())
+                && !input.plain_s1()
+                && adapter.predecessor_claimed(proof)
+            {
+                adapter.retire_predecessor_original(input, proof);
+                input.retain_as_plain_s1(PlainS1Cause::Predecessor);
+            }
+        }
         // No H8 association, no H8 subject: ordinary rows without
         // journal rows stage S1 directly. Associated originals still
         // take the strict disposition below.
+        let mut removed_by_taint = false;
         if let Some(Ok(input)) = batch.entries[batch.stage_cursor].input.as_ref()
             && !input.plain_s1()
             && input.joint_resource_origin().is_some()
@@ -2383,15 +2344,34 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .and_then(crate::semantics_objects::journal::endpoint_class)
                 == Some(crate::semantics_objects::journal::EndpointClass::ModeledAffecting)
         {
-            let marked = ingested
-                .disposition_s1only_original(adapter, producers, input)?
-                .consume_for(input)?;
-            if marked {
-                // Diagnostic-only: the mark committed. A
-                // released-tainted disposition marks nothing and
-                // leaves the counter unchanged.
-                self.joint_subject_marks = self.joint_subject_marks.saturating_add(1);
+            let disposed = match ingested.disposition_s1only_original(adapter, producers, input) {
+                Ok(disposition) => Ok(disposition.consume_for(input)?),
+                Err(refusal) => Err(refusal),
+            };
+            match disposed {
+                Ok(marked) => {
+                    if marked {
+                        // Diagnostic-only: the mark committed. A
+                        // released-tainted disposition marks nothing and
+                        // leaves the counter unchanged.
+                        self.joint_subject_marks = self.joint_subject_marks.saturating_add(1);
+                    }
+                }
+                // An image taint that landed after the claim scan (a
+                // claim ambiguity the scan itself found) removed the
+                // exact original: the call still counts, as plain S1
+                // under the claim step's own cause, and the quantum
+                // goes on instead of abandoning every staged call.
+                Err(RawQuantumRefusal::Admission) if adapter.original_removed_by_taint(input) => {
+                    removed_by_taint = true;
+                }
+                Err(refusal) => return Err(refusal),
             }
+        }
+        if removed_by_taint
+            && let Some(Ok(input)) = batch.entries[batch.stage_cursor].input.as_mut()
+        {
+            input.retain_as_plain_s1(PlainS1Cause::Unretained);
         }
         Ok(
             batch.stage_next(&mut self.registry, &mut state.seal_admission, |caller| {

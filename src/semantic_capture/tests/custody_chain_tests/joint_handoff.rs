@@ -158,19 +158,59 @@ fn joint_h8_absent_s1only_stages_without_disposition() {
     assert!(coordinator.finish_prepared_semantic_batch(&fixture.real.lane));
 }
 
-/// (claim incarnations, staging results, (incarnations, quarantine ends)).
-type QuarantineEndBatch = (Vec<u32>, Vec<Result<bool, RawQuantumRefusal>>, (u64, u64));
+/// (claim incarnations, staging results, (incarnations, quarantine ends),
+/// claims this batch left on incarnation 0 after staging).
+type QuarantineEndBatch = (
+    Vec<u32>,
+    Vec<Result<bool, RawQuantumRefusal>>,
+    (u64, u64),
+    usize,
+);
 
-/// (case, doom, order, claim incarnations, (incarnations, quarantine ends)).
-type QuarantineEndCase<'a> = (&'a str, bool, &'a [&'a str], &'a [u32], (u64, u64));
+/// Claims the adapter holds on incarnation 0.
+fn predecessor_claims(adapter: &crate::semantics_objects::journal::JournalAdapter) -> usize {
+    adapter
+        .invocation_claims_for_test()
+        .1
+        .iter()
+        .filter(|(_, proof)| proof.incarnation_for_test() == 0)
+        .count()
+}
 
-/// One quantum after a capable doom of the binding's only key: the
+/// A claim the adapter refused, in the claim incarnation list.
+const REFUSED_CLAIM: u32 = u32::MAX;
+
+/// How the binding's only key is taken out before the second quantum.
+#[derive(Clone, Copy, PartialEq)]
+enum QuarantineEndPose {
+    /// The key stays live.
+    Live,
+    /// A capable doom of the key before the batch.
+    Doom,
+    /// The key stays live; the image taints mid-scan, after the
+    /// batch's first claim.
+    TaintAfterFirstClaim,
+    /// A capable doom, and the image also taints mid-scan.
+    DoomThenTaintAfterFirstClaim,
+}
+
+/// (case, pose, order, claim incarnations, (incarnations, quarantine ends)).
+type QuarantineEndCase<'a> = (
+    &'a str,
+    QuarantineEndPose,
+    &'a [&'a str],
+    &'a [u32],
+    (u64, u64),
+);
+
+/// One quantum after the binding's only key is posed out (`pose`): the
 /// second quantum's calls in `order` (each `C_GenerateKey` carries its
 /// own post-fence object proof), claimed and staged through the real
-/// claim scan and S1-only disposition. Returns each claim's
-/// incarnation in H0 order, the staging results, and the adapter's
-/// (incarnations, quarantine ends) re-entry counts.
-fn quarantine_end_batch(doom: bool, order: &[&str]) -> QuarantineEndBatch {
+/// claim scan and staging disposition. Returns each claim's
+/// incarnation in H0 order, the staging results, the adapter's
+/// (incarnations, quarantine ends) re-entry counts, and how many of
+/// this batch's claims still sit on incarnation 0 after staging.
+fn quarantine_end_batch(pose: QuarantineEndPose, order: &[&str]) -> QuarantineEndBatch {
     let mut fixture = JointScene::from_held(
         HeldProviders::with_functions(1, &["C_SignInit", "C_GenerateKey"]),
         None,
@@ -186,7 +226,10 @@ fn quarantine_end_batch(doom: bool, order: &[&str]) -> QuarantineEndBatch {
         0,
         "the first key is incarnation 0"
     );
-    if doom {
+    if matches!(
+        pose,
+        QuarantineEndPose::Doom | QuarantineEndPose::DoomThenTaintAfterFirstClaim
+    ) {
         assert!(
             fixture
                 .real
@@ -208,11 +251,28 @@ fn quarantine_end_batch(doom: bool, order: &[&str]) -> QuarantineEndBatch {
     let raw2 = fixture.prepare(order.len());
     let (mut ingested2, _) = fixture.ingest(raw2);
     let coordinator = &mut fixture.real.scene.coordinator;
+    let before = predecessor_claims(coordinator.joint_capture().adapter());
+    let mut steps = 0usize;
     while coordinator
         .claim_next_prepared_admission(&fixture.producers, &ingested2)
         .unwrap()
         .is_some()
-    {}
+    {
+        steps += 1;
+        if steps == 1
+            && matches!(
+                pose,
+                QuarantineEndPose::TaintAfterFirstClaim
+                    | QuarantineEndPose::DoomThenTaintAfterFirstClaim
+            )
+        {
+            let image = image(7);
+            coordinator
+                .joint_capture_mut()
+                .adapter_mut()
+                .taint_image_for_test((image.task_cookie, image.exec_id));
+        }
+    }
     let claims: Vec<u32> = coordinator
         .prepared_semantic_batch()
         .unwrap()
@@ -220,8 +280,7 @@ fn quarantine_end_batch(doom: bool, order: &[&str]) -> QuarantineEndBatch {
         .map(|(_, claim)| {
             claim
                 .as_ref()
-                .expect("each call attests")
-                .incarnation_for_test()
+                .map_or(REFUSED_CLAIM, |proof| proof.incarnation_for_test())
         })
         .collect();
     let mut staged = Vec::new();
@@ -235,72 +294,103 @@ fn quarantine_end_batch(doom: bool, order: &[&str]) -> QuarantineEndBatch {
         }
     }
     let counts = coordinator.joint_capture().adapter().joint_reentry_counts();
+    let left = predecessor_claims(coordinator.joint_capture().adapter()).saturating_sub(before);
     (
         claims,
         staged,
         (counts.incarnations, counts.quarantine_ends),
+        left,
     )
 }
 
-/// Quarantine-end lookahead twins: after a capable doom, a batch whose
-/// use of the binding (`C_SignInit`) precedes its new object proof
-/// (`C_GenerateKey`) claims every call on the one fresh incarnation,
-/// exactly like the proof-first order, and every S1-only original
-/// stages. Without the lookahead the use claims the dead predecessor
-/// while the proof mints the successor: its S1-only check refuses
-/// `Admission` (the live staging abandon) and the successor's seal
-/// skips it as dead-claimed (the stuck audit). Negatives: steady uses
-/// alone never mint, and a live key never mints.
+/// Quarantine-end keeps stream order through the real claim scan and
+/// staging. After a capable doom, a use (`C_SignInit`) that executed
+/// before the batch's new object proof (`C_GenerateKey`) claims the
+/// dead predecessor (incarnation 0) and the proof and every later use
+/// claim the one fresh successor: a later proof never back-dates an
+/// earlier call. Every staging step then succeeds and no claim is left
+/// on the dead predecessor: staging accounts each predecessor-claimed
+/// call under its own claim as a counted plain-S1 gap, so neither the
+/// successor's S1-only subject check (the live `Admission@0` staging
+/// abandon) nor its seal (the live audit no-progress abandon) waits on
+/// it. An image taint that lands mid-scan, after the batch's first
+/// claim, refuses every later claim of the image (`ImageTainted`), so it
+/// never mints behind an earlier claim, live key or doomed; staging
+/// then reduces the claimed call whose original the taint removed as
+/// plain S1 and stages every call instead of abandoning the quantum
+/// (`Admission@0`). Negatives: steady uses alone never mint, and a live
+/// key never mints.
 #[test]
-fn joint_quarantine_end_claims_one_incarnation_per_batch() {
+fn joint_quarantine_end_claims_follow_stream_order() {
+    use QuarantineEndPose::{Doom, DoomThenTaintAfterFirstClaim, Live, TaintAfterFirstClaim};
     let all_staged = |staged: &[Result<bool, RawQuantumRefusal>], calls: usize| {
         staged.len() == calls + 1
             && staged[..calls].iter().all(|step| *step == Ok(true))
             && staged[calls] == Ok(false)
     };
     let mut wrong = Vec::new();
-    let cases: [QuarantineEndCase; 5] = [
+    let cases: [QuarantineEndCase; 7] = [
         (
             "use first",
-            true,
+            Doom,
             &["C_SignInit", "C_GenerateKey"],
-            &[1, 1],
+            &[0, 1],
             (1, 1),
         ),
         (
             "uses around the proof",
-            true,
+            Doom,
             &["C_SignInit", "C_SignInit", "C_GenerateKey", "C_SignInit"],
-            &[1, 1, 1, 1],
+            &[0, 0, 1, 1],
             (1, 1),
         ),
         (
             "proof first",
-            true,
+            Doom,
             &["C_GenerateKey", "C_SignInit"],
             &[1, 1],
             (1, 1),
         ),
         (
             "uses alone",
-            true,
+            Doom,
             &["C_SignInit", "C_SignInit"],
             &[0, 0],
             (0, 0),
         ),
         (
             "live key",
-            false,
+            Live,
             &["C_SignInit", "C_GenerateKey"],
             &[0, 0],
             (0, 0),
         ),
+        (
+            "taint mid-scan",
+            TaintAfterFirstClaim,
+            &["C_SignInit", "C_GenerateKey", "C_SignInit"],
+            &[0, REFUSED_CLAIM, REFUSED_CLAIM],
+            (0, 0),
+        ),
+        (
+            "doom, then taint mid-scan",
+            DoomThenTaintAfterFirstClaim,
+            &["C_SignInit", "C_GenerateKey", "C_SignInit"],
+            &[0, REFUSED_CLAIM, REFUSED_CLAIM],
+            (0, 0),
+        ),
     ];
-    for (case, doom, order, incarnations, counts) in cases {
-        let (claims, staged, reentry) = quarantine_end_batch(doom, order);
-        if claims != incarnations || reentry != counts || !all_staged(&staged, order.len()) {
+    for (case, pose, order, incarnations, counts) in cases {
+        let (claims, staged, reentry, left) = quarantine_end_batch(pose, order);
+        let minted = counts.0 > 0;
+        if claims != incarnations
+            || reentry != counts
+            || !all_staged(&staged, order.len())
+            || (minted && left != 0)
+        {
             wrong.push(format!(
-                "{case}: claims {claims:?} re-entry {reentry:?} staged {staged:?}"
+                "{case}: claims {claims:?} re-entry {reentry:?} staged {staged:?} \
+                 predecessor claims left {left}"
             ));
         }
     }

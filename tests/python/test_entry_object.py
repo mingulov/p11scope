@@ -3068,6 +3068,76 @@ class EntryObjectTests(unittest.TestCase):
                 CHECKER["require_unset_placed"](consumer, evidence, lookup,
                                                consumer.label(lookup))
 
+    def test_structural_reroute_mutants_fail_closed(self):
+        """Merge/invert/setup/marker reroutes refuse the descriptor proof.
+
+        Structural mutants that keep the diamond split but reroute
+        it must fail closed, each through its documented mechanism:
+        merge-taken-into-falls and setup/marker retargets violate
+        unset placement (the live require_unset_placed call), while
+        a polarity inversion evaporates the flag group. Upstream
+        retargets that lean on mixed-path infeasibility stay filed
+        as residual (region model), out of round.
+        """
+        consumer, _, _, _ = consumer_case("unsafe", "p11_entry")
+        report = descriptor_source_case("unsafe", "p11_entry")
+        branches = [(dpc, consumer.text[dpc]) for dpc, entry in report["diamonds"].items()
+                    if CHECKER["D"].relative_target(dpc, consumer.text[dpc]) == entry["set_edge"]]
+        self.assertTrue(branches, "a taken-set diamond feeds the reroute sweep")
+        dpc, old = branches[0]
+        reg = CHECKER["BRANCH"].fullmatch(old)[1]
+        taken = CHECKER["D"].relative_target(dpc, old)
+        falls = [s for s in consumer.graph.get(dpc, []) if s != taken]
+        lookup = report["descriptors_lookups"][0]
+        markers = report.get("object_marker_calls") or []
+        self.assertTrue(markers, "a marker call feeds the reroute sweep")
+
+        def goto(target):
+            off = target - dpc - 1
+            return (f"if {reg} != 0x0 goto +{off:#x}" if off >= 0
+                    else f"if {reg} != 0x0 goto -{-off:#x}")
+
+        cases = [
+            ("merge", goto(falls[0]), "reaches only via unset evidence"),
+            ("invert", old.replace("!=", "==", 1)
+             if "!=" in old else old.replace("==", "!=", 1),
+             "needs one flag group"),
+            ("setup", goto(lookup - 2), "reaches only via unset evidence"),
+            ("marker", goto(markers[0]), "reaches only via unset evidence"),
+        ]
+        for tag, new, reason in cases:
+            if new == old:
+                continue
+            with self.subTest(reroute=tag), \
+                    self.assertRaisesRegex(RuntimeError, reason):
+                descriptor_source_case(
+                    "unsafe", "p11_entry",
+                    mutate(OBJECTS["unsafe"], consumer.name, dpc, old, new))
+
+    def test_marker_calls_reach_lookups_redundancy(self):
+        """Every marker call reaches a lookup (6017 covered by 5990).
+
+        The live object_marker_for placement require shares its
+        firing condition with the DESCRIPTORS placement require on
+        current codegen: any set injection at or above a marker call
+        also reaches a downstream lookup. If codegen ever strands a
+        marker call past all lookups this fails and forces a
+        dedicated marker-placement mutant.
+        """
+        for variant in OBJECTS:
+            entries = ["p11_entry"] if variant == "default" else [
+                "p11_entry", "p11_entry_ia32", "p11_entry_template",
+                "p11_entry_template_pair", "p11_entry_template_types"]
+            for name in entries:
+                with self.subTest(variant=variant, consumer=name):
+                    report = descriptor_source_case(variant, name)
+                    consumer, _, _, _ = consumer_case(variant, name)
+                    lookups = set(report["descriptors_lookups"])
+                    for mc in report.get("object_marker_calls") or []:
+                        downstream = CHECKER["_creach"](consumer, [mc])
+                        self.assertTrue(lookups & set(downstream),
+                                        f"marker {mc} reaches no lookup")
+
     def test_selector_clobber_kills_every_live_diamond(self):
         """Unknown on any load-bearing diamond input fails the proof.
 

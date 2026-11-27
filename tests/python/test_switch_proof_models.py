@@ -1349,6 +1349,339 @@ class SwitchProofModelTests(unittest.TestCase):
             CHECKER["_stack_rooted_single_step"](consumer, {}, "r3", 1),
             ("unknown",))
 
+    def test_classify_present_result_miss_is_clean(self):
+        """A small-offset store through a lookup result misses."""
+        consumer = consumer_of(
+            "85 00 00 00 01 00 00 00 call 0x1",
+            "lock *(u64 *)(r0 + 0x10) += r1",
+            "exit",
+        )
+        facts = {1: {"r0": ("result", 0)}}
+        verdict, _ = CHECKER["_classify_base"](consumer, facts, "r0", 1, 8, 0x10, {})
+        self.assertEqual(verdict, "clean")
+
+    def test_classify_present_result_overlap_map_gate(self):
+        """An overlapping store clears only on a non-START map."""
+        consumer = consumer_of(
+            "85 00 00 00 01 00 00 00 call 0x1",
+            "r1 = 0x0",
+            "*(u32 *)(r0 + 0x100) = w1",
+            "exit",
+        )
+        for site_map, want in (("EVIDENCE", "clean"), ("START", "gated"), (".maps", "gated")):
+            facts = {0: {"r1": ("map", site_map)}, 2: {"r0": ("result", 0)}}
+            verdict, _ = CHECKER["_classify_base"](consumer, facts, "r0", 2, 4, 0x100, {})
+            self.assertEqual(verdict, want, site_map)
+
+    def test_classify_present_stack_and_owned(self):
+        """Stack clears; owned clears on miss and gates on overlap."""
+        consumer = consumer_of(
+            "r6 = r10",
+            "*(u64 *)(r6 + 0x0) = r0",
+            "exit",
+        )
+        facts = {1: {"r6": ("stack", 0)}}
+        verdict, _ = CHECKER["_classify_base"](consumer, facts, "r6", 1, 8, 0, {})
+        self.assertEqual(verdict, "clean")
+        consumer = consumer_of(
+            "r6 = r10",
+            "*(u32 *)(r6 + 0x100) = w0",
+            "exit",
+        )
+        facts = {1: {"r6": ("owned", 9, 0)}}
+        verdict, _ = CHECKER["_classify_base"](consumer, facts, "r6", 1, 4, 0x100, {})
+        self.assertEqual(verdict, "gated")
+        consumer = consumer_of(
+            "r6 = r10",
+            "*(u32 *)(r6 + 0x0) = w0",
+            "exit",
+        )
+        verdict, _ = CHECKER["_classify_base"](consumer, facts, "r6", 1, 4, 0, {})
+        self.assertEqual(verdict, "clean")
+
+    def test_classify_present_context_is_caller_side(self):
+        """An arg-derived base stays caller-side with may-args agreement."""
+        consumer = consumer_of(
+            "r4 = r7",
+            "*(u32 *)(r4 + 0x100) = w0",
+            "exit",
+        )
+        facts = {1: {"r4": ("context", 3 * 1048576)}}
+        verdict, args, _ = CHECKER["_classify_base"](
+            consumer, facts, "r4", 1, 4, 0x100, {},
+            may_args=lambda c, f, r, p: [3])
+        self.assertEqual((verdict, args), ("caller-side", (3,)))
+        verdict, _ = CHECKER["_classify_base"](
+            consumer, facts, "r4", 1, 4, 0x100, {},
+            may_args=lambda c, f, r, p: [1])
+        self.assertEqual(verdict, "gated")
+
+    def test_classify_mov_chain_to_task_is_clean(self):
+        """A two-hop mov chain to task storage clears (begin shape)."""
+        consumer = consumer_of(
+            "85 00 00 00 9c 00 00 00 call 0x9c",
+            "r2 = r0",
+            "*(u32 *)(r2 + 0x21c) = w1",
+            "exit",
+        )
+        verdict, _ = CHECKER["_classify_base"](consumer, {}, "r2", 2, 4, 0x21c, {})
+        self.assertEqual(verdict, "clean")
+
+    def test_classify_spill_slot_resolves(self):
+        """A spill load classifies through the slot's reaching store."""
+        consumer = consumer_of(
+            "85 00 00 00 9c 00 00 00 call 0x9c",
+            "*(u64 *)(r10 - 0x10) = r0",
+            "r1 = *(u64 *)(r10 - 0x10)",
+            "*(u32 *)(r1 + 0x218) = w2",
+            "exit",
+        )
+        verdict, _ = CHECKER["_classify_base"](consumer, {}, "r1", 3, 4, 0x218, {})
+        self.assertEqual(verdict, "clean")
+
+    def test_classify_unknown_helper_is_gated(self):
+        """An unlisted helper result fails closed."""
+        consumer = consumer_of(
+            "85 00 00 00 b5 00 00 00 call 0xb5",
+            "*(u32 *)(r0 + 0x100) = w1",
+            "exit",
+        )
+        verdict, _ = CHECKER["_classify_base"](consumer, {}, "r0", 1, 4, 0x100, {})
+        self.assertEqual(verdict, "gated")
+
+    def test_classify_internal_return_shape(self):
+        """A nested return classifies through its shape entry."""
+        consumer = consumer_of(
+            "call -0x1",
+            "*(u32 *)(r0 + 0x100) = w1",
+            "exit",
+            calls={0: "synth_row_reader"},
+        )
+        shapes = {"synth_row_reader": ("map-row", frozenset({0}), "EVIDENCE", False)}
+        verdict, _ = CHECKER["_classify_base"](consumer, {}, "r0", 1, 4, 0x100, shapes)
+        self.assertEqual(verdict, "clean")
+        verdict, _ = CHECKER["_classify_base"](consumer, {}, "r0", 1, 4, 0x100, {})
+        self.assertEqual(verdict, "gated")
+
+    def test_classify_dynamic_result_offset_map_gate(self):
+        """A dynamic offset through a row clears on a non-START map only."""
+        consumer = consumer_of(
+            "85 00 00 00 01 00 00 00 call 0x1",
+            "r0 += r2",
+            "lock *(u64 *)(r0 + 0x28) += r2",
+            "exit",
+        )
+        for site_map, want in (("STATS", "clean"), ("START", "gated"), (".maps", "gated")):
+            facts = {0: {"r1": ("map", site_map)}, 1: {"r0": ("result", 0)}}
+            verdict, _ = CHECKER["_classify_base"](consumer, facts, "r0", 2, 8, 0x28, {})
+            self.assertEqual(verdict, want, site_map)
+
+    def test_classify_multi_def_all_miss(self):
+        """Every arm missing clears; one hitting arm gates."""
+        consumer = consumer_of(
+            "r1 += 0x10",
+            "if r9 != 0x0 goto +0x1",
+            "r1 += 0x10",
+            "lock *(u64 *)(r1 + 0x0) += r2",
+            "exit",
+        )
+        facts = {0: {"r1": ("result", 7)}, 2: {"r1": ("result", 7)}}
+        verdict, _ = CHECKER["_classify_base"](consumer, facts, "r1", 3, 8, 0, {})
+        self.assertEqual(verdict, "clean")
+        facts = {0: {"r1": ("result", 7)}, 2: {"r1": ("owned", 9, 0xf0)}}
+        verdict, _ = CHECKER["_classify_base"](consumer, facts, "r1", 3, 8, 0, {})
+        self.assertEqual(verdict, "gated")
+
+    def test_classify_pure_cycle_keeps_arg_channel(self):
+        """A spill/ALU walk cycle stays caller-side on its arg entry."""
+        consumer = consumer_of(
+            "*(u64 *)(r10 - 0x28) = r3",
+            "r7 = *(u64 *)(r10 - 0x28)",
+            "r7 += 0x8",
+            "if r9 != 0x0 goto -0x3",
+            "*(u64 *)(r7 + 0x0) = r1",
+            "exit",
+        )
+        facts = {0: {"r3": ("context", 3 * 1048576)}}
+        verdict, args, _ = CHECKER["_classify_base"](
+            consumer, facts, "r7", 4, 8, 0, {},
+            may_args=lambda c, f, r, p: [3])
+        self.assertEqual((verdict, args), ("caller-side", (3,)))
+
+    def test_classify_pure_row_cycle_goes_dynamic(self):
+        """A pure ALU cycle over a row entry resolves dynamic (map-gated)."""
+        consumer = consumer_of(
+            "85 00 00 00 01 00 00 00 call 0x1",
+            "r0 += r2",
+            "if r9 != 0x0 goto -0x2",
+            "lock *(u64 *)(r0 + 0x28) += r2",
+            "exit",
+        )
+        facts = {0: {"r1": ("map", "STATS")}}
+        verdict, _ = CHECKER["_classify_base"](consumer, facts, "r0", 3, 8, 0x28, {})
+        self.assertEqual(verdict, "clean")
+        facts = {0: {"r1": ("map", "START")}}
+        verdict, _ = CHECKER["_classify_base"](consumer, facts, "r0", 3, 8, 0x28, {})
+        self.assertEqual(verdict, "gated")
+
+    def test_classify_cycle_markers_resolve(self):
+        """Pure markers map onto entries; impure or entryless gate."""
+        resolve = CHECKER["_resolve_cycles"]
+        self.assertEqual(
+            resolve((("arg", 3), ("cycle", True))),
+            (("arg", 3), ("arg", 3)))
+        self.assertIn(("unknown",), resolve((("arg", 3), ("cycle", False))))
+        self.assertIn(("unknown",), resolve((("cycle", True),)))
+        self.assertIn(("unknown",), resolve((("owned", 9, frozenset({0})), ("cycle", True))))
+
+    def test_classify_dead_base_gate(self):
+        """A constant base clears unreachable and gates reachable."""
+        live = consumer_of(
+            "r1 = 0x0",
+            "*(u32 *)(r1 + 0x100) = w2",
+            "exit",
+        )
+        verdict, _ = CHECKER["_classify_base"](live, {}, "r1", 1, 4, 0x100, {})
+        self.assertEqual(verdict, "gated")
+        dead = consumer_of(
+            "exit",
+            "r1 = 0x0",
+            "*(u32 *)(r1 + 0x100) = w2",
+        )
+        verdict, _ = CHECKER["_classify_base"](dead, {}, "r1", 2, 4, 0x100, {})
+        self.assertEqual(verdict, "clean")
+
+    def test_classify_bit_clearing_callee_mutant_killed(self):
+        """An exact +0x100 overwrite through an owned base gates."""
+        consumer = consumer_of(
+            "w1 = 0x0",
+            "*(u32 *)(r6 + 0x100) = w1",
+            "exit",
+        )
+        facts = {1: {"r6": ("owned", 9, 0)}}
+        verdict, _ = CHECKER["_classify_base"](consumer, facts, "r6", 1, 4, 0x100, {})
+        self.assertEqual(verdict, "gated")
+
+    def test_classify_shape_first_bypass(self):
+        """A preserving triple clears without resolving its base."""
+        consumer = consumer_of(
+            "w1 = *(u32 *)(r6 + 0x100)",
+            "r1 |= 0x10",
+            "*(u32 *)(r6 + 0x100) = w1",
+            "exit",
+        )
+        facts = {2: {"r6": ("result", 7)}}
+        verdict, _ = CHECKER["_classify_base"](consumer, facts, "r6", 2, 4, 0x100, {})
+        self.assertEqual(verdict, "clean")
+
+    def test_gated_call_unlisted_and_gated_clobber(self):
+        """Unlisted, gated and unknown-bounds callees clobber."""
+        consumer = consumer_of(
+            "call -0x1",
+            "exit",
+            calls={0: "synth_nope"},
+        )
+        clobbers, _ = CHECKER["_gated_call_clobbers"](consumer, {}, 0)
+        self.assertTrue(clobbers)
+        clobbers, _ = CHECKER["_gated_call_clobbers"](
+            consumer, {}, 0, gated={"synth_nope": True})
+        self.assertTrue(clobbers)
+
+    def test_gated_call_owned_arg_hit_clobbers(self):
+        """A bounded effect hitting an owned +0x100 arg clobbers."""
+        consumer = consumer_of(
+            "call -0x1",
+            "exit",
+            calls={0: "synth_writer"},
+        )
+        gated = {"synth_writer": False}
+        bounds = {"synth_writer": (("r1", 0x100, 0x104),)}
+        facts = {0: {"r1": ("owned", 9, 0)}}
+        clobbers, _ = CHECKER["_gated_call_clobbers"](
+            consumer, facts, 0, gated=gated, bounds=bounds, shapes={})
+        self.assertTrue(clobbers)
+        facts = {0: {"r1": ("stack", -32)}}
+        clobbers, _ = CHECKER["_gated_call_clobbers"](
+            consumer, facts, 0, gated=gated, bounds=bounds, shapes={})
+        self.assertFalse(clobbers)
+
+    def test_gated_call_update_noexist_pin(self):
+        """START updates skip only with NOEXIST create-only flags."""
+        consumer = consumer_of(
+            "85 00 00 00 02 00 00 00 call 0x2",
+            "exit",
+        )
+        facts = {0: {"r1": ("map", "START"), "r4": ("constant", 1)}}
+        clobbers, _ = CHECKER["_gated_call_clobbers"](consumer, facts, 0)
+        self.assertFalse(clobbers)
+        facts = {0: {"r1": ("map", "START"), "r4": ("constant", 0)}}
+        clobbers, _ = CHECKER["_gated_call_clobbers"](consumer, facts, 0)
+        self.assertTrue(clobbers)
+        facts = {0: {"r1": ("map", "OBJECT_START"), "r4": ("constant", 0)}}
+        clobbers, _ = CHECKER["_gated_call_clobbers"](consumer, facts, 0)
+        self.assertFalse(clobbers)
+
+    def test_gated_call_footprint_bounds_walk(self):
+        """A walker footprint misses below the word and hits inside it."""
+        consumer = consumer_of(
+            "call -0x1",
+            "exit",
+            calls={0: "p11_walk_template"},
+        )
+        gated = {"p11_walk_template": False}
+        bounds = {"p11_walk_template": (("r4", 0, None),)}
+        facts = {0: {"r4": ("owned", 9, 0x60)}}
+        clobbers, _ = CHECKER["_gated_call_clobbers"](
+            consumer, facts, 0, gated=gated, bounds=bounds, shapes={})
+        self.assertFalse(clobbers)
+        facts = {0: {"r4": ("owned", 9, 0xf0)}}
+        clobbers, _ = CHECKER["_gated_call_clobbers"](
+            consumer, facts, 0, gated=gated, bounds=bounds, shapes={})
+        self.assertTrue(clobbers)
+
+    def test_gated_call_async_skip_pinned(self):
+        """Pinned async-id sites skip; drifted or unpinned clobber."""
+        consumer = CHECKER["_SeedCaller"](
+            "uprobe", "p11_entry",
+            ["   1712:\tcall -0x1", "   1713:\texit"],
+            {1712: "_RNvCskkDvu4Gli8Z_13p11scope_ebpf20capture_async_target"})
+        facts = {1712: {"r2": ("owned", 1063, 0)}}
+        clobbers, _ = CHECKER["_gated_call_clobbers"](
+            consumer, facts, 1712, shapes={}, begin=1063)
+        self.assertFalse(clobbers)
+        facts = {1712: {"r2": ("owned", 1063, 8)}}
+        clobbers, _ = CHECKER["_gated_call_clobbers"](
+            consumer, facts, 1712, shapes={}, begin=1063)
+        self.assertTrue(clobbers)
+
+    def test_gated_call_unresolved_internal_clobbers(self):
+        """An unresolvable internal edge clobbers."""
+        consumer = consumer_of(
+            "call -0x5",
+            "exit",
+        )
+        clobbers, _ = CHECKER["_gated_call_clobbers"](consumer, {}, 0)
+        self.assertTrue(clobbers)
+
+    def test_call_reestablished_shapes(self):
+        """Re-establishment needs a dominating initial after the call."""
+        after = consumer_of(
+            "call -0x1",
+            "r0 = 0x0",
+            "exit",
+            calls={0: "synth_writer"},
+        )
+        self.assertTrue(CHECKER["_call_reestablished"](after, 0, 0, [1]))
+        before = consumer_of(
+            "r0 = 0x0",
+            "call -0x1",
+            "exit",
+            calls={1: "synth_writer"},
+        )
+        self.assertFalse(CHECKER["_call_reestablished"](before, 1, 0, [0]))
+        # Pre-begin calls need nothing (no row exists yet).
+        self.assertTrue(CHECKER["_call_reestablished"](before, 1, 2, [0]))
+
     def test_owned_offset_call_def_is_unknown(self):
         """A call-produced value has no single-step offset."""
         consumer = consumer_of(

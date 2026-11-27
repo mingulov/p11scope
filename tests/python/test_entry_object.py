@@ -362,6 +362,57 @@ _AUDIT_NESTED_KEYS = [
     "p11_owner_start_aggregate",
     "p11_request_cell",
 ]
+# Onboarded callees called from scanned consumers (gated-word
+# rule): leaves first, then nested in topo order (settle before
+# its parents, remove before ordinary_return). Journal-only keys
+# derive in the journal suite; main objects skip them here.
+_AUDIT_ONBOARD_LEAVES = [
+    "p11_owner_start_get",
+    "p11_instance_return",
+    "p11_link_current_identity",
+    "p11_journal_return",
+    "p11_journal_side_lookup",
+    "p11_owner_current",
+    "p11_journal_reserve",
+    "p11_journal_submit",
+]
+_AUDIT_ONBOARD_NESTED = [
+    "p11_journal_settle_finish",
+    "p11_journal_settle_prepare",
+    "p11_owner_start_begin",
+    "p11_owner_start_remove",
+    "p11_journal_returning",
+    "p11_owner_start_remove_reason",
+    "_RNv_13p11scope_ebpf15ordinary_return",
+]
+# Per-object presence pins: main-only keys derive here, never in
+# the journal suite; journal-only keys derive there, skipped
+# here. Drift fails loudly on both sides.
+_AUDIT_MAIN_ONLY = frozenset({
+    "_RINv_13p11scope_ebpf18decode_params_implKb0_EB2_",
+    "_RINv_13p11scope_ebpf18decode_params_implKb1_EB2_",
+    "_RNv_13p11scope_ebpf20capture_async_target",
+    "_RINv_13p11scope_ebpf18walk_template_implKb0_EB2_",
+    "_RINv_13p11scope_ebpf18walk_template_implKb1_EB2_",
+    "_RINv_13p11scope_ebpf19walk_template_typesKb0_EB2_",
+    "_RINv_13p11scope_ebpf19walk_template_typesKb1_EB2_",
+    "p11_decode_params",
+    "p11_walk_template",
+    "p11_walk_template_types",
+    "p11_owner_start_remove",
+    "_RNv_13p11scope_ebpf15ordinary_return",
+})
+_AUDIT_JOURNAL_ONLY = frozenset({
+    "p11_journal_return",
+    "p11_journal_side_lookup",
+    "p11_owner_current",
+    "p11_journal_reserve",
+    "p11_journal_submit",
+    "p11_journal_settle_finish",
+    "p11_journal_settle_prepare",
+    "p11_journal_returning",
+    "p11_owner_start_remove_reason",
+})
 
 
 def _audit_arg_target(seed):
@@ -643,6 +694,160 @@ def _audit_taint_inner(consumer, facts, taints):
                                 _returns=taints, _returns_ok=taints is not None):
             return True
     return False
+
+
+def _audit_return_shape(variant, name, shapes):
+    """Derive the r0 return shape for one callee body.
+
+    Exit-scan through the gated-word base classifier: every exit's
+    r0 arms merge into one shape (map-row with offsets and an
+    agreed map, arg numbers, stack, map, scalar, or unknown).
+    Mixed pointer kinds, disagreeing maps and unknown arms fail
+    closed to unknown; NULL/scalar arms beside pointer arms mark
+    the shape nullable. Nested returns consult the phased shapes.
+    """
+    consumer, facts, _ = _audit_consumer(variant, name)
+    label = f"{variant}:{name}"
+    exits = [pc for pc, text in consumer.insns if text == "exit"]
+    if not exits:
+        raise AssertionError(f"{label}: body has no exit")
+    rows, row_maps, args, kinds, nullable = set(), set(), set(), set(), False
+    dynamic_rows = False
+    for pc in exits:
+        arms = CHECKER["_classify_arms"](consumer, facts, "r0", pc, shapes, 0, frozenset(), True)
+        arms = CHECKER["_resolve_cycles"](arms)
+        for arm in arms:
+            if arm[0] == "row":
+                if arm[2] is None:
+                    dynamic_rows = True
+                else:
+                    rows.update(arm[2])
+                row_maps.add(arm[1])
+                kinds.add("row")
+            elif arm[0] == "arg":
+                args.add(arm[1])
+                kinds.add("arg")
+            elif arm[0] in ("stack", "map"):
+                kinds.add(arm[0])
+            elif arm[0] == "dead":
+                nullable = True
+            else:
+                return ("unknown",)
+    if kinds == {"row"}:
+        agreed = next(iter(row_maps)) if len(row_maps) == 1 else None
+        return ("map-row", None if dynamic_rows else frozenset(rows), agreed, nullable)
+    if kinds == {"arg"}:
+        return ("arg", tuple(sorted(args)), nullable)
+    if kinds == {"stack"}:
+        return ("stack",)
+    if kinds == {"map"}:
+        return ("map",)
+    if not kinds and nullable:
+        return ("scalar",)
+    return ("unknown",)
+
+
+def _audit_gated(variant, name, bounds, taints, gated, shapes):
+    """Derive whether one callee body may write a START +0x100 word.
+
+    Every body store, buffer-helper destination, memset range and
+    nested-call effect classifies through the gated-word base
+    classifier; arg-channeled writes stay caller-side (checked
+    against the bounds tables at call sites). A nested gated
+    callee, unknown bounds, an unlisted target, an unparseable
+    write, an unknown helper, a START update without NOEXIST
+    create-only semantics, or any gated arm fails closed to True.
+    Map deletion never writes. bounds/taints/gated/shapes carry
+    the phased nested summaries (None while deriving leaves).
+    Returns (gated, reasons).
+    """
+    leaf = bounds is None
+    consumer, facts, calls = _audit_consumer(variant, name)
+    label = f"{variant}:{name}"
+    if leaf and calls:
+        raise AssertionError(f"{label}: leaf gained internal calls {calls}")
+    may_args = lambda c, f, r, p: _audit_may_args(c, f, r, p, taints)
+    reasons = []
+    is_gated = False
+
+    def check(ref, pc, width, store_off, tag):
+        verdict = CHECKER["_classify_base"](consumer, facts, ref, pc, width,
+                                             store_off, shapes, may_args=may_args)
+        if verdict[0] == "gated":
+            reasons.extend(f"{tag}@{pc}: {why}" for why in verdict[-1])
+            return True
+        if verdict[0] == "caller-side":
+            reasons.append(f"{tag}@{pc}: caller-side {verdict[1]}")
+        else:
+            reasons.extend(f"{tag}@{pc}: {why}" for why in verdict[-1])
+        return False
+
+    for pc, text in consumer.insns:
+        if pc in consumer.helper and text.startswith("call "):
+            if text in ("call 0x4", "call 0x70", "call 0x71", "call 0x72", "call 0x73"):
+                size = facts.get(pc, {}).get("r2")
+                extent = size[1] if size and size[0] == "constant" else 512
+                if check("r1", pc, extent, 0, "buf"):
+                    is_gated = True
+                continue
+            if text == "call 0x2":
+                r1 = facts.get(pc, {}).get("r1")
+                if r1 is not None and r1[0] == "map" and r1[1] == "START":
+                    r4 = facts.get(pc, {}).get("r4")
+                    if r4 != ("constant", 1):
+                        reasons.append(f"{pc}: START update without NOEXIST {r4!r}")
+                        is_gated = True
+                elif r1 is None or r1[0] != "map":
+                    reasons.append(f"{pc}: update of unknown map {r1!r}")
+                    is_gated = True
+                continue
+            if text in CHECKER["_NON_WRITING_HELPERS"]:
+                continue
+            reasons.append(f"{pc}: unknown helper {text}")
+            is_gated = True
+            continue
+        if text.startswith("call ") and pc not in consumer.helper and pc not in calls:
+            reasons.append(f"{pc}: unresolved internal call {text}")
+            is_gated = True
+            continue
+        if pc in calls:
+            target = calls[pc]
+            if target == "memset":
+                size = facts.get(pc, {}).get("r3")
+                extent = size[1] if size and size[0] == "constant" else 512
+                if check("r1", pc, extent, 0, "memset"):
+                    is_gated = True
+                continue
+            key = CHECKER["_normalize_callee"](target)
+            if leaf or key not in gated:
+                reasons.append(f"{pc}: nested {target} unknown-gated")
+                is_gated = True
+                continue
+            if gated[key]:
+                reasons.append(f"{pc}: nested {target} gated")
+                is_gated = True
+                continue
+            if key not in bounds:
+                reasons.append(f"{pc}: nested {target} bounds unknown")
+                is_gated = True
+                continue
+            for ref, lo, hi in bounds[key]:
+                width = 0x1000 if hi is None else hi - lo
+                if check(ref, pc, width, lo, f"nest-{target}"):
+                    is_gated = True
+            continue
+        mem = CHECKER["_product_mem_write"](text or "")
+        if mem is None or mem[0] == "r10":
+            continue
+        if mem[0] == "unknown":
+            reasons.append(f"{pc}: unparseable write {text}")
+            is_gated = True
+            continue
+        _, mbase, sign, off, width = mem
+        store_off = int(off, 16) * (1 if sign == "+" else -1)
+        if check("r" + mbase, pc, width, store_off, "store"):
+            is_gated = True
+    return is_gated, reasons
 
 
 def _audit_bodies(variant, key):
@@ -3322,52 +3527,180 @@ class EntryObjectTests(unittest.TestCase):
     def test_callee_write_bounds_audit(self):
         """Re-derive the callee tables from bodies on every run.
 
-        Every _CALLEE_BOUNDS/_CALLEE_RETURN_TAINT/_CALLEE_RETURN_OWNER
-        entry is re-derived from the callee bodies in the paired
-        objects: arg-seeded facts plus may-derive walks attribute
-        each caller-memory write to (arg, lo, hi) (dynamic extent
-        when the offset is unresolvable), each exit r0 to
-        tainted/untainted, and each exit to may-return-owner or not
-        (frame taint, nested begin/get or owner-True callee, START
-        lookup flow). Leaves derive first; nested callees compose
-        through the derived leaf summaries. Drift, a new table key
-        without an audit phase, or a body the audit cannot classify
-        fails loudly.
+        Every _CALLEE_BOUNDS/_CALLEE_RETURN_TAINT/_CALLEE_RETURN_OWNER/
+        _CALLEE_RETURN_SHAPE/_CALLEE_GATED entry is re-derived from
+        the callee bodies in the paired objects: arg-seeded facts
+        plus may-derive walks attribute each caller-memory write to
+        (arg, lo, hi) (dynamic extent when the offset is
+        unresolvable), each exit r0 to tainted/untainted, each exit
+        to may-return-owner or not (frame taint, nested begin/get or
+        owner-True callee, START lookup flow), each exit r0 to a
+        return shape, and each body to gated-word-clean or not.
+        Leaves derive first; nested callees compose through the
+        derived leaf summaries (onboarded nested before the older
+        nested keys: journal bodies nest onboarded). Drift, a new
+        table key without an audit phase, or a body the audit cannot
+        classify fails loudly. Journal-only keys derive in the
+        journal suite and are skipped here.
         """
         bounds = CHECKER["_CALLEE_BOUNDS"]
         taints = CHECKER["_CALLEE_RETURN_TAINT"]
         owners = CHECKER["_CALLEE_RETURN_OWNER"]
-        self.assertEqual(set(_AUDIT_LEAF_KEYS) | set(_AUDIT_NESTED_KEYS), set(bounds),
-                         "every table key has an audit phase")
+        shapes = CHECKER["_CALLEE_RETURN_SHAPE"]
+        gated = CHECKER["_CALLEE_GATED"]
+        expect = (set(_AUDIT_LEAF_KEYS) | set(_AUDIT_NESTED_KEYS)
+                  | set(_AUDIT_ONBOARD_LEAVES) | set(_AUDIT_ONBOARD_NESTED))
+        self.assertEqual(expect, set(bounds), "every table key has an audit phase")
         self.assertEqual(set(bounds), set(taints),
                          "bounds and taints cover the same callees")
         self.assertEqual(set(bounds), set(owners),
                          "bounds and owner summaries cover the same callees")
+        self.assertEqual(set(bounds), set(shapes),
+                         "bounds and return shapes cover the same callees")
+        self.assertEqual(set(bounds), set(gated),
+                         "bounds and gated summaries cover the same callees")
+        footprint = CHECKER["_CALLEE_GATED_FOOTPRINT"]
+        self.assertTrue(set(footprint) <= set(bounds),
+                        "footprint keys stay listed")
+        for key, effects in footprint.items():
+            derived = [entry for entry in bounds[key] if entry[2] is None]
+            self.assertTrue(derived,
+                            f"{key}: footprint applies only over a derived dynamic extent")
+            for ref, lo, hi in effects:
+                self.assertIsNotNone(hi, f"{key}: footprint bounds the extent")
         self.assertTrue(OBJECTS, "callee audit needs --default-object/--unsafe-object")
         derived_bounds, derived_taints, derived_owners = {}, {}, {}
-        for key in _AUDIT_LEAF_KEYS + _AUDIT_NESTED_KEYS:
-            nested = key in _AUDIT_NESTED_KEYS
+        derived_shapes, derived_gated = {}, {}
+        leaves = _AUDIT_LEAF_KEYS + _AUDIT_ONBOARD_LEAVES
+        nested = _AUDIT_ONBOARD_NESTED + _AUDIT_NESTED_KEYS
+        for key in leaves + nested:
+            phased = key in nested
             seen = {}
             for variant in OBJECTS:
                 for name in _audit_bodies(variant, key):
                     with self.subTest(key=key, variant=variant, body=name):
+                        shape_seen = dict(derived_shapes)
+                        gated_flag, _ = _audit_gated(
+                            variant, name,
+                            derived_bounds if phased else None,
+                            derived_taints if phased else None,
+                            derived_gated if phased else None,
+                            shape_seen)
                         seen[variant] = (
                             _audit_body(variant, name,
-                                        derived_bounds if nested else None,
-                                        derived_taints if nested else None),
+                                        derived_bounds if phased else None,
+                                        derived_taints if phased else None),
                             _audit_taint(variant, name,
-                                         derived_taints if nested else None),
+                                         derived_taints if phased else None),
                             _audit_owner(variant, name,
-                                         derived_taints if nested else None,
-                                         derived_owners))
-            self.assertTrue(seen, f"{key}: no body in any object")
+                                         derived_taints if phased else None,
+                                         derived_owners),
+                            _audit_return_shape(variant, name, shape_seen),
+                            gated_flag)
+            if not seen:
+                self.assertIn(key, _AUDIT_JOURNAL_ONLY,
+                              f"{key}: skipped here but not journal-only")
+                continue
+            self.assertNotIn(key, _AUDIT_JOURNAL_ONLY,
+                             f"{key}: journal-only key gained a main body")
             first = next(iter(seen.values()))
             for variant, got in sorted(seen.items()):
                 self.assertEqual(got, first, f"{key}: cross-object drift in {variant}")
             self.assertEqual(first[0], bounds[key], f"{key}: bounds drift")
             self.assertEqual(first[1], taints[key], f"{key}: taint drift")
             self.assertEqual(first[2], owners[key], f"{key}: owner drift")
-            derived_bounds[key], derived_taints[key], derived_owners[key] = first
+            self.assertEqual(first[3], shapes[key], f"{key}: shape drift")
+            self.assertEqual(first[4], gated[key], f"{key}: gated drift")
+            (derived_bounds[key], derived_taints[key], derived_owners[key],
+             derived_shapes[key], derived_gated[key]) = first
+
+    def test_bit_clearing_callee_mutant_killed(self):
+        """A callee body clearing the gated word re-derives gated.
+
+        Flipping one lease-body atomic onto +0x100 must flip the
+        gated derivation from the table's False to True: the proof
+        refuses the clobbering callee instead of passing it green.
+        """
+        self.assertTrue(OBJECTS, "mutant needs --default-object/--unsafe-object")
+        for variant in OBJECTS:
+            bodies = _audit_bodies(variant, "p11_owner_lease")
+            if not bodies:
+                continue
+            name = bodies[0]
+            split = CHECKER["sections"](OBJECTS[variant])
+            blocks = CHECKER["D"].function_blocks(split[".text"])
+            texts = dict(CHECKER["D"].instructions(blocks[name]))
+            pc = next(q for q, tick in sorted(texts.items())
+                      if tick.startswith("r2 = atomic_fetch_or((u64 *)(r0 + 0x10), r2)"))
+            old = texts[pc]
+            new = old.replace("(r0 + 0x10)", "(r0 + 0x100)", 1)
+            self.assertNotEqual(new, old)
+            mutant = mutate(OBJECTS[variant], name, pc, old, new)
+            saved, OBJECTS[variant] = OBJECTS[variant], mutant
+            try:
+                gated, _ = _audit_gated(variant, name, None, None, {}, {})
+            finally:
+                OBJECTS[variant] = saved
+            with self.subTest(variant=variant):
+                self.assertTrue(gated, "bit-clearing callee re-derives gated")
+
+    def test_async_skip_sites_pinned(self):
+        """Every async-id skip site is pinned, complete and fresh.
+
+        The gated rule skips capture_async_target's async-id write
+        only at pinned (section, consumer, pc) sites whose r2 is
+        the producer's owned row base. A new async site, a moved
+        site, a drifted target or r2, or a stale pin fails loudly.
+        """
+        self.assertTrue(OBJECTS, "async pins need --default-object/--unsafe-object")
+        skip = CHECKER["_GATED_ASYNC_SKIP"]
+        seen = set()
+        roots = {"p11_entry", "p11_entry_ia32", "p11_entry_template",
+                 "p11_entry_template_pair", "p11_entry_template_types",
+                 "p11_entry_template_second", "p11_return"}
+        for variant in OBJECTS:
+            split = CHECKER["sections"](OBJECTS[variant])
+            text = CHECKER["joined"](split, ".text")
+            dottext = [caller for caller, _, _, target
+                       in CHECKER["D"].internal_call_targets(text)
+                       if target is not None and target.endswith("capture_async_target")]
+            self.assertEqual(dottext, [], "no .text caller of capture_async_target")
+            for section in ("uprobe", "uretprobe"):
+                calls = {}
+                sectext = CHECKER["joined"](split, section, ".text")
+                for caller, _, pc, target in CHECKER["D"].internal_call_targets(sectext):
+                    if target is not None:
+                        calls.setdefault(caller, {})[pc] = target
+                blocks = CHECKER["D"].function_blocks(split[section])
+                for name, lines in blocks.items():
+                    if name not in roots:
+                        continue
+                    if not any(target.endswith("capture_async_target")
+                               for target in calls.get(name, {}).values()):
+                        continue
+                    consumer = CHECKER["_SeedCaller"](section, name, lines,
+                                                       calls.get(name, {}))
+                    facts = consumer.facts()
+                    begins = [pc for pc, target in consumer.calls.items()
+                              if target.endswith("p11_owner_start_begin")]
+                    self.assertEqual(len(begins), 1,
+                                     f"{variant}:{section}:{name}: one producing begin")
+                    for pc, target in sorted(consumer.calls.items()):
+                        if not target.endswith("capture_async_target"):
+                            continue
+                        seen.add((section, name, pc))
+                        with self.subTest(variant=variant, site=(section, name, pc)):
+                            self.assertIn((section, name), skip,
+                                          "async site pinned")
+                            self.assertIn(pc, skip[(section, name)],
+                                          "async site pc pinned")
+                            self.assertEqual(facts.get(pc, {}).get("r2"),
+                                             ("owned", begins[0], 0),
+                                             "async r2 is the producer row base")
+        for key, pcs in skip.items():
+            for pc in pcs:
+                self.assertIn((key[0], key[1], pc), seen,
+                              f"stale async pin {key}:{pc}")
 
 
 

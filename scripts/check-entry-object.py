@@ -3543,6 +3543,17 @@ def producer_store_contract(prog, consumer, facts, identity, evidence):
             rmw.append(store_pc)
             continue
         initial.append(store_pc)
+    # Callee clobber rule: a call whose write set may hit the gated
+    # word (unlisted/gated callee, hitting arg effect, START update
+    # without NOEXIST) refuses unless an initial store
+    # re-establishes the bits after it on every row-live path.
+    for pc, text in consumer.insns:
+        if not text.startswith("call "):
+            continue
+        clobbers, why = _gated_call_clobbers(consumer, facts, pc, begin=begin)
+        if clobbers and not _call_reestablished(consumer, pc, begin, initial):
+            require(False, consumer.label(pc) + ": producer call clobbers the gated word: "
+                    + "; ".join(why))
     for store_pc in initial:
         source = next(source for pc, source in stores if pc == store_pc)
         rv = "r" + re.fullmatch(r"[rw](\d+)", source).group(1) if re.fullmatch(r"[rw]\d+", source) else None
@@ -3882,6 +3893,21 @@ _CALLEE_BOUNDS = {
     "_RNv_13p11scope_ebpf26object_emit_get_attributes": (("r1", 0, None),),
     "p11_owner_start_aggregate": (),
     "p11_request_cell": (),
+    "p11_owner_start_get": (),
+    "p11_instance_return": (("r2", 0, 40),),
+    "p11_link_current_identity": (("r1", 0, 16),),
+    "p11_journal_return": (),
+    "p11_journal_side_lookup": (),
+    "p11_owner_current": (),
+    "p11_journal_reserve": (),
+    "p11_journal_submit": (),
+    "p11_journal_settle_finish": (("r1", 64, 68),),
+    "p11_journal_settle_prepare": (("r3", 0, None),),
+    "p11_owner_start_begin": (),
+    "p11_owner_start_remove": (),
+    "p11_journal_returning": (("r2", 0, None),),
+    "p11_owner_start_remove_reason": (),
+    "_RNv_13p11scope_ebpf15ordinary_return": (),
 }
 
 # Audited return taint per listed callee: normalized name -> whether
@@ -3934,6 +3960,21 @@ _CALLEE_RETURN_TAINT = {
     "_RNv_13p11scope_ebpf26object_emit_get_attributes": False,
     "p11_owner_start_aggregate": False,
     "p11_request_cell": True,
+    "p11_owner_start_get": False,
+    "p11_instance_return": False,
+    "p11_link_current_identity": False,
+    "p11_journal_return": False,
+    "p11_journal_side_lookup": False,
+    "p11_owner_current": False,
+    "p11_journal_reserve": False,
+    "p11_journal_submit": False,
+    "p11_journal_settle_finish": False,
+    "p11_journal_settle_prepare": False,
+    "p11_owner_start_begin": False,
+    "p11_owner_start_remove": False,
+    "p11_journal_returning": False,
+    "p11_owner_start_remove_reason": False,
+    "_RNv_13p11scope_ebpf15ordinary_return": False,
 }
 
 # Audited owner manufacture per listed callee: normalized name ->
@@ -3985,6 +4026,151 @@ _CALLEE_RETURN_OWNER = {
     "_RNv_13p11scope_ebpf26object_emit_get_attributes": True,
     "p11_owner_start_aggregate": False,
     "p11_request_cell": True,
+    "p11_owner_start_get": True,
+    "p11_instance_return": False,
+    "p11_link_current_identity": False,
+    "p11_journal_return": False,
+    "p11_journal_side_lookup": False,
+    "p11_owner_current": False,
+    "p11_journal_reserve": False,
+    "p11_journal_submit": False,
+    "p11_journal_settle_finish": False,
+    "p11_journal_settle_prepare": False,
+    "p11_owner_start_begin": True,
+    "p11_owner_start_remove": True,
+    "p11_journal_returning": False,
+    "p11_owner_start_remove_reason": False,
+    "_RNv_13p11scope_ebpf15ordinary_return": True,
+}
+
+# Audited return shape per listed callee: normalized name ->
+# ("map-row", offs, map, nullable), ("arg", nums, nullable),
+# ("stack",), ("map",), ("scalar",) or ("unknown",). The gated-word
+# base classifier resolves nested r0 through this instead of
+# treating every call result as unknown. Re-derived by the callee
+# audit test alongside _CALLEE_BOUNDS.
+_CALLEE_RETURN_SHAPE = {
+    "p11_read_ia32_arg": ("unknown",),
+    "p11_alias_scan": ("unknown",),
+    "p11_instance_entry": ("scalar",),
+    "p11_object_side_get": ("map-row", frozenset({0}), "OBJECT_START", True),
+    "_RNv_13p11scope_ebpf23object_record_entry_abi": ("scalar",),
+    "p11_decode_params": ("scalar",),
+    "_RINv_13p11scope_ebpf18decode_params_implKb0_EB2_": ("scalar",),
+    "_RINv_13p11scope_ebpf18decode_params_implKb1_EB2_": ("scalar",),
+    "_RNv_13p11scope_ebpf20capture_async_target": ("map-row", frozenset({0}), None, False),
+    "p11_walk_template": ("scalar",),
+    "_RINv_13p11scope_ebpf18walk_template_implKb0_EB2_": ("scalar",),
+    "_RINv_13p11scope_ebpf18walk_template_implKb1_EB2_": ("scalar",),
+    "p11_walk_template_types": ("scalar",),
+    "_RINv_13p11scope_ebpf19walk_template_typesKb0_EB2_": ("scalar",),
+    "_RINv_13p11scope_ebpf19walk_template_typesKb1_EB2_": ("scalar",),
+    "_RNv_13p11scope_ebpf10scope_auth": ("map-row", frozenset({0}), None, True),
+    "p11_alias_capacity": ("scalar",),
+    "p11_stable_cell": ("scalar",),
+    "p11_owner_lease": ("scalar",),
+    "p11_owner_refund": ("scalar",),
+    "_RINv_20p11scope_ebpf_common14object_capture25classify_derive_mechanismNt_13p11scope_ebpf9BpfReaderEB1n_": ("scalar",),
+    "_RNv_13p11scope_ebpf16object_emit_find": ("scalar",),
+    "_RNv_13p11scope_ebpf17async_get_id_fact": ("scalar",),
+    "_RNv_13p11scope_ebpf17object_marker_for": ("arg", (1,), True),
+    "_RNv_13p11scope_ebpf18object_fill_return": ("scalar",),
+    "p11_instance_coverage_cell": ("unknown",),
+    "p11_instance_scope_gap": ("scalar",),
+    "p11_object_fault": ("unknown",),
+    "p11_root_current_tag": ("scalar",),
+    "_RNv_13p11scope_ebpf16object_entry_kem": ("scalar",),
+    "_RNv_13p11scope_ebpf16object_tail_fill": ("scalar",),
+    "_RNv_13p11scope_ebpf16scope_flags_word": ("unknown",),
+    "_RNv_13p11scope_ebpf17object_entry_find": ("scalar",),
+    "_RNv_13p11scope_ebpf17object_fill_entry": ("scalar",),
+    "_RNv_13p11scope_ebpf19object_entry_derive": ("scalar",),
+    "_RNv_13p11scope_ebpf20object_entry_results": ("scalar",),
+    "_RINv_20p11scope_ebpf_common14object_capture17classify_get_slotQNt_13p11scope_ebpf9BpfReaderQNCNvB1g_26object_emit_get_attributes0EB1g_": ("scalar",),
+    "_RNv_13p11scope_ebpf26object_emit_get_attributes": ("scalar",),
+    "p11_owner_start_aggregate": ("scalar",),
+    "p11_request_cell": ("unknown",),
+    "p11_owner_start_get": ("map-row", frozenset({0}), "START", True),
+    "p11_instance_return": ("scalar",),
+    "p11_link_current_identity": ("scalar",),
+    "p11_journal_return": ("scalar",),
+    "p11_journal_side_lookup": ("map-row", frozenset({0}), "JOURNAL_START", True),
+    "p11_owner_current": ("map",),
+    "p11_journal_reserve": ("map",),
+    "p11_journal_submit": ("scalar",),
+    "p11_journal_settle_finish": ("scalar",),
+    "p11_journal_settle_prepare": ("scalar",),
+    "p11_owner_start_begin": ("map-row", frozenset({0}), "START", True),
+    "p11_owner_start_remove": ("scalar",),
+    "p11_journal_returning": ("scalar",),
+    "p11_owner_start_remove_reason": ("scalar",),
+    "_RNv_13p11scope_ebpf15ordinary_return": ("map-row", frozenset({0}), None, True),
+}
+
+# Audited gated-word write per listed callee: normalized name ->
+# whether the body may write a START +0x100 word through a
+# non-argument channel (map, owned or unresolvable base, nested
+# gated callee, or START update without NOEXIST create-only
+# semantics). Arg-channeled writes stay caller-side. A True entry
+# (or an unlisted callee) clobbers at call sites unless the bits
+# are re-established after the call. Re-derived by the callee
+# audit test alongside _CALLEE_BOUNDS.
+_CALLEE_GATED = {
+    "p11_read_ia32_arg": False,
+    "p11_alias_scan": False,
+    "p11_instance_entry": False,
+    "p11_object_side_get": False,
+    "_RNv_13p11scope_ebpf23object_record_entry_abi": False,
+    "p11_decode_params": False,
+    "_RINv_13p11scope_ebpf18decode_params_implKb0_EB2_": False,
+    "_RINv_13p11scope_ebpf18decode_params_implKb1_EB2_": False,
+    "_RNv_13p11scope_ebpf20capture_async_target": False,
+    "p11_walk_template": False,
+    "_RINv_13p11scope_ebpf18walk_template_implKb0_EB2_": False,
+    "_RINv_13p11scope_ebpf18walk_template_implKb1_EB2_": False,
+    "p11_walk_template_types": False,
+    "_RINv_13p11scope_ebpf19walk_template_typesKb0_EB2_": False,
+    "_RINv_13p11scope_ebpf19walk_template_typesKb1_EB2_": False,
+    "_RNv_13p11scope_ebpf10scope_auth": False,
+    "p11_alias_capacity": False,
+    "p11_stable_cell": False,
+    "p11_owner_lease": False,
+    "p11_owner_refund": False,
+    "_RINv_20p11scope_ebpf_common14object_capture25classify_derive_mechanismNt_13p11scope_ebpf9BpfReaderEB1n_": False,
+    "_RNv_13p11scope_ebpf16object_emit_find": False,
+    "_RNv_13p11scope_ebpf17async_get_id_fact": False,
+    "_RNv_13p11scope_ebpf17object_marker_for": False,
+    "_RNv_13p11scope_ebpf18object_fill_return": False,
+    "p11_instance_coverage_cell": False,
+    "p11_instance_scope_gap": False,
+    "p11_object_fault": False,
+    "p11_root_current_tag": False,
+    "_RNv_13p11scope_ebpf16object_entry_kem": False,
+    "_RNv_13p11scope_ebpf16object_tail_fill": False,
+    "_RNv_13p11scope_ebpf16scope_flags_word": False,
+    "_RNv_13p11scope_ebpf17object_entry_find": False,
+    "_RNv_13p11scope_ebpf17object_fill_entry": False,
+    "_RNv_13p11scope_ebpf19object_entry_derive": False,
+    "_RNv_13p11scope_ebpf20object_entry_results": False,
+    "_RINv_20p11scope_ebpf_common14object_capture17classify_get_slotQNt_13p11scope_ebpf9BpfReaderQNCNvB1g_26object_emit_get_attributes0EB1g_": False,
+    "_RNv_13p11scope_ebpf26object_emit_get_attributes": False,
+    "p11_owner_start_aggregate": False,
+    "p11_request_cell": False,
+    "p11_owner_start_get": False,
+    "p11_instance_return": False,
+    "p11_link_current_identity": False,
+    "p11_journal_return": False,
+    "p11_journal_side_lookup": False,
+    "p11_owner_current": False,
+    "p11_journal_reserve": False,
+    "p11_journal_submit": False,
+    "p11_journal_settle_finish": False,
+    "p11_journal_settle_prepare": False,
+    "p11_owner_start_begin": False,
+    "p11_owner_start_remove": False,
+    "p11_journal_returning": False,
+    "p11_owner_start_remove_reason": False,
+    "_RNv_13p11scope_ebpf15ordinary_return": False,
 }
 
 
@@ -4430,6 +4616,389 @@ def _stack_rooted_single_step(consumer, facts, reg, pc):
     return ("unknown",)
 
 
+# Helper results for the gated-word base classifier: map lookup
+# yields the looked-up row, task helpers yield task memory, reserve
+# yields event memory (all disjoint from START rows); every other
+# listed helper yields a scalar status (unreferenceable). Unknown
+# IDs fail closed. Buffer helpers share the scalar result (their
+# destination is classified separately by the caller).
+_GATED_HELPER_CLASS = {
+    "call 0x1": "lookup",
+    "call 0x9c": "clean-map",
+    "call 0x9e": "clean-map",
+    "call 0x83": "clean-map",
+}
+_GATED_SCALAR_HELPERS = frozenset({
+    "call 0x2", "call 0x3", "call 0x4", "call 0x5", "call 0xe",
+    "call 0x25", "call 0x2e", "call 0x50", "call 0x70", "call 0x71",
+    "call 0x72", "call 0x73", "call 0x78", "call 0x82", "call 0x84",
+    "call 0x85", "call 0xae", "call 0xc",
+})
+
+# Argument seeds for context decoding (mirrors the audit seeding).
+_ARG_STRIDE = 1048576
+_CLASSIFY_MAX_DEPTH = 8
+
+# Facts naming non-START memory (clean arms) and scalar words
+# (dead arms: unreferenceable).
+_GATED_CLEANMAP_FACTS = frozenset({
+    "map", "descriptor", "side", "event", "function_value",
+    "object_descriptor", "external_key",
+})
+_GATED_SCALAR_FACTS = frozenset({
+    "constant", "finite", "scalar", "pid_tgid", "ktime_ns", "cookie",
+    "low", "high", "low_shifted", "seed_value", "selector",
+    "stored_flag", "stored_flag_masked", "switch_flag",
+    "scope_flags", "scope_flags_masked", "field", "object_field",
+    "insert_result", "string_result", "read_result",
+})
+
+
+def _decode_arg_num(fact):
+    """Entry-arg number for a context fact, or None if unattributable."""
+    if fact[0] != "context" or not isinstance(fact[1], int):
+        return None
+    for n in range(0, 6):
+        if abs(fact[1] - _ARG_STRIDE * n) < _ARG_STRIDE // 2:
+            return n
+    return None
+
+
+def _lookup_map_name(facts, site):
+    """Named map behind a lookup site, or None if unresolved."""
+    r1 = facts.get(site, {}).get("r1") if isinstance(site, int) else None
+    if r1 is not None and r1[0] == "map" and isinstance(r1[1], str) and r1[1] != ".maps":
+        return r1[1]
+    return None
+
+
+def _classify_base(consumer, facts, ref, pc, width, store_off, shapes,
+                   may_args=None):
+    """Classify a memory-write base against the gated word.
+
+    Returns ("clean", reasons), ("caller-side", args, reasons) or
+    ("gated", reasons). Arms enumerate every reaching definition
+    (bounded def sets, mov/ALU/spill chains to depth 8 with a
+    per-path visited set, no fixpoint, no memo): result rows resolve
+    their lookup offset, stack roots clear by frame disjointness,
+    task/event and non-START rows clear by map, scalars are dead
+    arms, and anything unresolvable fails closed to gated. A
+    shape-preserving load/op/store triple clears first
+    (map-independent). Arg arms stay caller-side (the caller checks
+    its bounds tables) and must agree with the may-args callback
+    when given. All-dead verdicts clear only unreachable stores.
+    """
+    reasons = []
+    text = consumer.text.get(pc, "") or ""
+    # Shape bypass (map-independent) only on a provable offset-0
+    # base: the predicate anchors bit 8 at base+0x101, which names
+    # the gated word only when base is the row itself.
+    base = facts.get(pc, {}).get(ref)
+    num = _decode_arg_num(base) if base is not None and base[0] == "context" else None
+    anchored = base is not None and (
+        (base[0] == "result" and isinstance(base[1], int))
+        or (base[0] == "owned" and base[2] == 0)
+        or (num is not None and base[1] == _ARG_STRIDE * num))
+    if anchored and STORE.fullmatch(text) and _bit8_shape_holds(consumer, pc):
+        return ("clean", ["shape-preserving"])
+    arms = _classify_arms(consumer, facts, ref, pc, shapes, 0, frozenset(), True)
+    arms = _resolve_cycles(arms)
+    clean = True
+    args = set()
+    for arm in arms:
+        if arm[0] in ("stack", "map", "dead"):
+            continue
+        if arm[0] == "arg":
+            args.add(arm[1])
+            continue
+        if arm[0] == "unknown":
+            reasons.append(f"{ref}@{pc}: unknown arm")
+            clean = False
+            continue
+        if arm[0] == "owned":
+            for off in arm[2]:
+                total = off + store_off
+                if total < 0 or total + width > 0x204 or \
+                        not (total >= 0x104 or 0x100 >= total + width):
+                    reasons.append(f"{ref}@{pc}: gated owned off={total:#x}")
+                    clean = False
+            continue
+        _, amap, offs = arm
+        if offs is None:
+            # Dynamic offset through a row: the map alone decides.
+            if amap is not None and amap != "START":
+                reasons.append(f"{ref}@{pc}: dynamic but map {amap}")
+                continue
+            reasons.append(f"{ref}@{pc}: gated dynamic map={amap}")
+            clean = False
+            continue
+        for off in offs:
+            total = off + store_off
+            if total < 0 or total + width > 0x204:
+                if amap is not None and amap != "START":
+                    reasons.append(f"{ref}@{pc}: range but map {amap}")
+                    continue
+                reasons.append(f"{ref}@{pc}: gated range off={total:#x} map={amap}")
+                clean = False
+                continue
+            if total >= 0x104 or 0x100 >= total + width:
+                continue
+            if amap is not None and amap != "START":
+                reasons.append(f"{ref}@{pc}: overlap but map {amap}")
+                continue
+            reasons.append(f"{ref}@{pc}: gated overlap off={total:#x} map={amap}")
+            clean = False
+    if not clean:
+        return ("gated", reasons)
+    if args:
+        if may_args is not None:
+            have = set(may_args(consumer, facts, ref, pc))
+            if not set(args) <= have:
+                return ("gated", [f"{ref}@{pc}: arg arms {sorted(args)} exceed may-args {sorted(have)}"])
+        return ("caller-side", tuple(sorted(args)), reasons)
+    if arms and all(a[0] == "dead" for a in arms):
+        entry = consumer.insns[0][0]
+        if pc in _creach(consumer, [entry]):
+            return ("gated", [f"{ref}@{pc}: reachable dead base"])
+        return ("clean", ["unreachable dead base"])
+    return ("clean", reasons)
+
+
+def _classify_arms(consumer, facts, ref, pc, shapes, depth, seen, pure):
+    """Arm set for (ref, pc): row/stack/arg/owned/map/dead/unknown/cycle.
+
+    Cycle revisits return a ("cycle", pure) marker instead of
+    unknown: pure mov/ALU/spill iteration preserves the entry
+    channel, resolved by _resolve_cycles at the top level.
+    """
+    if depth > _CLASSIFY_MAX_DEPTH:
+        return (("unknown",),)
+    if (ref, pc) in seen:
+        return (("cycle", pure),)
+    fact = facts.get(pc, {}).get(ref)
+    if fact is not None and fact != ("result", "map"):
+        return _classify_present(consumer, facts, ref, pc, fact, shapes)
+    out = set()
+    defs = _reaching_defs(consumer, ref, pc)
+    if not defs:
+        return (("unknown",),)
+    seen = seen | {(ref, pc)}
+    for dpc in defs:
+        out.update(_classify_def(consumer, facts, ref, pc, dpc, shapes,
+                                 depth, seen, pure))
+    return tuple(sorted(out, key=repr))
+
+
+def _resolve_cycles(arms):
+    """Map pure cycle markers onto the entry arms.
+
+    A pure cycle iterates its entry value through mov/ALU/spill
+    only: arg/stack/map/dead channels persist, row offsets go
+    dynamic (map-gated), owned goes dynamic (gated). Impure cycles
+    (calls, heap loads) fail closed to unknown.
+    """
+    markers = [a for a in arms if a[0] == "cycle"]
+    if not markers:
+        return arms
+    entry = [a for a in arms if a[0] != "cycle"]
+    if any(not pure for _, pure in markers) or not entry:
+        return tuple(sorted(entry + [("unknown",)], key=repr))
+    mapped = []
+    for arm in entry:
+        if arm[0] == "row":
+            mapped.append(("row", arm[1], None))
+        elif arm[0] == "owned":
+            mapped.append(("unknown",))
+        else:
+            mapped.append(arm)
+    return tuple(sorted(entry + mapped, key=repr))
+
+
+def _classify_present(consumer, facts, ref, pc, fact, shapes):
+    """Arms for a present non-diluted fact."""
+    tag = fact[0]
+    if tag == "result" and isinstance(fact[1], int):
+        return (("row", _lookup_map_name(facts, fact[1]), frozenset({0})),)
+    if tag == "stack":
+        return (("stack",),)
+    if tag == "context":
+        num = _decode_arg_num(fact)
+        if num is None:
+            return (("unknown",),)
+        return (("arg", num),)
+    if tag == "owned":
+        return (("owned", fact[1], frozenset({fact[2]})),)
+    if tag in _GATED_CLEANMAP_FACTS:
+        return (("map",),)
+    if tag == "audit_return":
+        key = fact[1]
+        if key not in shapes:
+            return (("unknown",),)
+        return _shape_arms(shapes[key])
+    if tag in _GATED_SCALAR_FACTS:
+        return (("dead",),)
+    return (("unknown",),)
+
+
+def _shape_arms(shape, consumer=None, facts=None, dpc=None, shapes=None,
+                depth=0, seen=frozenset(), pure=True):
+    """Arms for a callee return shape.
+
+    Shapes are ("map-row", offs, map, nullable), ("arg", nums,
+    nullable), ("stack",), ("map",), ("scalar",) or ("unknown",).
+    Nullable records a NULL-or-scalar arm beside the pointer arms
+    (dead on dereference, kept for honesty). Arg shapes translate
+    through the call site (nested arg N is our rN at the call) when
+    the call context is given; without it they fail closed to
+    unknown.
+    """
+    kind = shape[0]
+    if kind == "map-row":
+        arms = [("row", shape[2], shape[1])]
+        if len(shape) > 3 and shape[3]:
+            arms.append(("dead",))
+        return tuple(arms)
+    if kind == "arg":
+        arms = []
+        if consumer is not None:
+            for num in shape[1]:
+                arms.extend(_classify_arms(consumer, facts, f"r{num}", dpc,
+                                           shapes, depth + 1, seen, pure))
+        else:
+            arms.append(("unknown",))
+        if len(shape) > 2 and shape[2]:
+            arms.append(("dead",))
+        return tuple(sorted(set(arms), key=repr))
+    if kind == "stack":
+        return (("stack",),)
+    if kind == "map":
+        return (("map",),)
+    if kind == "scalar":
+        return (("dead",),)
+    return (("unknown",),)
+
+
+def _classify_def(consumer, facts, ref, pc, dpc, shapes, depth, seen, pure):
+    """Arms for one reaching definition."""
+    text = consumer.text.get(dpc, "") or ""
+    if text.startswith("call "):
+        return _classify_call(consumer, facts, ref, dpc, shapes, depth, seen, pure)
+    mov = re.fullmatch(r"[rw]\d+ = ([rw])(\d+)", text)
+    if mov:
+        src = "r" + mov[2]
+        pre = facts.get(dpc, {}).get(src)
+        if pre is not None and pre != ("result", "map"):
+            return _classify_present(consumer, facts, src, dpc, pre, shapes)
+        return _classify_arms(consumer, facts, src, dpc, shapes,
+                               depth + 1, seen, pure)
+    alu = re.fullmatch(r"[rw]\d+ \S+= .+", text)
+    if alu:
+        pre = facts.get(dpc, {}).get(ref)
+        if pre is None or pre == ("result", "map"):
+            return _classify_arms(consumer, facts, ref, dpc, shapes,
+                                   depth + 1, seen, pure)
+        return _classify_alu_pre(pre, text, facts)
+    if re.fullmatch(r"[rw]\d+ = -?0x[0-9a-f]+( ll)?", text):
+        return (("dead",),)
+    if LOAD.fullmatch(text) or ATOMIC_POINTER.search(text) or EXCHANGE_POINTER.search(text):
+        succ = [s for s in consumer.graph.get(dpc, []) if s != dpc]
+        if len(succ) == 1:
+            post = facts.get(succ[0], {}).get(ref)
+            if post is not None and post != ("result", "map"):
+                return _classify_present(consumer, facts, ref, succ[0], post, shapes)
+            if post is not None:
+                return _classify_arms(consumer, facts, ref, succ[0], shapes,
+                                       depth + 1, seen, False)
+        return _classify_spill(consumer, facts, ref, dpc, text, shapes,
+                               depth, seen, pure)
+    return (("unknown",),)
+
+
+def _classify_alu_pre(pre, text, facts):
+    """Arms for an ALU def with a present pre-fact."""
+    tag = pre[0]
+    const = re.fullmatch(r"[rw]\d+ ([+-])= (-?0x[0-9a-f]+)", text or "")
+    delta = int(const[2], 16) * (1 if const[1] == "+" else -1) if const else None
+    if tag == "stack":
+        return (("stack",),)
+    if tag == "result" and isinstance(pre[1], int):
+        if delta is None:
+            # Dynamic offset: only the map can clear it.
+            return (("row", _lookup_map_name(facts, pre[1]), None),)
+        return (("row", _lookup_map_name(facts, pre[1]), frozenset({delta})),)
+    if tag == "context":
+        num = _decode_arg_num(pre)
+        if num is None:
+            return (("unknown",),)
+        return (("arg", num),)
+    if tag == "owned" and delta is not None:
+        return (("owned", pre[1], frozenset({pre[2] + delta})),)
+    if tag in _GATED_CLEANMAP_FACTS:
+        return (("map",),)
+    if tag in _GATED_SCALAR_FACTS:
+        return (("dead",),)
+    return (("unknown",),)
+
+
+def _classify_call(consumer, facts, ref, dpc, shapes, depth, seen, pure):
+    """Arms for a call definition."""
+    text = consumer.text.get(dpc, "") or ""
+    if dpc in consumer.helper:
+        if ref != "r0":
+            # Any helper clobbers r1-r5 (scratch, unreferenceable).
+            return (("dead",),)
+        cls = _GATED_HELPER_CLASS.get(text)
+        if cls == "lookup":
+            return (("row", _lookup_map_name(facts, dpc), frozenset({0})),)
+        if cls == "clean-map":
+            return (("map",),)
+        if text in _GATED_SCALAR_HELPERS:
+            return (("dead",),)
+        return (("unknown",),)
+    target = consumer.calls.get(dpc, "")
+    if not target:
+        return (("unknown",),)
+    if target == "memset" and ref == "r0":
+        return _classify_arms(consumer, facts, "r1", dpc, shapes,
+                               depth + 1, seen, pure)
+    if ref != "r0":
+        pre = facts.get(dpc, {}).get(ref)
+        if pre is not None and pre != ("result", "map"):
+            return _classify_present(consumer, facts, ref, dpc, pre, shapes)
+        return _classify_arms(consumer, facts, ref, dpc, shapes,
+                               depth + 1, seen, False)
+    key = _normalize_callee(target)
+    if key not in shapes:
+        return (("unknown",),)
+    return _shape_arms(shapes[key], consumer, facts, dpc, shapes,
+                        depth, seen, pure)
+
+
+def _classify_spill(consumer, facts, ref, dpc, text, shapes, depth, seen, pure):
+    """Arms for a load with untracked content: exact spill slots only."""
+    load = LOAD.fullmatch(text or "")
+    if load is None:
+        return (("unknown",),)
+    _dst, width, base, sign, offset = load.groups()
+    if base != "10" or sign != "-":
+        return (("unknown",),)
+    out = set()
+    for q, tick in consumer.insns:
+        store = STORE.fullmatch(tick or "")
+        if store is None or store[2] != "10" or store[3] != "-" or store[4] != offset:
+            continue
+        if store[1] != width:
+            return (("unknown",),)
+        value = store[5] or ""
+        if not re.fullmatch(r"[rw]\d+", value):
+            return (("unknown",),)
+        out.update(_classify_arms(consumer, facts, reg(value), q, shapes,
+                                   depth + 1, seen, pure))
+    if not out:
+        return (("unknown",),)
+    return tuple(sorted(out, key=repr))
+
+
 def _bit8_shape_holds(consumer, store_pc):
     """Whether a +0x100-region store preserves bit 8 by shape.
 
@@ -4444,7 +5013,9 @@ def _bit8_shape_holds(consumer, store_pc):
     (fallthrough-only predecessors). BIT is the value-bit index
     of address 0x101 within the loaded word. Anything
     unverifiable fails closed (False). Purely syntactic: no facts,
-    no walks, no fixpoint.
+    no walks, no fixpoint. Callers must anchor the base at the row
+    (offset 0): the predicate names bit 8 at base+0x101, which is
+    the gated word only then.
     """
     text = consumer.text.get(store_pc, "") or ""
     store = STORE.fullmatch(text)
@@ -4559,6 +5130,142 @@ def _gated_store_class(consumer, facts, pc, text, begin):
     if store and store[1] == "32" and addr[2] == 0x100:
         return ("exact",)
     return ("reject-shape",)
+
+
+# Walker footprints for the gated rule: the engine models the
+# template walkers as [r4, r4+80) and decode as [r4, r4+24)
+# (forget_owned at the decode/walk summary); the static audit can
+# only derive a dynamic extent for the walk index. The footprint
+# reuses the engine's own verifier-count-bound premise (template
+# count at most 10 of 8 bytes), documented where the engine
+# states it; it never widens a derived exact bound.
+_CALLEE_GATED_FOOTPRINT = {
+    "p11_walk_template": (("r4", 0, 80),),
+    "p11_walk_template_types": (("r4", 0, 80),),
+}
+
+# Async-id writes the gated rule skips: (section, consumer, pc) of
+# capture_async_target call sites whose r2 is the producer's owned
+# row base. Async role-16 calls carry no switch (unjournaled), so
+# no SET bit exists on their paths to destroy, and same-call role
+# consistency keeps switch readers off async rows; the u64 at
+# +0x100 is their async-id field, not a switch bit. Pinned
+# per-site (target, r2 fact, completeness, freshness); drift or a
+# new async site fails loudly. See the lane report for the role
+# justification; the role architecture itself is a filed residual.
+_GATED_ASYNC_SKIP = {
+    ("uprobe", "p11_entry"): frozenset({1712}),
+    ("uprobe", "p11_entry_ia32"): frozenset({4073}),
+}
+
+
+def _gated_call_clobbers(consumer, facts, pc, gated=None, bounds=None,
+                           shapes=None, begin=None):
+    """Whether the call at pc may write a gated word.
+
+    Returns (clobbers, reasons). Unlisted or gated callees, calls
+    with unknown bounds, helper updates of START without NOEXIST
+    create-only semantics, unknown helper IDs and unresolved
+    internal targets clobber; otherwise every bounded arg effect
+    classifies through the gated-word base classifier (caller-side
+    context-0 is the BPF context, never a row). Walker callees use
+    the engine-consistent footprint instead of the derived dynamic
+    extent. Pinned async-id sites skip (see _GATED_ASYNC_SKIP).
+    Tables default to the audited _CALLEE_GATED/_CALLEE_BOUNDS/
+    _CALLEE_RETURN_SHAPE; callers may inject stub tables (models
+    do). begin scopes the async skip to the producer's row.
+    """
+    if gated is None:
+        gated = _CALLEE_GATED
+    if bounds is None:
+        bounds = _CALLEE_BOUNDS
+    if shapes is None:
+        shapes = _CALLEE_RETURN_SHAPE
+    text = consumer.text.get(pc, "") or ""
+    if pc in consumer.helper:
+        if text == "call 0x2":
+            r1 = facts.get(pc, {}).get("r1")
+            if r1 is not None and r1[0] == "map" and r1[1] == "START":
+                r4 = facts.get(pc, {}).get("r4")
+                if r4 != ("constant", 1):
+                    return (True, [f"{pc}: START update without NOEXIST"])
+                return (False, [])
+            if r1 is None or r1[0] != "map":
+                return (True, [f"{pc}: update of unknown map"])
+            return (False, [])
+        if text in _BUFFER_HELPERS:
+            size = facts.get(pc, {}).get("r2")
+            extent = size[1] if size and size[0] == "constant" else 512
+            verdict = _classify_base(consumer, facts, "r1", pc, extent, 0,
+                                     shapes)
+            if verdict[0] == "gated":
+                return (True, [f"{pc}: buffer {why}" for why in verdict[-1]])
+            if verdict[0] == "caller-side" and any(n != 0 for n in verdict[1]):
+                return (True, [f"{pc}: buffer caller-side {verdict[1]}"])
+            return (False, [])
+        if text in _NON_WRITING_HELPERS:
+            return (False, [])
+        return (True, [f"{pc}: unknown helper {text}"])
+    target = consumer.calls.get(pc, "")
+    if not target:
+        return (True, [f"{pc}: unresolved internal call"])
+    if target == "memset":
+        size = facts.get(pc, {}).get("r3")
+        extent = size[1] if size and size[0] == "constant" else 512
+        verdict = _classify_base(consumer, facts, "r1", pc, extent, 0,
+                                 shapes)
+        if verdict[0] == "gated":
+            return (True, [f"{pc}: memset {why}" for why in verdict[-1]])
+        if verdict[0] == "caller-side" and any(n != 0 for n in verdict[1]):
+            return (True, [f"{pc}: memset caller-side {verdict[1]}"])
+        return (False, [])
+    key = _normalize_callee(target)
+    if target.endswith("capture_async_target") and begin is not None \
+            and pc in _GATED_ASYNC_SKIP.get((consumer.section, consumer.name), ()):
+        r2 = facts.get(pc, {}).get("r2")
+        if r2 == ("owned", begin, 0):
+            return (False, [])
+        return (True, [f"{pc}: async skip site drifted, r2={r2!r}"])
+    if key not in gated:
+        return (True, [f"{pc}: unlisted callee {target}"])
+    if gated[key]:
+        return (True, [f"{pc}: gated callee {target}"])
+    effects = _CALLEE_GATED_FOOTPRINT.get(key)
+    if effects is None:
+        if key not in bounds:
+            return (True, [f"{pc}: callee {target} bounds unknown"])
+        effects = bounds[key]
+    for ref, lo, hi in effects:
+        width = 0x1000 if hi is None else hi - lo
+        verdict = _classify_base(consumer, facts, ref, pc, width, lo,
+                                 shapes)
+        if verdict[0] == "gated":
+            return (True, [f"{pc}: {target} {why}" for why in verdict[-1]])
+        if verdict[0] == "caller-side" and any(n != 0 for n in verdict[1]):
+            return (True, [f"{pc}: {target} caller-side {verdict[1]}"])
+    return (False, [])
+
+
+def _call_reestablished(consumer, pc, begin, initials):
+    """Whether an initial store re-establishes the bits after a call.
+
+    Some initial store s with a call-avoiding entry path and
+    dominating every post-begin exit reachable from the call sits
+    on every row-live path from the call to an exit. Pre-begin
+    calls (no row exists yet) need nothing.
+    """
+    if pc not in _creach(consumer, [begin]):
+        return True
+    entry = consumer.insns[0][0]
+    exits = [e for e, text in consumer.insns if text == "exit"]
+    live = [e for e in exits
+            if e in _creach(consumer, [pc]) and e in _creach(consumer, [begin])]
+    for store in initials:
+        if _dominates(consumer, entry, store, pc):
+            continue
+        if all(_dominates(consumer, entry, store, e) for e in live):
+            return True
+    return False
 
 
 def _slot_calls_preserve(consumer, facts, slot, store_pc, reload_pc):
@@ -5262,6 +5969,15 @@ def descriptor_source_contract(consumer, variant, blocks, initial=None, outlined
             _require_rmw_preserves(consumer, facts, ops,
                                    ": stored read-modify-write preserves the gated bit")
             stored_rmw.append(pc)
+        # Callee clobber rule: a stored consumer cannot
+        # re-establish (it holds no initial store), so any call
+        # that may write the gated word refuses outright.
+        for pc, text in consumer.insns:
+            if not text.startswith("call "):
+                continue
+            clobbers, why = _gated_call_clobbers(consumer, facts, pc)
+            require(not clobbers, consumer.label(pc)
+                    + ": stored call clobbers the gated word: " + "; ".join(why))
     lookups = [pc for pc, text in consumer.insns
                if pc in consumer.helper and text == "call 0x1"
                and facts0.get(pc, {}).get("r1") == ("map", "DESCRIPTORS")]

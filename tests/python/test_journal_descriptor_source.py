@@ -506,6 +506,68 @@ class JournalDescriptorSourceTests(unittest.TestCase):
             check_mutant_invariant(DISASSEMBLY, good + " ", symbols, name,
                                    lookup, "call 0x1", "r0 = 0x0")
 
+    def test_journal_callee_tables_agree(self):
+        """Journal bodies re-derive the same callee tables.
+
+        Every table key with a journal body re-derives bounds,
+        taint, owner, return shape and gated identically to the
+        checker tables; main-only keys must be absent here (they
+        derive in the paired suite) and journal-only keys must be
+        present. Drift fails loudly.
+        """
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import test_entry_object as entry_audit
+        entry_audit.OBJECTS["journal"] = DISASSEMBLY
+        leaves = entry_audit._AUDIT_LEAF_KEYS + entry_audit._AUDIT_ONBOARD_LEAVES
+        nested = entry_audit._AUDIT_ONBOARD_NESTED + entry_audit._AUDIT_NESTED_KEYS
+        bounds, taints, owners, shapes, gated = {}, {}, {}, {}, {}
+        for key in leaves + nested:
+            phased = key in nested
+            bodies = entry_audit._audit_bodies("journal", key)
+            if not bodies:
+                self.assertIn(key, entry_audit._AUDIT_MAIN_ONLY,
+                              f"{key}: skipped in journal but not main-only")
+                continue
+            self.assertNotIn(key, entry_audit._AUDIT_MAIN_ONLY,
+                             f"{key}: main-only key gained a journal body")
+            name = bodies[0]
+            with self.subTest(key=key, body=name):
+                shape_seen = dict(shapes)
+                gated_flag, _ = entry_audit._audit_gated(
+                    "journal", name,
+                    bounds if phased else None,
+                    taints if phased else None,
+                    gated if phased else None,
+                    shape_seen)
+                got = (
+                    entry_audit._audit_body(
+                        "journal", name,
+                        bounds if phased else None,
+                        taints if phased else None),
+                    entry_audit._audit_taint(
+                        "journal", name,
+                        taints if phased else None),
+                    entry_audit._audit_owner(
+                        "journal", name,
+                        taints if phased else None,
+                        owners),
+                    entry_audit._audit_return_shape("journal", name, shape_seen),
+                    gated_flag)
+                self.assertEqual(got[0], CHECKER["_CALLEE_BOUNDS"][key],
+                                 f"{key}: bounds drift")
+                self.assertEqual(got[1], CHECKER["_CALLEE_RETURN_TAINT"][key],
+                                 f"{key}: taint drift")
+                self.assertEqual(got[2], CHECKER["_CALLEE_RETURN_OWNER"][key],
+                                 f"{key}: owner drift")
+                self.assertEqual(got[3], CHECKER["_CALLEE_RETURN_SHAPE"][key],
+                                 f"{key}: shape drift")
+                self.assertEqual(got[4], CHECKER["_CALLEE_GATED"][key],
+                                 f"{key}: gated drift")
+                (bounds[key], taints[key], owners[key], shapes[key],
+                 gated[key]) = got
+        for key in entry_audit._AUDIT_JOURNAL_ONLY:
+            self.assertIn(key, bounds, f"{key}: journal-only key never derived")
+
 
 if __name__ == "__main__":
     path = os.environ.get("P11SCOPE_JOURNAL_DESCRIPTOR_OBJECT")

@@ -158,6 +158,155 @@ fn joint_h8_absent_s1only_stages_without_disposition() {
     assert!(coordinator.finish_prepared_semantic_batch(&fixture.real.lane));
 }
 
+/// (claim incarnations, staging results, (incarnations, quarantine ends)).
+type QuarantineEndBatch = (Vec<u32>, Vec<Result<bool, RawQuantumRefusal>>, (u64, u64));
+
+/// (case, doom, order, claim incarnations, (incarnations, quarantine ends)).
+type QuarantineEndCase<'a> = (&'a str, bool, &'a [&'a str], &'a [u32], (u64, u64));
+
+/// One quantum after a capable doom of the binding's only key: the
+/// second quantum's calls in `order` (each `C_GenerateKey` carries its
+/// own post-fence object proof), claimed and staged through the real
+/// claim scan and S1-only disposition. Returns each claim's
+/// incarnation in H0 order, the staging results, and the adapter's
+/// (incarnations, quarantine ends) re-entry counts.
+fn quarantine_end_batch(doom: bool, order: &[&str]) -> QuarantineEndBatch {
+    let mut fixture = JointScene::from_held(
+        HeldProviders::with_functions(1, &["C_SignInit", "C_GenerateKey"]),
+        None,
+    );
+    let pid = std::process::id();
+    fixture.bind(pid, image(7), &[0]);
+    fixture.push(pid, 0, "C_SignInit", 1);
+    let raw1 = fixture.prepare(1);
+    let (ingested1, proof) = fixture.ingest(raw1);
+    audit_handoff::claim_and_finish(&mut fixture, &ingested1);
+    assert_eq!(
+        proof.incarnation_for_test(),
+        0,
+        "the first key is incarnation 0"
+    );
+    if doom {
+        assert!(
+            fixture
+                .real
+                .scene
+                .coordinator
+                .joint_capture_mut()
+                .adapter_mut()
+                .pose_capable_doom_for_test(proof),
+            "the tracked key dooms"
+        );
+    }
+    for (index, name) in order.iter().enumerate() {
+        let sequence = 2 + index as u64;
+        match *name {
+            "C_GenerateKey" => fixture.push_object(pid, 0, name, sequence),
+            _ => fixture.push(pid, 0, name, sequence),
+        }
+    }
+    let raw2 = fixture.prepare(order.len());
+    let (mut ingested2, _) = fixture.ingest(raw2);
+    let coordinator = &mut fixture.real.scene.coordinator;
+    while coordinator
+        .claim_next_prepared_admission(&fixture.producers, &ingested2)
+        .unwrap()
+        .is_some()
+    {}
+    let claims: Vec<u32> = coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .claims()
+        .map(|(_, claim)| {
+            claim
+                .as_ref()
+                .expect("each call attests")
+                .incarnation_for_test()
+        })
+        .collect();
+    let mut staged = Vec::new();
+    loop {
+        let step = coordinator
+            .stage_next_prepared_admission_with_disposition(&fixture.producers, &mut ingested2);
+        let more = step == Ok(true);
+        staged.push(step);
+        if !more {
+            break;
+        }
+    }
+    let counts = coordinator.joint_capture().adapter().joint_reentry_counts();
+    (
+        claims,
+        staged,
+        (counts.incarnations, counts.quarantine_ends),
+    )
+}
+
+/// Quarantine-end lookahead twins: after a capable doom, a batch whose
+/// use of the binding (`C_SignInit`) precedes its new object proof
+/// (`C_GenerateKey`) claims every call on the one fresh incarnation,
+/// exactly like the proof-first order, and every S1-only original
+/// stages. Without the lookahead the use claims the dead predecessor
+/// while the proof mints the successor: its S1-only check refuses
+/// `Admission` (the live staging abandon) and the successor's seal
+/// skips it as dead-claimed (the stuck audit). Negatives: steady uses
+/// alone never mint, and a live key never mints.
+#[test]
+fn joint_quarantine_end_claims_one_incarnation_per_batch() {
+    let all_staged = |staged: &[Result<bool, RawQuantumRefusal>], calls: usize| {
+        staged.len() == calls + 1
+            && staged[..calls].iter().all(|step| *step == Ok(true))
+            && staged[calls] == Ok(false)
+    };
+    let mut wrong = Vec::new();
+    let cases: [QuarantineEndCase; 5] = [
+        (
+            "use first",
+            true,
+            &["C_SignInit", "C_GenerateKey"],
+            &[1, 1],
+            (1, 1),
+        ),
+        (
+            "uses around the proof",
+            true,
+            &["C_SignInit", "C_SignInit", "C_GenerateKey", "C_SignInit"],
+            &[1, 1, 1, 1],
+            (1, 1),
+        ),
+        (
+            "proof first",
+            true,
+            &["C_GenerateKey", "C_SignInit"],
+            &[1, 1],
+            (1, 1),
+        ),
+        (
+            "uses alone",
+            true,
+            &["C_SignInit", "C_SignInit"],
+            &[0, 0],
+            (0, 0),
+        ),
+        (
+            "live key",
+            false,
+            &["C_SignInit", "C_GenerateKey"],
+            &[0, 0],
+            (0, 0),
+        ),
+    ];
+    for (case, doom, order, incarnations, counts) in cases {
+        let (claims, staged, reentry) = quarantine_end_batch(doom, order);
+        if claims != incarnations || reentry != counts || !all_staged(&staged, order.len()) {
+            wrong.push(format!(
+                "{case}: claims {claims:?} re-entry {reentry:?} staged {staged:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "quarantine-end batches: {wrong:#?}");
+}
+
 /// Retained twin: a mark through an older allocation agrees with the
 /// audit. The first quantum's admission still owns its exact physical
 /// H8 entry when the second quantum ingests, so the seam admits it as

@@ -218,7 +218,7 @@ versioned separately and are opaque, exact dispatch keys.
   gap counts one named `outcome_lost` loss per pending key.
 - Some calls are slightly slower in rare cases than in v0.7.1;
   optimization is planned.
-- Concise coverage text now carries a `discovery retries: …` row when
+- Concise coverage text now carries a `discovery retries: ...` row when
   retries were recorded (previously only `-v`, as `dominant retry class`).
 - Local glibc builds cap malloc arenas at 2 unless `MALLOC_ARENA_MAX`
   is set; the static musl release build has no arena support and

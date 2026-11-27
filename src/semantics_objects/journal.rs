@@ -949,6 +949,12 @@ impl JournalDomainProof {
             era: self.era,
         }
     }
+
+    /// Tests-only read of the proof key's incarnation.
+    #[cfg(test)]
+    pub(crate) fn incarnation_for_test(&self) -> u32 {
+        self.key.incarnation
+    }
 }
 
 /// One image's birth evidence: its first consumed ordinal in any form
@@ -4219,6 +4225,29 @@ impl JournalAdapter {
             .or_default()
             .push_back(AdmittedJournalClaim { admission, ..front });
         self.claim_counts += 1;
+        true
+    }
+
+    /// Tests-only capable doom: the exact state a void's negative
+    /// evidence leaves on one tracked key grounded in a capable frame
+    /// (the void-doom arm of the recovery: refused, its capable death
+    /// mark recorded, the global fence at the consumed upper). The
+    /// death rule never mints past it; only quarantine-end does.
+    #[cfg(test)]
+    pub(crate) fn pose_capable_doom_for_test(&mut self, proof: JournalDomainProof) -> bool {
+        let lived = self.key_is_live(proof.key);
+        if !self.keys.contains_key(&proof.key) {
+            return false;
+        }
+        self.keys
+            .edit()
+            .get_mut(&proof.key)
+            .expect("posed key")
+            .refused = true;
+        self.note_refused_mark(proof.key, true);
+        self.claims_prune_dirty |= lived;
+        let fenced = (*self.voided_through).max(self.consumed_through);
+        *self.voided_through.edit() = fenced;
         true
     }
 
@@ -9276,6 +9305,56 @@ impl JournalAdapter {
         }
         let era = self.keys[&key].era;
         Ok(JournalDomainProof { key, era })
+    }
+
+    /// Whether binding this admission now mints a quarantine-end
+    /// successor: no incarnation of its binding is live, and the
+    /// successor rule [`Self::resolve_binding_key`] applies picks
+    /// quarantine-end (an establishing call with its own post-fence
+    /// proof). The same predicates, in the same order, as the mint.
+    fn quarantine_end_mints(&self, admitted: &AdmittedInstanceCall) -> bool {
+        let (domain, image, router, caller) = admitted.journal_binding();
+        let base = JournalDomainKey {
+            domain_tag: domain.journal_tag(),
+            caller: caller.0,
+            cookie: image.task_cookie,
+            exec: image.exec_id,
+            router: router.get(),
+            incarnation: 0,
+        };
+        let (live, latest) = self.binding_incarnations(base);
+        if live.is_some() {
+            return false;
+        }
+        let Some(last) = latest else {
+            return false;
+        };
+        let permanently_dead = self
+            .keys
+            .get(&last)
+            .is_some_and(|state| state.refused || state.tainted || state.era_ended);
+        self.successor_mint_rule(admitted, last, permanently_dead)
+            == Some(SuccessorRule::QuarantineEnd)
+    }
+
+    /// Claim-scan lookahead for one batch admission: when binding it
+    /// would end its binding's quarantine, bind it now, before any
+    /// claim of the batch is filed. Quarantine-end is the one mint
+    /// that depends on the admission (an establishing call), so
+    /// without the lookahead every earlier use of the same binding in
+    /// the batch claims the dead predecessor while the establishing
+    /// call mints the successor: the S1-only subject check then reads
+    /// the successor and refuses its own staged originals, the
+    /// successor's seal skips them as dead-claimed and never drains
+    /// them, and the birth reads the dead first proof. Minting at the
+    /// batch's first claim keeps every same-binding claim of the batch
+    /// on one incarnation, exactly as the admission-independent death
+    /// rule already does. Returns whether it minted.
+    pub(crate) fn bind_ahead_of_quarantine_end(&mut self, admitted: &AdmittedInstanceCall) -> bool {
+        if !self.quarantine_end_mints(admitted) {
+            return false;
+        }
+        self.bind_admitted_key(admitted).is_ok()
     }
 
     /// Preserve normal attestation semantics: bind the key, then claim this
@@ -32952,6 +33031,134 @@ pub(crate) mod tests {
             .seal_at(&bootstrap, 8)
             .expect_err("the doomed proof keeps refusing");
         assert_eq!(stale.gap, JournalGap::DomainTainted);
+    }
+
+    /// A capable doom plus a void, then one post-fence batch whose use
+    /// (a staged `C_DestroyObject`, which proves nothing) precedes its
+    /// new object proof (`C_CreateObject`).
+    /// `ahead` runs the claim scan's quarantine-end lookahead on the
+    /// creation before either claim. Returns the use's attribution
+    /// under the creation's key, both claim incarnations, and the
+    /// quarantine-end count.
+    fn quarantine_end_use_first(ahead: bool) -> (CallAttribution, (u32, u32), u64, bool) {
+        use p11scope_ebpf_common::object_journal::JOURNAL_REASON_SCOPE_LOST;
+        use p11scope_ebpf_common::object_wire::{OBJECT_ACTION_CREATE, OBJECT_ACTION_DESTROY};
+        use pkcs11_types::CkRv;
+
+        let mut scene = Scene::new(image_default());
+        let proof = scene.attest();
+        let create = function_id("C_CreateObject");
+        let first = begin_bytes(1, 1, create, 0);
+        scene.ingest(&first);
+        scene.ingest(&end_bytes(&first, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
+        let bootstrap = scene.bootstrap(proof, 0);
+        scene.seal(&bootstrap).expect("sole key seals");
+        let outer = begin_bytes(1, 2, function_id("C_GetAttributeValue"), 0);
+        scene.ingest(&outer);
+        scene.ingest_ordinary(ordinary_for(&outer, CkRv::SESSION_HANDLE_INVALID.0));
+        let abandon = abandon_bytes(1, 2, JOURNAL_REASON_SCOPE_LOST, (COOKIE, EXEC));
+        assert_eq!(scene.ingest(&abandon), JournalDisposition::AbandonStaged);
+        let frontier = scene.adapter.consumed_frontier();
+        let faulted = JournalAuditReceipt::scripted(
+            7,
+            8,
+            None,
+            0,
+            H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+            scene.closure_generation(),
+        );
+        scene
+            .seal_explicit(
+                &faulted,
+                &bootstrap,
+                frontier,
+                SessionBirthEvidence::scripted_for_receipt(&bootstrap),
+            )
+            .expect_err("fault audit voids");
+        let fence = scene.adapter.consumed_through;
+        let destroy = function_id("C_DestroyObject");
+        let mut gone = begin_bytes(1, 3, destroy, 0);
+        put_u64(&mut gone, 88, 0x9090_9090_9090_9090);
+        gone[126] = 1;
+        scene.ingest(&gone);
+        scene.ingest(&end_bytes(&gone, OBJECT_ACTION_DESTROY, 0, ENTRY_NS + 70));
+        let second = begin_bytes(1, 4, create, 0);
+        scene.ingest(&second);
+        scene.ingest(&end_bytes(&second, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 80));
+        let staged_event = |scene: &Scene, function: u32| {
+            scene
+                .adapter
+                .open
+                .values()
+                .find(|entry| entry.begin_ordinal > fence && entry.function == function)
+                .and_then(|entry| entry.end)
+                .expect("post-void staged call")
+                .end
+                .payload_base()
+                .event
+        };
+        let creation = scene
+            .fixture
+            .admit_original_event("C_CreateObject", staged_event(&scene, create));
+        let usage = scene
+            .fixture
+            .admit_original_event("C_DestroyObject", staged_event(&scene, destroy));
+        // The lookahead never mints on a use, only on new proof.
+        let use_minted = scene.adapter.bind_ahead_of_quarantine_end(&usage);
+        if ahead {
+            assert!(
+                scene.adapter.bind_ahead_of_quarantine_end(&creation),
+                "the lookahead mints on the batch's new proof"
+            );
+            assert!(
+                !scene.adapter.bind_ahead_of_quarantine_end(&creation),
+                "a live successor mints nothing more"
+            );
+        }
+        let used = scene.adapter.attest_key(&usage).expect("the use attests");
+        let reborn = scene
+            .adapter
+            .attest_key(&creation)
+            .expect("new proof attests");
+        let entry = scene
+            .adapter
+            .open
+            .values()
+            .find(|entry| entry.begin_ordinal > fence && entry.function == destroy)
+            .expect("post-void staged use");
+        let live = scene.adapter.live_keys_for_image(entry.image);
+        let attribution = scene
+            .adapter
+            .attribute_call(reborn.key, &shape_of_entry(entry), &live);
+        (
+            attribution,
+            (used.key.incarnation, reborn.key.incarnation),
+            scene.adapter.joint_reentry_counts().quarantine_ends,
+            use_minted,
+        )
+    }
+
+    /// Quarantine-end lookahead at the adapter seam, healthy/failure
+    /// twins. Without it, a use claimed before the batch's creation
+    /// sits on the dead predecessor while the creation mints the
+    /// successor: the successor's seal attributes the use `Sibling`
+    /// (dead-claimed) and never converts it, which holds the audit
+    /// bound below it (the live audit no-progress abandon). With it,
+    /// both claims land on the one successor and the use is `Mine`.
+    #[test]
+    fn object_journal_quarantine_end_lookahead_keeps_batch_uses_on_successor() {
+        let (attribution, claims, ends, use_minted) = quarantine_end_use_first(false);
+        assert_eq!(
+            (attribution, claims, ends, use_minted),
+            (CallAttribution::Sibling, (0, 1), 1, false),
+            "without the lookahead the use claims the dead predecessor"
+        );
+        let (attribution, claims, ends, use_minted) = quarantine_end_use_first(true);
+        assert_eq!(
+            (attribution, claims, ends, use_minted),
+            (CallAttribution::Mine, (1, 1), 1, false),
+            "the lookahead keeps the batch's use on the successor"
+        );
     }
 
     #[test]

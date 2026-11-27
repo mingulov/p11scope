@@ -344,8 +344,7 @@ Since: v0.7.1 behaves the same. Planned fix: after the 0.7.3 restructuring.
 
 On `profile --system` and `trace --system` (and `--cgroup`, and
 `--mode metrics`), a client that runs and exits can turn the report
-PARTIAL with `counting probes were retired mid-capture; calls in the
-retire window were not observed`, although no call was possible after
+PARTIAL with `counting probes were retired mid-capture; calls in the retire window were not observed`, although no call was possible after
 the exit and the counts are exact. v0.7.1 reported COMPLETE.
 
 Since: new in v0.7.2. Planned fix: 0.8.0.
@@ -370,8 +369,7 @@ On `inventory --system` over a stream of short-lived children,
 over in past runs), while the call entries stay exact. Cause: a child
 that execs while the observer collects its evidence is retired and
 re-minted for the same program image, so one child folds as two caller
-identities. The split usually shows beside the gap `exec successor
-minted without a held predecessor`.
+identities. The split usually shows beside the gap `exec successor minted without a held predecessor`.
 
 Since: seen since 11-18. Planned fix: 0.8.0.
 
@@ -398,8 +396,7 @@ Since: reported against the 0.7.2 candidate. Planned fix: 0.8.0.
 ### KI-35: Firefox without a PKCS#11 module can read PARTIAL under `run`
 
 Firefox under `run` with no PKCS#11 module can exit before the observer
-finishes a discovery check. The report can then show a `process exited
-mid-flight` skip and read PARTIAL although no provider call was missed.
+finishes a discovery check. The report can then show a `process exited mid-flight` skip and read PARTIAL although no provider call was missed.
 Treat that shape as a reporting artifact when no provider rows are
 expected.
 

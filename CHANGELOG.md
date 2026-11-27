@@ -95,7 +95,7 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Changed
 
-- **Inventory JSON contract (JSON-consumer migration note; consumer action needed):**
+- Inventory JSON contract (JSON-consumer migration note; consumer action needed):
   proven-exited callers now fold out of the snapshot. `callers[]`
   carries only retained (live) incarnations: a caller whose process
   provably exited or exec-retired keeps its row until a published
@@ -163,14 +163,12 @@ versioned separately and are opaque, exact dispatch keys.
   0.7.2 schema files. 0.7.1 tools misread 0.7.2 inventories: departed
   callers folded out of `callers[]`/`edges[]` read as removed or added.
 - JSON-consumer note: three `skipped[].reason` values changed names
-  (`process exited mid-flight`, `scan budget exhausted` and `no unique
-  attached loader context`, all formerly `discovery unavailable`), and
+  (`process exited mid-flight`, `scan budget exhausted` and `no unique attached loader context`, all formerly `discovery unavailable`), and
   retired counting coverage adds the `unobserved_windows` reason
   `coverage_retired`. Consumers that match the old reason string or pin
   the v0.7.1 reason enum must update.
 - The `pid_descendant_gaps` text now splits short-lived process gaps
-  into admitted/scanned and never-observed counts (`N short-lived
-  process gaps (A admitted/scanned, B never observed)`), backed by the
+  into admitted/scanned and never-observed counts (`N short-lived process gaps (A admitted/scanned, B never observed)`), backed by the
   new `pid_descendant_gaps_admitted`, `member_stop_attached` and
   `member_stop_unattached` evidence keys.
 - `inspect --system` now reports refused static entries as skipped,
@@ -203,8 +201,7 @@ versioned separately and are opaque, exact dispatch keys.
   a transient audit refusal or an audit no-progress trip on a running
   lane discards the staged calls of the sessions the watchdog proves
   stuck, or, when it cannot tell, of every session with calls in the
-  interrupted batch. Those calls are counted under a named `semantic
-  quantum abandoned; lane continues` gap. Sessions outside that batch
+  interrupted batch. Those calls are counted under a named `semantic quantum abandoned; lane continues` gap. Sessions outside that batch
   keep staged proof and continue exact. Other sessions in the same
   process can share the stuck session's loss when it left an
   unresolved state-changing call. A seal consumer stalled without
@@ -214,17 +211,15 @@ versioned separately and are opaque, exact dispatch keys.
   another step, a lane that cannot re-sync, an unreadable clock), or a
   spent continuation bound still stop tracking; the stop gap names
   the cause. After a counted per-session loss, retained rows stay
-  exact beside the line `per-key tracking lost some calls; exact rows
-  continue`; only a counts-only section reads `per-key tracking
-  stopped`.
+  exact beside the line `per-key tracking lost some calls; exact rows continue`;
+  only a counts-only section reads `per-key tracking stopped`.
 - A key-operations view whose only evidence is per-key loss now
   degrades to partial instead of voiding to unavailable: an audit-history
   gap counts one named `outcome_lost` loss per pending key.
 - Some calls are slightly slower in rare cases than in v0.7.1;
   optimization is planned.
 - Concise coverage text now carries a `discovery retries: …` row when
-  retries were recorded (previously only `-v`, as `dominant retry
-  class`).
+  retries were recorded (previously only `-v`, as `dominant retry class`).
 - Local glibc builds cap malloc arenas at 2 unless `MALLOC_ARENA_MAX`
   is set; the static musl release build has no arena support and
   ignores it.
@@ -267,8 +262,7 @@ versioned separately and are opaque, exact dispatch keys.
 - A profile/metrics `-o` failure the recovery dir already saved no
   longer also rescues the report to stdout; the stdout rescue now
   fires only as the last resort, after the recovery save failed. The
-  saved-fallback line names the actual owner (`mode 0600, readable
-  only by <user>`; `root-only` only for root-owned files).
+  saved-fallback line names the actual owner (`mode 0600, readable only by <user>`; `root-only` only for root-owned files).
 - `run`, `inventory --cgroup` and `inventory --system` captures no
   longer drop an attached provider when processes turn over; loss in
   that turnover case is disclosed with a gap row (verified on 6.6.157,

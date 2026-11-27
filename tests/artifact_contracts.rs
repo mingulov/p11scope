@@ -14646,17 +14646,17 @@ const KEYOPS_FORBIDDEN_LENIENT: &[KeyopsForbiddenRow] = &[
     },
     KeyopsForbiddenRow {
         id: "L01",
-        text: "- caller incarnation and pair state stays bounded a proven-exited caller row is retired only after a published presentation rendered it into the exact budgets callers retired aggregate rows that carried attributed calls fold their edges and instances into the exact per-module modules departed use aggregate first every count summed every function rv breakdown unioned every folded caller named up to the shared identity bounds counted in budgets callers retired with calls so churn alone never fills the 4096-caller budget",
+        text: "caller incarnation and pair state stays bounded a proven-exited caller row is retired only after a published presentation rendered it into the exact budgets callers retired aggregate rows that carried attributed calls fold their edges and instances into the exact per-module modules departeduse aggregate first every count summed every function rv breakdown unioned every folded caller named up to the shared identity bounds counted in budgets callers retiredwithcalls so churn alone never fills the 4096-caller budget",
         evidence: "same claim as N01 as a lenient word sequence",
     },
     KeyopsForbiddenRow {
         id: "L02",
-        text: "- the stop-time scan gap now says processes missed by the latest scan rather than processes missed by every scan the detail explains that the processes were live at stop but absent from the latest completed pass",
+        text: "the stop-time scan gap now says processes missed by the latest scan rather than processes missed by every scan the detail explains that the processes were live at stop but absent from the latest completed pass",
         evidence: "same claim as N02 as a lenient word sequence",
     },
     KeyopsForbiddenRow {
         id: "L03",
-        text: "a caller whose process is proven exited or exec-retired keeps its row until a published presentation has rendered it the coordinator then folds the row into the exact budgets callers retired aggregate additive within v1 and removes it rows that carried attributed calls fold their edges and instances into the per-module departed use aggregate first v0 7 2 counted in budgets callers retired with calls so a busy host never fills the caller budget with churn",
+        text: "a caller whose process is proven exited or exec-retired keeps its row until a published presentation has rendered it the coordinator then folds the row into the exact budgets callers retired aggregate additive within v1 and removes it rows that carried attributed calls fold their edges and instances into the per-module departeduse aggregate first v0 7 2 counted in budgets callers retiredwithcalls so a busy host never fills the caller budget with churn",
         evidence: "same claim as N03 as a lenient word sequence",
     },
     KeyopsForbiddenRow {
@@ -14686,7 +14686,7 @@ const KEYOPS_FORBIDDEN_LENIENT: &[KeyopsForbiddenRow] = &[
     },
     KeyopsForbiddenRow {
         id: "L09",
-        text: "hkdf ckk hkdf value lengths 12 48 and edwards montgomery ec edwards ec montgomery with ed25519 ed448 x25519 x448 keys label without a query versions 1-5 stay frozen and byte-stable",
+        text: "hkdf ckkhkdf value lengths 12 48 and edwards montgomery ecedwards ecmontgomery with ed25519 ed448 x25519 x448 keys label without a query versions 1-5 stay frozen and byte-stable",
         evidence: "same claim as N09 as a lenient word sequence",
     },
     KeyopsForbiddenRow {
@@ -14731,7 +14731,7 @@ const KEYOPS_FORBIDDEN_LENIENT: &[KeyopsForbiddenRow] = &[
     },
     KeyopsForbiddenRow {
         id: "L18",
-        text: "then the subset refuses with incomplete provider the summary reads key operations file 's function table cannot be verified without --manifest rerun with --manifest naming the provider by its file name with zero or several modules the line stays generic provider function tables and per-key rows need a rerun with --manifest manifest json",
+        text: "then the subset refuses with incompleteprovider the summary reads key operations 's function table cannot be verified without --manifest rerun with --manifest naming the provider by its file name with zero or several modules the line stays generic provider function tables and per-key rows need a rerun with --manifest",
         evidence: "same claim as N18 as a lenient word sequence",
     },
     KeyopsForbiddenRow {
@@ -14746,7 +14746,7 @@ const KEYOPS_FORBIDDEN_LENIENT: &[KeyopsForbiddenRow] = &[
     },
     KeyopsForbiddenRow {
         id: "L21",
-        text: "with the opt-in but a refused semantic subset unverifiable scan tables see above it names the rerun instead key operations file 's function table cannot be verified without --manifest rerun with --manifest with zero or several modules the line stays generic provider function tables when the refusal happens on the manifest path it instead reads key operations file 's function table cannot be verified from the supplied --manifest inputs check the manifest",
+        text: "with the opt-in but a refused semantic subset unverifiable scan tables see above it names the rerun instead key operations 's function table cannot be verified without --manifest rerun with --manifest with zero or several modules the line stays generic provider function tables when the refusal happens on the manifest path it instead reads key operations 's function table cannot be verified from the supplied --manifest inputs check the manifest",
         evidence: "same claim as N21 as a lenient word sequence",
     },
     KeyopsForbiddenRow {
@@ -14761,17 +14761,17 @@ const KEYOPS_FORBIDDEN_LENIENT: &[KeyopsForbiddenRow] = &[
     },
     KeyopsForbiddenRow {
         id: "L24",
-        text: "callers carries only retained live incarnations a caller whose process provably exited or exec-retired keeps its row until a published presentation has rendered it then the row leaves callers and its edges and instances leave edges instances and semantic edges folding into the new per-module departed use aggregate exact counts mechanism rows in the edge-row shape and named identities up to the documented bounds",
+        text: "callers carries only retained live incarnations a caller whose process provably exited or exec-retired keeps its row until a published presentation has rendered it then the row leaves callers and its edges and instances leave edges instances and semanticedges folding into the new per-module departeduse aggregate exact counts mechanism rows in the edge-row shape and named identities up to the documented bounds",
         evidence: "same claim as N24 as a lenient word sequence",
     },
     KeyopsForbiddenRow {
         id: "L25",
-        text: "departed use v0 7 2 is null or this module's exact aggregate of folded departed callers proven-exited caller rows whose edges and instances left the snapshot after a presentation rendered them",
+        text: "departeduse v0 7 2 is null or this module's exact aggregate of folded departed callers proven-exited caller rows whose edges and instances left the snapshot after a presentation rendered them",
         evidence: "same claim as N25 as a lenient word sequence",
     },
     KeyopsForbiddenRow {
         id: "L26",
-        text: "first ns is the earliest fold instant callers edges the folded rows entries the exact sums count saturated and in flight rows first min ns last max ns bounds logical forwarding split as classified at the fold per-observation counts and the coverage distribution with its instant bounds mapping the state evidence distributions with interruptions instant bounds and the bounded distinct-reason set reasons overflow past 32 semantics labels the per-label counts mechanisms one row per folded mechanism id in the edge-row shape calls errors summed operation categories unioned recency maxed function return provenance unioned under the live per-edge bounds with truncated ored null while no folded row held one mechanisms overflow the rows past the 256-per-module 4096 run-wide bounds their calls and errors still folded operations the edge keys summed with the settlement accounted settled machines pending detached open end here settled active keeps the machines' category state distribution under a 64-row bound with its overflow null while no folded row held claims instances the folded load lifetimes state distribution settled live rows torn down at the fold reason distribution instant bounds api-return sums lossy rows and loss reasons and identities the folded callers' named rows caller pid start time incarnation exe authority lifecycle lifecycle reason instants exec observed metadata status up to the 4096-per-module 16384 run-wide bounds identities saturated identities dropped past them",
+        text: "firstns is the earliest fold instant callers edges the folded rows entries the exact sums count saturated and inflight rows firstminns lastmaxns bounds logical forwarding split as classified at the fold per-observation counts and the coverage distribution with its instant bounds mapping the state evidence distributions with interruptions instant bounds and the bounded distinct-reason set reasonsoverflow past 32 semantics labels the per-label counts mechanisms one row per folded mechanism id in the edge-row shape calls errors summed operation categories unioned recency maxed function return provenance unioned under the live per-edge bounds with truncated ored null while no folded row held one mechanismsoverflow the rows past the 256-per-module 4096 run-wide bounds their calls and errors still folded operations the edge keys summed with the settlement accounted settledmachines pending detached open end here settledactive keeps the machines' category state distribution under a 64-row bound with its overflow null while no folded row held claims instances the folded load lifetimes state distribution settledlive rows torn down at the fold reason distribution instant bounds api-return sums lossy rows and loss reasons and identities the folded callers' named rows caller pid starttime incarnation exe authority lifecycle lifecyclereason instants execobserved metadatastatus up to the 4096-per-module 16384 run-wide bounds identitiessaturated identitiesdropped past them",
         evidence: "same claim as N26 as a lenient word sequence",
     },
     KeyopsForbiddenRow {
@@ -14781,7 +14781,7 @@ const KEYOPS_FORBIDDEN_LENIENT: &[KeyopsForbiddenRow] = &[
     },
     KeyopsForbiddenRow {
         id: "L28",
-        text: "run-tree first-map stop owned run with the pause chain armed on its own run cgroup a standalone kernel hook on uprobe mmap reads for a task in the run cgroup other than the owned child only the new mapping's vm exec flag its address range and its file's superblock device and inode number and keeps one pending row per stopped member tgid tgid that file identity the hook's monotonic time the mapping range plus a bounded clearance table of file identities",
+        text: "run-tree first-map stop owned run with the pause chain armed on its own run cgroup a standalone kernel hook on uprobemmap reads for a task in the run cgroup other than the owned child only the new mapping's vmexec flag its address range and its file's superblock device and inode number and keeps one pending row per stopped member tgid tgid that file identity the hook's monotonic time the mapping range plus a bounded clearance table of file identities",
         evidence: "same claim as N28 as a lenient word sequence",
     },
 ];
@@ -21058,10 +21058,89 @@ fn keyops_normalize_row(sent: &str) -> String {
     )))
 }
 
-// LENIENT-NORMALIZER-BEGIN (fix14 loop rule: this region must
-// contain no per-construct handling of any kind -- enforced by
-// the normalizer self-check test below).
+// LENIENT-NORMALIZER-BEGIN (fix14 loop rule + fix15 pre-steps:
+// exactly three mechanical deletions, then the fold -- no other
+// per-construct handling of any kind -- enforced by the
+// normalizer self-check test below).
+fn keyops_strip_link_dests(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == ']' && chars.get(i + 1) == Some(&'(') {
+            let mut depth = 0usize;
+            let mut j = i + 1;
+            while j < chars.len() {
+                if chars[j] == '(' {
+                    depth += 1;
+                } else if chars[j] == ')' {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                j += 1;
+            }
+            if j < chars.len() {
+                i = j + 1;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+fn keyops_is_refdef_line(line: &str) -> bool {
+    if !line.starts_with('[') || line.starts_with("[^") {
+        return false;
+    }
+    let chars: Vec<char> = line.chars().collect();
+    let mut j = 1;
+    while j < chars.len() && chars[j] != ']' {
+        j += 1;
+    }
+    j < chars.len() && j > 1 && chars.get(j + 1) == Some(&':')
+}
+
+fn keyops_strip_refdef_lines(text: &str) -> String {
+    text.split('\n')
+        .filter(|ln| !keyops_is_refdef_line(ln))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn keyops_strip_tags(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '<' {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j] != '>' {
+                j += 1;
+            }
+            if j < chars.len() {
+                i = j + 1;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+fn keyops_join_markup(text: &str) -> String {
+    text.chars()
+        .filter(|c| *c != '*' && *c != '_' && *c != '~' && *c != '`')
+        .collect()
+}
+
 fn keyops_lenient_word_stream(text: &str) -> String {
+    let text = keyops_strip_refdef_lines(&keyops_strip_link_dests(text));
+    let text = keyops_join_markup(&keyops_strip_tags(&text));
     let mut folded = String::with_capacity(text.len());
     for ch in text.chars() {
         match NFKC_FOLD.binary_search_by_key(&ch, |&(c, _)| c) {
@@ -21093,7 +21172,9 @@ fn keyops_lenient_word_stream(text: &str) -> String {
 // LENIENT-NORMALIZER-END
 
 fn keyops_normalize_row_lenient(sent: &str) -> String {
-    keyops_lenient_word_stream(sent)
+    // L-from-N (Devin #1): the strict pipeline strips structural
+    // markers first, so needles are plain prose words only.
+    keyops_lenient_word_stream(&keyops_normalize_row(sent))
 }
 
 fn keyops_is_ref_def_line(line: &str) -> bool {
@@ -21394,20 +21475,18 @@ fn keyops_parse_frozen_outcome(msg: &str) -> Option<(Option<String>, Option<Stri
     None
 }
 
-/// Sweep outcome harness: runs one swept test, writing a typed
-/// JSON outcome record (test, rc, row, kind) to
-/// `KEYOPS_OUTCOME_PATH` when set, then reproducing the legacy
-/// outcome (same rc, human message byte-identical). Without the
-/// env var (ordinary runs: full target, CI) the body runs
-/// directly with zero behavior change. Struct payloads downcast
+/// Sweep outcome harness: runs one swept test, always catching
+/// the outcome; writes a typed JSON outcome record (test, rc,
+/// row, kind) to `KEYOPS_OUTCOME_PATH` when set (sweep runs
+/// only); then reproduces the human outcome (same rc, human
+/// message byte-identical -- the catch suppresses the original
+/// hook, the re-panic fires it once). Struct payloads downcast
 /// to their typed fields; frozen strict strings go through the
-/// anchored grammar; anything else is kind `internal` (a bug
-/// signal, never an expectation).
+/// anchored grammar; anything else unparseable is kind
+/// `internal` (a bug signal, never an expectation), and a
+/// non-string, non-struct payload resumes unwinding untouched.
 fn keyops_run_recorded(test: &'static str, body: impl FnOnce() + std::panic::UnwindSafe) {
-    let Some(path) = std::env::var_os("KEYOPS_OUTCOME_PATH") else {
-        body();
-        return;
-    };
+    let record_to = std::env::var_os("KEYOPS_OUTCOME_PATH");
     let result = std::panic::catch_unwind(body);
     let (rc, row, kind, message) = match result {
         Ok(()) => (0, None, None, None),
@@ -21418,30 +21497,50 @@ fn keyops_run_recorded(test: &'static str, body: impl FnOnce() + std::panic::Unw
                     .downcast_ref::<String>()
                     .cloned()
                     .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()));
-                match msg.as_deref().and_then(keyops_parse_frozen_outcome) {
-                    Some((row, kind)) => (101, row, kind, msg),
-                    None => (101, None, Some("internal".to_string()), msg),
+                match msg {
+                    Some(msg) => match keyops_parse_frozen_outcome(&msg) {
+                        Some((row, kind)) => (101, row, kind, Some(msg)),
+                        None => (101, None, Some("internal".to_string()), Some(msg)),
+                    },
+                    None => {
+                        if let Some(path) = record_to.as_deref() {
+                            keyops_write_record(path, test, 101, None, None);
+                        }
+                        std::panic::resume_unwind(payload);
+                    }
                 }
             }
         },
     };
-    let record = format!(
-        "{{\"test\": \"{test}\", \"rc\": {rc}, \"row\": {}, \"kind\": {}}}",
-        keyops_json_field(row.as_deref()),
-        keyops_json_field(kind.as_deref())
-    );
-    if let Some(parent) = std::path::Path::new(&path).parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent).expect("keyops outcome dir");
+    if let Some(path) = record_to.as_deref() {
+        keyops_write_record(path, test, rc, row.as_deref(), kind.as_deref());
     }
-    std::fs::write(&path, format!("{record}\n")).expect("keyops outcome write");
     if rc != 0 {
         panic!(
             "{}",
             message.unwrap_or_else(|| "keyops: unknown failure".to_string())
         );
     }
+}
+
+fn keyops_write_record(
+    path: &std::ffi::OsStr,
+    test: &str,
+    rc: i32,
+    row: Option<&str>,
+    kind: Option<&str>,
+) {
+    let record = format!(
+        "{{\"test\": \"{test}\", \"rc\": {rc}, \"row\": {}, \"kind\": {}}}",
+        keyops_json_field(row),
+        keyops_json_field(kind)
+    );
+    if let Some(parent) = std::path::Path::new(path).parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).expect("keyops outcome dir");
+    }
+    std::fs::write(path, format!("{record}\n")).expect("keyops outcome write");
 }
 
 fn keyops_check_scopes(k_only: bool) {
@@ -21585,6 +21684,12 @@ fn keyops_check_forbidden() {
     }
 }
 
+fn keyops_is_exempted_in(exemptions: &[KeyopsLenientExemption], file: &str, phrase: &str) -> bool {
+    exemptions
+        .iter()
+        .any(|e| e.file == file && e.phrase == phrase)
+}
+
 fn keyops_check_forbidden_lenient() {
     if KEYOPS_FORBIDDEN_LENIENT.is_empty() {
         keyops_fail(
@@ -21616,20 +21721,17 @@ fn keyops_check_forbidden_lenient() {
         let stream = format!(" {} ", keyops_file_stream_lenient(&path, rel));
         for row in KEYOPS_FORBIDDEN_LENIENT {
             let needle = format!(" {} ", row.text);
-            if stream.contains(&needle) {
-                let exempt = KEYOPS_LENIENT_EXEMPTIONS
-                    .iter()
-                    .any(|e| e.file == rel && e.phrase == row.text);
-                if !exempt {
-                    keyops_fail(
-                        Some(row.id),
-                        Some("forbidden"),
-                        format!(
-                            "row={} (forbidden claim matched in lenient stream of {rel}); evidence: {}",
-                            row.id, row.evidence
-                        ),
-                    );
-                }
+            if stream.contains(&needle)
+                && !keyops_is_exempted_in(KEYOPS_LENIENT_EXEMPTIONS, rel, row.text)
+            {
+                keyops_fail(
+                    Some(row.id),
+                    Some("forbidden"),
+                    format!(
+                        "row={} (forbidden claim matched in lenient stream of {rel}); evidence: {}",
+                        row.id, row.evidence
+                    ),
+                );
             }
         }
     }
@@ -21932,8 +22034,8 @@ fn keyops_process_line_pins_edge_cases() {
         ("a\u{a0}b\u{2009}c", "a b c"),
         ("x\u{2010}y\u{2011}z", "x-y-z"),
         ("“quoted” ‘s’", "'quoted' 's'"),
-        ("[t](u) and [a][b] left", "t u and a b left"),
-        ("a*b_c|d\\e<f>g", "a b c d e f g"),
+        ("[t](u) and [a][b] left", "t and a b left"),
+        ("a*b_c|d\\e<f>g", "abc d eg"),
         ("`code` up–low µs", "code up-low s"),
         ("ﬁﬁ … Ａ", "fifi a"),
         ("MiXeD\tSpace\nLines", "mixed space lines"),
@@ -21941,14 +22043,24 @@ fn keyops_process_line_pins_edge_cases() {
         ("don't stop-believin' 99", "don't stop-believin' 99"),
         ("", ""),
         ("   ", ""),
+        ("- **Bold** kept", "- bold kept"),
+        ("`a|b` kept", "a b kept"),
+        ("[t][r] tail", "t r tail"),
+        ("[x]: https://example.invalid/u\nnext", "next"),
+        ("[a](b(c))", "a"),
+        ("[a]()", "a"),
+        ("a](b", "a b"),
+        ("a <b", "a b"),
+        ("[^1]: hi", "1 hi"),
+        ("<a ](b>c) d>", ""),
     ] {
         assert_eq!(keyops_lenient_word_stream(raw), want, "word stream {raw:?}");
     }
     // Lenient row pipeline (entry point used at generation time).
     for (raw, want) in [
-        ("- **Bold** kept", "- bold kept"),
+        ("- **Bold** kept", "bold kept"),
         ("`a|b` kept", "a b kept"),
-        ("[t][r] tail", "t r tail"),
+        ("[t][r] tail", "t tail"),
     ] {
         assert_eq!(
             keyops_normalize_row_lenient(raw),
@@ -21997,6 +22109,62 @@ fn keyops_process_line_pins_edge_cases() {
     }
 }
 
+/// Static self-check (Devin #1): every lenient needle is the
+/// word stream of its strict row, carries plain prose words only
+/// (word alphabet, no leading bullet hyphen), and sits at the
+/// same index as its strict row (positional correspondence).
+#[test]
+fn lenient_needles_are_plain_prose_words() {
+    assert_eq!(
+        KEYOPS_FORBIDDEN_LENIENT.len(),
+        KEYOPS_FORBIDDEN.len(),
+        "lenient/strict row count skew"
+    );
+    for (lrow, nrow) in KEYOPS_FORBIDDEN_LENIENT.iter().zip(KEYOPS_FORBIDDEN.iter()) {
+        assert_eq!(
+            keyops_lenient_word_stream(nrow.text),
+            lrow.text,
+            "row {} is not the word stream of its strict row",
+            lrow.id
+        );
+        assert_eq!(
+            lrow.id.replace('L', "N"),
+            nrow.id,
+            "lenient/strict id skew at {}",
+            lrow.id
+        );
+        let first = lrow.text.split_whitespace().next().unwrap_or("");
+        assert!(
+            first != "-",
+            "row {} starts with a bullet hyphen: {:?}",
+            lrow.id,
+            lrow.text
+        );
+        assert!(
+            lrow.text.chars().all(|c| c.is_ascii_lowercase()
+                || c.is_ascii_digit()
+                || c == ' '
+                || c == '\''
+                || c == '-'),
+            "row {} is not plain prose words: {:?}",
+            lrow.id,
+            lrow.text
+        );
+    }
+}
+
+/// Pin (hy4f fix14 F3): the lenient exemption list stays empty.
+/// Any future entry must be a reviewed false positive that fires
+/// during regen; populating this list breaks this pin loudly.
+#[test]
+fn lenient_exemptions_pinned_empty() {
+    assert!(
+        KEYOPS_LENIENT_EXEMPTIONS.is_empty(),
+        "lenient exemptions populated: {} entries",
+        KEYOPS_LENIENT_EXEMPTIONS.len()
+    );
+}
+
 /// Static self-check (fix14 loop rule): the lenient word-stream
 /// normalizer region contains no per-construct handling -- none
 /// of the structure/span/link/refusal helper names or construct
@@ -22014,6 +22182,39 @@ fn lenient_normalizer_has_no_construct_branches() {
         .expect("normalizer end marker");
     assert!(start < end, "normalizer markers out of order");
     let region = &text[start..end];
+    // Executable code only: blank string literals (collected
+    // separately), then strip line comments.
+    let mut strings = Vec::new();
+    let mut code = String::with_capacity(region.len());
+    let mut chars = region.chars().peekable();
+    let mut in_string = false;
+    let mut current = String::new();
+    while let Some(ch) = chars.next() {
+        if in_string {
+            if ch == '\\' {
+                current.push(ch);
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+            } else if ch == '"' {
+                strings.push(std::mem::take(&mut current));
+                in_string = false;
+                code.push('§');
+            } else {
+                current.push(ch);
+            }
+        } else if ch == '"' {
+            in_string = true;
+        } else {
+            code.push(ch);
+        }
+    }
+    assert!(!in_string, "unterminated string in normalizer region");
+    let code: String = code
+        .lines()
+        .map(|line| line.split("//").next().unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("\n");
     for banned in [
         "strip_structure",
         "split_code_spans",
@@ -22044,7 +22245,6 @@ fn lenient_normalizer_has_no_construct_branches() {
         "quote",
         "bullet",
         "heading",
-        "link",
         "bracket",
         "markdown",
         "```",
@@ -22057,20 +22257,80 @@ fn lenient_normalizer_has_no_construct_branches() {
         "assert",
         "fs::",
         "read(",
+        "print",
+        "eprint",
+        "format",
+        "write",
+        "expect",
+        "unwrap",
+        "todo",
+        "unimplemented",
+        "unreachable",
+        "include",
+        "env",
+        "process",
+        "Command",
+        "to_string",
+        "to_owned",
+        "find",
+        "rfind",
+        "position",
+        "contains",
+        "ends_with",
+        "strip_prefix",
+        "strip_suffix",
+        "split_once",
+        "replace",
+        "trim",
+        "match_indices",
     ] {
         assert!(
-            !region.contains(banned),
+            !code.contains(banned),
             "lenient normalizer mentions banned construct {banned:?}"
         );
     }
+    for (literal, count) in [
+        ("']'", 2),
+        ("'['", 1),
+        ("'('", 2),
+        ("')'", 1),
+        ("'<'", 1),
+        ("'>'", 1),
+        ("'*'", 1),
+        ("'_'", 1),
+        ("'~'", 1),
+        ("'`'", 1),
+        ("'-'", 1),
+        ("':'", 1),
+        ("'\\n'", 1),
+        ("'\\''", 1),
+    ] {
+        assert_eq!(
+            code.matches(literal).count(),
+            count,
+            "lenient normalizer literal count drifted for {literal:?}"
+        );
+    }
+    let mut got: Vec<&str> = strings.iter().map(|s| s.as_str()).collect();
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        vec![" ", "[^", "\\n"],
+        "lenient normalizer string literals changed: {got:?}"
+    );
     for required in [
         "fn keyops_lenient_word_stream",
+        "fn keyops_strip_link_dests",
+        "fn keyops_strip_refdef_lines",
+        "fn keyops_is_refdef_line",
+        "fn keyops_strip_tags",
+        "fn keyops_join_markup",
         "NFKC_FOLD",
         "TYPO_FOLD",
         "to_lowercase",
     ] {
         assert!(
-            region.contains(required),
+            code.contains(required),
             "lenient normalizer lost required stage {required:?}"
         );
     }

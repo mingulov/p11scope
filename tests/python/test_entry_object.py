@@ -2701,11 +2701,13 @@ class EntryObjectTests(unittest.TestCase):
         self.assertTrue(report["descriptors_lookups"], "lookups feed the bypass sweep")
         # Structural mutants that keep the split but reroute it (merge
         # taken into falls, invert the condition, retarget onto the
-        # lookup setup) safely evaporate: the diamond goes unproven
-        # or re-derives with flipped polarity while downstream
-        # re-checks still gate the lookups, so acceptance is correct
-        # and sweeping them would enshrine false positives. Only
-        # direct retargets onto a lookup bite.
+        # lookup setup) are not swept: the diamond goes unproven or
+        # re-derives with flipped polarity while downstream re-checks
+        # still gate the lookups, so sweeping them would enshrine
+        # false positives. (Upstream retargets additionally lean on
+        # mixed-path infeasibility when the diamond evaporates; that
+        # region-model question is filed as residual, out of round.)
+        # Only direct retargets onto a lookup bite.
         for diamond, old in branches:
             reg = CHECKER["BRANCH"].fullmatch(old)[1]
             for lookup in report["descriptors_lookups"]:

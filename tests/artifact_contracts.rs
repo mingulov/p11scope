@@ -10545,7 +10545,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "- **Inventory JSON contract (JSON-consumer migration note):** proven-exited callers now fold out of the snapshot. `callers[]` carries only retained (live) incarnations: a caller whose process provably exited or exec-retired keeps its row until a published presentation has rendered it, then the row leaves `callers[]` and its edges and instances leave `edges[]`, `instances[]` and `semantic_edges[]`, folding into the new per-module `departed_use` aggregate (call counts, mechanism rows in the edge-row shape, and named identities up to the documented bounds). Consumers that enumerate callers, edges or instances must also read `departed_use`: pre-fold snapshots keep exited rows in place, post-fold snapshots do not. New `budgets` counters (`callers.retired` / `retired_with_calls`, `edges.folded` / `folded_entries`, `instances.folded`, `departed_use`) account the fold. The event stream keeps its shape but its edge and instance keys are a superset of the final snapshot (every folded row streamed at least once); the missing keys count into `budgets.edges.folded` and `budgets.instances.folded`. `inventory diff`, the text views and `inventory cbom` (application components, app-to-provider joins and mechanism totals rejoin from `departed_use`, with drops, saturation and overflow as named unknowns) already consume the aggregate. Inventory text names folded departed callers per module: a `departed use:` summary row counts the folded callers, entries and edges (plus any identities or mechanisms past the row bound).",
+            "- **Inventory JSON contract (JSON-consumer migration note; consumer action needed):** proven-exited callers now fold out of the snapshot. `callers[]` carries only retained (live) incarnations: a caller whose process provably exited or exec-retired keeps its row until a published presentation has rendered it, then the row leaves `callers[]` and its edges and instances leave `edges[]`, `instances[]` and `semantic_edges[]`, folding into the new per-module `departed_use` aggregate (call counts, mechanism rows in the edge-row shape, and named identities up to the documented bounds). Consumers that enumerate callers, edges or instances must also read `departed_use`: pre-fold snapshots keep exited rows in place, post-fold snapshots do not. New `budgets` counters (`callers.retired` / `retired_with_calls`, `edges.folded` / `folded_entries`, `instances.folded`, `departed_use`) account the fold. The event stream keeps its shape but its edge and instance keys are a superset of the final snapshot (every folded row streamed at least once); the missing keys count into `budgets.edges.folded` and `budgets.instances.folded`. `inventory diff`, the text views and `inventory cbom` (application components, app-to-provider joins and mechanism totals rejoin from `departed_use`, with drops, saturation and overflow as named unknowns) already consume the aggregate. Inventory text names folded departed callers per module: a `departed use:` summary row counts the folded callers, entries and edges (plus any identities or mechanisms past the row bound).",
         ],
         evidence: "0.7.2 Changed incl fold + watchdog claims",
     },
@@ -12537,7 +12537,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 3,
         parts: &[
-            "- JSON consumers: exited callers leave `callers[]`, `edges[]` and `instances[]` for `departed_use` once rendered; the event-stream keys are a superset of the snapshot. New `budgets` counters account the fold.",
+            "- JSON consumers (consumer action needed): exited callers leave `callers[]`, `edges[]` and `instances[]` for `departed_use` once rendered; the event-stream keys are a superset of the snapshot. New `budgets` counters account the fold.",
         ],
         evidence: "upgrade notes; false notes removed",
     },
@@ -12706,6 +12706,21 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "upgrade notes; false notes removed",
     },
+    // docs/releases/v0.7.2.md:85-85 [bullet]
+    KeyopsUnitRow {
+        id: "notes-upgrade#u15",
+        class: "S",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Upgrade notes:",
+        end: Some("Install:"),
+        shape_is_table: false,
+        index: 15,
+        parts: &[
+            "- Under constant provider-file churn, this release attaches to a changing provider more often than v0.7.1 (31 of 60 runs vs 16 of 60), but the target's stop pauses are longer (median about 0.6–0.9 s vs 0.3–0.4 s; longest 1.9 s vs 1.7 s).",
+        ],
+        evidence: "upgrade notes; false notes removed",
+    },
     // docs/known-limitations.md:3-3 [head]
     KeyopsUnitRow {
         id: "kl-header#u00",
@@ -12734,7 +12749,35 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "KL lede",
     },
-    // docs/known-limitations.md:67-67 [anchor]
+    // docs/known-limitations.md:33-33 [head]
+    KeyopsUnitRow {
+        id: "kl-kiblock#u00",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "## Known limitations in 0.7.2",
+        end: Some("The following limits are current for v0.7.2. Each entry says what you"),
+        shape_is_table: false,
+        index: 0,
+        parts: &["## Known limitations in 0.7.2"],
+        evidence: "KI registry block",
+    },
+    // docs/known-limitations.md:35-37 [para]
+    KeyopsUnitRow {
+        id: "kl-kiblock#u01",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "## Known limitations in 0.7.2",
+        end: Some("The following limits are current for v0.7.2. Each entry says what you"),
+        shape_is_table: false,
+        index: 1,
+        parts: &[
+            "<!-- p11scope-known-issues-v1 {\"schema\":\"p11scope/known-issues/v1\",\"issues\":[{\"id\":\"KI-01\",\"test\":false},{\"id\":\"KI-02\",\"test\":false},{\"id\":\"KI-03\",\"test\":false},{\"id\":\"KI-04\",\"test\":false},{\"id\":\"KI-05\",\"test\":false},{\"id\":\"KI-06\",\"test\":false},{\"id\":\"KI-07\",\"test\":false},{\"id\":\"KI-08\",\"test\":false},{\"id\":\"KI-09\",\"test\":false},{\"id\":\"KI-11\",\"test\":false},{\"id\":\"KI-12\",\"test\":false},{\"id\":\"KI-13\",\"test\":false},{\"id\":\"KI-14\",\"test\":false},{\"id\":\"KI-15\",\"test\":false},{\"id\":\"KI-16\",\"test\":false},{\"id\":\"KI-17\",\"test\":false},{\"id\":\"KI-18\",\"test\":false},{\"id\":\"KI-19\",\"test\":false},{\"id\":\"KI-20\",\"test\":false},{\"id\":\"KI-21\",\"test\":false},{\"id\":\"KI-22\",\"test\":false},{\"id\":\"KI-23\",\"test\":false},{\"id\":\"KI-24\",\"test\":false},{\"id\":\"KI-25\",\"test\":false},{\"id\":\"KI-26\",\"test\":false},{\"id\":\"KI-27\",\"test\":false},{\"id\":\"KI-28\",\"test\":false},{\"id\":\"KI-30\",\"test\":false},{\"id\":\"KI-31\",\"test\":false},{\"id\":\"KI-32\",\"test\":false},{\"id\":\"KI-33\",\"test\":false},{\"id\":\"KI-34\",\"test\":false}]} -->",
+        ],
+        evidence: "KI registry block",
+    },
+    // docs/known-limitations.md:71-71 [anchor]
     KeyopsUnitRow {
         id: "kl-ki03#u00",
         class: "K",
@@ -12747,7 +12790,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["<a id=\"ki-03\"></a>"],
         evidence: "KI-03 phantom-in-flight",
     },
-    // docs/known-limitations.md:68-68 [anchor]
+    // docs/known-limitations.md:72-72 [anchor]
     KeyopsUnitRow {
         id: "kl-ki03#u01",
         class: "K",
@@ -12760,7 +12803,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["<a id=\"ki-v072-proxy-phantom-inflight\"></a>"],
         evidence: "KI-03 phantom-in-flight",
     },
-    // docs/known-limitations.md:69-69 [head]
+    // docs/known-limitations.md:73-73 [head]
     KeyopsUnitRow {
         id: "kl-ki03#u02",
         class: "K",
@@ -12773,7 +12816,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["### KI-03: A call can show as still running after a mid-call detach"],
         evidence: "KI-03 phantom-in-flight",
     },
-    // docs/known-limitations.md:71-75 [para]
+    // docs/known-limitations.md:75-79 [para]
     KeyopsUnitRow {
         id: "kl-ki03#u03",
         class: "K",
@@ -12788,7 +12831,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "KI-03 phantom-in-flight",
     },
-    // docs/known-limitations.md:77-77 [para]
+    // docs/known-limitations.md:81-81 [para]
     KeyopsUnitRow {
         id: "kl-ki03#u04",
         class: "K",
@@ -12801,7 +12844,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["Since: v0.7.1 behaves the same. Planned fix: a later release."],
         evidence: "KI-03 phantom-in-flight",
     },
-    // docs/known-limitations.md:164-164 [anchor]
+    // docs/known-limitations.md:168-168 [anchor]
     KeyopsUnitRow {
         id: "kl-ki13#u00",
         class: "K",
@@ -12814,7 +12857,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["<a id=\"ki-13\"></a>"],
         evidence: "KI-13 slow-VM admission",
     },
-    // docs/known-limitations.md:165-165 [head]
+    // docs/known-limitations.md:169-169 [head]
     KeyopsUnitRow {
         id: "kl-ki13#u01",
         class: "K",
@@ -12827,7 +12870,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["### KI-13: Slow virtual machines can miss many overlapping short-lived children"],
         evidence: "KI-13 slow-VM admission",
     },
-    // docs/known-limitations.md:167-176 [para]
+    // docs/known-limitations.md:171-180 [para]
     KeyopsUnitRow {
         id: "kl-ki13#u02",
         class: "K",
@@ -12842,7 +12885,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "KI-13 slow-VM admission",
     },
-    // docs/known-limitations.md:178-179 [para]
+    // docs/known-limitations.md:182-183 [para]
     KeyopsUnitRow {
         id: "kl-ki13#u03",
         class: "K",
@@ -12857,7 +12900,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "KI-13 slow-VM admission",
     },
-    // docs/known-limitations.md:199-199 [anchor]
+    // docs/known-limitations.md:203-203 [anchor]
     KeyopsUnitRow {
         id: "kl-ki16#u00",
         class: "F",
@@ -12870,7 +12913,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["<a id=\"ki-16\"></a>"],
         evidence: "KI-16 memory growth",
     },
-    // docs/known-limitations.md:200-200 [head]
+    // docs/known-limitations.md:204-204 [head]
     KeyopsUnitRow {
         id: "kl-ki16#u01",
         class: "F",
@@ -12883,7 +12926,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["### KI-16: Inventory memory still grows slowly"],
         evidence: "KI-16 memory growth",
     },
-    // docs/known-limitations.md:202-205 [para]
+    // docs/known-limitations.md:206-209 [para]
     KeyopsUnitRow {
         id: "kl-ki16#u02",
         class: "F",
@@ -12898,7 +12941,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "KI-16 memory growth",
     },
-    // docs/known-limitations.md:207-207 [para]
+    // docs/known-limitations.md:211-211 [para]
     KeyopsUnitRow {
         id: "kl-ki16#u03",
         class: "F",
@@ -12911,7 +12954,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["Since: v0.7.1 behaves the same. Planned fix: 0.8.0."],
         evidence: "KI-16 memory growth",
     },
-    // docs/known-limitations.md:319-319 [anchor]
+    // docs/known-limitations.md:323-323 [anchor]
     KeyopsUnitRow {
         id: "kl-m1#u00",
         class: "P",
@@ -12924,7 +12967,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["<a id=\"key-sizes-canary-lp64-only\"></a>"],
         evidence: "LP64 canary assurance limit",
     },
-    // docs/known-limitations.md:320-322 [para]
+    // docs/known-limitations.md:324-326 [para]
     KeyopsUnitRow {
         id: "kl-m1#u01",
         class: "P",
@@ -12939,7 +12982,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "LP64 canary assurance limit",
     },
-    // docs/known-limitations.md:297-297 [anchor]
+    // docs/known-limitations.md:301-301 [anchor]
     KeyopsUnitRow {
         id: "kl-ki26#u00",
         class: "K",
@@ -12952,7 +12995,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["<a id=\"ki-26\"></a>"],
         evidence: "KI-26 stop drops",
     },
-    // docs/known-limitations.md:298-298 [head]
+    // docs/known-limitations.md:302-302 [head]
     KeyopsUnitRow {
         id: "kl-ki26#u01",
         class: "K",
@@ -12965,7 +13008,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["### KI-26: A stop can drop the last inventory calls without counting them"],
         evidence: "KI-26 stop drops",
     },
-    // docs/known-limitations.md:300-304 [para]
+    // docs/known-limitations.md:304-308 [para]
     KeyopsUnitRow {
         id: "kl-ki26#u02",
         class: "K",
@@ -12980,7 +13023,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "KI-26 stop drops",
     },
-    // docs/known-limitations.md:306-306 [para]
+    // docs/known-limitations.md:310-310 [para]
     KeyopsUnitRow {
         id: "kl-ki26#u03",
         class: "K",
@@ -12993,7 +13036,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["Since: v0.7.1 behaves the same. Planned fix: 0.8.0."],
         evidence: "KI-26 stop drops",
     },
-    // docs/known-limitations.md:324-324 [anchor]
+    // docs/known-limitations.md:328-328 [anchor]
     KeyopsUnitRow {
         id: "kl-ki28#u00",
         class: "K",
@@ -13006,7 +13049,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["<a id=\"ki-28\"></a>"],
         evidence: "KI-28 owner zero-call wording",
     },
-    // docs/known-limitations.md:325-325 [head]
+    // docs/known-limitations.md:329-329 [head]
     KeyopsUnitRow {
         id: "kl-ki28#u01",
         class: "K",
@@ -13019,7 +13062,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["### KI-28: With the p11-kit proxy, some `run` captures can show zero calls"],
         evidence: "KI-28 owner zero-call wording",
     },
-    // docs/known-limitations.md:327-328 [para]
+    // docs/known-limitations.md:331-332 [para]
     KeyopsUnitRow {
         id: "kl-ki28#u02",
         class: "K",
@@ -13034,7 +13077,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "KI-28 owner zero-call wording",
     },
-    // docs/known-limitations.md:330-330 [para]
+    // docs/known-limitations.md:334-334 [para]
     KeyopsUnitRow {
         id: "kl-ki28#u03",
         class: "K",
@@ -13047,7 +13090,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["Since: v0.7.1 behaves the same. Planned fix: after the 0.7.3 restructuring."],
         evidence: "KI-28 owner zero-call wording",
     },
-    // docs/known-limitations.md:332-332 [anchor]
+    // docs/known-limitations.md:336-336 [anchor]
     KeyopsUnitRow {
         id: "kl-ki30#u00",
         class: "K",
@@ -13060,7 +13103,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["<a id=\"ki-30\"></a>"],
         evidence: "KI-30 retire window",
     },
-    // docs/known-limitations.md:333-333 [head]
+    // docs/known-limitations.md:337-337 [head]
     KeyopsUnitRow {
         id: "kl-ki30#u01",
         class: "K",
@@ -13073,7 +13116,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["### KI-30: A client exit can turn `profile`/`trace` PARTIAL with exact counts"],
         evidence: "KI-30 retire window",
     },
-    // docs/known-limitations.md:335-339 [para]
+    // docs/known-limitations.md:339-343 [para]
     KeyopsUnitRow {
         id: "kl-ki30#u02",
         class: "K",
@@ -13090,7 +13133,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "KI-30 retire window",
     },
-    // docs/known-limitations.md:341-341 [para]
+    // docs/known-limitations.md:345-345 [para]
     KeyopsUnitRow {
         id: "kl-ki30#u03",
         class: "K",
@@ -13103,7 +13146,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["Since: new in v0.7.2. Planned fix: 0.8.0."],
         evidence: "KI-30 retire window",
     },
-    // docs/known-limitations.md:343-343 [anchor]
+    // docs/known-limitations.md:347-347 [anchor]
     KeyopsUnitRow {
         id: "kl-ki31#u00",
         class: "K",
@@ -13116,7 +13159,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["<a id=\"ki-31\"></a>"],
         evidence: "KI-31 churn-attach zero calls",
     },
-    // docs/known-limitations.md:344-344 [head]
+    // docs/known-limitations.md:348-348 [head]
     KeyopsUnitRow {
         id: "kl-ki31#u01",
         class: "K",
@@ -13129,7 +13172,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["### KI-31: Captures under provider-file churn can show zero calls"],
         evidence: "KI-31 churn-attach zero calls",
     },
-    // docs/known-limitations.md:346-350 [para]
+    // docs/known-limitations.md:350-354 [para]
     KeyopsUnitRow {
         id: "kl-ki31#u02",
         class: "K",
@@ -13144,7 +13187,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "KI-31 churn-attach zero calls",
     },
-    // docs/known-limitations.md:352-353 [para]
+    // docs/known-limitations.md:356-357 [para]
     KeyopsUnitRow {
         id: "kl-ki31#u03",
         class: "K",
@@ -13159,7 +13202,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "KI-31 churn-attach zero calls",
     },
-    // docs/known-limitations.md:355-355 [anchor]
+    // docs/known-limitations.md:359-359 [anchor]
     KeyopsUnitRow {
         id: "kl-ki32#u00",
         class: "K",
@@ -13172,7 +13215,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["<a id=\"ki-32\"></a>"],
         evidence: "KI-32 caller overcount",
     },
-    // docs/known-limitations.md:356-356 [head]
+    // docs/known-limitations.md:360-360 [head]
     KeyopsUnitRow {
         id: "kl-ki32#u01",
         class: "K",
@@ -13185,7 +13228,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["### KI-32: `departed_callers` can read children+1"],
         evidence: "KI-32 caller overcount",
     },
-    // docs/known-limitations.md:358-364 [para]
+    // docs/known-limitations.md:362-368 [para]
     KeyopsUnitRow {
         id: "kl-ki32#u02",
         class: "K",
@@ -13200,7 +13243,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "KI-32 caller overcount",
     },
-    // docs/known-limitations.md:366-366 [para]
+    // docs/known-limitations.md:370-370 [para]
     KeyopsUnitRow {
         id: "kl-ki32#u03",
         class: "K",
@@ -13213,7 +13256,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["Since: seen since 11-18. Planned fix: 0.8.0."],
         evidence: "KI-32 caller overcount",
     },
-    // docs/known-limitations.md:368-368 [anchor]
+    // docs/known-limitations.md:372-372 [anchor]
     KeyopsUnitRow {
         id: "kl-ki33#u00",
         class: "K",
@@ -13226,7 +13269,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["<a id=\"ki-33\"></a>"],
         evidence: "KI-33 cgroup observation gaps",
     },
-    // docs/known-limitations.md:369-369 [head]
+    // docs/known-limitations.md:373-373 [head]
     KeyopsUnitRow {
         id: "kl-ki33#u01",
         class: "K",
@@ -13239,7 +13282,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["### KI-33: `profile`/`trace` under `--cgroup` can show lossy observation gaps"],
         evidence: "KI-33 cgroup observation gaps",
     },
-    // docs/known-limitations.md:371-374 [para]
+    // docs/known-limitations.md:375-378 [para]
     KeyopsUnitRow {
         id: "kl-ki33#u02",
         class: "K",
@@ -13254,7 +13297,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "KI-33 cgroup observation gaps",
     },
-    // docs/known-limitations.md:376-376 [para]
+    // docs/known-limitations.md:380-380 [para]
     KeyopsUnitRow {
         id: "kl-ki33#u03",
         class: "K",
@@ -13267,7 +13310,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["Since: reported against the 0.7.2 candidate. Planned fix: 0.8.0."],
         evidence: "KI-33 cgroup observation gaps",
     },
-    // docs/known-limitations.md:378-378 [anchor]
+    // docs/known-limitations.md:382-382 [anchor]
     KeyopsUnitRow {
         id: "kl-ki34#u00",
         class: "K",
@@ -13280,7 +13323,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["<a id=\"ki-34\"></a>"],
         evidence: "KI-34 exit settlement truncation",
     },
-    // docs/known-limitations.md:379-379 [head]
+    // docs/known-limitations.md:383-383 [head]
     KeyopsUnitRow {
         id: "kl-ki34#u01",
         class: "K",
@@ -13293,7 +13336,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["### KI-34: A clean process exit can leave a counted discovery truncation"],
         evidence: "KI-34 exit settlement truncation",
     },
-    // docs/known-limitations.md:381-383 [para]
+    // docs/known-limitations.md:385-387 [para]
     KeyopsUnitRow {
         id: "kl-ki34#u02",
         class: "K",
@@ -13308,7 +13351,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "KI-34 exit settlement truncation",
     },
-    // docs/known-limitations.md:385-385 [para]
+    // docs/known-limitations.md:389-389 [para]
     KeyopsUnitRow {
         id: "kl-ki34#u03",
         class: "K",
@@ -13321,7 +13364,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["Since: reported against the 0.7.2 candidate. Planned fix: 0.8.0."],
         evidence: "KI-34 exit settlement truncation",
     },
-    // docs/known-limitations.md:1322-1322 [head]
+    // docs/known-limitations.md:1326-1326 [head]
     KeyopsUnitRow {
         id: "kl-fixed#u00",
         class: "A",
@@ -13334,7 +13377,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["### `run` with many short-lived children (fixed in 0.7.2)"],
         evidence: "fixed-in-0.7.2 turnover entry",
     },
-    // docs/known-limitations.md:1324-1333 [para]
+    // docs/known-limitations.md:1328-1337 [para]
     KeyopsUnitRow {
         id: "kl-fixed#u01",
         class: "A",
@@ -13349,7 +13392,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "fixed-in-0.7.2 turnover entry",
     },
-    // docs/known-limitations.md:583-597 [para]
+    // docs/known-limitations.md:587-601 [para]
     KeyopsUnitRow {
         id: "kl-memory#u00",
         class: "F",
@@ -13364,7 +13407,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.0 memory paragraph",
     },
-    // docs/known-limitations.md:2191-2191 [head]
+    // docs/known-limitations.md:2195-2195 [head]
     KeyopsUnitRow {
         id: "kl-shipped#u00",
         class: "F",
@@ -13377,7 +13420,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["## Planned for later versions"],
         evidence: "shipped-notes list; later plan bullets out of surface",
     },
-    // docs/known-limitations.md:2193-2195 [para]
+    // docs/known-limitations.md:2197-2199 [para]
     KeyopsUnitRow {
         id: "kl-shipped#u01",
         class: "F",
@@ -13392,7 +13435,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "shipped-notes list; later plan bullets out of surface",
     },
-    // docs/known-limitations.md:2197-2198 [para]
+    // docs/known-limitations.md:2201-2202 [para]
     KeyopsUnitRow {
         id: "kl-shipped#u02",
         class: "F",
@@ -13407,7 +13450,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "shipped-notes list; later plan bullets out of surface",
     },
-    // docs/known-limitations.md:2200-2202 [para]
+    // docs/known-limitations.md:2204-2206 [para]
     KeyopsUnitRow {
         id: "kl-shipped#u03",
         class: "F",
@@ -13422,7 +13465,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "shipped-notes list; later plan bullets out of surface",
     },
-    // docs/known-limitations.md:2204-2213 [para]
+    // docs/known-limitations.md:2208-2217 [para]
     KeyopsUnitRow {
         id: "kl-shipped#u04",
         class: "F",
@@ -13437,7 +13480,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "shipped-notes list; later plan bullets out of surface",
     },
-    // docs/known-limitations.md:3276-3326 [bullet]
+    // docs/known-limitations.md:3280-3330 [bullet]
     KeyopsUnitRow {
         id: "kl-pair#u00",
         class: "F",
@@ -15334,26 +15377,26 @@ fn keyops_raw_is_structural(line: &str) -> bool {
 
 fn keyops_extract_units_forbidden(raw: &[&str], canon: &[String]) -> Vec<String> {
     let mut units = Vec::new();
+    let mut item: Vec<&str> = Vec::new();
     let mut block: Vec<&str> = Vec::new();
-    let mut seg: Vec<&str> = Vec::new();
     for (line, canon_line) in raw.iter().zip(canon.iter()) {
         let text = canon_line.as_str();
         if line.trim().is_empty() || text.trim().is_empty() {
-            keyops_push_unit(&mut seg, &mut units);
+            keyops_push_unit(&mut item, &mut units);
             keyops_push_unit(&mut block, &mut units);
-        } else if keyops_raw_is_structural(line) {
-            keyops_push_unit(&mut seg, &mut units);
-            block.push(text);
+        } else {
             let norm = keyops_collapse(text);
             if !norm.is_empty() {
                 units.push(norm);
             }
-        } else {
+            if keyops_raw_is_structural(line) {
+                keyops_push_unit(&mut item, &mut units);
+            }
+            item.push(text);
             block.push(text);
-            seg.push(text);
         }
     }
-    keyops_push_unit(&mut seg, &mut units);
+    keyops_push_unit(&mut item, &mut units);
     keyops_push_unit(&mut block, &mut units);
     units
 }
@@ -15793,8 +15836,8 @@ fn current_known_issues_name_proxy_zero_call_and_conditional_verdicts() {
 }
 
 /// Removed false claims must not return anywhere in the release-docs
-/// surface (README, CHANGELOG, docs, deploy), as whole units or whole
-/// sentences.
+/// surface (README, CHANGELOG, docs, deploy), as a whole logical item,
+/// a whole line, a whole block, or a whole sentence.
 #[test]
 fn release_docs_carry_no_forbidden_claim_units() {
     keyops_check_forbidden();

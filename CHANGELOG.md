@@ -95,7 +95,7 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Changed
 
-- **Inventory JSON contract (JSON-consumer migration note):**
+- **Inventory JSON contract (JSON-consumer migration note; consumer action needed):**
   proven-exited callers now fold out of the snapshot. `callers[]`
   carries only retained (live) incarnations: a caller whose process
   provably exited or exec-retired keeps its row until a published

@@ -613,6 +613,10 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     /// hold's two trip arms are pinned through it.
     #[cfg(test)]
     joint_watchdog_notes: u64,
+    /// Whether the run's first kept Joint hold error came from a typed
+    /// no-progress overload trip (the finish or audit watchdog): the
+    /// only Joint stop the terminal fold may degrade to counted gaps.
+    joint_first_overload: bool,
     /// Semantic preparation remains independent of broad count admission.
     semantic_inputs: semantics::SemanticInputs,
     /// Whether a no-manifest scan seal will be attempted for this
@@ -2416,6 +2420,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             engine_collected_finish_calls: 0,
             #[cfg(test)]
             joint_watchdog_notes: 0,
+            joint_first_overload: false,
             semantic_inputs: semantics::SemanticInputs::new(Vec::new()),
             scan_mint_requested: false,
             scan_mint_sources: None,
@@ -4167,6 +4172,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Note the no-progress watchdog trip on every retained Joint
     /// feed, so staged calls left unsealed count once as
     /// `watchdog_no_progress` in the next publication.
+    /// Record the typed cause of the run's first kept Joint hold error.
+    pub(crate) fn set_joint_first_overload(&mut self, overload: bool) {
+        self.joint_first_overload = overload;
+    }
+
+    /// Whether the run's first kept Joint hold error is a typed
+    /// no-progress overload trip ([`Self::set_joint_first_overload`]).
+    pub(crate) fn joint_first_overload(&self) -> bool {
+        self.joint_first_overload
+    }
+
     pub(crate) fn note_joint_watchdog_trip(&mut self) {
         #[cfg(test)]
         {

@@ -3809,6 +3809,7 @@ def evidence_regions(graph, entry, set_edges, unset_edges):
 _NON_WRITING_HELPERS = frozenset({
     "call 0x1",  # map_lookup_elem
     "call 0x2",  # map_update_elem
+    "call 0x25",  # current_task_under_cgroup (scalar test)
     "call 0x2e",  # get_socket_cookie
     "call 0x3",  # map_delete_elem
     "call 0x5",  # ktime_get_ns
@@ -3856,6 +3857,31 @@ _CALLEE_BOUNDS = {
     "p11_walk_template_types": (("r4", 0, None),),
     "_RINv_13p11scope_ebpf19walk_template_typesKb0_EB2_": (("r3", 0, None),),
     "_RINv_13p11scope_ebpf19walk_template_typesKb1_EB2_": (("r3", 0, None),),
+    "_RNv_13p11scope_ebpf10scope_auth": (("r1", 0, 32),),
+    "p11_alias_capacity": (),
+    "p11_stable_cell": (),
+    "p11_owner_lease": (),
+    "p11_owner_refund": (),
+    "_RINv_20p11scope_ebpf_common14object_capture25classify_derive_mechanismNt_13p11scope_ebpf9BpfReaderEB1n_": (),
+    "_RNv_13p11scope_ebpf16object_emit_find": (("r1", 0, None),),
+    "_RNv_13p11scope_ebpf17async_get_id_fact": (("r5", 0, 8),),
+    "_RNv_13p11scope_ebpf17object_marker_for": (),
+    "_RNv_13p11scope_ebpf18object_fill_return": (("r1", 31, 430),),
+    "p11_instance_coverage_cell": (),
+    "p11_instance_scope_gap": (),
+    "p11_object_fault": (),
+    "p11_root_current_tag": (),
+    "_RNv_13p11scope_ebpf16object_entry_kem": (("r2", 31, 430),),
+    "_RNv_13p11scope_ebpf16object_tail_fill": (("r1", 0, None),),
+    "_RNv_13p11scope_ebpf16scope_flags_word": (),
+    "_RNv_13p11scope_ebpf17object_entry_find": (("r2", 80, 96),),
+    "_RNv_13p11scope_ebpf17object_fill_entry": (("r2", 0, None),),
+    "_RNv_13p11scope_ebpf19object_entry_derive": (("r2", 30, 64),),
+    "_RNv_13p11scope_ebpf20object_entry_results": (("r2", 0, None),),
+    "_RINv_20p11scope_ebpf_common14object_capture17classify_get_slotQNt_13p11scope_ebpf9BpfReaderQNCNvB1g_26object_emit_get_attributes0EB1g_": (("r3", 0, None),),
+    "_RNv_13p11scope_ebpf26object_emit_get_attributes": (("r1", 0, None),),
+    "p11_owner_start_aggregate": (),
+    "p11_request_cell": (),
 }
 
 # Audited return taint per listed callee: normalized name -> whether
@@ -3883,12 +3909,95 @@ _CALLEE_RETURN_TAINT = {
     "p11_walk_template_types": False,
     "_RINv_13p11scope_ebpf19walk_template_typesKb0_EB2_": False,
     "_RINv_13p11scope_ebpf19walk_template_typesKb1_EB2_": False,
+    "_RNv_13p11scope_ebpf10scope_auth": False,
+    "p11_alias_capacity": False,
+    "p11_stable_cell": True,
+    "p11_owner_lease": False,
+    "p11_owner_refund": False,
+    "_RINv_20p11scope_ebpf_common14object_capture25classify_derive_mechanismNt_13p11scope_ebpf9BpfReaderEB1n_": False,
+    "_RNv_13p11scope_ebpf16object_emit_find": False,
+    "_RNv_13p11scope_ebpf17async_get_id_fact": False,
+    "_RNv_13p11scope_ebpf17object_marker_for": True,
+    "_RNv_13p11scope_ebpf18object_fill_return": False,
+    "p11_instance_coverage_cell": True,
+    "p11_instance_scope_gap": False,
+    "p11_object_fault": True,
+    "p11_root_current_tag": False,
+    "_RNv_13p11scope_ebpf16object_entry_kem": False,
+    "_RNv_13p11scope_ebpf16object_tail_fill": False,
+    "_RNv_13p11scope_ebpf16scope_flags_word": False,
+    "_RNv_13p11scope_ebpf17object_entry_find": False,
+    "_RNv_13p11scope_ebpf17object_fill_entry": False,
+    "_RNv_13p11scope_ebpf19object_entry_derive": False,
+    "_RNv_13p11scope_ebpf20object_entry_results": False,
+    "_RINv_20p11scope_ebpf_common14object_capture17classify_get_slotQNt_13p11scope_ebpf9BpfReaderQNCNvB1g_26object_emit_get_attributes0EB1g_": False,
+    "_RNv_13p11scope_ebpf26object_emit_get_attributes": False,
+    "p11_owner_start_aggregate": False,
+    "p11_request_cell": True,
+}
+
+# Audited owner manufacture per listed callee: normalized name ->
+# whether the exit r0 may be an owned (START/begin-anchored) row.
+# The owned walk consults this INSTEAD of frame taint: an audited
+# cannot-return-owner call breaks owned taint, while begin/get
+# results and unlisted/unknown calls are owned sources (tainted).
+# Frame taint is not an owner proof (a fresh return can still be
+# the queried begin row via the same map and key). Re-derived by
+# the callee audit test alongside _CALLEE_BOUNDS.
+_CALLEE_RETURN_OWNER = {
+    "p11_read_ia32_arg": False,
+    "p11_alias_scan": False,
+    "p11_instance_entry": False,
+    "p11_object_side_get": False,
+    "_RNv_13p11scope_ebpf23object_record_entry_abi": False,
+    "p11_decode_params": False,
+    "_RINv_13p11scope_ebpf18decode_params_implKb0_EB2_": False,
+    "_RINv_13p11scope_ebpf18decode_params_implKb1_EB2_": False,
+    "_RNv_13p11scope_ebpf20capture_async_target": False,
+    "p11_walk_template": False,
+    "_RINv_13p11scope_ebpf18walk_template_implKb0_EB2_": False,
+    "_RINv_13p11scope_ebpf18walk_template_implKb1_EB2_": False,
+    "p11_walk_template_types": False,
+    "_RINv_13p11scope_ebpf19walk_template_typesKb0_EB2_": False,
+    "_RINv_13p11scope_ebpf19walk_template_typesKb1_EB2_": False,
+    "_RNv_13p11scope_ebpf10scope_auth": False,
+    "p11_alias_capacity": False,
+    "p11_stable_cell": True,
+    "p11_owner_lease": False,
+    "p11_owner_refund": False,
+    "_RINv_20p11scope_ebpf_common14object_capture25classify_derive_mechanismNt_13p11scope_ebpf9BpfReaderEB1n_": False,
+    "_RNv_13p11scope_ebpf16object_emit_find": False,
+    "_RNv_13p11scope_ebpf17async_get_id_fact": False,
+    "_RNv_13p11scope_ebpf17object_marker_for": True,
+    "_RNv_13p11scope_ebpf18object_fill_return": False,
+    "p11_instance_coverage_cell": True,
+    "p11_instance_scope_gap": False,
+    "p11_object_fault": True,
+    "p11_root_current_tag": False,
+    "_RNv_13p11scope_ebpf16object_entry_kem": False,
+    "_RNv_13p11scope_ebpf16object_tail_fill": False,
+    "_RNv_13p11scope_ebpf16scope_flags_word": False,
+    "_RNv_13p11scope_ebpf17object_entry_find": False,
+    "_RNv_13p11scope_ebpf17object_fill_entry": False,
+    "_RNv_13p11scope_ebpf19object_entry_derive": False,
+    "_RNv_13p11scope_ebpf20object_entry_results": False,
+    "_RINv_20p11scope_ebpf_common14object_capture17classify_get_slotQNt_13p11scope_ebpf9BpfReaderQNCNvB1g_26object_emit_get_attributes0EB1g_": True,
+    "_RNv_13p11scope_ebpf26object_emit_get_attributes": True,
+    "p11_owner_start_aggregate": False,
+    "p11_request_cell": True,
 }
 
 
 def _normalize_callee(target):
-    """Strip the v0 crate hash so both objects key identically."""
-    return re.sub(r"^_(RINv|RNv)[A-Za-z0-9]+_(\d)", r"_\1_\2", target)
+    """Strip v0 crate hashes so both objects key identically.
+
+    Leading and every inner `Nt<HASH>_` crate hash go; only
+    build-unique hashes are removed, never path segments, so
+    distinct functions can never merge (same path from two builds
+    is exactly what must key together).
+    """
+    out = re.sub(r"^_(RINv|RNv)[A-Za-z0-9]+_(\d)", r"_\1_\2", target)
+    return re.sub(r"(Nt)[A-Za-z0-9]+_(?=\d)", r"\1_", out)
 
 
 def _product_mem_write(text):
@@ -3924,7 +4033,7 @@ def _product_mem_write(text):
 
 
 def _may_hold(consumer, facts, ref, pc, is_target, _seen=None, _returns=None,
-              _returns_ok=False):
+              _returns_ok=False, _owned_calls=False):
     """Whether reg may hold a target pointer at pc.
 
     Taint analysis with r10 copies and present target facts as
@@ -3934,25 +4043,29 @@ def _may_hold(consumer, facts, ref, pc, is_target, _seen=None, _returns=None,
     results and uninitialized entry values are clean (ABI scalars,
     map pointers, other frames, or uninitialized stack the
     verifier forbids dereferencing); plain moves and ALU recurse
-    into the source value; internal calls recurse into every
+    into the source value. Internal calls recurse into every
     pre-call argument (callees cannot manufacture this frame's
     pointers: the kernel verifier tags stack pointers per frame
     and confines r10 arithmetic to the callee's own frame, so only
     passed pointers carry over), except listed callees with an
     audited untainted return when _returns_ok consults the return
-    table (a fresh return is a distinct call-site row under the
-    engine's row model, never the queried begin row);
-    loads recurse into the spilled slot's reaching stores. Revisits
-    cut cycles: circulating values are seeded by the analyzed
-    non-cyclic entries and uninitialized reads, so a revisit adds
-    no new taint. ALU recurses into both inputs: either may carry
-    the pointer. Results memoize per consumer, bounded by its
-    lifetime like the reachability cache; the facts identity is
-    rechecked on every hit so a reused id can never serve a stale
-    answer. Memoized answers also assume the consulted return
-    table: never mutate the table under a live consumer (tests use
-    a fresh consumer per table). A state budget caps each top-level
-    query; exhaustion fails closed.
+    table; under _owned_calls the call rule is instead
+    owner-typed: begin/get results and unlisted/unknown calls are
+    owned sources (tainted), and only an audited
+    cannot-return-owner summary breaks the taint (frame taint is
+    not consulted: a fresh return can still be the queried begin
+    row via the same map and key). Loads recurse into the spilled
+    slot's reaching stores. Revisits cut cycles: circulating
+    values are seeded by the analyzed non-cyclic entries and
+    uninitialized reads, so a revisit adds no new taint. ALU
+    recurses into both inputs: either may carry the pointer.
+    Results memoize per consumer, bounded by its lifetime like the
+    reachability cache; the facts identity is rechecked on every
+    hit so a reused id can never serve a stale answer. Memoized
+    answers also assume the consulted return table: never mutate
+    the table under a live consumer (tests use a fresh consumer
+    per table). A state budget caps each top-level query;
+    exhaustion fails closed.
     """
     tag = getattr(is_target, "_tag", is_target.__name__)
     if _seen is None:
@@ -3962,7 +4075,7 @@ def _may_hold(consumer, facts, ref, pc, is_target, _seen=None, _returns=None,
             return hit[1]
         answer = _may_hold(consumer, facts, ref, pc, is_target,
                             _seen={"__budget__": 4000}, _returns=_returns,
-                            _returns_ok=_returns_ok)
+                            _returns_ok=_returns_ok, _owned_calls=_owned_calls)
         cache[(ref, pc, tag)] = (facts, answer)
         return answer
     seen = _seen
@@ -3996,6 +4109,13 @@ def _may_hold(consumer, facts, ref, pc, is_target, _seen=None, _returns=None,
             wtext = consumer.text[wpc]
             if wtext.startswith("call "):
                 if wpc in consumer.helper:
+                    continue
+                if _owned_calls:
+                    target = consumer.calls.get(wpc, "")
+                    if target in ("p11_owner_start_begin", "p11_owner_start_get"):
+                        return True
+                    if _returns is None or _returns.get(_normalize_callee(target), True):
+                        return True
                     continue
                 if _returns_ok and _returns is not None \
                         and _returns.get(_normalize_callee(consumer.calls.get(wpc, ""))) is False:
@@ -4139,8 +4259,9 @@ def _may_hold_stack_ptr(consumer, facts, reg, pc, _seen=None):
 def _may_hold_owned(consumer, facts, reg, pc, begin, _seen=None):
     """Whether reg may hold an owned-row pointer (begin, or any owner).
 
-    Consults _CALLEE_RETURN_TAINT at internal calls when begin is
-    pinned: a listed untainted return is fresh, never begin's row.
+    Call results consult _CALLEE_RETURN_OWNER (never frame taint):
+    begin/get manufacture owner rows, unlisted calls may, and only
+    an audited cannot-return-owner summary breaks the taint.
     """
     def owned_target(fact):
         if fact[0] == "owned" and (begin is None or fact[1] == begin):
@@ -4158,7 +4279,230 @@ def _may_hold_owned(consumer, facts, reg, pc, begin, _seen=None):
         return None
     owned_target._tag = ("owned", begin)
     return _may_hold(consumer, facts, reg, pc, owned_target, _seen,
-                     _returns=_CALLEE_RETURN_TAINT, _returns_ok=begin is not None)
+                     _returns=_CALLEE_RETURN_OWNER, _returns_ok=True,
+                     _owned_calls=True)
+
+
+def _reaching_defs(consumer, reg, pc):
+    """Instructions that may define reg on a path to pc.
+
+    Writers of the register plus every call for r0-r5 (calls
+    clobber the argument registers); a writer counts when pc is
+    forward-reachable from its non-self successors without passing
+    another writer. Shared by the single-step offset helpers and
+    the unknown-base helper scan so all three agree on the def
+    set by construction.
+    """
+    digits = reg[1:]
+    writes = [wpc for wpc, wtext in consumer.insns
+              if _writes_reg(wtext, digits)
+              or (int(digits) <= 5 and wtext.startswith("call "))]
+    return [wpc for wpc in writes
+            if pc in _creach(consumer, [s for s in consumer.graph.get(wpc, []) if s != wpc],
+                             blocked=set(writes) - {wpc, pc})]
+
+
+def _owned_arg_offset_single_step(consumer, facts, reg, pc):
+    """Owned offset of reg at pc via one reaching definition.
+
+    ("owned", K) names an owned row plus byte offset; ("disjoint",)
+    proves a non-owned domain; ("unknown",) covers everything else.
+    Reads present facts only: the call-site fact, the single
+    successor-post fact, or one `+=`/`-=`/mov def composed with its
+    present pre-fact through capture_pointer (the engine's own
+    transfer, reused, never reimplemented). Multiple defs, absent
+    pres, calls, loads past the post-fact, and any other shape fail
+    closed to unknown. One level, no recursion, no fixpoint: this
+    deliberately stops where a general offset tracker would start.
+    """
+    fact = facts.get(pc, {}).get(reg)
+    if fact is not None:
+        return ("owned", fact[2]) if fact[0] == "owned" else ("disjoint",)
+    defs = _reaching_defs(consumer, reg, pc)
+    if len(defs) != 1:
+        return ("unknown",)
+    (dpc,) = defs
+    succ = [s for s in consumer.graph.get(dpc, []) if s != dpc]
+    if len(succ) == 1:
+        post = facts.get(succ[0], {}).get(reg)
+        if post is not None:
+            return ("owned", post[2]) if post[0] == "owned" else ("disjoint",)
+    text = consumer.text[dpc]
+    alu = re.fullmatch(r"[rw]\d+ ([+-])= (-?0x[0-9a-f]+)", text or "")
+    if alu:
+        pre = facts.get(dpc, {}).get(reg)
+        if pre is not None and pre[0] == "owned":
+            delta = int(alu[2], 16) * (1 if alu[1] == "+" else -1)
+            return ("owned", capture_pointer(pre, delta)[2])
+        return ("unknown",)
+    mov = re.fullmatch(r"[rw]\d+ = ([rw])(\d+)", text or "")
+    if mov:
+        pre = facts.get(dpc, {}).get("r" + mov[2])
+        if pre is None:
+            return ("unknown",)
+        return ("owned", pre[2]) if pre[0] == "owned" else ("disjoint",)
+    return ("unknown",)
+
+
+def _result_offset_single_step(consumer, facts, reg, pc):
+    """Lookup-result offset of reg at pc via one reaching definition.
+
+    ("result", site, off) names a map-value base plus byte offset;
+    ("unknown",) covers everything else. A present precise
+    ("result", site) fact is its lookup base plus zero; a present
+    diluted ("result", "map") fact and an absent fact walk the
+    single reaching def: a helper-lookup def is its own exact base,
+    one `+=`/`-=`/mov def composes with its present precise
+    pre-fact. Multiple defs, absent/diluted pres, non-lookup calls
+    and any other shape fail closed to unknown. One level, no
+    recursion, no fixpoint: the owned single-step pattern reused for
+    the result domain (the engine forgets result offsets at `+=` and
+    joins, so a diluted fact must re-resolve here or stay unknown).
+    """
+    fact = facts.get(pc, {}).get(reg)
+    if fact is not None and fact != ("result", "map"):
+        if fact[0] == "result" and isinstance(fact[1], int):
+            return ("result", fact[1], 0)
+        return ("unknown",)
+    defs = _reaching_defs(consumer, reg, pc)
+    if len(defs) != 1:
+        return ("unknown",)
+    (dpc,) = defs
+    succ = [s for s in consumer.graph.get(dpc, []) if s != dpc]
+    if len(succ) == 1:
+        post = facts.get(succ[0], {}).get(reg)
+        if post is not None and post != ("result", "map"):
+            if post[0] == "result" and isinstance(post[1], int):
+                return ("result", post[1], 0)
+            return ("unknown",)
+    text = consumer.text[dpc]
+    if reg == "r0" and text == "call 0x1" and dpc in consumer.helper:
+        return ("result", dpc, 0)
+    alu = re.fullmatch(r"[rw]\d+ ([+-])= (-?0x[0-9a-f]+)", text or "")
+    if alu:
+        pre = facts.get(dpc, {}).get(reg)
+        if pre is not None and pre[0] == "result" and isinstance(pre[1], int):
+            delta = int(alu[2], 16) * (1 if alu[1] == "+" else -1)
+            return ("result", pre[1], delta)
+        return ("unknown",)
+    mov = re.fullmatch(r"[rw]\d+ = ([rw])(\d+)", text or "")
+    if mov:
+        pre = facts.get(dpc, {}).get("r" + mov[2])
+        if pre is not None and pre[0] == "result" and isinstance(pre[1], int):
+            return ("result", pre[1], 0)
+        return ("unknown",)
+    return ("unknown",)
+
+
+def _stack_rooted_single_step(consumer, facts, reg, pc):
+    """Whether reg at pc derives from r10 via one reaching definition.
+
+    ("stack-rooted",) proves the value is an r10 computation (any
+    offset, even dynamic: the verifier bounds the dereference into
+    the callee's own frame, which is disjoint from map rows);
+    ("unknown",) covers everything else. A present stack fact is
+    rooted; otherwise the single reaching def decides: any ALU
+    assignment over a present stack pre-fact, or a mov from a
+    present stack fact (r10 itself seeds ("stack", 0)). Multiple
+    defs, absent/non-stack pres, loads, calls and any other shape
+    fail closed to unknown. One level, no recursion, no fixpoint:
+    the owned single-step pattern reused for the frame domain.
+    """
+    fact = facts.get(pc, {}).get(reg)
+    if fact is not None:
+        return ("stack-rooted",) if fact[0] == "stack" else ("unknown",)
+    defs = _reaching_defs(consumer, reg, pc)
+    if len(defs) != 1:
+        return ("unknown",)
+    (dpc,) = defs
+    text = consumer.text[dpc]
+    if re.fullmatch(r"[rw]\d+ \S+= .+", text or ""):
+        pre = facts.get(dpc, {}).get(reg)
+        if pre is not None and pre[0] == "stack":
+            return ("stack-rooted",)
+        return ("unknown",)
+    mov = re.fullmatch(r"[rw]\d+ = ([rw])(\d+)", text or "")
+    if mov:
+        pre = facts.get(dpc, {}).get("r" + mov[2])
+        if pre is not None and pre[0] == "stack":
+            return ("stack-rooted",)
+        return ("unknown",)
+    return ("unknown",)
+
+
+def _bit8_shape_holds(consumer, store_pc):
+    """Whether a +0x100-region store preserves bit 8 by shape.
+
+    Byte-precise stores missing address 0x101 (bit 8's byte)
+    preserve vacuously. Otherwise requires a straight-line
+    load→op*→store triple on the same base reg, offset and width:
+    the nearest preceding load of the value reg must read the same
+    word, every value write between must come from the
+    bit-preserving op table (OR_c with c&BIT==0, AND_c with
+    c&BIT!=0, same-reg mov), with no calls, branches, exits or
+    base writes between, and no jumps into the open interval
+    (fallthrough-only predecessors). BIT is the value-bit index
+    of address 0x101 within the loaded word. Anything
+    unverifiable fails closed (False). Purely syntactic: no facts,
+    no walks, no fixpoint.
+    """
+    text = consumer.text.get(store_pc, "") or ""
+    store = STORE.fullmatch(text)
+    if store is None:
+        return False
+    width = int(store[1]) // 8
+    base, off = store[2], int(store[4], 16) * (1 if store[3] == "+" else -1)
+    if not 0x101 - width < off <= 0x101:
+        return True
+    if off % width != 0:
+        return False
+    value = store[5] or ""
+    vmatch = re.fullmatch(r"([rw])(\d+)", value)
+    if vmatch is None:
+        return False
+    digits = vmatch[2]
+    bit = 8 * (0x101 - off)
+    insns = [pc for pc, _ in consumer.insns]
+    preds = {}
+    for pc, succs in consumer.graph.items():
+        for s in succs:
+            preds.setdefault(s, []).append(pc)
+    load_pc = None
+    for q in sorted(p for p in insns if p < store_pc):
+        load = LOAD.fullmatch(consumer.text.get(q, "") or "")
+        if load is None or load[1] != value:
+            continue
+        if load[2] != store[1] or load[3] != base:
+            continue
+        if int(load[5], 16) * (1 if load[4] == "+" else -1) != off:
+            continue
+        load_pc = q
+    if load_pc is None:
+        return False
+    between = [q for q in insns if load_pc < q < store_pc]
+    for q in between + [store_pc]:
+        if preds.get(q, []) != [q - 1]:
+            return False
+    for q in between:
+        tick = consumer.text.get(q, "") or ""
+        if tick.startswith("call ") or tick.startswith("if ") \
+                or tick.startswith("goto ") or tick == "exit":
+            return False
+        if _writes_reg(tick, base):
+            return False
+        if not _writes_reg(tick, digits):
+            continue
+        if re.fullmatch(rf"[rw]{digits} = [rw]{digits}", tick):
+            continue
+        op = re.fullmatch(rf"[rw]{digits} (&|\|)= (-?0x[0-9a-f]+)", tick)
+        if op is None:
+            return False
+        mask = int(op[2], 16)
+        if op[1] == "|" and mask & (1 << bit) != 0:
+            return False
+        if op[1] == "&" and mask & (1 << bit) == 0:
+            return False
+    return True
 
 
 def _resolve_mem_base(consumer, facts, base, pc, _seen=None):

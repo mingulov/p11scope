@@ -870,60 +870,6 @@ class SwitchProofModelTests(unittest.TestCase):
         facts = consumer.facts()
         self.assertIsNone(CHECKER["_prove_diamond_product"](consumer, facts, 9, base))
 
-    def test_owned_walk_skips_untainted_listed_call(self):
-        """A listed untainted return breaks owned taint (consultation)."""
-        consumer = consumer_of(
-            "r1 = r7",
-            "call -0x1",
-            "r8 = r0",
-            "exit",
-            calls={1: "synth_reader"},
-        )
-        facts = {1: {"r1": ("owned", 42, 0)}}
-        real = CHECKER["_may_hold_owned"].__globals__
-        old = real["_CALLEE_RETURN_TAINT"]
-        real["_CALLEE_RETURN_TAINT"] = {"synth_reader": False}
-        try:
-            self.assertFalse(CHECKER["_may_hold_owned"](consumer, facts, "r8", 3, 42))
-        finally:
-            real["_CALLEE_RETURN_TAINT"] = old
-
-    def test_owned_walk_reaches_through_tainted_listed_call(self):
-        """A listed tainted return still propagates arg taint."""
-        consumer = consumer_of(
-            "r1 = r7",
-            "call -0x1",
-            "r8 = r0",
-            "exit",
-            calls={1: "synth_passthru"},
-        )
-        facts = {1: {"r1": ("owned", 42, 0)}}
-        real = CHECKER["_may_hold_owned"].__globals__
-        old = real["_CALLEE_RETURN_TAINT"]
-        real["_CALLEE_RETURN_TAINT"] = {"synth_passthru": True}
-        try:
-            self.assertTrue(CHECKER["_may_hold_owned"](consumer, facts, "r8", 3, 42))
-        finally:
-            real["_CALLEE_RETURN_TAINT"] = old
-
-    def test_owned_walk_reaches_through_unlisted_call(self):
-        """An unlisted call result still propagates arg taint."""
-        consumer = consumer_of(
-            "r1 = r7",
-            "call -0x1",
-            "r8 = r0",
-            "exit",
-            calls={1: "synth_unknown"},
-        )
-        facts = {1: {"r1": ("owned", 42, 0)}}
-        real = CHECKER["_may_hold_owned"].__globals__
-        old = real["_CALLEE_RETURN_TAINT"]
-        real["_CALLEE_RETURN_TAINT"] = {}
-        try:
-            self.assertTrue(CHECKER["_may_hold_owned"](consumer, facts, "r8", 3, 42))
-        finally:
-            real["_CALLEE_RETURN_TAINT"] = old
-
     def test_stack_walk_skips_untainted_listed_call(self):
         """A listed untainted return cannot address the caller frame."""
         consumer = consumer_of(
@@ -959,6 +905,512 @@ class SwitchProofModelTests(unittest.TestCase):
             self.assertTrue(CHECKER["_may_hold_stack_ptr"](consumer, facts, "r8", 3))
         finally:
             real["_CALLEE_RETURN_TAINT"] = old
+
+    def test_owned_walk_flags_joined_owner_rows(self):
+        """A join of two owner rows is unresolved for either begin.
+
+        Devin #2 countermodel shape: one path returns the queried
+        row from begin, the other a different row from get; the
+        joined base has no must-fact but may be the queried row.
+        """
+        consumer = consumer_of(
+            "call -0x1",
+            "if r9 != 0x0 goto +0x2",
+            "call -0x1",
+            "goto +0x0",
+            "r8 = r0",
+            "*(u32 *)(r8 + 0x100) = w1",
+            "exit",
+            calls={0: "p11_owner_start_begin", 2: "p11_owner_start_get"},
+        )
+        facts = {}
+        self.assertTrue(CHECKER["_may_hold_owned"](consumer, facts, "r8", 5, 0))
+        self.assertTrue(CHECKER["_may_hold_owned"](consumer, facts, "r8", 5, None))
+        self.assertEqual(
+            CHECKER["_gated_store_class"](consumer, facts, 5, consumer.text[5], 0),
+            ("reject-unresolved",))
+        self.assertEqual(
+            CHECKER["_gated_store_class"](consumer, facts, 5, consumer.text[5], None),
+            ("reject-unresolved",))
+
+    def test_owned_walk_flags_unlisted_call_result(self):
+        """An unlisted call result may manufacture an owner row."""
+        consumer = consumer_of(
+            "r1 = r7",
+            "call -0x1",
+            "r8 = r0",
+            "exit",
+            calls={1: "synth_wrapper"},
+        )
+        facts = {1: {"r1": ("constant", 0)}}
+        real = CHECKER["_may_hold_owned"].__globals__
+        old = real["_CALLEE_RETURN_OWNER"]
+        real["_CALLEE_RETURN_OWNER"] = {}
+        try:
+            self.assertTrue(CHECKER["_may_hold_owned"](consumer, facts, "r8", 3, 42))
+        finally:
+            real["_CALLEE_RETURN_OWNER"] = old
+
+    def test_owned_offset_present_fact_decides(self):
+        """A present owned fact resolves its offset without walking."""
+        consumer = consumer_of(
+            "r4 = r7",
+            "call -0x1",
+            "exit",
+            calls={1: "synth_writer"},
+        )
+        self.assertEqual(
+            CHECKER["_owned_arg_offset_single_step"](consumer, {1: {"r4": ("owned", 9, 0x40)}}, "r4", 1),
+            ("owned", 0x40))
+        self.assertEqual(
+            CHECKER["_owned_arg_offset_single_step"](consumer, {1: {"r4": ("stack", -8)}}, "r4", 1),
+            ("disjoint",))
+
+    def test_owned_offset_single_alu_step_composes(self):
+        """One `+=` def plus a present pre-fact yields the offset."""
+        consumer = consumer_of(
+            "r4 += 0x40",
+            "call -0x1",
+            "exit",
+            calls={1: "synth_writer"},
+        )
+        facts = {0: {"r4": ("owned", 9, 0)}}
+        self.assertEqual(
+            CHECKER["_owned_arg_offset_single_step"](consumer, facts, "r4", 1),
+            ("owned", 0x40))
+
+    def test_owned_offset_single_mov_propagates(self):
+        """One mov def plus a present source fact yields its offset."""
+        consumer = consumer_of(
+            "r4 = r6",
+            "call -0x1",
+            "exit",
+            calls={1: "synth_writer"},
+        )
+        facts = {0: {"r6": ("owned", 9, 0x60)}}
+        self.assertEqual(
+            CHECKER["_owned_arg_offset_single_step"](consumer, facts, "r4", 1),
+            ("owned", 0x60))
+
+    def test_owned_offset_multi_def_is_unknown(self):
+        """Two reaching defs fail closed instead of joining."""
+        consumer = consumer_of(
+            "r4 = r6",
+            "if r9 != 0x0 goto +0x1",
+            "r4 = r7",
+            "call -0x1",
+            "exit",
+            calls={3: "synth_writer"},
+        )
+        facts = {0: {"r6": ("owned", 9, 0x40)}, 2: {"r7": ("owned", 9, 0x40)}}
+        self.assertEqual(
+            CHECKER["_owned_arg_offset_single_step"](consumer, facts, "r4", 3),
+            ("unknown",))
+
+    def test_owned_offset_absent_pre_is_unknown(self):
+        """A def without a present pre-fact fails closed."""
+        consumer = consumer_of(
+            "r4 += 0x40",
+            "call -0x1",
+            "exit",
+            calls={1: "synth_writer"},
+        )
+        self.assertEqual(
+            CHECKER["_owned_arg_offset_single_step"](consumer, {}, "r4", 1),
+            ("unknown",))
+
+    def test_bit8_shape_good_triple_preserves(self):
+        """load/or/store on the gated word preserves bit 8."""
+        consumer = consumer_of(
+            "w1 = *(u32 *)(r6 + 0x100)",
+            "r1 |= 0x10",
+            "*(u32 *)(r6 + 0x100) = w1",
+            "exit",
+        )
+        self.assertTrue(CHECKER["_bit8_shape_holds"](consumer, 2))
+
+    def test_bit8_shape_const_assign_kills(self):
+        """Devin #1 mutant shape (overwrite) does not preserve."""
+        consumer = consumer_of(
+            "w1 = *(u32 *)(r6 + 0x100)",
+            "w1 = 0x10",
+            "*(u32 *)(r6 + 0x100) = w1",
+            "exit",
+        )
+        self.assertFalse(CHECKER["_bit8_shape_holds"](consumer, 2))
+
+    def test_bit8_shape_table_distinguishes_ops(self):
+        """OR/AND preserve by the bit-8 mask bit; XOR/ADD never do."""
+        good_or = consumer_of(
+            "w1 = *(u32 *)(r6 + 0x100)",
+            "r1 |= 0x10",
+            "*(u32 *)(r6 + 0x100) = w1",
+            "exit",
+        )
+        self.assertTrue(CHECKER["_bit8_shape_holds"](good_or, 2))
+        bad_or = consumer_of(
+            "w1 = *(u32 *)(r6 + 0x100)",
+            "r1 |= 0x100",
+            "*(u32 *)(r6 + 0x100) = w1",
+            "exit",
+        )
+        self.assertFalse(CHECKER["_bit8_shape_holds"](bad_or, 2))
+        good_and = consumer_of(
+            "w1 = *(u32 *)(r6 + 0x100)",
+            "r1 &= 0xffffff00",
+            "*(u32 *)(r6 + 0x100) = w1",
+            "exit",
+        )
+        self.assertTrue(CHECKER["_bit8_shape_holds"](good_and, 2))
+        bad_and = consumer_of(
+            "w1 = *(u32 *)(r6 + 0x100)",
+            "r1 &= 0xff",
+            "*(u32 *)(r6 + 0x100) = w1",
+            "exit",
+        )
+        self.assertFalse(CHECKER["_bit8_shape_holds"](bad_and, 2))
+        xor = consumer_of(
+            "w1 = *(u32 *)(r6 + 0x100)",
+            "r1 ^= 0x10",
+            "*(u32 *)(r6 + 0x100) = w1",
+            "exit",
+        )
+        self.assertFalse(CHECKER["_bit8_shape_holds"](xor, 2))
+        add = consumer_of(
+            "w1 = *(u32 *)(r6 + 0x100)",
+            "r1 += 0x10",
+            "*(u32 *)(r6 + 0x100) = w1",
+            "exit",
+        )
+        self.assertFalse(CHECKER["_bit8_shape_holds"](add, 2))
+
+    def test_bit8_shape_rejects_broken_chains(self):
+        """Base motion, calls, branches and jumps-in break the shape."""
+        base_move = consumer_of(
+            "w1 = *(u32 *)(r6 + 0x100)",
+            "r6 += 0x8",
+            "r1 |= 0x10",
+            "*(u32 *)(r6 + 0x100) = w1",
+            "exit",
+        )
+        self.assertFalse(CHECKER["_bit8_shape_holds"](base_move, 3))
+        call_mid = consumer_of(
+            "w1 = *(u32 *)(r6 + 0x100)",
+            "call -0x1",
+            "r1 |= 0x10",
+            "*(u32 *)(r6 + 0x100) = w1",
+            "exit",
+            calls={1: "synth_noop"},
+        )
+        self.assertFalse(CHECKER["_bit8_shape_holds"](call_mid, 3))
+        branch_mid = consumer_of(
+            "w1 = *(u32 *)(r6 + 0x100)",
+            "if r9 != 0x0 goto +0x1",
+            "r1 |= 0x10",
+            "*(u32 *)(r6 + 0x100) = w1",
+            "exit",
+        )
+        self.assertFalse(CHECKER["_bit8_shape_holds"](branch_mid, 3))
+        jump_in = consumer_of(
+            "goto +0x2",
+            "w1 = *(u32 *)(r6 + 0x100)",
+            "r1 |= 0x10",
+            "*(u32 *)(r6 + 0x100) = w1",
+            "exit",
+        )
+        self.assertFalse(CHECKER["_bit8_shape_holds"](jump_in, 3))
+
+    def test_bit8_shape_vacuous_off_bit(self):
+        """Stores missing bit 8's byte preserve vacuously."""
+        narrow = consumer_of(
+            "w1 = 0x5",
+            "*(u8 *)(r6 + 0x100) = w1",
+            "exit",
+        )
+        self.assertTrue(CHECKER["_bit8_shape_holds"](narrow, 1))
+        byte1 = consumer_of(
+            "w1 = *(u8 *)(r6 + 0x101)",
+            "r1 |= 0x2",
+            "*(u8 *)(r6 + 0x101) = w1",
+            "exit",
+        )
+        self.assertTrue(CHECKER["_bit8_shape_holds"](byte1, 2))
+        byte1_bad = consumer_of(
+            "w1 = *(u8 *)(r6 + 0x101)",
+            "r1 |= 0x1",
+            "*(u8 *)(r6 + 0x101) = w1",
+            "exit",
+        )
+        self.assertFalse(CHECKER["_bit8_shape_holds"](byte1_bad, 2))
+
+    def test_result_offset_present_exact_base_decides(self):
+        """A present precise result fact is its lookup base plus zero."""
+        consumer = consumer_of(
+            "r1 = r7",
+            "call -0x1",
+            "exit",
+            calls={1: "synth_writer"},
+        )
+        self.assertEqual(
+            CHECKER["_result_offset_single_step"](consumer, {1: {"r1": ("result", 42)}}, "r1", 1),
+            ("result", 42, 0))
+
+    def test_result_offset_single_alu_step_composes(self):
+        """One `+=` def over a precise pre-fact yields its offset."""
+        consumer = consumer_of(
+            "r1 += 0x20",
+            "call -0x1",
+            "exit",
+            calls={1: "synth_writer"},
+        )
+        facts = {0: {"r1": ("result", 42)}}
+        self.assertEqual(
+            CHECKER["_result_offset_single_step"](consumer, facts, "r1", 1),
+            ("result", 42, 0x20))
+
+    def test_result_offset_single_mov_propagates(self):
+        """One mov def over a precise source fact yields base zero."""
+        consumer = consumer_of(
+            "r1 = r9",
+            "call -0x1",
+            "exit",
+            calls={1: "synth_writer"},
+        )
+        facts = {0: {"r9": ("result", 42)}}
+        self.assertEqual(
+            CHECKER["_result_offset_single_step"](consumer, facts, "r1", 1),
+            ("result", 42, 0))
+
+    def test_result_offset_lookup_def_is_exact(self):
+        """A single helper-lookup def is its own exact base."""
+        consumer = consumer_of(
+            "85 00 00 00 01 00 00 00 call 0x1",
+            "if r0 == 0x0 goto +0x0",
+            "exit",
+        )
+        self.assertEqual(
+            CHECKER["_result_offset_single_step"](consumer, {}, "r0", 1),
+            ("result", 0, 0))
+
+    def test_result_offset_diluted_fact_walks(self):
+        """A diluted present fact re-resolves through its single def."""
+        consumer = consumer_of(
+            "r1 += 0x20",
+            "call -0x1",
+            "exit",
+            calls={1: "synth_writer"},
+        )
+        facts = {0: {"r1": ("result", 42)}, 1: {"r1": ("result", "map")}}
+        self.assertEqual(
+            CHECKER["_result_offset_single_step"](consumer, facts, "r1", 1),
+            ("result", 42, 0x20))
+
+    def test_result_offset_multi_def_is_unknown(self):
+        """Two reaching defs fail closed instead of joining."""
+        consumer = consumer_of(
+            "r1 = r6",
+            "if r9 != 0x0 goto +0x1",
+            "r1 = r7",
+            "call -0x1",
+            "exit",
+            calls={3: "synth_writer"},
+        )
+        facts = {0: {"r6": ("result", 42)}, 2: {"r7": ("result", 42)}}
+        self.assertEqual(
+            CHECKER["_result_offset_single_step"](consumer, facts, "r1", 3),
+            ("unknown",))
+
+    def test_result_offset_absent_pre_is_unknown(self):
+        """A def without a present pre-fact fails closed."""
+        consumer = consumer_of(
+            "r1 += 0x20",
+            "call -0x1",
+            "exit",
+            calls={1: "synth_writer"},
+        )
+        self.assertEqual(
+            CHECKER["_result_offset_single_step"](consumer, {}, "r1", 1),
+            ("unknown",))
+
+    def test_result_offset_diluted_pre_is_unknown(self):
+        """A `+=` over a joined pre-fact fails closed (one level)."""
+        consumer = consumer_of(
+            "r1 += 0x8",
+            "call -0x1",
+            "exit",
+            calls={1: "synth_writer"},
+        )
+        facts = {0: {"r1": ("result", "map")}}
+        self.assertEqual(
+            CHECKER["_result_offset_single_step"](consumer, facts, "r1", 1),
+            ("unknown",))
+
+    def test_result_offset_non_lookup_call_is_unknown(self):
+        """A non-lookup call def fails closed."""
+        consumer = consumer_of(
+            "85 00 00 00 05 00 00 00 call 0x5",
+            "call -0x1",
+            "exit",
+            calls={1: "synth_writer"},
+        )
+        self.assertEqual(
+            CHECKER["_result_offset_single_step"](consumer, {}, "r0", 1),
+            ("unknown",))
+
+    def test_result_offset_present_other_is_unknown(self):
+        """A present non-result fact is not a result base."""
+        consumer = consumer_of(
+            "r1 = r7",
+            "call -0x1",
+            "exit",
+            calls={1: "synth_writer"},
+        )
+        self.assertEqual(
+            CHECKER["_result_offset_single_step"](consumer, {1: {"r1": ("stack", -8)}}, "r1", 1),
+            ("unknown",))
+
+    def test_stack_rooted_present_fact_decides(self):
+        """A present stack fact is rooted; anything else is unknown."""
+        consumer = consumer_of(
+            "r3 = r7",
+            "call -0x1",
+            "exit",
+            calls={1: "synth_writer"},
+        )
+        self.assertEqual(
+            CHECKER["_stack_rooted_single_step"](consumer, {1: {"r3": ("stack", -16)}}, "r3", 1),
+            ("stack-rooted",))
+        self.assertEqual(
+            CHECKER["_stack_rooted_single_step"](consumer, {1: {"r3": ("result", 9)}}, "r3", 1),
+            ("unknown",))
+
+    def test_stack_rooted_dynamic_alu_over_stack_pre(self):
+        """Dynamic `+=` over a stack pre-fact stays rooted (verifier-bounded)."""
+        consumer = consumer_of(
+            "r3 += r2",
+            "call -0x1",
+            "exit",
+            calls={1: "synth_writer"},
+        )
+        facts = {0: {"r3": ("stack", -16)}}
+        self.assertEqual(
+            CHECKER["_stack_rooted_single_step"](consumer, facts, "r3", 1),
+            ("stack-rooted",))
+
+    def test_stack_rooted_mov_from_r10(self):
+        """A mov from r10 roots through the seeded stack fact."""
+        consumer = consumer_of(
+            "r3 = r10",
+            "call -0x1",
+            "exit",
+            calls={1: "synth_writer"},
+        )
+        facts = {0: {"r10": ("stack", 0)}}
+        self.assertEqual(
+            CHECKER["_stack_rooted_single_step"](consumer, facts, "r3", 1),
+            ("stack-rooted",))
+
+    def test_stack_rooted_multi_def_is_unknown(self):
+        """Two reaching defs fail closed instead of joining."""
+        consumer = consumer_of(
+            "r3 = r10",
+            "if r9 != 0x0 goto +0x1",
+            "r3 = r7",
+            "call -0x1",
+            "exit",
+            calls={3: "synth_writer"},
+        )
+        facts = {0: {"r10": ("stack", 0)}}
+        self.assertEqual(
+            CHECKER["_stack_rooted_single_step"](consumer, facts, "r3", 3),
+            ("unknown",))
+
+    def test_stack_rooted_absent_pre_is_unknown(self):
+        """A def without a present pre-fact fails closed."""
+        consumer = consumer_of(
+            "r3 += r2",
+            "call -0x1",
+            "exit",
+            calls={1: "synth_writer"},
+        )
+        self.assertEqual(
+            CHECKER["_stack_rooted_single_step"](consumer, {}, "r3", 1),
+            ("unknown",))
+
+    def test_stack_rooted_load_def_is_unknown(self):
+        """A loaded value is not r10-derived."""
+        consumer = consumer_of(
+            "r3 = *(u64 *)(r10 - 0x38)",
+            "call -0x1",
+            "exit",
+            calls={1: "synth_writer"},
+        )
+        self.assertEqual(
+            CHECKER["_stack_rooted_single_step"](consumer, {}, "r3", 1),
+            ("unknown",))
+
+    def test_owned_offset_call_def_is_unknown(self):
+        """A call-produced value has no single-step offset."""
+        consumer = consumer_of(
+            "call -0x1",
+            "r4 = r0",
+            "call -0x1",
+            "exit",
+            calls={0: "synth_make", 2: "synth_writer"},
+        )
+        self.assertEqual(
+            CHECKER["_owned_arg_offset_single_step"](consumer, {}, "r4", 2),
+            ("unknown",))
+
+    def test_normalize_strips_all_v0_hashes(self):
+        """Both objects key identically; distinct paths stay distinct."""
+        norm = CHECKER["_normalize_callee"]
+        self.assertEqual(
+            norm("_RNvCskkDvu4Gli8Z_13p11scope_ebpf23object_record_entry_abi"),
+            norm("_RNvCs6O7jCy3iUdb_13p11scope_ebpf23object_record_entry_abi"))
+        self.assertEqual(
+            norm("_RINvNtCskz0JM2CTpMe_20p11scope_ebpf_common14object_capture25classify_derive_mechanismNtCskkDvu4Gli8Z_13p11scope_ebpf9BpfReaderEB1n_"),
+            norm("_RINvNtCskz0JM2CTpMe_20p11scope_ebpf_common14object_capture25classify_derive_mechanismNtCs6O7jCy3iUdb_13p11scope_ebpf9BpfReaderEB1n_"))
+        self.assertNotEqual(
+            norm("_RNvCskkDvu4Gli8Z_13p11scope_ebpf23object_record_entry_abi"),
+            norm("_RNvCskkDvu4Gli8Z_13p11scope_ebpf20capture_async_target"))
+        self.assertEqual(norm("p11_decode_params"), "p11_decode_params")
+
+    def test_owned_walk_skips_listed_non_owner_return(self):
+        """A listed cannot-return-owner call breaks owned taint."""
+        consumer = consumer_of(
+            "r1 = r7",
+            "call -0x1",
+            "r8 = r0",
+            "exit",
+            calls={1: "synth_reader"},
+        )
+        facts = {1: {"r1": ("owned", 42, 0)}}
+        real = CHECKER["_may_hold_owned"].__globals__
+        old = real["_CALLEE_RETURN_OWNER"]
+        real["_CALLEE_RETURN_OWNER"] = {"synth_reader": False}
+        try:
+            self.assertFalse(CHECKER["_may_hold_owned"](consumer, facts, "r8", 3, 42))
+        finally:
+            real["_CALLEE_RETURN_OWNER"] = old
+
+    def test_owned_walk_flags_listed_owner_return(self):
+        """A listed may-return-owner call taints regardless of args."""
+        consumer = consumer_of(
+            "r1 = r7",
+            "call -0x1",
+            "r8 = r0",
+            "exit",
+            calls={1: "synth_getter"},
+        )
+        facts = {1: {"r1": ("constant", 0)}}
+        real = CHECKER["_may_hold_owned"].__globals__
+        old = real["_CALLEE_RETURN_OWNER"]
+        real["_CALLEE_RETURN_OWNER"] = {"synth_getter": True}
+        try:
+            self.assertTrue(CHECKER["_may_hold_owned"](consumer, facts, "r8", 3, 42))
+        finally:
+            real["_CALLEE_RETURN_OWNER"] = old
 
     def test_owned_walk_never_consults_without_begin(self):
         """begin=None queries recurse even through untainted returns."""

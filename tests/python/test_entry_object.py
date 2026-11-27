@@ -330,12 +330,37 @@ _AUDIT_LEAF_KEYS = [
     "_RINv_13p11scope_ebpf18walk_template_implKb1_EB2_",
     "_RINv_13p11scope_ebpf19walk_template_typesKb0_EB2_",
     "_RINv_13p11scope_ebpf19walk_template_typesKb1_EB2_",
+    "_RNv_13p11scope_ebpf10scope_auth",
+    "p11_alias_capacity",
+    "p11_stable_cell",
+    "p11_owner_lease",
+    "p11_owner_refund",
+    "_RINv_20p11scope_ebpf_common14object_capture25classify_derive_mechanismNt_13p11scope_ebpf9BpfReaderEB1n_",
+    "_RNv_13p11scope_ebpf16object_emit_find",
+    "_RNv_13p11scope_ebpf17async_get_id_fact",
+    "_RNv_13p11scope_ebpf17object_marker_for",
+    "_RNv_13p11scope_ebpf18object_fill_return",
+    "p11_instance_coverage_cell",
+    "p11_instance_scope_gap",
+    "p11_object_fault",
+    "p11_root_current_tag",
 ]
 _AUDIT_NESTED_KEYS = [
     "p11_decode_params",
     "p11_walk_template",
     "p11_walk_template_types",
     "_RNv_13p11scope_ebpf23object_record_entry_abi",
+    "_RNv_13p11scope_ebpf16object_entry_kem",
+    "_RNv_13p11scope_ebpf16object_tail_fill",
+    "_RNv_13p11scope_ebpf16scope_flags_word",
+    "_RNv_13p11scope_ebpf17object_entry_find",
+    "_RNv_13p11scope_ebpf17object_fill_entry",
+    "_RNv_13p11scope_ebpf19object_entry_derive",
+    "_RNv_13p11scope_ebpf20object_entry_results",
+    "_RINv_20p11scope_ebpf_common14object_capture17classify_get_slotQNt_13p11scope_ebpf9BpfReaderQNCNvB1g_26object_emit_get_attributes0EB1g_",
+    "_RNv_13p11scope_ebpf26object_emit_get_attributes",
+    "p11_owner_start_aggregate",
+    "p11_request_cell",
 ]
 
 
@@ -367,7 +392,11 @@ def _audit_consumer(variant, name, returns=None):
         class AuditConsumer(CHECKER["Consumer"]):
             def step(self, pc, incoming):
                 state = super().step(pc, incoming)
-                if pc in self.calls and pc not in self.helper:
+                # memset (builtin, no body) keeps r0 unknown: plain
+                # walks recurse through it, which models its r1
+                # passthrough conservatively.
+                if pc in self.calls and pc not in self.helper \
+                        and self.calls[pc] != "memset":
                     key = CHECKER["_normalize_callee"](self.calls[pc])
                     if key not in returns:
                         raise AssertionError(
@@ -411,6 +440,45 @@ def _audit_may_args(consumer, facts, reg, pc, returns=None):
     return found
 
 
+def _audit_nested_arg(effects, consumer, facts, pc, reg, lo, hi, taints, label):
+    """Compose one nested-call argument's write effect.
+
+    Present non-memory facts (frame, maps, scalars) cannot be
+    caller-arg writes and are skipped; present owned facts resolve
+    per may-deriving argument with the fact offset; present context
+    facts decode exactly; absent or tainted-return facts attribute
+    dynamically per may-deriving argument (fail closed).
+    """
+    fact = facts.get(pc, {}).get(reg)
+    if fact is None:
+        for n in _audit_may_args(consumer, facts, reg, pc, taints):
+            _audit_effects(effects, n, 0, None)
+        return
+    if fact[0] == "audit_return":
+        if not taints.get(fact[1], True):
+            return
+        for n in _audit_may_args(consumer, facts, reg, pc, taints):
+            _audit_effects(effects, n, 0, None)
+        return
+    if fact[0] == "owned":
+        for n in _audit_may_args(consumer, facts, reg, pc, taints):
+            if hi is None:
+                _audit_effects(effects, n, 0, None)
+            else:
+                _audit_effects(effects, n, fact[2] + lo, fact[2] + hi)
+        return
+    if fact[0] in _AUDIT_CLEAN:
+        return
+    decoded = _audit_decode_arg(fact, f"{label}:{pc}")
+    if decoded is None:
+        return
+    n, off = decoded
+    if hi is None:
+        _audit_effects(effects, n, 0, None)
+    else:
+        _audit_effects(effects, n, off + lo, off + hi)
+
+
 def _audit_effects(effects, arg, lo, hi):
     """Merge a (lo, hi) write (hi None = dynamic) into per-arg effects."""
     prev = effects.get(arg)
@@ -443,10 +511,11 @@ def _audit_body(variant, name, bounds, taints):
             if text not in CHECKER["_BUFFER_HELPERS"]:
                 raise AssertionError(f"{label}:{pc}: unknown helper {text}")
             state = facts.get(pc, {})
-            size = state.get("r2")
-            if not size or size[0] != "constant":
-                raise AssertionError(f"{label}:{pc}: dynamic buffer size")
             base = state.get("r1")
+            size = state.get("r2")
+            extent = size[1] if size and size[0] == "constant" else None
+            if base is not None and base[0] == "stack":
+                continue  # own frame whatever the size
             if base is None:
                 for n in _audit_may_args(consumer, facts, "r1", pc, taints):
                     _audit_effects(effects, n, 0, None)
@@ -454,29 +523,26 @@ def _audit_body(variant, name, bounds, taints):
             decoded = _audit_decode_arg(base, f"{label}:{pc}")
             if decoded is not None:
                 n, off = decoded
-                _audit_effects(effects, n, off, off + size[1])
+                if extent is None:
+                    _audit_effects(effects, n, 0, None)
+                else:
+                    _audit_effects(effects, n, off, off + extent)
             continue
         if text.startswith("call ") and pc not in consumer.helper and pc not in calls:
             raise AssertionError(f"{label}:{pc}: unresolved internal call")
         if pc in calls:
-            key = CHECKER["_normalize_callee"](calls[pc])
+            target = calls[pc]
+            if target == "memset":
+                # Compiler builtin (no body): dynamic [r1, r1+r3).
+                _audit_nested_arg(effects, consumer, facts, pc, "r1", 0, None,
+                                  taints, label)
+                continue
+            key = CHECKER["_normalize_callee"](target)
             if leaf or key not in bounds:
-                raise AssertionError(f"{label}:{pc}: nested call to {calls[pc]}")
-            state = facts.get(pc, {})
+                raise AssertionError(f"{label}:{pc}: nested call to {target}")
             for reg, lo, hi in bounds[key]:
-                fact = state.get(reg)
-                if fact is None:
-                    raise AssertionError(
-                        f"{label}:{pc}: {key} {reg} is not arg-precise")
-                decoded = _audit_decode_arg(fact, f"{label}:{pc}")
-                if decoded is None:
-                    raise AssertionError(
-                        f"{label}:{pc}: {key} {reg} is not arg-precise")
-                n, off = decoded
-                if hi is None:
-                    _audit_effects(effects, n, 0, None)
-                else:
-                    _audit_effects(effects, n, off + lo, off + hi)
+                _audit_nested_arg(effects, consumer, facts, pc, reg, lo, hi,
+                                  taints, label)
             continue
         mem = CHECKER["_product_mem_write"](text or "")
         if mem is None or mem[0] == "r10":
@@ -518,14 +584,65 @@ def _audit_taint(variant, name, taints):
     exits = [pc for pc, text in consumer.insns if text == "exit"]
     if not exits:
         raise AssertionError(f"{label}: body has no exit")
-    tainted = False
+    return _audit_taint_inner(consumer, facts, taints)
+
+
+def _audit_owner(variant, name, taints, owners):
+    """Whether the callee may return an owned (START/begin) row.
+
+    True when the exit r0 is frame-tainted (an argument may be an
+    owned row the caller passed), when the body nests a begin/get
+    call or an owner-True callee, or when a START-map lookup result
+    flows to an exit. Only the listed phases compose; anything
+    else fails loudly. Frame taint alone is not the criterion (an
+    untainted fresh return is still checked for START flow).
+    """
+    consumer, facts, calls = _audit_consumer(variant, name)
+    label = f"{variant}:{name}"
+    if _audit_taint_inner(consumer, facts, taints):
+        return True
+    for pc, target in calls.items():
+        # memset passthrough is covered transitively by the taint
+        # and flow walks below (they recurse into its arguments).
+        if target == "memset":
+            continue
+        if target in ("p11_owner_start_begin", "p11_owner_start_get"):
+            return True
+        key = CHECKER["_normalize_callee"](target)
+        if key not in owners:
+            raise AssertionError(f"{label}:{pc}: owner of nested {target} unknown")
+        if owners[key]:
+            return True
+    lookups = [pc for pc, text in consumer.insns
+               if pc in consumer.helper and text == "call 0x1"
+               and facts.get(pc, {}).get("r1") == ("map", "START")]
+    exits = [pc for pc, text in consumer.insns if text == "exit"]
+    for site in lookups:
+        def flow_target(fact, want=("result", site)):
+            if not isinstance(fact, tuple) or not fact:
+                return None
+            if fact == want:
+                return True
+            if fact[0] in _AUDIT_CLEAN:
+                return False
+            return None
+        flow_target._tag = ("audit-startflow", site)
+        for pc in exits:
+            if CHECKER["_may_hold"](consumer, facts, "r0", pc, flow_target):
+                return True
+    return False
+
+
+def _audit_taint_inner(consumer, facts, taints):
+    """Frame-taint half of _audit_taint on a prepared consumer."""
+    exits = [pc for pc, text in consumer.insns if text == "exit"]
     for pc in exits:
         if _audit_may_args(consumer, facts, "r0", pc, taints):
-            tainted = True
+            return True
         if CHECKER["_may_hold"](consumer, facts, "r0", pc, CHECKER["_stack_target"],
                                 _returns=taints, _returns_ok=taints is not None):
-            tainted = True
-    return tainted
+            return True
+    return False
 
 
 def _audit_bodies(variant, key):
@@ -3205,23 +3322,29 @@ class EntryObjectTests(unittest.TestCase):
     def test_callee_write_bounds_audit(self):
         """Re-derive the callee tables from bodies on every run.
 
-        Every _CALLEE_BOUNDS/_CALLEE_RETURN_TAINT entry is re-derived
-        from the callee bodies in the paired objects: arg-seeded
-        facts plus may-derive walks attribute each caller-memory
-        write to (arg, lo, hi) (dynamic extent when the offset is
-        unresolvable) and each exit r0 to tainted/untainted. Leaves
-        derive first; nested callees compose through the derived
-        leaf summaries. Drift, a new table key without an audit
-        phase, or a body the audit cannot classify fails loudly.
+        Every _CALLEE_BOUNDS/_CALLEE_RETURN_TAINT/_CALLEE_RETURN_OWNER
+        entry is re-derived from the callee bodies in the paired
+        objects: arg-seeded facts plus may-derive walks attribute
+        each caller-memory write to (arg, lo, hi) (dynamic extent
+        when the offset is unresolvable), each exit r0 to
+        tainted/untainted, and each exit to may-return-owner or not
+        (frame taint, nested begin/get or owner-True callee, START
+        lookup flow). Leaves derive first; nested callees compose
+        through the derived leaf summaries. Drift, a new table key
+        without an audit phase, or a body the audit cannot classify
+        fails loudly.
         """
         bounds = CHECKER["_CALLEE_BOUNDS"]
         taints = CHECKER["_CALLEE_RETURN_TAINT"]
+        owners = CHECKER["_CALLEE_RETURN_OWNER"]
         self.assertEqual(set(_AUDIT_LEAF_KEYS) | set(_AUDIT_NESTED_KEYS), set(bounds),
                          "every table key has an audit phase")
         self.assertEqual(set(bounds), set(taints),
                          "bounds and taints cover the same callees")
+        self.assertEqual(set(bounds), set(owners),
+                         "bounds and owner summaries cover the same callees")
         self.assertTrue(OBJECTS, "callee audit needs --default-object/--unsafe-object")
-        derived_bounds, derived_taints = {}, {}
+        derived_bounds, derived_taints, derived_owners = {}, {}, {}
         for key in _AUDIT_LEAF_KEYS + _AUDIT_NESTED_KEYS:
             nested = key in _AUDIT_NESTED_KEYS
             seen = {}
@@ -3233,14 +3356,18 @@ class EntryObjectTests(unittest.TestCase):
                                         derived_bounds if nested else None,
                                         derived_taints if nested else None),
                             _audit_taint(variant, name,
-                                         derived_taints if nested else None))
+                                         derived_taints if nested else None),
+                            _audit_owner(variant, name,
+                                         derived_taints if nested else None,
+                                         derived_owners))
             self.assertTrue(seen, f"{key}: no body in any object")
             first = next(iter(seen.values()))
             for variant, got in sorted(seen.items()):
                 self.assertEqual(got, first, f"{key}: cross-object drift in {variant}")
             self.assertEqual(first[0], bounds[key], f"{key}: bounds drift")
             self.assertEqual(first[1], taints[key], f"{key}: taint drift")
-            derived_bounds[key], derived_taints[key] = first
+            self.assertEqual(first[2], owners[key], f"{key}: owner drift")
+            derived_bounds[key], derived_taints[key], derived_owners[key] = first
 
 
 

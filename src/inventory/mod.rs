@@ -3330,6 +3330,23 @@ enum JointFinishDriver {
     Abandoned,
 }
 
+/// One exit hold's run error and its typed cause: `overload` is set
+/// only when the held lane latched a no-progress watchdog trip (finish
+/// or audit), the one Joint stop the terminal fold may degrade.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HeldJointError {
+    error: String,
+    overload: bool,
+}
+
+/// Tests compare a hold's run error by its text.
+#[cfg(test)]
+impl PartialEq<&str> for HeldJointError {
+    fn eq(&self, other: &&str) -> bool {
+        self.error == *other
+    }
+}
+
 /// What one finish step did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum JointStepOutcome {
@@ -5094,7 +5111,15 @@ impl ClassicDriver<'_> {
         abandon_subject: &str,
         warn: &mut WarnSink<'_>,
         winding_disclosed: Option<&mut bool>,
-    ) -> (String, crate::inventory_semantics::SemanticCaptureSummary) {
+    ) -> (
+        HeldJointError,
+        crate::inventory_semantics::SemanticCaptureSummary,
+    ) {
+        // A typed no-progress trip (finish or audit watchdog) is the
+        // overload cause the terminal fold may degrade; read it before
+        // anything consumes the lane.
+        let overload = lane.joint_finish_no_progress_trip().is_some()
+            || lane.joint_audit_no_progress_trip().is_some();
         // Snapshot the retained-decoder total before anything
         // consumes the lane: the hold drops the live drain, and the
         // verbose tails print after it.
@@ -5244,7 +5269,22 @@ impl ClassicDriver<'_> {
         } else {
             cause.to_string()
         };
-        (error, summary)
+        (HeldJointError { error, overload }, summary)
+    }
+
+    /// Keep one hold's error as the run's first Joint error when none
+    /// is kept yet, recording its typed overload cause beside it on the
+    /// coordinator for the terminal fold. A later hold never replaces
+    /// the first error or its cause.
+    fn keep_first_joint_error(
+        first_error: &mut Option<String>,
+        coordinator: &mut InventoryCoordinator<OsProcessSource>,
+        held: HeldJointError,
+    ) {
+        if first_error.is_none() {
+            coordinator.set_joint_first_overload(held.overload);
+            *first_error = Some(held.error);
+        }
     }
 
     /// Direct-step entrypoint for the live privileged tests, which
@@ -5314,7 +5354,7 @@ impl ClassicDriver<'_> {
                             winding_disclosed,
                         );
                         *seated_summary = Some(summary);
-                        first_error.get_or_insert(error);
+                        Self::keep_first_joint_error(first_error, coordinator, error);
                     }
                     *finish = JointFinishDriver::Abandoned;
                     return JointStepOutcome::Abandoned;
@@ -5371,7 +5411,7 @@ impl ClassicDriver<'_> {
                                 winding_disclosed,
                             );
                             *seated_summary = Some(summary);
-                            first_error.get_or_insert(error);
+                            Self::keep_first_joint_error(first_error, coordinator, error);
                         }
                         *finish = JointFinishDriver::Abandoned;
                         JointStepOutcome::Abandoned
@@ -5408,7 +5448,7 @@ impl ClassicDriver<'_> {
                     None,
                 );
                 self.seated_summary = Some(summary);
-                self.joint_first_error.get_or_insert(error);
+                Self::keep_first_joint_error(&mut self.joint_first_error, coordinator, error);
                 self.joint_finish = JointFinishDriver::Abandoned;
             }
             begun => {
@@ -5449,7 +5489,7 @@ impl ClassicDriver<'_> {
             None,
         );
         self.seated_summary = Some(summary);
-        self.joint_first_error.get_or_insert(error);
+        Self::keep_first_joint_error(&mut self.joint_first_error, &mut *self.coordinator, error);
         if finished || !latched {
             self.coordinator
                 .note_scope_gap("joint finish held for exit".to_string(), cause.to_string());
@@ -6177,7 +6217,7 @@ impl ClassicDriver<'_> {
                             None,
                         );
                         *seated_summary = Some(summary);
-                        first_error.get_or_insert(error);
+                        Self::keep_first_joint_error(first_error, coordinator, error);
                         *finish = JointFinishDriver::Abandoned;
                     }
                     begun => {
@@ -6216,8 +6256,8 @@ impl ClassicDriver<'_> {
                     // cannot disagree with the first error: the hold
                     // already resolved graph refusal, machine latch,
                     // then fallback.
-                    let held = error.clone();
-                    first_error.get_or_insert(error);
+                    let held = error.error.clone();
+                    Self::keep_first_joint_error(first_error, coordinator, error);
                     coordinator.note_scope_gap("joint finish held for exit".to_string(), held);
                 } else {
                     // The terminal cursor holds without re-arm: running
@@ -6462,7 +6502,11 @@ impl ClassicDriver<'_> {
                             &mut warn,
                             Some(&mut winding.stop_disclosed),
                         );
-                        self.joint_first_error.get_or_insert(error);
+                        Self::keep_first_joint_error(
+                            &mut self.joint_first_error,
+                            &mut *self.coordinator,
+                            error,
+                        );
                         winding.finish = JointFinishDriver::Abandoned;
                     }
                     begun => {
@@ -7904,12 +7948,14 @@ impl ClassicDriver<'_> {
     /// Fold the Joint first error into a retained outcome or an abandoned
     /// terminal Finish. An earlier outcome error stays first. Ordinary
     /// completion must not revive a prior promotion-winding refusal.
-    /// Overload degradation: a joint `Unavailable` finish with S1 data
-    /// degrades to its already-staged counted gaps with rc 0, never rc 1.
-    /// Calls happened, so the report shows data; the gaps name the loss.
-    /// Only the exact `Unavailable` code degrades; every other failure
-    /// still ends the run, and an `Unavailable` with no observed S1 edge
-    /// keeps today's refusal.
+    /// Overload degradation: a joint `Unavailable` finish whose first
+    /// kept hold carries a typed no-progress overload trip (the finish
+    /// or audit watchdog, recorded on the coordinator by the hold) and
+    /// has S1 data degrades to its already-staged counted gaps with rc
+    /// 0. Calls happened, so the report shows data; the gaps name the
+    /// loss. Any other `Unavailable` (an internal invariant refusal),
+    /// every other failure, and an overload with no observed S1 edge
+    /// still end the run.
     fn fold_retained_joint_error(&mut self, error: Option<anyhow::Error>) -> Option<anyhow::Error> {
         if self.suspended
             || (self.stop_requested && matches!(self.joint_finish, JointFinishDriver::Abandoned))
@@ -7918,6 +7964,7 @@ impl ClassicDriver<'_> {
             error.or_else(|| {
                 let first = first?;
                 if first == crate::inventory_semantics::SemanticRefusal::Unavailable.code()
+                    && self.coordinator.joint_first_overload()
                     && self.coordinator.registry().counter_census().0 > 0
                 {
                     return None;
@@ -24576,6 +24623,8 @@ mod tests {
         // happened, so the report shows data.
         let mut coordinator = coordinator();
         stage_observed_s1_edge(&mut coordinator);
+        // The first kept hold carried a typed no-progress overload trip.
+        coordinator.set_joint_first_overload(true);
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coordinator, headless.display);
         driver.suspended = true;
@@ -24625,6 +24674,30 @@ mod tests {
     }
 
     #[test]
+    fn joint_internal_unavailable_fold_still_fails_with_observed_s1() {
+        // No false green: the same Unavailable code with S1 data but no
+        // typed overload trip (an internal invariant refusal) still ends
+        // the run rc 1; observed data elsewhere never excuses it.
+        let mut coordinator = coordinator();
+        stage_observed_s1_edge(&mut coordinator);
+        assert!(!coordinator.joint_first_overload());
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.suspended = true;
+        driver.joint_first_error = Some(
+            crate::inventory_semantics::SemanticRefusal::Unavailable
+                .code()
+                .to_string(),
+        );
+        let error = driver.fold_retained_joint_error(None);
+        assert_eq!(
+            error.as_ref().map(|error| error.to_string()).as_deref(),
+            Some("semantic_unavailable"),
+            "an internal Unavailable ends the run even with S1 data"
+        );
+    }
+
+    #[test]
     fn joint_other_fold_still_fails_with_observed_s1() {
         // Only the exact Unavailable code degrades: any other joint
         // finish error still ends the run even with S1 data.
@@ -24649,6 +24722,8 @@ mod tests {
         // stop-requested plus abandoned arm either.
         let mut coordinator = coordinator();
         stage_observed_s1_edge(&mut coordinator);
+        // The first kept hold carried a typed no-progress overload trip.
+        coordinator.set_joint_first_overload(true);
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coordinator, headless.display);
         driver.stop_requested = true;
@@ -31253,6 +31328,68 @@ mod promotion_driver_tests {
                 "finish trip {finish}, audit trip {audit}: watchdog notes"
             );
             let _ = take_warned_for_test();
+        }
+    }
+
+    /// The exit hold types its error: `overload` on each trip arm (the
+    /// finish wedge, the running-audit trip, both) and never without a
+    /// trip; the first kept error records that cause on the coordinator
+    /// and a later hold changes neither.
+    #[test]
+    fn hold_joint_lane_for_exit_types_overload_on_each_trip_arm() {
+        use crate::inventory_semantics::AttestedSemanticLane;
+        struct ClearPosedTrips;
+        impl Drop for ClearPosedTrips {
+            fn drop(&mut self) {
+                AttestedSemanticLane::pose_no_progress_trip_for_test(None);
+                AttestedSemanticLane::pose_audit_no_progress_trip_for_test(None);
+            }
+        }
+        let _clear = ClearPosedTrips;
+        let trip = Some((9, std::time::Duration::from_secs(4)));
+        let hold = |finish: bool, audit: bool, coordinator: &mut InventoryCoordinator<_>| {
+            AttestedSemanticLane::pose_no_progress_trip_for_test(finish.then_some(trip).flatten());
+            AttestedSemanticLane::pose_audit_no_progress_trip_for_test(
+                audit.then_some(trip).flatten(),
+            );
+            let mut display = None;
+            let mut warn = WarnSink {
+                display: &mut display,
+            };
+            let (held, _) = ClassicDriver::hold_joint_lane_for_exit(
+                joint_lane(WindDownIo::completing(), false),
+                coordinator,
+                "watchdog arm",
+                "joint finish abandoned for exit",
+                &mut warn,
+                None,
+            );
+            let _ = take_warned_for_test();
+            held
+        };
+        for (finish, audit, want) in [
+            (false, false, false),
+            (true, false, true),
+            (false, true, true),
+            (true, true, true),
+        ] {
+            let mut coordinator = coordinator();
+            let held = hold(finish, audit, &mut coordinator);
+            assert_eq!(
+                held.overload, want,
+                "finish trip {finish}, audit trip {audit}: typed overload"
+            );
+            let mut first = None;
+            ClassicDriver::keep_first_joint_error(&mut first, &mut coordinator, held.clone());
+            assert_eq!(first.as_deref(), Some(held.error.as_str()));
+            assert_eq!(coordinator.joint_first_overload(), want);
+            let later = hold(!finish, !audit, &mut coordinator);
+            ClassicDriver::keep_first_joint_error(&mut first, &mut coordinator, later);
+            assert_eq!(
+                (first.as_deref(), coordinator.joint_first_overload()),
+                (Some(held.error.as_str()), want),
+                "a later hold keeps the first error and its cause"
+            );
         }
     }
 

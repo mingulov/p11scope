@@ -1032,6 +1032,16 @@ impl PreparedAdmission {
             claim: None,
         }
     }
+
+    /// Whether this admission may govern its image's birth. A call
+    /// claimed on a dead predecessor of its binding while a later
+    /// incarnation is live executed before the batch's quarantine-end
+    /// proof: it is the predecessor's call (staging accounts it there
+    /// as plain S1), so it never binds the successor's birth to the
+    /// dead key. The binding's first successor claim governs instead.
+    fn governs_birth(&self, adapter: &JournalAdapter) -> bool {
+        !matches!(&self.claim, Some(Ok(proof)) if adapter.predecessor_claimed(proof))
+    }
 }
 
 /// One claim-scan step: the next claim. Admissions that cannot be
@@ -1167,6 +1177,17 @@ impl PreparedSemanticBatch {
     /// batch-wide refusal or disposal.
     pub(crate) fn birth_funnel_decided(&self) -> bool {
         self.births_decided || self.birth_funnel_accounted
+    }
+
+    /// Tests-only: the H0 tokens of the admissions that may govern a
+    /// birth ([`PreparedAdmission::governs_birth`]), in batch order.
+    #[cfg(test)]
+    pub(crate) fn birth_governing_tokens_for_test(&self, adapter: &JournalAdapter) -> Vec<u64> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.claim.is_some() && entry.governs_birth(adapter))
+            .map(|entry| entry.token)
+            .collect()
     }
 
     pub(crate) fn claims(
@@ -1679,6 +1700,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // a birth with it would refuse the birth for a missing claim
             // instead of the honest absence the preamble already skips.
             if input.plain_s1() {
+                continue;
+            }
+            // A predecessor's call (claimed before the batch's
+            // quarantine-end proof) never governs the successor's
+            // birth: the binding's first successor claim does.
+            if !entry.governs_birth(adapter) {
                 continue;
             }
             let (_, image, router, _) = input.journal_binding();
@@ -2764,6 +2791,36 @@ mod tests {
             (funnel.reoffer_armed, funnel.reoffer_exhausted),
             (1, 1),
             "an exhausted re-offer counts beside its final gap"
+        );
+    }
+
+    /// Birth-association pin: the walk that picks each image's
+    /// governing admission skips a predecessor's call before it looks
+    /// the binding up, so the successor's birth never binds the dead
+    /// key. The predicate itself is pinned by
+    /// `joint_quarantine_end_birth_follows_the_successor_claim`.
+    #[test]
+    fn birth_association_skips_predecessor_claims() {
+        let source = include_str!("joint.rs");
+        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let start = production
+            .find("pub(crate) fn prepare_joint_births(")
+            .expect("the birth step is present");
+        let body = &production[start..];
+        let walk = body
+            .find("for (at, entry) in batch.entries.iter().enumerate() {")
+            .expect("the association walk is present");
+        let skip = walk
+            + body[walk..]
+                .find("if !entry.governs_birth(adapter) {")
+                .expect("the walk skips predecessor claims");
+        let lookup = walk
+            + body[walk..]
+                .find("association.binary_search_by_key(")
+                .expect("the walk looks the binding up");
+        assert!(
+            skip < lookup,
+            "a predecessor's call is skipped before it can govern a birth"
         );
     }
 

@@ -1361,6 +1361,13 @@ impl PreparedSemanticBatch {
         self.claim_cursor = self.entries.len();
     }
 
+    /// Test-only: leave the claim scan one step short of the batch end,
+    /// so staging finds an incomplete batch at its completion check.
+    #[cfg(test)]
+    pub(super) fn pose_incomplete_claim_scan_for_test(&mut self) {
+        self.claim_cursor = self.claim_cursor.saturating_sub(1);
+    }
+
     /// Test-only: restart the claim scan over entries already decided, so
     /// a rescan twin actually reaches the retained-as-plain-S1 guard.
     #[cfg(test)]
@@ -2182,6 +2189,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .and_then(|state| state.pending_semantic.as_mut())
         {
             batch.test_legacy_claims = on;
+        }
+    }
+
+    /// Test-only: pose an incomplete claim scan on the pending prepared
+    /// batch (see [`PreparedSemanticBatch::pose_incomplete_claim_scan_for_test`]).
+    #[cfg(test)]
+    pub(crate) fn pose_incomplete_claim_scan_for_test(&mut self) {
+        if let Some(PendingSemanticBatch::Prepared(batch)) = self
+            .semantic_finalizer
+            .as_mut()
+            .and_then(|state| state.pending_semantic.as_mut())
+        {
+            batch.pose_incomplete_claim_scan_for_test();
         }
     }
 

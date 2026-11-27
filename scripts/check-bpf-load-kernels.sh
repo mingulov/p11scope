@@ -182,12 +182,12 @@ echo "# probe: $PROBE"
 if [ -n "$COUNTER_BUDGETS" ]; then
     echo "# counter-budgets: $COUNTER_BUDGETS"
 else
-    echo "# counter-budgets: none (gate is loaded + stats + 5% headroom)"
+    echo "# counter-budgets: none (gate is loaded + stats + 25% headroom)"
 fi
 if [ -n "$BUDGETS" ]; then
     echo "# budgets: $BUDGETS"
 else
-    echo "# budgets: none (gate is loaded + stats + 5% headroom)"
+    echo "# budgets: none (gate is loaded + stats + 25% headroom)"
 fi
 
 # Single-quote a path for the guest shell.

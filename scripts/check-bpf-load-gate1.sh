@@ -109,7 +109,7 @@ echo "# probe: $PROBE"
 if [ -n "$BUDGETS" ]; then
     echo "# budgets: $BUDGETS"
 else
-    echo "# budgets: none (gate is loaded + stats + 5% headroom)"
+    echo "# budgets: none (gate is loaded + stats + 25% headroom)"
 fi
 
 # Single-quote a path for the guest shell.

@@ -67,7 +67,10 @@ def journal_rows():
         load_row("p11_return_journal", processed=234567, btf_id=61),
         load_row("p11_image_query", processed=445, btf_id=61),
         load_row("interface_entry", processed=83350, btf_id=61),
-        load_row("interface_return", processed=750806, btf_id=61),
+        # Synthetic and distinct like its siblings, and comfortably
+        # above the unbudgeted 25% floor (the boundary itself is
+        # pinned in test_bpf_load_report.py, not here).
+        load_row("interface_return", processed=650806, btf_id=61),
         load_row("p11_usage_entry_lp64", processed=873, btf_id=48),
         load_row("interface_entry", processed=84937, btf_id=48),
     ]

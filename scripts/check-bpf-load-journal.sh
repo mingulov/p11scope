@@ -16,7 +16,7 @@
 # --budgets defaults to the checked-in tests/bpf-verifier-budgets.json when
 # that file exists. The journal rows are scored against it only when it
 # carries journal/ keys for the kernel; otherwise the gate is loaded +
-# stats + 5% headroom and the row says unbudgeted. A corrupt or
+# stats + 25% headroom and the row says unbudgeted. A corrupt or
 # unreadable budgets file is a harness error (exit 2), never a silent
 # unbudgeted pass. --object journal-gate1 scores a gate-1 observer's
 # journal object (P11SCOPE_LOADER_GATE=1 gates every Detailed flavor,
@@ -236,7 +236,7 @@ echo "# module: $MODULE"
 if [ -n "$BUDGETS" ]; then
     echo "# budgets: $BUDGETS"
 else
-    echo "# budgets: none (gate is loaded + stats + 5% headroom)"
+    echo "# budgets: none (gate is loaded + stats + 25% headroom)"
 fi
 
 # Single-quote a path for the guest shell.

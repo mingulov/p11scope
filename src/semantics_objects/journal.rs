@@ -4231,8 +4231,9 @@ impl JournalAdapter {
     /// Tests-only capable doom: the exact state a void's negative
     /// evidence leaves on one tracked key grounded in a capable frame
     /// (the void-doom arm of the recovery: refused, its capable death
-    /// mark recorded, the global fence at the consumed upper). The
-    /// death rule never mints past it; only quarantine-end does.
+    /// mark recorded, the global and the key's own fence at the
+    /// consumed upper). The death rule never mints past it; only
+    /// quarantine-end does.
     #[cfg(test)]
     pub(crate) fn pose_capable_doom_for_test(&mut self, proof: JournalDomainProof) -> bool {
         let lived = self.key_is_live(proof.key);
@@ -4248,6 +4249,12 @@ impl JournalAdapter {
         self.claims_prune_dirty |= lived;
         let fenced = (*self.voided_through).max(self.consumed_through);
         *self.voided_through.edit() = fenced;
+        let key_fence = self.keys[&proof.key].void_fence.max(fenced);
+        self.keys
+            .edit()
+            .get_mut(&proof.key)
+            .expect("posed key")
+            .void_fence = key_fence;
         true
     }
 

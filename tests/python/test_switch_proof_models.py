@@ -1753,6 +1753,18 @@ class SwitchProofModelTests(unittest.TestCase):
         keeps, _ = CHECKER["_bit8_preserve_consumer"](atomic, facts)
         self.assertFalse(keeps)
 
+    def test_preserve_broken_triple_fails(self):
+        """An overlapping overwrite through the bare arg fails closed."""
+        stride = CHECKER["_ARG_STRIDE"]
+        consumer = consumer_of(
+            "w1 = 0x0",
+            "*(u32 *)(r6 + 0x100) = w1",
+            "exit",
+        )
+        facts = {1: {"r6": ("context", 2 * stride)}}
+        keeps, _ = CHECKER["_bit8_preserve_consumer"](consumer, facts)
+        self.assertFalse(keeps)
+
     def test_preserve_miss_vacuous_true(self):
         """An arg-channeled store missing +0x100 preserves vacuously."""
         stride = CHECKER["_ARG_STRIDE"]

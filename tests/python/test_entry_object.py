@@ -3023,13 +3023,14 @@ class EntryObjectTests(unittest.TestCase):
         self.assertTrue(report["descriptors_lookups"], "lookups feed the bypass sweep")
         # Structural mutants that keep the split but reroute it (merge
         # taken into falls, invert the condition, retarget onto the
-        # lookup setup) are not swept: the diamond goes unproven or
-        # re-derives with flipped polarity while downstream re-checks
-        # still gate the lookups, so sweeping them would enshrine
-        # false positives. (Upstream retargets additionally lean on
-        # mixed-path infeasibility when the diamond evaporates; that
-        # region-model question is filed as residual, out of round.)
-        # Only direct retargets onto a lookup bite.
+        # lookup setup or the marker call) are swept per diamond by
+        # test_structural_reroute_mutants_fail_closed: load-bearing
+        # reroutes must refuse, redundant ones may pass only with
+        # their check set intact. (Upstream retargets additionally
+        # lean on mixed-path infeasibility when the diamond
+        # evaporates; that region-model question is filed as
+        # residual, out of round.)
+        # Only direct retargets onto a lookup bite here.
         for diamond, old in branches:
             reg = CHECKER["BRANCH"].fullmatch(old)[1]
             for lookup in report["descriptors_lookups"]:
@@ -3069,50 +3070,111 @@ class EntryObjectTests(unittest.TestCase):
                                                consumer.label(lookup))
 
     def test_structural_reroute_mutants_fail_closed(self):
-        """Merge/invert/setup/marker reroutes refuse the descriptor proof.
+        """Every taken-set diamond reroute is killed or proven redundant.
 
-        Structural mutants that keep the diamond split but reroute
-        it must fail closed, each through its documented mechanism:
-        merge-taken-into-falls and setup/marker retargets violate
-        unset placement (the live require_unset_placed call), while
-        a polarity inversion evaporates the flag group. Upstream
-        retargets that lean on mixed-path infeasibility stay filed
-        as residual (region model), out of round.
+        Enumerates every taken-set switch diamond in every live
+        entry consumer (branches and arms derived from the checker's
+        own graph, never hardcoded) and reroutes each (merge taken
+        into falls, invert the condition, retarget onto lookup
+        setup and onto the marker call). A diamond whose taken- or
+        fall-exclusive region reaches an arm-sensitive checked site
+        (lookup, marker call or initial store; read-modify-write
+        checks verify mask chains, not arms) is load-bearing:
+        every reroute must refuse. Otherwise the diamond is
+        redundant: a reroute may pass only with its check set
+        intact (no lookup or marker call lost), else it must
+        refuse. Upstream retargets that lean on mixed-path
+        infeasibility stay filed as residual (region model), out
+        of round.
         """
-        consumer, _, _, _ = consumer_case("unsafe", "p11_entry")
-        report = descriptor_source_case("unsafe", "p11_entry")
-        branches = [(dpc, consumer.text[dpc]) for dpc, entry in report["diamonds"].items()
-                    if CHECKER["D"].relative_target(dpc, consumer.text[dpc]) == entry["set_edge"]]
-        self.assertTrue(branches, "a taken-set diamond feeds the reroute sweep")
-        dpc, old = branches[0]
-        reg = CHECKER["BRANCH"].fullmatch(old)[1]
-        taken = CHECKER["D"].relative_target(dpc, old)
-        falls = [s for s in consumer.graph.get(dpc, []) if s != taken]
-        lookup = report["descriptors_lookups"][0]
-        markers = report.get("object_marker_calls") or []
-        self.assertTrue(markers, "a marker call feeds the reroute sweep")
+        entries = {"default": ["p11_entry"],
+                   "unsafe": ["p11_entry", "p11_entry_ia32",
+                              "p11_entry_template", "p11_entry_template_pair",
+                              "p11_entry_template_types"]}
+        for variant, names in entries.items():
+            for name in names:
+                consumer, _, _, _ = consumer_case(variant, name)
+                live = set(CHECKER["_creach"](
+                    consumer, [consumer.insns[0][0]]))
+                report = descriptor_source_case(variant, name)
+                branches = [(dpc, consumer.text[dpc])
+                            for dpc, entry in report["diamonds"].items()
+                            if CHECKER["D"].relative_target(dpc, consumer.text[dpc])
+                            == entry["set_edge"]]
+                self.assertTrue(
+                    branches, f"{variant} {name} pins no taken-set diamond")
+                kind = {}
+                for pc in report["descriptors_lookups"]:
+                    kind[pc] = "lookup"
+                for pc in report.get("object_marker_calls") or []:
+                    kind[pc] = "marker"
+                for pc in report["producer_initial_stores"]:
+                    kind[pc] = "initial"
+                for pc in report["producer_rmw_stores"]:
+                    kind[pc] = "rmw"
+                checked = set(kind)
+                below = sorted(p for p in live
+                               if p < report["descriptors_lookups"][0])
+                self.assertTrue(below, f"{variant} {name} lookup has no setup")
+                markers = report.get("object_marker_calls") or []
+                invert_op = {"==": "!=", "!=": "==", "<": ">=",
+                                 "<=": ">", ">": "<=", ">=": "<",
+                                 "s>": "s<=", "s>=": "s<"}
+                for dpc, old in sorted(branches):
+                    match = CHECKER["BRANCH"].fullmatch(old)
+                    reg, op, operand = match[1], match[2], match[3]
+                    self.assertIn(op, invert_op, f"uninvertible {old}")
+                    taken = CHECKER["D"].relative_target(dpc, old)
+                    falls = [s for s in consumer.graph.get(dpc, []) if s != taken]
+                    reach_taken = set(CHECKER["_creach"](consumer, [taken]))
+                    reach_fall = set()
+                    for fall in falls:
+                        reach_fall |= set(CHECKER["_creach"](consumer, [fall]))
+                    exclusive = ((reach_taken | reach_fall)
+                                 - (reach_taken & reach_fall) - {dpc}) & checked
+                    load_bearing = any(kind[p] in ("lookup", "marker", "initial")
+                                       for p in exclusive)
 
-        def goto(target):
-            off = target - dpc - 1
-            return (f"if {reg} != 0x0 goto +{off:#x}" if off >= 0
-                    else f"if {reg} != 0x0 goto -{-off:#x}")
+                    def goto(target, _dpc=dpc, _reg=reg, _op=op, _rnd=operand):
+                        off = target - _dpc - 1
+                        return (f"if {_reg} {_op} {_rnd} goto +{off:#x}" if off >= 0
+                                else f"if {_reg} {_op} {_rnd} goto -{-off:#x}")
 
-        cases = [
-            ("merge", goto(falls[0]), "reaches only via unset evidence"),
-            ("invert", old.replace("!=", "==", 1)
-             if "!=" in old else old.replace("==", "!=", 1),
-             "needs one flag group"),
-            ("setup", goto(lookup - 2), "reaches only via unset evidence"),
-            ("marker", goto(markers[0]), "reaches only via unset evidence"),
-        ]
-        for tag, new, reason in cases:
-            if new == old:
-                continue
-            with self.subTest(reroute=tag), \
-                    self.assertRaisesRegex(RuntimeError, reason):
-                descriptor_source_case(
-                    "unsafe", "p11_entry",
-                    mutate(OBJECTS["unsafe"], consumer.name, dpc, old, new))
+                    cases = []
+                    if len(falls) == 1:
+                        cases.append(("merge", goto(falls[0])))
+                        cases.append(("invert", old.replace(
+                            f"{reg} {op} {operand}",
+                            f"{reg} {invert_op[op]} {operand}", 1)))
+                    cases.append(("setup", goto(below[-1])))
+                    if markers:
+                        cases.append(("marker", goto(markers[0])))
+                    for tag, new in cases:
+                        with self.subTest(variant=variant, consumer=name,
+                                          diamond=dpc, reroute=tag,
+                                          load_bearing=load_bearing):
+                            if new == old:
+                                self.skipTest("degenerate reroute")
+                            target = CHECKER["D"].relative_target(dpc, new)
+                            if target == dpc:
+                                self.skipTest("self-loop reroute")
+                            mutant = mutate(OBJECTS[variant], consumer.name,
+                                            dpc, old, new)
+                            if load_bearing:
+                                with self.assertRaises(RuntimeError):
+                                    descriptor_source_case(variant, name, mutant)
+                                continue
+                            try:
+                                rep = descriptor_source_case(variant, name, mutant)
+                            except RuntimeError:
+                                continue
+                            self.assertTrue(
+                                set(report["descriptors_lookups"])
+                                <= set(rep["descriptors_lookups"]),
+                                "redundant reroute lost a checked lookup")
+                            self.assertTrue(
+                                set(markers) <= set(rep.get("object_marker_calls") or []),
+                                "redundant reroute lost a marker call")
 
     def test_marker_calls_reach_lookups_redundancy(self):
         """Every marker call reaches a lookup (6017 covered by 5990).

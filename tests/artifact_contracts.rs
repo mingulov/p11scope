@@ -14785,12 +14785,6 @@ const KEYOPS_FORBIDDEN_LENIENT: &[KeyopsForbiddenRow] = &[
         evidence: "same claim as N28 as a lenient word sequence",
     },
 ];
-struct KeyopsLenientExemption {
-    file: &'static str,
-    phrase: &'static str,
-    reason: &'static str,
-}
-const KEYOPS_LENIENT_EXEMPTIONS: &[KeyopsLenientExemption] = &[];
 struct KeyopsProducer {
     file: &'static str,
     anchor_trimmed: &'static str,
@@ -21058,27 +21052,89 @@ fn keyops_normalize_row(sent: &str) -> String {
     )))
 }
 
-// LENIENT-NORMALIZER-BEGIN (fix14 loop rule + fix15 pre-steps:
-// exactly three mechanical deletions, then the fold -- no other
-// per-construct handling of any kind -- enforced by the
-// normalizer self-check test below).
+// LENIENT-NORMALIZER-BEGIN (fix14 loop rule + fix15 pre-steps +
+// fix16 label strip and tag-shape rule: exactly these mechanical
+// deletions, then the fold -- the boundary finders below are the
+// single source shared with the refusal pre-pass outside this
+// region -- enforced by the normalizer self-check test below).
+fn keyops_scan_dest_close(chars: &[char], open: usize) -> Option<usize> {
+    // `open` is the index of `(`. Raw paren-depth scan (no
+    // escapes), newlines included: the matching `)`, or None if
+    // unbalanced.
+    let mut depth = 0usize;
+    let mut j = open;
+    while j < chars.len() {
+        if chars[j] == '(' {
+            depth += 1;
+        } else if chars[j] == ')' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(j);
+            }
+        }
+        j += 1;
+    }
+    None
+}
+
+fn keyops_is_tag_open_at(chars: &[char], i: usize) -> bool {
+    // Tag shape: `<` followed by a letter, `/` or `!`.
+    // Anything else is bare prose (comparisons) and folds.
+    if chars[i] != '<' {
+        return false;
+    }
+    match chars.get(i + 1) {
+        Some(c) => c.is_ascii_alphabetic() || *c == '/' || *c == '!',
+        None => false,
+    }
+}
+
+fn keyops_scan_tag_close(chars: &[char], open: usize) -> Option<usize> {
+    // `open` is the index of `<`. First `>` on the SAME line, or
+    // None (multi-line spans are not tags: bare `<` folds, fix14
+    // behavior).
+    let mut j = open + 1;
+    while j < chars.len() && chars[j] != '>' && chars[j] != '\n' {
+        j += 1;
+    }
+    if j < chars.len() && chars[j] == '>' {
+        Some(j)
+    } else {
+        None
+    }
+}
+
 fn keyops_strip_link_dests(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
     let mut i = 0;
     while i < chars.len() {
-        if chars[i] == ']' && chars.get(i + 1) == Some(&'(') {
-            let mut depth = 0usize;
-            let mut j = i + 1;
-            while j < chars.len() {
-                if chars[j] == '(' {
-                    depth += 1;
-                } else if chars[j] == ')' {
-                    depth -= 1;
-                    if depth == 0 {
-                        break;
-                    }
-                }
+        if chars[i] == ']'
+            && chars.get(i + 1) == Some(&'(')
+            && let Some(j) = keyops_scan_dest_close(&chars, i + 1)
+        {
+            i = j + 1;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+fn keyops_strip_ref_labels(text: &str) -> String {
+    // Second reference labels: `]` plus `[...]` through the FIRST
+    // `]` (strict reduce_links_stream's rule, unanchored). Covers
+    // full `[a][b]` and collapsed `[a][]` uses. Unbalanced stays
+    // for the fold. Runs AFTER dest deletion (`[a][e](f)` keeps
+    // `a e`, the rendered words).
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == ']' && chars.get(i + 1) == Some(&'[') {
+            let mut j = i + 2;
+            while j < chars.len() && chars[j] != ']' {
                 j += 1;
             }
             if j < chars.len() {
@@ -21112,19 +21168,17 @@ fn keyops_strip_refdef_lines(text: &str) -> String {
 }
 
 fn keyops_strip_tags(text: &str) -> String {
+    // Tag-shaped spans only: bare `<` (comparisons), unclosed
+    // tags and lone `>` stay for the fold -- no swallowed prose.
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
     let mut i = 0;
     while i < chars.len() {
-        if chars[i] == '<' {
-            let mut j = i + 1;
-            while j < chars.len() && chars[j] != '>' {
-                j += 1;
-            }
-            if j < chars.len() {
-                i = j + 1;
-                continue;
-            }
+        if keyops_is_tag_open_at(&chars, i)
+            && let Some(j) = keyops_scan_tag_close(&chars, i)
+        {
+            i = j + 1;
+            continue;
         }
         out.push(chars[i]);
         i += 1;
@@ -21139,7 +21193,8 @@ fn keyops_join_markup(text: &str) -> String {
 }
 
 fn keyops_lenient_word_stream(text: &str) -> String {
-    let text = keyops_strip_refdef_lines(&keyops_strip_link_dests(text));
+    let text = keyops_strip_ref_labels(&keyops_strip_link_dests(text));
+    let text = keyops_strip_refdef_lines(&text);
     let text = keyops_join_markup(&keyops_strip_tags(&text));
     let mut folded = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -21175,6 +21230,75 @@ fn keyops_normalize_row_lenient(sent: &str) -> String {
     // L-from-N (Devin #1): the strict pipeline strips structural
     // markers first, so needles are plain prose words only.
     keyops_lenient_word_stream(&keyops_normalize_row(sent))
+}
+
+fn keyops_is_lenient_anchor_line(line: &str) -> bool {
+    // Full-line empty anchors are invisible metadata (strict skips
+    // the `<a id="...">` shape; `<a name="...">` occurs once in
+    // known-limitations): skipped before refusal scanning so quoted
+    // anchor attributes never refuse the pristine tree. Any
+    // full-line empty anchor renders zero-width, so the wider rule
+    // is safe.
+    let t = line.trim();
+    if !t.starts_with("<a ") || !t.ends_with("></a>") {
+        return false;
+    }
+    let mid = &t["<a ".len()..t.len() - "></a>".len()];
+    !mid.contains('<') && !mid.contains('>')
+}
+
+fn keyops_lenient_refusal_scan(text: &str) -> Option<(String, usize)> {
+    // Fail-closed pre-pass (fix16): single left-to-right scan. A
+    // balanced link destination/title containing a backslash, angle
+    // bracket or quote refuses ("link"); a tag-shaped span
+    // containing a quote refuses ("tag"). Anchor lines are skipped.
+    // Returns (kind, 1-based line of the opener) for the FIRST
+    // offense, else None. No parsing of those forms: the author
+    // must simplify the markup.
+    let chars: Vec<char> = text.chars().collect();
+    let mut lineno = 1usize;
+    let mut i = 0;
+    while i < chars.len() {
+        if i == 0 || chars[i - 1] == '\n' {
+            let mut j = i;
+            while j < chars.len() && chars[j] != '\n' {
+                j += 1;
+            }
+            let line: String = chars[i..j].iter().collect();
+            if keyops_is_lenient_anchor_line(&line) {
+                i = j;
+                continue;
+            }
+        }
+        if chars[i] == ']'
+            && chars.get(i + 1) == Some(&'(')
+            && let Some(j) = keyops_scan_dest_close(&chars, i + 1)
+        {
+            if chars[i + 2..j]
+                .iter()
+                .any(|c| *c == '\\' || *c == '<' || *c == '>' || *c == '"' || *c == '\'')
+            {
+                return Some(("link".to_string(), lineno));
+            }
+            lineno += chars[i..=j].iter().filter(|c| **c == '\n').count();
+            i = j + 1;
+            continue;
+        }
+        if keyops_is_tag_open_at(&chars, i)
+            && let Some(j) = keyops_scan_tag_close(&chars, i)
+        {
+            if chars[i + 1..j].iter().any(|c| *c == '"' || *c == '\'') {
+                return Some(("tag".to_string(), lineno));
+            }
+            i = j + 1;
+            continue;
+        }
+        if chars[i] == '\n' {
+            lineno += 1;
+        }
+        i += 1;
+    }
+    None
 }
 
 fn keyops_is_ref_def_line(line: &str) -> bool {
@@ -21282,6 +21406,23 @@ fn keyops_file_stream_lenient(path: &std::path::Path, rel: &str) -> String {
             format!("REFUSAL kind=DECODE file={rel}"),
         )
     });
+    if let Some((form, lineno)) = keyops_lenient_refusal_scan(text) {
+        let (kind, what) = if form == "link" {
+            (
+                "refusal-lenient-link",
+                "link destination or title contains an escape, angle bracket, or quote",
+            )
+        } else {
+            ("refusal-lenient-tag", "HTML tag contains a quote character")
+        };
+        keyops_fail(
+            Some(&format!("{rel}:{lineno}")),
+            Some(kind),
+            format!(
+                "row={rel}:{lineno} (lenient refusal: {what} on {rel}:{lineno}; simplify the markup)"
+            ),
+        )
+    }
     keyops_lenient_word_stream(text)
 }
 
@@ -21399,6 +21540,13 @@ struct KeyopsFailure {
 }
 
 fn keyops_fail(row: Option<&str>, kind: Option<&str>, message: String) -> ! {
+    // Ordinary runs (no sweep record requested): legacy plain-string
+    // panic -- the hook renders the human message exactly once, as
+    // before typed outcomes existed. Sweep runs take the struct path
+    // below so the harness can downcast typed fields.
+    if std::env::var_os("KEYOPS_OUTCOME_PATH").is_none() {
+        panic!("{message}");
+    }
     std::panic::panic_any(KeyopsFailure {
         row: row.map(str::to_string),
         kind: kind.map(str::to_string),
@@ -21475,18 +21623,23 @@ fn keyops_parse_frozen_outcome(msg: &str) -> Option<(Option<String>, Option<Stri
     None
 }
 
-/// Sweep outcome harness: runs one swept test, always catching
-/// the outcome; writes a typed JSON outcome record (test, rc,
-/// row, kind) to `KEYOPS_OUTCOME_PATH` when set (sweep runs
-/// only); then reproduces the human outcome (same rc, human
-/// message byte-identical -- the catch suppresses the original
-/// hook, the re-panic fires it once). Struct payloads downcast
-/// to their typed fields; frozen strict strings go through the
-/// anchored grammar; anything else unparseable is kind
-/// `internal` (a bug signal, never an expectation), and a
+/// Sweep outcome harness: runs one swept test. Ordinary runs (no
+/// `KEYOPS_OUTCOME_PATH`: full target, CI) execute the body
+/// directly with zero behavior change -- failures are the legacy
+/// plain-string panics via `keyops_fail`, hook fires once. Sweep
+/// runs catch the outcome, write a typed JSON outcome record
+/// (test, rc, row, kind), then re-panic the human message (same
+/// rc; the sweep ignores stderr, where the original hook line also
+/// appears -- `catch_unwind` does not suppress the hook). Struct
+/// payloads downcast to their typed fields; frozen strict strings
+/// go through the anchored grammar; anything else unparseable is
+/// kind `internal` (a bug signal, never an expectation), and a
 /// non-string, non-struct payload resumes unwinding untouched.
 fn keyops_run_recorded(test: &'static str, body: impl FnOnce() + std::panic::UnwindSafe) {
-    let record_to = std::env::var_os("KEYOPS_OUTCOME_PATH");
+    let Some(record_to) = std::env::var_os("KEYOPS_OUTCOME_PATH") else {
+        body();
+        return;
+    };
     let result = std::panic::catch_unwind(body);
     let (rc, row, kind, message) = match result {
         Ok(()) => (0, None, None, None),
@@ -21503,18 +21656,14 @@ fn keyops_run_recorded(test: &'static str, body: impl FnOnce() + std::panic::Unw
                         None => (101, None, Some("internal".to_string()), Some(msg)),
                     },
                     None => {
-                        if let Some(path) = record_to.as_deref() {
-                            keyops_write_record(path, test, 101, None, None);
-                        }
+                        keyops_write_record(&record_to, test, 101, None, None);
                         std::panic::resume_unwind(payload);
                     }
                 }
             }
         },
     };
-    if let Some(path) = record_to.as_deref() {
-        keyops_write_record(path, test, rc, row.as_deref(), kind.as_deref());
-    }
+    keyops_write_record(&record_to, test, rc, row.as_deref(), kind.as_deref());
     if rc != 0 {
         panic!(
             "{}",
@@ -21684,12 +21833,6 @@ fn keyops_check_forbidden() {
     }
 }
 
-fn keyops_is_exempted_in(exemptions: &[KeyopsLenientExemption], file: &str, phrase: &str) -> bool {
-    exemptions
-        .iter()
-        .any(|e| e.file == file && e.phrase == phrase)
-}
-
 fn keyops_check_forbidden_lenient() {
     if KEYOPS_FORBIDDEN_LENIENT.is_empty() {
         keyops_fail(
@@ -21697,15 +21840,6 @@ fn keyops_check_forbidden_lenient() {
             Some("internal"),
             "no lenient forbidden rows".to_string(),
         );
-    }
-    for e in KEYOPS_LENIENT_EXEMPTIONS {
-        if e.reason.is_empty() {
-            keyops_fail(
-                None,
-                Some("internal"),
-                format!("exemption for {} carries no reason", e.file),
-            );
-        }
     }
     for row in KEYOPS_FORBIDDEN_LENIENT {
         if row.text.is_empty() {
@@ -21721,9 +21855,7 @@ fn keyops_check_forbidden_lenient() {
         let stream = format!(" {} ", keyops_file_stream_lenient(&path, rel));
         for row in KEYOPS_FORBIDDEN_LENIENT {
             let needle = format!(" {} ", row.text);
-            if stream.contains(&needle)
-                && !keyops_is_exempted_in(KEYOPS_LENIENT_EXEMPTIONS, rel, row.text)
-            {
+            if stream.contains(&needle) {
                 keyops_fail(
                     Some(row.id),
                     Some("forbidden"),
@@ -22002,6 +22134,7 @@ fn keyops_process_line_pins_edge_cases() {
         ("1–2 stayed", "1-2 stayed"),
         ("`Code` kept", "code kept"),
         ("[t][r] tail", "t tail"),
+        ("[edges][e] tail", "edges tail"),
         ("[t] tail", "t tail"),
     ] {
         assert_eq!(keyops_normalize_row(raw), want, "row {raw:?}");
@@ -22012,6 +22145,8 @@ fn keyops_process_line_pins_edge_cases() {
         ("[a](u1) and [b](u2)", "a and b"),
         ("[t][r]", "t"),
         ("[t][]", "t"),
+        ("[edges][label]", "edges"),
+        ("[edges][]", "edges"),
         ("[t]", "t"),
         ("[[a]](u)", "[a](u)"),
         ("callers[]", "callers"),
@@ -22034,7 +22169,7 @@ fn keyops_process_line_pins_edge_cases() {
         ("a\u{a0}b\u{2009}c", "a b c"),
         ("x\u{2010}y\u{2011}z", "x-y-z"),
         ("“quoted” ‘s’", "'quoted' 's'"),
-        ("[t](u) and [a][b] left", "t and a b left"),
+        ("[t](u) and [a][b] left", "t and a left"),
         ("a*b_c|d\\e<f>g", "abc d eg"),
         ("`code` up–low µs", "code up-low s"),
         ("ﬁﬁ … Ａ", "fifi a"),
@@ -22045,7 +22180,7 @@ fn keyops_process_line_pins_edge_cases() {
         ("   ", ""),
         ("- **Bold** kept", "- bold kept"),
         ("`a|b` kept", "a b kept"),
-        ("[t][r] tail", "t r tail"),
+        ("[t][r] tail", "t tail"),
         ("[x]: https://example.invalid/u\nnext", "next"),
         ("[a](b(c))", "a"),
         ("[a]()", "a"),
@@ -22053,6 +22188,21 @@ fn keyops_process_line_pins_edge_cases() {
         ("a <b", "a b"),
         ("[^1]: hi", "1 hi"),
         ("<a ](b>c) d>", ""),
+        ("[edges][e]", "edges"),
+        ("[t][]", "t"),
+        ("[a][b c]", "a"),
+        ("[t][r", "t r"),
+        ("a][b", "a b"),
+        ("[a][e](f)", "a e"),
+        ("a~b", "ab"),
+        ("a`b", "ab"),
+        ("[]: x", "x"),
+        ("a < b\nc > d", "a b c d"),
+        ("<a id=\"x\"></a>", ""),
+        ("<!-- x --> y", "y"),
+        ("a < b", "a b"),
+        ("x > y", "x y"),
+        ("<!-- x\ny -->", "-- x y --"),
     ] {
         assert_eq!(keyops_lenient_word_stream(raw), want, "word stream {raw:?}");
     }
@@ -22061,6 +22211,7 @@ fn keyops_process_line_pins_edge_cases() {
         ("- **Bold** kept", "bold kept"),
         ("`a|b` kept", "a b kept"),
         ("[t][r] tail", "t tail"),
+        ("[edges][e] tail", "edges tail"),
     ] {
         assert_eq!(
             keyops_normalize_row_lenient(raw),
@@ -22107,6 +22258,36 @@ fn keyops_process_line_pins_edge_cases() {
             }
         }
     }
+    // Lenient refusal pre-pass (fix16, shared with matrix.py):
+    // "kind:line" of the first offense, or "" when clean.
+    for (raw, want) in [
+        ("[t](u)", ""),
+        ("[t](a(b))", ""),
+        ("[t](u) tail", ""),
+        ("[t](a\\b)", "link:1"),
+        ("[t](<a)b>)", "link:1"),
+        ("[t](u \"t\")", "link:1"),
+        ("[t](u 't')", "link:1"),
+        ("[t](u", ""),
+        ("line1\n[t](a\"b)\nx", "link:2"),
+        ("a < b > c", ""),
+        ("<em>x</em>", ""),
+        ("<em title=\"x\">y</em>", "tag:1"),
+        ("<a href='u'>x</a>", "tag:1"),
+        ("<a id=\"x\"></a>", ""),
+        ("<a name=\"y\"></a>", ""),
+        ("x\n<a id=\"q\"></a>\n[t](a\"b)", "link:3"),
+        ("<!-- c --> x", ""),
+        ("<!-- a\"b\" --> x", "tag:1"),
+        ("<em\nx\">y", ""),
+        ("<b title=\"q\">x</b>\n[t](a\"b)", "tag:1"),
+        ("[t](a\"b)\n<em title=\"q\">x", "link:1"),
+    ] {
+        let got = keyops_lenient_refusal_scan(raw)
+            .map(|(kind, line)| format!("{kind}:{line}"))
+            .unwrap_or_default();
+        assert_eq!(got, want, "refusal scan {raw:?}");
+    }
 }
 
 /// Static self-check (Devin #1): every lenient needle is the
@@ -22151,26 +22332,27 @@ fn lenient_needles_are_plain_prose_words() {
             lrow.text
         );
     }
-}
-
-/// Pin (hy4f fix14 F3): the lenient exemption list stays empty.
-/// Any future entry must be a reviewed false positive that fires
-/// during regen; populating this list breaks this pin loudly.
-#[test]
-fn lenient_exemptions_pinned_empty() {
-    assert!(
-        KEYOPS_LENIENT_EXEMPTIONS.is_empty(),
-        "lenient exemptions populated: {} entries",
-        KEYOPS_LENIENT_EXEMPTIONS.len()
-    );
+    // Pinned known duplicate (Devin fix14 #5, GLM fix15 NB5): L05
+    // and L06 normalize to the same words (deterministic first-match
+    // attribution); any OTHER duplicate pair fails loudly.
+    let mut seen = std::collections::HashMap::new();
+    for lrow in KEYOPS_FORBIDDEN_LENIENT {
+        if let Some(prev) = seen.insert(lrow.text, lrow.id) {
+            let mut pair = [prev, lrow.id];
+            pair.sort_unstable();
+            assert_eq!(pair, ["L05", "L06"], "new duplicate lenient needle pair");
+        }
+    }
 }
 
 /// Static self-check (fix14 loop rule): the lenient word-stream
-/// normalizer region contains no per-construct handling -- none
-/// of the structure/span/link/refusal helper names or construct
-/// literals -- and does contain the three mechanical stages.
-/// Anyone re-adding construct parsing to the lenient path breaks
-/// this test instead of silently restarting the loop.
+/// normalizer region is pinned exactly -- FNV-1a hash over the
+/// executable code (comments free, strings blanked), plus a
+/// construct/IO denylist, exact delimiter-literal counts, the
+/// string multiset, exact branch/operator token counts, and the
+/// required stage markers. Any re-added parsing, IO, branch, or
+/// operator swap breaks loudly; legit region edits re-pin the
+/// hash explicitly at regen (single source: gen.py).
 #[test]
 fn lenient_normalizer_has_no_construct_branches() {
     let text = read("tests/artifact_contracts.rs");
@@ -22290,25 +22472,49 @@ fn lenient_normalizer_has_no_construct_branches() {
         );
     }
     for (literal, count) in [
-        ("']'", 2),
-        ("'['", 1),
+        ("']'", 4),
+        ("'['", 2),
         ("'('", 2),
         ("')'", 1),
         ("'<'", 1),
-        ("'>'", 1),
+        ("'>'", 2),
         ("'*'", 1),
         ("'_'", 1),
         ("'~'", 1),
         ("'`'", 1),
         ("'-'", 1),
         ("':'", 1),
-        ("'\\n'", 1),
+        ("'/'", 1),
+        ("'!'", 1),
+        ("'\\n'", 2),
         ("'\\''", 1),
     ] {
         assert_eq!(
             code.matches(literal).count(),
             count,
             "lenient normalizer literal count drifted for {literal:?}"
+        );
+    }
+    // Branch/operator token counts (Devin fix15 NB4): any added
+    // branch, early return, or operator swap breaks loudly.
+    for (token, count) in [
+        ("starts_with", 2),
+        ("return", 3),
+        ("if", 13),
+        ("while", 7),
+        ("for", 3),
+        ("loop", 0),
+        ("match", 3),
+        ("&&", 14),
+        ("||", 6),
+        ("==", 13),
+        ("!=", 9),
+        ("?", 0),
+    ] {
+        assert_eq!(
+            code.matches(token).count(),
+            count,
+            "lenient normalizer token count drifted for {token:?}"
         );
     }
     let mut got: Vec<&str> = strings.iter().map(|s| s.as_str()).collect();
@@ -22318,13 +22524,28 @@ fn lenient_normalizer_has_no_construct_branches() {
         vec![" ", "[^", "\\n"],
         "lenient normalizer string literals changed: {got:?}"
     );
+    // Exact-code pin (Devin fix15 NB4): FNV-1a over the executable
+    // code above. Baked at regen; any code edit re-pins it.
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in code.bytes() {
+        hash ^= byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    assert_eq!(
+        hash, 0x452e4fe20efad457,
+        "lenient normalizer code changed (hash drifted to {hash:#x}); re-pin explicitly"
+    );
     for required in [
         "fn keyops_lenient_word_stream",
         "fn keyops_strip_link_dests",
+        "fn keyops_strip_ref_labels",
         "fn keyops_strip_refdef_lines",
         "fn keyops_is_refdef_line",
         "fn keyops_strip_tags",
         "fn keyops_join_markup",
+        "fn keyops_scan_dest_close",
+        "fn keyops_is_tag_open_at",
+        "fn keyops_scan_tag_close",
         "NFKC_FOLD",
         "TYPO_FOLD",
         "to_lowercase",
@@ -22335,6 +22556,128 @@ fn lenient_normalizer_has_no_construct_branches() {
         );
     }
 }
+
+/// Negative control (Devin fix15 NB2): without
+/// `KEYOPS_OUTCOME_PATH`, `keyops_fail` panics with the legacy
+/// plain-string payload (the hook renders it exactly once). Env
+/// save/remove/restore is race-free: the full target never sets
+/// the var, and swept runs execute one test per process.
+#[test]
+fn keyops_fail_ordinary_payload_is_string() {
+    let saved = std::env::var_os("KEYOPS_OUTCOME_PATH");
+    // SAFETY: the full target never sets this var (remove is a
+    // no-op there); swept runs execute one test per process, so no
+    // other thread can observe the environment mid-probe.
+    unsafe { std::env::remove_var("KEYOPS_OUTCOME_PATH") };
+    let result = std::panic::catch_unwind(|| {
+        keyops_fail(
+            Some("L08"),
+            Some("forbidden"),
+            "row=L08 (probe)".to_string(),
+        )
+    });
+    if let Some(v) = saved {
+        // SAFETY: same single-threaded reasoning as above.
+        unsafe { std::env::set_var("KEYOPS_OUTCOME_PATH", v) };
+    }
+    let payload = result.unwrap_err();
+    assert_eq!(
+        payload.downcast_ref::<String>().map(String::as_str),
+        Some("row=L08 (probe)"),
+        "ordinary keyops_fail payload is not the legacy string"
+    );
+}
+
+/// Control (Devin fix15 NB2): the sweep-side struct payload
+/// downcasts to its typed fields (the conversion the harness
+/// relies on when `KEYOPS_OUTCOME_PATH` is set). No env involved.
+#[test]
+fn keyops_failure_struct_downcasts() {
+    let result = std::panic::catch_unwind(|| {
+        std::panic::panic_any(KeyopsFailure {
+            row: Some("L08".to_string()),
+            kind: Some("forbidden".to_string()),
+            message: "row=L08 (probe)".to_string(),
+        })
+    });
+    let payload = result.unwrap_err();
+    let failure = payload
+        .downcast_ref::<KeyopsFailure>()
+        .expect("struct payload");
+    assert_eq!(failure.row.as_deref(), Some("L08"));
+    assert_eq!(failure.kind.as_deref(), Some("forbidden"));
+    assert_eq!(failure.message, "row=L08 (probe)");
+}
+
+/// Pins for the frozen-outcome grammar (strict strings only reach
+/// the harness as text): full-payload match on the three shapes,
+/// plus near-miss rejections.
+#[test]
+fn keyops_parse_frozen_outcome_pins() {
+    for (msg, row, kind) in [
+        (
+            "row=N08 (forbidden claim matched in normalized stream of docs/releases/v0.7.2.md); evidence: x",
+            Some("N08"),
+            Some("forbidden"),
+        ),
+        (
+            "REFUSAL kind=DECODE file=docs/known-limitations.md",
+            None,
+            Some("refusal-decode"),
+        ),
+        (
+            "REFUSAL kind=HTML_TAG file=a line=3 char=U+003C",
+            None,
+            Some("refusal-html_tag"),
+        ),
+        (
+            "release span missing: docs/known-limitations.md ## Foo",
+            None,
+            Some("span_missing"),
+        ),
+        (
+            "row=N08 (forbidden claim matched in normalized stream of docs/releases/v0.7.2.md); evidence: ",
+            None,
+            None,
+        ),
+        (
+            "row=X08 (forbidden claim matched in normalized stream of f); evidence: x",
+            None,
+            None,
+        ),
+        ("REFUSAL kind=decode file=a", None, None),
+        ("release span missing: f Heading", None, None),
+        ("", None, None),
+    ] {
+        let got = keyops_parse_frozen_outcome(msg);
+        match (row, kind) {
+            (None, None) => assert_eq!(got, None, "grammar accepts {msg:?}"),
+            _ => {
+                let (r, k) = got.unwrap_or_else(|| panic!("grammar rejects {msg:?}"));
+                assert_eq!(r.as_deref(), row, "grammar row {msg:?}");
+                assert_eq!(k.as_deref(), kind, "grammar kind {msg:?}");
+            }
+        }
+    }
+}
+
+/// Sync pin (GLM fix15 NB7): the lenient refdef detector is a copy
+/// of the strict one (the strict name is banned inside the
+/// normalizer region); both must agree on this corpus.
+#[test]
+fn keyops_refdef_detectors_agree() {
+    for line in [
+        "[x]: u", "[^1]: hi", "[x] no", "[]: x", "[a[b]: y", "x", "[x]:", " [x]: u", "[x] : u", "",
+        "[é]: u",
+    ] {
+        assert_eq!(
+            keyops_is_ref_def_line(line),
+            keyops_is_refdef_line(line),
+            "refdef agree {line:?}"
+        );
+    }
+}
+// CHECKERS-END
 
 /// The per-operation scan cap the current docs quote is the one the code
 /// applies. Hashing draws only on the window allowance (no per-operation

@@ -2344,12 +2344,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .and_then(crate::semantics_objects::journal::endpoint_class)
                 == Some(crate::semantics_objects::journal::EndpointClass::ModeledAffecting)
         {
-            let disposed = match ingested.disposition_s1only_original(adapter, producers, input) {
-                Ok(disposition) => Ok(disposition.consume_for(input)?),
-                Err(refusal) => Err(refusal),
-            };
-            match disposed {
-                Ok(marked) => {
+            let marked = ingested
+                .disposition_s1only_original(adapter, producers, input)
+                .map(|disposition| disposition.consume_for(input));
+            match marked {
+                Ok(consumed) => {
+                    let marked = consumed?;
                     if marked {
                         // Diagnostic-only: the mark committed. A
                         // released-tainted disposition marks nothing and

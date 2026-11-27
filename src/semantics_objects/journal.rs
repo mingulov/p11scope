@@ -9319,10 +9319,9 @@ impl JournalAdapter {
     /// the call executed before the binding's quarantine-end proof
     /// later in the same stream, so it is the predecessor's, never the
     /// successor's. Stream order alone decides; nothing back-dates.
+    /// Only a binding's latest incarnation can be live, so a strictly
+    /// later live incarnation also means the claim's own key is dead.
     pub(crate) fn predecessor_claimed(&self, proof: &JournalDomainProof) -> bool {
-        if self.key_is_live(proof.key) {
-            return false;
-        }
         let base = JournalDomainKey {
             incarnation: 0,
             ..proof.key
@@ -33073,6 +33072,31 @@ pub(crate) mod tests {
     /// creation's key, both claim incarnations (use, creation), and the
     /// quarantine-end count.
     fn quarantine_end_stream_order(use_first: bool) -> (CallAttribution, (u32, u32), u64) {
+        let (scene, used, reborn, fence) = quarantine_end_stream_scene(use_first);
+        let destroy = function_id("C_DestroyObject");
+        let entry = scene
+            .adapter
+            .open
+            .values()
+            .find(|entry| entry.begin_ordinal > fence && entry.function == destroy)
+            .expect("post-void staged use");
+        let live = scene.adapter.live_keys_for_image(entry.image);
+        let attribution = scene
+            .adapter
+            .attribute_call(reborn.key, &shape_of_entry(entry), &live);
+        (
+            attribution,
+            (used.key.incarnation, reborn.key.incarnation),
+            scene.adapter.joint_reentry_counts().quarantine_ends,
+        )
+    }
+
+    /// The scene of [`quarantine_end_stream_order`]: the adapter after
+    /// both attestations, the use's and the creation's claim proofs, and
+    /// the void's fence.
+    fn quarantine_end_stream_scene(
+        use_first: bool,
+    ) -> (Scene, JournalDomainProof, JournalDomainProof, u64) {
         use p11scope_ebpf_common::object_journal::JOURNAL_REASON_SCOPE_LOST;
         use p11scope_ebpf_common::object_wire::{OBJECT_ACTION_CREATE, OBJECT_ACTION_DESTROY};
         use pkcs11_types::CkRv;
@@ -33150,21 +33174,33 @@ pub(crate) mod tests {
             let used = scene.adapter.attest_key(&usage).expect("the use attests");
             (used, reborn)
         };
-        let entry = scene
-            .adapter
-            .open
-            .values()
-            .find(|entry| entry.begin_ordinal > fence && entry.function == destroy)
-            .expect("post-void staged use");
-        let live = scene.adapter.live_keys_for_image(entry.image);
-        let attribution = scene
-            .adapter
-            .attribute_call(reborn.key, &shape_of_entry(entry), &live);
-        (
-            attribution,
-            (used.key.incarnation, reborn.key.incarnation),
-            scene.adapter.joint_reentry_counts().quarantine_ends,
-        )
+        (scene, used, reborn, fence)
+    }
+
+    /// The staging rule's predicate, both stream orders: only a claim on
+    /// the dead predecessor while a later incarnation is live is the
+    /// predecessor's; the live successor's own claims (the creation,
+    /// and a use after it) never are.
+    #[test]
+    fn object_journal_predecessor_claimed_only_below_a_live_successor() {
+        let (scene, used, reborn, _) = quarantine_end_stream_scene(true);
+        assert_eq!(
+            (
+                scene.adapter.predecessor_claimed(&used),
+                scene.adapter.predecessor_claimed(&reborn),
+            ),
+            (true, false),
+            "a use before the proof is the predecessor's; the proof is the successor's"
+        );
+        let (scene, used, reborn, _) = quarantine_end_stream_scene(false);
+        assert_eq!(
+            (
+                scene.adapter.predecessor_claimed(&used),
+                scene.adapter.predecessor_claimed(&reborn),
+            ),
+            (false, false),
+            "after the proof, every claim is the live successor's"
+        );
     }
 
     /// Quarantine-end keeps stream order, reversed-order twins. A use

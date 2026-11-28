@@ -493,6 +493,43 @@ class SwitchProofModelTests(unittest.TestCase):
                 "*(u32 *)(r6 + 0x100) = w1", 0),
             ("reject-unresolved",))
 
+    def test_gated_store_cross_token_overlap_refuses(self):
+        """A +0x100 overlap through another token refuses.
+
+        Call-site tokens never prove disjointness: begin and
+        get share the key shape on START, so a write through
+        a get-token row may hit the protected begin-token row.
+        Exact-shaped, wide, and RMW overlaps all refuse; only
+        row-relative disjointness skips.
+        """
+        consumer = consumer_of(
+            "r1 = r10",
+            "r2 = 0x0",
+            "exit",
+        )
+        get = {"r7": ("owned", 200, 0)}
+        for text in ("*(u32 *)(r7 + 0x100) = w1",
+                     "*(u64 *)(r7 + 0x100) = r1",
+                     "lock *(u32 *)(r7 + 0x100) += w1"):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    CHECKER["_gated_store_class"](
+                        consumer, {1: get}, 1, text, 100),
+                    ("reject-unresolved",))
+        with self.subTest(text="disjoint"):
+            self.assertEqual(
+                CHECKER["_gated_store_class"](
+                    consumer, {1: get}, 1,
+                    "*(u32 *)(r7 + 0x104) = w1", 100),
+                ("skip",))
+        with self.subTest(text="joined-begin-present"):
+            both = {"r7": ("owned", 200, 0), "r8": ("owned", 100, 0)}
+            self.assertEqual(
+                CHECKER["_gated_store_class"](
+                    consumer, {1: both}, 1,
+                    "*(u32 *)(r7 + 0x100) = w1", 100),
+                ("reject-unresolved",))
+
     def test_provenance_tracks_alu_operands(self):
         consumer = consumer_of(
             "r1 = r10",

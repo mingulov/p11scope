@@ -2762,6 +2762,7 @@ mod tests {
         use crate::discovery::identity::test_fixture;
         use crate::discovery::instances::InstanceId;
         use crate::semantic_capture::{CurrentPartitionReceipt, Endpoint};
+        use crate::semantics_edge::SemanticCall;
         use crate::semantics_key_use::FeedMode;
         use crate::semantics_objects::journal::joint_driver::RawQuantumIdentity;
         use crate::semantics_objects::journal::tests::AttestationFixture;
@@ -2769,7 +2770,6 @@ mod tests {
             BirthKind, BootstrapReceipt, JournalAdapter, JournalBirthCut, JournalLimits,
             SessionClosureGrant,
         };
-        use crate::semantics_edge::SemanticCall;
         use p11scope_ebpf_common::ImageIdentity;
         use std::sync::Arc;
         use std::time::{Duration, Instant};
@@ -2841,8 +2841,7 @@ mod tests {
             registry.install_joint_receipt(upgrade_key.clone(), grant()),
             "the late grant installs"
         );
-        let upgrade_input =
-            AdmittedInstanceCall::scripted(upgrade_key.clone(), caller, 1, facts());
+        let upgrade_input = AdmittedInstanceCall::scripted(upgrade_key.clone(), caller, 1, facts());
         assert!(
             registry.held_feed_is_not_s1only(&upgrade_input),
             "the held grant flips the S1Only read (the trap)"
@@ -2880,37 +2879,36 @@ mod tests {
             "held-test-image",
         );
         let watched = pins.retain_inventory_target(PinnedObjectId(0)).unwrap();
-        let receipt =
-            |image: ImageIdentity, router: InstanceId, file: u32, quantum: u64| {
-                let mut receipt = CurrentPartitionReceipt::scripted(
-                    domain,
-                    image,
-                    Arc::new(crate::process::PidPin::test_proc_only(4321)),
-                    Endpoint {
-                        object: PinnedObjectId(0),
-                        file_slot: file,
-                        offset: 0x1200,
-                    },
-                    0,
-                    watched.share(),
-                    crate::attach::image_query::CompleteEpochs {
-                        local: 0,
-                        global: 0,
-                        fault: 0,
-                        sticky: 0,
-                        record_flags: 0,
-                    },
-                    0,
-                    Instant::now() + Duration::from_secs(60),
-                    vec![router],
-                );
-                receipt.attach_birth_for_test(
-                    1,
-                    JournalBirthCut::for_test(domain, 1, 1),
-                    RawQuantumIdentity::for_test(quantum),
-                );
-                receipt
-            };
+        let receipt = |image: ImageIdentity, router: InstanceId, file: u32, quantum: u64| {
+            let mut receipt = CurrentPartitionReceipt::scripted(
+                domain,
+                image,
+                Arc::new(crate::process::PidPin::test_proc_only(4321)),
+                Endpoint {
+                    object: PinnedObjectId(0),
+                    file_slot: file,
+                    offset: 0x1200,
+                },
+                0,
+                watched.share(),
+                crate::attach::image_query::CompleteEpochs {
+                    local: 0,
+                    global: 0,
+                    fault: 0,
+                    sticky: 0,
+                    record_flags: 0,
+                },
+                0,
+                Instant::now() + Duration::from_secs(60),
+                vec![router],
+            );
+            receipt.attach_birth_for_test(
+                1,
+                JournalBirthCut::for_test(domain, 1, 1),
+                RawQuantumIdentity::for_test(quantum),
+            );
+            receipt
+        };
         let batch = PreparedSemanticBatch::new(
             domain,
             vec![

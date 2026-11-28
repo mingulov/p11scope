@@ -6111,11 +6111,11 @@ mod finalizer_history_tests {
     /// stall an overwritten (raised) floor would leave.
     #[test]
     fn merged_drop_shadow_voids_known_loss_at_the_seal() {
+        use super::joint::{PreparedH3, PreparedSemanticBatch};
         use crate::discovery::caller_registry::instance_input::JointRegistrationWindow;
+        use crate::semantic_capture::{Invalidation, InvalidationScope};
         use crate::semantics_objects::journal::tests::seal_h3_verdict_for_test;
         use crate::semantics_objects::journal::{H3DispositionEvidence, JournalGap};
-        use crate::semantic_capture::{Invalidation, InvalidationScope};
-        use super::joint::{PreparedH3, PreparedSemanticBatch};
 
         let (mut coordinator, _lane, domain) = drop_test_lanes();
         let dropped = |position: u64| {
@@ -6171,10 +6171,7 @@ mod finalizer_history_tests {
             "known loss voids (ack, fence, one per-key degrade), never stalls pending"
         );
         assert!(
-            matches!(
-                evidence,
-                H3DispositionEvidence::StagedLoss { barrier: 5 }
-            ),
+            matches!(evidence, H3DispositionEvidence::StagedLoss { barrier: 5 }),
             "the merged barrier is the low floor: {evidence:?}"
         );
     }

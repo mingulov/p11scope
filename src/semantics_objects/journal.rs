@@ -17501,12 +17501,7 @@ pub(crate) mod tests {
             )
             .expect_err("H3 evidence below the watermark refuses the seal");
         let degraded = scene.model.project().gap(super::ObjectGap::OutcomeLost) - before;
-        (
-            failure.gap,
-            failure.h3_voided,
-            failure.fence,
-            degraded,
-        )
+        (failure.gap, failure.h3_voided, failure.fence, degraded)
     }
 
     #[test]

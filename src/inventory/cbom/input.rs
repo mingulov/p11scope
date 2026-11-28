@@ -69,6 +69,19 @@ pub(super) struct Unknowns {
     /// non-numeric mechanism id, summed over live, folded and
     /// profile rows.
     pub mechanisms_skipped_invalid_id: u64,
+    /// Token rows skipped as malformed (missing module/caller or
+    /// missing slot/identity attributes).
+    pub tokens_skipped: u64,
+    /// Mechanism-limit rows with a valid id skipped as malformed
+    /// (missing module/caller or missing bounds/slot). Rows with a
+    /// bad id count as invalid-id skips instead.
+    pub mechanism_limits_skipped: u64,
+    /// Live and folded instance rows skipped for missing keys.
+    pub instances_skipped: u64,
+    /// Key-operation rows skipped for missing object/instance keys.
+    pub key_operations_skipped: u64,
+    /// Object rows skipped for a missing or non-numeric object id.
+    pub objects_skipped_invalid_id: u64,
     pub keys_unknown_size: u64,
     pub keys_unknown_type: u64,
     pub keys_unjoinable: u64,

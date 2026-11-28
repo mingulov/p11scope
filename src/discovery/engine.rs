@@ -19000,7 +19000,7 @@ impl Engine {
     /// request or counting an unperformed retry as another dropped record.
     /// `None` keeps the original arrival clock-unknown.
     fn request_refresh(&mut self, pid: u32, now_ns: Option<u64>) -> bool {
-        let accepted = self.request_refresh_with(pid, now_ns, false, None);
+        let accepted = self.request_refresh_with(pid, now_ns, false, None, None);
         if !accepted {
             // A retained owner's skipped setup/replacement must remain owed
             // when the PID queue cannot accept it. The existing bounded
@@ -19021,7 +19021,21 @@ impl Engine {
     /// services the member; otherwise it files explicit loss evidence
     /// (`refused_refresh_retryable`).
     fn request_refresh_consumed(&mut self, pid: u32, now_ns: Option<u64>) -> bool {
-        self.request_refresh_with(pid, now_ns, true, None)
+        self.request_refresh_with(pid, now_ns, true, None, None)
+    }
+
+    /// A consumed record's refresh with its kernel hook clock: a later
+    /// pass retries the member only while its generation may still own
+    /// the pid — a recorded exit at or after the hook proves reuse
+    /// (`refused_refresh_retryable`). A zero hook is unknown, never proof.
+    fn request_refresh_consumed_for_record(
+        &mut self,
+        pid: u32,
+        now_ns: Option<u64>,
+        hook_ts_ns: u64,
+    ) -> bool {
+        let hook = (hook_ts_ns != 0).then_some(hook_ts_ns);
+        self.request_refresh_with(pid, now_ns, true, None, hook)
     }
 
     /// The lifecycle matcher already identified this record's retained
@@ -19033,7 +19047,7 @@ impl Engine {
         now_ns: Option<u64>,
         owner: ProcessViewId,
     ) -> bool {
-        self.request_refresh_with(pid, now_ns, true, Some(owner))
+        self.request_refresh_with(pid, now_ns, true, Some(owner), None)
     }
 
     fn request_refresh_with(
@@ -19042,6 +19056,7 @@ impl Engine {
         now_ns: Option<u64>,
         consumed: bool,
         owner: Option<ProcessViewId>,
+        record_hook_ts_ns: Option<u64>,
     ) -> bool {
         let collected_finish = self.collected_finish_actions.is_some();
         match self.refresh_queue.request(
@@ -19075,7 +19090,7 @@ impl Engine {
                 // service pass — is dropped work: count it as v0.7.1 did
                 // (truncation, the newcomer's dropped age, the live-loss
                 // row), never as unfinished (run-path audit R2).
-                if consumed && !self.refused_refresh_retryable(pid) {
+                if consumed && !self.refused_refresh_retryable(pid, record_hook_ts_ns) {
                     self.discovery_truncated = self.discovery_truncated.saturating_add(1);
                     // Diff-first arrivals retain their known dropped age.
                     let seen = self.newcomer_first_seen.get(&pid).copied().flatten();
@@ -19130,7 +19145,7 @@ impl Engine {
     /// the collected finish), and the member must still be reachable — a
     /// retained view (its owed refresh re-requests) or a live pid the pass
     /// cursor re-lists. Fail-closed: anything else is dropped work.
-    fn refused_refresh_retryable(&self, pid: u32) -> bool {
+    fn refused_refresh_retryable(&self, pid: u32, _record_hook_ts_ns: Option<u64>) -> bool {
         self.collected_finish_actions.is_none()
             && (self.views.iter().any(|view| view.pid() == pid)
                 || self.proc_root.join(pid.to_string()).exists())
@@ -23593,7 +23608,11 @@ impl Engine {
         let pid = (record.pid_tgid >> 32) as u32;
         self.note_getter_return(pid);
         let Some(position) = self.views.iter().position(|view| view.pid() == pid) else {
-            self.request_refresh_consumed(pid, crate::attach::monotonic_ns());
+            self.request_refresh_consumed_for_record(
+                pid,
+                crate::attach::monotonic_ns(),
+                record.hook_ts_ns,
+            );
             self.mark_live_loss(
                 "live export discovery",
                 "an export record had no retained process generation",
@@ -23828,7 +23847,11 @@ impl Engine {
         let Some(position) = self.views.iter().position(|view| {
             view.id() == binding_view && view.pid() == pid && view.still_the_same()
         }) else {
-            self.request_refresh_consumed(pid, crate::attach::monotonic_ns());
+            self.request_refresh_consumed_for_record(
+                pid,
+                crate::attach::monotonic_ns(),
+                record.hook_ts_ns,
+            );
             self.mark_live_loss(
                 "live interface selection",
                 "a selection result had no retained process generation when its table was validated",
@@ -27465,7 +27488,11 @@ impl Engine {
         }
         let pid = (record.pid_tgid >> 32) as u32;
         let Some(position) = self.views.iter().position(|view| view.pid() == pid) else {
-            self.request_refresh_consumed(pid, crate::attach::monotonic_ns());
+            self.request_refresh_consumed_for_record(
+                pid,
+                crate::attach::monotonic_ns(),
+                record.hook_ts_ns,
+            );
             // A late record bound to a recorded proven-ended original by
             // pid and hook time counts exit-only; anything else stays a
             // real loss. Never pid alone (reuse).
@@ -33029,7 +33056,11 @@ impl Engine {
         {
             // An exec replaces the image whose data broke the pass.
             self.held_back.remove(&pid);
-            self.request_refresh_consumed(pid, crate::attach::monotonic_ns());
+            self.request_refresh_consumed_for_record(
+                pid,
+                crate::attach::monotonic_ns(),
+                record.hook_ts_ns,
+            );
             None
         } else {
             if matches!(

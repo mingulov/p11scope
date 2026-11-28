@@ -3959,11 +3959,27 @@ pub struct ScannedInterface {
     pub table: Option<usize>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Skipped {
     pub subject: String,
     pub reason: String,
+    /// Subject process of a process skip, when the filing site knows
+    /// exactly one (unreadable members, loader contexts). `None` for
+    /// aggregate or non-process skips, and when a merge folded filers
+    /// that disagree. Identity for equality is the closed
+    /// (subject, reason) pair only, so every deduplication,
+    /// withdrawal and tombstone keeps its exact current behavior;
+    /// the pid only ever annotates an already-recorded row.
+    pub pid: Option<u32>,
 }
+
+impl PartialEq for Skipped {
+    fn eq(&self, other: &Self) -> bool {
+        self.subject == other.subject && self.reason == other.reason
+    }
+}
+
+impl Eq for Skipped {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScannedModule {
@@ -5130,6 +5146,7 @@ pub(crate) fn decode_observed_words(
             });
         } else {
             unpinned.push(Skipped {
+                pid: None,
                 subject: name.to_string(),
                 reason: "observed function target is not a usable file-backed executable address"
                     .to_string(),
@@ -6518,6 +6535,7 @@ fn foreign_root_skips(failures: Vec<ForeignOpenFailure>) -> Vec<Skipped> {
             }
             .gap_reason();
             Skipped {
+                pid: None,
                 subject: failure.subject,
                 reason,
             }
@@ -8294,6 +8312,7 @@ pub(crate) struct BudgetConsumption {
 
 fn scan_skip(subject: &str, reason: String) -> Skipped {
     Skipped {
+        pid: None,
         subject: if capture_scan_reason(&reason) {
             "capture discovery".into()
         } else {
@@ -10160,6 +10179,7 @@ fn scan_view_examined_mode(
             }
             if publishes {
                 skipped.push(Skipped {
+                    pid: None,
                     subject: format!("/proc/{pid}/mem"),
                     reason: error.to_string(),
                 });
@@ -10352,6 +10372,7 @@ fn scan_view_examined_mode(
                 }
                 Err(MapFilesRefusal::Refused(reason)) => {
                     skipped.push(Skipped {
+                        pid: None,
                         subject: subject.clone(),
                         reason,
                     });
@@ -10376,7 +10397,11 @@ fn scan_view_examined_mode(
                     Some((MappedPath::Unusable { reason }, _)) => reason,
                     _ => NO_ABSOLUTE_PATHNAME_REASON.into(),
                 };
-                skipped.push(Skipped { subject, reason });
+                skipped.push(Skipped {
+                    pid: None,
+                    subject,
+                    reason,
+                });
             }
             continue;
         };
@@ -10455,6 +10480,7 @@ fn scan_view_examined_mode(
                                         root,
                                     }),
                                     None => skipped.push(Skipped {
+                                        pid: None,
                                         subject,
                                         reason: failure.reason,
                                     }),
@@ -10471,7 +10497,11 @@ fn scan_view_examined_mode(
         if !guard_exempt {
             if let Err(reason) = opened_file_identity_guard(view, &file, key, &mut mounts, budget) {
                 if !narrowed_out {
-                    skipped.push(Skipped { subject, reason });
+                    skipped.push(Skipped {
+                        pid: None,
+                        subject,
+                        reason,
+                    });
                 }
                 continue;
             }
@@ -10490,7 +10520,11 @@ fn scan_view_examined_mode(
             Ok(outcome) => outcome,
             Err(reason) => {
                 if !narrowed_out {
-                    skipped.push(Skipped { subject, reason });
+                    skipped.push(Skipped {
+                        pid: None,
+                        subject,
+                        reason,
+                    });
                 }
                 continue;
             }
@@ -10502,6 +10536,7 @@ fn scan_view_examined_mode(
             attribute_module_hint(&matched, request.hints, &file, &mut hint_matched);
         if hinted && !attributable {
             skipped.push(Skipped {
+                pid: None,
                 subject,
                 reason: refusal
                     .unwrap_or_else(|| "no --module hint could be attributed here".into()),
@@ -10533,7 +10568,11 @@ fn scan_view_examined_mode(
         let mut facts = match provider_facts_for(&file, key, &wanted, budget) {
             Ok(facts) => facts,
             Err(reason) => {
-                skipped.push(Skipped { subject, reason });
+                skipped.push(Skipped {
+                    pid: None,
+                    subject,
+                    reason,
+                });
                 continue;
             }
         };
@@ -10606,11 +10645,16 @@ fn scan_view_examined_mode(
             ) {
                 Err(reason) => {
                     if !(budget.has_collection_work() && witness_unavailable_refusal(&reason)) {
-                        skipped.push(Skipped { subject, reason });
+                        skipped.push(Skipped {
+                            pid: None,
+                            subject,
+                            reason,
+                        });
                         continue;
                     }
                     witness_unproven = true;
                     skipped.push(Skipped {
+                        pid: None,
                         subject: subject.clone(),
                         reason,
                     });
@@ -10627,7 +10671,11 @@ fn scan_view_examined_mode(
                     let lower_key = match lower_proven_key(&proof.file, budget) {
                         Ok(lower_key) => lower_key,
                         Err(reason) => {
-                            skipped.push(Skipped { subject, reason });
+                            skipped.push(Skipped {
+                                pid: None,
+                                subject,
+                                reason,
+                            });
                             continue;
                         }
                     };
@@ -10635,7 +10683,11 @@ fn scan_view_examined_mode(
                         match provider_facts_for(&proof.file, lower_key, &wanted, budget) {
                             Ok(lower_facts) => lower_facts,
                             Err(reason) => {
-                                skipped.push(Skipped { subject, reason });
+                                skipped.push(Skipped {
+                                    pid: None,
+                                    subject,
+                                    reason,
+                                });
                                 continue;
                             }
                         };
@@ -10674,6 +10726,7 @@ fn scan_view_examined_mode(
                     );
                     if hinted && !lower_attributable {
                         skipped.push(Skipped {
+                            pid: None,
                             subject,
                             reason: lower_refusal.unwrap_or_else(|| {
                                 "no --module hint could be attributed here".into()
@@ -11017,6 +11070,7 @@ fn scan_view_examined_mode(
                 // since): the absence row stands, like a fresh complete
                 // scan's.
                 skipped.push(Skipped {
+                    pid: None,
                     subject: module.path.clone(),
                     reason: no_table_found_reason(&module.path, hinted),
                 });
@@ -11287,6 +11341,7 @@ fn scan_view_examined_mode(
             if module_refused_undecoded(&module, refusals_before_module, budget.refusal_counts()) {
                 undecoded_ceiling_files += 1;
                 skipped.push(Skipped {
+                    pid: None,
                     subject: module.path.clone(),
                     reason: undecoded_file_reason(budget),
                 });
@@ -11432,6 +11487,7 @@ fn scan_view_examined_mode(
         if module.tables.is_empty() {
             if module_refused_undecoded(&module, refusals_before_module, budget.refusal_counts()) {
                 skipped.push(Skipped {
+                    pid: None,
                     subject: module.path.clone(),
                     reason: undecoded_file_reason(budget),
                 });
@@ -11445,6 +11501,7 @@ fn scan_view_examined_mode(
                 // table is no loss: its getter hooks publish a runtime
                 // table, and an unreturned getter names its own cause.
                 skipped.push(Skipped {
+                    pid: None,
                     subject: module.path.clone(),
                     reason: no_table_found_reason(&module.path, hinted),
                 });
@@ -11511,6 +11568,7 @@ fn scan_view_examined_mode(
     for (hint, matched) in request.hints.iter().zip(hint_matched) {
         if !matched {
             skipped.push(Skipped {
+                pid: None,
                 subject: hint.display().to_string(),
                 reason: HINT_NOT_MAPPED_REASON.into(),
             });
@@ -11701,7 +11759,11 @@ fn scan_view_examined_mode(
     if let Some((subject, reason)) =
         continued_view_gap(&mut skipped, budget, pid, view.start_time())
     {
-        skipped.push(Skipped { subject, reason });
+        skipped.push(Skipped {
+            pid: None,
+            subject,
+            reason,
+        });
     }
 
     let outcome = match unavailable {
@@ -17894,6 +17956,7 @@ int main(int argc, char **argv) {
         assert_eq!(table.decoded_slot_count(), 68);
         table.null_entries.push("C_GetFunctionList");
         table.unpinned.push(Skipped {
+            pid: None,
             subject: "C_GetSlotList".to_string(),
             reason: "entry was not attached".to_string(),
         });
@@ -19735,10 +19798,14 @@ int main(int argc, char **argv) {
         // exclusion-before-narrowing contract); only in-scope mismatches
         // record a skip.
         assert_eq!(
-            &scan_lines[guard + 1..guard + 4],
+            &scan_lines[guard + 1..guard + 8],
             [
                 "if !narrowed_out {",
-                "skipped.push(Skipped { subject, reason });",
+                "skipped.push(Skipped {",
+                "pid: None,",
+                "subject,",
+                "reason,",
+                "});",
                 "}"
             ],
             "identity mismatch skips the opened object unless narrowed out"
@@ -24284,6 +24351,7 @@ int main(int argc, char **argv) {
         // The public mapping still renders the legacy reason, finite
         // vocabulary: old captures validate unchanged.
         let out = crate::render::capture_skipped_out(&Skipped {
+            pid: None,
             subject: "discovery subject".into(),
             reason: "unsupported function-table version; the scanner does not walk this layout"
                 .into(),
@@ -27332,30 +27400,37 @@ int main(int argc, char **argv) {
         let skips = || {
             vec![
                 Skipped {
+                    pid: None,
                     subject: "m".into(),
                     reason: WORK_CEILING_REASON.into(),
                 },
                 Skipped {
+                    pid: None,
                     subject: "m".into(),
                     reason: wrapped_work.clone(),
                 },
                 Skipped {
+                    pid: None,
                     subject: "m".into(),
                     reason: COLLECTION_STOP_REASON.into(),
                 },
                 Skipped {
+                    pid: None,
                     subject: "m".into(),
                     reason: wrapped_collection.clone(),
                 },
                 Skipped {
+                    pid: None,
                     subject: tricky_path.clone(),
                     reason: tricky.clone(),
                 },
                 Skipped {
+                    pid: None,
                     subject: "m".into(),
                     reason: generic_wrapping.clone(),
                 },
                 Skipped {
+                    pid: None,
                     subject: "m".into(),
                     reason: "unrelated refusal".into(),
                 },
@@ -27507,26 +27582,32 @@ int main(int argc, char **argv) {
         let skips = || {
             vec![
                 Skipped {
+                    pid: None,
                     subject: "m".into(),
                     reason: SCAN_DEADLINE_REASON.into(),
                 },
                 Skipped {
+                    pid: None,
                     subject: "m".into(),
                     reason: IO_CEILING_REASON.into(),
                 },
                 Skipped {
+                    pid: None,
                     subject: "m".into(),
                     reason: mount_table_read_reason(7, SCAN_DEADLINE_REASON),
                 },
                 Skipped {
+                    pid: None,
                     subject: "m".into(),
                     reason: mount_table_read_reason(7, IO_CEILING_REASON),
                 },
                 Skipped {
+                    pid: None,
                     subject: "m".into(),
                     reason: foreign.clone(),
                 },
                 Skipped {
+                    pid: None,
                     subject: "m".into(),
                     reason: "unrelated refusal".into(),
                 },

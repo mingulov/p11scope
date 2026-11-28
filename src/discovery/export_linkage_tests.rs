@@ -1200,6 +1200,7 @@ fn an_unpinned_entry_whose_name_is_exported_contradicts_the_table() {
         }],
         null_entries: vec!["C_GetFunctionStatus"],
         unpinned: vec![Skipped {
+            pid: None,
             subject: "C_Sign".into(),
             reason: "/opt/dep.so could not be reconciled to a comparable pinned object; \
                      entry was not attached"

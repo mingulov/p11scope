@@ -4231,6 +4231,7 @@ fn settlement_unknown_maps_to_absent_child_with_gap_and_partial() {
     // restores the count measured before settlement.
     assert_eq!(unknown.run_tree_handed_back, None);
     unknown.skipped.push(crate::render::SkippedOut {
+        pid: None,
         name: "discovery subject".into(),
         reason: "discovery unavailable".into(),
     });
@@ -4310,6 +4311,7 @@ fn snapshot_fallback_seals_with_gap_and_partial() {
         0,
     );
     ev.skipped.push(crate::render::SkippedOut {
+        pid: None,
         name: "discovery subject".into(),
         reason: "discovery unavailable".into(),
     });
@@ -4492,6 +4494,7 @@ fn terminal_snapshot_without_last_good_seals_events_only() {
         0,
     );
     ev.skipped.push(crate::render::SkippedOut {
+        pid: None,
         name: "discovery subject".into(),
         reason: "discovery unavailable".into(),
     });

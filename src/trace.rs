@@ -1404,10 +1404,12 @@ mod tests {
         let mut ev = empty_evidence();
         ev.discovery.modules_skipped = vec![
             render::SkippedOut {
+                pid: None,
                 name: "/opt/p11-kit-trust.so".into(),
                 reason: "module needs 68 more; only 512 attach slots are available".into(),
             },
             render::SkippedOut {
+                pid: None,
                 name: "/opt/libp11-kit.so".into(),
                 reason: "admitted module needs 6120 more; only 512 attach slots are available"
                     .into(),

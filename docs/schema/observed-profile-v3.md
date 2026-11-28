@@ -41,6 +41,16 @@ forces `PARTIAL`. The `inspect --system` catalog files a partially
 admitted object under `refused` with the same named-gap reason; its
 attached-vs-needed counts are in the reason text.
 
+A v3 `skipped[]` row about exactly one process carries an optional
+additive `pid` (the subject process id as observed at filing time).
+Rows about aggregates, caps, files, transports, manifests, or merged
+filers that disagree omit it, as do all v2 rows; consumers must fail
+closed on a missing pid, never assume an owner. This is a
+v3-additive disclosure that introduces no new schema revision: the
+closed `{name, reason}` vocabulary is unchanged, and every other
+numeric pid in a report stays where v2 already publishes pids
+(caller attribution, census, receipts, `handoff_child_pid`).
+
 The inherited `functions[].latency_ns` timing-availability shapes also apply
 to v3: counts has null timing, timestamps has measured total/max and null
 percentiles, and latency retains the histogram object. A measured zero is

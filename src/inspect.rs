@@ -1078,6 +1078,7 @@ mod tests {
                     ScanOutcome::Scanned {
                         modules: Vec::new(),
                         skipped: vec![Skipped {
+                            pid: None,
                             subject: "capture discovery".into(),
                             reason: format!(
                                 "memory scan refused: initial mapping validation unavailable: {reason}"
@@ -1975,10 +1976,12 @@ mod tests {
             modules,
             skipped: vec![
                 Skipped {
+                    pid: None,
                     subject: "object A".into(),
                     reason: "gone".into(),
                 },
                 Skipped {
+                    pid: None,
                     subject: "object B".into(),
                     reason: "gone".into(),
                 },
@@ -2018,10 +2021,12 @@ mod tests {
             modules,
             skipped: vec![
                 Skipped {
+                    pid: None,
                     subject: "object A".into(),
                     reason: "gone".into(),
                 },
                 Skipped {
+                    pid: None,
                     subject: "object B".into(),
                     reason: "moved".into(),
                 },
@@ -2155,6 +2160,7 @@ mod tests {
             reason: "ptrace",
             modules: vec![],
             skipped: vec![Skipped {
+                pid: None,
                 subject: "/proc/4242/mem".into(),
                 reason: "Permission denied (os error 13)".into(),
             }],

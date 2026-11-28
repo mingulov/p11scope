@@ -100,6 +100,7 @@ fn lifecycle_tier_gap_uses_existing_public_discovery_evidence() {
     assert_eq!(
         render::capture_skipped_out(&engine.plan.skipped[0]),
         render::SkippedOut {
+            pid: None,
             name: "discovery subject".into(),
             reason: "discovery unavailable".into(),
         }
@@ -758,6 +759,7 @@ fn a_drained_quantum_polls_the_batch_deadline_and_publishes_its_own_stop() {
     assert_eq!(
         drain_skip(&engine),
         vec![Skipped {
+            pid: None,
             subject: "live discovery drain".into(),
             reason: SCAN_DEADLINE_REASON.into(),
         }],
@@ -774,6 +776,7 @@ fn a_drained_quantum_polls_the_batch_deadline_and_publishes_its_own_stop() {
     assert_eq!(
         drain_skip(&engine),
         vec![Skipped {
+            pid: None,
             subject: "live discovery drain".into(),
             reason: WORK_CEILING_REASON.into(),
         }],
@@ -2490,22 +2493,27 @@ fn later_same_path_table_retires_pre_attachment_scan_losses() {
     let attached_modules = engine.modules.clone();
     let path = attached_modules[0].scanned.path.clone();
     let not_mapped = Skipped {
+        pid: None,
         subject: path.clone(),
         reason: "not mapped in the target".into(),
     };
     let empty_scan = Skipped {
+        pid: None,
         subject: path,
         reason: "no function table was found in its file-backed data".into(),
     };
     let same_path_other = Skipped {
+        pid: None,
         subject: attached_modules[0].scanned.path.clone(),
         reason: "provider identity changed".into(),
     };
     let initial_set_timing = Skipped {
+        pid: None,
         subject: "owned initial-set discovery".into(),
         reason: "the empty timing catalog leaves initial-set capture unproven".into(),
     };
     let unmatched = Skipped {
+        pid: None,
         subject: "/opt/other-p11.so".into(),
         reason: "not mapped in the target".into(),
     };
@@ -5626,6 +5634,7 @@ fn a_larger_growth_replaces_the_published_growth_omission() {
     assert_eq!(
         engine.plan.modules_skipped,
         [plan::Skipped {
+            pid: None,
             subject: omission.name.clone(),
             reason: omission.reason.clone(),
         }]
@@ -5661,6 +5670,7 @@ fn a_smaller_later_growth_keeps_the_larger_published_omission() {
     assert_eq!(
         engine.plan.modules_skipped,
         [plan::Skipped {
+            pid: None,
             subject: omission.name.clone(),
             reason: omission.reason.clone(),
         }]
@@ -7512,6 +7522,7 @@ fn folded_pairs_publish_and_project_with_every_record_kept() {
     ];
     for (subject, reason) in &internals {
         engine.note_object_skips(vec![Skipped {
+            pid: None,
             subject: (*subject).into(),
             reason: (*reason).into(),
         }]);
@@ -7619,6 +7630,7 @@ fn folded_gap_noise_pairs_match_their_filing_sites() {
             "folded pair ({subject}, {reason}) must keep its reason at its filing site"
         );
         let projected = crate::render::capture_skipped_out(&Skipped {
+            pid: None,
             subject: subject.into(),
             reason: reason.into(),
         });
@@ -7643,6 +7655,7 @@ fn folded_gap_noise_pairs_match_their_filing_sites() {
         );
     }
     let projected = crate::render::capture_skipped_out(&Skipped {
+        pid: None,
         subject: "process view".into(),
         reason: "a process in scope could not be retained or scanned before it changed; a provider only that generation mapped was never discovered".into(),
     });
@@ -8333,6 +8346,7 @@ fn history_memory_lens_moves_with_recorded_sets() {
     history.skips.insert(
         occurrence,
         Skipped {
+            pid: None,
             subject: "s".to_string(),
             reason: "r".to_string(),
         },
@@ -8341,6 +8355,7 @@ fn history_memory_lens_moves_with_recorded_sets() {
         crate::plan::ModuleId(1),
         (
             Skipped {
+                pid: None,
                 subject: "s".to_string(),
                 reason: "r".to_string(),
             },
@@ -8350,6 +8365,7 @@ fn history_memory_lens_moves_with_recorded_sets() {
     history.lowerings.insert(
         crate::plan::ModuleId(1),
         Skipped {
+            pid: None,
             subject: "s".to_string(),
             reason: "r".to_string(),
         },
@@ -12889,6 +12905,7 @@ fn assert_no_executable_loader_arm(start_time_only: bool) {
         assert_eq!(
             engine.counters.object_skips,
             [Skipped {
+                pid: None,
                 subject: "live loader arming".into(),
                 reason: "full-image custody requires the original pidfd".into(),
             }]
@@ -14687,6 +14704,7 @@ fn an_empty_scan_pass_is_not_a_loss_once_the_capture_attaches_that_table() {
         admission_class: None,
     }];
     let empty_scan = |path: &str| Skipped {
+        pid: None,
         subject: path.into(),
         reason: crate::discovery::scan::no_table_found_reason(path, false),
     };
@@ -14756,6 +14774,7 @@ fn terminal_settle_does_not_resurrect_a_retired_scan_gap() {
         engine.plan.modules
     );
     let gap = Skipped {
+        pid: None,
         subject: module.path.clone(),
         reason: crate::discovery::scan::no_table_found_reason(&module.path, false),
     };
@@ -15126,7 +15145,10 @@ fn a_scope_member_that_ended_before_discovery_reached_it_is_not_a_loss() {
 /// `(subject, reason)` pair defeated `record_object_skips`'s own stated
 /// deduplication and made the published count track the workload's fork
 /// rate. Lane 11 published eleven of these on a capture an independent
-/// oracle proved complete.
+/// oracle proved complete. The row's `pid` annotation below rides
+/// beside the pair (equality still sees only the pair), so this
+/// deduplication and count are unchanged; it exists only so the
+/// mt-system oracle can prove ambient ownership.
 #[test]
 fn unreadable_scope_members_stay_loud_as_one_deduplicated_record() {
     let mut noise = crate::discovery::noise::DiscoveryNoiseAggregator::default();
@@ -15153,6 +15175,91 @@ fn unreadable_scope_members_stay_loud_as_one_deduplicated_record() {
     assert!(
         unreadable_member_skip(11, true, "scripted, proven gone", &mut noise).is_none(),
         "a generation that is provably gone is the ordinary end of a process"
+    );
+}
+
+/// Twin: an unreadable-member skip annotates its filing pid so the
+/// mt-system oracle can prove ambient ownership against the test's
+/// spawn ledger. The pid rides beside the pair: equality — and with
+/// it every deduplication, withdrawal and tombstone — still sees
+/// only `(subject, reason)`.
+#[test]
+fn unreadable_member_skip_carries_the_filing_pid() {
+    let mut noise = crate::discovery::noise::DiscoveryNoiseAggregator::default();
+    for pid in [7u32, 9, 4242] {
+        let skip = unreadable_member_skip(pid, false, "scripted, unproven", &mut noise)
+            .expect("an unproven fate files");
+        assert_eq!(skip.pid, Some(pid), "pid annotates the filed row");
+        let projected = render::capture_skipped_out(&skip);
+        assert_eq!(
+            projected.pid,
+            Some(pid),
+            "projection passes the pid through"
+        );
+        assert_eq!(projected.name, "discovery subject");
+    }
+}
+
+/// Twin: merged filers must agree on the subject pid. A second
+/// filing for the same pair keeps the row count at one either way,
+/// but a disagreeing pid (including an unknown co-filer) voids the
+/// single-pid attribution instead of silently keeping the first.
+#[test]
+fn skip_merge_voids_pid_on_filer_disagreement() {
+    let mut engine = Engine::empty();
+    engine.mark_partial_with_pid("process view", "scripted reason", Some(7));
+    assert_eq!(engine.counters.object_skips.len(), 1);
+    assert_eq!(engine.counters.object_skips[0].pid, Some(7));
+    engine.mark_partial_with_pid("process view", "scripted reason", Some(7));
+    assert_eq!(
+        engine.counters.object_skips.len(),
+        1,
+        "same pair still dedups"
+    );
+    assert_eq!(
+        engine.counters.object_skips[0].pid,
+        Some(7),
+        "agreeing filers keep the pid"
+    );
+    engine.mark_partial_with_pid("process view", "scripted reason", Some(9));
+    assert_eq!(engine.counters.object_skips.len(), 1, "still one row");
+    assert_eq!(
+        engine.counters.object_skips[0].pid, None,
+        "disagreeing filers void single-pid attribution"
+    );
+    engine.mark_partial("process view", "scripted reason");
+    assert_eq!(engine.counters.object_skips.len(), 1, "still one row");
+    assert_eq!(
+        engine.counters.object_skips[0].pid, None,
+        "an unknown co-filer voids it too"
+    );
+}
+
+/// Twin: the plan merge keeps the same deduplicated row the counters
+/// merge does, and voids the pid exactly when merged filers
+/// disagree, so a published row never attributes one pid's loss to
+/// another process.
+#[test]
+fn plan_merge_voids_pid_on_filer_disagreement() {
+    use std::collections::BTreeSet;
+    let row = |pid| Skipped {
+        pid,
+        subject: "process view".into(),
+        reason: "scripted reason".into(),
+    };
+    let mut plan = plan::build_from_reconciled_modules(&[]);
+    let mut tombstones = BTreeSet::new();
+    record_object_skips(&mut plan, &[row(Some(7))], &mut tombstones);
+    assert_eq!(plan.skipped.len(), 1);
+    assert_eq!(plan.skipped[0].pid, Some(7));
+    record_object_skips(&mut plan, &[row(Some(7))], &mut tombstones);
+    assert_eq!(plan.skipped.len(), 1, "same pair still dedups");
+    assert_eq!(plan.skipped[0].pid, Some(7), "agreeing filers keep the pid");
+    record_object_skips(&mut plan, &[row(Some(9))], &mut tombstones);
+    assert_eq!(plan.skipped.len(), 1, "still one row");
+    assert_eq!(
+        plan.skipped[0].pid, None,
+        "disagreeing filers void single-pid attribution"
     );
 }
 
@@ -24521,6 +24628,7 @@ fn absorb_watch_scan_counters_counts_refusals_without_marking_gaps() {
     let mut engine = Engine::empty();
     let mut counters = DiscoveryCounters::default();
     let skipped = Skipped {
+        pid: None,
         subject: "capture discovery".into(),
         reason: "memory scan refused: process generation changed during acquisition".into(),
     };
@@ -25348,6 +25456,7 @@ fn learned_table_bind_loss_files_the_dedicated_counted_row() {
         "the pin-less learned module binds nothing"
     );
     let row = crate::discovery::scan::Skipped {
+        pid: None,
         subject: "learned provider file".into(),
         reason:
             "a learned provider's tables lost their pinned identity; its calls were not observed"
@@ -25410,6 +25519,7 @@ fn learned_table_abi_mismatch_files_the_dedicated_counted_row() {
         "the ABI-mismatched learned module binds nothing"
     );
     let row = crate::discovery::scan::Skipped {
+        pid: None,
         subject: "learned provider file".into(),
         reason:
             "a learned provider's tables lost their pinned identity; its calls were not observed"
@@ -25515,6 +25625,7 @@ fn run_learned_table_harvest_cap_refusal_is_counted_and_named() {
         "the table-cap refusal counts like the file cap"
     );
     let row = crate::discovery::scan::Skipped {
+        pid: None,
         subject: "learned provider file".into(),
         reason: "table learning reached its 32-module per-capture cap; further provider tables were not learned"
             .into(),
@@ -25752,6 +25863,7 @@ fn run_learned_harvest_refuses_tables_from_a_new_file_generation() {
         "the old generation's tables stay intact"
     );
     let row = crate::discovery::scan::Skipped {
+        pid: None,
         subject: "learned provider file".into(),
         reason: "a provider file was replaced or deleted before staging; it was not learned".into(),
     };
@@ -33057,6 +33169,7 @@ fn seed_for_unknown_or_refused_object_keeps_the_owner_check() {
         "an unknown object keeps the owner check"
     );
     plan.modules_skipped.push(crate::discovery::scan::Skipped {
+        pid: None,
         subject: "/opt/capped-provider.so".to_string(),
         reason: "module needs 5 more; only 3 attach slots are available".to_string(),
     });
@@ -36773,6 +36886,7 @@ fn a_terminal_drain_the_capture_retried_is_not_a_published_loss() {
     start_failed_terminal_drain(&mut engine, &mut session, owner);
 
     let announced = Skipped {
+        pid: None,
         subject: TERMINAL_DRAIN_SUBJECT.into(),
         reason: TERMINAL_DRAIN_RETRY_REASON.into(),
     };
@@ -41187,6 +41301,7 @@ fn publish_deferral_matches_full_publication_step_for_step() {
     let (mut deferred, mut full) = clean_deferral_pair(&fixture);
     for engine in [&mut deferred, &mut full] {
         engine.counters.object_skips.push(Skipped {
+            pid: None,
             subject: "ghost.so".to_string(),
             reason: "not mapped in the target".to_string(),
         });
@@ -41274,6 +41389,7 @@ fn publish_deferral_matches_full_publication_step_for_step() {
             "the contradicted gap is a new counter"
         );
         engine.counters.object_skips.push(Skipped {
+            pid: None,
             subject,
             reason: "not mapped in the target".to_string(),
         });
@@ -43365,6 +43481,7 @@ fn merge_tables_marked_counts_live_overflow_with_a_named_gap() {
     assert_eq!(engine.merge_live_tables_dropped(), 1);
     assert!(
         engine.counters.object_skips.contains(&Skipped {
+            pid: None,
             subject: MERGE_LIVE_OVERFLOW_SUBJECT.into(),
             reason: merge_live_overflow_reason(),
         }),
@@ -43446,6 +43563,7 @@ fn normalize_carried_modules_routes_live_overflow_through_the_choke() {
     assert_eq!(engine.merge_live_tables_dropped(), 1);
     assert!(
         engine.counters.object_skips.contains(&Skipped {
+            pid: None,
             subject: MERGE_LIVE_OVERFLOW_SUBJECT.into(),
             reason: merge_live_overflow_reason(),
         }),
@@ -43485,6 +43603,7 @@ fn live_table_merge_gap_folds_to_the_generic_discovery_row() {
     // pin fails first and the note must be re-pointed, never
     // silently blinded.
     let projected = crate::render::capture_skipped_out(&Skipped {
+        pid: None,
         subject: MERGE_LIVE_OVERFLOW_SUBJECT.into(),
         reason: merge_live_overflow_reason(),
     });
@@ -44160,6 +44279,7 @@ fn same_table_redecode_refuses_version_walk_and_hole_mismatches() {
     );
     let moved_aside: &dyn Fn(&mut ScannedTable) = &|incoming| {
         incoming.unpinned = vec![Skipped {
+            pid: None,
             subject: "C_GetSlotList".into(),
             reason: "moved aside".into(),
         }]
@@ -44417,6 +44537,7 @@ fn an_expired_batch_deadline_admits_no_live_export_record() {
         assert!(engine.modules.is_empty(), "no candidate is admitted");
         assert!(
             engine.counters.object_skips.contains(&Skipped {
+                pid: None,
                 subject: "live discovery record".into(),
                 reason: "a structurally valid private record failed exact live resolution".into(),
             }),
@@ -45034,6 +45155,7 @@ fn refresh_releases_view_ids_when_the_target_preflight_refuses() {
     );
     assert!(
         engine.counters.object_skips.contains(&Skipped {
+            pid: None,
             subject: "live inventory transaction".into(),
             reason:
                 "candidate preflight failed; canonical identity, plan, and links were unchanged"
@@ -45098,6 +45220,7 @@ fn refresh_releases_view_ids_when_a_new_generation_ends_before_admission() {
     );
     assert!(
         engine.counters.object_skips.contains(&Skipped {
+            pid: None,
             subject: "live inventory generation".into(),
             reason: "an exact retained or newly opened process generation changed during inventory preflight"
                 .into(),
@@ -45143,6 +45266,7 @@ fn refresh_releases_view_ids_at_the_post_retirement_preflight_exits() {
     );
     assert!(
         engine.counters.object_skips.contains(&Skipped {
+            pid: None,
             subject: "live inventory transaction".into(),
             reason: "post-retirement candidate preflight failed; conservative retirements were committed and additions were blocked"
                 .into(),
@@ -45167,6 +45291,7 @@ fn refresh_releases_view_ids_at_the_post_retirement_preflight_exits() {
     );
     assert!(
         engine.counters.object_skips.contains(&Skipped {
+            pid: None,
             subject: "live inventory generation".into(),
             reason: "an exact retained or newly opened process generation changed during post-retirement preflight"
                 .into(),
@@ -45415,6 +45540,7 @@ fn a_conservative_replay_closes_the_tick_only_on_ownership_uncertainty() {
             "detach failed: {detach_fails}; only ownership uncertainty closes the tick"
         );
         let blocked = Skipped {
+            pid: None,
             subject: "live discovery detach".into(),
             reason:
                 "a one-shot detach failed; additions and replacements were blocked for this cycle"
@@ -45452,6 +45578,7 @@ fn a_conservative_replay_whose_detach_fails_before_mutation_closes_the_tick() {
         "the scripted failure recorded no detach failure"
     );
     let blocked = Skipped {
+        pid: None,
         subject: "live discovery detach".into(),
         reason: "a one-shot detach failed; additions and replacements were blocked for this cycle"
             .into(),
@@ -45856,6 +45983,7 @@ fn a_generation_lost_during_a_newcomers_attach_leaves_no_orphaned_publication() 
 
 fn u07_partial(subject: &str, reason: &str) -> Skipped {
     Skipped {
+        pid: None,
         subject: subject.into(),
         reason: reason.into(),
     }
@@ -49789,6 +49917,7 @@ fn a_table_entry_whose_object_was_not_pinned_never_becomes_a_slot() {
 #[test]
 fn an_unpinned_entry_skip_is_bounded_in_every_capture_output() {
     let raw = Skipped {
+        pid: None,
         subject: "C_Sign".into(),
         reason: "/private/ROUND4_OBJECT_PATH_SENTINEL.so was not pinned: \
                      ROUND4_ERROR_CHAIN_SENTINEL"
@@ -49814,6 +49943,7 @@ fn an_unpinned_entry_skip_is_bounded_in_every_capture_output() {
     // Task 1.3: the injected table is unlinked, so its ordinal subject is
     // gated to `unknown` at plan lowering; the bounded reason is unchanged.
     let gated = Skipped {
+        pid: None,
         subject: "unknown".into(),
         reason: raw.reason.clone(),
     };
@@ -50191,6 +50321,7 @@ fn an_object_the_scan_could_not_read_is_published_not_only_printed() {
     .unwrap();
     assert_eq!(pinned.pinned().count(), 0, "nothing could be pinned");
     let expected = Skipped {
+        pid: None,
         subject: modules[0].path.clone(),
         reason: format!(
             "cannot read pid {}'s mount table: {IO_CEILING_REASON}",
@@ -50222,6 +50353,7 @@ fn an_object_the_scan_could_not_read_is_published_not_only_printed() {
     // one line however many processes hit it — and two *different* losses
     // are still two, which a dedupe that collapsed by subject would lose.
     let other = Skipped {
+        pid: None,
         subject: skips[0].subject.clone(),
         reason: "a second, different loss of the same object".into(),
     };
@@ -50276,6 +50408,7 @@ fn plan_with(slots: usize, refused: usize) -> plan::AttachPlan {
     }];
     plan.modules_skipped = (0..refused)
         .map(|i| Skipped {
+            pid: None,
             subject: format!("/opt/big{i}.so"),
             reason: "module needs 600 more of the 512 attach slots".into(),
         })
@@ -51503,6 +51636,7 @@ fn offline_helper_failure_alone_marks_exact_loss_and_partial() {
     engine.publish_current_capture_facts().unwrap();
 
     let loss = Skipped {
+        pid: None,
         subject: "offline interface selection".into(),
         reason: OFFLINE_SELECTION_LOSS_REASON.into(),
     };
@@ -57534,6 +57668,7 @@ fn scan_and_pin_reports_completeness_for_the_candidate_boundary() {
             Ok::<_, String>(ScanOutcome::Scanned {
                 modules: Vec::new(),
                 skipped: vec![Skipped {
+                    pid: None,
                     subject: "/lib/provider.so".into(),
                     reason: "not mapped in the target".into(),
                 }],
@@ -57563,6 +57698,7 @@ fn scan_and_pin_reports_completeness_for_the_candidate_boundary() {
             Ok::<_, String>(ScanOutcome::Scanned {
                 modules: Vec::new(),
                 skipped: vec![Skipped {
+                    pid: None,
                     subject: "/lib/provider.so".into(),
                     reason: IO_CEILING_REASON.into(),
                 }],
@@ -60331,6 +60467,7 @@ fn maps_sweep_initial_failure_keeps_unknown_candidates_and_reports_the_gap() {
     assert_eq!(
         render::capture_skipped_out(&skipped),
         render::SkippedOut {
+            pid: None,
             name: "discovery subject".into(),
             reason: "discovery unavailable".into(),
         }
@@ -60988,10 +61125,12 @@ fn library_handle_headroom_admits_newcomer() {
 #[test]
 fn scan_wait_matcher_fires_only_on_the_wait_subject() {
     let waited = Skipped {
+        pid: None,
         subject: "library file open".into(),
         reason: "x".into(),
     };
     let ordinary = Skipped {
+        pid: None,
         subject: "/lib/x.so".into(),
         reason: "y".into(),
     };
@@ -61007,6 +61146,7 @@ fn scan_wait_matcher_fires_only_on_the_wait_subject() {
 #[test]
 fn scan_pins_waited_only_for_reserve_names_the_preemptive_stop() {
     let stop = Skipped {
+        pid: None,
         subject: "library file open".into(),
         reason: format!(
             "/lib/a.so: {}; the pin waits for the next tick",
@@ -61014,10 +61154,12 @@ fn scan_pins_waited_only_for_reserve_names_the_preemptive_stop() {
         ),
     };
     let exhausted = Skipped {
+        pid: None,
         subject: "library file open".into(),
         reason: "/lib/b.so: opening object within retained target root: Too many open files (os error 24); the pin waits for the next tick".into(),
     };
     let ordinary = Skipped {
+        pid: None,
         subject: "/lib/c.so".into(),
         reason: "identity_mismatch: the mapping changed under the scan".into(),
     };
@@ -61041,6 +61183,7 @@ fn scan_pins_waited_only_for_reserve_names_the_preemptive_stop() {
 #[test]
 fn scan_pins_waited_only_for_budget_names_the_preemptive_stop() {
     let stop = Skipped {
+        pid: None,
         subject: "library file open".into(),
         reason: format!(
             "/lib/a.so: {}; the pin waits for the next tick",
@@ -61048,6 +61191,7 @@ fn scan_pins_waited_only_for_budget_names_the_preemptive_stop() {
         ),
     };
     let reserve = Skipped {
+        pid: None,
         subject: "library file open".into(),
         reason: format!(
             "/lib/b.so: {}; the pin waits for the next tick",
@@ -61055,10 +61199,12 @@ fn scan_pins_waited_only_for_budget_names_the_preemptive_stop() {
         ),
     };
     let exhausted = Skipped {
+        pid: None,
         subject: "library file open".into(),
         reason: "/lib/c.so: opening object within retained target root: Too many open files (os error 24); the pin waits for the next tick".into(),
     };
     let ordinary = Skipped {
+        pid: None,
         subject: "/lib/d.so".into(),
         reason: "identity_mismatch: the mapping changed under the scan".into(),
     };
@@ -77663,6 +77809,7 @@ fn collected_plan_cursor_never_grows_at_q() {
     // Non-vacuity probe: an unattributed historical refusal the cursor must
     // keep while refusing growth.
     old.modules_skipped.push(crate::plan::Skipped {
+        pid: None,
         subject: "/refused-provider.so".into(),
         reason: "historical refusal kept without growth".into(),
     });
@@ -79583,6 +79730,7 @@ fn scanned_module_copy_is_exact() {
     });
     wide.null_entries = vec!["null-entry"; 5000];
     wide.unpinned.push(Skipped {
+        pid: None,
         subject: "unpinned-subject".to_string(),
         reason: "unpinned-reason".to_string(),
     });
@@ -83111,10 +83259,12 @@ fn facts_inject_pair1_rows(
         },
     });
     engine.counters.object_skips.push(Skipped {
+        pid: None,
         subject: "scan gap probe".into(),
         reason: "not mapped in the target".into(),
     });
     engine.counters.object_skips.push(Skipped {
+        pid: None,
         subject: "old loss".into(),
         reason: "stale but kept".into(),
     });
@@ -83195,6 +83345,7 @@ fn facts_inject_pair2_rows(engine: &mut Engine) {
         },
     });
     engine.counters.object_skips.push(Skipped {
+        pid: None,
         subject: "old loss".into(),
         reason: "stale but kept".into(),
     });
@@ -96809,6 +96960,7 @@ fn export_attach_without_context_on_a_group_in_final_exit_files_no_gap() {
 fn export_attach_without_context_on_a_live_group_still_files_the_gap() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
+    let pid = engine.views[0].pid();
     engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
     child.close();
@@ -96820,6 +96972,15 @@ fn export_attach_without_context_on_a_live_group_still_files_the_gap() {
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "{:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"
+                && skip.pid == Some(pid)
+        }),
+        "the loader-context gap annotates its subject pid for owner classification: {:?}",
         engine.counters.object_skips
     );
 }
@@ -97069,6 +97230,7 @@ fn deferred_rearm_mark_is_stamped_on_deferral_and_consumed_on_rearm() {
     let pid = engine.views[0].pid();
     assert!(engine.loader_registry.ids_for_view(view).is_empty());
     engine.inject_loader_pin_skip_for_test = Some(Skipped {
+        pid: None,
         subject: crate::discovery::identity::PIN_WAIT_SUBJECT.into(),
         reason: format!(
             "opening object within retained target root: {}",
@@ -97197,6 +97359,7 @@ fn queued_retirement_postpones_only_ending_cleanup_exactly() {
 #[test]
 fn quantum_deferral_records_stand_only_while_a_rescan_is_owed() {
     let record = Skipped {
+        pid: None,
         subject: "live discovery tick".into(),
         reason: "tick deep-scan quantum exhausted; 2 refreshed views deferred to the next tick"
             .into(),
@@ -97396,6 +97559,7 @@ fn loader_pin_skip_is_silent_only_for_an_ending_group() {
             engine.set_final_exit_for_test(view);
         }
         engine.inject_loader_pin_skip_for_test = Some(Skipped {
+            pid: None,
             subject: "/lib/ld.so".into(),
             reason: "opening object within retained target root: injected loader pin skip".into(),
         });
@@ -97510,6 +97674,7 @@ fn scan_refusal_on_a_group_ended_before_its_scan_files_no_gap() {
             Ok::<_, String>(ScanOutcome::Scanned {
                 modules: Vec::new(),
                 skipped: vec![Skipped {
+                    pid: None,
                     subject: "capture discovery".into(),
                     reason: crate::discovery::scan::MAPPING_CHANGED_REASON.into(),
                 }],
@@ -97671,14 +97836,17 @@ fn ending_scan_keeps_capture_budget_stops() {
     );
     let scan_skips = vec![
         Skipped {
+            pid: None,
             subject: "capture discovery".into(),
             reason: SCAN_DEADLINE_REASON.into(),
         },
         Skipped {
+            pid: None,
             subject: "capture discovery".into(),
             reason: deadline_refusal.clone(),
         },
         Skipped {
+            pid: None,
             subject: "capture discovery".into(),
             reason: crate::discovery::scan::MAPPING_CHANGED_REASON.into(),
         },
@@ -97812,6 +97980,7 @@ fn mid_scan_exit_race_skips() -> Vec<Skipped> {
     mid_scan_exit_race_reasons()
         .into_iter()
         .map(|reason| Skipped {
+            pid: None,
             subject: "capture discovery".into(),
             reason,
         })
@@ -97988,6 +98157,7 @@ fn mid_scan_proven_exit_keeps_non_exit_refusals_loud() {
     let skips: Vec<Skipped> = reasons
         .iter()
         .map(|reason| Skipped {
+            pid: None,
             subject: "capture discovery".into(),
             reason: reason.clone(),
         })
@@ -98452,6 +98622,7 @@ fn rescan_deferred_view(
 #[test]
 fn ending_rescan_that_dropped_refusals_never_settles_a_live_deferral() {
     let refusal = Skipped {
+        pid: None,
         subject: "capture discovery".into(),
         reason: crate::discovery::scan::MAPPING_CHANGED_REASON.into(),
     };
@@ -98619,6 +98790,7 @@ fn pin_wait_with_map_files_fallback_text_is_never_excused() {
                   Too many open files (os error 24) (map_files fallback: Too many open files); \
                   the pin waits for the next tick";
     let wait = Skipped {
+        pid: None,
         subject: crate::discovery::identity::PIN_WAIT_SUBJECT.into(),
         reason: reason.into(),
     };
@@ -98627,6 +98799,7 @@ fn pin_wait_with_map_files_fallback_text_is_never_excused() {
         "a pin wait is never excused"
     );
     let refusal = Skipped {
+        pid: None,
         subject: "/usr/lib/provider.so".into(),
         reason: "opening object within retained target root: No such file or directory \
                  (os error 2) (map_files fallback: gone)"
@@ -98648,6 +98821,7 @@ fn ending_loader_pin_skip_keeps_budget_stops_and_other_skips() {
         let view = engine.views[0].id();
         engine.set_final_exit_for_test(view);
         engine.inject_loader_pin_skip_for_test = Some(Skipped {
+            pid: None,
             subject: "/lib/ld.so".into(),
             reason: reason.clone(),
         });
@@ -98739,6 +98913,7 @@ fn ending_scan_that_set_a_capture_stop_excuses_nothing() {
                 Ok::<_, String>(ScanOutcome::Scanned {
                     modules: Vec::new(),
                     skipped: vec![Skipped {
+                        pid: None,
                         subject: "capture discovery".into(),
                         reason: crate::discovery::scan::MAPPING_CHANGED_REASON.into(),
                     }],
@@ -100251,7 +100426,7 @@ const CUSTODY_RECEIVING_CTORS: [(&str, &str, usize, &str); 2] = [
     (
         "SystemScopeChildGuard::new",
         "src/discovery/engine_tests.rs",
-        53215,
+        53349,
         "fn new(child: std::process::Child)",
     ),
     (
@@ -100545,7 +100720,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const EXEMPT: [(&str, usize, usize, &str, &str, &str); 28] = [
         (
             "src/discovery/engine_tests.rs",
-            13294,
+            13311,
             25,
             "std::process::Command::new(sh)",
             "spawn",
@@ -100553,7 +100728,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            44956,
+            45077,
             17,
             "std::process::Command::new(sleep)",
             "parked_sleep_has_a_stable_full_census",
@@ -100561,7 +100736,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            107131,
+            107306,
             22,
             "std::process::Command::new(sh)",
             "owned_tree_watch_exec_restarts_the_backoff_streak",
@@ -100585,7 +100760,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            20734,
+            20841,
             21,
             "std::process::Command::new(&runner)",
             "spawn_peer",
@@ -100593,7 +100768,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            21025,
+            21132,
             17,
             "std::process::Command::new(&runner)",
             "loaded_seed_provider_with_seed_table",
@@ -100601,7 +100776,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            31190,
+            31302,
             17,
             "std::process::Command::new(&runner)",
             "exit_loader_subject",
@@ -100609,7 +100784,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            26975,
+            27087,
             21,
             "std::process::Command::new(self.dir.path().join(\"tabled-runner\"))",
             "spawn_peer_library",
@@ -100617,7 +100792,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            27047,
+            27159,
             17,
             "std::process::Command::new(&runner)",
             "loaded_tabled_provider",
@@ -100625,7 +100800,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            11172,
+            11188,
             28,
             "std::process::Command::new(&fixtures.mapper)",
             "run_capture",
@@ -100633,7 +100808,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            11179,
+            11195,
             27,
             "std::process::Command::new(&fixtures.plain)",
             "run_capture",
@@ -100641,7 +100816,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            11185,
+            11201,
             30,
             "std::process::Command::new(&fixtures.threaded)",
             "run_capture",
@@ -100673,7 +100848,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            10379,
+            10395,
             21,
             "std::process::Command::new(sleep)",
             "exit_mapping_spawn_guards_reap_dropped_children",
@@ -100681,7 +100856,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            10441,
+            10457,
             21,
             "std::process::Command::new(sleep)",
             "exit_mapping_children_guard_reaps_remainder_after_mid_reap_panic",
@@ -100689,7 +100864,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            15920,
+            16027,
             17,
             "std::process::Command::new(sleep)",
             "initial_scan_zombie_member_is_silent_like_a_reaped_exit",
@@ -100697,7 +100872,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            16018,
+            16125,
             17,
             "std::process::Command::new(sleep)",
             "max_scan_pids_bounds_initial_scan_and_refresh",
@@ -100705,7 +100880,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            16263,
+            16370,
             17,
             "std::process::Command::new(sleep)",
             "zero_cap_refresh_short_circuits_the_sweep_to_empty",
@@ -100713,7 +100888,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            16364,
+            16471,
             17,
             "std::process::Command::new(sleep)",
             "ordinary_over_cap_refresh_performs_no_maps_sweep",
@@ -100721,7 +100896,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17046,
+            17153,
             17,
             "std::process::Command::new(sleep)",
             "reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor",
@@ -100729,7 +100904,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17436,
+            17543,
             17,
             "std::process::Command::new(sleep)",
             "reconcile_waiter_outside_slice_settles_within_one_sweep",
@@ -100737,7 +100912,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17548,
+            17655,
             17,
             "std::process::Command::new(sleep)",
             "reconcile_quantum_zero_defers_the_whole_slice",
@@ -100745,7 +100920,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17681,
+            17788,
             17,
             "std::process::Command::new(sleep)",
             "refresh_newcomer_zombie_is_silent_like_a_reaped_exit",
@@ -100753,7 +100928,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17775,
+            17882,
             17,
             "std::process::Command::new(sleep)",
             "refresh_requests_survive_allocation_exhaustion",
@@ -100761,7 +100936,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            66092,
+            66238,
             9,
             "std::process::Command::new(sleep)",
             "peer_census_alignment_respawns_a_mismatched_peer",
@@ -100776,7 +100951,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const TRANSFER: [(&str, usize, usize, &str, &str, &str); 7] = [
         (
             "src/discovery/engine_tests.rs",
-            23736,
+            23843,
             19,
             "forget:self",
             "into_inner",
@@ -100784,7 +100959,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            34491,
+            34604,
             19,
             "forget:child",
             "fd_inheritor_dies_with_spawning_thread",
@@ -100792,7 +100967,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            39315,
+            39429,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_keeping_a_grouped_slot_deactivates_it",
@@ -100800,7 +100975,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            39420,
+            39534,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_closes_over_the_disturbed_group_only",
@@ -100808,7 +100983,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            39509,
+            39623,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_retiring_nothing_keeps_every_grouped_slot",
@@ -100816,7 +100991,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            46059,
+            46187,
             19,
             "swap:&mut survivor",
             "a_foreign_exit_during_arming_requests_the_newcomer_it_left_unarmed",
@@ -100824,7 +100999,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            56555,
+            56689,
             23,
             "manuallydrop:first",
             "review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan",
@@ -100916,35 +101091,35 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     assert_eq!(
         received,
         [
-            ("src/discovery/engine_tests.rs".to_string(), 23879),
-            ("src/discovery/engine_tests.rs".to_string(), 33903),
-            ("src/discovery/engine_tests.rs".to_string(), 33921),
-            ("src/discovery/engine_tests.rs".to_string(), 76388),
-            ("src/discovery/engine_tests.rs".to_string(), 76861),
-            ("src/discovery/engine_tests.rs".to_string(), 76952),
-            ("src/discovery/engine_tests.rs".to_string(), 77132),
-            ("src/discovery/engine_tests.rs".to_string(), 77455),
-            ("src/discovery/engine_tests.rs".to_string(), 77489),
-            ("src/discovery/engine_tests.rs".to_string(), 77844),
-            ("src/discovery/engine_tests.rs".to_string(), 78156),
-            ("src/discovery/engine_tests.rs".to_string(), 78242),
-            ("src/discovery/engine_tests.rs".to_string(), 78316),
-            ("src/discovery/engine_tests.rs".to_string(), 78350),
-            ("src/discovery/engine_tests.rs".to_string(), 78481),
-            ("src/discovery/engine_tests.rs".to_string(), 79175),
-            ("src/discovery/engine_tests.rs".to_string(), 79529),
-            ("src/discovery/engine_tests.rs".to_string(), 80068),
-            ("src/discovery/engine_tests.rs".to_string(), 80324),
-            ("src/discovery/engine_tests.rs".to_string(), 80876),
-            ("src/discovery/engine_tests.rs".to_string(), 81567),
-            ("src/discovery/engine_tests.rs".to_string(), 82721),
+            ("src/discovery/engine_tests.rs".to_string(), 23986),
+            ("src/discovery/engine_tests.rs".to_string(), 34016),
+            ("src/discovery/engine_tests.rs".to_string(), 34034),
+            ("src/discovery/engine_tests.rs".to_string(), 76534),
+            ("src/discovery/engine_tests.rs".to_string(), 77007),
+            ("src/discovery/engine_tests.rs".to_string(), 77098),
+            ("src/discovery/engine_tests.rs".to_string(), 77278),
+            ("src/discovery/engine_tests.rs".to_string(), 77601),
+            ("src/discovery/engine_tests.rs".to_string(), 77635),
+            ("src/discovery/engine_tests.rs".to_string(), 77991),
+            ("src/discovery/engine_tests.rs".to_string(), 78303),
+            ("src/discovery/engine_tests.rs".to_string(), 78389),
+            ("src/discovery/engine_tests.rs".to_string(), 78463),
+            ("src/discovery/engine_tests.rs".to_string(), 78497),
+            ("src/discovery/engine_tests.rs".to_string(), 78628),
+            ("src/discovery/engine_tests.rs".to_string(), 79322),
+            ("src/discovery/engine_tests.rs".to_string(), 79676),
+            ("src/discovery/engine_tests.rs".to_string(), 80216),
+            ("src/discovery/engine_tests.rs".to_string(), 80472),
+            ("src/discovery/engine_tests.rs".to_string(), 81024),
+            ("src/discovery/engine_tests.rs".to_string(), 81715),
+            ("src/discovery/engine_tests.rs".to_string(), 82869),
         ],
         "unexpected received-transfer set: {received:?}"
     );
     // Exactly one release definition exists, at its pinned site.
     assert_eq!(
         transfer_defs,
-        [("src/discovery/engine_tests.rs".to_string(), 23731)],
+        [("src/discovery/engine_tests.rs".to_string(), 23838)],
         "unexpected release-definition set: {transfer_defs:?}"
     );
     // Each allowlisted constructor is defined where its entry says.
@@ -100968,9 +101143,9 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     assert_eq!(
         splits,
         [
-            ("src/discovery/engine_tests.rs".to_string(), 23350),
-            ("src/discovery/engine_tests.rs".to_string(), 23361),
-            ("src/discovery/engine_tests.rs".to_string(), 23711),
+            ("src/discovery/engine_tests.rs".to_string(), 23457),
+            ("src/discovery/engine_tests.rs".to_string(), 23468),
+            ("src/discovery/engine_tests.rs".to_string(), 23818),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 104),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 378),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 878),
@@ -100993,14 +101168,14 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const SPLIT_GUARDS: [(&str, usize, &str, usize, &[&str]); 5] = [
         (
             "src/discovery/engine_tests.rs",
-            23361,
+            23468,
             "child: Some(child),",
             12,
             &[],
         ),
         (
             "src/discovery/engine_tests.rs",
-            23711,
+            23818,
             "child: Some(child),",
             6,
             &[],
@@ -107664,6 +107839,7 @@ fn owned_run_incomplete_scan_engine(owned: bool) -> (tempfile::TempDir, Engine) 
 fn inject_mapping_changed_scan() {
     INJECT_SCAN_SKIPS.with(|inject| {
         inject.borrow_mut().push(Skipped {
+            pid: None,
             subject: "capture discovery".into(),
             reason: crate::discovery::scan::MAPPING_CHANGED_REASON.into(),
         })
@@ -108116,6 +108292,7 @@ fn teardown_large_child_scan_during_exit_holds_refusals_until_proven() {
         // silences it. Scripted so the test does not race the exe's own
         // disappearance (~10 ms) against the 160 ms window.
         let refusal = Skipped {
+            pid: None,
             subject: "capture discovery".into(),
             reason: "memory scan refused: initial mapping validation unavailable: empty or truncated /proc maps snapshot".into(),
         };
@@ -108303,6 +108480,7 @@ fn teardown_deferral_keeps_zombie_leader_with_live_member_loud() {
         "a live member keeps the group unproven"
     );
     let refusal = Skipped {
+        pid: None,
         subject: "capture discovery".into(),
         reason: "memory scan refused: initial mapping validation unavailable: empty or truncated /proc maps snapshot".into(),
     };
@@ -108388,6 +108566,7 @@ fn teardown_deferral_budget_consumes_and_exhausts() {
 fn teardown_shared_budget_caps_total_wait_and_keeps_later_loud() {
     use std::time::{Duration, Instant};
     let refusal = Skipped {
+        pid: None,
         subject: "capture discovery".into(),
         reason: "memory scan refused: initial mapping validation unavailable: empty or truncated /proc maps snapshot".into(),
     };
@@ -108580,6 +108759,7 @@ fn teardown_pre_latched_stop_skips_wait_and_stays_loud() {
     use std::sync::atomic::AtomicBool;
     use std::time::{Duration, Instant};
     let refusal = Skipped {
+        pid: None,
         subject: "capture discovery".into(),
         reason: "memory scan refused: initial mapping validation unavailable: empty or truncated /proc maps snapshot".into(),
     };
@@ -112575,6 +112755,7 @@ fn admission_owner1_failed_fresh(key: ObjectKey) -> (PinnedObjects, Vec<Skipped>
     skips.extend(fresh.reapply_rejected_keys(&BTreeSet::from([key])));
     assert!(fresh.rejects(key), "the fresh set carries the refusal");
     skips.push(Skipped {
+        pid: None,
         subject: OVERLAY_PATH.into(),
         reason: "mapping identity unavailable".into(),
     });
@@ -112587,6 +112768,7 @@ fn admission_owner1_failed_fresh(key: ObjectKey) -> (PinnedObjects, Vec<Skipped>
 /// what every unproven failure files after owner 1b.
 fn admission_owner1_unproven_fresh() -> (PinnedObjects, Vec<Skipped>) {
     let skips = vec![Skipped {
+        pid: None,
         subject: OVERLAY_PATH.into(),
         reason: "mapping identity unavailable".into(),
     }];
@@ -115141,6 +115323,7 @@ fn run_learned_harvest_keeps_file_tables_past_heap_tables() {
         "the heap table's link unlinks while the file table's link remaps"
     );
     let row = crate::discovery::scan::Skipped {
+        pid: None,
         subject: "learned provider file".into(),
         reason:
             "a learned provider's tables lost their pinned identity; its calls were not observed"
@@ -115623,6 +115806,7 @@ fn run_learned_harvest_charges_the_work_budget() {
         "the harvest debited the capture work budget"
     );
     let row = crate::discovery::scan::Skipped {
+        pid: None,
         subject: "learned provider file".into(),
         reason:
             "a learned provider's tables lost their pinned identity; its calls were not observed"

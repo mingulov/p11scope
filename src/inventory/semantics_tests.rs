@@ -2286,6 +2286,7 @@ fn native_semantic_partial_affecting_set_refuses() {
             source.scanned.tables[0]
                 .unpinned
                 .push(crate::plan::Skipped {
+                    pid: None,
                     subject: "C_SignUpdate".into(),
                     reason: "no retained file identity for non-null affecting target".into(),
                 });

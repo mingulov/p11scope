@@ -1723,6 +1723,11 @@ pub struct Evidence {
 pub struct SkippedOut {
     pub name: String,
     pub reason: String,
+    /// Subject process of a process skip, when exactly one filed it
+    /// (see `Skipped::pid`). Absent otherwise; consumers must fail
+    /// closed on a missing pid, never assume an owner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
 }
 
 /// The declared slow-sink policy: a stalled stdout flush waits at most the
@@ -2297,6 +2302,7 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
     // exact pairs only, disjoint from function subjects and the gated null.
     if let Some(reason) = limit_skip_reason(&s.subject, &s.reason) {
         return SkippedOut {
+            pid: s.pid,
             name: DISCOVERY_SUBJECT.into(),
             reason: reason.into(),
         };
@@ -2312,6 +2318,7 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
         )
     {
         return SkippedOut {
+            pid: s.pid,
             name: s.subject.clone(),
             reason: s.reason.clone(),
         };
@@ -2324,6 +2331,7 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
     // of breaking the closed vocabulary.
     if s.subject == COVERAGE_RETIRED_SUBJECT && s.reason.as_str() == COVERAGE_RETIRED_REASON {
         return SkippedOut {
+            pid: s.pid,
             name: s.subject.clone(),
             reason: s.reason.clone(),
         };
@@ -2333,12 +2341,14 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
     // fail-closed generic below instead of breaking the closed vocabulary.
     if s.subject == PAUSE_SKIP_SUBJECT && s.reason.as_str() == PAUSE_ARM_FAILED_REASON {
         return SkippedOut {
+            pid: s.pid,
             name: s.subject.clone(),
             reason: s.reason.clone(),
         };
     }
     if s.subject == PAUSE_SKIP_SUBJECT && s.reason.as_str() == PAUSE_RELEASE_UNPROVEN_REASON {
         return SkippedOut {
+            pid: s.pid,
             name: s.subject.clone(),
             reason: s.reason.clone(),
         };
@@ -2349,6 +2359,7 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
     if s.subject == MEMBER_STOP_SKIP_SUBJECT && s.reason.as_str() == MEMBER_STOP_UNAVAILABLE_REASON
     {
         return SkippedOut {
+            pid: s.pid,
             name: s.subject.clone(),
             reason: s.reason.clone(),
         };
@@ -2373,6 +2384,7 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
         )
     {
         return SkippedOut {
+            pid: s.pid,
             name: s.subject.clone(),
             reason: s.reason.clone(),
         };
@@ -2449,6 +2461,7 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
         DISCOVERY_UNAVAILABLE
     };
     SkippedOut {
+        pid: s.pid,
         name: if function || gated_null {
             s.subject.clone()
         } else {
@@ -2488,7 +2501,11 @@ fn physical_gap_category_requires_exact_internal_subject_and_description() {
                 "static probes detached and exact pairs reattached".to_string(),
             ),
         ] {
-            let projected = capture_skipped_out(&Skipped { subject, reason });
+            let projected = capture_skipped_out(&Skipped {
+                pid: None,
+                subject,
+                reason,
+            });
             assert_eq!(projected.name, "discovery subject");
             assert_eq!(projected.reason, "discovery unavailable");
             assert!(
@@ -2512,6 +2529,7 @@ fn run_tree_gaps_project_under_their_own_subject_with_finite_reasons() {
         RUN_TREE_MEMBERSHIP_UNKNOWN,
     ] {
         let projected = capture_skipped_out(&Skipped {
+            pid: None,
             subject: "run process tree".into(),
             reason: reason.into(),
         });
@@ -2526,6 +2544,7 @@ fn run_tree_gaps_project_under_their_own_subject_with_finite_reasons() {
         "anything else under this subject",
     ] {
         let projected = capture_skipped_out(&Skipped {
+            pid: None,
             subject: "run process tree".into(),
             reason: reason.into(),
         });
@@ -2543,6 +2562,7 @@ fn pause_arm_and_member_stop_gaps_project_named_without_target_data() {
         (MEMBER_STOP_SKIP_SUBJECT, MEMBER_STOP_UNAVAILABLE_REASON),
     ] {
         let projected = capture_skipped_out(&Skipped {
+            pid: None,
             subject: subject.into(),
             reason: (*reason).into(),
         });
@@ -2564,6 +2584,7 @@ fn pause_arm_and_member_stop_gaps_project_named_without_target_data() {
         (MEMBER_STOP_SKIP_SUBJECT, PAUSE_ARM_FAILED_REASON),
     ] {
         let projected = capture_skipped_out(&Skipped {
+            pid: None,
             subject: subject.into(),
             reason: reason.into(),
         });
@@ -2577,6 +2598,7 @@ fn pause_arm_and_member_stop_gaps_project_named_without_target_data() {
 #[test]
 fn pause_release_unproven_gap_projects_named_and_redacts_cross_subject() {
     let projected = capture_skipped_out(&Skipped {
+        pid: None,
         subject: PAUSE_SKIP_SUBJECT.into(),
         reason: (*PAUSE_RELEASE_UNPROVEN_REASON).into(),
     });
@@ -2584,6 +2606,37 @@ fn pause_release_unproven_gap_projects_named_and_redacts_cross_subject() {
     assert_eq!(projected.reason, *PAUSE_RELEASE_UNPROVEN_REASON);
     let json = serde_json::to_string(&projected).unwrap();
     assert!(!json.contains("discovery unavailable"), "{json}");
+}
+
+#[test]
+fn projection_passes_subject_pid_and_omits_it_when_absent() {
+    for (subject, reason) in [
+        (
+            "process view",
+            "a process in scope could not be retained or scanned before it changed",
+        ),
+        (
+            "live manifest getter hook",
+            "a manifest getter's process had no unique attached loader context",
+        ),
+    ] {
+        let projected = capture_skipped_out(&Skipped {
+            pid: Some(4242),
+            subject: subject.into(),
+            reason: reason.into(),
+        });
+        assert_eq!(projected.pid, Some(4242), "{subject}");
+        let json = serde_json::to_string(&projected).unwrap();
+        assert!(json.contains("\"pid\":4242"), "{json}");
+        let unpid = capture_skipped_out(&Skipped {
+            pid: None,
+            subject: subject.into(),
+            reason: reason.into(),
+        });
+        assert_eq!(unpid.pid, None, "{subject}");
+        let json = serde_json::to_string(&unpid).unwrap();
+        assert!(!json.contains("\"pid\""), "{json}");
+    }
     // The release row names no target data, and under any other
     // subject it fails closed to the generic pair.
     for (subject, reason) in [
@@ -2594,6 +2647,7 @@ fn pause_release_unproven_gap_projects_named_and_redacts_cross_subject() {
         (MEMBER_STOP_SKIP_SUBJECT, PAUSE_RELEASE_UNPROVEN_REASON),
     ] {
         let projected = capture_skipped_out(&Skipped {
+            pid: None,
             subject: subject.into(),
             reason: reason.into(),
         });
@@ -2608,6 +2662,7 @@ fn pause_release_unproven_gap_projects_named_and_redacts_cross_subject() {
 fn pause_release_unproven_gap_histogram_names_the_row_with_its_count() {
     let mut ev = tests::evidence();
     ev.skipped = vec![SkippedOut {
+        pid: None,
         name: PAUSE_SKIP_SUBJECT.into(),
         reason: (*PAUSE_RELEASE_UNPROVEN_REASON).into(),
     }];
@@ -2629,6 +2684,7 @@ fn pause_release_unproven_gap_histogram_names_the_row_with_its_count() {
 #[test]
 fn coverage_retired_gaps_project_under_their_own_subject_with_finite_reason() {
     let projected = capture_skipped_out(&Skipped {
+        pid: None,
         subject: COVERAGE_RETIRED_SUBJECT.into(),
         reason: COVERAGE_RETIRED_REASON.into(),
     });
@@ -2641,6 +2697,7 @@ fn coverage_retired_gaps_project_under_their_own_subject_with_finite_reason() {
         "anything else under this subject",
     ] {
         let projected = capture_skipped_out(&Skipped {
+            pid: None,
             subject: COVERAGE_RETIRED_SUBJECT.into(),
             reason: reason.into(),
         });
@@ -2672,6 +2729,7 @@ fn never_stop_gaps_project_to_finite_reasons_without_paths() {
         ),
     ] {
         let projected = capture_skipped_out(&Skipped {
+            pid: None,
             subject: subject.into(),
             reason: reason.into(),
         });
@@ -2742,6 +2800,7 @@ fn dropped_pass_gaps_project_to_a_schema_reason() {
     )]) {
         let (subject, reason) = reason;
         let projected = capture_skipped_out(&Skipped {
+            pid: None,
             subject: subject.into(),
             reason: reason.into(),
         });
@@ -8886,6 +8945,7 @@ pub(crate) mod tests {
             LEARNED_UNMARKED_REASON,
         ] {
             let projected = capture_skipped_out(&Skipped {
+                pid: None,
                 subject: LEARNED_SKIP_SUBJECT.into(),
                 reason: (*reason).into(),
             });
@@ -8901,6 +8961,7 @@ pub(crate) mod tests {
             "file learning is unavailable: fanotify_init failed (os error 1)",
         ] {
             let projected = capture_skipped_out(&Skipped {
+                pid: None,
                 subject: LEARNED_SKIP_SUBJECT.into(),
                 reason: reason.into(),
             });
@@ -9254,27 +9315,33 @@ pub(crate) mod tests {
 
         let skips = [
             Skipped {
+                pid: None,
                 subject: "/private/SUBJECT_PATH_SENTINEL".into(),
                 reason: "mapped /private/REASON_PATH_SENTINEL could not be read".into(),
             },
             Skipped {
+                pid: None,
                 subject: "pid 424242991".into(),
                 reason: "scanning pid 424242992: /proc/424242992/maps: ERROR_CHAIN_SENTINEL"
                     .into(),
             },
             Skipped {
+                pid: None,
                 subject: "/sys/fs/cgroup/CGROUP_SUBJECT_SENTINEL.scope".into(),
                 reason: "cgroup /sys/fs/cgroup/CGROUP_REASON_SENTINEL.scope failed".into(),
             },
             Skipped {
+                pid: None,
                 subject: "C_Sign".into(),
                 reason: "/private/ENTRY_REASON_SENTINEL.so was not pinned".into(),
             },
             Skipped {
+                pid: None,
                 subject: "/private/OVERLAY_SUBJECT_SENTINEL.so".into(),
                 reason: "mapping OVERLAY_KEY_SENTINEL was collapsed by the overlayfs + inode metadata + SHA-256 heuristic, which cannot prove physical identity across overlay instances; /private/OVERLAY_REASON_SENTINEL.so would not be probed".into(),
             },
             Skipped {
+                pid: None,
                 subject: "discovery subject".into(),
                 reason: crate::discovery::identity::AMBIGUOUS_REASON.into(),
             },
@@ -9543,6 +9610,7 @@ pub(crate) mod tests {
     fn a_null_table_entry_is_not_an_observation_loss() {
         let mut ev = evidence();
         ev.skipped = vec![SkippedOut {
+            pid: None,
             name: "C_GetFunctionStatus".into(),
             reason: "null pointer".into(),
         }];
@@ -9553,6 +9621,7 @@ pub(crate) mod tests {
 
         let mut ev = evidence();
         ev.skipped = vec![SkippedOut {
+            pid: None,
             name: "C_Sign".into(),
             reason: ENTRY_UNAVAILABLE.into(),
         }];
@@ -10019,6 +10088,7 @@ pub(crate) mod tests {
             |e: &mut Evidence| e.discovery.module_ambiguous = 1,
             |e: &mut Evidence| {
                 e.discovery.modules_skipped.push(SkippedOut {
+                    pid: None,
                     name: "/opt/x.so".into(),
                     reason: "capacity".into(),
                 })
@@ -10027,6 +10097,7 @@ pub(crate) mod tests {
             // but is only partially covered (G-03).
             |e: &mut Evidence| {
                 e.discovery.modules_skipped.push(SkippedOut {
+                    pid: None,
                     name: "/opt/grown.so".into(),
                     reason: GROWTH_OMISSION_RECORD.into(),
                 })
@@ -10094,6 +10165,7 @@ pub(crate) mod tests {
             .iter()
             .map(|reason| {
                 capture_skipped_out(&crate::discovery::scan::Skipped {
+                    pid: None,
                     subject: "/PRIVATE_PROVIDER_PATH".into(),
                     reason: (*reason).into(),
                 })
@@ -10144,6 +10216,7 @@ pub(crate) mod tests {
         for (reason, public) in reasons {
             let mut ev = evidence();
             ev.skipped = vec![capture_skipped_out(&Skipped {
+                pid: None,
                 subject: "/private/provider.so".into(),
                 reason: reason.into(),
             })];
@@ -10709,6 +10782,7 @@ pub(crate) mod tests {
         ev.discovery.uncorroborated = 2;
         ev.discovery.module_ambiguous = 3;
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/x.so".into(),
             reason: "capacity".into(),
         });
@@ -10749,6 +10823,7 @@ pub(crate) mod tests {
         ev.semantic_unverified_slots = 68;
         ev.discovery.conflicts = 1;
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/x.so".into(),
             reason: "capacity".into(),
         });
@@ -10808,15 +10883,18 @@ pub(crate) mod tests {
             "/snap/snapd-desktop-integration/391/gnome-platform/usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.5",
         ] {
             ev.discovery.modules_skipped.push(SkippedOut {
+                pid: None,
                 name: name.into(),
                 reason: PROXY_AWAITING.into(),
             });
         }
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-trust.so".into(),
             reason: TRUST_CAPACITY.into(),
         });
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/snap/firefox/9057/usr/lib/firefox/libsoftokn3.so".into(),
             reason: SNAP_CAPACITY.into(),
         });
@@ -10847,6 +10925,7 @@ pub(crate) mod tests {
             "/snap/snapd-desktop-integration/391/gnome-platform/usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.5",
         ] {
             ev.discovery.modules_skipped.push(SkippedOut {
+                pid: None,
                 name: name.into(),
                 reason: PROXY_AWAITING.into(),
             });
@@ -10883,11 +10962,13 @@ pub(crate) mod tests {
         let mut ev = evidence();
         for name in ["/opt/liba.so", "/opt/liba.so"] {
             ev.discovery.modules_skipped.push(SkippedOut {
+                pid: None,
                 name: name.into(),
                 reason: FIRST.into(),
             });
         }
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/libb.so".into(),
             reason: SECOND.into(),
         });
@@ -10917,11 +10998,13 @@ pub(crate) mod tests {
         let mut ev = evidence();
         for name in ["/opt/liba.so", "/opt/liba.so"] {
             ev.discovery.modules_skipped.push(SkippedOut {
+                pid: None,
                 name: name.into(),
                 reason: PROXY_AWAITING.into(),
             });
         }
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/x.so".into(),
             reason: "capacity".into(),
         });
@@ -10951,6 +11034,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         for name in ["/opt/liba.so", "/opt/libb.so"] {
             ev.discovery.modules_skipped.push(SkippedOut {
+                pid: None,
                 name: name.into(),
                 reason: PROXY_AWAITING.into(),
             });
@@ -10975,6 +11059,7 @@ pub(crate) mod tests {
     fn concise_profile_summary_names_refused_provider_with_remedy() {
         let mut ev = evidence();
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/refused.so".into(),
             reason: "capacity".into(),
         });
@@ -11052,6 +11137,7 @@ pub(crate) mod tests {
         }
         fn refused(module: &str, reason: &str) -> SkippedOut {
             SkippedOut {
+                pid: None,
                 name: module.into(),
                 reason: reason.into(),
             }
@@ -11310,10 +11396,12 @@ pub(crate) mod tests {
     #[test]
     fn skipped_discovery_subjects_render_as_unavailable_steps() {
         let subject = || SkippedOut {
+            pid: None,
             name: "discovery subject".into(),
             reason: "discovery unavailable".into(),
         };
         let function = || SkippedOut {
+            pid: None,
             name: "C_Sign".into(),
             reason: "function entry unavailable".into(),
         };
@@ -11366,15 +11454,18 @@ pub(crate) mod tests {
         ev.skipped = vec![
             // Two truly generic rows stay in the bucket.
             SkippedOut {
+                pid: None,
                 name: "discovery subject".into(),
                 reason: "discovery unavailable".into(),
             },
             SkippedOut {
+                pid: None,
                 name: "discovery subject".into(),
                 reason: "discovery unavailable".into(),
             },
             // One named product-limit row: still bucket-counted (kept).
             SkippedOut {
+                pid: None,
                 name: "discovery subject".into(),
                 reason: "loader context capacity 256 is exhausted".into(),
             },
@@ -11390,6 +11481,7 @@ pub(crate) mod tests {
             "no unique attached loader context",
         ] {
             ev.skipped.push(SkippedOut {
+                pid: None,
                 name: "discovery subject".into(),
                 reason: reason.into(),
             });
@@ -11612,6 +11704,7 @@ pub(crate) mod tests {
                 }
                 "learned-file row present" => {
                     ev.skipped = vec![SkippedOut {
+                        pid: None,
                         name: "learned provider file".into(),
                         reason: LEARNED_FIRST_RUN_REASON.into(),
                     }];
@@ -11662,6 +11755,7 @@ pub(crate) mod tests {
     fn retry_total_in_default_text_breakdown_under_verbose() {
         let mut ev = evidence();
         ev.skipped = vec![SkippedOut {
+            pid: None,
             name: "discovery subject".into(),
             reason: "discovery unavailable".into(),
         }];
@@ -11695,6 +11789,7 @@ pub(crate) mod tests {
         // Empty maps render no fragment.
         let mut ev = evidence();
         ev.skipped = vec![SkippedOut {
+            pid: None,
             name: "discovery subject".into(),
             reason: "discovery unavailable".into(),
         }];
@@ -11731,6 +11826,7 @@ pub(crate) mod tests {
     fn verbose_drops_the_dominant_class_fragment() {
         let mut ev = evidence();
         ev.skipped = vec![SkippedOut {
+            pid: None,
             name: "discovery subject".into(),
             reason: "discovery unavailable".into(),
         }];
@@ -11962,6 +12058,7 @@ pub(crate) mod tests {
         const REMEDY: &str = "the command loaded its provider before probes attached; \
                               rerun with --pause auto";
         let subject = || SkippedOut {
+            pid: None,
             name: "discovery subject".into(),
             reason: "discovery unavailable".into(),
         };
@@ -12551,6 +12648,7 @@ pub(crate) mod tests {
         ev.semantic_unverified_slots = 68;
         ev.discovery.conflicts = 1;
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/x.so".into(),
             reason: "capacity".into(),
         });
@@ -12757,12 +12855,14 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.discovery.modules_skipped = vec![
             SkippedOut {
+                pid: None,
                 name: "/opt/new.so".into(),
                 reason: "module needs 3 more; only 512 attach slots are available; 511 are in \
                          use - refusing to attach a prefix"
                     .into(),
             },
             SkippedOut {
+                pid: None,
                 name: "/opt/grown.so".into(),
                 reason: GROWTH_OMISSION_RECORD.into(),
             },
@@ -12802,10 +12902,12 @@ pub(crate) mod tests {
              no room for fresh semantic cells; 2112 of 2112 attach slots are in use \
              (2044 active, 68 retired)";
         let omission = || SkippedOut {
+            pid: None,
             name: "/opt/p.so".into(),
             reason: GROWTH_OMISSION_RECORD.into(),
         };
         let lowering = || SkippedOut {
+            pid: None,
             name: "/opt/p.so".into(),
             reason: LOWERING_RECORD.into(),
         };
@@ -12829,6 +12931,7 @@ pub(crate) mod tests {
         // "partially covered"; only the count fragment dedupes.)
         let out = summary(vec![
             SkippedOut {
+                pid: None,
                 name: "/opt/p.so".into(),
                 reason: "module needs 68 more; only 512 attach slots are available; 480 are in \
                      use - refusing to attach a prefix"
@@ -12858,6 +12961,7 @@ pub(crate) mod tests {
     fn scope_summary_names_a_refused_module_with_its_hint() {
         let mut ev = evidence();
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/p11-kit-trust.so".into(),
             reason: "module needs 68 more; only 512 attach slots are available; 480 are in use \
                  (480 active, 0 retired; held by /opt/other.so 480) - refusing to attach a prefix"
@@ -13081,6 +13185,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.discovery.modules = vec![discovered_fixture()];
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/partial.so".into(),
             reason: "2 of 67 template tables attached; calls through the others are not counted (closure_prefix)".into(),
         });
@@ -13141,6 +13246,7 @@ pub(crate) mod tests {
     fn scope_summary_names_a_partially_covered_module() {
         let mut ev = evidence();
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/grown.so".into(),
             reason: GROWTH_OMISSION_RECORD.into(),
         });
@@ -13176,6 +13282,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.discovery.modules.push(trust);
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/libp11-kit.so".into(),
             reason: format!(
                 "module needs 6530 more; only 512 attach slots are available; 68 are in use \
@@ -13224,6 +13331,7 @@ pub(crate) mod tests {
     fn scope_summary_names_a_prefix_admitted_closure_array() {
         let mut ev = evidence();
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/p11-kit-client.so".into(),
             reason: "4 of 64 template tables attached; calls through the others are not counted (closure_prefix)"
                 .into(),
@@ -13277,6 +13385,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.discovery.modules = vec![layer, backend];
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/libp11-kit.so".into(),
             reason: "3 of 64 template tables attached; calls through the others are not counted (closure_prefix)"
                 .into(),
@@ -13315,6 +13424,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.discovery.modules = vec![layer, backend];
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/libforward.so".into(),
             reason: "3 of 64 template tables attached; calls through the others are not counted (closure_prefix)"
                 .into(),
@@ -13356,6 +13466,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.discovery.modules = vec![layer, backend];
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/libforward.so".into(),
             reason: "3 of 64 template tables attached; calls through the others are not counted (closure_prefix)"
                 .into(),
@@ -13534,6 +13645,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.discovery.modules = vec![layer, backend];
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/libforward.so".into(),
             reason: format!(
                 "module needs 5966 more; only 512 attach slots are available - refusing to attach a prefix of its 67 lookalike function tables {}",
@@ -13611,6 +13723,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.discovery.modules = vec![layer];
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/libforward.so".into(),
             reason: "3 of 64 template tables attached; calls through the others are not counted (closure_prefix)"
                 .into(),
@@ -13794,6 +13907,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.discovery.modules = vec![layer, unrelated];
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/libbackend.so".into(),
             reason: "module needs 100 more; only 512 attach slots are available; 412 are in use \
                  (412 active, 0 retired) - refusing to attach a prefix; to capture one provider, \
@@ -13907,6 +14021,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.discovery.modules = vec![layer];
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/libforward.so".into(),
             reason: "3 of 64 template tables attached; calls through the others are not counted (closure_prefix)"
                 .into(),
@@ -14045,6 +14160,7 @@ pub(crate) mod tests {
         ev.discovery.modules = vec![layer, backend];
         ev.discovery.forwarding_declared = vec![ModuleId(7)];
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/libother.so".into(),
             reason: "module needs 100 more; only 512 attach slots are available; 412 are in use \
                  (412 active, 0 retired) - refusing to attach a prefix; to capture one provider, \
@@ -14413,6 +14529,7 @@ pub(crate) mod tests {
     fn scope_summary_names_a_prefix_admitted_provider() {
         let mut ev = evidence();
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/mixed.so".into(),
             reason: "100 of 150 endpoints attached; calls through the others are not counted (provider_prefix)"
                 .into(),
@@ -14439,6 +14556,7 @@ pub(crate) mod tests {
     fn scope_summary_names_a_function_partial_provider() {
         let mut ev = evidence();
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/trust.so".into(),
             reason: "40 of 68 endpoints attached; calls through the others are not counted (provider_partial)"
                 .into(),
@@ -14464,6 +14582,7 @@ pub(crate) mod tests {
     fn scope_summary_treats_holder_path_naming_provider_prefix_as_whole_refusal() {
         let mut ev = evidence();
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/crowded.so".into(),
             reason: "module needs 150 more; only 512 attach slots are available; 400 are in use \
                  (400 active, 0 retired; held by /opt/(provider_prefix)/lib.so 400) - refusing to attach \
@@ -14932,6 +15051,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.discovery.modules.clear();
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/libp11-kit.so".into(),
             reason: format!(
                 "module needs 6530 more; only 512 attach slots are available; 0 are in use \
@@ -14960,6 +15080,7 @@ pub(crate) mod tests {
     fn scope_summary_names_a_refused_closure_array_above_quiet_providers() {
         let mut ev = evidence();
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/libp11-kit.so".into(),
             reason: format!(
                 "module needs 6530 more; only 512 attach slots are available; 68 are in use \
@@ -14990,6 +15111,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         for index in 0..7 {
             ev.discovery.modules_skipped.push(SkippedOut {
+                pid: None,
                 name: format!("/opt/refused{index}.so"),
                 reason: "module needs 1 more".into(),
             });
@@ -15016,6 +15138,7 @@ pub(crate) mod tests {
     fn concise_module_gaps_name_refused_providers_before_proxy_closures() {
         let mut ev = evidence();
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.8".into(),
             reason: format!(
                 "a proxy closure array in a detailed capture attaches only its published tables, \
@@ -15035,6 +15158,7 @@ pub(crate) mod tests {
             ),
         ] {
             ev.discovery.modules_skipped.push(SkippedOut {
+                pid: None,
                 name: name.into(),
                 reason: need.into(),
             });
@@ -15065,6 +15189,7 @@ pub(crate) mod tests {
     fn verbose_module_gaps_name_refused_providers_before_proxy_closures() {
         let mut ev = evidence();
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/proxy.so".into(),
             reason: format!(
                 "a proxy closure array in a detailed capture attaches only its published tables, \
@@ -15074,6 +15199,7 @@ pub(crate) mod tests {
             ),
         });
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/refused.so".into(),
             reason: "module needs 68 more; only 512 attach slots are available".into(),
         });
@@ -15099,6 +15225,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         for tables in [67, 12] {
             ev.discovery.modules_skipped.push(SkippedOut {
+                pid: None,
                 name: "/usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.8".into(),
                 reason: format!(
                     "a proxy closure array in a detailed capture attaches only its published \
@@ -15134,6 +15261,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         for _ in 0..3 {
             ev.discovery.modules_skipped.push(SkippedOut {
+                pid: None,
                 name: "/opt/dup.so".into(),
                 reason: "module needs 68 more; only 512 attach slots are available".into(),
             });
@@ -15391,6 +15519,7 @@ pub(crate) mod tests {
             // any other entry skip is.
             |e: &mut Evidence| {
                 e.skipped.push(SkippedOut {
+                    pid: None,
                     name: "C_X".into(),
                     reason: ENTRY_UNAVAILABLE.into(),
                 })
@@ -16352,12 +16481,14 @@ pub(crate) mod tests {
             }),
             ("1 provider file not watched", |e| {
                 e.discovery.modules_skipped.push(SkippedOut {
+                    pid: None,
                     name: "/opt/x.so".into(),
                     reason: "capacity".into(),
                 });
             }),
             ("1 provider file partially covered", |e| {
                 e.discovery.modules_skipped.push(SkippedOut {
+                    pid: None,
                     name: "/opt/grown.so".into(),
                     reason: GROWTH_OMISSION_RECORD.into(),
                 });
@@ -16992,6 +17123,7 @@ pub(crate) mod tests {
         let mut table = decode_fedora_table(&fedora_shaped_snapshot());
         let moved = table.entries.pop().expect("68 decoded entries");
         table.unpinned.push(Skipped {
+            pid: None,
             subject: moved.name.to_string(),
             reason: "/lib/dep.so could not be reconciled to a comparable pinned object; \
                      entry was not attached"
@@ -18119,6 +18251,7 @@ pub(crate) mod tests {
         // `evidence.deep_scan_selection`, never in the reason.
         let mut ev = evidence();
         ev.skipped = vec![capture_skipped_out(&Skipped {
+            pid: None,
             subject: "system".into(),
             reason: "3 processes in scope; discovery selected 1 for deep scanning by provider rarity (limit 1); unselected processes may contain undiscovered providers".into(),
         })];
@@ -19733,10 +19866,12 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.skipped = vec![
             SkippedOut {
+                pid: None,
                 name: "discovery subject".into(),
                 reason: "discovery unavailable".into(),
             },
             SkippedOut {
+                pid: None,
                 name: "discovery subject".into(),
                 reason: "discovery unavailable".into(),
             },
@@ -19797,6 +19932,7 @@ pub(crate) mod tests {
     fn concise_retry_total_matches_json_breakdown_sum() {
         let mut ev = evidence();
         ev.skipped = vec![SkippedOut {
+            pid: None,
             name: "discovery subject".into(),
             reason: "discovery unavailable".into(),
         }];
@@ -19833,10 +19969,12 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.skipped = vec![
             SkippedOut {
+                pid: None,
                 name: "discovery subject".into(),
                 reason: "discovery unavailable".into(),
             },
             SkippedOut {
+                pid: None,
                 name: "discovery subject".into(),
                 reason: "discovery unavailable".into(),
             },
@@ -19982,6 +20120,7 @@ pub(crate) mod tests {
     #[test]
     fn identity_refusals_survive_the_missed_provider_summary() {
         let subject = || SkippedOut {
+            pid: None,
             name: "discovery subject".into(),
             reason: "discovery unavailable".into(),
         };
@@ -20015,6 +20154,7 @@ pub(crate) mod tests {
         clean.verdict();
         assert!(clean.gap_classes.observation.causes.is_empty());
         let internal = Skipped {
+            pid: None,
             subject: "process view".into(),
             reason: "capture process-view capacity 256 was exhausted; remaining generations were not scanned".into(),
         };
@@ -20114,6 +20254,7 @@ pub(crate) mod tests {
         ];
         for (subject, reason, public) in &internals {
             let projected = capture_skipped_out(&Skipped {
+                pid: None,
                 subject: (*subject).into(),
                 reason: (*reason).into(),
             });
@@ -20125,6 +20266,7 @@ pub(crate) mod tests {
             .iter()
             .map(|(subject, reason, _)| {
                 capture_skipped_out(&Skipped {
+                    pid: None,
                     subject: (*subject).into(),
                     reason: (*reason).into(),
                 })
@@ -20170,6 +20312,7 @@ pub(crate) mod tests {
         use crate::discovery::engine::{WORK_INTERVAL_GAP_REASON, WORK_INTERVAL_GAP_SUBJECT};
         use crate::discovery::scan::Skipped;
         let internal = Skipped {
+            pid: None,
             subject: WORK_INTERVAL_GAP_SUBJECT.into(),
             reason: WORK_INTERVAL_GAP_REASON.into(),
         };
@@ -20236,6 +20379,7 @@ pub(crate) mod tests {
         ];
         for (subject, reason) in &internals {
             let projected = capture_skipped_out(&Skipped {
+                pid: None,
                 subject: (*subject).into(),
                 reason: (*reason).into(),
             });
@@ -20250,6 +20394,7 @@ pub(crate) mod tests {
             .iter()
             .map(|(subject, reason)| {
                 capture_skipped_out(&Skipped {
+                    pid: None,
                     subject: (*subject).into(),
                     reason: (*reason).into(),
                 })
@@ -20300,6 +20445,7 @@ pub(crate) mod tests {
         ];
         for (subject, reason) in &internals {
             let projected = capture_skipped_out(&Skipped {
+                pid: None,
                 subject: (*subject).into(),
                 reason: (*reason).into(),
             });
@@ -20314,6 +20460,7 @@ pub(crate) mod tests {
             .iter()
             .map(|(subject, reason)| {
                 capture_skipped_out(&Skipped {
+                    pid: None,
                     subject: (*subject).into(),
                     reason: (*reason).into(),
                 })
@@ -20390,6 +20537,7 @@ pub(crate) mod tests {
         ];
         for (subject, reason) in &internals {
             let projected = capture_skipped_out(&Skipped {
+                pid: None,
                 subject: (*subject).into(),
                 reason: (*reason).into(),
             });
@@ -20404,6 +20552,7 @@ pub(crate) mod tests {
             .iter()
             .map(|(subject, reason)| {
                 capture_skipped_out(&Skipped {
+                    pid: None,
                     subject: (*subject).into(),
                     reason: (*reason).into(),
                 })
@@ -20459,6 +20608,7 @@ pub(crate) mod tests {
         ];
         for (subject, reason) in &internals {
             let projected = capture_skipped_out(&Skipped {
+                pid: None,
                 subject: (*subject).into(),
                 reason: (*reason).into(),
             });
@@ -20473,6 +20623,7 @@ pub(crate) mod tests {
             .iter()
             .map(|(subject, reason)| {
                 capture_skipped_out(&Skipped {
+                    pid: None,
                     subject: (*subject).into(),
                     reason: (*reason).into(),
                 })
@@ -20523,6 +20674,7 @@ pub(crate) mod tests {
         }
         for (subject, reason) in &internals {
             let projected = capture_skipped_out(&Skipped {
+                pid: None,
                 subject: subject.clone(),
                 reason: reason.clone(),
             });
@@ -20534,6 +20686,7 @@ pub(crate) mod tests {
         }
         // A function subject keeps its entry row even with a ceiling reason.
         let kept = capture_skipped_out(&Skipped {
+            pid: None,
             subject: "C_Sign".into(),
             reason: CEILING.into(),
         });
@@ -20545,6 +20698,7 @@ pub(crate) mod tests {
             .iter()
             .map(|(subject, reason)| {
                 capture_skipped_out(&Skipped {
+                    pid: None,
                     subject: subject.clone(),
                     reason: reason.clone(),
                 })
@@ -20584,6 +20738,7 @@ pub(crate) mod tests {
         ];
         for (subject, reason) in &internals {
             let projected = capture_skipped_out(&Skipped {
+                pid: None,
                 subject: (*subject).into(),
                 reason: (*reason).into(),
             });
@@ -20598,6 +20753,7 @@ pub(crate) mod tests {
             .iter()
             .map(|(subject, reason)| {
                 capture_skipped_out(&Skipped {
+                    pid: None,
                     subject: (*subject).into(),
                     reason: (*reason).into(),
                 })
@@ -20672,6 +20828,7 @@ pub(crate) mod tests {
         ];
         for (subject, reason) in &internals {
             let projected = capture_skipped_out(&Skipped {
+                pid: None,
                 subject: (*subject).into(),
                 reason: (*reason).into(),
             });
@@ -20686,6 +20843,7 @@ pub(crate) mod tests {
             .iter()
             .map(|(subject, reason)| {
                 capture_skipped_out(&Skipped {
+                    pid: None,
                     subject: (*subject).into(),
                     reason: (*reason).into(),
                 })
@@ -20724,6 +20882,7 @@ pub(crate) mod tests {
             ),
         ] {
             let projected = capture_skipped_out(&Skipped {
+                pid: None,
                 subject: subject.into(),
                 reason: reason.into(),
             });
@@ -20743,6 +20902,7 @@ pub(crate) mod tests {
             ),
         ] {
             let projected = capture_skipped_out(&Skipped {
+                pid: None,
                 subject: subject.into(),
                 reason: reason.into(),
             });
@@ -20764,6 +20924,7 @@ pub(crate) mod tests {
         use crate::discovery::scan::Skipped;
         let finite = "discovery deep-scan selection was capped; unselected processes may contain undiscovered providers";
         let internal = Skipped {
+            pid: None,
             subject: "system".into(),
             reason: "358 processes in scope; discovery selected 234 for deep scanning by provider rarity (limit 256); unselected processes may contain undiscovered providers".into(),
         };
@@ -21553,6 +21714,7 @@ pub(crate) mod tests {
         let facts = CaptureFacts {
             discovery: DiscoveryEvidence {
                 modules_skipped: vec![SkippedOut {
+                    pid: None,
                     name: "/opt/p11.so".into(),
                     reason: "whole refusal: needs 12 slots, 4 free".into(),
                 }],
@@ -21590,6 +21752,7 @@ pub(crate) mod tests {
         let facts = CaptureFacts {
             discovery: DiscoveryEvidence {
                 modules_skipped: vec![SkippedOut {
+                    pid: None,
                     name: "/opt/p11.so".into(),
                     reason: "whole refusal: needs 12 slots, 4 free".into(),
                 }],
@@ -21622,6 +21785,7 @@ pub(crate) mod tests {
         let facts = CaptureFacts {
             discovery: DiscoveryEvidence {
                 modules_skipped: vec![SkippedOut {
+                    pid: None,
                     name: "/opt/proxy/libproxy.so".into(),
                     reason: reason.into(),
                 }],
@@ -21974,6 +22138,7 @@ pub(crate) mod tests {
         ev.semantic_unverified_slots = 68;
         ev.discovery.conflicts = 1;
         ev.discovery.modules_skipped.push(SkippedOut {
+            pid: None,
             name: "/opt/x.so".into(),
             reason: "capacity".into(),
         });
@@ -22067,6 +22232,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.skipped = (0..skipped)
             .map(|i| SkippedOut {
+                pid: None,
                 name: format!("skipped-{i:05}"),
                 reason: format!("reason-{i:05}"),
             })

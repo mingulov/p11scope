@@ -1405,6 +1405,7 @@ fn carried_fix4_table_coverage_flags_are_asymmetric() {
     // Unpinned records: same asymmetry.
     let mut carrier_unpinned = fix3_two_table_module(key, Some(0));
     carrier_unpinned.tables[0].unpinned = vec![Skipped {
+        pid: None,
         subject: "C_GetSlotList".into(),
         reason: "fixture unpinned record".into(),
     }];

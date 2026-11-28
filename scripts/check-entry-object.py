@@ -266,10 +266,17 @@ def capture_pointer(pointer, offset):
     return ("owned", pointer[1], pointer[2]+offset) if pointer[0] == "owned" else ("stack", pointer[1]+offset)
 
 
-def forget_owned(state, owner=None, offset=0, size=0x1000):
+def forget_owned(state, owner=None, offset=None, size=None):
     for key in list(state):
-        if (isinstance(key, tuple) and key[0] == "owned_word" and (owner is None or key[1] == owner)
-                and key[2] < offset+size and offset < key[2]+key[3]):
+        if not (isinstance(key, tuple) and key[0] == "owned_word"):
+            continue
+        if owner is not None and key[1] != owner:
+            continue
+        if offset is None:
+            # No range: kill the row (or every row). Unbounded:
+            # rows live past any fixed cap.
+            del state[key]
+        elif key[2] < offset + size and offset < key[2] + key[3]:
             del state[key]
 
 

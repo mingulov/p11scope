@@ -143,6 +143,113 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                 self.assertNotIn(("stack", -128, 8), after,
                                  f"{helper} kept a disjoint cell")
 
+    def test_buffer_byte_boundaries_kill_exactly_footprint(self):
+        # Ruling: a resolved buffer kills ONLY [base, base+size)
+        # (half-open exact); a write touching any byte of a cell
+        # kills the whole cell; size 0 kills nothing; the page
+        # cap is precise and cap+1 kills all.
+        def run(helper, r1, r2, cells):
+            made = consumer("_SeedCaller", helper)
+            state = dict(cells)
+            state.update({"r1": r1, "r2": r2, "r10": ("stack", 0)})
+            return made.step(1, state)
+
+        below = ("stack", -72, 8)
+        above = ("stack", -56, 8)
+        # Adjacent cells survive on both sides.
+        with self.subTest(adjacent="both"):
+            after = run("call 0x70", ("stack", -64), ("constant", 8),
+                        {below: ("constant", 1),
+                         above: ("constant", 2)})
+            self.assertIn(below, after, "adjacent-below cell died")
+            self.assertIn(above, after, "adjacent-above cell died")
+        # One-byte overlaps kill at each end.
+        with self.subTest(overlap="first-byte"):
+            after = run("call 0x70", ("stack", -72), ("constant", 1),
+                        {below: ("constant", 1)})
+            self.assertNotIn(below, after, "one-byte overlap survived")
+        with self.subTest(overlap="last-byte"):
+            after = run("call 0x70", ("stack", -65), ("constant", 8),
+                        {below: ("constant", 1)})
+            self.assertNotIn(below, after, "one-byte overlap survived")
+        # Size 0 kills nothing, even a containing cell.
+        with self.subTest(size=0):
+            after = run("call 0x70", ("stack", -64), ("constant", 0),
+                        {below: ("constant", 1),
+                         ("stack", -64, 8): ("constant", 2),
+                         above: ("constant", 3)})
+            self.assertIn(below, after, "size 0 killed a cell")
+            self.assertIn(("stack", -64, 8), after, "size 0 killed a cell")
+            self.assertIn(above, after, "size 0 killed a cell")
+        # The page cap stays precise (other domains survive);
+        # cap+1 kills everything reachable.
+        with self.subTest(size="cap"):
+            after = run("call 0x70", ("stack", -64),
+                        ("constant", 0x1000),
+                        {below: ("constant", 1),
+                         ("owned_word", 77, 0, 8): ("scalar", 6, 64),
+                         ("event_slot",): ("low", ("uprobe", "synth"))})
+            self.assertNotIn(below, after, "cap footprint survived")
+            self.assertIn(("owned_word", 77, 0, 8), after,
+                          "cap-precise stack write killed owned")
+            self.assertIn(("event_slot",), after,
+                          "cap-precise stack write killed event")
+        with self.subTest(size="cap+1"):
+            after = run("call 0x70", ("stack", -64),
+                        ("constant", 0x1001),
+                        {below: ("constant", 1),
+                         above: ("constant", 2),
+                         ("owned_word", 77, 0, 8): ("scalar", 6, 64),
+                         ("event_slot",): ("low", ("uprobe", "synth"))})
+            self.assertNotIn(below, after, "cap+1 kept stack")
+            self.assertNotIn(above, after, "cap+1 kept stack")
+            self.assertIn(("owned_word", 77, 0, 8), after,
+                          "cap+1 stack write killed owned")
+            self.assertIn(("event_slot",), after,
+                          "cap+1 stack write killed event")
+
+    def test_buffer_owned_event_boundaries_kill_exactly_footprint(self):
+        # The ruling's precision covers owned and event buffer
+        # destinations identically (half-open exact, size 0 clean).
+        def run(cls, helper, r1, r2, cells):
+            made = consumer(cls, helper)
+            state = dict(cells)
+            state.update({"r1": r1, "r2": r2, "r10": ("stack", 0)})
+            return made.step(1, state)
+
+        with self.subTest(domain="owned", shape="adjacent"):
+            after = run("_OwnedCaller", "call 0x70", ("owned", 77, 0),
+                        ("constant", 8),
+                        {("owned_word", 77, 8, 8): ("scalar", 6, 64)})
+            self.assertIn(("owned_word", 77, 8, 8), after,
+                          "adjacent owned word died")
+        with self.subTest(domain="owned", shape="overlap"):
+            after = run("_OwnedCaller", "call 0x70", ("owned", 77, 0),
+                        ("constant", 9),
+                        {("owned_word", 77, 8, 8): ("scalar", 6, 64)})
+            self.assertNotIn(("owned_word", 77, 8, 8), after,
+                             "one-byte owned overlap survived")
+        with self.subTest(domain="owned", shape="size-0"):
+            after = run("_OwnedCaller", "call 0x70", ("owned", 77, 0),
+                        ("constant", 0),
+                        {("owned_word", 77, 0, 8): ("scalar", 6, 64)})
+            self.assertIn(("owned_word", 77, 0, 8), after,
+                          "size 0 killed an owned word")
+        with self.subTest(domain="event", shape="overlap"):
+            made = consumer("_SeedCaller", "call 0x70")
+            state = {("event_slot",): ("low", ("uprobe", "synth")),
+                     "r1": ("event", 0x60), "r2": ("constant", 16),
+                     "r10": ("stack", 0)}
+            self.assertNotIn(("event_slot",), made.step(1, state),
+                             "overlapping event write kept the slot")
+        with self.subTest(domain="event", shape="disjoint"):
+            made = consumer("_SeedCaller", "call 0x70")
+            state = {("event_slot",): ("low", ("uprobe", "synth")),
+                     "r1": ("event", 0x0), "r2": ("constant", 8),
+                     "r10": ("stack", 0)}
+            self.assertIn(("event_slot",), made.step(1, state),
+                          "disjoint event write killed the slot")
+
     def test_seed_dies_at_unlisted_call_and_buffer(self):
         # Seed markers mirror stack verdicts: an unlisted internal
         # call with a frame argument and any buffer helper kill them.

@@ -65,6 +65,10 @@ pub(super) struct Unknowns {
     pub edges_without_mechanisms: u64,
     pub mechanisms_unnamed: u64,
     pub mechanisms_unknown_primitive: u64,
+    /// Observed-use mechanism rows dropped for a missing or
+    /// non-numeric mechanism id, summed over live, folded and
+    /// profile rows.
+    pub mechanisms_skipped_invalid_id: u64,
     pub keys_unknown_size: u64,
     pub keys_unknown_type: u64,
     pub keys_unjoinable: u64,

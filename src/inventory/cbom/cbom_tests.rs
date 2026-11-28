@@ -3079,3 +3079,221 @@ fn cbom_out_write_failure_saves_the_document_to_recovery() {
         );
     }
 }
+
+fn profile_v3_document(mechanisms: Value) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "schema": "p11scope/observed-profile/v3",
+        "capture": {
+            "mode": "profile",
+            "start": "2026-11-07T00:00:00Z",
+            "end": "2026-11-07T00:01:00Z",
+            "modules": [
+                {"path": "/lib/p.so", "dev": [8, 1], "ino": 7,
+                 "sha256": "d".repeat(64), "build_id": null}
+            ]
+        },
+        "evidence": {"completeness": "PARTIAL"},
+        "functions": [],
+        "mechanisms": mechanisms,
+        "sessions": {}, "logins": {}, "templates": {"operations": []}, "cgroups": []
+    }))
+    .unwrap()
+}
+
+/// 139-F1 twin: profile-v3 mechanism rows carry their display name;
+/// the projection keeps the row's name exactly like the edge fold,
+/// and only truly nameless ids count as unnamed.
+#[test]
+fn projection_profile_v3_mechanism_rows_keep_their_names() {
+    let bytes = profile_v3_document(json!([
+        {"mechanism": 4231, "mechanism_hex": "0x1087", "registered": true,
+         "name": "CKM_AES_GCM", "ops": ["encrypt"], "calls": 5, "errors": 1},
+        {"mechanism": 4231, "mechanism_hex": "0x1087", "registered": true,
+         "name": "CKM_AES_GCM", "ops": ["decrypt"], "calls": 7, "errors": 0},
+        {"mechanism": 4240, "mechanism_hex": "0x1090", "registered": true,
+         "name": "CKM_FUTURE_MECHANISM", "ops": ["frobnicate"], "calls": 2, "errors": 0},
+        {"mechanism": 4240, "mechanism_hex": "0x1090", "registered": true,
+         "ops": ["frobnicate"], "calls": 3, "errors": 0},
+        {"mechanism": 4241, "mechanism_hex": "0x1091", "registered": true,
+         "ops": ["digest"], "calls": 1, "errors": 0},
+        {"mechanism": 4241, "mechanism_hex": "0x1091", "registered": true,
+         "name": "CKM_SHA256", "ops": ["digest"], "calls": 4, "errors": 0},
+        {"mechanism": 1, "mechanism_hex": "0x1", "registered": true,
+         "ops": ["digest"], "calls": 3, "errors": 0}
+    ]));
+    let projection = parse_input(&bytes).unwrap();
+    assert_eq!(projection.mechanisms.len(), 4);
+    let gcm = projection
+        .mechanisms
+        .iter()
+        .find(|mechanism| mechanism.id == 4231)
+        .expect("the unioned id");
+    assert_eq!(gcm.name.as_deref(), Some("CKM_AES_GCM"));
+    assert_eq!(gcm.calls, 12);
+    assert_eq!(gcm.errors, 1);
+    assert_eq!(gcm.operations, vec!["decrypt", "encrypt"]);
+    assert_eq!(gcm.rows, 2);
+    let future = projection
+        .mechanisms
+        .iter()
+        .find(|mechanism| mechanism.id == 4240)
+        .expect("the named-then-nameless id");
+    assert_eq!(future.name.as_deref(), Some("CKM_FUTURE_MECHANISM"));
+    assert_eq!(future.calls, 5);
+    assert_eq!(future.rows, 2);
+    let filled = projection
+        .mechanisms
+        .iter()
+        .find(|mechanism| mechanism.id == 4241)
+        .expect("the nameless-then-named id");
+    assert_eq!(filled.name.as_deref(), Some("CKM_SHA256"));
+    assert_eq!(filled.calls, 5);
+    assert_eq!(filled.rows, 2);
+    let bare = projection
+        .mechanisms
+        .iter()
+        .find(|mechanism| mechanism.id == 1)
+        .expect("the nameless id");
+    assert_eq!(bare.name, None);
+    assert_eq!(projection.unknowns.mechanisms_unnamed, 1);
+    // Only the future spelling and the nameless row defeat the
+    // classifier; GCM and SHA256 name their primitives.
+    assert_eq!(projection.unknowns.mechanisms_unknown_primitive, 2);
+    // The names reach the rendered components, not the id fallback.
+    let document = super::render::render_json(&projection);
+    let algorithm = library_component(&document, "p11scope:mechanism:0x1087");
+    assert_eq!(algorithm["name"], "CKM_AES_GCM");
+    let bare_algorithm = library_component(&document, "p11scope:mechanism:0x1");
+    assert_eq!(bare_algorithm["name"], "PKCS#11 mechanism 0x1");
+}
+
+/// 139-F2 twin (live-edge leg): rows without a usable mechanism id
+/// count as named skips in both renders, never vanish.
+#[test]
+fn projection_counts_mechanism_rows_with_invalid_ids() {
+    let bytes = inventory_document(
+        vec![caller("c0", Some("/bin/driver"))],
+        vec![module("m0", "/lib/p.so", Some(&"a".repeat(64)))],
+        vec![edge(
+            "c0",
+            "m0",
+            Some(vec![
+                json!({"name": "no-id-row", "operations": ["encrypt"], "calls": 3, "errors": 0}),
+                json!({"mechanism": "0x1087", "name": "string-id-row", "operations": ["encrypt"], "calls": 4, "errors": 0}),
+                json!({"mechanism": -1, "name": "negative-id-row", "operations": ["encrypt"], "calls": 5, "errors": 0}),
+                mechanism_row(4231, Some("CKM_AES_GCM"), &["encrypt"], 10),
+            ]),
+        )],
+    );
+    let projection = parse_input(&bytes).unwrap();
+    assert_eq!(projection.unknowns.mechanisms_skipped_invalid_id, 3);
+    assert_eq!(projection.unknowns.mechanisms_unnamed, 0);
+    assert_eq!(projection.mechanisms.len(), 1);
+    assert_eq!(projection.mechanisms[0].calls, 10);
+    assert_eq!(projection.mechanisms[0].rows, 1);
+    let document = super::render::render_json(&projection);
+    assert_eq!(
+        metadata_value(&document, "p11scope:mechanisms_skipped_invalid_id"),
+        "3"
+    );
+    let mut output = Vec::new();
+    super::render::render_concise(&projection, &mut output).unwrap();
+    let text = String::from_utf8(output).unwrap();
+    assert!(
+        text.contains("3 mechanism rows with invalid ids skipped"),
+        "{text}"
+    );
+}
+
+/// 139-F2 twin (folded leg): departed aggregates skip bad-id rows
+/// into the same named counter.
+#[test]
+fn projection_counts_folded_mechanism_rows_with_invalid_ids() {
+    let departed = departed_use(
+        1,
+        1,
+        json!([
+            {"name": "no-id", "operations": ["encrypt"], "calls": 3, "errors": 0},
+            {"mechanism": "xx", "operations": ["encrypt"], "calls": 1, "errors": 0},
+            mechanism_row(4231, Some("CKM_AES_GCM"), &["encrypt"], 10),
+        ]),
+        vec![departed_identity("c0", Some("/bin/gone"), "exited")],
+        false,
+        0,
+        departed_overflow(0, 0, 0),
+    );
+    let bytes = inventory_document(
+        vec![],
+        vec![module_with_departed(
+            "m0",
+            "/lib/p.so",
+            &"b".repeat(64),
+            departed,
+        )],
+        vec![],
+    );
+    let projection = parse_input(&bytes).unwrap();
+    assert_eq!(projection.unknowns.mechanisms_skipped_invalid_id, 2);
+    assert_eq!(projection.mechanisms.len(), 1);
+    assert_eq!(projection.mechanisms[0].calls, 10);
+    assert_eq!(projection.mechanisms[0].rows, 1);
+}
+
+/// 139-F2 twin (profile leg): profile rows without a usable id skip
+/// into the same named counter.
+#[test]
+fn projection_profile_counts_mechanism_rows_with_invalid_ids() {
+    let bytes = profile_v3_document(json!([
+        {"name": "no-id", "ops": ["encrypt"], "calls": 3, "errors": 0},
+        {"mechanism": "0x1087", "ops": ["encrypt"], "calls": 4, "errors": 0},
+        {"mechanism": 4231, "mechanism_hex": "0x1087", "registered": true,
+         "name": "CKM_AES_GCM", "ops": ["encrypt"], "calls": 10, "errors": 0}
+    ]));
+    let projection = parse_input(&bytes).unwrap();
+    assert_eq!(projection.unknowns.mechanisms_skipped_invalid_id, 2);
+    assert_eq!(projection.mechanisms.len(), 1);
+    assert_eq!(projection.mechanisms[0].calls, 10);
+    assert_eq!(projection.mechanisms[0].rows, 1);
+}
+
+/// The invalid-id markers ride only when nonzero, so clean inputs
+/// render exactly as before.
+#[test]
+fn projection_omits_invalid_id_markers_when_every_row_carries_an_id() {
+    let clean_inventory = inventory_document(
+        vec![caller("c0", Some("/bin/driver"))],
+        vec![module("m0", "/lib/p.so", Some(&"a".repeat(64)))],
+        vec![edge(
+            "c0",
+            "m0",
+            Some(vec![mechanism_row(
+                4231,
+                Some("CKM_AES_GCM"),
+                &["encrypt"],
+                10,
+            )]),
+        )],
+    );
+    let clean_profile = profile_v3_document(json!([
+        {"mechanism": 4231, "mechanism_hex": "0x1087", "registered": true,
+         "name": "CKM_AES_GCM", "ops": ["encrypt"], "calls": 10, "errors": 0}
+    ]));
+    for bytes in [&clean_inventory, &clean_profile] {
+        let projection = parse_input(bytes).unwrap();
+        assert_eq!(projection.unknowns.mechanisms_skipped_invalid_id, 0);
+        let document = super::render::render_json(&projection);
+        let properties = document["metadata"]["properties"]
+            .as_array()
+            .expect("metadata properties");
+        assert!(
+            properties
+                .iter()
+                .all(|property| property["name"] != "p11scope:mechanisms_skipped_invalid_id"),
+            "no zero marker, got: {properties:?}"
+        );
+        let mut output = Vec::new();
+        super::render::render_concise(&projection, &mut output).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(!text.contains("invalid id"), "{text}");
+    }
+}

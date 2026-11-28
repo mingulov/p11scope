@@ -1502,6 +1502,29 @@ impl CountOwnership {
         self.callers.len()
     }
     #[cfg(test)]
+    pub(super) fn cleanup_cells(&self) -> usize {
+        self.cleanup.iter().map(|entry| entry.cells).sum()
+    }
+    /// Live/stale index census for the memory-row twin:
+    /// (index cells, index cursor keys, stale cells, stale cursor
+    /// keys). Cursor keys use the same per-key count as the emit
+    /// path.
+    #[cfg(test)]
+    pub(super) fn index_census(&self) -> (usize, usize, usize, usize) {
+        let census = |index: &MembershipIndex| {
+            (
+                index.cells,
+                index
+                    .cursor
+                    .as_ref()
+                    .map_or(0, CountMembershipCursor::retained_keys),
+            )
+        };
+        let (cells, cursor) = self.index.as_ref().map_or((0, 0), census);
+        let (stale_cells, stale_cursor) = self.stale_index.as_ref().map_or((0, 0), census);
+        (cells, cursor, stale_cells, stale_cursor)
+    }
+    #[cfg(test)]
     pub(super) fn summary_rows(&self) -> usize {
         self.summaries.len()
     }

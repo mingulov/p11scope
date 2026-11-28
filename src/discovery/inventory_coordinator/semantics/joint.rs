@@ -1805,8 +1805,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // before this batch's quarantine-end proof): its proof must
             // not bind the successor's birth, and the registry admits a
             // grant only for the key's first staged call. Defer: the
-            // calls stay S1 under the named delay, and the binding's
-            // next batch starts on the live successor.
+            // calls stay S1 under the named delay, and the re-offer
+            // evicts and re-mints the observation, so the next batch
+            // binds a fresh key whose birth installs cleanly.
             if batch.entries[entry].defers_birth(adapter) {
                 let receipt = &batch.current[current];
                 association[first].refusal = Some((caller, BirthRefusal::PredecessorFirst));
@@ -2188,6 +2189,31 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         {
             batch.pose_incomplete_claim_scan_for_test();
         }
+    }
+
+    /// Test-only: pose a birth offer on one current receipt of the
+    /// pending prepared batch. The quarantine-end birth twin offers the
+    /// birth a reseed retry would mint (its binding already ended that
+    /// retry with real routed calls, and evicting for a real re-mint
+    /// would reset the router state its mint reads).
+    #[cfg(test)]
+    pub(crate) fn inject_current_birth_for_test(
+        &mut self,
+        index: usize,
+        birth: (
+            u64,
+            crate::semantics_objects::journal::JournalBirthCut,
+            crate::semantics_objects::journal::joint_driver::RawQuantumIdentity,
+        ),
+    ) {
+        let Some(PendingSemanticBatch::Prepared(batch)) = self
+            .semantic_finalizer
+            .as_mut()
+            .and_then(|state| state.pending_semantic.as_mut())
+        else {
+            panic!("the birth pose needs a pending prepared batch");
+        };
+        batch.current[index].pose_birth_for_test(birth);
     }
 
     /// Test-only: rescan already-decided claims so a rescan twin reaches

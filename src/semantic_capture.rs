@@ -140,6 +140,37 @@ impl CurrentPartitionReceipt {
         self.birth.as_ref().map(|(_, _, quantum)| *quantum)
     }
 
+    /// Test-only: this receipt's birth tuple, if the scan offered one.
+    /// The quarantine-end birth twin steals a real offer's capture and
+    /// cut and re-quantums it onto its own batch (quantum-scoping stays
+    /// pinned by the birth-reservation twins).
+    #[cfg(test)]
+    pub(crate) fn birth_for_test(
+        &self,
+    ) -> Option<(
+        u64,
+        crate::semantics_objects::journal::JournalBirthCut,
+        crate::semantics_objects::journal::joint_driver::RawQuantumIdentity,
+    )> {
+        self.birth.clone()
+    }
+
+    /// Test-only: set this receipt's birth offer. The quarantine-end
+    /// birth twin poses the offer a reseed retry would mint (its
+    /// binding already ended that retry with real routed calls); the
+    /// deferral and install paths under test stay shipped code.
+    #[cfg(test)]
+    pub(crate) fn pose_birth_for_test(
+        &mut self,
+        birth: (
+            u64,
+            crate::semantics_objects::journal::JournalBirthCut,
+            crate::semantics_objects::journal::joint_driver::RawQuantumIdentity,
+        ),
+    ) {
+        self.birth = Some(birth);
+    }
+
     /// Whether this receipt's birth is a sighting retry: a pass without
     /// the key's admission repeats a condition its `New` already
     /// disclosed, so it adds no refusal of its own.
@@ -2243,6 +2274,18 @@ impl SemanticCapture {
     /// refusal final (the coordinator discloses it as such).
     pub(crate) fn reoffer_birth_for(&mut self, image: ImageIdentity, file: u32) -> bool {
         self.router.evict_for_birth_reoffer(image, file)
+    }
+
+    /// Test-only: consume the one-observation birth cooldown a re-offer
+    /// eviction armed. The quarantine-end birth twin stands in for the
+    /// cooldown-sinking re-observation, so the next scan re-mints.
+    #[cfg(test)]
+    pub(crate) fn take_birth_reoffer_cooldown_for_test(
+        &mut self,
+        image: ImageIdentity,
+        file: u32,
+    ) -> bool {
+        self.router.take_birth_reoffer_cooldown(image, file)
     }
 
     /// Re-arm the birth retry for every observed file of one voided

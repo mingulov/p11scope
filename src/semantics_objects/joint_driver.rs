@@ -132,6 +132,13 @@ impl CollectedCallOrigin {
             position,
         }
     }
+
+    /// Test-only: the collecting quantum's identity. The
+    /// quarantine-end birth twin re-quantums a stolen offer onto its
+    /// own batch.
+    pub(crate) fn quantum_for_test(&self) -> RawQuantumIdentity {
+        self.quantum
+    }
 }
 
 impl std::fmt::Debug for CollectedCallOrigin {

@@ -41,9 +41,10 @@ pub(super) struct CounterSnapshot {
     attempted_kernel: Option<KernelEvidence>,
     discontinuity: bool,
     bank_gaps: CounterGaps,
-    /// The latest attempt's RV table exhausted: per-RV counts undercount
-    /// (a lower bound) while endpoint counts stay exact. Rendered in
-    /// text and JSON evidence, and a counter gap like the bank gaps.
+    /// The rows' own read exhausted its RV table: per-RV counts undercount
+    /// (a lower bound) while endpoint counts stay exact. Retained with the
+    /// rows on a stale snapshot, never taken from the failed attempt.
+    /// Rendered in text and JSON evidence, and a counter gap like the bank gaps.
     rv_lower_bound: bool,
 }
 
@@ -781,7 +782,6 @@ impl CounterCapture {
         failure: CounterFailure,
         kernel: Option<KernelEvidence>,
         gaps: CounterGaps,
-        rv_lower_bound: bool,
     ) -> CounterSnapshot {
         CounterSnapshot {
             data: self.last.clone(),
@@ -789,7 +789,13 @@ impl CounterCapture {
             attempted_kernel: kernel,
             discontinuity: self.discontinuity,
             bank_gaps: gaps,
-            rv_lower_bound,
+            // The retained rows keep the bound of the read that produced
+            // them: a failed attempt contributes no rows, so its own
+            // exhaustion flag must not relabel them. No rows, no bound.
+            rv_lower_bound: self
+                .last
+                .as_ref()
+                .is_some_and(|data| data.source.view().rv_lower_bound),
         }
     }
 
@@ -810,12 +816,7 @@ impl CounterCapture {
             Ok(read) => read,
             Err(stage) => {
                 let _ = self.collector.observe(Err(stage));
-                return self.failed(
-                    CounterFailure::Read(stage),
-                    None,
-                    CounterGaps::default(),
-                    false,
-                );
+                return self.failed(CounterFailure::Read(stage), None, CounterGaps::default());
             }
         };
         let kernel = read.view().kernel;
@@ -840,20 +841,10 @@ impl CounterCapture {
                             unreachable!("invalid folded rows cannot establish a baseline")
                         }
                     };
-                    return self.failed(
-                        failure.with_observed_health(health),
-                        Some(kernel),
-                        gaps,
-                        rv_lower_bound,
-                    );
+                    return self.failed(failure.with_observed_health(health), Some(kernel), gaps);
                 }
                 Err(failure) => {
-                    return self.failed(
-                        failure.with_observed_health(health),
-                        Some(kernel),
-                        gaps,
-                        rv_lower_bound,
-                    );
+                    return self.failed(failure.with_observed_health(health), Some(kernel), gaps);
                 }
             };
         let observation = self.collector.observe(Ok(read));
@@ -863,12 +854,7 @@ impl CounterCapture {
             _ => None,
         };
         if let Some(failure) = failure {
-            return self.failed(
-                failure.with_observed_health(health),
-                Some(kernel),
-                gaps,
-                rv_lower_bound,
-            );
+            return self.failed(failure.with_observed_health(health), Some(kernel), gaps);
         }
         self.discontinuity |= matches!(observation, CounterObservation::GenerationChanged { .. });
         let source = self
@@ -1839,6 +1825,259 @@ pub(super) mod tests {
         evidence.verdict();
         crate::render::apply_counter_snapshot(&mut evidence, &exhausted);
         assert_eq!(evidence.completeness, "PARTIAL");
+    }
+
+    /// A failed acquisition must not relabel the retained rows: the stale
+    /// snapshot keeps the lower bound of the read that produced its rows,
+    /// not the failed attempt's. Here the rows came from an exhausted read
+    /// and the failed attempt never produced a read at all.
+    #[test]
+    fn stale_acquire_failure_keeps_the_rows_own_lower_bound() {
+        use p11scope_ebpf_common::CounterMode;
+        let mut fixture = ConsumerFixture::new();
+        fixture
+            .fresh(CounterMode::Counts, 1, 5, Some(ConsumerFault::RvLowerBound))
+            .expect("an rv-exhausted read still publishes its rows");
+        let stale = fixture
+            .fresh(CounterMode::Counts, 1, 9, Some(ConsumerFault::ReadRvs))
+            .expect("a failed acquisition must publish stale, never blank");
+        assert_eq!(stale.reports()[0].calls, 5);
+        assert!(stale.has_counter_gap());
+        assert_eq!(
+            stale.counter_collection().unwrap(),
+            serde_json::json!({
+                "mode": "counts",
+                "generation": 1,
+                "read_window": {"started_ns": 10, "finished_ns": 20},
+                "status": "stale",
+                "health": null,
+                "discontinuity": false,
+                "failure": "read_rvs",
+                "rv_lower_bound": true,
+            })
+        );
+        assert!(
+            stale
+                .counter_summary()
+                .expect("a stale snapshot has a summary")
+                .contains("lower bound"),
+            "the text summary must keep the rows' lower bound in plain words"
+        );
+        let mut evidence = crate::render::tests::evidence();
+        evidence.verdict();
+        crate::render::apply_counter_snapshot(&mut evidence, &stale);
+        assert_eq!(evidence.completeness, "PARTIAL");
+    }
+
+    /// The mirror: exact retained rows stay exact when the failed attempt's
+    /// own read exhausted. The failure already forces PARTIAL; the flag
+    /// describes the rows, not the attempt.
+    #[test]
+    fn stale_collection_failure_keeps_the_rows_own_exactness() {
+        use p11scope_ebpf_common::CounterMode;
+        let (_file, plan, pins) = fixture();
+        let pool = SemanticResourcePool::reference_limit(32 * 1024 * 1024);
+        let mut capture = CounterCapture::new(CounterMode::Counts, LIMITS, pool.reserver());
+        let exact = capture.fresh_with(
+            &plan,
+            &pins,
+            |same_plan: &AttachPlan,
+             same_pins: &PinnedObjects,
+             _: CounterLimits,
+             reserve: &SemanticResourceReserver| {
+                assert!(std::ptr::eq(same_plan, &plan));
+                assert!(std::ptr::eq(same_pins, &pins));
+                Ok(read(same_plan, CounterMode::Counts, 1, 5, reserve))
+            },
+        );
+        assert!(exact.is_fresh());
+        assert!(!exact.rv_lower_bound());
+        let stale = capture.fresh_with(
+            &plan,
+            &pins,
+            |_: &AttachPlan,
+             _: &PinnedObjects,
+             _: CounterLimits,
+             reserve: &SemanticResourceReserver| {
+                let mut failed = CounterRead::new(
+                    std::num::NonZeroU64::new(1).unwrap(),
+                    CounterMode::Counts,
+                    ReadWindow::new(Some(30), Some(40)),
+                    Err(CounterIssue::Topology),
+                    CounterHealth::default(),
+                    KernelEvidence::default(),
+                    ReadReservation::reserve(0, 0, reserve).unwrap(),
+                )
+                .unwrap();
+                failed.set_rv_lower_bound(true);
+                Ok(failed)
+            },
+        );
+        assert!(!stale.is_fresh());
+        assert!(stale.has_data());
+        assert_eq!(
+            stale.failure(),
+            Some(CounterFailure::Collection(CounterIssue::Topology))
+        );
+        assert!(
+            !stale.rv_lower_bound(),
+            "stale rows keep their own exactness, not the failed read's bound"
+        );
+        assert_eq!(stale.reports()[0].calls, 5);
+        assert_eq!(stale.mode(), Some(CounterMode::Counts));
+        assert_eq!(stale.generation(), Some(1));
+        assert_eq!(stale.window(), ReadWindow::new(Some(10), Some(20)));
+        assert_eq!(stale.health(), None);
+        let presented = CaptureSnapshot::from_counter(stale).unwrap();
+        assert_eq!(
+            presented.counter_collection().unwrap(),
+            serde_json::json!({
+                "mode": "counts",
+                "generation": 1,
+                "read_window": {"started_ns": 10, "finished_ns": 20},
+                "status": "stale",
+                "health": null,
+                "discontinuity": false,
+                "failure": "topology",
+            })
+        );
+        assert!(
+            !presented
+                .counter_summary()
+                .expect("a stale snapshot has a summary")
+                .contains("lower bound")
+        );
+    }
+
+    /// A failed projection (here: the plan moved under the read) likewise
+    /// publishes the retained exact rows as exact.
+    #[test]
+    fn stale_projection_failure_keeps_the_rows_own_exactness() {
+        use p11scope_ebpf_common::CounterMode;
+        let (_file, plan, pins) = fixture();
+        let pool = SemanticResourcePool::reference_limit(32 * 1024 * 1024);
+        let mut capture = CounterCapture::new(CounterMode::Counts, LIMITS, pool.reserver());
+        let exact = capture.fresh_with(
+            &plan,
+            &pins,
+            |same_plan: &AttachPlan,
+             _: &PinnedObjects,
+             _: CounterLimits,
+             reserve: &SemanticResourceReserver| {
+                Ok(read(same_plan, CounterMode::Counts, 1, 5, reserve))
+            },
+        );
+        assert!(exact.is_fresh());
+        let mut moved = plan.clone();
+        moved.slots[0].file_offset += 1;
+        let stale = capture.fresh_with(
+            &moved,
+            &pins,
+            |_: &AttachPlan,
+             _: &PinnedObjects,
+             _: CounterLimits,
+             reserve: &SemanticResourceReserver| {
+                let mut failed = read(&plan, CounterMode::Counts, 1, 9, reserve);
+                failed.set_rv_lower_bound(true);
+                Ok(failed)
+            },
+        );
+        assert!(!stale.is_fresh());
+        assert!(stale.has_data());
+        assert_eq!(stale.failure(), Some(CounterFailure::Projection));
+        assert!(
+            !stale.rv_lower_bound(),
+            "stale rows keep their own exactness, not the failed read's bound"
+        );
+        assert_eq!(stale.reports()[0].calls, 5);
+        assert_eq!(stale.mode(), Some(CounterMode::Counts));
+        assert_eq!(stale.generation(), Some(1));
+    }
+
+    /// A failed observation (here: the producer saturated after staging)
+    /// likewise publishes the retained exact rows as exact.
+    #[test]
+    fn stale_observe_failure_keeps_the_rows_own_exactness() {
+        use p11scope_ebpf_common::CounterMode;
+        let (_file, plan, pins) = fixture();
+        let pool = SemanticResourcePool::reference_limit(32 * 1024 * 1024);
+        let mut capture = CounterCapture::new(CounterMode::Counts, LIMITS, pool.reserver());
+        let exact = capture.fresh_with(
+            &plan,
+            &pins,
+            |same_plan: &AttachPlan,
+             _: &PinnedObjects,
+             _: CounterLimits,
+             reserve: &SemanticResourceReserver| {
+                Ok(read(same_plan, CounterMode::Counts, 1, 5, reserve))
+            },
+        );
+        assert!(exact.is_fresh());
+        let stale = capture.fresh_with(
+            &plan,
+            &pins,
+            |same_plan: &AttachPlan,
+             _: &PinnedObjects,
+             _: CounterLimits,
+             reserve: &SemanticResourceReserver| {
+                let mut failed = read_with_health(
+                    same_plan,
+                    CounterMode::Counts,
+                    1,
+                    9,
+                    CounterHealth {
+                        saturated: true,
+                        contended: false,
+                    },
+                    KernelEvidence::default(),
+                    reserve,
+                );
+                failed.set_rv_lower_bound(true);
+                Ok(failed)
+            },
+        );
+        assert!(!stale.is_fresh());
+        assert!(stale.has_data());
+        assert_eq!(
+            stale.failure(),
+            Some(CounterFailure::Collection(CounterIssue::ProducerSaturated))
+        );
+        assert!(
+            !stale.rv_lower_bound(),
+            "stale rows keep their own exactness, not the failed read's bound"
+        );
+        assert_eq!(stale.reports()[0].calls, 5);
+    }
+
+    /// Twins that must not move: when rows and attempt agree, and when no
+    /// rows exist at all, the published flag and failure are unchanged.
+    #[test]
+    fn agreed_rows_and_attempt_bounds_stay_stable_on_failure() {
+        use p11scope_ebpf_common::CounterMode;
+        let mut fixture = ConsumerFixture::new();
+        fixture
+            .fresh(CounterMode::Counts, 1, 5, None)
+            .expect("exact reads stay exact");
+        let stale = fixture
+            .fresh(CounterMode::Counts, 1, 9, Some(ConsumerFault::ReadRvs))
+            .expect("a failed acquisition must publish stale, never blank");
+        let collection = stale.counter_collection().unwrap();
+        assert_eq!(collection["status"], "stale");
+        assert_eq!(collection["failure"], "read_rvs");
+        assert!(collection.get("rv_lower_bound").is_none());
+        assert!(
+            !stale
+                .counter_summary()
+                .expect("a stale snapshot has a summary")
+                .contains("lower bound")
+        );
+        let mut empty = ConsumerFixture::new();
+        assert!(
+            empty
+                .fresh(CounterMode::Counts, 1, 9, Some(ConsumerFault::ReadRvs))
+                .is_err(),
+            "a failed first read still publishes nothing"
+        );
     }
 
     #[test]

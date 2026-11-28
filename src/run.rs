@@ -14587,14 +14587,39 @@ fn report_trace_loss<W: Write>(
     stdout_open: &mut bool,
     out_file: &mut Option<W>,
 ) -> Result<()> {
-    let lost = metrics::lost_events(session)?;
-    if lost > *last_reported_loss {
+    report_trace_loss_with(
+        || metrics::kernel_evidence_with_gaps(session),
+        last_reported_loss,
+        stdout,
+        stdout_open,
+        out_file,
+    )?;
+    Ok(())
+}
+
+/// One evidence read becomes one loss report: exact ring loss emits the
+/// level-triggered LOST line, and every unread cell rides the returned
+/// typed unknown bitmask (`LEGACY_UNKNOWN_*`). An unread ring cell keeps
+/// the last report instead of failing — the next exact tick self-heals —
+/// so only a missing map or a sink error ends the capture.
+fn report_trace_loss_with<W: Write>(
+    read: impl FnOnce() -> Result<metrics::KernelEvidence>,
+    last_reported_loss: &mut u64,
+    stdout: &mut dyn Write,
+    stdout_open: &mut bool,
+    out_file: &mut Option<W>,
+) -> Result<u64> {
+    let evidence = read()?;
+    let unknown = evidence.unknown_cells;
+    if let Ok(lost) = metrics::ring_loss_from_evidence(&evidence)
+        && lost > *last_reported_loss
+    {
         if let Some(line) = trace::lost_line(lost) {
             emit_trace_line(&line, stdout, stdout_open, out_file)?;
         }
         *last_reported_loss = lost;
     }
-    Ok(())
+    Ok(unknown)
 }
 
 /// Evidence built from the plan (skips, aliases, surface/vendor gaps), the
@@ -35985,6 +36010,239 @@ int main(int argc, char **argv) {
         };
         assert_eq!(outcome, ArmResult::Armed);
         assert_eq!(coordinator.counters().unavailable, 0);
+    }
+
+    /// One unread unrelated cell is a typed per-cell gap, not a capture
+    /// abort: exact ring loss still emits its LOST line and the report
+    /// succeeds carrying the unknown bit. An unread ring cell keeps the
+    /// last report instead of failing, so the next exact tick self-heals.
+    #[test]
+    fn trace_loss_report_survives_an_unrelated_unread_cell() {
+        use crate::metrics::{KernelEvidence, LEGACY_UNKNOWN_CELLS, LEGACY_UNKNOWN_RING_LOSS};
+        for (cell, bit) in LEGACY_UNKNOWN_CELLS {
+            let mut last = 5u64;
+            let mut stdout = Vec::new();
+            let mut open = true;
+            let mut out_file: Option<Vec<u8>> = Some(Vec::new());
+            let unknown = report_trace_loss_with(
+                || {
+                    Ok(KernelEvidence {
+                        ring_loss: 7,
+                        unknown_cells: *bit,
+                        ..KernelEvidence::default()
+                    })
+                },
+                &mut last,
+                &mut stdout,
+                &mut open,
+                &mut out_file,
+            )
+            .unwrap();
+            assert_eq!(unknown, *bit, "{cell} rides its typed gap bit");
+            if *bit == LEGACY_UNKNOWN_RING_LOSS {
+                assert_eq!(last, 5, "unread ring loss keeps the last report");
+                assert!(stdout.is_empty(), "{cell} must not emit from unknown loss");
+                assert!(out_file.as_ref().unwrap().is_empty());
+            } else {
+                assert_eq!(last, 7, "{cell} leaves exact loss reporting intact");
+                assert_eq!(stdout, b"LOST 7 events\n", "{cell}");
+                assert_eq!(out_file.as_ref().unwrap(), b"LOST 7 events\n", "{cell}");
+            }
+        }
+    }
+
+    /// Healthy and fatal twins: clean growth emits once, clean stillness
+    /// stays silent, and a missing map still fails instead of inventing
+    /// loss accounting.
+    #[test]
+    fn trace_loss_report_healthy_and_missing_map_twins() {
+        use crate::metrics::KernelEvidence;
+        let mut last = 5u64;
+        let mut stdout = Vec::new();
+        let mut open = true;
+        let mut out_file: Option<Vec<u8>> = Some(Vec::new());
+        let unknown = report_trace_loss_with(
+            || {
+                Ok(KernelEvidence {
+                    ring_loss: 7,
+                    ..KernelEvidence::default()
+                })
+            },
+            &mut last,
+            &mut stdout,
+            &mut open,
+            &mut out_file,
+        )
+        .unwrap();
+        assert_eq!(unknown, 0);
+        assert_eq!(last, 7);
+        assert_eq!(stdout, b"LOST 7 events\n");
+        assert_eq!(out_file.as_ref().unwrap(), b"LOST 7 events\n");
+        stdout.clear();
+        out_file.as_mut().unwrap().clear();
+        let unknown = report_trace_loss_with(
+            || {
+                Ok(KernelEvidence {
+                    ring_loss: 7,
+                    ..KernelEvidence::default()
+                })
+            },
+            &mut last,
+            &mut stdout,
+            &mut open,
+            &mut out_file,
+        )
+        .unwrap();
+        assert_eq!(unknown, 0);
+        assert_eq!(last, 7);
+        assert!(stdout.is_empty());
+        assert!(out_file.as_ref().unwrap().is_empty());
+        let mut last = 0u64;
+        let mut stdout = Vec::new();
+        let mut open = true;
+        let mut out_file: Option<Vec<u8>> = None;
+        let unknown = report_trace_loss_with(
+            || Ok(KernelEvidence::default()),
+            &mut last,
+            &mut stdout,
+            &mut open,
+            &mut out_file,
+        )
+        .unwrap();
+        assert_eq!(unknown, 0);
+        assert_eq!(last, 0);
+        assert!(stdout.is_empty());
+        let before = last;
+        let error = report_trace_loss_with(
+            || Err::<KernelEvidence, _>(anyhow::anyhow!("EVIDENCE map")),
+            &mut last,
+            &mut stdout,
+            &mut open,
+            &mut out_file,
+        )
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("EVIDENCE map"));
+        assert_eq!(last, before);
+        assert!(stdout.is_empty());
+    }
+
+    /// The live tick survives an unrelated unread cell: the capture tick
+    /// continues (the capture completes) with the typed gap, and the LOST
+    /// line still reports exact loss. A strict loss read failed this
+    /// snapshot closure and `capture_tick_with` propagated the abort.
+    #[test]
+    fn live_trace_tick_continues_past_an_unrelated_unread_cell() {
+        use crate::metrics::{KernelEvidence, LEGACY_UNKNOWN_ABI_REFUSALS};
+        use crate::plan::AttachPlan;
+        type LossTickContext = (AttachPlan, u64, Vec<u8>, bool, Option<Vec<u8>>);
+        let plan = AttachPlan::from_slots(vec![]);
+        let mut state = crate::semantics::State::new(&plan);
+        let mut tracker =
+            crate::process::Tracker::for_producer(crate::events::EventsDomain::test_standin(1), 16);
+        let mut malformed = 0u64;
+        let mut scheduling = SchedulingAccumulator::default();
+        let mut consumers = CaptureConsumers {
+            state: &mut state,
+            tracker: &mut tracker,
+            tracer: None,
+            malformed_records: &mut malformed,
+            scheduling: &mut scheduling,
+            stop_quiescence: Default::default(),
+        };
+        let mut context: LossTickContext =
+            (AttachPlan::from_slots(vec![]), 5, Vec::new(), true, None);
+        let tick = capture_tick_with(
+            &mut context,
+            &mut consumers,
+            |context: &mut LossTickContext, _| Ok((false, false, &context.0)),
+            |_| Ok(None),
+            |_, _| Ok(None),
+            |context, _| {
+                report_trace_loss_with(
+                    || {
+                        Ok(KernelEvidence {
+                            ring_loss: 7,
+                            unknown_cells: LEGACY_UNKNOWN_ABI_REFUSALS,
+                            ..KernelEvidence::default()
+                        })
+                    },
+                    &mut context.1,
+                    &mut context.2,
+                    &mut context.3,
+                    &mut context.4,
+                )
+            },
+            |_| Ok(()),
+        )
+        .expect("an unrelated unread cell must not abort the tick");
+        assert!(
+            matches!(tick, CaptureTick::Continue { snapshot, .. }
+                if snapshot == LEGACY_UNKNOWN_ABI_REFUSALS),
+            "the tick continues with the typed gap: {tick:?}"
+        );
+        assert_eq!(context.1, 7);
+        assert_eq!(context.2, b"LOST 7 events\n");
+    }
+
+    fn assert_loss_report_gaps_routing(source: &str) -> Result<(), String> {
+        let body = source
+            .split_once("fn report_trace_loss<W: Write>(")
+            .ok_or("missing report_trace_loss")?
+            .1
+            .split_once("\n}\n")
+            .ok_or("missing report_trace_loss end")?
+            .0;
+        if body.contains("lost_events(session)?") {
+            return Err("report_trace_loss must not take the strict loss read".into());
+        }
+        for marker in [
+            "report_trace_loss_with(",
+            "kernel_evidence_with_gaps(session)",
+            "out_file,\n    )?;\n    Ok(())",
+        ] {
+            if !body.contains(marker) {
+                return Err(format!("report_trace_loss must route through {marker}"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn trace_loss_report_reads_through_the_gaps_variant() {
+        // Wiring pin with mutation controls: the production loss report
+        // must read through the per-cell gaps variant, never the strict
+        // abort-on-any-cell read. (A live Session cannot fail one map
+        // cell on demand, so behavior below this routing is pinned
+        // through the injectable report above.)
+        let source = include_str!("run.rs");
+        assert_loss_report_gaps_routing(source).unwrap();
+        for (original, replacement, role) in [
+            (
+                "|| metrics::kernel_evidence_with_gaps(session),",
+                "|| metrics::kernel_evidence(session),",
+                "kernel_evidence_with_gaps(session)",
+            ),
+            (
+                "report_trace_loss_with(",
+                "lost_events(",
+                "report_trace_loss_with(",
+            ),
+            (
+                "|| metrics::kernel_evidence_with_gaps(session),",
+                "|| metrics::lost_events(session)?,",
+                "strict loss read",
+            ),
+            (
+                "out_file,\n    )?;\n    Ok(())",
+                "out_file,\n    ).ok(());\n    Ok(())",
+                ")?;\n    Ok(())",
+            ),
+        ] {
+            let mutant = source.replacen(original, replacement, 1);
+            assert_ne!(mutant, source, "{role} mutation changes production source");
+            let error = assert_loss_report_gaps_routing(&mutant).unwrap_err();
+            assert!(error.contains(role), "{role}: {error}");
+        }
     }
 }
 

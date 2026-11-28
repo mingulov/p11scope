@@ -446,12 +446,29 @@ pub fn merge_slot_reports(reports: Vec<SlotReport>) -> Vec<SlotReport> {
     merged
 }
 
+/// Ring-loss projection of one evidence read: the exact ring loss,
+/// or the typed unknown bitmask when the ring cell itself is unread.
+/// Unrelated unknown cells never fail this projection: their bits ride
+/// the evidence, and only the ring cell decides loss accounting.
+pub(crate) fn ring_loss_from_evidence(evidence: &KernelEvidence) -> Result<u64, u64> {
+    if evidence.unknown_cells & LEGACY_UNKNOWN_RING_LOSS != 0 {
+        Err(evidence.unknown_cells)
+    } else {
+        Ok(evidence.ring_loss)
+    }
+}
+
 /// Events the kernel side could not reserve ring buffer space for,
 /// summed across CPUs. A nonzero count means the capture dropped
 /// events — `STATS`/`RV_COUNTS` still saw them, but the per-call detail
-/// in `EVENTS` is incomplete.
+/// in `EVENTS` is incomplete. Read with per-cell gaps: an unread
+/// unrelated cell reads 0 as unknown without failing the loss count;
+/// only a missing map or an unread ring cell itself fails.
 pub fn lost_events(session: &Session) -> Result<u64> {
-    Ok(kernel_evidence(session)?.ring_loss)
+    let evidence = kernel_evidence_with_gaps(session)?;
+    ring_loss_from_evidence(&evidence).map_err(|unknown| {
+        anyhow::anyhow!("EVIDENCE ring_loss cell unread (unknown_cells={unknown:#x})")
+    })
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -759,6 +776,10 @@ pub fn kernel_control(session: &Session) -> Result<KernelControl> {
     Ok(control)
 }
 
+/// Strict exact read: every EVIDENCE and control cell must read, or the
+/// whole read fails. Callers that must survive an unrelated unread cell
+/// (trace loss accounting) read through [`kernel_evidence_with_gaps`]
+/// and project with [`ring_loss_from_evidence`] instead.
 pub fn kernel_evidence(session: &Session) -> Result<KernelEvidence> {
     let control = kernel_control(session)?;
     let evidence: PerCpuArray<_, u64> =
@@ -2406,6 +2427,113 @@ mod tests {
             assert_eq!((value, unknown), (0, *bit), "{cell} must read unknown");
             let (value, unknown) = read_legacy_evidence_cell(Ok(7), *bit);
             assert_eq!((value, unknown), (7, 0), "{cell} readable stays exact");
+        }
+    }
+
+    #[test]
+    fn ring_loss_projection_fails_only_on_an_unread_ring_cell() {
+        // One row per cell: an unread unrelated cell leaves the exact ring
+        // loss intact, while an unread ring cell fails with the typed bits
+        // even when a stale value sits beside them.
+        for (cell, bit) in LEGACY_UNKNOWN_CELLS {
+            let evidence = KernelEvidence {
+                ring_loss: 7,
+                unknown_cells: *bit,
+                ..KernelEvidence::default()
+            };
+            if *bit == LEGACY_UNKNOWN_RING_LOSS {
+                assert_eq!(
+                    ring_loss_from_evidence(&evidence),
+                    Err(*bit),
+                    "{cell} unread must fail with its typed bits"
+                );
+            } else {
+                assert_eq!(
+                    ring_loss_from_evidence(&evidence),
+                    Ok(7),
+                    "{cell} unread must leave exact loss intact"
+                );
+            }
+        }
+        assert_eq!(
+            ring_loss_from_evidence(&KernelEvidence {
+                ring_loss: 7,
+                ..KernelEvidence::default()
+            }),
+            Ok(7)
+        );
+        assert_eq!(
+            ring_loss_from_evidence(&KernelEvidence::default()),
+            Ok(0),
+            "a clean zero read stays exact zero"
+        );
+        assert_eq!(
+            ring_loss_from_evidence(&KernelEvidence {
+                unknown_cells: LEGACY_UNKNOWN_ALL,
+                ..KernelEvidence::default()
+            }),
+            Err(LEGACY_UNKNOWN_ALL),
+            "every cell unknown fails with every bit"
+        );
+    }
+
+    fn assert_lost_events_gaps_routing(source: &str) -> Result<(), String> {
+        let body = source
+            .split_once("pub fn lost_events(session: &Session) -> Result<u64> {")
+            .ok_or("missing lost_events")?
+            .1
+            .split_once("\n}\n")
+            .ok_or("missing lost_events end")?
+            .0;
+        if body.contains("kernel_evidence(session)?.ring_loss") {
+            return Err("lost_events must not take the strict ring projection".into());
+        }
+        for marker in [
+            "kernel_evidence_with_gaps(session)?",
+            "ring_loss_from_evidence(&evidence)",
+        ] {
+            if !body.contains(marker) {
+                return Err(format!("lost_events must route through {marker}"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn lost_events_reads_through_the_gaps_variant() {
+        // Wiring pin with mutation controls: the loss count must come from
+        // the per-cell gaps read, never the strict abort-on-any-cell read.
+        // (A live Session cannot fail one map cell on demand, so behavior
+        // below this routing is pinned through the pure projection above
+        // and the injectable loss report in run.rs.)
+        let source = include_str!("metrics.rs");
+        assert_lost_events_gaps_routing(source).unwrap();
+        for (original, replacement, role) in [
+            (
+                "kernel_evidence_with_gaps(session)?",
+                "kernel_evidence(session)?",
+                "kernel_evidence_with_gaps(session)?",
+            ),
+            (
+                "ring_loss_from_evidence(&evidence)",
+                "Ok(evidence.ring_loss)",
+                "ring_loss_from_evidence(&evidence)",
+            ),
+            (
+                "ring_loss_from_evidence(&evidence)",
+                "kernel_evidence(session)?.ring_loss",
+                "strict ring projection",
+            ),
+            (
+                "kernel_evidence_with_gaps(session)?",
+                "kernel_evidence_with_gaps(session).unwrap_or_default()",
+                "kernel_evidence_with_gaps(session)?",
+            ),
+        ] {
+            let mutant = source.replacen(original, replacement, 1);
+            assert_ne!(mutant, source, "{role} mutation changes production source");
+            let error = assert_lost_events_gaps_routing(&mutant).unwrap_err();
+            assert!(error.contains(role), "{role}: {error}");
         }
     }
 

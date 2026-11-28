@@ -2664,6 +2664,9 @@ fn run_with_terminal_budget(
     if stopped.is_none() {
         driver.commit_scan_terminal_disclosures(capture_error.is_some());
     }
+    // Unconditional: a stalled reclaim discloses on every lane and both
+    // stopped shapes, never only on unstopped scan runs.
+    driver.commit_reclaim_stall_disclosure();
     let presentation =
         final_view_guarded(&driver, &stream_state, &scope_label, started_ns, now_ns());
     // Both owners stay alive through the final commit, the immutable
@@ -4394,13 +4397,14 @@ impl ClassicDriver<'_> {
         }
     }
 
-    /// The scan tail's terminal commits, shared by the classic and
-    /// dashboard finals: close the pre-arm watches (or publish the
-    /// terminal newcomer/seal disclosures), then the reclaim-stall
-    /// disclosure. `capture_failed` is the run's capture error
-    /// verdict (an operator stop or failure ends `Stop`, a deadline
-    /// `ScopeEnd`); the frozen probe result is never re-read past
-    /// retirement.
+    /// The scan tail's scan-only terminal commits, shared by the classic
+    /// and dashboard finals: close the pre-arm watches (or publish the
+    /// terminal newcomer/seal disclosures). Runs only while no stop
+    /// finalized (`stopped.is_none()` at both call sites); the all-lane
+    /// reclaim disclosure below runs unconditionally after it.
+    /// `capture_failed` is the run's capture error verdict (an operator
+    /// stop or failure ends `Stop`, a deadline `ScopeEnd`); the frozen
+    /// probe result is never re-read past retirement.
     fn commit_scan_terminal_disclosures(&mut self, capture_failed: bool) {
         let terminal_newcomers = self.disclose_scan_terminal_newcomers();
         // A scan seal that never seated would otherwise misread as
@@ -4421,8 +4425,14 @@ impl ClassicDriver<'_> {
         } else if terminal_newcomers || unseated_seal {
             self.commit_tail_disclosure("scan terminal disclosure commit failed");
         }
-        // A stalled pass-heap reclaim discloses on every lane before the
-        // final view commits it (N2).
+    }
+
+    /// The pass-heap reclaim terminal disclosure (N2): unconditional, on
+    /// every lane and both stopped shapes. A stalled reclaim discloses
+    /// before the final view commits it even when a native lane stopped
+    /// the run, unlike the scan-only legs above, which the stopped gate
+    /// skips. Both finals call this after (never inside) their gate.
+    fn commit_reclaim_stall_disclosure(&mut self) {
         if self.coordinator.disclose_reclaim_stall() {
             self.commit_tail_disclosure("scan terminal reclaim commit failed");
         }
@@ -10769,6 +10779,8 @@ fn run_dashboard(
     if stopped.is_none() {
         driver.commit_scan_terminal_disclosures(capture_error.is_some());
     }
+    // Unconditional, as on the classic path: every lane, both shapes.
+    driver.commit_reclaim_stall_disclosure();
     let presentation =
         final_view_guarded(&driver, &stream_state, &scope_label, started_ns, now_ns());
     begin_scan_stdout(stdout, stopped.is_some());

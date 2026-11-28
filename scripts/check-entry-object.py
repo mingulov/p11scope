@@ -2197,7 +2197,7 @@ class _OwnedCaller(_SeedCaller):
             pointer = address(incoming, base, sign, offset)
             if pointer and pointer[0] == "owned":
                 size = int(width)//8
-                forget_owned(state, pointer[1], pointer[2], size)
+                forget_owned(state, None, pointer[2], size)
                 fact = narrow(value(incoming, src), int(width))
                 if fact is not None:
                     state[("owned_word", pointer[1], pointer[2], size)] = fact
@@ -2241,7 +2241,7 @@ class _OwnedCaller(_SeedCaller):
                 # memory facts before invalidating the exact owned footprint.
                 state.update((key, fact) for key, fact in incoming.items()
                     if isinstance(key, tuple) and key[0] in ("stack", "seed_marker"))
-                forget_owned(state, pointer[1], pointer[2], int(match[1])//8)
+                forget_owned(state, None, pointer[2], int(match[1])//8)
             elif pointer is None and not (match and incoming.get("r"+match[2], (None,))[0] == "result"):
                 forget_owned(state)
         # Owned write effects come from the base transfer's central

@@ -1365,7 +1365,7 @@ captures no longer drop attached providers when processes turn over;
 loss in that turnover case is disclosed with a gap row. Other loss
 shapes keep their own entries: a mid-load plan rebuild still loses
 first calls in its replace window without disclosure (see above), and
-KI-21, KI-22 and KI-26 name further uncounted shapes. The fixed shape was
+KI-21, KI-22 and KI-36 name further uncounted shapes. The fixed shape was
 verified repeatedly on Linux 6.6, 6.12 and 7.4-rc2; 7.3.1 was not
 re-run. Before 0.7.2, on several kernels, a `p11scope run` capture
 with many short-lived child processes could rarely miss a few seconds

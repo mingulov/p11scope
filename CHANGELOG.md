@@ -119,9 +119,9 @@ versioned separately and are opaque, exact dispatch keys.
   aggregate. Inventory text names folded departed callers per module:
   a `departed use:` summary row counts the folded callers, entries
   and edges (plus any identities or mechanisms past the row bound),
-  and the concise head counts the retired rows behind it (`N exited
-  without attributed calls`, `N departed callers folded with N
-  calls`).
+  and the concise head counts the retired rows behind it
+  (`N exited without attributed calls`,
+  `N departed callers folded with N calls`).
 - Mixed-version inventory diffs are explicit: diffing a pre-fold
   (v0.7.1 or older) inventory against a current one carries a
   `pre_fold_before`/`pre_fold_after` limitation naming the older side
@@ -353,8 +353,8 @@ versioned separately and are opaque, exact dispatch keys.
 - A caller costlier than a whole fold window remains in inventory,
   unfolded, with its evidence kept instead of folding past the
   budget: no window can reserve it, so each pass leaves it carried
-  under a counted `fold deferred: caller exceeds one pass's fold
-  budget` gap while fitting siblings fold around it. Fold commits
+  under a counted `fold deferred: caller exceeds one pass's fold budget`
+  gap while fitting siblings fold around it. Fold commits
   read every member exactly once from the stop-paced per-pass index,
   matching the admitted cost, which charges one unit per touched
   module's departed identity alongside the member units; each
@@ -432,8 +432,8 @@ Known issues in 0.7.2 (details in [Known limitations in 0.7.2](docs/known-limita
 - [KI-22](docs/known-limitations.md#ki-22): counters miss calls made while a probe is being attached.
 - [KI-23](docs/known-limitations.md#ki-23): `--provider-info` can drop unreadable facts without naming them.
 - [KI-24](docs/known-limitations.md#ki-24): default `run -- chromium` can miss the browser's own provider.
-- [KI-25](docs/known-limitations.md#ki-25): Firefox without a PKCS#11 module can read PARTIAL under `run`.
-- [KI-26](docs/known-limitations.md#ki-26): a stop can drop the last inventory calls without counting them.
+- [KI-25](docs/known-limitations.md#ki-25): a no-module Firefox run sometimes reports a first-use gap for an exited child.
+- [KI-26](docs/known-limitations.md#ki-26): a no-delay Chromium run sometimes reports an unreadable post-scan.
 - [KI-27](docs/known-limitations.md#ki-27): a folded key operation can lose its provider/application join.
 - [KI-28](docs/known-limitations.md#ki-28): with the p11-kit proxy, some `run` captures can show zero calls.
 - [KI-30](docs/known-limitations.md#ki-30): a client exit can turn `profile`/`trace` PARTIAL with exact counts.
@@ -441,6 +441,8 @@ Known issues in 0.7.2 (details in [Known limitations in 0.7.2](docs/known-limita
 - [KI-32](docs/known-limitations.md#ki-32): `departed_callers` can read children+1.
 - [KI-33](docs/known-limitations.md#ki-33): `profile`/`trace` under `--cgroup` can show lossy observation gaps.
 - [KI-34](docs/known-limitations.md#ki-34): a clean process exit can leave a counted discovery truncation.
+- [KI-35](docs/known-limitations.md#ki-35): Firefox without a PKCS#11 module can read PARTIAL under `run`.
+- [KI-36](docs/known-limitations.md#ki-36): a stop can drop the last inventory calls without counting them.
 
 Other limits retained from earlier releases include:
 

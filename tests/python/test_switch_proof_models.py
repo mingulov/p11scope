@@ -1940,17 +1940,19 @@ class SwitchProofModelTests(unittest.TestCase):
             CHECKER["_resolve_cycles"](arms), (("unknown",),))
 
     def test_spill_killed_by_unresolved_atomic(self):
-        """An atomic through an absent base poisons later reloads."""
+        """An atomic through a may-frame base poisons later reloads."""
         consumer = caller_of(
             "r1 = r10",
             "r1 += r4",
             "*(u64 *)(r10 - 0x8) = r1",
+            "r6 = r10",
+            "r6 += r7",
             "lock *(u64 *)(r6 + 0x100) += r1",
             "r2 = *(u64 *)(r10 - 0x8)",
             "exit",
         )
         facts = consumer.facts()
-        arms = CHECKER["_classify_arms"](consumer, facts, "r2", 5, {}, 0,
+        arms = CHECKER["_classify_arms"](consumer, facts, "r2", 7, {}, 0,
                                          frozenset(), True)
         self.assertEqual(
             CHECKER["_resolve_cycles"](arms), (("unknown",),))
@@ -1972,20 +1974,118 @@ class SwitchProofModelTests(unittest.TestCase):
             CHECKER["_resolve_cycles"](arms), (("unknown",),))
 
     def test_spill_killed_by_unresolved_cmpxchg(self):
-        """A cmpxchg through an absent base poisons later reloads."""
+        """A cmpxchg through a may-frame base poisons later reloads."""
         consumer = caller_of(
             "r1 = r10",
             "r1 += r4",
             "*(u64 *)(r10 - 0x8) = r1",
+            "r9 = r10",
+            "r9 += r7",
             "r0 = cmpxchg_64(r9 + 0x8, r0, r2)",
             "r2 = *(u64 *)(r10 - 0x8)",
             "exit",
         )
         facts = consumer.facts()
-        arms = CHECKER["_classify_arms"](consumer, facts, "r2", 5, {}, 0,
+        arms = CHECKER["_classify_arms"](consumer, facts, "r2", 7, {}, 0,
                                          frozenset(), True)
         self.assertEqual(
             CHECKER["_resolve_cycles"](arms), (("unknown",),))
+
+    def test_spill_survives_walk_cleared_store(self):
+        """A store through a proven-non-frame base is no killer."""
+        consumer = caller_of(
+            "r1 = r10",
+            "r1 += r4",
+            "*(u64 *)(r10 - 0x8) = r1",
+            "r6 = 0x5",
+            "r6 += r7",
+            "*(u64 *)(r6 + 0x100) = r1",
+            "r2 = *(u64 *)(r10 - 0x8)",
+            "exit",
+        )
+        facts = consumer.facts()
+        arms = CHECKER["_classify_arms"](consumer, facts, "r2", 7, {}, 0,
+                                         frozenset(), True)
+        self.assertEqual(
+            CHECKER["_resolve_cycles"](arms), (("stack",),))
+
+    def test_spill_ignores_unreachable_store(self):
+        """A dead store cannot poison a reload's value arms."""
+        consumer = caller_of(
+            "r1 = r10",
+            "r1 += r4",
+            "*(u64 *)(r10 - 0x8) = r1",
+            "goto +0x2",
+            "r2 = r6",
+            "*(u64 *)(r10 - 0x8) = r2",
+            "r3 = *(u64 *)(r10 - 0x8)",
+            "exit",
+        )
+        facts = consumer.facts()
+        arms = CHECKER["_classify_arms"](consumer, facts, "r3", 7, {}, 0,
+                                         frozenset(), True)
+        self.assertEqual(
+            CHECKER["_resolve_cycles"](arms), (("stack",),))
+
+    def test_buffer_resolved_disjoint_preserves(self):
+        """A resolved buffer write outside the slot preserves it."""
+        consumer = caller_of(
+            "r2 = 0x5",
+            "*(u64 *)(r10 - 0x8) = r2",
+            "r1 = r10",
+            "r1 += -0x20",
+            "r2 = 0x8",
+            "85 00 00 00 70 00 00 00 call 0x70",
+            "exit",
+        )
+        facts = consumer.facts()
+        self.assertEqual(facts[6].get(("stack", -8, 8)),
+                         ("constant", 5))
+
+    def test_alu_shift_truth_table(self):
+        """Absent-pre ALU defs compose their delta into arm offsets."""
+        shift = CHECKER["_shift_alu_arms"]
+        self.assertEqual(
+            shift((("owned", 9, frozenset({0})),), "r1 += 0x100"),
+            ((("owned", 9, frozenset({0x100})),)))
+        self.assertEqual(
+            shift((("owned", 9, frozenset({0})),), "r1 += -0x8"),
+            ((("owned", 9, frozenset({-8})),)))
+        self.assertEqual(
+            shift((("owned", 9, frozenset({0})),), "r1 += r7"),
+            ((("unknown",),)))
+        self.assertEqual(
+            shift((("row", "START", frozenset({0})),), "r1 += 0x10"),
+            ((("row", "START", frozenset({0x10})),)))
+        self.assertEqual(
+            shift((("row", "START", frozenset({0})),), "r1 *= 0x2"),
+            ((("row", "START", None),)))
+        self.assertEqual(
+            shift((("stack",), ("dead",), ("arg", 1)), "r1 += 0x100"),
+            ((("arg", 1), ("dead",), ("stack",),)))
+
+    def test_alu_shift_applies_through_spill(self):
+        """A reload plus ALU composes the delta (no dropped offset)."""
+        consumer = caller_of(
+            "call -0x1",
+            "r2 = r0",
+            "*(u64 *)(r10 - 0x8) = r2",
+            "r5 = r10",
+            "r5 += r7",
+            "*(u64 *)(r5 + 0x0) = r0",
+            "r2 = r7",
+            "*(u64 *)(r10 - 0x8) = r2",
+            "r3 = *(u64 *)(r10 - 0x8)",
+            "r3 += 0x100",
+            "exit",
+            calls={0: "p11_owner_start_begin"},
+        )
+        facts = consumer.facts()
+        arms = CHECKER["_classify_arms"](consumer, facts, "r3", 10, {}, 0,
+                                         frozenset(), True)
+        arms = CHECKER["_resolve_cycles"](arms)
+        self.assertIn(("owned", 0, frozenset({0x100})), arms)
+        self.assertNotIn(("owned", 0, frozenset({0})), arms)
 
     def test_gated_call_audited_callee_overwrite_refuses(self):
         """An audited callee may overwrite a frame spill (Devin #1).

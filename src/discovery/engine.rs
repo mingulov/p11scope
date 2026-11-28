@@ -19228,9 +19228,7 @@ impl Engine {
             return WaiterProof::Gone;
         }
         match record_hook_ts_ns {
-            Some(hook) if self.recorded_exit_at_or_after(pid, hook) => {
-                WaiterProof::EndedGeneration
-            }
+            Some(hook) if self.recorded_exit_at_or_after(pid, hook) => WaiterProof::EndedGeneration,
             _ => WaiterProof::LivePid,
         }
     }

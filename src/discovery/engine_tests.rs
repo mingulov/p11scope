@@ -60797,9 +60797,7 @@ fn redelivered_exit_records_once_in_the_order_ledger() {
         );
     }
     assert_eq!(engine.all_leader_exit_events.len(), 1);
-    assert!(engine
-        .all_leader_exit_events
-        .contains(&(pid, 6_000)));
+    assert!(engine.all_leader_exit_events.contains(&(pid, 6_000)));
 }
 
 /// A hook-unknown exit proves no ordering and stays out of the order
@@ -60856,7 +60854,9 @@ fn order_ledger_overflow_files_once_and_keeps_earlier_proofs() {
         "overflow files exactly once"
     );
     assert!(
-        engine.all_leader_exit_events.contains(&(FAKE_PID_FLOOR, 1_000)),
+        engine
+            .all_leader_exit_events
+            .contains(&(FAKE_PID_FLOOR, 1_000)),
         "earlier entries keep proving order past the overflow"
     );
 }

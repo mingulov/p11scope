@@ -178,6 +178,7 @@ impl RefreshQueue {
     /// proof, present exactly when relief can run (a full queue
     /// without an entry — idempotent retries and roomy accepts cost
     /// no liveness read).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn request(
         &mut self,
         pid: u32,
@@ -563,7 +564,15 @@ mod tests {
         let snap = queue.snapshot();
         queue.complete(&snap, &BTreeSet::from([20]));
         assert!(queue.get(&20).is_some(), "failed entries stay queued");
-        queue.request(30, Some(200), false, Some(ProcessViewId(7)), &views, false, None);
+        queue.request(
+            30,
+            Some(200),
+            false,
+            Some(ProcessViewId(7)),
+            &views,
+            false,
+            None,
+        );
         queue.clear_for_view(ProcessViewId(8), 30);
         assert!(queue.get(&30).is_some(), "a foreign view clears nothing");
         queue.clear_for_view(ProcessViewId(7), 30);
@@ -682,7 +691,15 @@ mod tests {
             "unknown clocks keep the work"
         );
         let mut queue = RefreshQueue::new();
-        queue.request(14, Some(100), false, Some(ProcessViewId(7)), &views, false, None);
+        queue.request(
+            14,
+            Some(100),
+            false,
+            Some(ProcessViewId(7)),
+            &views,
+            false,
+            None,
+        );
         assert!(
             !queue.reclaim_on_exit(14, 200),
             "owned entries retire with their view"

@@ -648,36 +648,31 @@ impl CgroupCollection {
             .saturating_add(bound.unresolved.len())
             .saturating_add(bound.bind_gaps.len())
             .saturating_mul(8);
-        if !self.work.charge(units) {
-            // Only cleanup traverses existing allocations after exhaustion.
-            // No bulk unknown map or new fact materialization is required.
-            collection.members.clear();
-            collection.sweep.clear();
-            collection.enumerated.clear();
-            collection.selected.clear();
-            bound = empty_bound();
-            attributed = None;
-        } else {
-            collection
+        // The final charge accounts the lowering. On exhaustion it latches
+        // the work-limit stop — the transaction still incompletes through
+        // `outcome()`, so the exhaustion gap stages — while the collected
+        // members are kept like `catalog_scan_only`: partial members beside
+        // the gap, never an emptied catalog.
+        let _ = self.work.charge(units);
+        collection
+            .members
+            .retain(|member| allowed.contains(&member.pid));
+        bound.reconciled.retain(|(pid, _, _)| allowed.contains(pid));
+        bound
+            .unresolved
+            .retain(|(pid, _, _, _)| allowed.contains(pid));
+        bound
+            .bind_gaps
+            .retain(|gap| gap.pid.is_none_or(|pid| allowed.contains(&pid)));
+        if let Some(attributed) = &mut attributed {
+            attributed
+                .attribution
                 .members
                 .retain(|member| allowed.contains(&member.pid));
-            bound.reconciled.retain(|(pid, _, _)| allowed.contains(pid));
-            bound
-                .unresolved
-                .retain(|(pid, _, _, _)| allowed.contains(pid));
-            bound
-                .bind_gaps
-                .retain(|gap| gap.pid.is_none_or(|pid| allowed.contains(&pid)));
-            if let Some(attributed) = &mut attributed {
-                attributed
-                    .attribution
-                    .members
-                    .retain(|member| allowed.contains(&member.pid));
-                attributed
-                    .attribution
-                    .unexamined
-                    .retain(|pid, _| allowed.contains(pid));
-            }
+            attributed
+                .attribution
+                .unexamined
+                .retain(|pid, _| allowed.contains(pid));
         }
         if allowed.len() != self.originals.len() {
             self.note(ScopedCollectionOutcome::Incomplete(

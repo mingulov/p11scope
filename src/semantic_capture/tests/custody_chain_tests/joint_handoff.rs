@@ -316,56 +316,66 @@ fn quarantine_end_claimed(
 }
 
 /// The successor's birth follows stream order too: after the real
-/// claim scan, only admissions that are not the dead predecessor's
-/// may govern the image's birth, so a use that executed before the
-/// batch's new object proof never binds the successor's birth to the
-/// dead key (live: the reseeded feed's birth on the dead key left
-/// every successor call unconverted until the running re-arm
-/// discarded them). Returns the claim incarnations of the governing
-/// admissions, in batch order.
-fn quarantine_end_birth_governors(pose: QuarantineEndPose, order: &[&str]) -> Vec<u32> {
+/// claim scan, a binding whose first claimed call in the batch is the
+/// dead predecessor's (it ran before the batch's new object proof)
+/// defers its birth. Live, binding that birth to the dead key, or
+/// letting the later successor call govern it (the registry then drops
+/// the grant: the key's first staged call is not its origin), left
+/// every successor call unconverted until the running re-arm discarded
+/// them. Returns, per claimed call in batch order, whether it would
+/// defer the birth as its binding's first call.
+fn quarantine_end_birth_deferrals(pose: QuarantineEndPose, order: &[&str]) -> Vec<bool> {
     let (fixture, _, _) = quarantine_end_claimed(pose, order);
     let coordinator = &fixture.real.scene.coordinator;
-    let batch = coordinator.prepared_semantic_batch().unwrap();
-    let governing = batch.birth_governing_tokens_for_test(coordinator.joint_capture().adapter());
-    batch
-        .claims()
-        .filter(|(token, _)| governing.contains(token))
-        .map(|(_, claim)| {
-            claim
-                .as_ref()
-                .map_or(REFUSED_CLAIM, |proof| proof.incarnation_for_test())
-        })
-        .collect()
+    coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .birth_deferrals_for_test(coordinator.joint_capture().adapter())
 }
 
 #[test]
-fn joint_quarantine_end_birth_follows_the_successor_claim() {
+fn joint_quarantine_end_birth_defers_on_a_predecessor_call() {
     use QuarantineEndPose::{Doom, Live};
-    let cases: [(&str, QuarantineEndPose, &[&str], &[u32]); 4] = [
+    let cases: [(&str, QuarantineEndPose, &[&str], &[bool]); 5] = [
         (
             "use first",
             Doom,
             &["C_SignInit", "C_GenerateKey", "C_SignInit"],
-            &[1, 1],
+            &[true, false, false],
         ),
         (
             "uses around the proof",
             Doom,
             &["C_SignInit", "C_SignInit", "C_GenerateKey", "C_SignInit"],
-            &[1, 1],
+            &[true, true, false, false],
         ),
-        ("uses alone", Doom, &["C_SignInit", "C_SignInit"], &[0, 0]),
-        ("live key", Live, &["C_SignInit", "C_GenerateKey"], &[0, 0]),
+        (
+            "proof first",
+            Doom,
+            &["C_GenerateKey", "C_SignInit"],
+            &[false, false],
+        ),
+        (
+            "uses alone",
+            Doom,
+            &["C_SignInit", "C_SignInit"],
+            &[false, false],
+        ),
+        (
+            "live key",
+            Live,
+            &["C_SignInit", "C_GenerateKey"],
+            &[false, false],
+        ),
     ];
     let wrong: Vec<String> = cases
         .iter()
         .filter_map(|(case, pose, order, want)| {
-            let got = quarantine_end_birth_governors(*pose, order);
-            (got != *want).then(|| format!("{case}: governing claims {got:?}, want {want:?}"))
+            let got = quarantine_end_birth_deferrals(*pose, order);
+            (got != *want).then(|| format!("{case}: birth deferrals {got:?}, want {want:?}"))
         })
         .collect();
-    assert!(wrong.is_empty(), "birth governors: {wrong:#?}");
+    assert!(wrong.is_empty(), "birth deferrals: {wrong:#?}");
 }
 
 /// Quarantine-end keeps stream order through the real claim scan and

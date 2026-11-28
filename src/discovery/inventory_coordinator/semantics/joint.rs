@@ -795,6 +795,9 @@ enum BirthRefusal {
     SuccessorBackoff,
     StuckBarred,
     SessionUnhealthy,
+    /// The binding's first call in the batch is its dead
+    /// predecessor's (it ran before the batch's quarantine-end proof).
+    PredecessorFirst,
 }
 
 impl BirthRefusal {
@@ -840,6 +843,7 @@ impl BirthRefusal {
             // mirror: early or late, the gap names one blocker.
             Self::StuckBarred => "joint_birth_reseed_stuck_barred".into(),
             Self::SessionUnhealthy => "joint_birth_reseed_session_unhealthy".into(),
+            Self::PredecessorFirst => "joint_birth_predecessor_first".into(),
         }
     }
 }
@@ -1035,14 +1039,17 @@ impl PreparedAdmission {
         }
     }
 
-    /// Whether this admission may govern its image's birth. A call
-    /// claimed on a dead predecessor of its binding while a later
-    /// incarnation is live executed before the batch's quarantine-end
-    /// proof: it is the predecessor's call (staging accounts it there
-    /// as plain S1), so it never binds the successor's birth to the
-    /// dead key. The binding's first successor claim governs instead.
-    fn governs_birth(&self, adapter: &JournalAdapter) -> bool {
-        !matches!(&self.claim, Some(Ok(proof)) if adapter.predecessor_claimed(proof))
+    /// Whether this admission, as its binding's first in the batch,
+    /// defers the image's birth. A call claimed on a dead predecessor
+    /// while a later incarnation is live executed before the batch's
+    /// quarantine-end proof: it is the predecessor's call (staging
+    /// accounts it there as plain S1). Its dead proof must not bind the
+    /// successor's birth, and no later admission may govern either:
+    /// the registry admits a grant only for the key's first staged
+    /// call. The birth defers instead; the binding's next batch starts
+    /// on the live successor.
+    fn defers_birth(&self, adapter: &JournalAdapter) -> bool {
+        matches!(&self.claim, Some(Ok(proof)) if adapter.predecessor_claimed(proof))
     }
 }
 
@@ -1181,14 +1188,15 @@ impl PreparedSemanticBatch {
         self.births_decided || self.birth_funnel_accounted
     }
 
-    /// Tests-only: the H0 tokens of the admissions that may govern a
-    /// birth ([`PreparedAdmission::governs_birth`]), in batch order.
+    /// Tests-only: whether each claimed admission, as its binding's
+    /// first in the batch, would defer the birth
+    /// ([`PreparedAdmission::defers_birth`]), in batch order.
     #[cfg(test)]
-    pub(crate) fn birth_governing_tokens_for_test(&self, adapter: &JournalAdapter) -> Vec<u64> {
+    pub(crate) fn birth_deferrals_for_test(&self, adapter: &JournalAdapter) -> Vec<bool> {
         self.entries
             .iter()
-            .filter(|entry| entry.claim.is_some() && entry.governs_birth(adapter))
-            .map(|entry| entry.token)
+            .filter(|entry| entry.claim.is_some())
+            .map(|entry| entry.defers_birth(adapter))
             .collect()
     }
 
@@ -1704,12 +1712,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if input.plain_s1() {
                 continue;
             }
-            // A predecessor's call (claimed before the batch's
-            // quarantine-end proof) never governs the successor's
-            // birth: the binding's first successor claim does.
-            if !entry.governs_birth(adapter) {
-                continue;
-            }
             let (_, image, router, _) = input.journal_binding();
             if let Ok(index) = association.binary_search_by_key(
                 &((image.task_cookie, image.exec_id), router.get()),
@@ -1799,6 +1801,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     continue;
                 }
             };
+            // The binding's first call is the dead predecessor's (it ran
+            // before this batch's quarantine-end proof): its proof must
+            // not bind the successor's birth, and the registry admits a
+            // grant only for the key's first staged call. Defer: the
+            // calls stay S1 under the named delay, and the binding's
+            // next batch starts on the live successor.
+            if batch.entries[entry].defers_birth(adapter) {
+                let receipt = &batch.current[current];
+                association[first].refusal = Some((caller, BirthRefusal::PredecessorFirst));
+                association[first].deferred = Some((receipt.image(), receipt.endpoint().file_slot));
+                continue;
+            }
             let Some(binding) = self.semantic_bindings.get(input.journal_binding().3) else {
                 association[first].refusal = Some((caller, BirthRefusal::Unbound));
                 continue;
@@ -2796,33 +2810,41 @@ mod tests {
         );
     }
 
-    /// Birth-association pin: the walk that picks each image's
-    /// governing admission skips a predecessor's call before it looks
-    /// the binding up, so the successor's birth never binds the dead
-    /// key. The predicate itself is pinned by
-    /// `joint_quarantine_end_birth_follows_the_successor_claim`.
+    /// Birth pin: once a birth's governing admission resolves its
+    /// proof, a predecessor's call defers the birth (with a re-offer)
+    /// before any binding, reservation or native work, so the
+    /// successor's birth never binds the dead key. The predicate itself
+    /// is pinned by `joint_quarantine_end_birth_defers_on_a_predecessor_call`.
     #[test]
-    fn birth_association_skips_predecessor_claims() {
+    fn birth_defers_on_a_predecessor_first_call() {
         let source = include_str!("joint.rs");
         let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
         let start = production
             .find("pub(crate) fn prepare_joint_births(")
             .expect("the birth step is present");
         let body = &production[start..];
-        let walk = body
-            .find("for (at, entry) in batch.entries.iter().enumerate() {")
-            .expect("the association walk is present");
-        let skip = walk
-            + body[walk..]
-                .find("if !entry.governs_birth(adapter) {")
-                .expect("the walk skips predecessor claims");
-        let lookup = walk
-            + body[walk..]
-                .find("association.binary_search_by_key(")
-                .expect("the walk looks the binding up");
+        let proof = body
+            .find("let proof = match batch.entries[entry].claim {")
+            .expect("the governing proof resolves");
+        let defer = proof
+            + body[proof..]
+                .find("if batch.entries[entry].defers_birth(adapter) {")
+                .expect("a predecessor's call defers the birth");
+        let named = defer
+            + body[defer..]
+                .find("BirthRefusal::PredecessorFirst")
+                .expect("the deferral is named");
+        let reoffered = named
+            + body[named..]
+                .find("association[first].deferred = Some(")
+                .expect("the deferral re-offers");
+        let binding = proof
+            + body[proof..]
+                .find("self.semantic_bindings.get(input.journal_binding().3)")
+                .expect("the binding lookup follows");
         assert!(
-            skip < lookup,
-            "a predecessor's call is skipped before it can govern a birth"
+            defer < named && named < reoffered && reoffered < binding,
+            "a predecessor's call defers the birth before any binding work"
         );
     }
 

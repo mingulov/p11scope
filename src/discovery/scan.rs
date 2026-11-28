@@ -10059,7 +10059,8 @@ fn scan_view_examined_mode(
 ) -> Result<(ScanOutcome, Vec<ExaminedObject>, bool, BTreeSet<ObjectKey>), String> {
     // First: consume the engine's held mark for this scan, so each mark
     // is taken exactly once, on every path (even the refusals below).
-    let _view_held = budget.take_scan_view_held();
+    // A held view is frozen mid-loader: its empty decode proves no absence.
+    let view_held = budget.take_scan_view_held();
     if request.pid != view.pid() {
         return Err("scan request pid does not match its process view".into());
     }
@@ -10958,13 +10959,16 @@ fn scan_view_examined_mode(
             // re-retained targets and the generation before this
             // re-emit can publish.
             //
-            // Residual (documented): a completed object with no tables
+            // Residual (narrowed): a completed object with no tables
             // replays its absence on identity alone — there are no
-            // rows to re-prove — and brand-new runtime-built tables
-            // beside verified rows are not re-swept here. Both close
-            // with read-only/writable acquisition split (writable
-            // ranges re-acquired every pass); read-only bytes are
-            // pin-proven throughout.
+            // rows to re-prove. Completion now implies a confirmed,
+            // unheld empty (a held or first-sighting empty never
+            // completes), so the replay trusts a twice-read absence; a
+            // loader still relocating across both passes, and brand-new
+            // runtime-built tables beside verified rows, stay out of
+            // reach here. Both close with read-only/writable acquisition
+            // split (writable ranges re-acquired every pass);
+            // read-only bytes are pin-proven throughout.
             for table in &cursor.cached_tables {
                 if let Some(file_offset) = table.file_offset {
                     budget.note_resumed_table_admitted(TableIdentity {
@@ -11276,6 +11280,26 @@ fn scan_view_examined_mode(
             &mut module.interfaces,
             layout,
         );
+        // Armed scans complete an empty decode only on proof it saw
+        // settled bytes: never while the view is held (frozen
+        // pre-relocation words decode nothing), and never on the first
+        // sighting of a layout (an unconfirmed empty could still be a
+        // racing loader) — only a later pass over the same fingerprint
+        // confirms the absence. The withheld cursor restarts its
+        // frontiers below, so the next pass re-reads instead of
+        // replaying. Unarmed finished-ness is the sole-gate input and
+        // still completes (the engine's prompt rescan, not a cursor,
+        // revisits it there); only the verified-absence row withholds
+        // there.
+        let withhold_complete = budget.resume_armed()
+            && (view_held || (module.tables.is_empty() && resumed.is_none()));
+        let row_suppressed = view_held || withhold_complete;
+        // A withheld sweep that finished restarts on the next pass: end
+        // frontiers would re-read nothing and complete without evidence.
+        // A sweep stopped mid-way keeps its genuine partial frontier:
+        // restarting on starve would re-walk proven words every pass and
+        // never converge under a tight recurring budget.
+        let restart = SweepFrontier { snapshot: 0, word: 0 };
         if budget.scan_stopped() {
             // Stage before leaving: the stop is exactly what the next
             // pass resumes from (no new interfaces: their sweep never
@@ -11293,11 +11317,18 @@ fn scan_view_examined_mode(
                     stopped_unlinked.push(address);
                 }
             }
+            // The interface sweep never ran on this path: its frontier
+            // keeps whatever the resumed cursor carried.
+            let restart_tables = withhold_complete && frontier_tables.snapshot >= data.len();
             pending_cursors.push(PendingCursor {
                 key: cursor_key,
                 module_key: key,
                 fingerprint,
-                tables: frontier_tables,
+                tables: if restart_tables {
+                    restart
+                } else {
+                    frontier_tables
+                },
                 ifaces: frontier_ifaces,
                 anchors: resume_anchors.clone(),
                 decoded_tables: module.tables.clone(),
@@ -11452,7 +11483,9 @@ fn scan_view_examined_mode(
         // each failure, and the no-table marker would claim a verified
         // absence from a truncated snapshot. A module with no data
         // mappings at all keeps its row — all zero bytes of its
-        // file-backed data were examined.
+        // file-backed data were examined. A held or otherwise unconfirmed
+        // empty decode files nothing yet: the absence is unverified, and
+        // the later rescan (or the render backstop) names it instead.
         let snapshot_bytes: usize = snapshots.iter().map(|shot| shot.bytes.len()).sum();
         if module.tables.is_empty() {
             if module_refused_undecoded(&module, refusals_before_module, budget.refusal_counts()) {
@@ -11464,6 +11497,7 @@ fn scan_view_examined_mode(
                 && !budget.scan_stopped()
                 && !(getter_object && !hinted)
                 && !data_stopped_short
+                && !row_suppressed
                 && (data.is_empty() || snapshot_bytes > 0)
             {
                 // A getter manifest's program object with no file-backed
@@ -11487,7 +11521,7 @@ fn scan_view_examined_mode(
             && budget.refusal_counts() == refusals_before_module
             && stop_before_module.is_none()
             && budget.stopped_reason().is_none();
-        module.tables_scan_finished = decode_finished && !witness_unproven;
+        module.tables_scan_finished = decode_finished && !witness_unproven && !withhold_complete;
         // Stage this object's decode cursor: the next pass resumes from
         // these frontiers instead of restarting. Completeness is the
         // decode gate just proved — full acquisition, decoding and
@@ -11497,12 +11531,22 @@ fn scan_view_examined_mode(
         // withholds finished-ness there, so the cursor completes and the
         // view holds no scan in progress. The bracket below decides
         // whether this staging records.
+        let restart_tables = withhold_complete && frontier_tables.snapshot >= data.len();
+        let restart_ifaces = withhold_complete && frontier_ifaces.snapshot >= data.len();
         pending_cursors.push(PendingCursor {
             key: cursor_key,
             module_key: key,
             fingerprint,
-            tables: frontier_tables,
-            ifaces: frontier_ifaces,
+            tables: if restart_tables {
+                restart
+            } else {
+                frontier_tables
+            },
+            ifaces: if restart_ifaces {
+                restart
+            } else {
+                frontier_ifaces
+            },
             anchors: resume_anchors.clone(),
             decoded_tables: module.tables.clone(),
             decoded_ifaces: module.interfaces.clone(),
@@ -11510,7 +11554,7 @@ fn scan_view_examined_mode(
             swept_tables,
             swept_ifaces,
             data_len: data.len(),
-            complete: decode_finished,
+            complete: decode_finished && !withhold_complete,
             unlinked: unlinked_remaining,
         });
         if module_refused_undecoded(&module, refusals_before_module, budget.refusal_counts()) {

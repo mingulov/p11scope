@@ -4926,7 +4926,11 @@ fn render_provider_info_lines(out: &mut String, presentation: &Presentation, ver
 
 /// Verbose-only token/mechanism rows for one module, in (slot,
 /// caller[, mechanism]) order. Linear: slot sharing is counted in
-/// one pass, never rescanned per row.
+/// one pass, never rescanned per row. Mechanism rows read
+/// `mechanism 0x<id> slot <N>: limits <min>-<max>, flags
+/// 0x<flags>` with ` (<name>)` after the id when the id is known
+/// (bare hex otherwise, never a guessed name); rows sharing a
+/// slot within the module name their caller (`(caller cN)`).
 fn render_provider_info_rows(
     out: &mut String,
     tokens: &[&crate::inventory_provider_info::TokenRow],

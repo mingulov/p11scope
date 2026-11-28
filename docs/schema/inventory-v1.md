@@ -1643,9 +1643,11 @@ when Task 7 content is present, in default inventory as well as under
   (cryptoki <cryptoki version>, <manufacturer>)` — and `-v` adds
   per-slot token lines (`token slot <N>: <manufacturer> <model> fw
   <firmware> hw <hardware> pin <min>-<max>`) and per-mechanism
-  limit lines (`mechanism 0x<id> slot <N>: limits <min>-<max>,
-  flags 0x<flags>`, raw numbers, never "bits"). Rows sharing a
-  slot within a module name their caller (`(caller cN)`).
+  limit lines (`mechanism 0x<id>[( <name>)] slot <N>: limits
+  <min>-<max>, flags 0x<flags>`, raw numbers, never "bits"; a
+  known id carries its `CKM_...` name in parentheses, an
+  unknown id keeps bare hex, never a guessed name). Rows
+  sharing a slot within a module name their caller (`(caller cN)`).
 - Privacy: no serial number, token label, session count, memory
   size or clock reading key exists anywhere in this section, and no
   other section carries them either. PIN-state flag bits and PIN

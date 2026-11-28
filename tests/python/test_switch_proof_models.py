@@ -1987,6 +1987,184 @@ class SwitchProofModelTests(unittest.TestCase):
         self.assertEqual(
             CHECKER["_resolve_cycles"](arms), (("unknown",),))
 
+    def test_gated_call_audited_callee_overwrite_refuses(self):
+        """An audited callee may overwrite a frame spill (Devin #1).
+
+        The owned row pointer is spilled, the exact spill address
+        is passed as r5 to the audited callee whose own bound is
+        (r5, 0, 8), and the slot is reloaded into the owned-zero
+        gate. The callee effect must invalidate the spill: the
+        reload carries no owned fact and the gated call clobbers
+        even though the byte body preserves its callee-local
+        word. Without effect application the stale reload is a
+        false green.
+        """
+        consumer = caller_of(
+            "call -0x1",
+            "r2 = r0",
+            "*(u64 *)(r10 - 0x8) = r2",
+            "r5 = r10",
+            "r5 += -0x8",
+            "call -0x1",
+            "r1 = *(u64 *)(r10 - 0x8)",
+            "call -0x1",
+            "exit",
+            calls={0: "p11_owner_start_begin",
+                   5: "_RNv_13p11scope_ebpf17async_get_id_fact",
+                   7: "synth_writer"},
+        )
+        facts = consumer.facts()
+        self.assertNotIn(("stack", -8, 8), facts[6],
+                         "spill survives the audited callee write")
+        self.assertFalse(
+            CHECKER["_gated_base_owned_zero"](consumer, facts, "r1", 7, {}))
+        body = ["   0:\tw2 = 0x0",
+                "   1:\t*(u8 *)(r1 + 0x100) = w2",
+                "   2:\texit"]
+        clobbers, reasons = CHECKER["_gated_call_clobbers"](
+            consumer, facts, 7, gated={"synth_writer": False},
+            bounds={"synth_writer": (("r1", 0x100, 0x101),)},
+            shapes={}, blocks={"synth_writer": body})
+        self.assertTrue(clobbers)
+        self.assertTrue(any("unknown arm" in why for why in reasons),
+                        f"untyped refusal: {reasons}")
+
+    def test_scope_auth_effect_covers_32_bytes(self):
+        """scope_auth invalidates through byte 32 (Devin #2).
+
+        The audited bound is (r1, 0, 32): an output object placed
+        at fp-32 writes through fp-8. A spill there must die. The
+        stale hard-coded 16-byte extent forgets only [fp-32,
+        fp-16) and leaves the spill intact.
+        """
+        consumer = caller_of(
+            "r2 = 0x5",
+            "*(u64 *)(r10 - 0x8) = r2",
+            "r1 = r10",
+            "r1 += -0x20",
+            "call -0x1",
+            "exit",
+            calls={4: "_RNv_13p11scope_ebpf10scope_auth"},
+        )
+        facts = consumer.facts()
+        self.assertNotIn(("stack", -8, 8), facts[5],
+                         "spill survives the scope_auth upper half")
+
+    def test_buffer_helpers_invalidate_spills(self):
+        """Every buffer-helper ID invalidates spills (Devin #3).
+
+        Table-driven over the full _BUFFER_HELPERS class, with
+        resolved and absent destinations. Pre-fix only 0x70/0x72
+        invalidate; 0x4/0x71/0x73 leave the spill intact.
+        """
+        for imm in (0x4, 0x70, 0x71, 0x72, 0x73):
+            with self.subTest(helper=hex(imm), dst="resolved"):
+                consumer = caller_of(
+                    "r2 = 0x5",
+                    "*(u64 *)(r10 - 0x8) = r2",
+                    "r1 = r10",
+                    "r1 += -0x8",
+                    "r2 = 0x8",
+                    f"85 00 00 00 {imm:02x} 00 00 00 call 0x{imm:x}",
+                    "exit",
+                )
+                facts = consumer.facts()
+                self.assertNotIn(("stack", -8, 8), facts[6])
+            with self.subTest(helper=hex(imm), dst="absent"):
+                consumer = caller_of(
+                    "r2 = 0x5",
+                    "*(u64 *)(r10 - 0x8) = r2",
+                    "r1 = r3",
+                    f"85 00 00 00 {imm:02x} 00 00 00 call 0x{imm:x}",
+                    "exit",
+                )
+                facts = consumer.facts()
+                self.assertNotIn(("stack", -8, 8), facts[4])
+
+    def test_capture_scalar_unlisted_invalidates(self):
+        """capture_scalar has no audited extent: frame args fail closed.
+
+        With r1 holding a frame pointer, the unlisted call must
+        invalidate all spills (not just a hard-coded 16 bytes).
+        """
+        consumer = caller_of(
+            "r2 = 0x5",
+            "*(u64 *)(r10 - 0x8) = r2",
+            "r1 = r10",
+            "r1 += -0x20",
+            "call -0x1",
+            "exit",
+            calls={4: "capture_scalar"},
+        )
+        facts = consumer.facts()
+        self.assertNotIn(("stack", -8, 8), facts[5],
+                         "spill survives the unlisted frame-arg call")
+
+    def test_unlisted_absent_arg_invalidates(self):
+        """An unlisted call with absent arg facts fails closed."""
+        consumer = caller_of(
+            "r2 = 0x5",
+            "*(u64 *)(r10 - 0x8) = r2",
+            "r1 = r3",
+            "call -0x1",
+            "exit",
+            calls={3: "synth_other"},
+        )
+        facts = consumer.facts()
+        self.assertNotIn(("stack", -8, 8), facts[4])
+
+    def test_unlisted_clean_args_preserve(self):
+        """An unlisted call with proven non-frame args preserves."""
+        consumer = caller_of(
+            "r6 = 0x5",
+            "*(u64 *)(r10 - 0x8) = r6",
+            "r1 = 0x0",
+            "r2 = 0x0",
+            "r3 = 0x0",
+            "r4 = 0x0",
+            "r5 = 0x0",
+            "call -0x1",
+            "exit",
+            calls={7: "synth_other"},
+        )
+        facts = consumer.facts()
+        self.assertEqual(facts[8].get(("stack", -8, 8)),
+                         ("constant", 5))
+
+    def test_empty_bounds_callee_preserves(self):
+        """A table-proven effect-free callee preserves spills."""
+        consumer = caller_of(
+            "r2 = 0x5",
+            "*(u64 *)(r10 - 0x8) = r2",
+            "r1 = r10",
+            "r1 += -0x8",
+            "call -0x1",
+            "exit",
+            calls={4: "p11_owner_lease"},
+        )
+        facts = consumer.facts()
+        self.assertEqual(facts[5].get(("stack", -8, 8)),
+                         ("constant", 5))
+
+    def test_allowlisted_helpers_preserve_spills(self):
+        """Every allowlisted helper ID preserves spills.
+
+        Table-driven over _STACK_CLEAN_HELPERS; the sweep removes
+        each ID and must fail exactly its subTest.
+        """
+        for text in sorted(CHECKER["_STACK_CLEAN_HELPERS"]):
+            with self.subTest(helper=text):
+                imm = int(text.split("0x")[1], 16)
+                consumer = caller_of(
+                    "r2 = 0x5",
+                    "*(u64 *)(r10 - 0x8) = r2",
+                    f"85 00 00 00 {imm:02x} 00 00 00 {text}",
+                    "exit",
+                )
+                facts = consumer.facts()
+                self.assertEqual(facts[3].get(("stack", -8, 8)),
+                                 ("constant", 5))
+
     def test_gated_call_unresolved_internal_clobbers(self):
         """An unresolvable internal edge clobbers."""
         consumer = consumer_of(

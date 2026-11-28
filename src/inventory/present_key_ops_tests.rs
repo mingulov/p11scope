@@ -3306,7 +3306,8 @@ fn provider_token_rows_sort_by_slot_caller_with_slot_suffixes() {
 #[test]
 fn provider_row_contract_lives_only_in_schema() {
     const SRC: &str = include_str!("present.rs");
-    const POINTER: &str = "Row contract: `docs/schema/inventory-v1.md` provider-observations Text bullet.";
+    const POINTER: &str =
+        "Row contract: `docs/schema/inventory-v1.md` provider-observations Text bullet.";
     assert_eq!(
         SRC.matches(POINTER).count(),
         2,

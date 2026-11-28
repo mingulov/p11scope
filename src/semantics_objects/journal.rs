@@ -8477,6 +8477,27 @@ pub(crate) enum DrainBindRefusal {
     DrainConflict,
 }
 
+/// What accounting one predecessor-claimed original needed: retired
+/// under its own sole claim, already gone, or orphaned (retained but
+/// the strict retirement refused, so the caller must release it or fail
+/// the step).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PredecessorRetireOutcome {
+    /// The exact original retired under the predecessor: its own sole
+    /// claim left the store with it and custody released.
+    Retired,
+    /// No exact retained original exists (a taint, void or disposal
+    /// already released it, or it converted): nothing for any seal to
+    /// wait on.
+    NothingRetained,
+    /// The exact original is retained but the strict sole-claim
+    /// retirement refused (pruned or ambiguous claims, a subject mark,
+    /// or a ledger mismatch): the caller must release it or fail the
+    /// step, or the successor's seal waits on a call it can never
+    /// attribute.
+    Orphaned,
+}
+
 impl JournalAdapter {
     /// Verify one Session-granted birth claim: its native evidence
     /// first, then the retained sightings/audit backstop. Shared by
@@ -9348,20 +9369,22 @@ impl JournalAdapter {
     /// retained original and custody release, so no successor seal
     /// waits on a call it can never attribute. The call itself reduces
     /// as plain S1 under a named counted gap (the caller retains it).
-    /// Returns whether the exact original was retired; anything but a
-    /// sole own claim naming this admission's retained original leaves
-    /// the store unchanged (the successor's seal then skips it as
-    /// solely dead-claimed, as before).
+    /// Anything but a sole own claim naming this admission's retained
+    /// original leaves the store unchanged and reports
+    /// [`PredecessorRetireOutcome::Orphaned`]: without a predecessor
+    /// relation at all the store likewise stays untouched (the release
+    /// then refuses, so the caller fails the step instead of mis-filing
+    /// the call under the predecessor).
     pub(crate) fn retire_predecessor_original(
         &mut self,
         admitted: &AdmittedInstanceCall,
         proof: &JournalDomainProof,
-    ) -> bool {
+    ) -> PredecessorRetireOutcome {
         if !self.predecessor_claimed(proof) {
-            return false;
+            return PredecessorRetireOutcome::Orphaned;
         }
         let Some(entry) = self.retained_admission_entry(admitted) else {
-            return false;
+            return PredecessorRetireOutcome::NothingRetained;
         };
         if entry.s1only_subject.is_some()
             || !matches!(self.s1only_original_claim(entry, proof.key), Some(Some(_)))
@@ -9374,7 +9397,7 @@ impl JournalAdapter {
                 None,
             )
         {
-            return false;
+            return PredecessorRetireOutcome::Orphaned;
         }
         let native = admitted
             .joint_resource_origin()
@@ -9383,6 +9406,67 @@ impl JournalAdapter {
         let identity = identity_of_begin(&entry.begin);
         self.consume_claim(&identity, proof.key)
             .expect("checked sole own claim");
+        let entry = self.take_open(native).expect("checked retained original");
+        self.retained_member_dec(identity, RetainedMember::Open(native));
+        self.ledger.release_h8open(entry.begin_ordinal);
+        PredecessorRetireOutcome::Retired
+    }
+
+    /// Release one orphaned predecessor-claimed original: the exact
+    /// retained original of a predecessor-claimed admission whose strict
+    /// retirement refused. Takes the open entry and releases its custody
+    /// exactly, so the successor's seal never waits on a call it can
+    /// never attribute; the call itself reduces as plain S1 under the
+    /// orphan gap (the caller retains it). Claims stay untouched: pruned
+    /// claims are already gone, and ambiguous claims belong to the taint
+    /// that owns them. The entry carries its END, so no derived-absence
+    /// note is owed (no later terminal can arrive). Returns false,
+    /// leaving the store unchanged, unless every exactness guard holds:
+    /// the predecessor relation, the exact unconverted original, no
+    /// subject mark (another admission's staging owns marked originals),
+    /// matching ledger custody, and the disposal gates (an
+    /// effect-neutral function with a return that leaves no lifecycle
+    /// effect, as the unclaimable-original disposal).
+    pub(crate) fn release_orphaned_predecessor_original(
+        &mut self,
+        admitted: &AdmittedInstanceCall,
+        proof: &JournalDomainProof,
+    ) -> bool {
+        if !self.predecessor_claimed(proof) {
+            return false;
+        }
+        let Some(entry) = self.retained_admission_entry(admitted) else {
+            return false;
+        };
+        if entry.s1only_subject.is_some() {
+            return false;
+        }
+        if !self.ledger.matches_unconverted_original(
+            entry.begin_ordinal,
+            admitted
+                .joint_resource_origin()
+                .expect("checked original")
+                .reservation(),
+            None,
+        ) {
+            return false;
+        }
+        let fingerprint = admitted
+            .journal_call_fingerprint()
+            .expect("checked original");
+        if entry.function != fingerprint.function || !disposes_unclaimable_original(entry.function)
+        {
+            return false;
+        }
+        if !super::state::return_leaves_no_lifecycle_effect(entry.function, admitted.s1_facts().rv)
+        {
+            return false;
+        }
+        let native = admitted
+            .joint_resource_origin()
+            .expect("checked original")
+            .invocation();
+        let identity = identity_of_begin(&entry.begin);
         let entry = self.take_open(native).expect("checked retained original");
         self.retained_member_dec(identity, RetainedMember::Open(native));
         self.ledger.release_h8open(entry.begin_ordinal);
@@ -10040,6 +10124,20 @@ impl JournalAdapter {
         #[cfg(test)]
         self.record_claim_trace_for_test(claim_trace_start);
         Ok(())
+    }
+
+    /// Test-only: run the dead-claim prune directly. Production runs
+    /// it under claim-store pressure; the orphan twins pose its effect
+    /// deterministically instead of filling the store. The prune must
+    /// be dirty (a dead-key claim was pushed), exactly as production
+    /// requires before pruning.
+    #[cfg(test)]
+    pub(crate) fn prune_dead_claims_for_test(&mut self) {
+        assert!(
+            self.claims_prune_dirty,
+            "the orphan pose pushes a dead-key claim before pruning"
+        );
+        self.prune_dead_claims();
     }
 
     /// Drop dead keys' claims: their seals refuse anyway, so their
@@ -33200,6 +33298,42 @@ pub(crate) mod tests {
             ),
             (false, false),
             "after the proof, every claim is the live successor's"
+        );
+    }
+
+    /// Fail closed without a predecessor relation: retiring (or
+    /// releasing) the successor's own admission under its own proof
+    /// reports `Orphaned` and refuses, so the caller fails the step
+    /// instead of mis-filing the successor's call under the predecessor.
+    /// (Direct-admit poses never match staged originals token-wise, so
+    /// the entry-touching orphan arms live at the staging seam; this arm
+    /// returns before consulting any entry.)
+    #[test]
+    fn object_journal_predecessor_retire_without_predecessor_fails_closed() {
+        let (mut scene, _, reborn, fence) = quarantine_end_stream_scene(true);
+        assert!(!scene.adapter.predecessor_claimed(&reborn));
+        let create = function_id("C_CreateObject");
+        let event = scene
+            .adapter
+            .open
+            .values()
+            .find(|entry| entry.begin_ordinal > fence && entry.function == create)
+            .and_then(|entry| entry.end)
+            .expect("post-void staged call")
+            .end
+            .payload_base()
+            .event;
+        let creation = scene.fixture.admit_original_event("C_CreateObject", event);
+        assert_eq!(
+            scene
+                .adapter
+                .retire_predecessor_original(&creation, &reborn),
+            PredecessorRetireOutcome::Orphaned,
+        );
+        assert!(
+            !scene
+                .adapter
+                .release_orphaned_predecessor_original(&creation, &reborn),
         );
     }
 

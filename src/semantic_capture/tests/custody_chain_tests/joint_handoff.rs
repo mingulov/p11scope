@@ -315,6 +315,92 @@ fn quarantine_end_claimed(
     (fixture, ingested2, before)
 }
 
+/// The scene of [`quarantine_end_claimed`] with shaped calls: each
+/// second-quantum call names its function and, optionally, an explicit
+/// return code (pushed with its object tail). The fixture holds two
+/// more functions than the shared helper (a destroy or an explicit-rv
+/// use can bind the dead predecessor). A copy: the shared helper cannot
+/// take shaped calls without changing its callers.
+fn quarantine_end_claimed_shaped(
+    pose: QuarantineEndPose,
+    calls: &[(&str, Option<u64>)],
+) -> (JointScene, IngestedRaw, usize) {
+    let mut fixture = JointScene::from_held(
+        HeldProviders::with_functions(
+            1,
+            &[
+                "C_SignInit",
+                "C_GenerateKey",
+                "C_CreateObject",
+                "C_DestroyObject",
+            ],
+        ),
+        None,
+    );
+    let pid = std::process::id();
+    fixture.bind(pid, image(7), &[0]);
+    fixture.push(pid, 0, "C_SignInit", 1);
+    let raw1 = fixture.prepare(1);
+    let (ingested1, proof) = fixture.ingest(raw1);
+    audit_handoff::claim_and_finish(&mut fixture, &ingested1);
+    assert_eq!(
+        proof.incarnation_for_test(),
+        0,
+        "the first key is incarnation 0"
+    );
+    if matches!(
+        pose,
+        QuarantineEndPose::Doom | QuarantineEndPose::DoomThenTaintAfterFirstClaim
+    ) {
+        assert!(
+            fixture
+                .real
+                .scene
+                .coordinator
+                .joint_capture_mut()
+                .adapter_mut()
+                .pose_capable_doom_for_test(proof),
+            "the tracked key dooms"
+        );
+    }
+    for (index, (name, rv)) in calls.iter().enumerate() {
+        let sequence = 2 + index as u64;
+        match (*name, *rv) {
+            (_, Some(rv)) => fixture.push_object_with_rv(pid, 0, name, sequence, rv),
+            ("C_GenerateKey", None) | ("C_DestroyObject", None) => {
+                fixture.push_object(pid, 0, name, sequence)
+            }
+            (_, None) => fixture.push(pid, 0, name, sequence),
+        }
+    }
+    let raw2 = fixture.prepare(calls.len());
+    let (ingested2, _) = fixture.ingest(raw2);
+    let coordinator = &mut fixture.real.scene.coordinator;
+    let before = predecessor_claims(coordinator.joint_capture().adapter());
+    let mut steps = 0usize;
+    while coordinator
+        .claim_next_prepared_admission(&fixture.producers, &ingested2)
+        .unwrap()
+        .is_some()
+    {
+        steps += 1;
+        if steps == 1
+            && matches!(
+                pose,
+                QuarantineEndPose::TaintAfterFirstClaim
+                    | QuarantineEndPose::DoomThenTaintAfterFirstClaim
+            )
+        {
+            let image = image(7);
+            coordinator
+                .joint_capture_mut()
+                .adapter_mut()
+                .taint_image_for_test((image.task_cookie, image.exec_id));
+        }
+    }
+    (fixture, ingested2, before)
+}
+
 /// The successor's birth follows stream order too: after the real
 /// claim scan, a binding whose first claimed call in the batch is the
 /// dead predecessor's (it ran before the batch's new object proof)
@@ -470,6 +556,471 @@ fn joint_quarantine_end_claims_follow_stream_order() {
         }
     }
     assert!(wrong.is_empty(), "quarantine-end batches: {wrong:#?}");
+}
+
+/// An orphaned predecessor still releases at staging: after a capable
+/// doom, claim-store pressure prunes the pre-proof use's dead claim, so
+/// its strict retirement reports `Orphaned`. Staging releases the exact
+/// original instead and reduces the call as plain S1 under the orphan
+/// gap; every step succeeds, no claim is left, and the successor's seal
+/// never waits on the call.
+#[test]
+fn joint_quarantine_end_orphaned_predecessor_releases_and_counts_gap() {
+    use crate::semantics_objects::journal::PredecessorRetireOutcome;
+    use QuarantineEndPose::Doom;
+    let (mut fixture, mut ingested2, before) =
+        quarantine_end_claimed(Doom, &["C_SignInit", "C_GenerateKey"]);
+    let coordinator = &mut fixture.real.scene.coordinator;
+    let claims: Vec<u32> = coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .claims()
+        .map(|(_, claim)| {
+            claim
+                .as_ref()
+                .map_or(REFUSED_CLAIM, |proof| proof.incarnation_for_test())
+        })
+        .collect();
+    assert_eq!(claims, [0, 1], "the use binds the dead predecessor");
+    coordinator
+        .joint_capture_mut()
+        .adapter_mut()
+        .prune_dead_claims_for_test();
+    {
+        let batch = coordinator.prepared_semantic_batch().unwrap();
+        let admitted = batch.admission_at(0).expect("the use stages first").clone();
+        let proof = batch
+            .claims()
+            .next()
+            .and_then(|(_, claim)| claim.as_ref().ok().cloned())
+            .expect("the use claimed");
+        assert_eq!(
+            coordinator
+                .joint_capture_mut()
+                .adapter_mut()
+                .retire_predecessor_original(&admitted, &proof),
+            PredecessorRetireOutcome::Orphaned,
+            "no sole own claim survives the prune"
+        );
+    }
+    let invocation = coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .admission_at(0)
+        .expect("the use stages first")
+        .joint_resource_origin()
+        .expect("the use names its original")
+        .invocation();
+    assert!(
+        coordinator
+            .joint_capture()
+            .adapter()
+            .retained_starts_for_test()
+            .iter()
+            .any(|(thread, sequence, _)| (*thread, *sequence) == invocation),
+        "precondition: the orphaned original is still retained"
+    );
+    let mut staged = Vec::new();
+    loop {
+        let step = coordinator
+            .stage_next_prepared_admission_with_disposition(&fixture.producers, &mut ingested2);
+        let more = step == Ok(true);
+        staged.push(step);
+        if !more {
+            break;
+        }
+    }
+    assert_eq!(
+        staged,
+        [Ok(true), Ok(true), Ok(false)],
+        "every staging step succeeds: {staged:?}"
+    );
+    assert!(coordinator.finish_prepared_semantic_batch(&fixture.real.lane));
+    coordinator
+        .commit_batch_with_semantics(false, Some(&mut fixture.real.lane))
+        .unwrap();
+    let registry = coordinator.registry();
+    let staged_gaps = registry.staged_gaps_for_test();
+    let orphans: Vec<_> = registry
+        .gaps()
+        .iter()
+        .chain(staged_gaps.iter())
+        .filter(|gap| gap.reason == "joint_predecessor_orphan_claim_history_loss")
+        .collect();
+    assert_eq!(
+        orphans.len(),
+        1,
+        "the orphaned use counts exactly its own gap"
+    );
+    assert!(
+        !coordinator
+            .joint_capture()
+            .adapter()
+            .retained_starts_for_test()
+            .iter()
+            .any(|(thread, sequence, _)| (*thread, *sequence) == invocation),
+        "the release takes the orphaned original: no seal waits on it"
+    );
+    let left = predecessor_claims(coordinator.joint_capture().adapter()).saturating_sub(before);
+    assert_eq!(left, 0, "no predecessor claim is left behind");
+}
+
+/// The retired twin of the orphan gap: without claim pressure the
+/// pre-proof use retires under its sole own claim and counts the plain
+/// predecessor gap, never the orphan gap.
+#[test]
+fn joint_quarantine_end_retired_predecessor_counts_predecessor_gap() {
+    use QuarantineEndPose::Doom;
+    let (mut fixture, mut ingested2, before) =
+        quarantine_end_claimed(Doom, &["C_SignInit", "C_GenerateKey"]);
+    let coordinator = &mut fixture.real.scene.coordinator;
+    let mut staged = Vec::new();
+    loop {
+        let step = coordinator
+            .stage_next_prepared_admission_with_disposition(&fixture.producers, &mut ingested2);
+        let more = step == Ok(true);
+        staged.push(step);
+        if !more {
+            break;
+        }
+    }
+    assert_eq!(staged, [Ok(true), Ok(true), Ok(false)]);
+    assert!(coordinator.finish_prepared_semantic_batch(&fixture.real.lane));
+    coordinator
+        .commit_batch_with_semantics(false, Some(&mut fixture.real.lane))
+        .unwrap();
+    let registry = coordinator.registry();
+    let staged_gaps = registry.staged_gaps_for_test();
+    let count = |reason: &str| {
+        registry
+            .gaps()
+            .iter()
+            .chain(staged_gaps.iter())
+            .filter(|gap| gap.reason == reason)
+            .count()
+    };
+    assert_eq!(
+        count("joint_predecessor_claim_history_loss"),
+        1,
+        "the retired use counts the predecessor gap"
+    );
+    assert_eq!(
+        count("joint_predecessor_orphan_claim_history_loss"),
+        0,
+        "nothing orphaned without claim pressure"
+    );
+    let left = predecessor_claims(coordinator.joint_capture().adapter()).saturating_sub(before);
+    assert_eq!(left, 0, "no predecessor claim is left behind");
+}
+
+/// The release refuses a mismatched proof: retiring (or releasing) the
+/// predecessor-claimed admission under the successor's own proof fails
+/// closed instead of filing the successor's call under the predecessor.
+#[test]
+fn joint_quarantine_end_orphan_release_refuses_mismatched_proof() {
+    use crate::semantics_objects::journal::PredecessorRetireOutcome;
+    use QuarantineEndPose::Doom;
+    let (mut fixture, _, _) = quarantine_end_claimed(Doom, &["C_SignInit", "C_GenerateKey"]);
+    let coordinator = &mut fixture.real.scene.coordinator;
+    let (admitted, used, reborn) = {
+        let batch = coordinator.prepared_semantic_batch().unwrap();
+        let admitted = batch.admission_at(0).expect("the use stages first").clone();
+        let mut proofs = batch
+            .claims()
+            .filter_map(|(_, claim)| claim.as_ref().ok().cloned());
+        (
+            admitted,
+            proofs.next().expect("the use claimed"),
+            proofs.next().expect("the proof claimed"),
+        )
+    };
+    assert!(
+        coordinator
+            .joint_capture()
+            .adapter()
+            .predecessor_claimed(&used)
+    );
+    assert!(
+        !coordinator
+            .joint_capture()
+            .adapter()
+            .predecessor_claimed(&reborn)
+    );
+    assert_eq!(
+        coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .retire_predecessor_original(&admitted, &reborn),
+        PredecessorRetireOutcome::Orphaned,
+    );
+    assert!(
+        !coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .release_orphaned_predecessor_original(&admitted, &reborn),
+        "a mismatched proof never releases"
+    );
+}
+
+/// An unreleasable orphan refuses the step instead of stranding the
+/// seal: a predecessor-claimed destroy (a lifecycle function the release
+/// never drops) with its dead claim pruned fails staging with
+/// `Admission`, so the quantum abandons and the re-arm recovers it with
+/// counted gaps. The input stays unretained: nothing is filed as plain
+/// S1 past a refused release.
+#[test]
+fn joint_quarantine_end_orphaned_predecessor_refuses_unreleasable_step() {
+    use QuarantineEndPose::Doom;
+    let (mut fixture, mut ingested2, _) =
+        quarantine_end_claimed_shaped(Doom, &[("C_DestroyObject", None), ("C_GenerateKey", None)]);
+    let coordinator = &mut fixture.real.scene.coordinator;
+    let claims: Vec<u32> = coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .claims()
+        .map(|(_, claim)| {
+            claim
+                .as_ref()
+                .map_or(REFUSED_CLAIM, |proof| proof.incarnation_for_test())
+        })
+        .collect();
+    assert_eq!(
+        claims,
+        [0, 1],
+        "the destroy binds the dead predecessor without minting"
+    );
+    coordinator
+        .joint_capture_mut()
+        .adapter_mut()
+        .prune_dead_claims_for_test();
+    assert_eq!(
+        coordinator
+            .stage_next_prepared_admission_with_disposition(&fixture.producers, &mut ingested2),
+        Err(RawQuantumRefusal::Admission),
+        "the unreleasable orphan refuses the step"
+    );
+    assert!(
+        !coordinator
+            .prepared_semantic_batch()
+            .unwrap()
+            .admission_at(0)
+            .expect("the destroy stages first")
+            .plain_s1(),
+        "nothing is filed as plain S1 past a refused release"
+    );
+}
+
+/// The return gate at staging: the same orphaned use with a pending
+/// return refuses the release (its return could still change state),
+/// so the step fails with `Admission` exactly like the lifecycle
+/// function above. The OK twin releases.
+#[test]
+fn joint_quarantine_end_orphaned_predecessor_refuses_pending_return() {
+    use QuarantineEndPose::Doom;
+    use pkcs11_types::CkRv;
+    let (mut fixture, mut ingested2, _) = quarantine_end_claimed_shaped(
+        Doom,
+        &[
+            ("C_SignInit", Some(CkRv::PENDING.0)),
+            ("C_GenerateKey", None),
+        ],
+    );
+    let coordinator = &mut fixture.real.scene.coordinator;
+    let claims: Vec<u32> = coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .claims()
+        .map(|(_, claim)| {
+            claim
+                .as_ref()
+                .map_or(REFUSED_CLAIM, |proof| proof.incarnation_for_test())
+        })
+        .collect();
+    assert_eq!(
+        claims,
+        [0, 1],
+        "the pending use still binds the dead predecessor"
+    );
+    coordinator
+        .joint_capture_mut()
+        .adapter_mut()
+        .prune_dead_claims_for_test();
+    assert_eq!(
+        coordinator
+            .stage_next_prepared_admission_with_disposition(&fixture.producers, &mut ingested2),
+        Err(RawQuantumRefusal::Admission),
+        "the pending return refuses the release"
+    );
+}
+
+/// Seal the orphan scene's successor directly: stage the pruned batch
+/// when `release` (the site releases the orphaned original), then seal
+/// under a scripted successor birth. Returns whether the seal completed
+/// and its outcome text. The unreleased arm skips staging, so the seal
+/// meets the retained unclaimed original.
+fn orphan_seal_outcome(release: bool) -> (bool, String) {
+    use crate::semantics_objects::journal::{
+        BirthKind, BootstrapReceipt, SessionBirthGrant, SessionClosureGrant,
+    };
+    let (held, attached) = HeldProviders::with_attachment(1, &["C_SignInit", "C_GenerateKey"]);
+    let mut fixture = JointScene::from_held(held, Some(attached));
+    let pid = std::process::id();
+    fixture.bind(pid, image(7), &[0]);
+    fixture.push(pid, 0, "C_SignInit", 1);
+    let raw1 = fixture.prepare(1);
+    let (ingested1, proof) = fixture.ingest(raw1);
+    audit_handoff::claim_and_finish(&mut fixture, &ingested1);
+    assert_eq!(proof.incarnation_for_test(), 0);
+    let attached = audit_handoff::attachment(&mut fixture);
+    let generation = attached.generation();
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .install_closure_grant(&SessionClosureGrant::observe(&attached))
+    );
+    // Seal the first quantum under its own birth, so the successor seal
+    // later meets only the second quantum's entries.
+    seal_under(
+        &mut fixture,
+        &BootstrapReceipt::scripted(proof, BirthKind::ExecMarker, 0, generation),
+        generation,
+    )
+    .expect("the first quantum seals");
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .pose_capable_doom_for_test(proof),
+        "the tracked key dooms"
+    );
+    fixture.push(pid, 0, "C_SignInit", 2);
+    fixture.push_object(pid, 0, "C_GenerateKey", 3);
+    let raw2 = fixture.prepare(2);
+    let (ingested2, _) = fixture.ingest(raw2);
+    let coordinator = &mut fixture.real.scene.coordinator;
+    while coordinator
+        .claim_next_prepared_admission(&fixture.producers, &ingested2)
+        .unwrap()
+        .is_some()
+    {}
+    let claims: Vec<u32> = coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .claims()
+        .map(|(_, claim)| {
+            claim
+                .as_ref()
+                .map_or(REFUSED_CLAIM, |proof| proof.incarnation_for_test())
+        })
+        .collect();
+    assert_eq!(claims, [0, 1], "the use binds the dead predecessor");
+    let successor = coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .claims()
+        .nth(1)
+        .and_then(|(_, claim)| claim.as_ref().ok().cloned())
+        .expect("the proof claimed the successor");
+    fixture
+        .real
+        .scene
+        .coordinator
+        .joint_capture_mut()
+        .adapter_mut()
+        .prune_dead_claims_for_test();
+    if release {
+        let mut ingested2 = ingested2;
+        loop {
+            let step = fixture
+                .real
+                .scene
+                .coordinator
+                .stage_next_prepared_admission_with_disposition(&fixture.producers, &mut ingested2);
+            if step != Ok(true) {
+                assert_eq!(step, Ok(false), "staging succeeds: {step:?}");
+                break;
+            }
+        }
+    }
+    let coordinator = &mut fixture.real.scene.coordinator;
+    let fence = coordinator
+        .joint_capture()
+        .adapter()
+        .voided_through_for_test();
+    let grant =
+        SessionBirthGrant::scripted(successor, BirthKind::AbsenceAppearance, fence, generation);
+    let fresh = BootstrapReceipt::attest(coordinator.joint_capture().adapter(), &grant)
+        .expect("the successor birth attests");
+    match seal_under(&mut fixture, &fresh, generation) {
+        Ok(success) => (true, format!("{success:?}")),
+        Err(failure) => (false, format!("{:?}", failure.gap)),
+    }
+}
+
+/// One direct seal under `bootstrap` on this scene's adapter: a clean
+/// audit at the consumed frontier with the receipt's own birth
+/// evidence. Both quantum seals of [`orphan_seal_outcome`] run here.
+fn seal_under(
+    fixture: &mut JointScene,
+    bootstrap: &crate::semantics_objects::journal::BootstrapReceipt,
+    generation: u64,
+) -> Result<
+    crate::semantics_objects::journal::SealSuccess,
+    crate::semantics_objects::journal::SealFailure,
+> {
+    use crate::semantics_objects::journal::{
+        H3DispositionEvidence, JournalAuditReceipt, ScriptedBirthSource, SessionBirthEvidence,
+    };
+    struct SteadyFaultCell(u64);
+    impl crate::semantics_objects::journal::FaultEpoch for SteadyFaultCell {
+        fn fault_epoch(&self) -> Result<u64, crate::semantics_objects::journal::FaultReadError> {
+            Ok(self.0)
+        }
+    }
+    let coordinator = &mut fixture.real.scene.coordinator;
+    let audit = JournalAuditReceipt::scripted(
+        8,
+        8,
+        None,
+        0,
+        H3DispositionEvidence::scripted_clean(u64::MAX),
+        generation,
+    );
+    let frontier = coordinator.joint_capture().adapter().consumed_frontier();
+    let evidence = SessionBirthEvidence::scripted_for_receipt(bootstrap);
+    let mut births = ScriptedBirthSource::once(evidence);
+    let (adapter, model) = coordinator.joint_capture_mut().parts();
+    adapter.seal(
+        model,
+        &audit,
+        bootstrap,
+        frontier,
+        &mut births,
+        &SteadyFaultCell(8),
+    )
+}
+
+/// The released orphan never stalls the successor's seal: after staging
+/// releases the pruned use's original, a direct seal under the
+/// successor's birth completes. Without staging, the retained unclaimed
+/// original blocks the same seal.
+#[test]
+fn joint_quarantine_end_released_orphan_seal_completes() {
+    let (completed, outcome) = orphan_seal_outcome(true);
+    assert!(completed, "the seal completes past the release: {outcome}");
+    let (completed, outcome) = orphan_seal_outcome(false);
+    assert_eq!(
+        (completed, outcome.as_str()),
+        (false, "BoundNotReady"),
+        "the retained unclaimed original holds the seal bound"
+    );
 }
 
 /// Retained twin: a mark through an older allocation agrees with the

@@ -15,7 +15,9 @@ use crate::semantics_objects::journal::joint_audit::{
 use crate::semantics_objects::journal::joint_driver::{
     IngestedRaw, JointCaptureOwner, RawJointQuantum, RawQuantumRefusal,
 };
-use crate::semantics_objects::journal::{AttestationRefusal, JournalAdapter, JournalDomainProof};
+use crate::semantics_objects::journal::{
+    AttestationRefusal, JournalAdapter, JournalDomainProof, PredecessorRetireOutcome,
+};
 use crate::semantics_objects::journal::{FaultEpoch, FaultReadError};
 
 /// Stack-only borrows of the same original service inputs. Erasing the I/O
@@ -2362,15 +2364,30 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // predecessor and reduce it as plain S1 under a named counted
         // gap, on either feed mode. Neither the successor's S1-only
         // subject check nor its seal ever sees it (one O(1) decision per
-        // staging step).
+        // staging step). A refused retirement still releases the exact
+        // original under its own orphan gap, so the successor never waits
+        // on it; only an unreleasable original refuses the step, and the
+        // re-arm then recovers the quantum with counted gaps.
         {
             let entry = &mut batch.entries[batch.stage_cursor];
             if let (Some(Ok(input)), Some(Ok(proof))) = (entry.input.as_mut(), entry.claim.as_ref())
                 && !input.plain_s1()
                 && adapter.predecessor_claimed(proof)
             {
-                adapter.retire_predecessor_original(input, proof);
-                input.retain_as_plain_s1(PlainS1Cause::Predecessor);
+                match adapter.retire_predecessor_original(input, proof) {
+                    PredecessorRetireOutcome::Retired
+                    | PredecessorRetireOutcome::NothingRetained => {
+                        input.retain_as_plain_s1(PlainS1Cause::Predecessor);
+                    }
+                    PredecessorRetireOutcome::Orphaned
+                        if adapter.release_orphaned_predecessor_original(input, proof) =>
+                    {
+                        input.retain_as_plain_s1(PlainS1Cause::PredecessorOrphan);
+                    }
+                    PredecessorRetireOutcome::Orphaned => {
+                        return Err(RawQuantumRefusal::Admission);
+                    }
+                }
             }
         }
         // No H8 association, no H8 subject: ordinary rows without

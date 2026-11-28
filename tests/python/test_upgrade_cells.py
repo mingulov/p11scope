@@ -3257,22 +3257,28 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
             n_rows=2, folded_pids=(4244,), gap_pids=(4245,))
         usage_of = self.gate6.child_usage
         self.assertEqual(
-            usage_of(doc, 4242, "row", post_stop=True), (True, 48))
+            usage_of(doc, 4242, "row", post_stop=True), (True, 48, None))
         self.assertEqual(
-            usage_of(doc, 4244, "folded", post_stop=True), (False, None))
+            usage_of(doc, 4244, "folded", post_stop=True),
+            (False, None, "tier:folded"))
         self.assertEqual(
-            usage_of(doc, 4245, "gap", post_stop=True), (False, None))
+            usage_of(doc, 4245, "gap", post_stop=True),
+            (False, None, "tier:gap"))
         self.assertEqual(
-            usage_of(doc, 4999, "absent", post_stop=True), (False, None))
+            usage_of(doc, 4999, "absent", post_stop=True),
+            (False, None, "tier:absent"))
         self.assertEqual(
-            usage_of(doc, 4242, "row", post_stop=False), (False, None))
+            usage_of(doc, 4242, "row", post_stop=False),
+            (False, None, "post_stop"))
         dark = ledgered_doc(
             n_rows=2, measured=False, folded_pids=(4244,),
             departed_measured=False)
         self.assertEqual(
-            usage_of(dark, 4242, "row", post_stop=True), (False, None))
+            usage_of(dark, 4242, "row", post_stop=True),
+            (False, None, "entries.observation"))
         self.assertEqual(
-            usage_of(dark, 4244, "folded", post_stop=True), (False, None))
+            usage_of(dark, 4244, "folded", post_stop=True),
+            (False, None, "tier:folded"))
 
     def test_measured_reads_live_in_one_function(self):
         # F1 class closure, mechanical: usage counts may be read only
@@ -3377,11 +3383,13 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
                             and child.func.attr == "get"
                             and child.args
                             and isinstance(child.args[0], ast.Constant)
+                            and isinstance(child.args[0].value, str)
                         ):
                             read.add(child.args[0].value)
                         elif (
                             isinstance(child, ast.Subscript)
                             and isinstance(child.slice, ast.Constant)
+                            and isinstance(child.slice.value, str)
                         ):
                             read.add(child.slice.value)
                     visit(child, inside)

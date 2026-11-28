@@ -504,6 +504,60 @@
   "snippet": "[x]: /u (Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.)\n"
  },
  {
+  "name": "tilde-trailing-close-n08",
+  "review": "devin20-#1-tilde",
+  "row": "L08",
+  "snippet": "~~~\nsome visible code\n~~~ Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\nafterwards\n"
+ },
+ {
+  "name": "backtick-trailing-close-n08",
+  "review": "devin20-#1-backtick",
+  "row": "L08",
+  "snippet": "```\ncode\n``` tail\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\ntail\n"
+ },
+ {
+  "name": "longer-close-n08",
+  "review": "devin20-#1-longer",
+  "row": "L08",
+  "snippet": "```\ncode\n````\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\ntail\n"
+ },
+ {
+  "name": "shorter-close-n08",
+  "review": "devin20-#1-shorter",
+  "row": "L08",
+  "snippet": "````\ncode\n```\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\ntail\n"
+ },
+ {
+  "name": "mismatched-char-n08",
+  "review": "devin20-#1-mismatch",
+  "row": "L08",
+  "snippet": "```\ncode\n~~~\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\ntail\n"
+ },
+ {
+  "name": "unclosed-fence-n08",
+  "review": "devin20-#1-unclosed",
+  "row": "L08",
+  "snippet": "```\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\ntail\n"
+ },
+ {
+  "name": "fence-tilde-twin-n08",
+  "review": "devin20-#1-twin-tilde",
+  "row": "L08",
+  "snippet": "~~~\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n~~~\n"
+ },
+ {
+  "name": "fence-info-twin-n08",
+  "review": "devin20-#1-twin-info",
+  "row": "L08",
+  "snippet": "```rust\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n```\n"
+ },
+ {
+  "name": "fence-longer-twin-n08",
+  "review": "devin20-#1-twin-longer",
+  "row": "L08",
+  "snippet": "````\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n````\n"
+ },
+ {
   "name": "curly-apos-n04",
   "review": "devin13-F3-P2",
   "row": "L04",

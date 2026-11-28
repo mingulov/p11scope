@@ -3042,7 +3042,12 @@ fn finish_failed_startup_guarded<Source: ProcessSource>(
     coordinator.freeze_prearm_stop(crate::attach::monotonic_ns());
     coordinator.finish_prearm_watches(crate::render::PrearmWatchEnd::Stop, None);
     coordinator.note_scope_gap("inventory capture failed".into(), format!("{error:#}"));
-    let _ = coordinator.commit_batch(false);
+    if let Err(error) = coordinator.commit_batch(false) {
+        coordinator.note_scope_gap(
+            "failed startup terminal commit failed".into(),
+            format!("{error:#}"),
+        );
+    }
     stdout.begin_finalization();
     let presentation = match (pending, prior) {
         (true, Some(prior)) => {
@@ -4367,11 +4372,16 @@ impl ClassicDriver<'_> {
         staged || counted
     }
 
-    /// Publish one staged terminal disclosure. The scan tail shares
-    /// this step so every terminal commit handles failure the same
-    /// way; the subject names the disclosure being published.
-    fn commit_tail_disclosure(&mut self, _subject: &str) {
-        let _ = self.commit(false);
+    /// Publish one staged terminal disclosure; on failure stage the
+    /// named gap and continue with the last published view (never
+    /// abort). A later tail commit still publishes the staged
+    /// failure gap; when none follows, the final-view guard reuses
+    /// the last completed observation instead of a partial live read.
+    fn commit_tail_disclosure(&mut self, subject: &str) {
+        if let Err(error) = self.commit(false) {
+            self.coordinator
+                .note_scope_gap(subject.to_string(), format!("{error:#}"));
+        }
     }
 
     /// The scan tail's terminal commits, shared by the classic and

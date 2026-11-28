@@ -179,8 +179,15 @@ def write_ledger_dir(base, *, n=LEDGER_CHILD_COUNT, first_pid=4242,
 def ledgered_doc(*, n_rows=LEDGER_CHILD_COUNT, first_pid=4242, measured=True,
                  edge_count=48, folded_pids=(), departed_measured=True,
                  departed_count=0, gap_pids=(),
-                 gap_reason="use_before_admission"):
-    """Minimal inventory doc whose caller/edge/folded/gap pids are known."""
+                 gap_reason="use_before_admission", coverage_state="counted",
+                 lossy=False, saturated=False):
+    """Minimal inventory doc whose caller/edge/folded/gap pids are known.
+
+    Row edges carry every exactness-decisive field in the live v0.7.2
+    shape (coverage/state/lossy/observation/saturated/count); the
+    ancillary clocks mirror the fixture. measured=True is fully
+    exact; each axis mutates independently per test.
+    """
     callers = []
     edges = []
     for i in range(n_rows):
@@ -191,11 +198,25 @@ def ledgered_doc(*, n_rows=LEDGER_CHILD_COUNT, first_pid=4242, measured=True,
         edges.append({
             "caller": f"c{i}",
             "entries": {
+                "cap": 18446744073709551615,
                 "count": edge_count,
+                "coverage": {
+                    "detail": None,
+                    "first_ns": None,
+                    "lossy": lossy,
+                    "reason": None,
+                    "since_ns": 0,
+                    "state": coverage_state,
+                    "until_ns": None,
+                },
+                "first_seen_ns": None,
+                "in_flight": False,
+                "last_seen_ns": None,
                 "observation": (
                     "observed" if measured
                     else "unknown (usage observation unavailable)"
                 ),
+                "saturated": saturated,
             },
         })
     departed = None
@@ -876,6 +897,11 @@ class UpgradeGate6Harness:
         for edge in doc["edges"]:
             edge["entries"]["observation"] = "observed"
             edge["entries"]["count"] = edge_count
+            edge["entries"]["coverage"]["state"] = "counted"
+            edge["entries"]["coverage"]["lossy"] = False
+            edge["entries"]["coverage"]["reason"] = None
+            edge["entries"]["coverage"]["since_ns"] = 110
+            edge["entries"]["saturated"] = False
         return doc
 
     @classmethod
@@ -2765,12 +2791,28 @@ class UpgradeGate6PureTests(unittest.TestCase):
                 self.assertEqual(mine(value), theirs(value))
 
     def test_shipped_schema_has_no_ambiguous_branches(self):
-        # The resolver takes the first matching anyOf/oneOf branch;
-        # this pins that the shipped schema never offers two object
-        # or two array branches at one node.
+        # The resolver takes the first matching anyOf/oneOf branch
+        # and the value check unions branch types; this pins that the
+        # shipped schema never offers two branches of one kind
+        # (object, array, scalar type, enum or const) at one node,
+        # so first-match and union both stay exact.
         schema = json.loads(
             (ROOT / "docs/schema/inventory-v1.schema.json").read_text())
         bad = []
+
+        def kind_of(branch):
+            if branch.get("type") == "object" or "properties" in branch:
+                return "object"
+            if branch.get("type") == "array" or "items" in branch:
+                return "array"
+            declared = branch.get("type")
+            if isinstance(declared, str):
+                return declared
+            if "enum" in branch:
+                return "enum"
+            if "const" in branch:
+                return "const"
+            return "other"
 
         def walk(node, path):
             if isinstance(node, dict):
@@ -2778,15 +2820,9 @@ class UpgradeGate6PureTests(unittest.TestCase):
                     branches = node.get(key)
                     if not isinstance(branches, list):
                         continue
-                    kinds = [
-                        "object" if (b.get("type") == "object"
-                                     or "properties" in b)
-                        else "array" if (b.get("type") == "array"
-                                         or "items" in b)
-                        else "other"
-                        for b in branches if isinstance(b, dict)
-                    ]
-                    if kinds.count("object") > 1 or kinds.count("array") > 1:
+                    kinds = [kind_of(b) for b in branches
+                             if isinstance(b, dict)]
+                    if len(set(kinds)) != len(kinds):
                         bad.append(path)
                 for key, child in node.items():
                     walk(child, f"{path}/{key}" if path else key)
@@ -2860,14 +2896,14 @@ class UpgradeGate6PureTests(unittest.TestCase):
 
     def test_admission_parity_entries_shortfall_fails(self):
         old = ledgered_doc(edge_count=48)
-        new = ledgered_doc(edge_count=0)
+        new = ledgered_doc(edge_count=10)
         with tempfile.TemporaryDirectory() as tmp:
             old_dir = write_ledger_dir(Path(tmp) / "old")
             new_dir = write_ledger_dir(Path(tmp) / "new")
             _, old_payload, _ = self.gate6.validate_ledger(old_dir, "old")
             _, new_payload, _ = self.gate6.validate_ledger(new_dir, "new")
             ok, detail, _ = self.gate6.admission_parity(
-                old, new, old_payload, new_payload)
+                old, new, old_payload, new_payload, post_stop=True)
         self.assertFalse(ok)
         self.assertIn("entry shortfall", detail)
         self.assertIn("both-measured", detail)
@@ -3192,15 +3228,23 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
         doc = ledgered_doc(
             n_rows=2, folded_pids=(4244,), gap_pids=(4245,))
         usage_of = self.gate6.child_usage
-        self.assertEqual(usage_of(doc, 4242, "row"), (True, 48))
-        self.assertEqual(usage_of(doc, 4244, "folded"), (False, None))
-        self.assertEqual(usage_of(doc, 4245, "gap"), (False, None))
-        self.assertEqual(usage_of(doc, 4999, "absent"), (False, None))
+        self.assertEqual(
+            usage_of(doc, 4242, "row", post_stop=True), (True, 48))
+        self.assertEqual(
+            usage_of(doc, 4244, "folded", post_stop=True), (False, None))
+        self.assertEqual(
+            usage_of(doc, 4245, "gap", post_stop=True), (False, None))
+        self.assertEqual(
+            usage_of(doc, 4999, "absent", post_stop=True), (False, None))
+        self.assertEqual(
+            usage_of(doc, 4242, "row", post_stop=False), (False, None))
         dark = ledgered_doc(
             n_rows=2, measured=False, folded_pids=(4244,),
             departed_measured=False)
-        self.assertEqual(usage_of(dark, 4242, "row"), (False, None))
-        self.assertEqual(usage_of(dark, 4244, "folded"), (False, None))
+        self.assertEqual(
+            usage_of(dark, 4242, "row", post_stop=True), (False, None))
+        self.assertEqual(
+            usage_of(dark, 4244, "folded", post_stop=True), (False, None))
 
     def test_measured_reads_live_in_one_function(self):
         # F1 class closure, mechanical: usage counts may be read only
@@ -3213,6 +3257,7 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
         forbidden = {
             "count", "counts", "entries", "coverage", "counted",
             "witnessed", "watched_no_use", "calls", "errors",
+            "state", "lossy", "saturated",
         }
         offenders = []
 
@@ -3247,9 +3292,10 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
         self.assertTrue(new_ok, new_detail)
         return old_payload, new_payload
 
-    def _parity(self, old, new, old_payload, new_payload):
+    def _parity(self, old, new, old_payload, new_payload,
+                post_stop=True):
         return self.gate6.admission_parity(
-            old, new, old_payload, new_payload)
+            old, new, old_payload, new_payload, post_stop=post_stop)
 
     def test_admission_baseline_unmeasured_notes_not_failure(self):
         old = ledgered_doc(measured=False)
@@ -3275,6 +3321,119 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
         self.assertIn("regression", detail)
         self.assertIn("#9", detail)
         self.assertIn("lost", detail)
+
+    def test_admission_row_lossy_is_unmeasured(self):
+        # A lossy positive count stays 'observed' (producer rule) but
+        # is a lower bound, never exact: equal hollow totals still
+        # regress.
+        old = ledgered_doc(edge_count=48)
+        new = ledgered_doc(edge_count=48, lossy=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            old_payload, new_payload = self._validated_pair(tmp)
+            ok, detail, extra = self._parity(
+                old, new, old_payload, new_payload)
+        self.assertFalse(ok)
+        self.assertIn("regression", detail)
+        self.assertEqual(extra["both_measured"], [])
+
+    def test_admission_row_saturated_is_unmeasured(self):
+        old = ledgered_doc(edge_count=48)
+        new = ledgered_doc(edge_count=48, saturated=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            old_payload, new_payload = self._validated_pair(tmp)
+            ok, detail, _ = self._parity(old, new, old_payload, new_payload)
+        self.assertFalse(ok)
+        self.assertIn("regression", detail)
+
+    def test_admission_row_unknown_state_is_unmeasured(self):
+        old = ledgered_doc(edge_count=48)
+        new = ledgered_doc(edge_count=48, coverage_state="unknown")
+        with tempfile.TemporaryDirectory() as tmp:
+            old_payload, new_payload = self._validated_pair(tmp)
+            ok, detail, _ = self._parity(old, new, old_payload, new_payload)
+        self.assertFalse(ok)
+        self.assertIn("regression", detail)
+
+    def test_admission_non_post_stop_notes_not_compares(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_payload, new_payload = self._validated_pair(tmp)
+            ok, detail, extra = self._parity(
+                ledgered_doc(), ledgered_doc(),
+                old_payload, new_payload, post_stop=False)
+        self.assertTrue(ok, detail)
+        self.assertEqual(len(extra["baseline_unmeasured"]), 10)
+        self.assertEqual(extra["both_measured"], [])
+
+    def test_admission_row_count_untyped_is_unmeasured(self):
+        for count in (True, "48", None, 3.5):
+            with self.subTest(count=count):
+                old = ledgered_doc(edge_count=48)
+                new = ledgered_doc(edge_count=count)
+                with tempfile.TemporaryDirectory() as tmp:
+                    old_payload, new_payload = self._validated_pair(tmp)
+                    ok, detail, _ = self._parity(
+                        old, new, old_payload, new_payload)
+                self.assertFalse(ok)
+                self.assertIn("regression", detail)
+
+    def test_admission_row_count_zero_is_unmeasured(self):
+        # Counted state with a zero count contradicts the contract
+        # (counted rows have count >= 1): inconsistent, unmeasured.
+        old = ledgered_doc(edge_count=48)
+        new = ledgered_doc(edge_count=0)
+        with tempfile.TemporaryDirectory() as tmp:
+            old_payload, new_payload = self._validated_pair(tmp)
+            ok, detail, _ = self._parity(old, new, old_payload, new_payload)
+        self.assertFalse(ok)
+        self.assertIn("regression", detail)
+        zero = ledgered_doc(edge_count=0)
+        with tempfile.TemporaryDirectory() as tmp:
+            old_payload, new_payload = self._validated_pair(tmp)
+            ok, detail, extra = self._parity(
+                zero, ledgered_doc(edge_count=0),
+                old_payload, new_payload)
+        self.assertTrue(ok, detail)
+        self.assertEqual(len(extra["baseline_unmeasured"]), 10)
+
+    def test_admission_multi_edge_is_unmeasured(self):
+        old = ledgered_doc(edge_count=48)
+        new = ledgered_doc(edge_count=48)
+        extra = copy.deepcopy(new["edges"][0])
+        new["edges"].append(extra)
+        with tempfile.TemporaryDirectory() as tmp:
+            old_payload, new_payload = self._validated_pair(tmp)
+            ok, detail, _ = self._parity(old, new, old_payload, new_payload)
+        self.assertFalse(ok)
+        self.assertIn("regression", detail)
+        self.assertIn("#0", detail)
+
+    def test_admission_corrupt_entries_is_unmeasured(self):
+        for entries in (None, "x", {"observation": "observed"},
+                        {"observation": "observed", "coverage": "x",
+                         "count": 48, "saturated": False}):
+            with self.subTest(entries=entries):
+                old = ledgered_doc(edge_count=48)
+                new = ledgered_doc(edge_count=48)
+                new["edges"][0]["entries"] = entries
+                with tempfile.TemporaryDirectory() as tmp:
+                    old_payload, new_payload = self._validated_pair(tmp)
+                    ok, detail, _ = self._parity(
+                        old, new, old_payload, new_payload)
+                self.assertFalse(ok)
+                self.assertIn("regression", detail)
+
+    def test_admission_mixed_edge_is_unmeasured(self):
+        old = ledgered_doc(edge_count=48)
+        new = ledgered_doc(edge_count=48)
+        extra = copy.deepcopy(new["edges"][0])
+        extra["entries"]["observation"] = (
+            "unknown (usage observation unavailable)")
+        new["edges"].append(extra)
+        with tempfile.TemporaryDirectory() as tmp:
+            old_payload, new_payload = self._validated_pair(tmp)
+            ok, detail, _ = self._parity(old, new, old_payload, new_payload)
+        self.assertFalse(ok)
+        self.assertIn("regression", detail)
 
     def test_admission_row_usage_unknown_refuses(self):
         # The new rows carry a hollow count (99) with unknown

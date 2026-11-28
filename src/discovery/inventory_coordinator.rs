@@ -1266,16 +1266,18 @@ fn inventory_config(endpoint_budget: InventoryBudget) -> Result<InventoryDiscove
 /// (man time_namespaces). Anything unreadable or unparseable is an
 /// unknown offset, never comparable: the stale-exit guard then stays
 /// off and exits record unfiltered, so genuine exits are never
-/// silently suppressed.
+/// silently suppressed. Fully absent files are the exception: a kernel
+/// without time namespaces (`CONFIG_TIME_NS=n`) exposes none of them,
+/// so every clock shares the init origin and compares.
 fn exit_clocks_comparable() -> bool {
     crate::attach::clock_origins_comparable()
 }
 
 #[cfg(test)]
 fn exit_clocks_comparable_with(
-    active: Option<&std::path::PathBuf>,
-    children: Option<&std::path::PathBuf>,
-    offsets: Option<&str>,
+    active: crate::attach::TimeNsRead<&std::path::PathBuf>,
+    children: crate::attach::TimeNsRead<&std::path::PathBuf>,
+    offsets: crate::attach::TimeNsRead<&str>,
 ) -> bool {
     crate::attach::clock_origins_comparable_with(active, children, offsets)
 }
@@ -42927,42 +42929,77 @@ exit 0
     /// otherwise an offset active namespace plus a zero-offset
     /// children namespace would wrongly enable comparison and suppress
     /// genuine exits. Anything unreadable stays incomparable (closed).
+    /// Fully absent files compare: no time namespaces, one origin.
     #[test]
     fn differing_time_namespaces_read_incomparable_despite_zero_offsets() {
+        use crate::attach::TimeNsRead::{Absent, Present, Unreadable};
+
         let active: std::path::PathBuf = "time:[4026531834]".into();
         let children_same: std::path::PathBuf = "time:[4026531834]".into();
         let children_other: std::path::PathBuf = "time:[4026532900]".into();
         let zero = "monotonic           0         0\nboottime            0         0\n";
         let offset = "monotonic           5         0\nboottime            0         0\n";
         assert!(
-            super::exit_clocks_comparable_with(Some(&active), Some(&children_same), Some(zero)),
+            super::exit_clocks_comparable_with(
+                Present(&active),
+                Present(&children_same),
+                Present(zero)
+            ),
             "identical namespaces with a zero offset compare"
         );
         assert!(
-            !super::exit_clocks_comparable_with(Some(&active), Some(&children_other), Some(zero)),
+            super::exit_clocks_comparable_with(Absent, Absent, Absent),
+            "absent files compare: a kernel without time namespaces shares one origin"
+        );
+        assert!(
+            !super::exit_clocks_comparable_with(
+                Present(&active),
+                Present(&children_other),
+                Present(zero)
+            ),
             "differing namespaces never compare, even with a zero offset"
         );
         assert!(
-            !super::exit_clocks_comparable_with(Some(&active), Some(&children_same), Some(offset)),
+            !super::exit_clocks_comparable_with(
+                Present(&active),
+                Present(&children_same),
+                Present(offset)
+            ),
             "a nonzero offset never compares"
         );
         assert!(
-            !super::exit_clocks_comparable_with(None, Some(&children_same), Some(zero)),
+            !super::exit_clocks_comparable_with(Absent, Present(&children_same), Present(zero)),
+            "a partially absent set reads incomparable"
+        );
+        assert!(
+            !super::exit_clocks_comparable_with(Present(&active), Absent, Present(zero)),
+            "a partially absent set reads incomparable"
+        );
+        assert!(
+            !super::exit_clocks_comparable_with(Present(&active), Present(&children_same), Absent),
+            "partially absent offsets read incomparable"
+        );
+        assert!(
+            !super::exit_clocks_comparable_with(Unreadable, Present(&children_same), Present(zero)),
             "an unreadable active namespace reads incomparable"
         );
         assert!(
-            !super::exit_clocks_comparable_with(Some(&active), None, Some(zero)),
+            !super::exit_clocks_comparable_with(Present(&active), Unreadable, Present(zero)),
             "an unreadable children namespace reads incomparable"
         );
         assert!(
-            !super::exit_clocks_comparable_with(Some(&active), Some(&children_same), None),
+            !super::exit_clocks_comparable_with(
+                Present(&active),
+                Present(&children_same),
+                Unreadable
+            ),
             "unreadable offsets read incomparable"
         );
         assert!(
             !super::exit_clocks_comparable_with(
-                Some(&active),
-                Some(&children_same),
-                Some("monotonic           xx         0\n")
+                Present(&active),
+                Present(&children_same),
+                Present("monotonic           xx         0\n")
             ),
             "unparseable offsets read incomparable"
         );
@@ -57756,6 +57793,8 @@ mod continuity_clock_tests {
     use super::*;
     #[test]
     fn pid_continuity_clock_origin_rejects_duplicate_and_malformed_offsets() {
+        use crate::attach::TimeNsRead::Present;
+
         let ns = std::path::PathBuf::from("time:[7]");
         for text in [
             "monotonic 0 0\nmonotonic 0 0",
@@ -57764,7 +57803,7 @@ mod continuity_clock_tests {
             "monotonic 0 0 extra",
         ] {
             assert!(
-                !exit_clocks_comparable_with(Some(&ns), Some(&ns), Some(text)),
+                !exit_clocks_comparable_with(Present(&ns), Present(&ns), Present(text)),
                 "malformed/duplicate offset must not be rescued: {text}"
             );
         }

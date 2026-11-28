@@ -79,8 +79,6 @@ pub(crate) use native_retirement::{RetirementPoll, RetirementTicket};
 mod pid_continuity;
 pub(crate) use ended_pid_retirement::EndedPidRetirement;
 #[cfg(test)]
-pub(crate) use pid_continuity::clock_origins_comparable_with;
-#[cfg(test)]
 pub(crate) use pid_continuity::engine_fixture::{
     AttachmentBoundaryChange, PidSessionFixture, PreflightChange,
 };
@@ -89,6 +87,8 @@ pub(crate) use pid_continuity::{
     PidLifecycleTap, PreservationReceipt, clock_origins_comparable,
     clock_origins_incomparable_reason,
 };
+#[cfg(test)]
+pub(crate) use pid_continuity::{TimeNsRead, clock_origins_comparable_with};
 
 // I3 will consume this preparation capability; I2b installs no callers or links.
 #[allow(dead_code)]

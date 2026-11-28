@@ -873,21 +873,117 @@ impl PhysicalGaps {
     }
 }
 
+/// One time-namespace file's read outcome. Absent (`ENOENT`: the
+/// kernel has no time namespaces) and unreadable (denied, transient)
+/// decide opposite verdicts, so they are distinct variants, never one
+/// `None` (like [`crate::scope::reader_timens_skews_boottime`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TimeNsRead<T> {
+    /// The file does not exist: no time namespaces, one clock origin.
+    Absent,
+    /// The read failed for any other reason: unknown, never comparable.
+    Unreadable,
+    /// The read succeeded.
+    Present(T),
+}
+
+impl<T> TimeNsRead<T> {
+    fn map<U>(self, f: impl FnOnce(T) -> U) -> TimeNsRead<U> {
+        match self {
+            TimeNsRead::Absent => TimeNsRead::Absent,
+            TimeNsRead::Unreadable => TimeNsRead::Unreadable,
+            TimeNsRead::Present(value) => TimeNsRead::Present(f(value)),
+        }
+    }
+
+    fn as_ref(&self) -> TimeNsRead<&T> {
+        match self {
+            TimeNsRead::Absent => TimeNsRead::Absent,
+            TimeNsRead::Unreadable => TimeNsRead::Unreadable,
+            TimeNsRead::Present(value) => TimeNsRead::Present(value),
+        }
+    }
+}
+
+impl TimeNsRead<String> {
+    fn as_deref(&self) -> TimeNsRead<&str> {
+        match self {
+            TimeNsRead::Absent => TimeNsRead::Absent,
+            TimeNsRead::Unreadable => TimeNsRead::Unreadable,
+            TimeNsRead::Present(value) => TimeNsRead::Present(value.as_str()),
+        }
+    }
+}
+
+fn read_ns_link(path: &str) -> TimeNsRead<std::path::PathBuf> {
+    match std::fs::read_link(path) {
+        Ok(target) => TimeNsRead::Present(target),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => TimeNsRead::Absent,
+        Err(_) => TimeNsRead::Unreadable,
+    }
+}
+
+fn read_ns_offsets(path: &str) -> TimeNsRead<String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => TimeNsRead::Present(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => TimeNsRead::Absent,
+        Err(_) => TimeNsRead::Unreadable,
+    }
+}
+
+/// The three time-namespace reads behind both the verdict and the
+/// reason, so the two can never disagree on what was read.
+fn read_time_ns_files() -> (
+    TimeNsRead<std::path::PathBuf>,
+    TimeNsRead<std::path::PathBuf>,
+    TimeNsRead<String>,
+) {
+    (
+        read_ns_link("/proc/self/ns/time"),
+        read_ns_link("/proc/self/ns/time_for_children"),
+        read_ns_offsets("/proc/self/timens_offsets"),
+    )
+}
+
+/// Fixture bridge: an unset scripted file reads as absent (a kernel
+/// without that file), never as unreadable.
+#[cfg(test)]
+fn absent_when_unset<T: ?Sized>(value: Option<&T>) -> TimeNsRead<&T> {
+    value.map_or(TimeNsRead::Absent, TimeNsRead::Present)
+}
+
 /// Fresh clock origin, shared with the inventory coordinator's exit filter.
 pub(crate) fn clock_origins_comparable() -> bool {
-    let active = std::fs::read_link("/proc/self/ns/time").ok();
-    let children = std::fs::read_link("/proc/self/ns/time_for_children").ok();
-    let offsets = std::fs::read_to_string("/proc/self/timens_offsets").ok();
+    let (active, children, offsets) = read_time_ns_files();
     clock_origins_comparable_with(active.as_ref(), children.as_ref(), offsets.as_deref())
 }
 
 pub(crate) fn clock_origins_comparable_with(
-    active: Option<&std::path::PathBuf>,
-    children: Option<&std::path::PathBuf>,
-    offsets: Option<&str>,
+    active: TimeNsRead<&std::path::PathBuf>,
+    children: TimeNsRead<&std::path::PathBuf>,
+    offsets: TimeNsRead<&str>,
 ) -> bool {
-    let (Some(active), Some(children), Some(offsets)) = (active, children, offsets) else {
+    use TimeNsRead::{Absent, Present, Unreadable};
+    // No time-namespace files at all (`CONFIG_TIME_NS=n`): no time
+    // namespaces exist, so every clock shares the init origin. Any
+    // other gap — an unreadable file, or a partially absent set no
+    // real kernel shows — is an unknown offset, never comparable.
+    if matches!((&active, &children, &offsets), (Absent, Absent, Absent)) {
+        return true;
+    }
+    if matches!(
+        (&active, &children, &offsets),
+        (Unreadable, _, _)
+            | (_, Unreadable, _)
+            | (_, _, Unreadable)
+            | (Absent, _, _)
+            | (_, Absent, _)
+            | (_, _, Absent)
+    ) {
         return false;
+    }
+    let (Present(active), Present(children), Present(offsets)) = (active, children, offsets) else {
+        unreachable!("every non-present shape returned above");
     };
     if active != children {
         return false;
@@ -918,19 +1014,39 @@ pub(crate) fn clock_origins_comparable_with(
 /// Why `clock_origins_comparable` is false, for the operator-facing
 /// diagnostic; `None` when the origins compare.
 pub(crate) fn clock_origins_incomparable_reason() -> Option<&'static str> {
-    let active = std::fs::read_link("/proc/self/ns/time").ok();
-    let children = std::fs::read_link("/proc/self/ns/time_for_children").ok();
-    let offsets = std::fs::read_to_string("/proc/self/timens_offsets").ok();
+    let (active, children, offsets) = read_time_ns_files();
     clock_origins_incomparable_reason_with(active.as_ref(), children.as_ref(), offsets.as_deref())
 }
 
 pub(crate) fn clock_origins_incomparable_reason_with(
-    active: Option<&std::path::PathBuf>,
-    children: Option<&std::path::PathBuf>,
-    offsets: Option<&str>,
+    active: TimeNsRead<&std::path::PathBuf>,
+    children: TimeNsRead<&std::path::PathBuf>,
+    offsets: TimeNsRead<&str>,
 ) -> Option<&'static str> {
-    let (Some(active), Some(children), Some(offsets)) = (active, children, offsets) else {
+    use TimeNsRead::{Absent, Present, Unreadable};
+    if matches!((&active, &children, &offsets), (Absent, Absent, Absent)) {
+        return None;
+    }
+    // An unreadable file names itself before any absence: something
+    // exists that this process cannot read, which is unknown even
+    // beside a sibling's absence.
+    if matches!(
+        (&active, &children, &offsets),
+        (Unreadable, _, _) | (_, Unreadable, _)
+    ) {
+        return Some("a process time-namespace link is unreadable");
+    }
+    if matches!((&active, &children, &offsets), (_, _, Unreadable)) {
+        return Some("the monotonic timens offset is unreadable");
+    }
+    if matches!(
+        (&active, &children, &offsets),
+        (Absent, _, _) | (_, Absent, _) | (_, _, Absent)
+    ) {
         return Some("this kernel does not expose time-namespace files");
+    }
+    let (Present(active), Present(children), Present(offsets)) = (active, children, offsets) else {
+        unreachable!("every non-present shape returned above");
     };
     if active != children {
         return Some("the process time namespace differs from its children's");
@@ -1666,6 +1782,7 @@ pub(super) mod tests {
 
     #[test]
     fn clock_origins_incomparable_reason_names_each_cause() {
+        use super::TimeNsRead::{Absent, Present, Unreadable};
         use std::path::PathBuf;
 
         // Each incomparable shape names its cause, and the reason
@@ -1676,51 +1793,87 @@ pub(super) mod tests {
         for (label, active, children, offsets, reason) in [
             (
                 "comparable",
-                Some(&same),
-                Some(&same),
-                Some("boottime 5 0\nmonotonic 0 0\n"),
+                Present(&same),
+                Present(&same),
+                Present("boottime 5 0\nmonotonic 0 0\n"),
                 None,
             ),
+            ("all absent", Absent, Absent, Absent, None),
             (
-                "missing files",
-                None,
-                Some(&same),
-                Some("monotonic 0 0\n"),
+                "partially absent files",
+                Absent,
+                Present(&same),
+                Present("monotonic 0 0\n"),
                 Some("this kernel does not expose time-namespace files"),
             ),
             (
+                "partially absent offsets",
+                Present(&same),
+                Present(&same),
+                Absent,
+                Some("this kernel does not expose time-namespace files"),
+            ),
+            (
+                "unreadable active link",
+                Unreadable,
+                Present(&same),
+                Present("monotonic 0 0\n"),
+                Some("a process time-namespace link is unreadable"),
+            ),
+            (
+                "unreadable children link",
+                Present(&same),
+                Unreadable,
+                Present("monotonic 0 0\n"),
+                Some("a process time-namespace link is unreadable"),
+            ),
+            (
+                "unreadable offsets",
+                Present(&same),
+                Present(&same),
+                Unreadable,
+                Some("the monotonic timens offset is unreadable"),
+            ),
+            (
+                "unreadable offsets beside an absent link",
+                Absent,
+                Present(&same),
+                Unreadable,
+                Some("the monotonic timens offset is unreadable"),
+            ),
+            (
                 "namespaces differ",
-                Some(&same),
-                Some(&other),
-                Some("monotonic 0 0\n"),
+                Present(&same),
+                Present(&other),
+                Present("monotonic 0 0\n"),
                 Some("the process time namespace differs from its children's"),
             ),
             (
                 "monotonic offset",
-                Some(&same),
-                Some(&same),
-                Some("monotonic 0 1\n"),
+                Present(&same),
+                Present(&same),
+                Present("monotonic 0 1\n"),
                 Some("the monotonic clock carries a time-namespace offset"),
             ),
             (
-                "unreadable offset",
-                Some(&same),
-                Some(&same),
-                Some("monotonic 0\n"),
+                "unparseable offset",
+                Present(&same),
+                Present(&same),
+                Present("monotonic 0\n"),
                 Some("the monotonic timens offset is unreadable"),
             ),
             (
                 "missing monotonic line",
-                Some(&same),
-                Some(&same),
-                Some("boottime 0 0\n"),
+                Present(&same),
+                Present(&same),
+                Present("boottime 0 0\n"),
                 Some("the monotonic timens offset is unreadable"),
             ),
             (
                 "duplicated monotonic line",
-                Some(&same),
-                Some(&same),
-                Some("monotonic 0 0\nmonotonic 0 0\n"),
+                Present(&same),
+                Present(&same),
+                Present("monotonic 0 0\nmonotonic 0 0\n"),
                 Some("the monotonic timens offset is unreadable"),
             ),
         ] {
@@ -1741,15 +1894,48 @@ pub(super) mod tests {
     /// unparseable file reads incomparable.
     #[test]
     fn clock_origins_all_absent_files_compare() {
+        use super::TimeNsRead::Absent;
+
         assert!(
-            super::clock_origins_comparable_with(None, None, None),
+            super::clock_origins_comparable_with(Absent, Absent, Absent),
             "absent time-namespace files compare: no namespaces, one origin"
         );
         assert_eq!(
-            super::clock_origins_incomparable_reason_with(None, None, None),
+            super::clock_origins_incomparable_reason_with(Absent, Absent, Absent),
             None,
             "absent files name no incomparability cause"
         );
+    }
+
+    /// The live readers map exactly `ENOENT` to absent: a missing file
+    /// is a kernel without that file, while any other failure (a
+    /// directory read, a non-symlink readlink) is unreadable. Each
+    /// probe is deterministic for any user: no mounts, no privileges.
+    #[test]
+    fn time_ns_readers_map_only_not_found_to_absent() {
+        use super::TimeNsRead::{Absent, Present, Unreadable};
+        use super::{read_ns_link, read_ns_offsets};
+
+        // Missing paths read absent.
+        assert_eq!(
+            read_ns_link("/proc/self/ns/definitely_not_a_namespace_file"),
+            Absent
+        );
+        assert_eq!(
+            read_ns_offsets("/proc/self/timens_offsets_definitely_missing"),
+            Absent
+        );
+        // The live path itself never fails spuriously: present on a
+        // time-namespace kernel, absent without one, never unreadable.
+        assert!(matches!(
+            read_ns_link("/proc/self/ns/time"),
+            Present(_) | Absent
+        ));
+        // Wrong-typed paths fail closed as unreadable, never absent:
+        // a readlink of a regular file (`EINVAL`), a file read of a
+        // directory (`EISDIR`).
+        assert_eq!(read_ns_link("/proc/self/cmdline"), Unreadable);
+        assert_eq!(read_ns_offsets("/proc/self/ns"), Unreadable);
     }
 }
 
@@ -1791,9 +1977,9 @@ pub(crate) mod engine_fixture {
     enum CompletedClockChange {
         Producer,
         Origins {
-            active: Option<std::path::PathBuf>,
-            children: Option<std::path::PathBuf>,
-            offsets: Option<String>,
+            active: TimeNsRead<std::path::PathBuf>,
+            children: TimeNsRead<std::path::PathBuf>,
+            offsets: TimeNsRead<String>,
         },
     }
 
@@ -2267,6 +2453,18 @@ pub(crate) mod engine_fixture {
             children: Option<&str>,
             offsets: Option<&str>,
         ) {
+            self.script_completed_clock_reads(
+                absent_when_unset(active),
+                absent_when_unset(children),
+                absent_when_unset(offsets),
+            );
+        }
+        pub(crate) fn script_completed_clock_reads(
+            &mut self,
+            active: TimeNsRead<&str>,
+            children: TimeNsRead<&str>,
+            offsets: TimeNsRead<&str>,
+        ) {
             self.completed_clock_change = Some(CompletedClockChange::Origins {
                 active: active.map(std::path::PathBuf::from),
                 children: children.map(std::path::PathBuf::from),
@@ -2284,9 +2482,13 @@ pub(crate) mod engine_fixture {
                 Option<String>,
             ),
         ) -> Option<u64> {
-            clock_origins_comparable_with(origin.0.as_ref(), origin.1.as_ref(), origin.2.as_deref())
-                .then(comparable_monotonic_ns)
-                .flatten()
+            clock_origins_comparable_with(
+                absent_when_unset(origin.0.as_ref()),
+                absent_when_unset(origin.1.as_ref()),
+                absent_when_unset(origin.2.as_deref()),
+            )
+            .then(comparable_monotonic_ns)
+            .flatten()
         }
         pub(crate) fn identities(&self) -> Vec<(u32, u64, u64)> {
             self.retained
@@ -2382,7 +2584,11 @@ pub(crate) mod engine_fixture {
         }
         fn origin(&self) -> bool {
             let ns = std::path::PathBuf::from("time:[7]");
-            clock_origins_comparable_with(Some(&ns), Some(&ns), self.clock_offsets.as_deref())
+            clock_origins_comparable_with(
+                TimeNsRead::Present(&ns),
+                TimeNsRead::Present(&ns),
+                absent_when_unset(self.clock_offsets.as_deref()),
+            )
         }
         fn read_health(&mut self) -> Result<u64, PidContinuityRefusal> {
             Self::read_health_with(

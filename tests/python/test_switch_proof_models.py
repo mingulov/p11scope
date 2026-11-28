@@ -1727,6 +1727,27 @@ class SwitchProofModelTests(unittest.TestCase):
                     shapes={}, blocks={"synth_writer": body})
                 self.assertFalse(clobbers)
 
+    def test_gated_base_owned_zero_truth_table(self):
+        """The offset gate allows only proven owned-offset-zero bases."""
+        consumer = consumer_of(
+            "call -0x1",
+            "exit",
+            calls={0: "synth_writer"},
+        )
+        gate = CHECKER["_gated_base_owned_zero"]
+        self.assertTrue(
+            gate(consumer, {0: {"r1": ("owned", 9, 0)}}, "r1", 0, {}))
+        cases = ({0: {"r1": ("owned", 9, 1)}},
+                 {0: {"r1": ("owned", 9, -1)}},
+                 {0: {"r1": ("stack", 4)}},
+                 {0: {"r1": ("context", CHECKER["_ARG_STRIDE"])}},
+                 {0: {"r1": ("result", 7)}},
+                 {0: {"r1": ("constant", 0)}},
+                 {})
+        for facts in cases:
+            with self.subTest(facts=facts):
+                self.assertFalse(gate(consumer, facts, "r1", 0, {}))
+
     def test_gated_call_unresolved_internal_clobbers(self):
         """An unresolvable internal edge clobbers."""
         consumer = consumer_of(

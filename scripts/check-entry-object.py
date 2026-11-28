@@ -5151,9 +5151,11 @@ def _bit8_preserve_body(section, name, lines):
     Fresh derivation from the given body lines (no tables): True
     iff every +0x100-overlapping arg-channeled body store is a
     bit-8-preserving load/op/store triple over the bare arg
-    (offset 0, so the preserved bit coincides with the gated bit
-    for any passed row) and every other arg-channeled write
-    provably misses. Absent bases, nonzero arg offsets on
+    (offset 0) and every other arg-channeled write provably
+    misses. The preserved bit is callee-local: it coincides with
+    the gated bit only when the caller passes the row base, which
+    the caller rule enforces (owned offset exactly zero; shifted
+    or ambiguous rows refuse). Absent bases, nonzero arg offsets on
     overlap, atomics, overwriting buffer ranges and unparseable
     writes fail closed to False, as does any internal call (leaf
     scope: nested effects stay on the fail-closed clobber path
@@ -5257,6 +5259,31 @@ def _bit8_preserve_consumer(consumer, facts):
     return not failed, reasons
 
 
+def _gated_base_owned_zero(consumer, facts, ref, pc, shapes):
+    """Whether (ref, pc) is proven owned-offset-zero on every arm.
+
+    True iff at least one arm is owned with offset set exactly
+    {0} and every other arm is clean (stack/map/dead). Arg, row,
+    unknown and cycle arms refuse: the callee derivation preserves
+    the callee-local arg+0x100 word, which names the gated word
+    only when the caller passes the row base itself. Row+0 arms
+    refuse too (fail closed; precision only if a real loadable
+    object needs it, with its own mutant). Bounded arm
+    enumeration, no fixpoint, no memo.
+    """
+    arms = _resolve_cycles(_classify_arms(consumer, facts, ref, pc, shapes,
+                                           0, frozenset(), True))
+    seen = False
+    for arm in arms:
+        if arm[0] in ("stack", "map", "dead"):
+            continue
+        if arm[0] == "owned" and arm[2] == frozenset({0}):
+            seen = True
+            continue
+        return False
+    return seen
+
+
 def _gated_call_clobbers(consumer, facts, pc, gated=None, bounds=None,
                            shapes=None, blocks=None):
     """Whether the call at pc may write a gated word.
@@ -5269,9 +5296,11 @@ def _gated_call_clobbers(consumer, facts, pc, gated=None, bounds=None,
     context-0 is the BPF context, never a row). A gated arg effect
     clears only when a fresh bit-8 derivation over the callee body
     proves every overlapping arg-channeled store preserves the
-    bit, so body mutants flip live proofs instead of passing
-    against a stale summary. Walker callees use the
-    engine-consistent footprint instead of the derived dynamic
+    bit AND the effect base is proven owned-offset-zero on every
+    arm, so body mutants flip live proofs instead of passing
+    against a stale summary and shifted rows cannot smuggle the
+    gated bit through the callee-local offset. Walker callees use
+    the engine-consistent footprint instead of the derived dynamic
     extent. Tables default to the audited _CALLEE_GATED/
     _CALLEE_BOUNDS/_CALLEE_RETURN_SHAPE; callers may inject stub
     tables (models do). blocks maps callee names to body lines for
@@ -5343,7 +5372,8 @@ def _gated_call_clobbers(consumer, facts, pc, gated=None, bounds=None,
                 body = blocks.get(target) if blocks else None
                 derived = _bit8_preserve_body(".text", target, body)[0] \
                     if body is not None else False
-            if derived:
+            if derived and _gated_base_owned_zero(consumer, facts, ref, pc,
+                                                  shapes):
                 continue
             return (True, [f"{pc}: {target} {why}" for why in verdict[-1]])
         if verdict[0] == "caller-side" and any(n != 0 for n in verdict[1]):

@@ -706,20 +706,28 @@ def census_burst_accounting(census_text, *, launched_pid, workload_children,
 
 def mt_system_ambient_count(census_text, *, launched_pid):
     """Count the vng guest processes ambient to the workload from the
-    harness census baseline: every baseline pid except the launched
-    workload root and kernel threads (a kthread is never a discovery
-    subject). The header must bind the census to this cell's launched
-    pid and both the capturing and settled markers must be present,
-    proving the baseline predates the capture window; anything else
-    (missing or corrupt census, unbound header, missing markers)
-    returns None so the multi-skip arm stays silent and strict
-    rules judge. This is a bound, not a one-to-one match: the
-    product publishes no per-skip identity, so the count only caps
-    how many extra skips ambient noise can explain."""
+    harness census baseline: baseline processes proven alive before
+    the workload root started (starttime strictly before the root's
+    own), minus kernel threads (a kthread is never a discovery
+    subject). The harness baselines the workload's own children too
+    (mt_fork forks before READY), but anything born after the
+    workload started — descendants, harness daemons, late foreign
+    arrivals — is never ambient; same-jiffy births are
+    indistinguishable and fail closed. The header must bind the
+    census to this cell's launched pid, the root's own baseline row
+    must be present, and both the capturing and settled markers must
+    be present, proving the baseline predates the capture window;
+    anything else (missing or corrupt census, unbound header,
+    missing root row or markers) returns None so the multi-skip arm
+    stays silent and strict rules judge. This is a bound, not a
+    one-to-one match: the product publishes no per-skip identity, so
+    the count only caps how many extra skips ambient noise can
+    explain."""
     if not isinstance(census_text, str) or type(launched_pid) is not int:
         return None
     header_ok = capturing = settled = False
-    pids = set()
+    seen = set()
+    baselines = []
     for line in census_text.splitlines():
         try:
             row = json.loads(line)
@@ -735,12 +743,20 @@ def mt_system_ambient_count(census_text, *, launched_pid):
                 return None
             header_ok = True
         elif kind == "baseline":
-            pid, flags = row.get("pid"), row.get("flags")
+            pid = row.get("pid")
+            flags = row.get("flags")
+            starttime = row.get("starttime")
             if type(pid) is not int or type(flags) is not int:
                 return None
-            if flags & PF_KTHREAD:
-                continue
-            pids.add(pid)
+            if type(starttime) is not int:
+                return None
+            if pid in seen:
+                # The baseline is a snapshot: one row per live pid.
+                # A repeated row is corruption, and counting it would
+                # inflate the bound, so the census proves nothing.
+                return None
+            seen.add(pid)
+            baselines.append((pid, flags, starttime))
         elif kind == "marker":
             if row.get("name") == "capturing":
                 capturing = True
@@ -748,8 +764,15 @@ def mt_system_ambient_count(census_text, *, launched_pid):
                 settled = True
     if not (header_ok and capturing and settled):
         return None
-    pids.discard(launched_pid)
-    return len(pids)
+    root_start = None
+    for pid, _flags, starttime in baselines:
+        if pid == launched_pid:
+            root_start = starttime
+            break
+    if root_start is None:
+        return None
+    return sum(1 for _pid, flags, starttime in baselines
+               if starttime < root_start and (flags & PF_KTHREAD) == 0)
 
 
 def run_judge(evidence):
@@ -834,11 +857,12 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     # processes the test spawns, so the first closed deferral is the
     # test-attributable share (the quiet single above) and every
     # further closed deferral must fit inside the ambient processes
-    # the harness census observed alive at cell start. A bound, not
-    # a one-to-one match: nothing here claims which ambient process
-    # a skip belongs to, and a sterile guest leaves no room for a
-    # second skip. Mid-flight companions never qualify (see above),
-    # and an unproven census bound fails closed through strict rules.
+    # the harness census observed alive before the workload started.
+    # A bound, not a one-to-one match: nothing here claims which
+    # ambient process a skip belongs to, and a guest with no
+    # pre-existing processes leaves no room for a second skip.
+    # Mid-flight companions never qualify (see above), and an
+    # unproven census bound fails closed through strict rules.
     ok_multi_skip = False
     multi_skip_extra = multi_skip_ambient = None
     if (cell in MT_SYSTEM_CELLS

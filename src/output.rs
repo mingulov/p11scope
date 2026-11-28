@@ -345,30 +345,8 @@ impl AtomicFile {
     /// so callers treat a saved fallback identically.
     pub fn fail_write_with_recovery(self, bytes: &[u8], write_error: String) -> CommitFailure {
         let base = recovered_base_dir();
-        match save_recovered_bytes(bytes, &self.final_path, &base) {
-            Ok(saved) => {
-                let euid = unsafe { libc::geteuid() } as u32;
-                let note = recovery_saved_note(euid, account_name(euid).as_deref());
-                CommitFailure {
-                    message: format!(
-                        "writing {} failed: {write_error}; capture saved to {} {note}",
-                        self.final_path.display(),
-                        saved.display()
-                    ),
-                    kind: CommitFailureKind::SavedToRecovery,
-                    saved: Some(saved),
-                }
-            }
-            Err(e2) => CommitFailure {
-                message: format!(
-                    "writing {} failed: {write_error}; saving to {} also failed: {e2}; capture lost",
-                    self.final_path.display(),
-                    base.display()
-                ),
-                kind: CommitFailureKind::RecoveryFailed,
-                saved: None,
-            },
-        }
+        let saved = save_recovered_bytes(bytes, &self.final_path, &base);
+        commit_failure_for_recovery_save(&self.final_path, &base, write_error, saved)
     }
 
     /// Saves a finished streaming export (already in `staging`) to
@@ -387,30 +365,8 @@ impl AtomicFile {
         write_error: String,
     ) -> CommitFailure {
         let base = recovered_base_dir();
-        match staging.finish() {
-            Ok(saved) => {
-                let euid = unsafe { libc::geteuid() } as u32;
-                let note = recovery_saved_note(euid, account_name(euid).as_deref());
-                CommitFailure {
-                    message: format!(
-                        "writing {} failed: {write_error}; capture saved to {} {note}",
-                        self.final_path.display(),
-                        saved.display()
-                    ),
-                    kind: CommitFailureKind::SavedToRecovery,
-                    saved: Some(saved),
-                }
-            }
-            Err(e2) => CommitFailure {
-                message: format!(
-                    "writing {} failed: {write_error}; saving to {} also failed: {e2}; capture lost",
-                    self.final_path.display(),
-                    base.display()
-                ),
-                kind: CommitFailureKind::RecoveryFailed,
-                saved: None,
-            },
-        }
+        let saved = staging.finish();
+        commit_failure_for_recovery_save(&self.final_path, &base, write_error, saved)
     }
 
     /// The final report path, for error and fallback lines naming it.
@@ -699,6 +655,90 @@ impl AtomicFile {
     }
 }
 
+/// The one typed failure constructor for report-write recovery: every
+/// report write that fails with bytes in hand (buffered documents,
+/// re-rendered streamed reports, partial trace prefixes) reports
+/// through here, so the save line, the loss line, the kind and the
+/// saved path stay identical across sites.
+fn commit_failure_for_recovery_save(
+    dest: &Path,
+    base: &Path,
+    write_error: String,
+    saved: Result<PathBuf, String>,
+) -> CommitFailure {
+    match saved {
+        Ok(saved) => {
+            let euid = unsafe { libc::geteuid() } as u32;
+            let note = recovery_saved_note(euid, account_name(euid).as_deref());
+            CommitFailure {
+                message: format!(
+                    "writing {} failed: {write_error}; capture saved to {} {note}",
+                    dest.display(),
+                    saved.display()
+                ),
+                kind: CommitFailureKind::SavedToRecovery,
+                saved: Some(saved),
+            }
+        }
+        Err(e2) => CommitFailure {
+            message: format!(
+                "writing {} failed: {write_error}; saving to {} also failed: {e2}; capture lost",
+                dest.display(),
+                base.display()
+            ),
+            kind: CommitFailureKind::RecoveryFailed,
+            saved: None,
+        },
+    }
+}
+
+/// Saves a live report file's prefix to the recovery dir after its
+/// `-o` write failed, for writers without an `AtomicFile` sink (the
+/// trace line stream re-saves its partial prefix this way). Streams
+/// from the file with `pread`-style reads (the shared offset never
+/// moves) plus the caller's unflushed tail, re-read per chain root,
+/// so arbitrarily large partials stay bounded. Same typed failure as
+/// [`AtomicFile::fail_write_with_recovery`].
+pub(crate) fn save_report_file_to_recovery(
+    source: &std::fs::File,
+    buffered: &[u8],
+    dest: &Path,
+    write_error: String,
+) -> CommitFailure {
+    use std::io::Read as _;
+    struct OffsetReader<'a> {
+        file: &'a std::fs::File,
+        offset: u64,
+    }
+    impl std::io::Read for OffsetReader<'_> {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            use std::os::unix::fs::FileExt as _;
+            loop {
+                match self.file.read_at(out, self.offset) {
+                    Ok(0) => return Ok(0),
+                    Ok(n) => {
+                        self.offset += n as u64;
+                        return Ok(n);
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+    let base = recovered_base_dir();
+    let chain = recovery_base_chain(&base);
+    let saved = save_over_chain(&chain, &mut |candidate| {
+        let reader = OffsetReader {
+            file: source,
+            offset: 0,
+        };
+        let mut src = reader.chain(buffered);
+        save_stream_at(&mut src, dest, candidate)
+    });
+    commit_failure_for_recovery_save(dest, &base, write_error, saved)
+}
+
 impl Drop for AtomicFile {
     /// Unlinks the temp name only while it is still this run's private
     /// file: Drop must not unlink a file it did not create. The check and
@@ -764,6 +804,11 @@ enum StreamOrigin {
 }
 
 impl PrivateStream {
+    /// The final `-o` path, for recovery notes naming the failed write.
+    pub(crate) fn final_path(&self) -> &Path {
+        &self.final_path
+    }
+
     /// The capture has started: make the file private (0600) and empty, and
     /// hand it to the writer.
     pub fn begin(mut self) -> Result<std::fs::File, String> {

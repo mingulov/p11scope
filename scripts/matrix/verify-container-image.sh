@@ -695,9 +695,10 @@ leg_recovery_image() {
     # Inventory buffers its whole report and commits atomically, so the -o
     # write fails with ENOSPC while /var/tmp stays writable, and the shipped
     # image must save the capture to the recovery dir with exactly one
-    # recovery line. (A streamed profile cannot take this path: its
-    # write-time failure rescues to stdout instead, so profile capture stays
-    # covered by the healthy legs above.)
+    # recovery line. (Streamed profile temp-write failures take the same
+    # path since every report write routes through recovery; they stay
+    # covered by the fault-injection twins, and profile capture by the
+    # healthy legs above.)
     inner="/bin/busybox dd if=/dev/zero of=/tmp/fill bs=1024 count=120 2>/dev/null || true; exec /usr/local/bin/p11scope inventory --system --capture scan --duration $DURATION --json -o /tmp/full.json"
     timeout --signal=TERM --kill-after=10s 90s docker run --name "$name" \
         --entrypoint /bin/sh --tmpfs /tmp:rw,nosuid,nodev,size=128k \

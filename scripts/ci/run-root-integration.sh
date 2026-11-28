@@ -32,6 +32,9 @@
 #   output_owner::trace_stream_is_handed_over_and_reused_by_a_second_run
 #   output_owner::inventory_scan_hands_the_report_over
 #   output_recovery_process::profile_enospc_recovery_is_one_stderr_line
+#   output_recovery_process::profile_write_enospc_recovery_is_one_stderr_line
+#   output_recovery_process::metrics_write_enospc_recovery_is_one_stderr_line
+#   output_recovery_process::trace_write_enospc_recovery_is_one_stderr_line
 #
 # Each results.jsonl row carries exactly cell/pass/qualification/detail (the
 # shared cell-result contract); the detail embeds the observed branch (the
@@ -381,6 +384,9 @@ CELLS=(
     output_owner:trace_stream_is_handed_over_and_reused_by_a_second_run
     output_owner:inventory_scan_hands_the_report_over
     output_recovery_process:profile_enospc_recovery_is_one_stderr_line
+    output_recovery_process:profile_write_enospc_recovery_is_one_stderr_line
+    output_recovery_process:metrics_write_enospc_recovery_is_one_stderr_line
+    output_recovery_process:trace_write_enospc_recovery_is_one_stderr_line
 )
 
 PRIVTMP=$(mktemp -d) || exit 2

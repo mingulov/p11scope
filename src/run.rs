@@ -5597,7 +5597,9 @@ fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> Result<()> 
             let streamed = render::StreamedProfileReport::new(
                 &reports, &ev, &envelope, &state, &capture, None, false,
             );
-            write_json_report(out_file.file(), &streamed)?;
+            if let Err(error) = write_json_report(out_file.file(), &streamed) {
+                return Err(recover_failed_streamed_write(out_file, &streamed, error));
+            }
         } else {
             let envelope = render::evidence_envelope(
                 render::metrics_evidence_base_value(&ev),
@@ -5606,7 +5608,9 @@ fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> Result<()> 
             );
             let streamed =
                 render::StreamedMetricsReport::new(&reports, &ev, &envelope, &capture, None, false);
-            write_json_report(out_file.file(), &streamed)?;
+            if let Err(error) = write_json_report(out_file.file(), &streamed) {
+                return Err(recover_failed_streamed_write(out_file, &streamed, error));
+            }
         }
         out_file.commit().map_err(anyhow::Error::msg)?;
         // The file is the report; a display-only stdout failure never
@@ -5627,18 +5631,21 @@ fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> Result<()> 
 fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Result<()> {
     let taken = std::mem::replace(context.out, OutputSink::None);
     let stdout_is_file = matches!(taken, OutputSink::TraceStdout);
-    let mut out_file: Option<std::io::BufWriter<std::fs::File>> = match taken {
-        OutputSink::Trace(stream) => match stream.begin() {
-            Ok(file) => Some(buffered_sink(file)),
-            Err(error) => {
-                emit_capture_diagnostic(&format!(
-                    "p11scope: creating trace output failed; continuing the handoff trace on \
+    let mut out_file: Option<TraceFileWriter> = match taken {
+        OutputSink::Trace(stream) => {
+            let dest = stream.final_path().to_path_buf();
+            match stream.begin() {
+                Ok(file) => Some(TraceFileWriter::new(buffered_sink(file), dest)),
+                Err(error) => {
+                    emit_capture_diagnostic(&format!(
+                        "p11scope: creating trace output failed; continuing the handoff trace on \
                      stdout: {}",
-                    crate::render::escape_controls(&error),
-                ));
-                None
+                        crate::render::escape_controls(&error),
+                    ));
+                    None
+                }
             }
-        },
+        }
         OutputSink::TraceStdout | OutputSink::None => None,
         OutputSink::Profile(_) => {
             return Err(anyhow::anyhow!(
@@ -9158,7 +9165,7 @@ type TraceTickContext<
     &'loss mut u64,
     &'stdout_ref mut crate::sink::SinkWriter<crate::sink::StdoutInner>,
     &'stdout_open mut bool,
-    &'out_file mut Option<std::io::BufWriter<std::fs::File>>,
+    &'out_file mut Option<TraceFileWriter>,
     &'identities mut Option<crate::trace_identity::TraceIdentityStore>,
 );
 
@@ -11484,7 +11491,13 @@ fn capture_trace(
     // attach, then appended to as lines arrive. Only now, with the session
     // attached and the loop about to write, may a previous `-o` file be
     // truncated (M-2); every earlier failure leaves it as it was.
-    let out = match out.map(crate::output::PrivateStream::begin).transpose() {
+    let out = match out
+        .map(|stream| {
+            let dest = stream.final_path().to_path_buf();
+            stream.begin().map(|file| (dest, file))
+        })
+        .transpose()
+    {
         Ok(out) => out,
         Err(error) => {
             return Err(finish_capture_error(
@@ -11496,7 +11509,7 @@ fn capture_trace(
             ));
         }
     };
-    let mut out_sink = out.map(buffered_sink);
+    let mut out_sink = out.map(|(dest, file)| TraceFileWriter::new(buffered_sink(file), dest));
     let out_file = &mut out_sink;
     let OpenedCaptureStdout {
         sink: mut stdout_sink,
@@ -12894,6 +12907,71 @@ fn settle_terminal_scheduling(
 ) {
     ev.scheduling = scheduling;
     ev.settle_terminal(include_selection);
+}
+
+/// A trace `-o` line sink that saves the partial report to the
+/// recovery dir with the typed note when the file fails, instead of
+/// losing it. The first write or flush failure re-saves the on-disk
+/// prefix plus the unflushed tail and returns an I/O error of the
+/// same kind carrying the standard typed line, so existing `?`
+/// propagation prints it once with a nonzero exit and no call site
+/// changes shape. Later failures return their own cause (one save,
+/// one note). Best-effort prefix: a torn final flush may repeat up
+/// to one buffered granule; without this save the whole prefix is
+/// lost. Trace has no stdout rescue (stdout already carries every
+/// line live), so nothing is suppressed.
+struct TraceFileWriter {
+    inner: std::io::BufWriter<std::fs::File>,
+    dest: PathBuf,
+    saved: bool,
+}
+
+impl TraceFileWriter {
+    /// Wraps a begun `-o` file; `dest` names it in the typed note.
+    /// The file starts empty in every stream origin, so the save
+    /// always holds exactly this run's prefix.
+    fn new(inner: std::io::BufWriter<std::fs::File>, dest: PathBuf) -> Self {
+        Self {
+            inner,
+            dest,
+            saved: false,
+        }
+    }
+
+    /// Saves the partial report once and builds an I/O error of the
+    /// same kind carrying the typed line; later failures return their
+    /// own cause unchanged. The stage label stays with the caller's
+    /// context (generic writers need it too), so the saved cause is
+    /// the raw I/O error text.
+    fn noted_error(&mut self, cause: std::io::Error) -> std::io::Error {
+        if self.saved {
+            return cause;
+        }
+        self.saved = true;
+        let failure = crate::output::save_report_file_to_recovery(
+            self.inner.get_ref(),
+            self.inner.buffer(),
+            &self.dest,
+            cause.to_string(),
+        );
+        std::io::Error::new(cause.kind(), failure.into_message())
+    }
+}
+
+impl std::io::Write for TraceFileWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        match self.inner.write(bytes) {
+            Ok(n) => Ok(n),
+            Err(error) => Err(self.noted_error(error)),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self.inner.flush() {
+            Ok(()) => Ok(()),
+            Err(error) => Err(self.noted_error(error)),
+        }
+    }
 }
 
 /// Prints (and, if given, appends to the `-o` file) every rendered line.
@@ -18789,6 +18867,87 @@ mod tests {
             3,
             "one definition and exactly the two terminal seal call sites"
         );
+    }
+
+    /// Mechanical class pin: every report write that can fail routes
+    /// temp-write failures through recovery. Each streamed
+    /// `write_json_report(` call site must dispatch to
+    /// `recover_failed_streamed_write`; both trace `-o`
+    /// constructions must wrap the file; the buffered report writers
+    /// must call the shared saver. Counts are exact: a new
+    /// report-write site fails here until it gains a row and a twin.
+    #[test]
+    fn every_report_write_routes_through_recovery() {
+        let source = include_str!("run.rs");
+        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        // Streamed render sites: terminal profile/metrics plus handoff
+        // profile/metrics (the definition itself excluded). Each window
+        // ends at the next site, so a removed dispatch cannot hide
+        // behind its neighbor's.
+        let mut offsets: Vec<usize> = production
+            .match_indices("write_json_report(")
+            .map(|(offset, _)| offset)
+            .filter(|offset| !production[..*offset].ends_with("fn "))
+            .collect();
+        assert_eq!(
+            offsets.len(),
+            4,
+            "terminal profile+metrics and handoff profile+metrics"
+        );
+        offsets.push(production.len());
+        for pair in offsets.windows(2) {
+            // The dispatch follows its write within a few lines; the
+            // window ends at the next site (and at eight lines for the
+            // last one), so a removed dispatch cannot hide behind a
+            // neighbor or the helper definition below.
+            let region = &production[pair[0]..pair[1]];
+            let window: Vec<&str> = region.lines().take(8).collect();
+            assert!(
+                window
+                    .iter()
+                    .any(|line| line.contains("recover_failed_streamed_write")),
+                "a streamed report write lost its recovery dispatch: {}",
+                window.join("\n")
+            );
+        }
+        assert_eq!(
+            production.matches("recover_failed_streamed_write(").count(),
+            5,
+            "one definition and exactly the four dispatch call sites"
+        );
+        // Trace line sites: both `-o` constructions wrap the file, and
+        // no other buffered file sink feeds the trace emitters.
+        assert_eq!(
+            production.matches("TraceFileWriter::new(").count(),
+            2,
+            "capture-trace and handoff-trace constructions"
+        );
+        let mut sinks = 0;
+        for line in production.lines() {
+            if line.contains("buffered_sink(") && !line.contains("fn buffered_sink") {
+                sinks += 1;
+                assert!(
+                    line.contains("TraceFileWriter::new("),
+                    "a trace file sink bypasses the noting writer: {line}"
+                );
+            }
+        }
+        assert_eq!(sinks, 2, "capture-trace and handoff-trace sinks");
+        // Buffered report sites call the shared saver directly.
+        for (file, site) in [
+            ("inventory/mod.rs", "finish_output"),
+            ("inventory/cbom/mod.rs", "write_sink"),
+            ("inventory/diff/mod.rs", "write_report"),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("src")
+                .join(file);
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(
+                text.contains("fail_write_with_recovery"),
+                "{file} {site} must save through the shared routine"
+            );
+        }
     }
 
     /// The owned-run terminal block prints the note the settlement stored
@@ -33470,6 +33629,115 @@ int main(int argc, char **argv) {
         assert!(
             !recovered_base.exists(),
             "no recovery save is attempted without a render"
+        );
+    }
+
+    /// A failing trace file saves its partial prefix with the typed
+    /// note: on-disk bytes plus the unflushed tail land in the
+    /// recovery dir, and the returned error of the same kind carries
+    /// the standard line. A read-only handle fails writes while
+    /// staying readable, deterministically and unprivileged.
+    #[test]
+    fn trace_file_writer_saves_the_partial_prefix_with_the_typed_note() {
+        use std::io::Write as _;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let out_path = dir.path().join("trace.jsonl");
+        std::fs::write(&out_path, b"line1\n").unwrap();
+        let recovered_parent = tempfile::tempdir().unwrap();
+        let recovered_base = recovered_parent.path().join("p11scope-recovered");
+        let _override = crate::output::hold_recovered_override(&recovered_base);
+        let file = std::fs::File::open(&out_path).unwrap();
+        let mut writer = TraceFileWriter::new(std::io::BufWriter::new(file), out_path.clone());
+        writer.write_all(b"line2\n").expect("the tail buffers");
+        let error = writer
+            .flush()
+            .expect_err("the read-only file fails the flush");
+        let probe = std::io::Error::from_raw_os_error(libc::EBADF);
+        assert_eq!(error.kind(), probe.kind(), "the kind survives the note");
+        let message = error.to_string();
+        assert!(message.contains("capture saved to"), "{message}");
+        assert!(message.contains("trace.jsonl"), "{message}");
+        assert!(
+            message.contains("Bad file descriptor"),
+            "the saved cause is the raw I/O text (the stage label stays with the caller): {message}"
+        );
+        let saved: Vec<std::path::PathBuf> = std::fs::read_dir(&recovered_base)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(saved.len(), 1, "one fallback file holds the prefix");
+        assert_eq!(
+            std::fs::read(&saved[0]).unwrap(),
+            b"line1\nline2\n",
+            "on-disk prefix plus unflushed tail"
+        );
+    }
+
+    /// Only the first trace file failure saves: later failures return
+    /// their own cause unchanged, with no second save and no second
+    /// note.
+    #[test]
+    fn trace_file_writer_saves_once_then_returns_plain_causes() {
+        use std::io::Write as _;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let out_path = dir.path().join("trace.jsonl");
+        std::fs::write(&out_path, b"line1\n").unwrap();
+        let recovered_parent = tempfile::tempdir().unwrap();
+        let recovered_base = recovered_parent.path().join("p11scope-recovered");
+        let _override = crate::output::hold_recovered_override(&recovered_base);
+        let file = std::fs::File::open(&out_path).unwrap();
+        let mut writer = TraceFileWriter::new(std::io::BufWriter::new(file), out_path.clone());
+        writer.write_all(b"line2\n").expect("the tail buffers");
+        let first = writer.flush().expect_err("the read-only file fails");
+        assert!(
+            first.to_string().contains("capture saved to"),
+            "the first failure carries the note"
+        );
+        let second = writer.flush().expect_err("the file stays broken");
+        assert!(
+            !second.to_string().contains("capture saved to"),
+            "no second note: {second}"
+        );
+        let saved = std::fs::read_dir(&recovered_base).unwrap().count();
+        assert_eq!(saved, 1, "one fallback file holds the prefix");
+    }
+
+    /// When the live trace file cannot even be re-read, the save is
+    /// attempted and honestly reports the loss: `capture lost` with
+    /// both causes, and the standard empty-base residue of a double
+    /// failure. (`O_PATH` reads and writes both fail, deterministically
+    /// and unprivileged.)
+    #[test]
+    fn trace_file_writer_without_a_readable_prefix_reports_capture_lost() {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let out_path = dir.path().join("trace.jsonl");
+        std::fs::write(&out_path, b"line1\n").unwrap();
+        let recovered_parent = tempfile::tempdir().unwrap();
+        let recovered_base = recovered_parent.path().join("p11scope-recovered");
+        let _override = crate::output::hold_recovered_override(&recovered_base);
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH)
+            .open(&out_path)
+            .unwrap();
+        let mut writer = TraceFileWriter::new(std::io::BufWriter::new(file), out_path.clone());
+        writer.write_all(b"line2\n").expect("the tail buffers");
+        let error = writer.flush().expect_err("the O_PATH file fails");
+        let message = error.to_string();
+        assert!(message.contains("capture lost"), "{message}");
+        assert!(
+            !message.contains("capture saved to"),
+            "no save claimed without readable bytes: {message}"
+        );
+        assert_eq!(
+            std::fs::read_dir(&recovered_base).unwrap().count(),
+            0,
+            "the failed save leaves the base empty"
         );
     }
 

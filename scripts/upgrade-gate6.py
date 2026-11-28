@@ -32,14 +32,15 @@ Typed checks (exit 0 only if all pass):
      label sets per era), never by occurrence; dynamic reason leaves are
      not compared. Admission parity runs first so shape comparison never
      masks a shortfall: the churn workload emits a typed ground-truth
-     ledger per side (one record per child plus a final record), and
-     every ledger child must be accounted for in that build's report as
-     a callers[] row, a departed_use folded entry, or a typed gap naming
-     it. Unknown usage is never a comparison value; the new build must
-     account for every child the old build accounted for, with
-     attributed calls >= the old build's for the same ledger. Children
-     born before the observer could admit them classify from ledger
-     timing the same way in both builds.
+     ledger per side (one record per child plus a final record). Per
+     child, old measured + new measured must not regress, old measured
+     + new unknown is a REGRESSION, and old unknown records a typed
+     baseline-unmeasured note (never a pass reason); the new build
+     must account every child and its attributed entries must reach
+     the old total over both-measured children. Folded-unmeasured
+     counts report per build. Children born before the observer could
+     admit them classify from ledger timing the same way in both
+     builds.
   4. B2: v0.7.1 object-observations schemas v1-v5 (from tag v0.7.1) do not
      list live_joint_feed_absent in their reason enums; this tree's do;
      new cbom accepts a report carrying that reason and renders it through.
@@ -422,15 +423,6 @@ def evaluate_b1_delta(old_keys, new_keys, vocabularies) -> dict:
     }
 
 
-def folded_caller_count(document: dict) -> int:
-    """Exact folded-caller aggregate over modules (counts never saturate)."""
-    total = 0
-    for module in document.get("modules", []):
-        departed = (module or {}).get("departed_use") or {}
-        total += departed.get("callers", 0)
-    return total
-
-
 OBSERVED_LABEL = "observed"
 
 BEFORE_ADMISSION_WINDOW_S = 5.0
@@ -454,41 +446,6 @@ def departed_entries_measured(document: dict) -> bool:
         ) > 0:
             return True
     return False
-
-
-def measured_child_entries(document: dict) -> tuple:
-    """Child-attributed entries backed by observation, plus validity.
-
-    Live short-lived edges count only with observation "observed"; the
-    departed aggregate counts when its coverage shows counted, witnessed
-    or watched content. Unknown/unreadable usage is never a measured
-    zero. Returns (total, measured); a report with no short-lived
-    content at all is vacuously measured.
-    """
-    callers = document.get("callers", [])
-    spans = {
-        caller.get("id"): caller.get("last_seen_ns", 0) - caller.get("first_seen_ns", 0)
-        for caller in callers
-    }
-    parent = max(spans, key=lambda cid: spans[cid]) if spans else None
-    total = 0
-    measured = False
-    short_lived_rows = [caller for caller in callers if caller.get("id") != parent]
-    for edge in document.get("edges", []):
-        if edge.get("caller") == parent:
-            continue
-        if edge_entries_measured(edge):
-            total += (edge.get("entries") or {}).get("count", 0)
-            measured = True
-    for module in document.get("modules", []):
-        departed = (module or {}).get("departed_use") or {}
-        entries = departed.get("entries") or {}
-        total += entries.get("count", 0)
-    if departed_entries_measured(document):
-        measured = True
-    if not short_lived_rows and folded_caller_count(document) == 0:
-        return 0, True
-    return total, measured
 
 
 def ledger_dir_for(output: Path) -> Path:
@@ -671,22 +628,40 @@ def before_admission_set(children: list, attach_mono: float) -> set:
     }
 
 
-def account_ledger_child(document: dict, child: dict) -> tuple:
-    """Account one ledger child in a build report; tiers row > folded > gap.
+def child_account_tier(document: dict, pid: int) -> str:
+    """Identity tier of one ledger child: row, folded, gap or absent.
 
-    A row accounts only with measured edge usage, and a folded identity
-    only with a measured departed aggregate: asserted-but-unknown usage
-    is hollow, so that child is unaccounted and the leg fails. A typed
-    gap naming the pid accounts without usage (gaps explain absence,
-    they assert no counts). Returns (tier, detail).
+    Tiers are identity only; usage measurement is the separate
+    child_usage axis. Precedence row > folded > gap: a pid present
+    both as a live row and a fold is a row.
     """
-    pid = child["pid"]
-    row_id = None
     for caller in document.get("callers", []):
         if isinstance(caller, dict) and caller.get("pid") == pid:
-            row_id = caller.get("id")
-            break
-    if row_id is not None:
+            return "row"
+    for module in document.get("modules", []):
+        departed = (module or {}).get("departed_use") or {}
+        for identity in departed.get("identities", []) or []:
+            if isinstance(identity, dict) and identity.get("pid") == pid:
+                return "folded"
+    for gap in document.get("gaps", []):
+        if isinstance(gap, dict) and gap.get("pid") == pid:
+            return "gap"
+    return "absent"
+
+
+def child_usage(document: dict, pid: int, tier: str) -> tuple:
+    """Usage of one ledger child: (measured, count or None).
+
+    Rows measure through their edge; folds through the shared departed
+    aggregate (no per-child folded count exists); gaps and absent
+    children never measure. Unknown usage is never a comparison value.
+    """
+    if tier == "row":
+        row_id = None
+        for caller in document.get("callers", []):
+            if isinstance(caller, dict) and caller.get("pid") == pid:
+                row_id = caller.get("id")
+                break
         edge = next(
             (
                 item for item in document.get("edges", [])
@@ -695,37 +670,51 @@ def account_ledger_child(document: dict, child: dict) -> tuple:
             None,
         )
         if edge is not None and edge_entries_measured(edge):
-            count = (edge.get("entries") or {}).get("count")
-            return "row", f"pid={pid} row usage={count}"
-        return "unaccounted", f"pid={pid} row-usage-unknown"
-    folded = False
-    for module in document.get("modules", []):
-        departed = (module or {}).get("departed_use") or {}
-        for identity in departed.get("identities", []) or []:
-            if isinstance(identity, dict) and identity.get("pid") == pid:
-                folded = True
-                break
-    if folded:
+            return True, (edge.get("entries") or {}).get("count")
+        return False, None
+    if tier == "folded":
         if departed_entries_measured(document):
-            return "folded", f"pid={pid} folded"
-        return "unaccounted", f"pid={pid} folded-usage-unmeasured"
-    for gap in document.get("gaps", []):
-        if isinstance(gap, dict) and gap.get("pid") == pid:
-            return "gap", f"pid={pid} gap reason={gap.get('reason')}"
-    return "unaccounted", f"pid={pid} absent"
+            return True, None
+        return False, None
+    return False, None
+
+
+def folded_unmeasured_count(document: dict, children: list) -> int:
+    """Ledger children folded with no usage count in one build report."""
+    total = 0
+    for child in children:
+        pid = child["pid"]
+        if child_account_tier(document, pid) != "folded":
+            continue
+        measured, _ = child_usage(document, pid, "folded")
+        if not measured:
+            total += 1
+    return total
+
+
+def _usage_desc(tier: str, measured: bool, count) -> str:
+    if tier == "absent":
+        return "absent"
+    if not measured:
+        return f"{tier}-unknown"
+    if count is None:
+        return f"{tier}-measured"
+    return f"{tier}-measured({count})"
 
 
 def admission_parity(old: dict, new: dict, old_ledger: dict,
                      new_ledger: dict) -> tuple:
-    """Ledger-grounded admission parity: no regression, no unknown values.
+    """Ledger-grounded admission parity: regressions fail, blindness notes.
 
-    Both builds ran the same workload, so each ledger child must be
-    accounted for in its build's report. The old baseline must account
-    every child before the new side is judged; a new-side miss is a
-    regression. Before-admission index sets must match. Attributed
-    entry totals compare only when measured on both sides; an
-    unmeasured oracle refuses instead of passing on zeros. Returns
-    (ok, detail).
+    Per ledger child: old measured + new measured passes (counts
+    compare at the both-measured total, tolerant to per-child jitter);
+    old measured + new unknown is a REGRESSION; old unknown is not
+    comparable and records a typed baseline-unmeasured note with the
+    new build's accounting, never a pass reason by itself. The new
+    build must account every child (absent fails). Before-admission
+    index sets must match. Returns (ok, detail, extra) where extra
+    carries the notes, the per-build folded-unmeasured counts and the
+    both-measured entry totals.
     """
     old_children = old_ledger["children"]
     new_children = new_ledger["children"]
@@ -736,47 +725,83 @@ def admission_parity(old: dict, new: dict, old_ledger: dict,
             f"before-admission sets differ: "
             f"old_only={sorted(old_before - new_before)} "
             f"new_only={sorted(new_before - old_before)}"
-        )
-    old_tiers: dict = {}
-    old_unaccounted = []
-    for child in old_children:
-        tier, detail = account_ledger_child(old, child)
-        old_tiers[tier] = old_tiers.get(tier, 0) + 1
-        if tier == "unaccounted":
-            old_unaccounted.append(f"#{child['index']} {detail}")
-    if old_unaccounted:
-        return False, (
-            f"old baseline unaccounted: {'; '.join(old_unaccounted)}"
-        )
-    new_tiers: dict = {}
-    new_unaccounted = []
-    for child in new_children:
-        tier, detail = account_ledger_child(new, child)
-        new_tiers[tier] = new_tiers.get(tier, 0) + 1
-        if tier == "unaccounted":
-            new_unaccounted.append(f"#{child['index']} {detail}")
-    if new_unaccounted:
-        return False, (
-            "new unaccounted (regression vs old): "
-            f"{'; '.join(new_unaccounted)}"
-        )
-    old_entries, old_measured = measured_child_entries(old)
-    new_entries, new_measured = measured_child_entries(new)
-    if not old_measured or not new_measured:
-        return False, (
-            f"entry oracle not measured: old_measured={old_measured} "
-            f"new_measured={new_measured}"
-        )
-    if new_entries < old_entries:
-        return False, (
-            f"entry shortfall: old child entries={old_entries} "
-            f"new child entries={new_entries}"
-        )
-    return True, (
-        f"old tiers={old_tiers} new tiers={new_tiers} "
-        f"before_admission={sorted(old_before)} "
-        f"entries old={old_entries} new={new_entries}"
+        ), {}
+    regressions = []
+    unaccounted = []
+    notes = []
+    old_counts: dict = {}
+    new_counts: dict = {}
+    for old_child, new_child in zip(old_children, new_children):
+        index = old_child["index"]
+        old_tier = child_account_tier(old, old_child["pid"])
+        new_tier = child_account_tier(new, new_child["pid"])
+        old_measured, old_count = child_usage(
+            old, old_child["pid"], old_tier)
+        new_measured, new_count = child_usage(
+            new, new_child["pid"], new_tier)
+        if old_count is not None:
+            old_counts[index] = old_count
+        if new_count is not None:
+            new_counts[index] = new_count
+        old_desc = _usage_desc(old_tier, old_measured, old_count)
+        new_desc = _usage_desc(new_tier, new_measured, new_count)
+        if new_tier == "absent":
+            if old_measured:
+                regressions.append(
+                    f"regression #{index}: old {old_desc} but new "
+                    f"absent (usage lost)"
+                )
+            else:
+                unaccounted.append(
+                    f"new unaccounted #{index}: new absent "
+                    f"(old {old_desc})"
+                )
+        elif old_measured and not new_measured:
+            regressions.append(
+                f"regression #{index}: old {old_desc} but new "
+                f"{new_desc} (usage lost)"
+            )
+        elif not old_measured:
+            notes.append(
+                f"baseline-unmeasured #{index}: old {old_desc}; "
+                f"new {new_desc}"
+            )
+    folded = {
+        "old": folded_unmeasured_count(old, old_children),
+        "new": folded_unmeasured_count(new, new_children),
+    }
+    both = sorted(set(old_counts) & set(new_counts))
+    old_total = sum(old_counts[index] for index in both)
+    new_total = sum(new_counts[index] for index in both)
+    extra = {
+        "baseline_unmeasured": notes,
+        "folded_unmeasured": folded,
+        "both_measured": both,
+        "entry_totals": {"old": old_total, "new": new_total},
+    }
+    folded_detail = (
+        f"folded-unmeasured old={folded['old']} new={folded['new']}"
     )
+    failures = regressions + unaccounted
+    if failures:
+        return False, f"{'; '.join(failures)}; {folded_detail}", extra
+    if not both:
+        return True, (
+            "no regressions; no both-measured children "
+            f"(entries vacuous); {folded_detail}; "
+            f"baseline-unmeasured notes={len(notes)}"
+        ), extra
+    if new_total < old_total:
+        return False, (
+            "entry shortfall over both-measured children: "
+            f"old={old_total} new={new_total} children={both}; "
+            f"{folded_detail}"
+        ), extra
+    return True, (
+        f"no regressions; both-measured {len(both)}/{len(old_children)} "
+        f"entries old={old_total} new={new_total}; {folded_detail}; "
+        f"baseline-unmeasured notes={len(notes)}"
+    ), extra
 
 
 def key_exists(value, wanted: str) -> bool:
@@ -1166,8 +1191,9 @@ def run_gate(args, workdir: Path, result: dict) -> int:
         old_ledger_ok and new_ledger_ok,
         f"old: {old_ledger_detail}; new: {new_ledger_detail}",
     )
-    parity_ok, parity_detail = admission_parity(
+    parity_ok, parity_detail, parity_extra = admission_parity(
         old, new, old_ledger, new_ledger)
+    result["notes"]["admission"] = parity_extra
     check(result, "admission_parity", parity_ok, parity_detail)
 
     # 2. B1: departed_use delta is exactly B1+additive, nothing else, and

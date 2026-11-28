@@ -25030,6 +25030,33 @@ mod tests {
     }
 
     #[test]
+    fn scan_terminal_disclosures_ignore_reclaim_stall() {
+        // The scan-only helper owns the pre-arm/newcomer/seal legs alone:
+        // even with a stalled reclaim it stages no reclaim disclosure
+        // (the all-lane reclaim helper owns that leg, unconditionally, so
+        // stopped native-lane runs disclose it too).
+        let mut coordinator = coordinator();
+        coordinator.pose_reclaim_stall_for_test();
+        assert!(coordinator.reclaim_counts().held > 0, "the stall is posed");
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.commit_scan_terminal_disclosures(false);
+        // Published, not staged: the legs' own commits publish what they
+        // stage, so only the published record proves the reclaim leg ran.
+        let reclaim: Vec<(String, String)> = gaps(&mut driver)
+            .into_iter()
+            .filter(|(subject, _)| {
+                subject == "pass-heap reclaim stalled"
+                    || subject == "scan terminal reclaim commit failed"
+            })
+            .collect();
+        assert!(
+            reclaim.is_empty(),
+            "the scan-only helper publishes no reclaim disclosure: {reclaim:?}"
+        );
+    }
+
+    #[test]
     fn failed_startup_commit_failure_stages_named_gap() {
         // The failed-startup commit failure stages its named gap while
         // the guarded final still renders the prior view (never abort).

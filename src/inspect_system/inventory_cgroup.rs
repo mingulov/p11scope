@@ -2086,6 +2086,228 @@ mod tests {
         assert!(catalog.notes.is_empty(), "no absence note is staged");
     }
 
+    /// The scripted twin's member pid. Nothing reads `/proc`: the twin
+    /// asserts on this value, never on a live process.
+    const SCRIPTED_PID: u32 = 424242;
+
+    /// Scripted post-collection state: one scanned member plus one
+    /// provider-bearing reconciled module and one swept attribution, so
+    /// exhaustion twins can prove bound and attributed facts survive.
+    /// Pure: nothing reads `/proc`. `work_units` selects the shared
+    /// allowance (0 exhausts the final charge deterministically). The
+    /// walk roll stays empty by construction (no walk ran), so a
+    /// healthy-budget twin still notes `ScanIncomplete`.
+    fn scripted_collection(work_units: usize) -> CgroupCollection {
+        let (_fixture, root) = fixture(1);
+        let member = MemberResult {
+            pid: SCRIPTED_PID,
+            view: crate::process::ProcessViewId(0),
+            status: MemberStatus::Scanned,
+            work_disposition: MemberWorkDisposition::NoBudgetStop,
+            own_work: 0,
+            generation: None,
+            complete_scan: None,
+            application: crate::inspect_identity::InspectApplicationResult::Unknown(
+                crate::inspect_identity::InspectIdentityUnknown::NotExamined,
+            ),
+            mapping_scan_completed: false,
+            hints_examined: false,
+            modules: Vec::new(),
+            examined: Vec::new(),
+            pins: crate::discovery::identity::PinnedObjects::empty(),
+            gaps: Vec::new(),
+            scan_ms: 0,
+        };
+        let collection = Collection {
+            enumerated: vec![SCRIPTED_PID],
+            selected: vec![SCRIPTED_PID],
+            cap: 32,
+            cap_hit: false,
+            members: vec![member],
+            scope_gaps: Vec::new(),
+            proc_list_failed: false,
+            sweep: Vec::new(),
+            sweep_unavailable: BTreeSet::new(),
+            budget: crate::discovery::scan::CaptureWorkBudget::default(),
+            digests: BTreeMap::new(),
+            generations: BTreeMap::new(),
+        };
+        let scanned = crate::discovery::scan::ScannedModule {
+            mapped_identity: None,
+            key_is_identity: false,
+            view: crate::process::ProcessViewId(0),
+            mount_namespace: crate::process::MountNamespaceId {
+                device: 0,
+                inode: 0,
+            },
+            key: p11scope_manifest::maps::ObjectKey {
+                device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+                inode: 4242,
+            },
+            double_loaded: false,
+            module_hint: None,
+            same_file_loads: 1,
+            pre_copy_up: None,
+            path: "/usr/lib/test-provider.so".to_string(),
+            tables_scan_finished: false,
+            decoder_abi: None,
+            exports: Vec::new(),
+            tables: Vec::new(),
+            interfaces: Vec::new(),
+        };
+        let module = crate::discovery::identity::ReconciledModule {
+            scanned,
+            object: crate::discovery::identity::PinnedObjectId(7),
+            entry_objects: Vec::new(),
+            forward_verified: Vec::new(),
+            exports: std::sync::Arc::from([]),
+            getter_present: false,
+            witness_fault: false,
+        };
+        let bound = Bound {
+            aggregate: crate::discovery::identity::PinnedObjects::empty(),
+            reconciled: vec![(SCRIPTED_PID, crate::process::ProcessViewId(0), module)],
+            unresolved: Vec::new(),
+            bind_gaps: Vec::new(),
+            count_manifests: Vec::new(),
+        };
+        let swept = crate::discovery::sweep_attribution::SweptMember {
+            pid: SCRIPTED_PID,
+            start_time: 12345,
+            exe: crate::discovery::caller_registry::ExeIdentity {
+                dev: 1,
+                ino: 2,
+                mtime_secs: 0,
+                mtime_nanos: 0,
+                path: Some("/bin/sleep".to_string()),
+            },
+            objects: Vec::new(),
+            unexamined: 0,
+        };
+        let attributed = Attributed {
+            attribution: crate::discovery::sweep_attribution::SweepAttribution {
+                members: vec![swept],
+                ..Default::default()
+            },
+            refused: Vec::new(),
+            changed: Vec::new(),
+        };
+        let limits = CgroupWalkLimits {
+            work_units,
+            ..Default::default()
+        };
+        let work = SharedCollectionWork::new(
+            limits,
+            CollectionControl::new(None),
+            CgroupFence::default().issue(),
+        );
+        CgroupCollection {
+            root,
+            state: CgroupWalkState::default(),
+            originals: BTreeMap::new(),
+            locators: BTreeMap::new(),
+            collection: Some(collection),
+            bound: Some(bound),
+            attributed: Some(attributed),
+            policy: policy(),
+            admission_scope: crate::plan::AdmissionScope::Shared,
+            work,
+            outcome: ScopedCollectionOutcome::Complete,
+            end: None,
+            ready: BTreeSet::new(),
+            invalidated: BTreeSet::new(),
+            eligible: BTreeSet::new(),
+            timings: Default::default(),
+            observer: None,
+        }
+    }
+
+    /// The scripted facts both budget shapes must lower identically: the
+    /// reconciled provider object with its exact pid mapping and
+    /// unresolved verdict (the empty aggregate cannot summarize the
+    /// scripted pin, so `assemble` takes its degraded record path), the
+    /// swept attribution count, and the scanned member row.
+    fn assert_scripted_catalog(catalog: &crate::inspect_system::Catalog) {
+        assert_eq!(
+            catalog
+                .processes
+                .iter()
+                .map(|process| (process.pid, process.status.clone()))
+                .collect::<Vec<_>>(),
+            vec![(SCRIPTED_PID, MemberStatus::Scanned)],
+            "the scripted member lowers"
+        );
+        assert_eq!(catalog.enumerated, 1, "the scripted roll lowers");
+        assert_eq!(catalog.selected, 1, "the scripted selection lowers");
+        assert_eq!(catalog.scanned, 1, "the scripted scan count lowers");
+        assert_eq!(
+            catalog.objects.len(),
+            1,
+            "the reconciled module lowers to one object"
+        );
+        let object = &catalog.objects[0];
+        assert_eq!(object.path, "/usr/lib/test-provider.so");
+        assert_eq!(
+            object.mappings,
+            vec![(SCRIPTED_PID, Some(crate::process::ProcessViewId(0)))],
+            "the object maps the scripted member view"
+        );
+        assert_eq!(
+            object.observations.len(),
+            1,
+            "the object carries its deep-scan observation"
+        );
+        assert_eq!(object.observations[0].pid, SCRIPTED_PID);
+        assert_eq!(
+            object.observations[0].path, "/usr/lib/test-provider.so",
+            "the observation names the scripted module"
+        );
+        assert_eq!(
+            object.admission,
+            crate::inspect_system::AdmissionRecord::Unresolved {
+                reasons: vec![
+                    "pinned identity retired during aggregation; it was not attached".to_string()
+                ]
+            },
+            "the unresolvable pin degrades, never vanishes"
+        );
+        assert_eq!(catalog.maps_matched, 1, "the swept attribution lowers");
+    }
+
+    #[test]
+    fn catalog_exhaustion_keeps_provider_bound_facts() {
+        // Data-rich twin: with a reconciled provider module and a swept
+        // attribution already collected, final-charge exhaustion keeps
+        // the bound and attributed facts beside the members; the
+        // transaction still incompletes with the work-limit stop.
+        let mut collection = scripted_collection(0);
+        let catalog = collection.catalog(&BTreeSet::from([SCRIPTED_PID]));
+        assert_scripted_catalog(&catalog);
+        assert_eq!(
+            collection.outcome(),
+            ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::Membership(
+                CgroupIncomplete::WorkLimit
+            )),
+            "the exhaustion gap still stages"
+        );
+    }
+
+    #[test]
+    fn catalog_scripted_facts_kept_with_work_left() {
+        // Healthy-budget twin: the same scripted facts lower identically
+        // when the final charge succeeds. The outcome notes
+        // `ScanIncomplete` (not `Complete`) because the scripted
+        // collection skips the walk, leaving the originals roll empty.
+        let mut collection = scripted_collection(CgroupWalkLimits::default().work_units);
+        let catalog = collection.catalog(&BTreeSet::from([SCRIPTED_PID]));
+        assert_scripted_catalog(&catalog);
+        assert_eq!(
+            collection.outcome(),
+            ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::ScanIncomplete),
+            "the skipped walk discloses its incomplete roll"
+        );
+    }
+
     #[test]
     fn operator_stop_after_traversal_interrupts_later_collection_stages() {
         let child =

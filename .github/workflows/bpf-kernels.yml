@@ -220,6 +220,7 @@ jobs:
       - name: Prove the default object carries no gate
         shell: bash
         run: |
+          set -o pipefail
           # I2, gate-0 side: the default cell must test a gate-0 object.
           # The build script always emits the gate flag line; here it must
           # be 0 (never 1), and the OUT_DIR Detailed object must not carry
@@ -411,6 +412,7 @@ jobs:
         if: matrix.refusal_control != true
         shell: bash
         run: |
+          set -o pipefail
           (cd "$GITHUB_WORKSPACE/bpf-load-inputs" && sha256sum --check SHA256SUMS)
           # Artifacts do not keep the executable bit.
           chmod +x "$GITHUB_WORKSPACE/bpf-load-inputs/p11scope"
@@ -432,6 +434,7 @@ jobs:
         if: matrix.refusal_control == true
         shell: bash
         run: |
+          set -o pipefail
           (cd "$GITHUB_WORKSPACE/bpf-load-inputs" && sha256sum --check SHA256SUMS)
           chmod +x "$GITHUB_WORKSPACE/bpf-load-inputs/p11scope" "$GITHUB_WORKSPACE/bpf-load-inputs/lib-tests"
           mkdir -p "$GITHUB_WORKSPACE/bpf-load-out"
@@ -541,6 +544,7 @@ jobs:
       - name: Prove the gate-1 object carries the gate
         shell: bash
         run: |
+          set -o pipefail
           # I2: the gate-1 cell must test a gate-1 object. Gate-0 counts
           # fit under every gate-1 budget, so a mis-built gate-0 observer
           # would pass and the 512 tripwire would go quiet: the
@@ -717,6 +721,7 @@ jobs:
       - name: Run the gate-1 load check for this kernel
         shell: bash
         run: |
+          set -o pipefail
           (cd "$GITHUB_WORKSPACE/bpf-load-gate1-inputs" && sha256sum --check SHA256SUMS)
           # Artifacts do not keep the executable bit.
           chmod +x "$GITHUB_WORKSPACE/bpf-load-gate1-inputs/p11scope"
@@ -739,6 +744,7 @@ jobs:
       - name: Run the gate-1 journal load check for this kernel
         shell: bash
         run: |
+          set -o pipefail
           chmod +x "$GITHUB_WORKSPACE/bpf-load-gate1-inputs/p11scope-discover"
           module=$(python3 -I scripts/release-matrix-contract.py --select-module)
           test -f "$module"
@@ -899,6 +905,7 @@ jobs:
       - name: Load every program on the host kernel
         shell: bash
         run: |
+          set -o pipefail
           (cd "$GITHUB_WORKSPACE/bpf-load-inputs" && sha256sum --check SHA256SUMS)
           # Artifacts do not keep the executable bit.
           chmod +x "$GITHUB_WORKSPACE/bpf-load-inputs/p11scope"

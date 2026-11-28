@@ -2249,10 +2249,17 @@ class SwitchProofModelTests(unittest.TestCase):
     def test_allowlisted_helpers_preserve_spills(self):
         """Every allowlisted helper ID preserves spills.
 
-        Table-driven over _STACK_CLEAN_HELPERS; the sweep removes
+        Table-driven over a pinned ID tuple (never the live
+        table, which would hide removals); the sweep removes
         each ID and must fail exactly its subTest.
         """
-        for text in sorted(CHECKER["_STACK_CLEAN_HELPERS"]):
+        pinned = ("call 0x1", "call 0x2", "call 0x25", "call 0x3",
+                  "call 0x5", "call 0x50", "call 0x6d", "call 0x7f",
+                  "call 0x82", "call 0x83", "call 0x84", "call 0x85",
+                  "call 0x9c", "call 0x9d", "call 0x9e", "call 0xad",
+                  "call 0xae", "call 0xc", "call 0xe", "call 0x2e")
+        self.assertEqual(set(CHECKER["_STACK_CLEAN_HELPERS"]), set(pinned))
+        for text in sorted(pinned):
             with self.subTest(helper=text):
                 imm = int(text.split("0x")[1], 16)
                 consumer = caller_of(

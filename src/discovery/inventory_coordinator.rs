@@ -7249,23 +7249,35 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
-    /// Whether a tombstone-owning pid is gone, through the pass
-    /// memo: pid 0 (the record was already gone when the pair
-    /// dropped) reads like gone without a source read. Always
-    /// memoizes, so memo readers and return-value readers agree.
-    /// The single rule for the age drain, the gone-first eviction
-    /// sweep, and folded-memory eviction alike.
+    /// Whether a tombstone-owning pid is gone: pid 0 (the record was
+    /// already gone when the pair dropped) reads like gone without a
+    /// source read. A live pid names the owner only while its start
+    /// time still matches the owner's admission start: a mismatch is
+    /// pid reuse, so the owner is gone even though the pid lives.
+    /// Unknown starts keep the pid verdict (fail-closed: a live owner
+    /// is never evicted). The liveness half memoizes through the pass
+    /// memo; the reuse verdict stays out of it (a successor's own
+    /// tombstone for the same pid must still read live), so callers
+    /// read the return value, never the memo. The single rule for the
+    /// age drain, the gone-first eviction sweep, and folded-memory
+    /// eviction alike.
     fn tombstone_owner_gone(
         memo: &mut HashMap<u32, bool>,
         source: &Source,
         pid: u32,
-        _owner_start: Option<u64>,
+        owner_start: Option<u64>,
     ) -> bool {
         if pid == 0 {
             memo.insert(0, true);
             return true;
         }
-        *memo.entry(pid).or_insert_with(|| source.gone(pid))
+        if *memo.entry(pid).or_insert_with(|| source.gone(pid)) {
+            return true;
+        }
+        match (owner_start, source.start_time(pid)) {
+            (Some(expected), Some(current)) if expected != current => true,
+            _ => false,
+        }
     }
 
     /// One rotation step over a drain-ordered `(key, stamp, pid)`
@@ -52965,7 +52977,13 @@ int main(void) {
         source.unblind(7);
         source.kill(7);
         assert!(
-            Coord::tombstone_owner_gone(&mut memo, &source, 7, Some(500)),
+            !Coord::tombstone_owner_gone(&mut memo, &source, 7, Some(500)),
+            "a pid that died after its pass cached it live waits for the next pass"
+        );
+        // A new pass re-reads liveness: the dead pid drains at once.
+        let mut next_pass = HashMap::new();
+        assert!(
+            Coord::tombstone_owner_gone(&mut next_pass, &source, 7, Some(500)),
             "a dead pid reads gone whatever the start"
         );
     }
@@ -53010,6 +53028,198 @@ int main(void) {
                 .coordinator
                 .record_pid_and_start_or_unknown(CallerId(999)),
             (0, None)
+        );
+    }
+
+    /// A settled recovery captures the live caller's generation with
+    /// its pid, through the prune tombstone.
+    #[test]
+    fn settled_recovery_captures_the_live_caller_generation() {
+        let (mut native, caller) = NativeScene::new();
+        let at = native.stamps.tick();
+        let key = PairKey {
+            image: DomainCookie::scripted(native.domain, 41),
+            exec: 1,
+            object: 0,
+        };
+        let endpoint = native.scene.delta.endpoints[0].id;
+        native.scene.coordinator.pair_targets.insert(
+            key,
+            PairTarget::Bound {
+                caller,
+                module: ModuleKey::physical(8, 1, 7000, None, "/fold/settle-pair.so"),
+                endpoint,
+                base: 5,
+                staged: 5,
+                staged_ns: at,
+                base_since: at,
+            },
+        );
+        let recovery = PairRecovery::scripted(caller, 0, ModuleId(3));
+        native.scene.coordinator.recovery_order.push(key);
+        native
+            .scene
+            .coordinator
+            .settle_pair_recovery(key, recovery, None, None);
+        assert!(
+            matches!(
+                native.scene.coordinator.pair_targets.get(&key),
+                Some(PairTarget::Dropped {
+                    base: 5,
+                    pid: 7,
+                    owner_start: Some(500),
+                    ..
+                })
+            ),
+            "the settle captures the live caller's generation"
+        );
+        native
+            .scene
+            .coordinator
+            .prune_departed_native_state(at + EXEC_STATE_GRACE_NS);
+        assert_eq!(
+            native
+                .scene
+                .coordinator
+                .pair_dropped_tombstones
+                .get(&key)
+                .map(|tomb| tomb.owner_start),
+            Some(Some(500)),
+            "the tombstone keeps the settled generation"
+        );
+    }
+
+    /// A caller fold captures the folded record's generation with its
+    /// pid, through the prune tombstone.
+    #[test]
+    fn caller_fold_captures_the_record_generation() {
+        let (mut native, caller) = NativeScene::new();
+        let at = native.stamps.tick();
+        let key = PairKey {
+            image: DomainCookie::scripted(native.domain, 41),
+            exec: 1,
+            object: 0,
+        };
+        let endpoint = native.scene.delta.endpoints[0].id;
+        native.scene.coordinator.pair_targets.insert(
+            key,
+            PairTarget::Bound {
+                caller,
+                module: ModuleKey::physical(8, 1, 7001, None, "/fold/record-pair.so"),
+                endpoint,
+                base: 5,
+                staged: 5,
+                staged_ns: at,
+                base_since: at,
+            },
+        );
+        let mut work = PairFoldWork {
+            targets: HashMap::from([(caller, vec![key])]),
+            recoveries: HashMap::new(),
+            order_pos: HashMap::new(),
+        };
+        native
+            .scene
+            .coordinator
+            .drop_caller_pairs_for_fold(caller, &mut work);
+        assert!(
+            matches!(
+                native.scene.coordinator.pair_targets.get(&key),
+                Some(PairTarget::Dropped {
+                    base: 5,
+                    pid: 7,
+                    owner_start: Some(500),
+                    ..
+                })
+            ),
+            "the fold captures the record generation"
+        );
+        native
+            .scene
+            .coordinator
+            .prune_departed_native_state(at + EXEC_STATE_GRACE_NS);
+        assert_eq!(
+            native
+                .scene
+                .coordinator
+                .pair_dropped_tombstones
+                .get(&key)
+                .map(|tomb| tomb.owner_start),
+            Some(Some(500)),
+            "the tombstone keeps the folded generation"
+        );
+    }
+
+    /// A rejected pending count captures the pending caller's
+    /// generation with its pid.
+    #[test]
+    fn rejected_pending_count_captures_the_caller_generation() {
+        let (mut native, caller) = NativeScene::new();
+        let at = native.stamps.tick();
+        let key = PairKey {
+            image: DomainCookie::scripted(native.domain, 41),
+            exec: 1,
+            object: 0,
+        };
+        let endpoint = native.scene.delta.endpoints[0].id;
+        native.scene.coordinator.pair_targets.insert(
+            key,
+            PairTarget::Pending {
+                caller,
+                modules: Vec::new(),
+                staged: 5,
+                staged_ns: at,
+                endpoint,
+                base: 5,
+                base_since: at,
+            },
+        );
+        native
+            .scene
+            .coordinator
+            .placement_generations
+            .insert(key, Some(0));
+        native.scene.coordinator.pending_ids.insert(
+            41,
+            PendingCountObservation {
+                key,
+                caller,
+                endpoint,
+                observation: PairCount {
+                    count: 7,
+                    first_ns: at,
+                    anchor_ns: at,
+                    last_ns: at,
+                    retirement_usable: false,
+                    diagnostic_observation: 0,
+                    diagnostic_transition: 0,
+                },
+                generation: Some(0),
+                origin: PendingCountOrigin::Untracked,
+                diagnostic: None,
+            },
+        );
+        crate::discovery::caller_registry::tests::deliver_pending_decisions(
+            &mut native.scene.coordinator.registry,
+            &[crate::discovery::caller_registry::PendingCountDecision {
+                pending_id: 41,
+                outcome: PendingCountOutcome::Rejected {
+                    reason: PendingRejection::Ambiguous,
+                },
+            }],
+        );
+        native.scene.coordinator.finalize_pending_counts();
+        assert!(
+            matches!(
+                native.scene.coordinator.pair_targets.get(&key),
+                Some(PairTarget::Dropped {
+                    base: 7,
+                    pid: 7,
+                    owner_start: Some(500),
+                    ..
+                })
+            ),
+            "the rejection captures the pending caller's generation"
         );
     }
 

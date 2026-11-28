@@ -5695,9 +5695,11 @@ def _gated_store_class(consumer, facts, pc, text, begin):
     Returns ("exact",) for an exact u32 write of the proven
     begin row's +0x100 word (begin=None matches any owner),
     ("skip",) when the write provably lands elsewhere by
-    row-relative disjointness, ("reject-unresolved",) for an
-    unresolvable base or a may-aliased cross-token overlap,
-    and ("reject-shape",) for a resolved begin-row overlap
+    row-relative disjointness (or a proven non-START map),
+    ("reject-unresolved",) for an unresolvable base, a
+    may-aliased cross-token overlap, or a START/unresolved
+    lookup result overlapping +0x100, and ("reject-shape",)
+    for a resolved begin-row overlap
     through an unmodeled shape (wide/narrow/partial overlap,
     atomic RMW). Call-site tokens never prove disjointness
     (get can resolve begin's row); a may-aliased write can
@@ -5717,6 +5719,20 @@ def _gated_store_class(consumer, facts, pc, text, begin):
     _tag, mbase, sign, off, width = mem
     addr = address(facts.get(pc, {}), mbase, sign, off)
     if addr is None:
+        base = facts.get(pc, {}).get("r" + mbase)
+        if base is not None and base[0] == "result":
+            # Map-aware result rows (same resolution as
+            # _classify_base): START may hold owned rows,
+            # proven non-START maps are disjoint, and unknown
+            # lookups fail closed. A may-aliased row can never
+            # satisfy exact counting.
+            name = _lookup_map_name(facts, base[1])
+            if name is not None and name != "START":
+                return ("skip",)
+            at = int(off, 16) * (1 if sign == "+" else -1)
+            if at >= 0x104 or 0x100 >= at + width:
+                return ("skip",)
+            return ("reject-unresolved",)
         if _may_hold_owned(consumer, facts, "r" + mbase, pc, None):
             return ("reject-unresolved",)
         return ("skip",)

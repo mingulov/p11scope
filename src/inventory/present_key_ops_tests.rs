@@ -3193,6 +3193,27 @@ fn provider_mechanism_limit_lines_name_known_mechanisms() {
     );
 }
 
+/// The schema text contract states the mechanism line exactly as
+/// rendered: the optional ` (<name>)` after a known id, bare hex
+/// otherwise. The bare-only spelling must not return.
+#[test]
+fn provider_mechanism_line_contract_states_the_optional_name() {
+    const DOC: &str = include_str!("../../docs/schema/inventory-v1.md");
+    assert!(
+        DOC.contains("`mechanism 0x<id>[( <name>)] slot <N>"),
+        "the contract states the optional name form"
+    );
+    assert!(
+        DOC.contains("carries its `CKM_...` name in parentheses")
+            && DOC.contains("unknown id keeps bare hex"),
+        "the contract states known-name vs bare-hex"
+    );
+    assert!(
+        !DOC.contains("`mechanism 0x<id> slot <N>"),
+        "the stale bare-only spelling must not return"
+    );
+}
+
 #[test]
 fn provider_verbose_adds_token_and_mechanism_lines() {
     let presentation = provider_presentation();

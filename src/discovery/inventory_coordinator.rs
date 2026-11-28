@@ -7255,7 +7255,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// memoizes, so memo readers and return-value readers agree.
     /// The single rule for the age drain, the gone-first eviction
     /// sweep, and folded-memory eviction alike.
-    fn tombstone_owner_gone(memo: &mut HashMap<u32, bool>, source: &Source, pid: u32) -> bool {
+    fn tombstone_owner_gone(
+        memo: &mut HashMap<u32, bool>,
+        source: &Source,
+        pid: u32,
+        _owner_start: Option<u64>,
+    ) -> bool {
         if pid == 0 {
             memo.insert(0, true);
             return true;
@@ -7345,7 +7350,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let source = self.adapter.source();
             let mut victims = Vec::new();
             for (key, _, pid) in &candidates[start..end] {
-                if Self::tombstone_owner_gone(gone_memo, source, *pid) {
+                let owner_start = self
+                    .pair_dropped_tombstones
+                    .get(key)
+                    .and_then(|tomb| tomb.owner_start);
+                if Self::tombstone_owner_gone(gone_memo, source, *pid, owner_start) {
                     victims.push(*key);
                 }
             }
@@ -7379,11 +7388,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 base,
                 base_since,
                 pid,
+                owner_start,
             }) = self.pair_targets.get(&key)
             else {
                 continue;
             };
-            let (base, base_since, pid) = (*base, *base_since, *pid);
+            let (base, base_since, pid, owner_start) = (*base, *base_since, *pid, *owner_start);
             self.pair_targets.remove(&key);
             let class = PairKeyClass {
                 domain: key.image.domain(),
@@ -7406,11 +7416,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         base_since,
                         pruned_since: now_ns,
                         pid,
+                        owner_start,
                     },
                 );
             } else {
                 self.pair_prune_overflow = self.pair_prune_overflow.saturating_add(1);
-                self.remember_folded_pair(key, pid, base, now_ns);
+                self.remember_folded_pair(key, pid, owner_start, base, now_ns);
             }
         }
         // Age drain: a tombstone past the keep window leaves the map
@@ -7430,15 +7441,20 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .collect();
         let (start, end) = Self::rotate_sweep_window(&mut expired, &mut self.pair_drain_cursor);
         let source = self.adapter.source();
-        for (_, _, pid) in &expired[start..end] {
-            Self::tombstone_owner_gone(gone_memo, source, *pid);
+        let mut victims = Vec::new();
+        for (key, _, pid) in &expired[start..end] {
+            let owner_start = self
+                .pair_dropped_tombstones
+                .get(key)
+                .and_then(|tomb| tomb.owner_start);
+            if Self::tombstone_owner_gone(gone_memo, source, *pid, owner_start) {
+                victims.push(*key);
+            }
         }
         let mut drained = 0u64;
-        for (key, _, pid) in &expired[start..end] {
-            if gone_memo.get(pid).copied().unwrap_or(false) {
-                self.pair_dropped_tombstones.remove(key);
-                drained = drained.saturating_add(1);
-            }
+        for key in victims {
+            self.pair_dropped_tombstones.remove(&key);
+            drained = drained.saturating_add(1);
         }
         self.pair_prune_overflow = self.pair_prune_overflow.saturating_add(drained);
     }
@@ -7518,13 +7534,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let (base, base_since) = self.pair_drop_base(&key);
             let base = base.max(recovery.watermark);
             let _ = self.take_pruned_pair_base(&key);
-            let pid = self.record_pid_or_unknown(recovery.caller);
+            let (pid, owner_start) = self.record_pid_and_start_or_unknown(recovery.caller);
             self.pair_targets.insert(
                 key,
                 PairTarget::Dropped {
                     base,
                     base_since,
                     pid,
+                    owner_start,
                 },
             );
             self.pair_counts.remove(&key);
@@ -7628,13 +7645,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         let (base, base_since) = self.pair_drop_base(&key);
         let _ = self.take_pruned_pair_base(&key);
-        let pid = self.record_pid_or_unknown(caller);
+        let (pid, owner_start) = self.record_pid_and_start_or_unknown(caller);
         self.pair_targets.insert(
             key,
             PairTarget::Dropped {
                 base,
                 base_since,
                 pid,
+                owner_start,
             },
         );
         self.pair_counts.remove(&key);
@@ -7893,7 +7911,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let source = self.adapter.source();
         let mut gone_victims = Vec::new();
         for (candidate, _, candidate_pid) in &candidates[start..end] {
-            if Self::tombstone_owner_gone(gone_memo, source, *candidate_pid) {
+            let owner_start = self
+                .pair_folded
+                .get(candidate)
+                .and_then(|folded| folded.owner_start);
+            if Self::tombstone_owner_gone(gone_memo, source, *candidate_pid, owner_start) {
                 gone_victims.push(*candidate);
             }
         }
@@ -7928,7 +7950,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// fallback below only fires if prediction drifted, so the map
     /// holds its bound by construction either way. Never probes: all
     /// liveness for the pass happened in the pre-eviction window.
-    fn remember_folded_pair(&mut self, key: PairKey, pid: u32, base: u64, now_ns: u64) {
+    fn remember_folded_pair(
+        &mut self,
+        key: PairKey,
+        pid: u32,
+        owner_start: Option<u64>,
+        base: u64,
+        now_ns: u64,
+    ) {
         if self.pair_folded.len() >= self.pair_prune_cap
             && let Some(victim) = self.pair_folded.keys().next().copied()
         {
@@ -7942,6 +7971,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 pid,
                 folded_since: now_ns,
                 base,
+                owner_start,
             },
         );
     }
@@ -12425,13 +12455,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }
                 self.registry
                     .note_retirement_count_gap(caller, new_base, count.count);
-                let pid = self.record_pid_or_unknown(caller);
+                let (pid, owner_start) = self.record_pid_and_start_or_unknown(caller);
                 self.pair_targets.insert(
                     key,
                     PairTarget::Dropped {
                         base: count.count,
                         base_since: count.anchor_ns,
                         pid,
+                        owner_start,
                     },
                 );
                 self.pair_counts.remove(&key);
@@ -13402,13 +13433,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                             },
                         );
                     } else {
-                        let pid = self.record_pid_or_unknown(pending.caller);
+                        let (pid, owner_start) =
+                            self.record_pid_and_start_or_unknown(pending.caller);
                         self.pair_targets.insert(
                             key,
                             PairTarget::Dropped {
                                 base: pending.observation.count,
                                 base_since: pending.observation.anchor_ns,
                                 pid,
+                                owner_start,
                             },
                         );
                         self.pair_counts.remove(&key);
@@ -14270,15 +14303,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .unwrap_or((0, 0))
     }
 
-    /// The owning pid for a freshly dropped base: the named caller's
-    /// record pid, or unknown (0) when its record is already gone. A
-    /// folded record names a departed task, so the age drain treats
-    /// unknown like gone; every live drop resolves a real pid.
-    fn record_pid_or_unknown(&self, caller: CallerId) -> u32 {
+    /// The owning pid and generation for a freshly dropped base: the
+    /// named caller's record pid and admission start time, or unknown
+    /// (0, `None`) when its record is already gone. A folded record
+    /// names a departed task, so the age drain treats unknown like
+    /// gone; every live drop resolves a real pid.
+    fn record_pid_and_start_or_unknown(&self, caller: CallerId) -> (u32, Option<u64>) {
         self.adapter
             .record(caller)
-            .map(|record| record.pid)
-            .unwrap_or(0)
+            .map(|record| (record.pid, record.start_time))
+            .unwrap_or((0, None))
     }
 
     fn drop_pair_count(&mut self, row: &WitnessRow, reason: DiagnosticReason) -> u64 {
@@ -14303,6 +14337,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             recorder.record(record);
         }
         let _ = self.take_pruned_pair_base(&key);
+        // Row-based drops name no caller (the row never bound one), so
+        // the owning generation is unknown: reuse keeps today's delay.
         let pid = row.host_tgid;
         self.pair_targets.insert(
             key,
@@ -14310,6 +14346,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 base,
                 base_since,
                 pid,
+                owner_start: None,
             },
         );
         self.pair_counts.remove(&key);
@@ -16935,6 +16972,10 @@ struct PrunedPairBase {
     base_since: u64,
     pruned_since: u64,
     pid: u32,
+    /// The owning generation's admission start time (`None` when the
+    /// drop could not name it): a live pid with another start time is
+    /// a successor, so the owner is gone even though the pid lives.
+    owner_start: Option<u64>,
 }
 
 /// A cap-folded dropped pair remembered for its revival: the owning
@@ -16946,6 +16987,10 @@ struct FoldedPair {
     pid: u32,
     folded_since: u64,
     base: u64,
+    /// The owning generation's admission start time (`None` when the
+    /// drop could not name it): a live pid with another start time is
+    /// a successor, so the owner is gone even though the pid lives.
+    owner_start: Option<u64>,
 }
 
 /// Exact aggregate of pruned dropped-pair bases for one class.
@@ -17100,10 +17145,15 @@ enum PairTarget {
     /// that produced the base, carried into the prune tombstone so the
     /// age drain keeps a live task's base (0 when the owning record
     /// was already gone; the drain treats unknown like gone).
+    /// `owner_start` is the owning generation's admission start time
+    /// (`None` when the drop could not name it): a live pid with
+    /// another start time is a successor, so the owner is gone even
+    /// though the pid lives.
     Dropped {
         base: u64,
         base_since: u64,
         pid: u32,
+        owner_start: Option<u64>,
     },
     /// Exact, previously placed history remains; future ownership needs a fresh fence.
     Suspended {
@@ -30995,6 +31045,7 @@ exit 0
                 base: 20,
                 base_since: 1_000,
                 pid: 7,
+                owner_start: None,
             },
         );
         native.scene.coordinator.pair_targets.insert(
@@ -31003,6 +31054,7 @@ exit 0
                 base: 7,
                 base_since: 1_000,
                 pid: 7,
+                owner_start: None,
             },
         );
         let before = 27u64 + native.scene.coordinator.dropped_pair_base_total_for_test();
@@ -31055,6 +31107,7 @@ exit 0
                 base: 9,
                 base_since: 5_000,
                 pid: 7,
+                owner_start: None,
             },
         );
         native
@@ -31799,6 +31852,7 @@ exit 0
                 base: 10,
                 base_since: 0,
                 pid: 0,
+                owner_start: None,
             },
         );
         let mut dropped = PairRecovery::scripted(dropped_id, 0, ModuleId(3));
@@ -31960,6 +32014,7 @@ exit 0
                 base: 10,
                 base_since: 100,
                 pid: 0,
+                owner_start: None,
             },
         );
         let mut recovery = PairRecovery::scripted(live, 0, ModuleId(3));
@@ -32142,6 +32197,7 @@ exit 0
                 base: 10,
                 base_since: 0,
                 pid: 0,
+                owner_start: None,
             },
         );
         let mut recovery = PairRecovery::scripted(live, 0, ModuleId(3));
@@ -49932,6 +49988,7 @@ int main(void) {
                 base_since: 100,
                 pruned_since: 100,
                 pid: 7,
+                owner_start: None,
             },
         );
         native.scene.coordinator.pair_folded.insert(
@@ -49942,6 +49999,7 @@ int main(void) {
             },
             FoldedPair {
                 pid: 7,
+                owner_start: None,
                 folded_since: 100,
                 base: 3,
             },
@@ -49993,6 +50051,7 @@ int main(void) {
                     base: 10 + index as u64,
                     base_since: 1_000,
                     pid: 7,
+                    owner_start: None,
                 },
             );
         }
@@ -50047,6 +50106,7 @@ int main(void) {
                 base: 5,
                 base_since: 1_000,
                 pid: 9,
+                owner_start: None,
             },
         );
         native
@@ -50103,6 +50163,7 @@ int main(void) {
                 base: 5,
                 base_since: at,
                 pid: 7,
+                owner_start: None,
             },
         );
         native
@@ -50171,6 +50232,7 @@ int main(void) {
                 base: 5,
                 base_since: at,
                 pid: 9,
+                owner_start: None,
             },
         );
         native
@@ -50241,6 +50303,7 @@ int main(void) {
                 base: 5,
                 base_since: at,
                 pid: 7,
+                owner_start: None,
             },
         );
         native
@@ -50417,6 +50480,7 @@ int main(void) {
                 base_since: at,
                 pruned_since: 1_000,
                 pid: 9,
+                owner_start: None,
             },
         );
         // The tombstone is exactly the keep window old, but its base
@@ -50456,6 +50520,7 @@ int main(void) {
                 base: 5,
                 base_since: at,
                 pid: 0,
+                owner_start: None,
             },
         );
         native
@@ -50512,6 +50577,7 @@ int main(void) {
                     base_since: at,
                     pruned_since: at,
                     pid,
+                    owner_start: None,
                 },
             );
         }
@@ -50555,6 +50621,7 @@ int main(void) {
                     base_since: at + i as u64,
                     pruned_since: at + i as u64,
                     pid: 100_000 + i as u32,
+                    owner_start: None,
                 },
             );
         }
@@ -50629,6 +50696,7 @@ int main(void) {
                     base_since: at,
                     pruned_since: at,
                     pid,
+                    owner_start: None,
                 },
             );
         }
@@ -50683,6 +50751,7 @@ int main(void) {
                     base_since: at,
                     pruned_since: at,
                     pid,
+                    owner_start: None,
                 },
             );
         }
@@ -50729,6 +50798,7 @@ int main(void) {
                 base_since: at,
                 pruned_since: at,
                 pid: 9,
+                owner_start: None,
             },
         );
         let live_key = PairKey {
@@ -50743,6 +50813,7 @@ int main(void) {
                 base_since: at,
                 pruned_since: at,
                 pid: 7,
+                owner_start: None,
             },
         );
         let due_key = PairKey {
@@ -50756,6 +50827,7 @@ int main(void) {
                 base: 3,
                 base_since: at,
                 pid: 7,
+                owner_start: None,
             },
         );
         native
@@ -50822,6 +50894,7 @@ int main(void) {
                     base_since: at,
                     pruned_since: at,
                     pid,
+                    owner_start: None,
                 },
             );
         }
@@ -50836,6 +50909,7 @@ int main(void) {
                 base: 3,
                 base_since: at,
                 pid: 7,
+                owner_start: None,
             },
         );
         let before = native.scene.source.gone_calls();
@@ -50877,6 +50951,7 @@ int main(void) {
                 base_since: at,
                 pruned_since: at,
                 pid: 7,
+                owner_start: None,
             },
         );
         let key = PairKey {
@@ -50890,6 +50965,7 @@ int main(void) {
                 base: 3,
                 base_since: at,
                 pid: 7,
+                owner_start: None,
             },
         );
         native
@@ -50962,6 +51038,7 @@ int main(void) {
                     base_since: at,
                     pruned_since: at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
         }
@@ -50977,6 +51054,7 @@ int main(void) {
                     base: 3,
                     base_since: at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
             native
@@ -51044,6 +51122,7 @@ int main(void) {
                     base_since: at,
                     pruned_since: at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
         }
@@ -51060,6 +51139,7 @@ int main(void) {
                     base: 3,
                     base_since: at,
                     pid: *pid,
+                    owner_start: None,
                 },
             );
             native
@@ -51079,6 +51159,7 @@ int main(void) {
                 base: 3,
                 base_since: at,
                 pid: 401_001,
+                owner_start: None,
             },
         );
         native
@@ -51139,6 +51220,7 @@ int main(void) {
                 base_since: at,
                 pruned_since: at,
                 pid: 7,
+                owner_start: None,
             },
         );
         let key = PairKey {
@@ -51152,6 +51234,7 @@ int main(void) {
                 base: 3,
                 base_since: at,
                 pid: 7,
+                owner_start: None,
             },
         );
         native
@@ -51166,6 +51249,7 @@ int main(void) {
                 base: 5,
                 base_since: at,
                 pid: 7,
+                owner_start: None,
             },
         );
         native.scene.coordinator.bind_pair_count(&row, caller, &[]);
@@ -51211,6 +51295,7 @@ int main(void) {
                 base_since: at,
                 pruned_since: at,
                 pid: 7,
+                owner_start: None,
             },
         );
         let key = PairKey {
@@ -51224,6 +51309,7 @@ int main(void) {
                 base: 3,
                 base_since: at,
                 pid: 7,
+                owner_start: None,
             },
         );
         // Two tombstones fill the bound; the due row folds.
@@ -51239,6 +51325,7 @@ int main(void) {
                 base_since: at,
                 pruned_since: at,
                 pid: 7,
+                owner_start: None,
             },
         );
         native
@@ -51253,6 +51340,7 @@ int main(void) {
                 base: 5,
                 base_since: at,
                 pid: 7,
+                owner_start: None,
             },
         );
         native
@@ -51308,6 +51396,7 @@ int main(void) {
                     base_since: at,
                     pruned_since: at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
         }
@@ -51323,6 +51412,7 @@ int main(void) {
                     base: 3,
                     base_since: at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
             native
@@ -51392,6 +51482,7 @@ int main(void) {
                     base_since: at,
                     pruned_since: at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
         }
@@ -51407,6 +51498,7 @@ int main(void) {
                     base: 3,
                     base_since: at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
             native
@@ -51467,6 +51559,7 @@ int main(void) {
                     base_since: at,
                     pruned_since: at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
         }
@@ -51482,6 +51575,7 @@ int main(void) {
                     base: 3,
                     base_since: at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
             native
@@ -51578,6 +51672,7 @@ int main(void) {
                     base_since: at,
                     pruned_since: at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
         }
@@ -51592,6 +51687,7 @@ int main(void) {
                     base: 3,
                     base_since: at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
             native
@@ -51662,6 +51758,7 @@ int main(void) {
                     base_since: at,
                     pruned_since: at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
         }
@@ -51677,6 +51774,7 @@ int main(void) {
                     base: 3,
                     base_since: at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
             native
@@ -51705,6 +51803,7 @@ int main(void) {
                 base_since: at,
                 pruned_since: at,
                 pid: 7,
+                owner_start: None,
             },
         );
         let row = native.row(41, 1, 7, at, 0);
@@ -51787,6 +51886,7 @@ int main(void) {
                     base_since: fold_at,
                     pruned_since: fold_at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
         }
@@ -51801,6 +51901,7 @@ int main(void) {
                     base: 3,
                     base_since: fold_at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
             native
@@ -51940,6 +52041,7 @@ int main(void) {
                 },
                 FoldedPair {
                     pid: 7,
+                    owner_start: None,
                     folded_since: at,
                     base: 3,
                 },
@@ -51953,7 +52055,7 @@ int main(void) {
         native
             .scene
             .coordinator
-            .remember_folded_pair(key, 7, 3, at + 1);
+            .remember_folded_pair(key, 7, None, 3, at + 1);
         assert_eq!(
             native.scene.coordinator.pair_folded.len(),
             2,
@@ -52000,6 +52102,7 @@ int main(void) {
                     base_since: at,
                     pruned_since: at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
         }
@@ -52016,6 +52119,7 @@ int main(void) {
                     base: 3,
                     base_since: at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
             native
@@ -52111,6 +52215,7 @@ int main(void) {
                     base_since: at,
                     pruned_since: at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
         }
@@ -52125,6 +52230,7 @@ int main(void) {
                     base: 3,
                     base_since: at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
             native
@@ -52196,6 +52302,7 @@ int main(void) {
                     base_since: at,
                     pruned_since: at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
         }
@@ -52212,6 +52319,7 @@ int main(void) {
                     base: 3,
                     base_since: at,
                     pid: 7,
+                    owner_start: None,
                 },
             );
             native
@@ -52329,6 +52437,7 @@ int main(void) {
                     base_since: 100,
                     pruned_since: 100,
                     pid: 7,
+                    owner_start: None,
                 },
             );
             native.scene.coordinator.pair_folded.insert(
@@ -52339,6 +52448,7 @@ int main(void) {
                 },
                 FoldedPair {
                     pid: 7,
+                    owner_start: None,
                     folded_since: 100,
                     base: 3,
                 },
@@ -52444,6 +52554,7 @@ int main(void) {
                     base_since: at + i as u64,
                     pruned_since: at + i as u64,
                     pid,
+                    owner_start: None,
                 },
             );
         }
@@ -52459,6 +52570,7 @@ int main(void) {
                     base_since: at + 5000 + i as u64,
                     pruned_since: at + 5000 + i as u64,
                     pid: 200_000 + i as u32,
+                    owner_start: None,
                 },
             );
         }
@@ -52473,6 +52585,7 @@ int main(void) {
                 base: 3,
                 base_since: at,
                 pid: 7,
+                owner_start: None,
             },
         );
         native
@@ -52493,6 +52606,7 @@ int main(void) {
                 base: 3,
                 base_since: at,
                 pid: 7,
+                owner_start: None,
             },
         );
         native
@@ -52549,6 +52663,7 @@ int main(void) {
                     base_since: at,
                     pruned_since: at,
                     pid,
+                    owner_start: None,
                 },
             );
         }
@@ -52563,6 +52678,7 @@ int main(void) {
                 },
                 FoldedPair {
                     pid,
+                    owner_start: None,
                     folded_since: at + i as u64,
                     base: 1,
                 },
@@ -52577,6 +52693,7 @@ int main(void) {
                 },
                 FoldedPair {
                     pid: 900_000 + i as u32,
+                    owner_start: None,
                     folded_since: at + 5000 + i as u64,
                     base: 1,
                 },
@@ -52593,6 +52710,7 @@ int main(void) {
                 base: 3,
                 base_since: at,
                 pid: 7,
+                owner_start: None,
             },
         );
         native
@@ -52613,6 +52731,7 @@ int main(void) {
                 base: 3,
                 base_since: at,
                 pid: 7,
+                owner_start: None,
             },
         );
         native
@@ -52667,6 +52786,7 @@ int main(void) {
                     base_since: at,
                     pruned_since: at,
                     pid,
+                    owner_start: None,
                 },
             );
         }
@@ -52683,6 +52803,7 @@ int main(void) {
                 },
                 FoldedPair {
                     pid,
+                    owner_start: None,
                     folded_since: at + i as u64,
                     base: 1,
                 },
@@ -52700,6 +52821,7 @@ int main(void) {
                         base: 3,
                         base_since: at,
                         pid: 7,
+                        owner_start: None,
                     },
                 );
             }
@@ -52779,6 +52901,7 @@ int main(void) {
                 base: 5,
                 base_since: at,
                 pid: 9,
+                owner_start: None,
             },
         );
         native
@@ -52803,6 +52926,277 @@ int main(void) {
             native.scene.coordinator.pair_prune_overflow_for_test(),
             0,
             "no age fold before the window ends"
+        );
+    }
+
+    /// A live pid with another start time is a successor: its
+    /// tombstone-owning generation is gone even though the pid lives.
+    /// Unknown starts keep the pid verdict (fail-closed); pid 0 reads
+    /// gone without a source read.
+    #[test]
+    fn tombstone_owner_gone_binds_the_pid_to_its_start_time() {
+        use crate::discovery::caller_registry::tests::ScriptedSource;
+
+        type Coord = InventoryCoordinator<ScriptedSource>;
+        let source = ScriptedSource::default();
+        source.spawn(7, 500);
+        let mut memo = HashMap::new();
+        assert!(
+            Coord::tombstone_owner_gone(&mut memo, &source, 0, None),
+            "pid 0 reads gone without a source read"
+        );
+        assert!(
+            !Coord::tombstone_owner_gone(&mut memo, &source, 7, Some(500)),
+            "a live pid with its owner's start reads live"
+        );
+        assert!(
+            Coord::tombstone_owner_gone(&mut memo, &source, 7, Some(499)),
+            "a live pid with another start is a successor: the owner is gone"
+        );
+        assert!(
+            !Coord::tombstone_owner_gone(&mut memo, &source, 7, None),
+            "an unknown owner start keeps the pid verdict"
+        );
+        source.blind(7);
+        assert!(
+            !Coord::tombstone_owner_gone(&mut memo, &source, 7, Some(500)),
+            "an unreadable current start keeps the pid verdict"
+        );
+        source.unblind(7);
+        source.kill(7);
+        assert!(
+            Coord::tombstone_owner_gone(&mut memo, &source, 7, Some(500)),
+            "a dead pid reads gone whatever the start"
+        );
+    }
+
+    /// The reuse verdict stays out of the pid-keyed memo: after an old
+    /// generation's tombstone reads gone, the successor's own tombstone
+    /// for the same pid still reads live.
+    #[test]
+    fn tombstone_owner_gone_keeps_reuse_out_of_the_pid_memo() {
+        use crate::discovery::caller_registry::tests::ScriptedSource;
+
+        type Coord = InventoryCoordinator<ScriptedSource>;
+        let source = ScriptedSource::default();
+        source.spawn(7, 999);
+        let mut memo = HashMap::new();
+        assert!(
+            Coord::tombstone_owner_gone(&mut memo, &source, 7, Some(500)),
+            "the old owner's tombstone reads gone"
+        );
+        assert!(
+            !Coord::tombstone_owner_gone(&mut memo, &source, 7, Some(999)),
+            "the successor's own tombstone still reads live"
+        );
+        assert_eq!(memo.get(&7), Some(&false), "the pid memo stays live");
+    }
+
+    /// Drops capture the owning generation with the pid: an admitted
+    /// caller resolves both, an unknown caller resolves neither.
+    #[test]
+    fn record_pid_and_start_or_unknown_names_pid_and_generation() {
+        let (native, caller) = NativeScene::new();
+        assert_eq!(
+            native
+                .scene
+                .coordinator
+                .record_pid_and_start_or_unknown(caller),
+            (7, Some(500))
+        );
+        assert_eq!(
+            native
+                .scene
+                .coordinator
+                .record_pid_and_start_or_unknown(CallerId(999)),
+            (0, None)
+        );
+    }
+
+    /// Pruning carries the owning generation from the dropped row into
+    /// the tombstone — and into the fold when the bound is full — so
+    /// later sweeps judge the owner, never the bare pid.
+    #[test]
+    fn pruned_tombstone_and_fold_carry_the_owner_start() {
+        let (mut native, _caller) = NativeScene::new();
+        let at = native.stamps.tick();
+        native.scene.coordinator.set_pair_prune_cap_for_test(1);
+        for object in [0u32, 1] {
+            native.scene.coordinator.pair_targets.insert(
+                PairKey {
+                    image: DomainCookie::scripted(native.domain, 41),
+                    exec: 1,
+                    object,
+                },
+                PairTarget::Dropped {
+                    base: 5,
+                    base_since: at,
+                    pid: 7,
+                    owner_start: Some(500),
+                },
+            );
+        }
+        native
+            .scene
+            .coordinator
+            .prune_departed_native_state(at + EXEC_STATE_GRACE_NS);
+        let tomb_starts: Vec<_> = native
+            .scene
+            .coordinator
+            .pair_dropped_tombstones
+            .values()
+            .map(|tomb| tomb.owner_start)
+            .collect();
+        assert_eq!(tomb_starts, vec![Some(500)], "the tombstone keeps its owner");
+        let fold_starts: Vec<_> = native
+            .scene
+            .coordinator
+            .pair_folded
+            .values()
+            .map(|fold| fold.owner_start)
+            .collect();
+        assert_eq!(fold_starts, vec![Some(500)], "the fold keeps its owner");
+    }
+
+    /// A reused pid evicts only its own gone tombstone: the old
+    /// owner's tombstone leaves while the successor's own tombstone
+    /// and an unknown-owner tombstone for the same pid stay.
+    #[test]
+    fn reused_pid_evicts_only_its_own_gone_tombstone() {
+        let (mut native, _caller) = NativeScene::new();
+        let at = native.stamps.tick();
+        native.scene.coordinator.set_pair_prune_cap_for_test(3);
+        let key = |object| PairKey {
+            image: DomainCookie::scripted(native.domain, 41),
+            exec: 1,
+            object,
+        };
+        let (old_key, new_key, unknown_key) = (key(0), key(1), key(2));
+        for (moved, start) in [
+            (old_key, Some(500u64)),
+            (new_key, Some(999u64)),
+            (unknown_key, None),
+        ] {
+            native.scene.coordinator.pair_dropped_tombstones.insert(
+                moved,
+                PrunedPairBase {
+                    base: 5,
+                    base_since: at,
+                    pruned_since: at,
+                    pid: 7,
+                    owner_start: start,
+                },
+            );
+        }
+        // pid 7's owner (start 500) died; a successor (start 999) lives.
+        native.scene.source.kill(7);
+        native.scene.source.spawn(7, 999);
+        native.scene.coordinator.prune_departed_native_state(at + 1);
+        let coordinator = &native.scene.coordinator;
+        assert!(
+            !coordinator.pair_dropped_tombstones.contains_key(&old_key),
+            "the dead owner's tombstone evicts"
+        );
+        assert!(
+            coordinator.pair_dropped_tombstones.contains_key(&new_key),
+            "the successor's own tombstone stays"
+        );
+        assert!(
+            coordinator
+                .pair_dropped_tombstones
+                .contains_key(&unknown_key),
+            "an unknown owner keeps its tombstone"
+        );
+        assert_eq!(
+            coordinator.pair_prune_overflow_for_test(),
+            1,
+            "the eviction counts once"
+        );
+    }
+
+    /// An expired tombstone drains for a reused pid: the owner is gone
+    /// even though the pid lives; the live owner's tombstone stays.
+    #[test]
+    fn expired_tombstone_of_a_reused_pid_drains() {
+        let (mut native, _caller) = NativeScene::new();
+        let at = native.stamps.tick();
+        let key = |object| PairKey {
+            image: DomainCookie::scripted(native.domain, 41),
+            exec: 1,
+            object,
+        };
+        let (old_key, live_key) = (key(0), key(1));
+        for (moved, start) in [(old_key, Some(500u64)), (live_key, Some(999u64))] {
+            native.scene.coordinator.pair_dropped_tombstones.insert(
+                moved,
+                PrunedPairBase {
+                    base: 5,
+                    base_since: at,
+                    pruned_since: at,
+                    pid: 7,
+                    owner_start: start,
+                },
+            );
+        }
+        native.scene.source.kill(7);
+        native.scene.source.spawn(7, 999);
+        native
+            .scene
+            .coordinator
+            .prune_departed_native_state(at + PAIR_TOMBSTONE_KEEP_NS + 1);
+        let coordinator = &native.scene.coordinator;
+        assert!(
+            !coordinator.pair_dropped_tombstones.contains_key(&old_key),
+            "the dead owner's expired tombstone drains"
+        );
+        assert!(
+            coordinator.pair_dropped_tombstones.contains_key(&live_key),
+            "the live owner's expired tombstone stays"
+        );
+        assert_eq!(
+            coordinator.pair_prune_overflow_for_test(),
+            1,
+            "the age fold counts once"
+        );
+    }
+
+    /// Folded-memory eviction shares the rule: a reused pid's dead
+    /// fold leaves silently, while the live owner's fold stays for
+    /// its counted eviction.
+    #[test]
+    fn folded_preevict_reads_reuse_as_gone() {
+        let (mut native, _caller) = NativeScene::new();
+        let at = native.stamps.tick();
+        native.scene.coordinator.set_pair_prune_cap_for_test(1);
+        let key = PairKey {
+            image: DomainCookie::scripted(native.domain, 41),
+            exec: 1,
+            object: 0,
+        };
+        native.scene.coordinator.pair_folded.insert(
+            key,
+            FoldedPair {
+                pid: 7,
+                folded_since: at,
+                base: 5,
+                owner_start: Some(500),
+            },
+        );
+        native.scene.source.kill(7);
+        native.scene.source.spawn(7, 999);
+        let mut memo = HashMap::new();
+        native.scene.coordinator.preevict_folded_room(1, &mut memo);
+        assert!(
+            native.scene.coordinator.pair_folded.is_empty(),
+            "the dead fold leaves"
+        );
+        assert_eq!(
+            native
+                .scene
+                .coordinator
+                .pair_fold_memory_overflow_for_test(),
+            0,
+            "a gone fold leaves silently"
         );
     }
 

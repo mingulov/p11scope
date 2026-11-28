@@ -2275,6 +2275,92 @@ class SwitchProofModelTests(unittest.TestCase):
         self.assertTrue(clobbers)
         self.assertTrue(any("unknown helper" in why for why in reasons))
 
+    def test_memset_unknown_size_invalidates_all(self):
+        """A memset with unknown size kills even disjoint-below slots."""
+        consumer = caller_of(
+            "r2 = 0x5",
+            "*(u64 *)(r10 - 0x8) = r2",
+            "r1 = r10",
+            "r3 = r4",
+            "call -0x1",
+            "exit",
+            calls={4: "memset"},
+        )
+        facts = consumer.facts()
+        self.assertNotIn(("stack", -8, 8), facts[5])
+
+    def test_memset_resolved_disjoint_preserves(self):
+        """A resolved memset outside the slot preserves it."""
+        consumer = caller_of(
+            "r2 = 0x5",
+            "*(u64 *)(r10 - 0x8) = r2",
+            "r1 = r10",
+            "r1 += -0x20",
+            "r3 = 0x8",
+            "call -0x1",
+            "exit",
+            calls={5: "memset"},
+        )
+        facts = consumer.facts()
+        self.assertEqual(facts[6].get(("stack", -8, 8)),
+                         ("constant", 5))
+
+    def test_footprint_beats_dynamic_bounds(self):
+        """A footprint-listed callee forgets exactly its footprint."""
+        consumer = caller_of(
+            "r2 = 0x5",
+            "*(u64 *)(r10 - 0x8) = r2",
+            "r4 = r10",
+            "call -0x1",
+            "exit",
+            calls={3: "p11_walk_template"},
+        )
+        facts = consumer.facts()
+        self.assertEqual(facts[4].get(("stack", -8, 8)),
+                         ("constant", 5))
+
+    def test_central_unlisted_walk_clears(self):
+        """Central model refines absent args with full facts."""
+        consumer = caller_of(
+            "r1 = r2",
+            "r2 = 0x5",
+            "call -0x1",
+            "exit",
+            calls={2: "synth_other"},
+        )
+        facts = consumer.facts()
+        stack, _ = CHECKER["_call_write_effects"](
+            consumer, facts.get(2, {}), 2, facts)
+        self.assertEqual(stack, "clean")
+
+    def test_event_output_forget_pin(self):
+        """Table-driven outputs forget overlapping event slots."""
+        consumer = caller_of(
+            "call -0x1",
+            "exit",
+            calls={0: "p11_link_current_identity"},
+        )
+        facts = consumer.facts({"r10": ("stack", 0),
+                                "r1": ("event", 0x60),
+                                ("event_slot",): ("constant", 1)})
+        self.assertNotIn(("event_slot",), facts[1])
+        facts = consumer.facts({"r10": ("stack", 0),
+                                "r1": ("event", 0x0),
+                                ("event_slot",): ("constant", 1)})
+        self.assertIn(("event_slot",), facts[1])
+
+    def test_event_unlisted_present_arg_pops(self):
+        """An unlisted call with an event arg drops the slot."""
+        consumer = caller_of(
+            "call -0x1",
+            "exit",
+            calls={0: "synth_other"},
+        )
+        facts = consumer.facts({"r10": ("stack", 0),
+                                "r1": ("event", 0x60),
+                                ("event_slot",): ("constant", 1)})
+        self.assertNotIn(("event_slot",), facts[1])
+
     def test_gated_call_unresolved_internal_clobbers(self):
         """An unresolvable internal edge clobbers."""
         consumer = consumer_of(

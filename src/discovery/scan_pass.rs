@@ -153,7 +153,7 @@ pub(crate) struct MappingFingerprintEntry {
 /// One sweep's frontier within an object: snapshots before `snapshot`
 /// are fully swept, snapshot `snapshot` is swept up to `word` (in words,
 /// not bytes).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct SweepFrontier {
     pub(crate) snapshot: usize,
     pub(crate) word: u64,
@@ -231,6 +231,13 @@ pub(crate) struct DecodeCursor {
     pub(crate) tables: SweepFrontier,
     /// Interface-sweep frontier.
     pub(crate) interfaces: SweepFrontier,
+    /// Table range below this frontier was first read by an unconfirmed
+    /// pass (first sighting, or frozen): a resumed pass whose tables
+    /// frontier reached the region end re-sweeps the tables sweep from
+    /// word zero to re-prove it before any empty decode may complete.
+    /// `None` once proven (or when tables decoded). Never moves the
+    /// staged frontier backward: the re-prove pass stages progress.
+    pub(crate) tables_reprove_below: Option<SweepFrontier>,
     /// Export anchor map (`address -> ordinals`) from the last prologue
     /// that ran for the frontier snapshot; `None` re-runs it.
     pub(crate) anchors: Option<BTreeMap<u64, Vec<usize>>>,
@@ -3749,6 +3756,7 @@ mod departed_prune_tests {
                 snapshot: 0,
                 word: 0,
             },
+            tables_reprove_below: None,
             anchors: None,
             cached_tables: Vec::new(),
             cached_interfaces: Vec::new(),

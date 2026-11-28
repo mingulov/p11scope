@@ -2178,6 +2178,7 @@ impl RetainedFileFacts {
                 snapshot: 0,
                 word: 0,
             },
+            tables_reprove_below: None,
             anchors: None,
             cached_tables: Vec::new(),
             cached_interfaces: Vec::new(),
@@ -7762,6 +7763,7 @@ struct PendingCursor {
     fingerprint: Vec<MappingFingerprintEntry>,
     tables: SweepFrontier,
     ifaces: SweepFrontier,
+    tables_reprove_below: Option<SweepFrontier>,
     anchors: Option<BTreeMap<u64, Vec<usize>>>,
     decoded_tables: Vec<ScannedTable>,
     decoded_ifaces: Vec<ScannedInterface>,
@@ -7803,6 +7805,7 @@ fn record_pending_cursor(
             &staged.fingerprint,
             staged.tables,
             staged.ifaces,
+            staged.tables_reprove_below,
             &staged.anchors,
             &staged.decoded_tables,
             &staged.decoded_ifaces,
@@ -7839,6 +7842,7 @@ fn record_pending_cursor_uncompleted(
             &staged.fingerprint,
             staged.tables,
             staged.ifaces,
+            staged.tables_reprove_below,
             &staged.anchors,
             &staged.decoded_tables,
             &staged.decoded_ifaces,
@@ -7867,6 +7871,7 @@ fn record_module_cursor(
     fingerprint: &[MappingFingerprintEntry],
     frontier_tables: SweepFrontier,
     frontier_ifaces: SweepFrontier,
+    tables_reprove_below: Option<SweepFrontier>,
     anchors: &Option<BTreeMap<u64, Vec<usize>>>,
     tables: &[ScannedTable],
     interfaces: &[ScannedInterface],
@@ -7899,6 +7904,7 @@ fn record_module_cursor(
             fingerprint: fingerprint.to_vec(),
             tables: frontier_tables,
             interfaces: frontier_ifaces,
+            tables_reprove_below,
             anchors: anchors.clone(),
             cached_tables: tables.to_vec(),
             cached_interfaces: interfaces.to_vec(),
@@ -11075,21 +11081,31 @@ fn scan_view_examined_mode(
         let mut resume_anchors = None;
         let mut cached_tables = Vec::new();
         let mut cached_ifaces = Vec::new();
+        // A resumed pass that owes its tables prefix a re-proof and
+        // has finished advancing re-sweeps the TABLES sweep from word
+        // zero: bytes its earlier passes read pre-proof are re-read now
+        // that the layout has proven stable. Mid-advance passes keep
+        // advancing (never stall for re-proof), so tight shapes converge
+        // with one extra pass; the interface sweep is untouched by the
+        // debt and keeps its resumed progress. The staged frontier below
+        // keeps progress, so the re-sweep never moves a cursor backward.
+        // Held passes don't reset: frozen bytes re-prove nothing.
+        let mut tables_reproving: Option<SweepFrontier> = None;
+        let mut progress_tables = frontier_tables;
         if let Some(cursor) = &resumed {
             frontier_tables = cursor.tables;
             frontier_ifaces = cursor.interfaces;
             resume_anchors = cursor.anchors.clone();
             cached_tables = cursor.cached_tables.clone();
             cached_ifaces = cursor.cached_interfaces.clone();
+            progress_tables = frontier_tables;
+            if let (Some(target), false) = (cursor.tables_reprove_below, view_held)
+                && frontier_tables.snapshot >= data.len()
+            {
+                frontier_tables = SweepFrontier { snapshot: 0, word: 0 };
+                tables_reproving = Some(target);
+            }
         }
-        // Whether this pass re-sweeps the table range from word zero: the
-        // whole-region proof an empty decode needs before it may complete
-        // (bytes swept by an earlier, unconfirmed pass are not re-read
-        // otherwise). Fresh scans start here too, but they are first
-        // sightings (no resumed cursor), so the withhold below still
-        // applies to them.
-        let tables_resume_at_zero =
-            frontier_tables.snapshot == 0 && frontier_tables.word == 0;
         // Cross-pass repeat recognition: the resumed sweeps re-examine
         // the read overlap, so cached rows re-decode there. Admit their
         // identities up front (bypassing the retained ceilings exactly
@@ -11294,31 +11310,59 @@ fn scan_view_examined_mode(
             &mut module.interfaces,
             layout,
         );
-        // Armed scans complete an empty decode only on proof it saw
-        // settled bytes across the whole region: never while the view is
-        // held (frozen pre-relocation words decode nothing); never on the
-        // first sighting of a layout (an unconfirmed empty could still be
-        // a racing loader); and never from a resumed mid-region frontier
-        // — bytes swept by an earlier, unconfirmed pass are not re-read,
-        // so a table relocated into the skipped prefix would be missed.
-        // Only a pass that re-swept from word zero under an already-seen
-        // fingerprint confirms the absence. The withheld cursor restarts
-        // its finished sweeps below, so the next pass re-reads instead of
-        // replaying. Unarmed finished-ness is the sole-gate input and
-        // still completes (the engine's prompt rescan, not a cursor,
-        // revisits it there); only the verified-absence row withholds
-        // there.
-        let withhold_complete = budget.resume_armed()
-            && (view_held
-                || (module.tables.is_empty()
-                    && (resumed.is_none() || !tables_resume_at_zero)));
+        // A re-prove pass that recovered tables re-examines the interface
+        // sweep from word zero: earlier passes walked those bytes with no
+        // tables to link against, so only a re-walk with the recovered
+        // tables links them. The sweep below stages its natural reach, so
+        // a stopped re-examination resumes as an ordinary sweep (tables
+        // run first, so their coverage never starves for this).
+        if tables_reproving.is_some() && !module.tables.is_empty() {
+            frontier_ifaces = SweepFrontier { snapshot: 0, word: 0 };
+        }
+        // Proof carried forward for an empty decode: a first sighting
+        // owes re-proof of everything it read; a re-prove pass clears the
+        // debt once it covers the owed prefix (a short re-sweep keeps it
+        // — the same budget covers more without the first pass's prologue
+        // work, so coverage is deterministic); a frozen pass re-owes
+        // everything swept so far, since its bytes prove nothing.
+        // Decoded tables prove their bytes outright, but a running
+        // re-prove still owes its whole target: the tables may sit below
+        // a stopped-short reach. An empty decode completes only once the
+        // debt clears: never from a first sighting, never while held, and
+        // never over a prefix some earlier pass read pre-proof. A
+        // re-prove pass stages its resumed progress (not its re-swept
+        // reach): the union of the just re-proven prefix with the
+        // stably-read suffix is proven, so no re-advance is owed.
+        // Unarmed finished-ness is the sole-gate input and still completes
+        // (the engine's prompt rescan, not a cursor, revisits it there);
+        // only the verified-absence row withholds there.
+        let mut staged_tables = frontier_tables;
+        if tables_reproving.is_some() {
+            staged_tables = progress_tables;
+        }
+        let tables_reprove_below = if !module.tables.is_empty()
+            && tables_reproving.is_none_or(|target| frontier_tables >= target)
+        {
+            None
+        } else if resumed.is_none() {
+            Some(frontier_tables)
+        } else if view_held {
+            match resumed.as_ref().and_then(|cursor| cursor.tables_reprove_below) {
+                Some(owed) => Some(owed.max(frontier_tables)),
+                None => Some(frontier_tables),
+            }
+        } else if let Some(target) = tables_reproving {
+            if frontier_tables >= target {
+                None
+            } else {
+                Some(target)
+            }
+        } else {
+            resumed.as_ref().and_then(|cursor| cursor.tables_reprove_below)
+        };
+        let withhold_complete =
+            budget.resume_armed() && (view_held || tables_reprove_below.is_some());
         let row_suppressed = view_held || withhold_complete;
-        // A withheld sweep that finished restarts on the next pass: end
-        // frontiers would re-read nothing and complete without evidence.
-        // A sweep stopped mid-way keeps its genuine partial frontier:
-        // restarting on starve would re-walk proven words every pass and
-        // never converge under a tight recurring budget.
-        let restart = SweepFrontier { snapshot: 0, word: 0 };
         if budget.scan_stopped() {
             // Stage before leaving: the stop is exactly what the next
             // pass resumes from (no new interfaces: their sweep never
@@ -11337,18 +11381,15 @@ fn scan_view_examined_mode(
                 }
             }
             // The interface sweep never ran on this path: its frontier
-            // keeps whatever the resumed cursor carried.
-            let restart_tables = withhold_complete && frontier_tables.snapshot >= data.len();
+            // keeps whatever the resumed cursor carried. Tables stage
+            // the re-prove progress (not the re-swept reach).
             pending_cursors.push(PendingCursor {
                 key: cursor_key,
                 module_key: key,
                 fingerprint,
-                tables: if restart_tables {
-                    restart
-                } else {
-                    frontier_tables
-                },
+                tables: staged_tables,
                 ifaces: frontier_ifaces,
+                tables_reprove_below,
                 anchors: resume_anchors.clone(),
                 decoded_tables: module.tables.clone(),
                 decoded_ifaces: module.interfaces.clone(),
@@ -11560,8 +11601,6 @@ fn scan_view_examined_mode(
         // withholds finished-ness there, so the cursor completes and the
         // view holds no scan in progress. The bracket below decides
         // whether this staging records.
-        let restart_tables = withhold_complete && frontier_tables.snapshot >= data.len();
-        let restart_ifaces = withhold_complete && frontier_ifaces.snapshot >= data.len();
         if crate::run::capture_diagnostics_on() {
             let _ = crate::sink::try_stderr_line(&format!(
                 "p11scope: decode-staged module={:?} tables={} finished={} complete={} withheld={} row_suppressed={}",
@@ -11577,16 +11616,9 @@ fn scan_view_examined_mode(
             key: cursor_key,
             module_key: key,
             fingerprint,
-            tables: if restart_tables {
-                restart
-            } else {
-                frontier_tables
-            },
-            ifaces: if restart_ifaces {
-                restart
-            } else {
-                frontier_ifaces
-            },
+            tables: staged_tables,
+            ifaces: frontier_ifaces,
+            tables_reprove_below,
             anchors: resume_anchors.clone(),
             decoded_tables: module.tables.clone(),
             decoded_ifaces: module.interfaces.clone(),
@@ -27396,6 +27428,7 @@ int main(int argc, char **argv) {
                 snapshot: 0,
                 word: 0,
             },
+            tables_reprove_below: None,
             anchors: None,
             cached_tables: Vec::new(),
             cached_interfaces: Vec::new(),
@@ -30446,9 +30479,12 @@ int main(int argc, char **argv) {
     /// Devin's shape: a partial pre-relocation first pass must never
     /// complete empty after relocation. Pass one sweeps partway unheld
     /// over zero bytes; relocation then publishes a table in the swept
-    /// prefix; the roomy resumed pass skips that prefix, so it withholds
-    /// (unfinished, no row) and stages a restart; only the third pass,
-    /// re-sweeping from word zero, recovers the table.
+    /// prefix; the roomy second pass keeps advancing (lazy re-proof:
+    /// a mid-advance pass never stalls for its owed prefix), so the
+    /// relocated table waits; the third pass finds its resumed frontier
+    /// at the region end, re-sweeps from word zero to re-prove the
+    /// prefix, recovers the table, and finishes (no verified-absence
+    /// row on a nonempty decode).
     #[test]
     fn partial_prerelocation_first_pass_never_completes_empty() {
         let mut fixture = BracketFixture::new(8, false);
@@ -30479,36 +30515,31 @@ int main(int argc, char **argv) {
         let second = second.unwrap();
         assert!(
             !log_has_memory_read_at(&fixture, 0x4000),
-            "the resumed pass skips its swept prefix: {:?}",
+            "the mid-advance pass keeps advancing, never re-sweeps: {:?}",
             fixture.log.borrow()
         );
         assert!(
             second.modules()[0].tables.is_empty(),
-            "the skipped prefix hides the relocated table"
+            "the relocated prefix table waits for the re-prove pass"
         );
         assert!(
             !second.modules()[0].tables_scan_finished,
-            "an un-re-swept prefix never finishes empty"
+            "the unproven prefix still withholds"
         );
         assert!(
             second
                 .skipped()
                 .iter()
                 .all(|skip| !skip.reason.contains(NO_TABLE_FOUND_MARKER)),
-            "no verified-absence row without a whole-region proof: {:?}",
+            "no verified-absence row over an unproven prefix: {:?}",
             second.skipped()
-        );
-        assert_eq!(
-            carried.cursor_counts().unfinished,
-            1,
-            "the pass stages a restart, not a completion"
         );
         fixture.log.borrow_mut().clear();
         let (third, carried) = armed_scan_pass(&mut fixture, roomy, carried);
         let third = third.unwrap();
         assert!(
             log_has_memory_read_at(&fixture, 0x4000),
-            "the restart re-reads from word zero: {:?}",
+            "the at-end pass re-sweeps its unproven prefix from word zero: {:?}",
             fixture.log.borrow()
         );
         assert_eq!(
@@ -30524,6 +30555,14 @@ int main(int argc, char **argv) {
         assert!(
             third.modules()[0].tables_scan_finished,
             "the recovered decode finishes"
+        );
+        assert!(
+            third
+                .skipped()
+                .iter()
+                .all(|skip| !skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+            "no verified-absence row on a nonempty decode: {:?}",
+            third.skipped()
         );
         assert_eq!(
             carried.cursor_counts().unfinished,
@@ -30584,15 +30623,16 @@ int main(int argc, char **argv) {
         );
     }
 
-    /// A deferred first sighting keeps its partial frontiers: pass one
+    /// A deferred first sighting re-proves its partial prefix: pass one
     /// exhausts its per-object leg partway (empty, unfinished, no row);
-    /// pass two resumes from the byte frontier — the fully swept first
-    /// mapping is not re-read — and, since it did not re-sweep from word
-    /// zero, withholds and stages a restart; pass three re-sweeps whole
-    /// and completes the confirmed absence. Restarting on starve would
-    /// re-walk proven words every pass.
+    /// pass two keeps advancing (lazy re-proof: a mid-advance pass never
+    /// stalls for its owed prefix), so the absence stays unproven; pass
+    /// three finds its resumed frontier at the region end, re-sweeps
+    /// from word zero to re-prove the prefix it read pre-proof, then
+    /// completes the confirmed absence. Only the unproven prefix is ever
+    /// re-walked.
     #[test]
-    fn deferred_first_sighting_keeps_its_partial_frontiers() {
+    fn deferred_first_sighting_reproves_its_partial_prefix() {
         let mut fixture = BracketFixture::new(8, false);
         let _mounts = pin_compact_mountinfo(&[&fixture.path]);
         let tight = ScanLimits {
@@ -30619,7 +30659,7 @@ int main(int argc, char **argv) {
         let second = second.unwrap();
         assert!(
             !log_has_memory_read_at(&fixture, 0x4000),
-            "pass two resumes its frontiers instead of re-walking: {:?}",
+            "the mid-advance pass keeps advancing, never re-sweeps: {:?}",
             fixture.log.borrow()
         );
         assert!(
@@ -30628,27 +30668,22 @@ int main(int argc, char **argv) {
         );
         assert!(
             !second.modules()[0].tables_scan_finished,
-            "a resumed mid-region pass never finishes empty without a re-sweep"
+            "the unproven prefix still withholds"
         );
         assert!(
             second
                 .skipped()
                 .iter()
                 .all(|skip| !skip.reason.contains(NO_TABLE_FOUND_MARKER)),
-            "no verified-absence row without a whole-region proof: {:?}",
+            "no verified-absence row over an unproven prefix: {:?}",
             second.skipped()
-        );
-        assert_eq!(
-            carried.cursor_counts().unfinished,
-            1,
-            "the pass stages a restart, not a completion"
         );
         fixture.log.borrow_mut().clear();
         let (third, carried) = armed_scan_pass(&mut fixture, roomy, carried);
         let third = third.unwrap();
         assert!(
             log_has_memory_read_at(&fixture, 0x4000),
-            "the restart re-reads from word zero: {:?}",
+            "the at-end pass re-sweeps its unproven prefix from word zero: {:?}",
             fixture.log.borrow()
         );
         assert!(
@@ -30657,7 +30692,7 @@ int main(int argc, char **argv) {
         );
         assert!(
             third.modules()[0].tables_scan_finished,
-            "the re-swept pass completes the confirmed absence"
+            "the re-proven pass completes the confirmed absence"
         );
         assert!(
             third
@@ -31759,6 +31794,7 @@ int main(int argc, char **argv) {
                     snapshot: 0,
                     word: 0,
                 },
+                None,
                 &None,
                 &no_tables,
                 &no_ifaces,

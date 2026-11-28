@@ -1538,6 +1538,21 @@ impl CountOwnership {
         let (stale_cells, stale_cursor) = self.stale_index.as_ref().map_or((0, 0), census);
         (cells, cursor, stale_cells, stale_cursor)
     }
+    /// Live/stale cursor option presence for the memory-row twin:
+    /// `((after, modules_after), (stale after, stale modules_after))`.
+    #[cfg(test)]
+    pub(super) fn index_cursor_options(&self) -> ((bool, bool), (bool, bool)) {
+        let options = |index: &MembershipIndex| {
+            index
+                .cursor
+                .as_ref()
+                .map_or((false, false), CountMembershipCursor::option_presence)
+        };
+        (
+            self.index.as_ref().map_or((false, false), options),
+            self.stale_index.as_ref().map_or((false, false), options),
+        )
+    }
     #[cfg(test)]
     pub(super) fn summary_rows(&self) -> usize {
         self.summaries.len()

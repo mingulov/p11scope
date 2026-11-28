@@ -9997,6 +9997,21 @@ fn assert_count_ownership_memory_row_sums(
         index,
         "{context}: the split index census matches retained cells"
     );
+    // Independent oracle: the cursor key counts recomputed from
+    // per-option reads, never from the shared helper, so a mutant
+    // counting only one option fails here.
+    let ((live_after, live_modules), (stale_after, stale_modules)) =
+        ownership.index_cursor_options();
+    assert_eq!(
+        cursor,
+        usize::from(live_after) + usize::from(live_modules),
+        "{context}: the live cursor keys match the independent option reads"
+    );
+    assert_eq!(
+        stale_cursor,
+        usize::from(stale_after) + usize::from(stale_modules),
+        "{context}: the stale cursor keys match the independent option reads"
+    );
     let layouts = super::count_eligibility::CountOwnership::state_layouts();
     let expected_len = (headers + associations + summaries + index) as u64;
     let expected_bytes = counter_row(headers, size_of::<CallerId>(), HEAP_MAP_ENTRY).bytes
@@ -10102,15 +10117,31 @@ fn count_ownership_memory_row_counts_index_and_stale_cells() {
     // One membership item per advance: every mid-build state holds
     // the cursor until the last page lands.
     let mut saw_cursor_keys = false;
+    let mut saw_after = false;
+    let mut saw_modules_after = false;
+    let mut saw_both_options = false;
     for _ in 0..256 {
         let mut budget = RecoveryWorkBudget::new();
         assert!(budget.spend(126));
         ownership.advance(&coordinator.attach_set, &coordinator.registry, &mut budget);
         let (_, cursor, _, stale_cursor) = ownership.index_census();
         saw_cursor_keys |= cursor + stale_cursor > 0;
+        let ((live_after, live_modules), (stale_after, stale_modules)) =
+            ownership.index_cursor_options();
+        saw_after |= live_after || stale_after;
+        saw_modules_after |= live_modules || stale_modules;
+        saw_both_options |= (live_after && live_modules) || (stale_after && stale_modules);
         assert_count_ownership_memory_row_sums(&ownership, "mid-build index");
     }
     assert!(saw_cursor_keys, "the paced build held cursor keys behind");
+    assert!(
+        saw_after && saw_modules_after,
+        "the paced build paginated both endpoints and modules"
+    );
+    assert!(
+        saw_both_options,
+        "the paced build held both cursor options at once"
+    );
     let (built_cells, built_cursor, built_stale, built_stale_cursor) = ownership.index_census();
     assert!(built_cells > 0, "the paced build indexed cells");
     assert_eq!(

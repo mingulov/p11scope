@@ -75,6 +75,13 @@ impl CountMembershipCursor {
     pub(crate) fn retained_keys(&self) -> usize {
         usize::from(self.after.is_some()) + usize::from(self.modules_after.is_some())
     }
+    /// Independent per-option reads for the memory-row twin: the
+    /// twin recomputes the key count from these instead of trusting
+    /// `retained_keys` on both sides.
+    #[cfg(test)]
+    pub(crate) fn option_presence(&self) -> (bool, bool) {
+        (self.after.is_some(), self.modules_after.is_some())
+    }
 }
 
 pub(crate) enum CountMembershipItem {

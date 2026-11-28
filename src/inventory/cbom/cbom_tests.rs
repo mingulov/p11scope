@@ -3297,3 +3297,152 @@ fn projection_omits_invalid_id_markers_when_every_row_carries_an_id() {
         assert!(!text.contains("invalid id"), "{text}");
     }
 }
+
+/// The public CBOM mapping note must match the shipped output. Each
+/// claim pairs a documented anchor (an exact phrase in
+/// `docs/cbom-export.md` or `docs/usage.md`) with the producer
+/// evidence for it; a drift on either side fails naming the claim.
+#[test]
+fn cbom_export_note_matches_shipped_profile_and_skip_output() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let note =
+        std::fs::read_to_string(root.join("docs/cbom-export.md")).expect("read the mapping note");
+    let usage = std::fs::read_to_string(root.join("docs/usage.md")).expect("read the usage guide");
+    // Anchors match modulo line wrapping, so doc reflow never reads
+    // as drift.
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let note = flat(&note);
+    let usage = flat(&usage);
+    // The contradicted sentence stays gone.
+    assert!(
+        !note.contains("names are not in the published JSON and are never re-resolved here"),
+        "stale profile-name sentence still in docs/cbom-export.md"
+    );
+    // Claim 1: profile v3 rows carry display names consumed first-wins.
+    assert!(
+        note.contains("keeps the first row name with the same first-wins rule as inventory edges"),
+        "docs/cbom-export.md must document the profile first-wins name rule"
+    );
+    let bytes = profile_v3_document(json!([
+        {"mechanism": 4231, "mechanism_hex": "0x1087", "registered": true,
+         "name": "CKM_AES_GCM", "ops": ["encrypt"], "calls": 5, "errors": 0},
+        {"mechanism": 1, "mechanism_hex": "0x1", "registered": true,
+         "ops": ["digest"], "calls": 3, "errors": 0}
+    ]));
+    let projection = parse_input(&bytes).unwrap();
+    let gcm = projection
+        .mechanisms
+        .iter()
+        .find(|mechanism| mechanism.id == 4231)
+        .expect("the named profile id");
+    assert_eq!(
+        gcm.name.as_deref(),
+        Some("CKM_AES_GCM"),
+        "profile-name claim: the row name is kept"
+    );
+    assert_eq!(
+        projection.unknowns.mechanisms_unnamed, 1,
+        "profile-name claim: only the nameless id counts"
+    );
+    let document = super::render::render_json(&projection);
+    let algorithm = library_component(&document, "p11scope:mechanism:0x1087");
+    assert_eq!(
+        algorithm["cryptoProperties"]["algorithmProperties"]["primitive"], "ae",
+        "profile-name claim: the named row classifies"
+    );
+    // Claim 2: bad-id rows count as a named unknown in both renders.
+    assert!(
+        note.contains("p11scope:mechanisms_skipped_invalid_id"),
+        "docs/cbom-export.md must name the invalid-id unknown"
+    );
+    assert!(
+        usage.contains("mechanism rows with invalid ids"),
+        "docs/usage.md must list the invalid-id unknown"
+    );
+    let bytes = inventory_document(
+        vec![caller("c0", Some("/bin/driver"))],
+        vec![module("m0", "/lib/p.so", Some(&"a".repeat(64)))],
+        vec![edge(
+            "c0",
+            "m0",
+            Some(vec![
+                json!({"operations": ["encrypt"], "calls": 3, "errors": 0}),
+                mechanism_row(4231, Some("CKM_AES_GCM"), &["encrypt"], 10),
+            ]),
+        )],
+    );
+    let projection = parse_input(&bytes).unwrap();
+    assert_eq!(
+        projection.unknowns.mechanisms_skipped_invalid_id, 1,
+        "invalid-id claim: the row counts"
+    );
+    let document = super::render::render_json(&projection);
+    assert_eq!(
+        metadata_value(&document, "p11scope:mechanisms_skipped_invalid_id"),
+        "1",
+        "invalid-id claim: the JSON property names it"
+    );
+    let mut output = Vec::new();
+    super::render::render_concise(&projection, &mut output).unwrap();
+    let text = String::from_utf8(output).unwrap();
+    assert!(
+        text.contains("1 mechanism row with invalid id skipped"),
+        "invalid-id claim: the concise coverage names it, got: {text}"
+    );
+    // Claim 3: clean inputs render exactly as before.
+    assert!(
+        note.contains("so clean inputs render exactly as before"),
+        "docs/cbom-export.md must state the nonzero-only marker rule"
+    );
+    let clean = inventory_document(
+        vec![caller("c0", Some("/bin/driver"))],
+        vec![module("m0", "/lib/p.so", Some(&"a".repeat(64)))],
+        vec![edge(
+            "c0",
+            "m0",
+            Some(vec![mechanism_row(
+                4231,
+                Some("CKM_AES_GCM"),
+                &["encrypt"],
+                10,
+            )]),
+        )],
+    );
+    let projection = parse_input(&clean).unwrap();
+    let document = super::render::render_json(&projection);
+    let properties = document["metadata"]["properties"]
+        .as_array()
+        .expect("metadata properties");
+    assert!(
+        properties
+            .iter()
+            .all(|property| property["name"] != "p11scope:mechanisms_skipped_invalid_id"),
+        "nonzero-only claim: no marker on a clean input, got: {properties:?}"
+    );
+}
+
+/// A profile input with a named-but-unclassifiable mechanism renders
+/// the "named mechanism with unknown primitive" unknowns note beside
+/// the unnamed-id note.
+#[test]
+fn projection_profile_v3_concise_separates_named_and_unnamed_unknowns() {
+    let bytes = profile_v3_document(json!([
+        {"mechanism": 4231, "mechanism_hex": "0x1087", "registered": true,
+         "name": "CKM_AES_GCM", "ops": ["encrypt"], "calls": 5, "errors": 0},
+        {"mechanism": 4240, "mechanism_hex": "0x1090", "registered": true,
+         "name": "CKM_FUTURE_MECHANISM", "ops": ["frobnicate"], "calls": 2, "errors": 0},
+        {"mechanism": 1, "mechanism_hex": "0x1", "registered": true,
+         "ops": ["digest"], "calls": 3, "errors": 0}
+    ]));
+    let projection = parse_input(&bytes).unwrap();
+    assert_eq!(projection.unknowns.mechanisms_unnamed, 1);
+    assert_eq!(projection.unknowns.mechanisms_unknown_primitive, 2);
+    let mut output = Vec::new();
+    super::render::render_concise(&projection, &mut output).unwrap();
+    let text = String::from_utf8(output).unwrap();
+    assert!(text.contains("1 unnamed mechanism id"), "{text}");
+    assert!(
+        text.contains("1 named mechanism with unknown primitive"),
+        "{text}"
+    );
+}

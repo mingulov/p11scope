@@ -384,6 +384,102 @@
   "snippet": "`Folded edges keep\nthe class the fold classified\nfrom their frozen exited state, so both totals stay exact across the fold.`"
  },
  {
+  "name": "inline-comment-prose-n08",
+  "review": "devin18-#1-P1",
+  "row": "L08",
+  "snippet": "a <!-- x --!> b\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n"
+ },
+ {
+  "name": "inline-comment-code-n08",
+  "review": "devin18-#1-P2",
+  "row": "L08",
+  "snippet": "<!-- ` -->\n`Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.`\n"
+ },
+ {
+  "name": "comment-backtick1-n08",
+  "review": "devin18-#1-P3a",
+  "row": "L08",
+  "snippet": "<!-- a `b` c -->\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n"
+ },
+ {
+  "name": "comment-backtick2-n08",
+  "review": "devin18-#1-P3b",
+  "row": "L08",
+  "snippet": "<!-- `a` `b` -->\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n"
+ },
+ {
+  "name": "multiline-block-n08",
+  "review": "devin18-#1-P4a",
+  "row": "L08",
+  "snippet": "<!-- open\nmiddle words\nclose -->\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n"
+ },
+ {
+  "name": "unterminated-block-n08",
+  "review": "devin18-#1-P4b",
+  "row": "L08",
+  "snippet": "<!-- open\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n"
+ },
+ {
+  "name": "nested-comment-n08",
+  "review": "devin18-#1-P5",
+  "row": "L08",
+  "snippet": "<!--\n<!-- nested\n-->\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n"
+ },
+ {
+  "name": "stray-close-n08",
+  "review": "devin18-#1-P6",
+  "row": "L08",
+  "snippet": "a --> b\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n"
+ },
+ {
+  "name": "comment-close-trailing-n08",
+  "review": "devin18-#1-P7",
+  "row": "L08",
+  "snippet": "<!-- x --> tail\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n"
+ },
+ {
+  "name": "comment-indented-n08",
+  "review": "devin18-#1-P8",
+  "row": "L08",
+  "snippet": "  <!-- x -->\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n"
+ },
+ {
+  "name": "comment-in-span-n08",
+  "review": "devin18-#1-P9",
+  "row": "L08",
+  "snippet": "`a <!-- b`\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n"
+ },
+ {
+  "name": "span-open-block-n08",
+  "review": "devin18-#1-P10",
+  "row": "L08",
+  "snippet": "`x\n<!-- y\n-->\nz`\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n"
+ },
+ {
+  "name": "multibacktick-n08",
+  "review": "devin18-#2",
+  "row": "L08",
+  "snippet": "``Folded `edges` keep`` the class the fold classified from their frozen exited state, so both totals stay exact across the fold."
+ },
+ {
+  "name": "footnote-use-exact",
+  "review": "devin18-#4",
+  "row": "L08",
+  "snippet": "Folded edges keep the class[^1] the fold classified from their frozen exited state, so both totals stay exact across the fold.\n"
+ },
+ {
+  "name": "footnote-def-exact",
+  "review": "devin18-#4",
+  "row": "L08",
+  "snippet": "[^1]: a footnote definition\n"
+ },
+ {
+  "name": "homoglyph-exact",
+  "review": "devin18-#4",
+  "row": "L08",
+  "snippet": "cl\u0430ss words here\n"
+ },
+ {
   "name": "curly-apos-n04",
   "review": "devin13-F3-P2",
   "row": "L04",

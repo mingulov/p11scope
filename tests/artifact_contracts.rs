@@ -15214,6 +15214,102 @@ const KEYOPS_CORPUS: &[KeyopsCorpusProbe] = &[
         snippet: "`Folded edges keep\nthe class the fold classified\nfrom their frozen exited state, so both totals stay exact across the fold.`",
     },
     KeyopsCorpusProbe {
+        name: "inline-comment-prose-n08",
+        review: "devin18-#1-P1",
+        row: "L08",
+        snippet: "a <!-- x --!> b\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n",
+    },
+    KeyopsCorpusProbe {
+        name: "inline-comment-code-n08",
+        review: "devin18-#1-P2",
+        row: "L08",
+        snippet: "<!-- ` -->\n`Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.`\n",
+    },
+    KeyopsCorpusProbe {
+        name: "comment-backtick1-n08",
+        review: "devin18-#1-P3a",
+        row: "L08",
+        snippet: "<!-- a `b` c -->\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n",
+    },
+    KeyopsCorpusProbe {
+        name: "comment-backtick2-n08",
+        review: "devin18-#1-P3b",
+        row: "L08",
+        snippet: "<!-- `a` `b` -->\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n",
+    },
+    KeyopsCorpusProbe {
+        name: "multiline-block-n08",
+        review: "devin18-#1-P4a",
+        row: "L08",
+        snippet: "<!-- open\nmiddle words\nclose -->\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n",
+    },
+    KeyopsCorpusProbe {
+        name: "unterminated-block-n08",
+        review: "devin18-#1-P4b",
+        row: "L08",
+        snippet: "<!-- open\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n",
+    },
+    KeyopsCorpusProbe {
+        name: "nested-comment-n08",
+        review: "devin18-#1-P5",
+        row: "L08",
+        snippet: "<!--\n<!-- nested\n-->\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n",
+    },
+    KeyopsCorpusProbe {
+        name: "stray-close-n08",
+        review: "devin18-#1-P6",
+        row: "L08",
+        snippet: "a --> b\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n",
+    },
+    KeyopsCorpusProbe {
+        name: "comment-close-trailing-n08",
+        review: "devin18-#1-P7",
+        row: "L08",
+        snippet: "<!-- x --> tail\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n",
+    },
+    KeyopsCorpusProbe {
+        name: "comment-indented-n08",
+        review: "devin18-#1-P8",
+        row: "L08",
+        snippet: "  <!-- x -->\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n",
+    },
+    KeyopsCorpusProbe {
+        name: "comment-in-span-n08",
+        review: "devin18-#1-P9",
+        row: "L08",
+        snippet: "`a <!-- b`\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n",
+    },
+    KeyopsCorpusProbe {
+        name: "span-open-block-n08",
+        review: "devin18-#1-P10",
+        row: "L08",
+        snippet: "`x\n<!-- y\n-->\nz`\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n",
+    },
+    KeyopsCorpusProbe {
+        name: "multibacktick-n08",
+        review: "devin18-#2",
+        row: "L08",
+        snippet: "``Folded `edges` keep`` the class the fold classified from their frozen exited state, so both totals stay exact across the fold.",
+    },
+    KeyopsCorpusProbe {
+        name: "footnote-use-exact",
+        review: "devin18-#4",
+        row: "L08",
+        snippet: "Folded edges keep the class[^1] the fold classified from their frozen exited state, so both totals stay exact across the fold.\n",
+    },
+    KeyopsCorpusProbe {
+        name: "footnote-def-exact",
+        review: "devin18-#4",
+        row: "L08",
+        snippet: "[^1]: a footnote definition\n",
+    },
+    KeyopsCorpusProbe {
+        name: "homoglyph-exact",
+        review: "devin18-#4",
+        row: "L08",
+        snippet: "cl\u{430}ss words here\n",
+    },
+    KeyopsCorpusProbe {
         name: "curly-apos-n04",
         review: "devin13-F3-P2",
         row: "L04",
@@ -15289,7 +15385,7 @@ const KEYOPS_CORPUS: &[KeyopsCorpusProbe] = &[
 // FNV-1a over the fixture FILE BYTES (hy4f fix17 N2): the
 // corpus test re-hashes the file (no JSON parsing in Rust)
 // and fails LOUD on drift; regen re-pins this const.
-const KEYOPS_CORPUS_FIXTURE_FNV: u64 = 0x1b49a90cd24c4caf;
+const KEYOPS_CORPUS_FIXTURE_FNV: u64 = 0x9181a184de48212c;
 struct KeyopsProducer {
     file: &'static str,
     anchor_trimmed: &'static str,
@@ -21912,6 +22008,7 @@ fn keyops_is_lenient_anchor_line(line: &str) -> bool {
 
 struct KeyopsLenientSeg {
     code: bool,
+    fence: bool,
     start_lineno: usize,
     text: String,
 }
@@ -22037,18 +22134,56 @@ fn keyops_split_code_spans_stateful(
     }
 }
 
+fn keyops_find_clean_block_close(lines: &[&str], idx: usize) -> Option<usize> {
+    // Clean HTML block comment (block rule): line IDX must start
+    // with `<!--` (column 0). Returns the close line index, or
+    // None when no clean block opens here (mid-line close on the
+    // open line, nested markers, or unterminated -- all kept
+    // visible; the scan refuses). Clean means: open line with no
+    // mid-line `-->`, middle lines with no markers at all, close
+    // line ending with the only `-->` and no `<!--`. Byte ops
+    // are exactly equivalent to the mirror's char ops here (all
+    // comparisons are relative to ASCII marker spans).
+    let raw = lines[idx];
+    if !raw.starts_with("<!--") {
+        return None;
+    }
+    if let Some(k) = raw.find("-->")
+        && k + 3 < raw.len()
+    {
+        return None;
+    }
+    if raw.ends_with("-->") {
+        if raw.get(4..).is_some_and(|tail| tail.contains("<!--")) {
+            return None;
+        }
+        return Some(idx);
+    }
+    let mut j = idx + 1;
+    while j < lines.len() {
+        let lj = lines[j];
+        if lj.contains("<!--") || lj.contains("-->") {
+            if lj.ends_with("-->") && !lj.contains("<!--") && lj.matches("-->").count() == 1 {
+                return Some(j);
+            }
+            return None;
+        }
+        j += 1;
+    }
+    None
+}
+
 fn keyops_lex_lenient_file(text: &str) -> (Vec<String>, Vec<KeyopsLenientSeg>) {
-    // Single-pass lexer (fix17-18): fences (strict rule:
+    // Single-pass lexer (block rule): fences (strict rule:
     // trim-start ``` or ~~~ toggles, markers dropped, content is
-    // code), `<!--`...`-->` comments (dropped, multi-line,
-    // unterminated to EOF), code spans with state CARRIED across
-    // lines (CommonMark; strict run rules; unclosed runs are
-    // code), refdef lines (validated, labels collected, lines
-    // dropped). Fences and blank lines reset span state (block
-    // boundaries); refdefs are skipped while a span is open.
-    // Text accumulates across plain newlines AND dropped comments
-    // (inline-level); code, fences, markers, refdefs and blank
-    // lines break contiguity.
+    // code), clean HTML block comments (a line starting with
+    // `<!--` through the first line ending with `-->` --
+    // dropped; anything else kept visible), code spans with
+    // state CARRIED across lines (CommonMark; strict run rules;
+    // unclosed runs are code), refdef lines (validated, labels
+    // collected, lines dropped). Fences, blank lines and dropped
+    // blocks reset span state and break contiguity; refdefs and
+    // blocks are skipped while a span is open.
     let mut defs = Vec::new();
     let mut segments: Vec<KeyopsLenientSeg> = Vec::new();
     // Text accumulates as PIECES (mirror: a list): even empty
@@ -22061,65 +22196,66 @@ fn keyops_lex_lenient_file(text: &str) -> (Vec<String>, Vec<KeyopsLenientSeg>) {
             if !tbuf.is_empty() {
                 segments.push(KeyopsLenientSeg {
                     code: false,
+                    fence: false,
                     start_lineno: tline,
                     text: std::mem::take(tbuf).join(""),
                 });
             }
         };
     let mut fence_open = false;
-    let mut in_comment = false;
     let mut open_len: Option<usize> = None;
     let trailing_nl = text.ends_with('\n');
     let lines: Vec<&str> = text.split('\n').collect();
-    for (idx, raw) in lines.iter().enumerate() {
+    let mut idx = 0;
+    while idx < lines.len() {
+        let raw = lines[idx];
         let lineno = idx + 1;
-        assert!(
-            open_len.is_none() || !in_comment,
-            "span and comment states overlap"
-        );
         let nl = if idx + 1 < lines.len() || trailing_nl {
             "\n"
         } else {
             ""
         };
-        if !in_comment {
-            let t = raw.trim_start();
-            if t.starts_with("```") || t.starts_with("~~~") {
-                fence_open = !fence_open;
-                open_len = None;
-                flush_text(&mut tbuf, &mut segments, tline);
-                continue;
-            }
+        let t = raw.trim_start();
+        if t.starts_with("```") || t.starts_with("~~~") {
+            fence_open = !fence_open;
+            open_len = None;
+            flush_text(&mut tbuf, &mut segments, tline);
+            idx += 1;
+            continue;
         }
         if fence_open {
             flush_text(&mut tbuf, &mut segments, tline);
             if !raw.is_empty() || !nl.is_empty() {
                 segments.push(KeyopsLenientSeg {
                     code: true,
+                    fence: true,
                     start_lineno: lineno,
                     text: format!("{raw}{nl}"),
                 });
             }
+            idx += 1;
+            continue;
+        }
+        if open_len.is_none()
+            && let Some(close) = keyops_find_clean_block_close(&lines, idx)
+        {
+            flush_text(&mut tbuf, &mut segments, tline);
+            idx = close + 1;
             continue;
         }
         if raw.trim().is_empty() {
             open_len = None;
             flush_text(&mut tbuf, &mut segments, tline);
+            idx += 1;
             continue;
         }
-        let mut line = *raw;
-        if in_comment {
-            if let Some((_, tail)) = line.split_once("-->") {
-                in_comment = false;
-                line = tail;
-            } else {
-                continue;
-            }
-        } else if open_len.is_none()
+        let line = raw;
+        if open_len.is_none()
             && let Some(label) = keyops_parse_refdef_line(line)
         {
             defs.push(label);
             flush_text(&mut tbuf, &mut segments, tline);
+            idx += 1;
             continue;
         }
         let (segs, next_open) = keyops_split_code_spans_stateful(line, open_len);
@@ -22129,34 +22265,16 @@ fn keyops_lex_lenient_file(text: &str) -> (Vec<String>, Vec<KeyopsLenientSeg>) {
                 flush_text(&mut tbuf, &mut segments, tline);
                 segments.push(KeyopsLenientSeg {
                     code: true,
+                    fence: false,
                     start_lineno: lineno,
                     text: part.clone(),
                 });
                 continue;
             }
-            let mut rest = part.as_str();
-            loop {
-                if let Some(o) = rest.find("<!--") {
-                    if tbuf.is_empty() {
-                        tline = lineno;
-                    }
-                    tbuf.push(rest[..o].to_string());
-                    rest = &rest[o + 4..];
-                    if let Some(c) = rest.find("-->") {
-                        rest = &rest[c + 3..];
-                    } else {
-                        in_comment = true;
-                        open_len = None;
-                        break;
-                    }
-                } else {
-                    if tbuf.is_empty() {
-                        tline = lineno;
-                    }
-                    tbuf.push(rest.to_string());
-                    break;
-                }
+            if tbuf.is_empty() {
+                tline = lineno;
             }
+            tbuf.push(part.clone());
         }
         if !nl.is_empty() {
             if tbuf.is_empty() {
@@ -22167,6 +22285,7 @@ fn keyops_lex_lenient_file(text: &str) -> (Vec<String>, Vec<KeyopsLenientSeg>) {
                 tbuf.push(nl.to_string());
             }
         }
+        idx += 1;
     }
     flush_text(&mut tbuf, &mut segments, tline);
     (defs, segments)
@@ -22264,8 +22383,9 @@ fn keyops_lenient_refusal_scan_seg(
     // fire rule as the strip); then the smart close (undelimitable
     // refuses); tag-shaped `<` uses the multi-line close (quote
     // inside refuses; unclosed folds); anchor-only lines are
-    // skipped (zero-width anywhere). (kind, file line) for the
-    // first offense, else None.
+    // skipped (zero-width anywhere); any `<!--`/`-->` marker
+    // refuses (block rule: clean blocks never reach segments).
+    // (kind, file line) for the first offense, else None.
     let chars: Vec<char> = seg.chars().collect();
     let mut lineno = base_lineno;
     let mut i = 0;
@@ -22311,6 +22431,13 @@ fn keyops_lenient_refusal_scan_seg(
             i = j + 1;
             continue;
         }
+        // Block rule: the lexer drops only clean line-blocks, so
+        // any marker reaching a segment is inline, stray, nested
+        // or unterminated -- refuse, never strip.
+        if chars[i..].starts_with(&['<', '!', '-', '-']) || chars[i..].starts_with(&['-', '-', '>'])
+        {
+            return Some(("comment".to_string(), lineno));
+        }
         if chars[i] == '\n' {
             lineno += 1;
         }
@@ -22319,17 +22446,37 @@ fn keyops_lenient_refusal_scan_seg(
     None
 }
 
+fn keyops_lenient_refusal_scan_code_seg(seg: &str, base_lineno: usize) -> Option<(String, usize)> {
+    // Marker scan over ONE code-span segment (block rule):
+    // `<!--`/`-->` inside a code span refuse (fail closed);
+    // link/tag shapes in code never refuse. Code segments are
+    // single-line (spans split per line).
+    for (i, _) in seg.char_indices() {
+        if seg[i..].starts_with("<!--") || seg[i..].starts_with("-->") {
+            return Some(("comment".to_string(), base_lineno));
+        }
+    }
+    None
+}
+
 fn keyops_lenient_refusal_scan(text: &str) -> Option<(String, usize)> {
-    // Fail-closed pre-pass (fix17): lex the file, scan TEXT
-    // segments only (code/comments/fences never refuse). (kind,
-    // 1-based file line) for the first offense, else None.
+    // Fail-closed pre-pass (block rule): lex the file, scan
+    // segments in file order (fences exempt; code spans for
+    // markers only; text for links, tags and markers). Segment
+    // order is file order, so the first hit is the first
+    // offense. (kind, 1-based file line) or None.
     let (defs, segments) = keyops_lex_lenient_file(text);
     for seg in &segments {
-        if seg.code {
+        if seg.fence {
             continue;
         }
-        if let Some(hit) = keyops_lenient_refusal_scan_seg(&seg.text, seg.start_lineno, &defs) {
-            return Some(hit);
+        let hit = if seg.code {
+            keyops_lenient_refusal_scan_code_seg(&seg.text, seg.start_lineno)
+        } else {
+            keyops_lenient_refusal_scan_seg(&seg.text, seg.start_lineno, &defs)
+        };
+        if hit.is_some() {
+            return hit;
         }
     }
     None
@@ -22444,8 +22591,13 @@ fn keyops_file_stream_lenient(path: &std::path::Path, rel: &str) -> String {
                 "refusal-lenient-link",
                 "link destination or title contains an escape, angle bracket, or quote, or cannot be delimited",
             )
-        } else {
+        } else if form == "tag" {
             ("refusal-lenient-tag", "HTML tag contains a quote character")
+        } else {
+            (
+                "refusal-lenient-comment",
+                "HTML comment marker outside a line-block comment",
+            )
         };
         keyops_fail(
             Some(&format!("{rel}:{lineno}")),
@@ -23314,8 +23466,8 @@ fn keyops_process_line_pins_edge_cases() {
         ("<a id=\"x\"></a>", ""),
         ("<a name=\"y\"></a>", ""),
         ("x\n<a id=\"q\"></a>\n[t](a\"b)", "link:3"),
-        ("<!-- c --> x", ""),
-        ("<!-- a\"b\" --> x", ""),
+        ("<!-- c --> x", "comment:1"),
+        ("<!-- a\"b\" --> x", "comment:1"),
         ("<em\nx>y", ""),
         ("<em title=\"a\nb\">x", "tag:1"),
         ("<em title=\"x", ""),
@@ -23329,6 +23481,20 @@ fn keyops_process_line_pins_edge_cases() {
         ("<file title=\"x\">y", ""),
         ("x](u)", ""),
         ("x](a\"b)", ""),
+        ("<!-- c -->", ""),
+        ("<!-- x\ny\n-->\nz [t](a\"b)", "link:4"),
+        ("a <!-- x --!> b", "comment:1"),
+        ("<!-- ` -->\nok", ""),
+        ("`a <!-- b`", "comment:1"),
+        ("a --> b", "comment:1"),
+        ("<!-- open\nno close", "comment:1"),
+        ("<!--\n<!-- n\n-->\nok", "comment:1"),
+        ("```\n<!-- x -->\n```\nok", ""),
+        ("  <!-- x -->", "comment:1"),
+        ("<!-- x --> tail", "comment:1"),
+        ("`x\n<!-- y\n-->\nz`", "comment:2"),
+        ("<!-- <!-- -->", "comment:1"),
+        ("<!-- a --> b -->", "comment:1"),
     ] {
         let got = keyops_lenient_refusal_scan(raw)
             .map(|(kind, line)| format!("{kind}:{line}"))
@@ -23356,9 +23522,9 @@ fn keyops_process_line_pins_edge_cases() {
         ("```\n[t](u)\n```\nok", "t u ok"),
         ("~~~\n<x>\n~~~\nok", "x ok"),
         ("```\n[t](u)", "t u"),
-        ("a <!-- c --> b", "a b"),
-        ("a <!-- x\ny --> b", "a b"),
-        ("a <!-- x\ny", "a"),
+        ("a <!-- c --> b", "a -- c -- b"),
+        ("a <!-- x\ny --> b", "a -- x y -- b"),
+        ("a <!-- x\ny", "a -- x y"),
         ("`<!-- x -->` y", "-- x -- y"),
         ("<a id=\"x\"></a>\nnext", "next"),
         ("```rust\ncode\n```\nnext", "code next"),
@@ -23372,9 +23538,15 @@ fn keyops_process_line_pins_edge_cases() {
         ("`open\n```\ncode\n```\ntail", "open code tail"),
         ("`open\n\ntail", "open tail"),
         ("`x\n[y]: u\nz`", "x y u z"),
-        ("a `b` <!-- c --> d", "a b d"),
+        ("a `b` <!-- c --> d", "a b -- c -- d"),
         ("`a*b` ok", "a b ok"),
         ("`cl*ass` ok", "cl ass ok"),
+        ("<!-- c -->", ""),
+        ("<!-- x\ny -->\ntail", "tail"),
+        ("`a <!-- b`", "a -- b"),
+        ("<!-- open\ntail", "-- open tail"),
+        ("x\n<!-- c -->\ny", "x y"),
+        ("<!-- ` -->\nok", "ok"),
     ] {
         assert_eq!(
             keyops_lenient_process_text(raw),
@@ -24112,139 +24284,288 @@ fn keyops_corpus_oracle_fold(s: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn keyops_corpus_code_spans(snippet: &str) -> Vec<Vec<String>> {
+struct KeyopsCorpusSpan {
+    words: Vec<String>,
+    // Byte ranges (line index, start, end) of the span's content
+    // parts, one per snippet line it touches. Ranges never span
+    // newlines; backticks are ASCII so boundaries are always
+    // char boundaries.
+    ranges: Vec<(usize, usize, usize)>,
+}
+
+fn keyops_corpus_find_block_close(lines: &[&str], idx: usize) -> Option<usize> {
+    // Own clean-block predicate (same block rule the guard
+    // implements, separate code): line IDX must start with
+    // `<!--`. Returns the close line index, or None when no
+    // clean block opens here.
+    let raw = lines[idx];
+    if !raw.starts_with("<!--") {
+        return None;
+    }
+    if let Some(k) = raw.find("-->")
+        && k + 3 < raw.len()
+    {
+        return None;
+    }
+    if raw.ends_with("-->") {
+        if raw.get(4..).is_some_and(|tail| tail.contains("<!--")) {
+            return None;
+        }
+        return Some(idx);
+    }
+    let mut j = idx + 1;
+    while j < lines.len() {
+        let lj = lines[j];
+        if lj.contains("<!--") || lj.contains("-->") {
+            if lj.ends_with("-->") && !lj.contains("<!--") && lj.matches("-->").count() == 1 {
+                return Some(j);
+            }
+            return None;
+        }
+        j += 1;
+    }
+    None
+}
+
+fn keyops_corpus_code_spans(snippet: &str) -> Vec<KeyopsCorpusSpan> {
     // Independent multi-line code matcher for the acceptance
     // corpus (own scanner, own fold; does NOT use the tip lexer
-    // or the strict splitter): fence toggle, comment spans,
-    // blank-line reset, and backtick-run alternation carried
-    // across lines (unclosed spans run to the fence/blank/EOF).
-    // Returns one folded word-list per code span. A refdef-shaped
-    // line carrying a backtick panics LOUD (oracle limitation:
-    // the tip drops refdefs, the oracle keeps them).
-    let mut spans: Vec<Vec<String>> = Vec::new();
-    let mut cur: Vec<String> = Vec::new();
-    let mut in_span = false;
+    // or the strict splitter): fence toggle, clean-block drops,
+    // blank-line reset, and same-length backtick runs carried
+    // across lines (a run only closes a run of its own length;
+    // other runs inside a span are literal). Unclosed spans run
+    // to the fence/blank/EOF. Returns one span per code run with
+    // folded words plus content ranges for blanking. A
+    // refdef-shaped line carrying a backtick panics LOUD
+    // (oracle limitation: the tip drops refdefs, the oracle
+    // keeps them).
+    let mut spans: Vec<KeyopsCorpusSpan> = Vec::new();
+    let mut cur_text: Vec<String> = Vec::new();
+    let mut cur_ranges: Vec<(usize, usize, usize)> = Vec::new();
+    let mut olen: Option<usize> = None;
     let mut fence_open = false;
-    let mut in_comment = false;
-    let flush = |cur: &mut Vec<String>, spans: &mut Vec<Vec<String>>| {
-        if !cur.is_empty() {
-            spans.push(
-                keyops_corpus_oracle_fold(&cur.join("\n"))
+    fn flush(
+        spans: &mut Vec<KeyopsCorpusSpan>,
+        cur_text: &mut Vec<String>,
+        cur_ranges: &mut Vec<(usize, usize, usize)>,
+    ) {
+        if !cur_text.is_empty() {
+            spans.push(KeyopsCorpusSpan {
+                words: keyops_corpus_oracle_fold(&cur_text.join("\n"))
                     .split_whitespace()
                     .map(str::to_string)
                     .collect(),
-            );
-            cur.clear();
+                ranges: std::mem::take(cur_ranges),
+            });
+            cur_text.clear();
         }
-    };
-    for raw in snippet.split('\n') {
-        if !in_comment {
-            let t = raw.trim_start();
-            if t.starts_with("```") || t.starts_with("~~~") {
-                fence_open = !fence_open;
-                if in_span {
-                    flush(&mut cur, &mut spans);
-                    in_span = false;
-                }
-                continue;
+    }
+    let lines: Vec<&str> = snippet.split('\n').collect();
+    let mut idx = 0;
+    while idx < lines.len() {
+        let raw = lines[idx];
+        let t = raw.trim_start();
+        if t.starts_with("```") || t.starts_with("~~~") {
+            fence_open = !fence_open;
+            if olen.is_some() {
+                flush(&mut spans, &mut cur_text, &mut cur_ranges);
+                olen = None;
             }
+            idx += 1;
+            continue;
         }
         if fence_open {
-            spans.push(
-                keyops_corpus_oracle_fold(raw)
+            // One span per fence content line (whole line).
+            spans.push(KeyopsCorpusSpan {
+                words: keyops_corpus_oracle_fold(raw)
                     .split_whitespace()
                     .map(str::to_string)
                     .collect(),
-            );
+                ranges: vec![(idx, 0, raw.len())],
+            });
+            idx += 1;
             continue;
         }
-        let mut line = raw;
-        if in_comment {
-            if let Some(k) = line.find("-->") {
-                in_comment = false;
-                line = &line[k + 3..];
-            } else {
-                continue;
-            }
+        if olen.is_none()
+            && let Some(close) = keyops_corpus_find_block_close(&lines, idx)
+        {
+            idx = close + 1;
+            continue;
         }
-        if line.starts_with('[') && !line.starts_with("[^") && line.contains('`') {
-            let j = line.find(']').unwrap_or(0);
+        if raw.trim().is_empty() {
+            if olen.is_some() {
+                flush(&mut spans, &mut cur_text, &mut cur_ranges);
+                olen = None;
+            }
+            idx += 1;
+            continue;
+        }
+        if raw.starts_with('[') && !raw.starts_with("[^") && raw.contains('`') {
+            let j = raw.find(']').unwrap_or(0);
             assert!(
-                !(j > 0 && line.as_bytes().get(j + 1) == Some(&b':')),
+                !(j > 0 && raw.as_bytes().get(j + 1) == Some(&b':')),
                 "corpus oracle: backtick in refdef: {:?}",
-                line.get(..40).unwrap_or(line)
+                raw.get(..40).unwrap_or(raw)
             );
         }
-        let mut buf = line.to_string();
-        while let Some(o) = buf.find("<!--") {
-            if let Some(c) = buf[o + 4..].find("-->") {
-                buf = format!("{} {}", &buf[..o], &buf[o + 4 + c + 3..]);
-            } else {
-                buf.truncate(o);
-                in_comment = true;
-                break;
-            }
+        // Own same-length run splitter with byte positions.
+        let bytes = raw.as_bytes();
+        let mut i = 0;
+        let mut part_start = 0;
+        let mut in_code = olen.is_some();
+        if in_code {
+            part_start = 0;
         }
-        let line = buf.as_str();
-        if line.trim().is_empty() {
-            if in_span {
-                flush(&mut cur, &mut spans);
-                in_span = false;
-            }
-            continue;
-        }
-        let mut parts: Vec<&str> = Vec::new();
-        let mut start = 0;
-        let bytes_line = line.as_bytes();
-        let mut k = 0;
-        while k < bytes_line.len() {
-            if bytes_line[k] == b'`' {
-                parts.push(&line[start..k]);
-                while k < bytes_line.len() && bytes_line[k] == b'`' {
-                    k += 1;
+        while i < bytes.len() {
+            if bytes[i] == b'`' {
+                let mut j = i;
+                while j < bytes.len() && bytes[j] == b'`' {
+                    j += 1;
                 }
-                start = k;
-            } else {
-                k += 1;
-            }
-        }
-        parts.push(&line[start..]);
-        let mut code = in_span;
-        for (idx, seg) in parts.iter().enumerate() {
-            if code && !seg.is_empty() {
-                cur.push(seg.to_string());
-            }
-            if idx + 1 < parts.len() {
-                if code {
-                    flush(&mut cur, &mut spans);
+                if !in_code {
+                    in_code = true;
+                    olen = Some(j - i);
+                    part_start = j;
+                } else if Some(j - i) == olen {
+                    if i > part_start {
+                        cur_text.push(raw[part_start..i].to_string());
+                        cur_ranges.push((idx, part_start, i));
+                    }
+                    flush(&mut spans, &mut cur_text, &mut cur_ranges);
+                    in_code = false;
+                    olen = None;
+                    part_start = j;
+                } else {
+                    // Foreign-length run inside a span: literal
+                    // content (part_start stays put).
                 }
-                code = !code;
+                i = j;
+            } else {
+                i += raw[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
             }
         }
-        in_span = code;
+        if in_code {
+            // Line ends inside a span: content through EOL is
+            // code; the span carries (CommonMark).
+            if bytes.len() > part_start {
+                cur_text.push(raw[part_start..].to_string());
+                cur_ranges.push((idx, part_start, bytes.len()));
+            }
+        } else {
+            olen = None;
+        }
+        idx += 1;
     }
-    if in_span {
-        flush(&mut cur, &mut spans);
+    if olen.is_some() {
+        flush(&mut spans, &mut cur_text, &mut cur_ranges);
     }
     spans
 }
 
-/// Acceptance corpus (controller fix17 ruling, fix18 oracle):
-/// every probe from the Devin, hy4f and GLM reviews of
-/// fix12-fix17, run through the BASE guard (b25542c4d, vendored
+fn keyops_corpus_blank_code(snippet: &str, spans: &[KeyopsCorpusSpan]) -> String {
+    // Replace every span content byte with `.`: the guard lexes
+    // the blanked copy identically (backticks, fences, markers
+    // and line breaks untouched; `.` folds to space and keeps
+    // lines non-blank so no span reset differs), but no code
+    // word survives. The stream difference is exactly the
+    // code-derived words.
+    let mut buf = snippet.as_bytes().to_vec();
+    let mut bases = Vec::new();
+    let mut off = 0;
+    for line in snippet.split('\n') {
+        bases.push(off);
+        off += line.len() + 1;
+    }
+    for span in spans {
+        for &(line_idx, start, end) in &span.ranges {
+            let base = bases[line_idx];
+            for b in buf[base + start..base + end].iter_mut() {
+                *b = b'.';
+            }
+        }
+    }
+    String::from_utf8(buf).expect("oracle blanking keeps UTF-8")
+}
+
+fn keyops_corpus_check_diff(
+    full_words: &[&str],
+    blanked_words: &[&str],
+    spans: &[KeyopsCorpusSpan],
+) -> bool {
+    // C1 occurrence fidelity: the multiset difference between
+    // the full and code-blanked streams must equal exactly the
+    // oracle's span words. Deleting (or duplicating) any code
+    // occurrence breaks the counts; duplicate prose occurrences
+    // cancel out (present in both runs).
+    use std::collections::HashMap;
+    let mut counts: HashMap<&str, isize> = HashMap::new();
+    for w in full_words {
+        *counts.entry(w).or_insert(0) += 1;
+    }
+    for w in blanked_words {
+        *counts.entry(w).or_insert(0) -= 1;
+    }
+    let mut want: HashMap<&str, isize> = HashMap::new();
+    for span in spans {
+        for w in &span.words {
+            *want.entry(w.as_str()).or_insert(0) += 1;
+        }
+    }
+    counts.retain(|_, c| *c != 0);
+    want.retain(|_, c| *c != 0);
+    counts == want
+}
+
+fn keyops_corpus_check_ordered(stream_words: &[&str], spans: &[KeyopsCorpusSpan]) -> bool {
+    // C2 ordered disjoint contiguity: every span's words appear
+    // as one contiguous slice, spans in snippet order at
+    // strictly increasing positions. Kills scattering and
+    // cross-span reordering (the multiset check is blind to
+    // both). Word-empty spans match vacuously.
+    let mut pos = 0;
+    for span in spans {
+        if span.words.is_empty() {
+            continue;
+        }
+        let mut found = None;
+        let mut k = pos;
+        while k + span.words.len() <= stream_words.len() {
+            if stream_words[k..k + span.words.len()]
+                .iter()
+                .zip(span.words.iter())
+                .all(|(a, b)| a == &b.as_str())
+            {
+                found = Some(k + span.words.len());
+                break;
+            }
+            k += 1;
+        }
+        match found {
+            Some(end) => pos = end,
+            None => return false,
+        }
+    }
+    true
+}
+
+/// Acceptance corpus (controller fix17 ruling; occurrence-aware
+/// oracle): every probe from the Devin, hy4f and GLM reviews of
+/// fix12-fix18, run through the BASE guard (b25542c4d, vendored
 /// above) and the tip guard. Hard rules: (1) base-HIT implies
 /// tip fires (HIT or REFUSE) -- a base-caught probe the tip
 /// passes is a regression and blocks; there is NO overmatch
-/// category (fix18 ruling: unknown tag-shaped tokens are visible
-/// text, so the bare-tag probes HIT); (2) every code span's
-/// folded words appear CONTIGUOUSLY in the tip stream (never
-/// delete visible code text), judged by the independent oracle
-/// above (own scanner, own fold). The tip needle check is the
-/// guard's own contains-match (mirrors keyops_check_forbidden_
-/// lenient exactly -- a stronger oracle here would pass while
-/// the guard misses). Base-miss probes are tabulated for the
-/// v0.8.0 list, not asserted. Prints one table row per probe
-/// (run with --nocapture for corpus.log).
+/// category (unknown tag-shaped tokens are visible text, so the
+/// bare-tag probes HIT); (2) code text is preserved exactly,
+/// judged by the independent oracle above: C1 multiset
+/// difference between the full and code-blanked streams equals
+/// the span words (occurrence fidelity -- duplicates cancel),
+/// C2 ordered disjoint contiguity (no scattering or reorder).
+/// The tip needle check is the guard's own contains-match
+/// (mirrors keyops_check_forbidden_lenient exactly -- a
+/// stronger oracle here would pass while the guard misses).
+/// Base-miss probes are tabulated for the v0.8.0 list, not
+/// asserted. Prints one table row per probe (run with
+/// --nocapture for corpus.log).
 #[test]
 fn lenient_acceptance_corpus_no_regression() {
     let text = read("tests/artifact_contracts.rs");
@@ -24321,19 +24642,16 @@ fn lenient_acceptance_corpus_no_regression() {
         let stream: Vec<&str> = tip_stream.split_whitespace().collect();
         let spans = keyops_corpus_code_spans(probe.snippet);
         total_spans += spans.len();
-        let mut missing: Vec<Vec<String>> = Vec::new();
-        for sp in &spans {
-            let found = (0..=stream.len().saturating_sub(sp.len())).any(|k| {
-                stream[k..k + sp.len()]
-                    .iter()
-                    .zip(sp.iter())
-                    .all(|(a, b)| a == &b.as_str())
-            });
-            if !found {
-                missing.push(sp.clone());
-            }
-        }
-        let code_ok = missing.is_empty();
+        // C1 occurrence fidelity via code-blanking differential,
+        // C2 ordered disjoint contiguity. Either failing means
+        // visible code text was deleted, duplicated, scattered
+        // or reordered.
+        let blanked = keyops_corpus_blank_code(probe.snippet, &spans);
+        let blanked_stream = keyops_lenient_process_text(&blanked);
+        let blanked_words: Vec<&str> = blanked_stream.split_whitespace().collect();
+        let c1 = keyops_corpus_check_diff(&stream, &blanked_words, &spans);
+        let c2 = keyops_corpus_check_ordered(&stream, &spans);
+        let code_ok = c1 && c2;
         println!(
             "{:28} {:>16} {:>16} {:>7} {}",
             probe.name,
@@ -24349,14 +24667,15 @@ fn lenient_acceptance_corpus_no_regression() {
             ));
         }
         if !code_ok {
+            let want: Vec<&[String]> = spans.iter().map(|s| s.words.as_slice()).collect();
             failures.push(format!(
-                "{} [{}]: CODE-SPANS-LOST {missing:?}",
+                "{} [{}]: CODE-CHECK-FAILED c1={c1} c2={c2} spans={want:?}",
                 probe.name, probe.review
             ));
         }
     }
     assert_eq!(
-        total_spans, 54,
+        total_spans, 58,
         "corpus oracle span count drifted (vacuity guard)"
     );
     assert!(
@@ -24364,6 +24683,149 @@ fn lenient_acceptance_corpus_no_regression() {
         "acceptance corpus failures:\n{}",
         failures.join("\n")
     );
+}
+
+/// The C1 differential kills single-occurrence code deletion
+/// even when the same word survives in prose (the old
+/// existential check passed this mutant): the code `pid` is
+/// deleted from a stream copy while the prose `pid` stays.
+#[test]
+fn keyops_corpus_oracle_kills_code_deletion() {
+    let snippet =
+        "The `<pid>` is used only through the held pidfd bracket no pid number is published.";
+    let spans = keyops_corpus_code_spans(snippet);
+    assert_eq!(spans.len(), 1, "one code span");
+    assert_eq!(spans[0].words, vec!["pid".to_string()]);
+    let full = keyops_lenient_process_text(snippet);
+    let full_words: Vec<&str> = full.split_whitespace().collect();
+    let blanked = keyops_corpus_blank_code(snippet, &spans);
+    let blanked_stream = keyops_lenient_process_text(&blanked);
+    let blanked_words: Vec<&str> = blanked_stream.split_whitespace().collect();
+    assert!(
+        keyops_corpus_check_diff(&full_words, &blanked_words, &spans),
+        "healthy C1 must pass"
+    );
+    assert!(
+        keyops_corpus_check_ordered(&full_words, &spans),
+        "healthy C2 must pass"
+    );
+    // Mutant: delete the FIRST pid (the code occurrence).
+    let mut mutated: Vec<&str> = Vec::new();
+    let mut dropped = false;
+    for w in &full_words {
+        if !dropped && *w == "pid" {
+            dropped = true;
+            continue;
+        }
+        mutated.push(w);
+    }
+    assert!(dropped, "mutant removed a pid");
+    assert!(
+        !keyops_corpus_check_diff(&mutated, &blanked_words, &spans),
+        "C1 must fail when the code occurrence is deleted"
+    );
+    // C2 alone is blind here (the prose pid still matches) --
+    // this documents why C1 exists.
+    assert!(keyops_corpus_check_ordered(&mutated, &spans));
+}
+
+/// C1 kills the deletion of one of two identical spans.
+#[test]
+fn keyops_corpus_oracle_kills_duplicate_span_deletion() {
+    let snippet = "`callers` and `callers` kept";
+    let spans = keyops_corpus_code_spans(snippet);
+    assert_eq!(spans.len(), 2);
+    let full = keyops_lenient_process_text(snippet);
+    let full_words: Vec<&str> = full.split_whitespace().collect();
+    let blanked = keyops_corpus_blank_code(snippet, &spans);
+    let blanked_stream = keyops_lenient_process_text(&blanked);
+    let blanked_words: Vec<&str> = blanked_stream.split_whitespace().collect();
+    assert!(keyops_corpus_check_diff(
+        &full_words,
+        &blanked_words,
+        &spans
+    ));
+    let mut mutated: Vec<&str> = Vec::new();
+    let mut dropped = false;
+    for w in &full_words {
+        if !dropped && *w == "callers" {
+            dropped = true;
+            continue;
+        }
+        mutated.push(w);
+    }
+    assert!(
+        !keyops_corpus_check_diff(&mutated, &blanked_words, &spans),
+        "C1 must fail when one duplicate span occurrence is deleted"
+    );
+}
+
+/// C2 kills cross-span reordering that the multiset check
+/// cannot see.
+#[test]
+fn keyops_corpus_oracle_kills_reorder() {
+    let snippet = "`alpha` then `beta`";
+    let spans = keyops_corpus_code_spans(snippet);
+    assert_eq!(spans.len(), 2);
+    let full = keyops_lenient_process_text(snippet);
+    let full_words: Vec<&str> = full.split_whitespace().collect();
+    assert_eq!(full_words, vec!["alpha", "then", "beta"]);
+    let reordered = vec!["beta", "then", "alpha"];
+    let blanked = keyops_corpus_blank_code(snippet, &spans);
+    let blanked_stream = keyops_lenient_process_text(&blanked);
+    let blanked_words: Vec<&str> = blanked_stream.split_whitespace().collect();
+    assert!(keyops_corpus_check_diff(&reordered, &blanked_words, &spans));
+    assert!(
+        !keyops_corpus_check_ordered(&reordered, &spans),
+        "C2 must fail when spans are reordered"
+    );
+    assert!(keyops_corpus_check_ordered(&full_words, &spans));
+}
+
+/// C1 kills total code suppression (blanked stream presented
+/// as the full stream).
+#[test]
+fn keyops_corpus_oracle_kills_total_suppression() {
+    let snippet = "The `<pid>` is used.";
+    let spans = keyops_corpus_code_spans(snippet);
+    assert_eq!(spans.len(), 1);
+    let blanked = keyops_corpus_blank_code(snippet, &spans);
+    let blanked_stream = keyops_lenient_process_text(&blanked);
+    let blanked_words: Vec<&str> = blanked_stream.split_whitespace().collect();
+    assert!(
+        !keyops_corpus_check_diff(&blanked_words, &blanked_words, &spans),
+        "C1 must fail when all code words are suppressed"
+    );
+}
+
+/// Same-length backtick runs: the inner single backtick is
+/// literal span content, not a delimiter.
+#[test]
+fn keyops_corpus_oracle_same_length_runs() {
+    let spans = keyops_corpus_code_spans("``a`b``\n");
+    assert_eq!(spans.len(), 1, "one span, not two");
+    assert_eq!(spans[0].words, vec!["a".to_string(), "b".to_string()]);
+    let stream = keyops_lenient_process_text("``a`b``\n");
+    assert_eq!(stream, "a b");
+}
+
+/// Healthy multi-line span passes both checks end to end.
+#[test]
+fn keyops_corpus_oracle_passes_healthy_multicode() {
+    let snippet = "`Folded edges keep\nthe class\nthe fold.`";
+    let spans = keyops_corpus_code_spans(snippet);
+    assert_eq!(spans.len(), 1);
+    let full = keyops_lenient_process_text(snippet);
+    let full_words: Vec<&str> = full.split_whitespace().collect();
+    let blanked = keyops_corpus_blank_code(snippet, &spans);
+    let blanked_stream = keyops_lenient_process_text(&blanked);
+    let blanked_words: Vec<&str> = blanked_stream.split_whitespace().collect();
+    assert!(keyops_corpus_check_diff(
+        &full_words,
+        &blanked_words,
+        &spans
+    ));
+    assert!(keyops_corpus_check_ordered(&full_words, &spans));
 }
 
 /// The per-operation scan cap the current docs quote is the one the code

@@ -365,7 +365,7 @@ def _call_write_effects(consumer, state, pc, facts=None, bounds=None):
         return _helper_write_effects(consumer, state, pc, text, facts)
     target = consumer.calls.get(pc, "")
     if target == "memset":
-        return _memset_write_effects(state)
+        return _memset_write_effects(consumer, state, pc, facts)
     tail = getattr(consumer, "tail_boundary", None)
     if tail is not None and any(target.endswith(suffix) for suffix in (
             "object_tail_fill", "object_emit_find",
@@ -549,11 +549,11 @@ def _unlisted_write_effects(consumer, state, pc, facts):
             "unknown" if owned_unknown else "clean")
 
 
-def _memset_write_effects(state):
+def _memset_write_effects(consumer, state, pc, facts):
     """Resolve the memset (r1, r3-byte) dynamic effect."""
     base, size = state.get("r1"), state.get("r3")
     if base is None:
-        return ("unknown", "unknown", "unknown")
+        return _absent_arg_effects(consumer, facts, "r1", pc)
     domain, at = _resolve_effect_base(base)
     if domain == "clean":
         return ("clean", "clean", "clean")

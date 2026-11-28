@@ -74,6 +74,17 @@ class TestCentralCallWriteEffects(unittest.TestCase):
             after = made.step(1, state)
             self.assertIn(("owned_word", 77, 0, 8), after,
                           "disjoint stack effect arg must keep owned facts")
+        with self.subTest(target="p11_decode_params", arg="owned-precise"):
+            made = consumer("_OwnedCaller", "call -0x1",
+                            {1: "p11_decode_params"}, helper=False)
+            state = {("owned_word", 77, 0, 8): ("scalar", 6, 64),
+                     ("owned_word", 77, 32, 8): ("scalar", 6, 64),
+                     "r4": ("owned", 77, 0), "r10": ("stack", 0)}
+            after = made.step(1, state)
+            self.assertNotIn(("owned_word", 77, 0, 8), after,
+                             "listed owned effect kept its footprint")
+            self.assertIn(("owned_word", 77, 32, 8), after,
+                          "listed owned effect killed disjoint words")
 
     def test_owned_bad_size_kills(self):
         # Unknown size is unknown size: negative, zero, huge and
@@ -92,12 +103,15 @@ class TestCentralCallWriteEffects(unittest.TestCase):
             with self.subTest(size=size, pin="huge/absent already kill"):
                 made = consumer("_OwnedCaller", "call 0x70")
                 state = {("owned_word", 77, 0, 8): ("scalar", 6, 64),
+                         ("owned_word", 78, 0, 8): ("scalar", 6, 64),
                          "r1": ("owned", 77, 0), "r10": ("stack", 0)}
                 if size is not None:
                     state["r2"] = size
                 after = made.step(1, state)
                 self.assertNotIn(("owned_word", 77, 0, 8), after,
                                  f"size {size} must keep killing owned facts")
+                self.assertNotIn(("owned_word", 78, 0, 8), after,
+                                 f"size {size} must kill every row")
 
     def test_memset_absent_dst_kills_owned(self):
         # Memset with an unresolved destination may write any owned
@@ -194,6 +208,53 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                      "r1": ("event", 0), "r10": ("stack", 0)}
             with self.assertRaisesRegex(RuntimeError, "tail output boundary"):
                 made.step(1, state)
+
+    def test_closed_summaries_resolve_stated_output(self):
+        # Closed summaries resolve through the central model: no
+        # output keeps everything; a stated output resolves
+        # exactly like a listed effect.
+        with self.subTest(output="none"):
+            made = consumer("_SeedCaller", "call -0x1",
+                            {1: "synth_closed"}, helper=False)
+            made.closed_callees = {"synth_closed": {"output": None}}
+            state = {("stack", -64, 8): ("constant", 1),
+                     ("owned_word", 77, 0, 8): ("scalar", 6, 64),
+                     ("event_slot",): ("low", ("uprobe", "synth")),
+                     "r1": ("stack", -64), "r10": ("stack", 0)}
+            after = made.step(1, state)
+            self.assertIn(("stack", -64, 8), after)
+            self.assertIn(("owned_word", 77, 0, 8), after)
+            self.assertIn(("event_slot",), after)
+        with self.subTest(output="stack"):
+            made = consumer("_SeedCaller", "call -0x1",
+                            {1: "synth_closed"}, helper=False)
+            made.closed_callees = {"synth_closed": {"output": ("r1", 16)}}
+            state = {("stack", -64, 8): ("constant", 1),
+                     ("stack", -128, 8): ("constant", 2),
+                     "r1": ("stack", -64), "r10": ("stack", 0)}
+            after = made.step(1, state)
+            self.assertNotIn(("stack", -64, 8), after)
+            self.assertIn(("stack", -128, 8), after)
+
+    def test_remove_retires_row_content_proof_side(self):
+        # Row death retires proof-side: remove and remove_reason
+        # clear liveness and purge the row's owned words (a stale
+        # word could otherwise prune a live path).
+        for target in ("p11_owner_start_remove",
+                       "p11_owner_start_remove_reason"):
+            with self.subTest(target=target):
+                made = consumer("_OwnedCaller", "call -0x1",
+                                {1: target}, helper=False)
+                made.proof = CHECKER["SinkProof"](
+                    6, 0, True, ("owned", 77, 0))
+                state = {("owned_word", 77, 0, 8): ("scalar", 6, 64),
+                         ("live", 77): True,
+                         "r7": ("owned", 77, 0), "r10": ("stack", 0)}
+                after = made.step(1, state)
+                self.assertNotIn(("live", 77), after,
+                                 f"{target} kept liveness")
+                self.assertNotIn(("owned_word", 77, 0, 8), after,
+                                 f"{target} kept row content")
 
     def test_pure_and_resolved_shapes_keep_facts(self):
         # Controls: the fail-closed model keeps what it proves

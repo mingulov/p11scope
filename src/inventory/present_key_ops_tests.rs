@@ -3226,10 +3226,7 @@ fn provider_mechanism_rows_sort_by_slot_mechanism_caller() {
         .provider_observations
         .as_mut()
         .expect("observations")
-        .mechanisms = vec![
-        info_mechanism_row(0, 0, 2),
-        info_mechanism_row(1, 0, 1),
-    ];
+        .mechanisms = vec![info_mechanism_row(0, 0, 2), info_mechanism_row(1, 0, 1)];
     let verbose = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Verbose);
     let lines: Vec<&str> = verbose
         .lines()

@@ -59883,11 +59883,14 @@ fn refresh_queue_full_consumed_selection_record_with_exit_files_live_loss() {
     record.pid_tgid = u64::from(pid) << 32;
     record.binding_id = 7;
     record.hook_ts_ns = 5_000;
-    let outcome = engine.process_selection_record(&QueuedDiscoveryRecord {
-        record,
-        terminal_owner: None,
-        terminal_exports: Vec::new(),
-    });
+    let outcome = engine
+        .process_selection_lowering(
+            &record,
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
     assert_eq!(
         outcome,
         DiscoveryRecordOutcome::Rejected(RecordRejection::SelectionUnattributed)

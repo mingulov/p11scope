@@ -19145,10 +19145,46 @@ impl Engine {
     /// the collected finish), and the member must still be reachable — a
     /// retained view (its owed refresh re-requests) or a live pid the pass
     /// cursor re-lists. Fail-closed: anything else is dropped work.
-    fn refused_refresh_retryable(&self, pid: u32, _record_hook_ts_ns: Option<u64>) -> bool {
-        self.collected_finish_actions.is_none()
-            && (self.views.iter().any(|view| view.pid() == pid)
-                || self.proc_root.join(pid.to_string()).exists())
+    /// Whether a recorded leader exit proves the generation behind a
+    /// viewless record ended: some ledger exit for `pid` at or after the
+    /// record's hook. Same clock (both BPF ktime) and same pid domain
+    /// (both ring-attributed), so the ordering is sound; a live pid
+    /// beside such an exit is a successor, never the record's owner.
+    fn recorded_exit_at_or_after(&self, pid: u32, hook_ts_ns: u64) -> bool {
+        self.unmatched_leader_exit_events
+            .range((pid, hook_ts_ns)..=(pid, u64::MAX))
+            .next()
+            .is_some()
+    }
+
+    /// Whether a refresh refused at a full queue is retried by a later
+    /// pass without a fresh record: some later service pass must run (not
+    /// the collected finish), and the member must still be reachable —
+    /// a retained view of the SAME generation (its owed refresh
+    /// re-requests; a dead original under a reused pid is dropped work,
+    /// never retried) or a live pid the pass cursor re-lists whose
+    /// record predates no recorded exit (an exit at or after the hook
+    /// proves the record's generation ended, so the live pid is a
+    /// successor). Fail-closed: anything else is dropped work.
+    fn refused_refresh_retryable(&self, pid: u32, record_hook_ts_ns: Option<u64>) -> bool {
+        if self.collected_finish_actions.is_some() {
+            return false;
+        }
+        // A retained view anchors the member's generation: only the
+        // same generation (pin-verified) keeps its owed refresh.
+        if self.views.iter().any(|view| view.pid() == pid) {
+            return self
+                .views
+                .iter()
+                .any(|view| view.pid() == pid && view.still_the_same());
+        }
+        if !self.proc_root.join(pid.to_string()).exists() {
+            return false;
+        }
+        match record_hook_ts_ns {
+            Some(hook) if self.recorded_exit_at_or_after(pid, hook) => false,
+            _ => true,
+        }
     }
 
     fn clear_refresh_for_view(&mut self, view: ProcessViewId, pid: u32) {

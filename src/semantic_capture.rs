@@ -999,9 +999,10 @@ pub(crate) struct TickReport {
     /// refused endpoint.
     pub(crate) reload_shed: u32,
     /// Take-requested refresh interests shed by this tick: stale
-    /// endpoints consumed plus requeues refused on a full or contended
-    /// queue. Saturating u32; the batch carries it to a typed gap at
-    /// stage time. Never silent loss.
+    /// endpoints consumed, bindings moved or custody lost mid-cadence,
+    /// plus requeues refused on a full or contended queue. Saturating
+    /// u32; the batch carries it to a typed gap at stage time. Never
+    /// silent loss.
     pub(crate) take_refresh_shed: u32,
     /// Guard signals for the Joint no-progress tripwire: scans attempted
     /// for awaited keys this tick (joined-refresh scans excluded), whether
@@ -2593,6 +2594,10 @@ impl SemanticCapture {
                 let Some((endpoint, pin)) = self.refresh_binding(io, key, interest) else {
                     self.take_refresh_counts.dropped =
                         self.take_refresh_counts.dropped.saturating_add(1);
+                    // A stale pick is permanent loss of a queued
+                    // interest: count it toward the typed shed total
+                    // like the tick drain does, never only diagnostic.
+                    report.take_refresh_shed = report.take_refresh_shed.saturating_add(1);
                     break;
                 };
                 self.take_refresh_held = Some(HeldRefresh {
@@ -2656,10 +2661,17 @@ impl SemanticCapture {
     }
 
     /// Release a held interest back to the queue for a later step; a
-    /// full or contended queue consumes it (counted).
-    fn release_refresh(&mut self, key: (u64, u64, u32), interest: RefreshInterest) {
+    /// full or contended queue consumes it (counted toward the typed
+    /// shed total like the tick drain's requeue site).
+    fn release_refresh(
+        &mut self,
+        key: (u64, u64, u32),
+        interest: RefreshInterest,
+        report: &mut TickReport,
+    ) {
         if !self.requeue_refresh_interest(key, interest) {
             self.take_refresh_counts.dropped = self.take_refresh_counts.dropped.saturating_add(1);
+            report.take_refresh_shed = report.take_refresh_shed.saturating_add(1);
         }
     }
 
@@ -2694,10 +2706,15 @@ impl SemanticCapture {
     /// audit applies it) or a join too large for a cadence pass (its
     /// joined sweep re-observes the key). No further cadence I/O until
     /// the tick's audit runs; the interest is requeued for it.
-    fn defer_refresh_audit(&mut self, key: (u64, u64, u32), interest: RefreshInterest) {
+    fn defer_refresh_audit(
+        &mut self,
+        key: (u64, u64, u32),
+        interest: RefreshInterest,
+        report: &mut TickReport,
+    ) {
         self.take_refresh_audit_deferred = true;
         self.take_refresh_counts.deferred = self.take_refresh_counts.deferred.saturating_add(1);
-        self.release_refresh(key, interest);
+        self.release_refresh(key, interest, report);
     }
 
     /// Whether a carried scan is still the router's and attachment's
@@ -2707,6 +2724,7 @@ impl SemanticCapture {
         io: &impl CaptureIo,
         held: &HeldRefresh,
         scanned: &ScannedRefresh,
+        report: &mut TickReport,
     ) -> bool {
         if Revised::revision(&self.router) == scanned.router
             && io.attachment_revision() == scanned.session
@@ -2714,7 +2732,7 @@ impl SemanticCapture {
             return true;
         }
         self.take_refresh_counts.restarts = self.take_refresh_counts.restarts.saturating_add(1);
-        self.release_refresh(held.key, held.interest);
+        self.release_refresh(held.key, held.interest, report);
         false
     }
 
@@ -2779,7 +2797,7 @@ impl SemanticCapture {
                     None => RefreshStage::PreAudit { walk },
                     Some(true) => RefreshStage::Readback { next: 0, session },
                     Some(false) => {
-                        self.defer_refresh_audit(held.key, held.interest);
+                        self.defer_refresh_audit(held.key, held.interest, report);
                         return RefreshFlow::Done;
                     }
                 };
@@ -2833,12 +2851,19 @@ impl SemanticCapture {
                 if !self.refresh_binding_holds(io, held) {
                     self.take_refresh_counts.dropped =
                         self.take_refresh_counts.dropped.saturating_add(1);
+                    // A binding that moved mid-cadence permanently loses
+                    // its queued interest: count it toward the typed
+                    // shed total, never only diagnostic.
+                    report.take_refresh_shed = report.take_refresh_shed.saturating_add(1);
                     return RefreshFlow::Done;
                 }
                 *budget -= 1;
                 if !io.custody(&held.pin) {
                     self.take_refresh_counts.dropped =
                         self.take_refresh_counts.dropped.saturating_add(1);
+                    // Lost custody loses the queued interest with it:
+                    // count it toward the typed shed total.
+                    report.take_refresh_shed = report.take_refresh_shed.saturating_add(1);
                     return RefreshFlow::Done;
                 }
                 held.stage = RefreshStage::Bracket { session };
@@ -2857,6 +2882,10 @@ impl SemanticCapture {
                 if !self.refresh_binding_holds(io, held) {
                     self.take_refresh_counts.dropped =
                         self.take_refresh_counts.dropped.saturating_add(1);
+                    // A binding that moved before the scan permanently
+                    // loses its queued interest: count it toward the
+                    // typed shed total, never only diagnostic.
+                    report.take_refresh_shed = report.take_refresh_shed.saturating_add(1);
                     return RefreshFlow::Done;
                 }
                 let now = io.now();
@@ -2894,7 +2923,7 @@ impl SemanticCapture {
                 // key waits for a later step.
                 if io.now() >= attempt_deadline {
                     self.refuse_refresh_scan(&job, ImageQueryRefusal::Deadline, report);
-                    self.release_refresh(held.key, held.interest);
+                    self.release_refresh(held.key, held.interest, report);
                     return RefreshFlow::Done;
                 }
                 held.stage = RefreshStage::PostAudit {
@@ -2911,7 +2940,7 @@ impl SemanticCapture {
                 };
             }
             RefreshStage::PostAudit { scanned, mut walk } => {
-                if !self.refresh_scan_current(io, held, &scanned) {
+                if !self.refresh_scan_current(io, held, &scanned, report) {
                     return RefreshFlow::Done;
                 }
                 *budget -= 1;
@@ -2922,13 +2951,13 @@ impl SemanticCapture {
                     }
                     Some(true) => {}
                     Some(false) => {
-                        self.defer_refresh_audit(held.key, held.interest);
+                        self.defer_refresh_audit(held.key, held.interest, report);
                         return RefreshFlow::Done;
                     }
                 }
                 if io.now() >= scanned.job.deadline {
                     self.refuse_refresh_scan(&scanned.job, ImageQueryRefusal::Deadline, report);
-                    self.release_refresh(held.key, held.interest);
+                    self.release_refresh(held.key, held.interest, report);
                     return RefreshFlow::Done;
                 }
                 if let Err(refusal) = scanned.result {
@@ -2938,7 +2967,7 @@ impl SemanticCapture {
                 held.stage = RefreshStage::Storage(scanned);
             }
             RefreshStage::Storage(mut scanned) => {
-                if !self.refresh_scan_current(io, held, &scanned) {
+                if !self.refresh_scan_current(io, held, &scanned, report) {
                     return RefreshFlow::Done;
                 }
                 *budget -= 1;
@@ -2957,7 +2986,7 @@ impl SemanticCapture {
                 if before.is_some() && after.is_some() && before != after {
                     self.take_refresh_counts.restarts =
                         self.take_refresh_counts.restarts.saturating_add(1);
-                    self.release_refresh(held.key, held.interest);
+                    self.release_refresh(held.key, held.interest, report);
                     return RefreshFlow::Done;
                 }
                 scanned.storage = after;
@@ -2968,7 +2997,7 @@ impl SemanticCapture {
                 };
             }
             RefreshStage::Target(mut scanned) => {
-                if !self.refresh_scan_current(io, held, &scanned) {
+                if !self.refresh_scan_current(io, held, &scanned, report) {
                     return RefreshFlow::Done;
                 }
                 *budget -= 1;
@@ -2976,12 +3005,12 @@ impl SemanticCapture {
                 held.stage = RefreshStage::Accept(scanned);
             }
             RefreshStage::Accept(scanned) => {
-                if !self.refresh_scan_current(io, held, &scanned) {
+                if !self.refresh_scan_current(io, held, &scanned, report) {
                     return RefreshFlow::Done;
                 }
                 if io.now() >= scanned.job.deadline {
                     self.refuse_refresh_scan(&scanned.job, ImageQueryRefusal::Deadline, report);
-                    self.release_refresh(held.key, held.interest);
+                    self.release_refresh(held.key, held.interest, report);
                     return RefreshFlow::Done;
                 }
                 let Ok(proof) = &scanned.result else {
@@ -3000,7 +3029,7 @@ impl SemanticCapture {
                     .saturating_add(self.router.pending_len());
                 let cost = units.div_ceil(REFRESH_STRIDE).max(1);
                 if cost > REFRESH_ACCEPT_CREDITS {
-                    self.defer_refresh_audit(held.key, held.interest);
+                    self.defer_refresh_audit(held.key, held.interest, report);
                     return RefreshFlow::Done;
                 }
                 if *budget < cost {

@@ -1345,7 +1345,7 @@ pub(crate) struct RawJointQuantum {
     _charge: ResourceLease,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RawQuantumRefusal {
     Capacity,
     H0Active,
@@ -1397,6 +1397,55 @@ impl RawQuantumRefusal {
             Self::Cut(_) => "Cut",
             Self::Cursor(_) => "Cursor",
             Self::Fault(_) => "Fault",
+        }
+    }
+
+    /// Whether this refusal names load pressure rather than a broken
+    /// invariant: the overload allowlist the terminal cause reads. Only
+    /// resource exhaustion and the transient staging-contention family
+    /// (shutdown/preflight races, pending-return timing) type as
+    /// overload; every ownership, cursor, sequencing and proof refusal
+    /// stays internal (rc=1) even with observed calls. Exhaustive by
+    /// construction: a new variant must pick a side here.
+    pub(crate) fn is_overload_shaped(&self) -> bool {
+        match self {
+            // Resource exhaustion under load: pressure, not breakage.
+            Self::Capacity | Self::Allocation | Self::Resource(_) => true,
+            Self::Ledger(super::LedgerRefusal::Full) => true,
+            // Transient staging contention: the stopped-adapter
+            // shutdown race (the tip-loaded witness), preflight races
+            // under concurrent quanta, and unreleasable-pending-return
+            // lifecycle timing. The re-arm recovers each with counted
+            // gaps. The pure-invariant Admission sites (same-input
+            // pointer mismatch) are unconstructible through the stage
+            // path, so they cannot reach this classifier from staging.
+            Self::Admission => true,
+            // Ownership: the batch/quantum/producers disagree about
+            // whose data this is. Never pressure.
+            Self::ForeignDescriptors
+            | Self::ForeignDrain
+            | Self::ForeignCapture
+            | Self::ForeignLedger
+            | Self::Ledger(super::LedgerRefusal::ReplayRefused)
+            | Self::DrainUnbound => false,
+            // State-machine and sequencing invariants: H0 still
+            // active or undelivered, exhausted identity, bad limit,
+            // stale frontier, disposition/cut/cursor mismatch,
+            // undisposed H3, stale closure, stopped sequencing, fault
+            // reads. Each means an expectation broke, not that load
+            // spiked.
+            Self::H0Active
+            | Self::H0Undelivered
+            | Self::IdentityExhausted
+            | Self::InvalidLimit
+            | Self::StaleFrontier
+            | Self::DispositionMismatch
+            | Self::H3Undisposed
+            | Self::ClosureStale
+            | Self::Stopped
+            | Self::Cut(_)
+            | Self::Cursor(_)
+            | Self::Fault(_) => false,
         }
     }
 }
@@ -3344,6 +3393,75 @@ mod tests {
             crate::semantics_objects::journal::JournalLimits::policy(),
             StagingLedger::with_resources(pool.reserver()),
         )
+    }
+
+    /// The overload allowlist, pinned per refusal: resource exhaustion
+    /// and transient staging contention type as overload; every
+    /// ownership, cursor, sequencing and proof refusal stays internal.
+    /// The classifier match is exhaustive, so a new variant fails to
+    /// compile until it picks a side; this table then pins the choice.
+    #[test]
+    fn raw_quantum_refusal_overload_shape_table() {
+        use crate::semantics_edge::resources::SemanticResourceRefusal;
+        let resource = RawQuantumRefusal::Resource(SemanticResourceRefusal {
+            limit_bytes: 1,
+            requested_bytes: 2,
+        });
+        let cases: &[(RawQuantumRefusal, bool)] = &[
+            (RawQuantumRefusal::Capacity, true),
+            (RawQuantumRefusal::Allocation, true),
+            (resource, true),
+            (
+                RawQuantumRefusal::Ledger(
+                    crate::semantics_objects::journal::ledger::LedgerRefusal::Full,
+                ),
+                true,
+            ),
+            (RawQuantumRefusal::Admission, true),
+            (RawQuantumRefusal::ForeignDescriptors, false),
+            (RawQuantumRefusal::ForeignDrain, false),
+            (RawQuantumRefusal::ForeignCapture, false),
+            (RawQuantumRefusal::ForeignLedger, false),
+            (
+                RawQuantumRefusal::Ledger(
+                    crate::semantics_objects::journal::ledger::LedgerRefusal::ReplayRefused,
+                ),
+                false,
+            ),
+            (RawQuantumRefusal::DrainUnbound, false),
+            (RawQuantumRefusal::H0Active, false),
+            (RawQuantumRefusal::H0Undelivered, false),
+            (RawQuantumRefusal::IdentityExhausted, false),
+            (RawQuantumRefusal::InvalidLimit, false),
+            (RawQuantumRefusal::StaleFrontier, false),
+            (RawQuantumRefusal::DispositionMismatch, false),
+            (RawQuantumRefusal::H3Undisposed, false),
+            (RawQuantumRefusal::ClosureStale, false),
+            (RawQuantumRefusal::Stopped, false),
+            (
+                RawQuantumRefusal::Cut(crate::semantics_objects::journal::BirthCutRefusal::Gap),
+                false,
+            ),
+            (
+                RawQuantumRefusal::Cursor(crate::events::EventsCutRefusal::Exhausted),
+                false,
+            ),
+            (
+                RawQuantumRefusal::Fault(
+                    crate::semantics_objects::journal::FaultReadError::Unreadable,
+                ),
+                false,
+            ),
+        ];
+        assert_eq!(cases.len(), 23, "one row per refusal variant");
+        for (refusal, overload) in cases {
+            assert_eq!(
+                refusal.is_overload_shaped(),
+                *overload,
+                "overload shape of {}",
+                refusal.code()
+            );
+        }
     }
 
     #[test]

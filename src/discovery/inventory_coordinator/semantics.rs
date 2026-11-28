@@ -2969,6 +2969,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 budget: None,
                 units: None,
             });
+            // The batch drops before the stage drain: take its carried
+            // shed here or the count vanishes with it.
+            let domain = batch.domain();
+            let take_shed = batch.take_refresh_shed();
+            self.record_take_refresh_shed(domain, take_shed);
             self.stash_drop_shed(&batch, "ended_domain");
             self.publish_refused_batch_negatives(batch);
             return;
@@ -2992,6 +2997,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 budget: None,
                 units: None,
             });
+            // The batch drops before the stage drain and outside any
+            // same-domain namespace: disclose its carried shed bare
+            // (never into the retained domain's total, never silent).
+            let take_shed = batch.take_refresh_shed();
+            self.record_take_refresh_shed(domain, take_shed);
             return;
         }
         let backpressure = namespace.pending_semantic.is_some();
@@ -3102,21 +3112,34 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if shed == 0 {
             return;
         }
-        let namespace = self
+        // Only a live same-domain namespace continues the cumulative
+        // total: never recreate one for a retired domain, and never
+        // fold foreign shed into another domain's total. Without one,
+        // the count still discloses immediately, bare.
+        let cumulative = self
             .semantic_finalizer
-            .get_or_insert_with(|| SessionFinalizerState::new(domain));
-        debug_assert_eq!(namespace.domain, domain);
-        namespace.take_refresh_shed = namespace.take_refresh_shed.saturating_add(u64::from(shed));
-        let cumulative = namespace.take_refresh_shed;
+            .as_mut()
+            .filter(|state| state.domain == domain)
+            .map(|state| {
+                state.take_refresh_shed = state.take_refresh_shed.saturating_add(u64::from(shed));
+                state.take_refresh_shed
+            });
+        let reason = match cumulative {
+            Some(cumulative) => format!(
+                "{shed} queued refresh interests shed at the take boundary (stale, moved or \
+                 requeue-refused; {cumulative} shed this capture)"
+            ),
+            None => format!(
+                "{shed} queued refresh interests shed at the take boundary (stale, moved or \
+                 requeue-refused; batch dropped without a live namespace)"
+            ),
+        };
         self.registry.record_gap(RegistryGap {
             caller: None,
             module: None,
             pid: None,
             subject: "refresh interests shed".into(),
-            reason: format!(
-                "{shed} queued refresh interests shed at the take boundary (stale or \
-                 requeue-refused; {cumulative} shed this capture)"
-            ),
+            reason,
             budget: None,
             units: None,
         });
@@ -6040,6 +6063,138 @@ mod finalizer_history_tests {
                 1
             )],
             "the drop shed keeps its drop label"
+        );
+    }
+
+    fn shed_test_batch(domain: NativeDomainId, shed: u32) -> SemanticBatch {
+        let mut report = TickReport::scripted(Vec::new(), Vec::new());
+        report.take_refresh_shed = shed;
+        SemanticBatch::from_tick_report(domain, report, Vec::new(), 130).unwrap()
+    }
+
+    fn take_shed_gap_reasons(coordinator: &InventoryCoordinator<OsProcessSource>) -> Vec<String> {
+        coordinator
+            .registry()
+            .gaps()
+            .iter()
+            .filter(|gap| gap.subject == "refresh interests shed")
+            .map(|gap| gap.reason.clone())
+            .chain(
+                coordinator
+                    .registry()
+                    .staged_scope_gaps_for_test()
+                    .into_iter()
+                    .filter(|(subject, _)| subject == "refresh interests shed")
+                    .map(|(_, reason)| reason),
+            )
+            .collect()
+    }
+
+    #[test]
+    fn stage_ended_domain_drop_records_take_refresh_shed() {
+        // A batch refused for an ended domain drops before the stage
+        // drain: its carried shed still records immediately, into the
+        // live same-domain namespace when one stands.
+        let (mut coordinator, _lane, domain) = drop_test_lanes();
+        coordinator.semantic_finalizer = Some(SessionFinalizerState::new(domain));
+        coordinator.refused_semantic_domains.insert(domain);
+        coordinator.stage_semantic_batch(shed_test_batch(domain, 3));
+        assert_eq!(
+            take_shed_gap_reasons(&coordinator),
+            vec![
+                "3 queued refresh interests shed at the take boundary (stale, moved or \
+                  requeue-refused; 3 shed this capture)"
+                    .to_string()
+            ],
+            "the ended-domain drop discloses its shed"
+        );
+    }
+
+    #[test]
+    fn stage_foreign_drop_records_take_refresh_shed_bare() {
+        // A foreign batch drops before the stage drain and outside any
+        // same-domain namespace: its carried shed discloses bare
+        // (never into the retained domain's total, never silent).
+        let (mut coordinator, _lane, domain) = drop_test_lanes();
+        coordinator.semantic_finalizer = Some(SessionFinalizerState::new(domain));
+        let foreign = NativeDomainId::mint();
+        assert_ne!(foreign, domain);
+        coordinator.stage_semantic_batch(shed_test_batch(foreign, 2));
+        assert_eq!(
+            take_shed_gap_reasons(&coordinator),
+            vec![
+                "2 queued refresh interests shed at the take boundary (stale, moved or \
+                  requeue-refused; batch dropped without a live namespace)"
+                    .to_string()
+            ],
+            "the foreign drop discloses its shed bare"
+        );
+    }
+
+    #[test]
+    fn stage_backpressure_drop_records_take_refresh_shed() {
+        // The stage drain runs before the backpressure check, so a
+        // backpressure-dropped batch records its carried shed
+        // immediately instead of losing it with the batch.
+        let (mut coordinator, _lane, domain) = drop_test_lanes();
+        let occupying = SemanticBatch::scripted(domain, Vec::new(), 120);
+        coordinator.stage_semantic_batch(occupying);
+        coordinator.stage_semantic_batch(shed_test_batch(domain, 4));
+        assert_eq!(
+            take_shed_gap_reasons(&coordinator),
+            vec![
+                "4 queued refresh interests shed at the take boundary (stale, moved or \
+                  requeue-refused; 4 shed this capture)"
+                    .to_string()
+            ],
+            "the backpressure drop discloses its shed"
+        );
+    }
+
+    #[test]
+    fn finalize_no_lane_drop_keeps_recorded_take_shed() {
+        // Staged batches are drained at stage-in, so a no-lane
+        // finalize drop carries nothing new: exactly the stage-time
+        // row stands, neither doubled nor lost.
+        let (mut coordinator, _lane, domain) = drop_test_lanes();
+        coordinator.stage_semantic_batch(shed_test_batch(domain, 3));
+        coordinator.finalize_semantic_batches(None);
+        assert_eq!(
+            take_shed_gap_reasons(&coordinator).len(),
+            1,
+            "the no-lane drop adds no row and loses none"
+        );
+    }
+
+    #[test]
+    fn abandon_stranded_batch_keeps_recorded_take_shed() {
+        // Same invariant at abandon: the staged batch was drained at
+        // stage-in, so abandoning it records nothing further.
+        let (mut coordinator, mut lane, domain) = drop_test_lanes();
+        coordinator.stage_semantic_batch(shed_test_batch(domain, 3));
+        coordinator.abandon_stranded_semantic_batches(&mut lane);
+        assert_eq!(
+            take_shed_gap_reasons(&coordinator).len(),
+            1,
+            "the abandon drop adds no row and loses none"
+        );
+    }
+
+    #[test]
+    fn prepare_ended_domain_drop_keeps_recorded_take_shed() {
+        // A batch staged while live (shed recorded) but finalized
+        // after its domain ended: preparation sees a drained batch,
+        // so exactly the stage-time row stands.
+        let (mut coordinator, mut lane, domain) = drop_test_lanes();
+        coordinator.stage_semantic_batch(shed_test_batch(domain, 3));
+        coordinator.refused_semantic_domains.insert(domain);
+        coordinator
+            .commit_batch_with_semantics(false, Some(&mut lane))
+            .unwrap();
+        assert_eq!(
+            take_shed_gap_reasons(&coordinator).len(),
+            1,
+            "the prepare drop adds no row and loses none"
         );
     }
 

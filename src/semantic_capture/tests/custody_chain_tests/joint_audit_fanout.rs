@@ -260,6 +260,9 @@ struct FinishMachineFixture {
     /// and observe byte-identical behavior.
     stop_disclosures: Vec<ReloadNotExcludedReport>,
     stop_snapshots: (u64, u64),
+    /// F2 arm for take-refresh shed: the armed stop report carries
+    /// shed interests. Default-off like the quadrant above.
+    stop_take_shed: u32,
 }
 
 struct FinishStopObservation {
@@ -505,6 +508,11 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
             let (continued, joined) = std::mem::take(&mut finish.stop_snapshots);
             report.continued_across_global = report.continued_across_global.max(continued);
             report.joined_across_global = report.joined_across_global.max(joined);
+        }
+        if finish.stop_take_shed != 0 {
+            report.take_refresh_shed = report
+                .take_refresh_shed
+                .saturating_add(std::mem::take(&mut finish.stop_take_shed));
         }
         finish.stops += 1;
         finish.at_stop = Some(FinishStopObservation {
@@ -1828,6 +1836,7 @@ impl MachineScene {
             at_stop: None,
             stop_disclosures: Vec::new(),
             stop_snapshots: (0, 0),
+            stop_take_shed: 0,
         });
     }
 
@@ -3000,6 +3009,73 @@ fn joint_collected_stop_report_drains_stop_disclosures_into_the_ledger() {
         gaps.iter()
             .all(|gap| gap.subject != "reload disclosure identities shed"),
         "no shed on a fresh ledger: {gaps:?}"
+    );
+}
+
+/// Take-shed half of the stop-union composition: an armed stop report
+/// carrying shed interests unions into the staged batch, and the
+/// take+drain records exactly that contribution as the typed gap.
+/// Without the stop-site drain the count would strand in the batch.
+#[test]
+fn joint_collected_stop_report_records_stop_take_shed_as_gap() {
+    use crate::discovery::engine::inventory_coordinator::JointCommitProgress;
+    use crate::inventory_semantics::JointServiceProgress;
+
+    let mut fixture = MachineScene::new(1);
+    fixture.prime(1);
+    fixture.scene.push(std::process::id(), 0, "C_SignInit", 2);
+    fixture.published_labeled("Finish quiet-prefix Init", None);
+    assert_eq!(fixture.reduced(), [2]);
+    assert_eq!(fixture.scene.drain.source_mut().remaining(), 0);
+    for _ in 0..3 {
+        let progress = fixture.service(1024).unwrap();
+        assert_eq!(progress, JointServiceProgress::Pending);
+    }
+    fixture.enable_finish_fixture(Vec::new());
+    // Arm the shedding stop: two shed interests, nothing else.
+    {
+        let armed = fixture.finish.as_mut().expect("finish fixture enabled");
+        armed.stop_take_shed = 2;
+    }
+    fixture.begin_finish().unwrap();
+    let mut saw_stop_ready = false;
+    let mut published = false;
+    for _ in 0..512 {
+        match fixture.poll_finish(1).unwrap() {
+            JointCommitProgress::Published(_) => {
+                published = true;
+                break;
+            }
+            JointCommitProgress::Pending => {
+                saw_stop_ready |= fixture.machine.finish_stop_ready_for_test();
+            }
+        }
+    }
+    assert!(published, "the armed finish publishes within its bound");
+    assert!(
+        saw_stop_ready,
+        "the armed finish runs the collected stop union"
+    );
+    let armed = fixture.finish.as_ref().expect("finish fixture enabled");
+    assert_eq!(armed.stops, 1, "exactly one H0 stop ran");
+    assert_eq!(
+        armed.stop_take_shed, 0,
+        "the armed shed must fire into the stop report"
+    );
+    // The stop's contribution lands in the typed gap, not stranded.
+    let coordinator = &fixture.scene.real.scene.coordinator;
+    let gaps = coordinator.registry().gaps();
+    let shed: Vec<_> = gaps
+        .iter()
+        .filter(|gap| gap.subject == "refresh interests shed")
+        .collect();
+    assert_eq!(shed.len(), 1, "exactly the stop shed row fires: {gaps:?}");
+    assert!(
+        shed[0]
+            .reason
+            .contains("2 queued refresh interests shed at the take boundary"),
+        "the row names the stop count: {}",
+        shed[0].reason
     );
 }
 
@@ -43251,6 +43327,142 @@ fn joint_seal_barrier_scan_yields_across_bounded_polls_when_clear() {
     assert!(
         frame.active_seal_for_test().is_none(),
         "a Future wait sets no active delivery"
+    );
+}
+
+/// INV-2 seal credit (N5): the same populated table through the
+/// machine entry. Each `seal_next_credited` call funds its barrier
+/// scan from a fresh 64-unit slice (at most 64 scan units per call,
+/// resuming across calls) while steps draw from the shared pool, at
+/// most one per call; the scan still visits every staged row once.
+#[test]
+fn joint_seal_credited_scan_takes_fresh_64_unit_slice_per_call() {
+    use crate::semantics_objects::journal::SealWait;
+    use crate::semantics_objects::journal::tests::abandon_bytes;
+    use p11scope_ebpf_common::object_journal::JOURNAL_REASON_SYNC_RETURN_RESULT_LOST;
+
+    let mut fixture = CanonicalFanoutScene::prior_sealed();
+    let (target, pid) = fixture.replay_target();
+    let (open, ordinary) =
+        fixture
+            .scene
+            .encoded_with_rv(pid, 0, "C_SignUpdate", 2, pkcs11_types::CkRv::PENDING.0);
+    let (held, complete) = fixture.scene.encoded(pid, 0, "C_SignInit", 3);
+    let image = fixture
+        .scene
+        .real
+        .scene
+        .coordinator
+        .semantic_bindings()
+        .get(target.caller())
+        .unwrap()
+        .image();
+    let mut abandon = abandon_bytes(
+        u64::from(pid),
+        2,
+        JOURNAL_REASON_SYNC_RETURN_RESULT_LOST,
+        (image.task_cookie, image.exec_id),
+    );
+    abandon[24..32].copy_from_slice(&open[24..32]);
+    abandon[48..52].copy_from_slice(&open[104..108]);
+    abandon[56..64].copy_from_slice(&open[48..56]);
+    let source = fixture.scene.drain.source_mut();
+    source.push_record(open.to_vec());
+    source.push_record(ordinary[24..392].to_vec());
+    source.push_record(abandon.to_vec());
+    source.push_record(held.to_vec());
+    source.push_record(complete.to_vec());
+    let mut frame = fixture.audited(2, 2, &BirthFault);
+    assert!(
+        frame.failure_for_test().is_none(),
+        "clean audit: {:?}",
+        frame.failure_for_test()
+    );
+    fixture
+        .scene
+        .real
+        .scene
+        .coordinator
+        .joint_capture_mut()
+        .adapter_mut()
+        .populate_foreign_open_rows_for_test(97);
+    let h0 = fixture.scene.real.h0.clone();
+    let mut births = NativeFrameBirths {
+        h0: &h0,
+        attached: &fixture.attached,
+        retained: &mut fixture.births,
+        seen: Vec::new(),
+        unreadable: false,
+    };
+    let mut ports = fixture
+        .scene
+        .real
+        .scene
+        .coordinator
+        .joint_frame_ports(&fixture.scene.producers)
+        .unwrap();
+    frame.bind_targets(&ports).unwrap();
+    let diagnosis = ports.read().1.adapter().seal_stage_diagnosis();
+    let total = diagnosis.open_staged as usize + diagnosis.refused_staged as usize;
+    assert!(
+        total > 64,
+        "the staging table holds past one credit of rows: {total}"
+    );
+    let baseline_visits = ports.read().1.adapter().barrier_row_visits_for_test();
+    let mut steps = 10_000usize;
+    let mut calls = 0;
+    loop {
+        assert!(calls < 64, "the bounded scan finishes within its polls");
+        let before_visits = ports.read().1.adapter().barrier_row_visits_for_test();
+        let before_units = ports.read().1.adapter().seal_scan_units_for_test();
+        let before_steps = steps;
+        let progress = frame.seal_next_credited(&mut ports, &mut births, &BirthFault, &mut steps);
+        calls += 1;
+        let visits = ports.read().1.adapter().barrier_row_visits_for_test() - before_visits;
+        let units = ports.read().1.adapter().seal_scan_units_for_test() - before_units;
+        let debited = before_steps - steps;
+        assert!(
+            visits <= units && units <= 64,
+            "call {calls} pays at most its 64-unit slice, one per row visited: {visits}/{units}"
+        );
+        assert!(
+            debited <= 1,
+            "call {calls} debits at most one step credit: {debited}"
+        );
+        if progress == Ok(QuantumSealProgress::AwaitFutureInput) {
+            assert_eq!(
+                debited, 1,
+                "the deciding call debits exactly one step credit for its advance"
+            );
+            break;
+        }
+        assert_eq!(
+            progress,
+            Ok(QuantumSealProgress::LocalPending),
+            "call {calls} yields with no seal decision"
+        );
+        assert_eq!(
+            units, 64,
+            "a yielding call spends its full 64-unit slice before yielding"
+        );
+        assert_eq!(
+            debited, 0,
+            "a yielding call advances nothing, so it debits no step"
+        );
+    }
+    assert!(
+        calls > 1,
+        "a populated table yields instead of one-shot deciding"
+    );
+    assert_eq!(
+        ports.read().1.adapter().barrier_row_visits_for_test() - baseline_visits,
+        total,
+        "the clear scan visits every staged row once across its calls"
+    );
+    assert_eq!(
+        ports.read().1.adapter().last_seal_wait(),
+        SealWait::AbandonReturnPending,
+        "the wait names its gate"
     );
 }
 

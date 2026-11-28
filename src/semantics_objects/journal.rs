@@ -4066,6 +4066,30 @@ impl JournalAdapter {
         true
     }
 
+    /// Tests-only late delivery: drop one open original's staged END,
+    /// so the delayed-END twin isolates that predicate (BEGIN
+    /// retained, ordinary return admitted, END not yet ingested).
+    /// False unless the entry exists with a staged END to drop.
+    #[cfg(test)]
+    pub(crate) fn pose_drop_staged_end_for_test(&mut self, native: JournalNativeKey) -> bool {
+        let Some(mut entry) = self.open.get_mut(&native) else {
+            return false;
+        };
+        if entry.end.is_none() {
+            return false;
+        }
+        entry.end = None;
+        true
+    }
+
+    /// Tests-only read of the physical return fence: the reserved
+    /// namespaces and their fenced return timestamps, so the
+    /// orphan-release twin pins the fence advance.
+    #[cfg(test)]
+    pub(crate) fn physical_return_floors_for_test(&self) -> BTreeMap<u64, u64> {
+        self.physical_return_floors.clone()
+    }
+
     /// Tests-only image disagreement: change one open original's image
     /// link without touching its BEGIN bytes (so its identity and every
     /// claim lookup still resolve), isolating the image checks.
@@ -8469,8 +8493,8 @@ pub(crate) enum PredecessorRetireOutcome {
     /// claim left the store with it and custody released.
     Retired,
     /// No exact retained original exists (a taint, void or disposal
-    /// already released it, or it converted): nothing for any seal to
-    /// wait on.
+    /// already released it, or it converted), and no delayed-END open
+    /// entry either: nothing for any seal to wait on.
     NothingRetained,
     /// The exact original is retained but the strict sole-claim
     /// retirement refused (pruned or ambiguous claims, a subject mark,
@@ -9366,6 +9390,16 @@ impl JournalAdapter {
             return PredecessorRetireOutcome::Orphaned;
         }
         let Some(entry) = self.retained_admission_entry(admitted) else {
+            // No exact original — but an open BEGIN whose END is merely
+            // delayed (algorithm-level late delivery) is still retained:
+            // its later terminal would meet an unclaimed entry and hold
+            // the successor seal. Route it to release, like any orphan.
+            if self
+                .retained_admission_entry_pending_end(admitted)
+                .is_some()
+            {
+                return PredecessorRetireOutcome::Orphaned;
+            }
             return PredecessorRetireOutcome::NothingRetained;
         };
         if entry.s1only_subject.is_some()
@@ -9401,12 +9435,16 @@ impl JournalAdapter {
     /// never attribute; the call itself reduces as plain S1 under the
     /// orphan gap (the caller retains it). Claims stay untouched: pruned
     /// claims are already gone, and ambiguous claims belong to the taint
-    /// that owns them. The entry carries its END, so no derived-absence
-    /// note is owed (no later terminal can arrive). Returns false,
-    /// leaving the store unchanged, unless every exactness guard holds:
-    /// the predecessor relation, the exact unconverted original, no
+    /// that owns them. A delayed-END entry releases the same way, plus
+    /// a derived-absence note for its still-arrivable terminal; a
+    /// completed END needs none (no later terminal can arrive). The
+    /// proved physical return is consumed through the shared return
+    /// fence. Returns false, leaving the store unchanged, unless every
+    /// exactness guard holds: the predecessor relation, the exact
+    /// unconverted original (END present or provably delayed), no
     /// subject mark (another admission's staging owns marked originals),
-    /// matching ledger custody, and the disposal gates (an
+    /// matching ledger custody, a reserved return-fence namespace with
+    /// an admitted return timestamp, and the disposal gates (an
     /// effect-neutral function with a return that leaves no lifecycle
     /// effect, as the unclaimable-original disposal).
     pub(crate) fn release_orphaned_predecessor_original(
@@ -9417,8 +9455,12 @@ impl JournalAdapter {
         if !self.predecessor_claimed(proof) {
             return false;
         }
-        let Some(entry) = self.retained_admission_entry(admitted) else {
-            return false;
+        let (entry, end_present) = match self.retained_admission_entry(admitted) {
+            Some(entry) => (entry, true),
+            None => match self.retained_admission_entry_pending_end(admitted) {
+                Some(entry) => (entry, false),
+                None => return false,
+            },
         };
         if entry.s1only_subject.is_some() {
             return false;
@@ -9449,9 +9491,33 @@ impl JournalAdapter {
             .expect("checked original")
             .invocation();
         let identity = identity_of_begin(&entry.begin);
+        // Consume the proved physical return through the shared fence
+        // before taking the entry: without a reserved namespace (or
+        // with no admitted return to fence with) the release refuses
+        // and the store is untouched.
+        let Some(return_ns) = admitted.journal_return_ns() else {
+            return false;
+        };
+        if !Self::advance_physical_return_floor(
+            &mut self.physical_return_floors,
+            identity.pid_tgid,
+            return_ns,
+        ) {
+            return false;
+        }
         let entry = self.take_open(native).expect("checked retained original");
         self.retained_member_dec(identity, RetainedMember::Open(native));
         self.ledger.release_h8open(entry.begin_ordinal);
+        if !end_present {
+            // The delayed terminal is still arrievable: record its
+            // expected absence so it disposes as fallout instead of
+            // tainting or stranding a later seal.
+            self.note_derived_absence(
+                entry.image,
+                (entry.begin.thread(), entry.begin.sequence()),
+                entry.function,
+            );
+        }
         true
     }
 
@@ -9511,6 +9577,49 @@ impl JournalAdapter {
             && !entry.end_converted
             && entry.abandon.is_none()
             && entry.corroborated_return.is_none()
+            && self
+                .resource_producers
+                .as_ref()
+                .is_some_and(|producers| resource.matches_producers(producers)))
+        .then_some(entry)
+    }
+
+    /// The admission's open entry when it matches on everything except
+    /// terminal completeness: BEGIN retained, END not yet ingested
+    /// (algorithm-level late delivery), unconverted, unabandoned, and
+    /// unclaimed. A corroborated ordinary return still counts: it makes
+    /// the entry terminal-blocking rather than terminal-waiting, so it
+    /// is the more urgent shape, never an excuse to ignore it. Unlike
+    /// [`Self::retained_admission_entry`], the END-agreement checks are
+    /// skipped (there is no END yet to agree with).
+    fn retained_admission_entry_pending_end(
+        &self,
+        admitted: &AdmittedInstanceCall,
+    ) -> Option<&OpenEntry> {
+        let (Some(origin), Some(resource), Some(fingerprint)) = (
+            admitted.collected_origin(),
+            admitted.joint_resource_origin(),
+            admitted.journal_call_fingerprint(),
+        ) else {
+            return None;
+        };
+        let entry = self.open.get(&resource.invocation())?;
+        if entry.end.is_some() {
+            return None;
+        }
+        (origin.position() == admitted.h0_ordinal()
+            && entry.collected_origin == Some(origin)
+            && entry.image == fingerprint.image
+            && fingerprint_names_shape(
+                &shape_of_entry(entry),
+                &fingerprint,
+                admitted.s1_facts().rv,
+            )
+            && entry.converted_ticket.is_none()
+            && entry.converted_for.is_none()
+            && entry.call_key.is_none()
+            && !entry.end_converted
+            && entry.abandon.is_none()
             && self
                 .resource_producers
                 .as_ref()
@@ -10161,6 +10270,26 @@ impl JournalAdapter {
             .and_then(|ordinals| ordinals.front().copied())
     }
 
+    /// Advance one physical namespace's return fence past a consumed
+    /// proved return. The single consumption point for normal claim
+    /// consumption and exact orphan release alike: a proved return
+    /// that leaves the store must fence stale begins on its thread,
+    /// across exec and native-ticket resets. False (fail closed, no
+    /// write) when the namespace was never reserved: only callers
+    /// holding proved returns call this. Takes the fence map, not the
+    /// adapter, so claim consumption can advance mid-borrow.
+    fn advance_physical_return_floor(
+        floors: &mut BTreeMap<u64, u64>,
+        pid_tgid: u64,
+        return_ns: u64,
+    ) -> bool {
+        let Some(floor) = floors.get_mut(&pid_tgid) else {
+            return false;
+        };
+        *floor = (*floor).max(return_ns);
+        true
+    }
+
     /// Consume one queued admission for a converted (or refused)
     /// call, returning its H0 ordinal. Every conversion holds a claim
     /// (attribution requires it, and coverage is checked before
@@ -10179,11 +10308,14 @@ impl JournalAdapter {
                 popped = ordinals.pop_front();
                 if let Some(claim) = popped {
                     self.claim_counts -= 1;
-                    let floor = self
-                        .physical_return_floors
-                        .get_mut(&identity.pid_tgid)
-                        .expect("physical namespace reserved before claim consumption");
-                    *floor = (*floor).max(claim.return_ns);
+                    assert!(
+                        Self::advance_physical_return_floor(
+                            &mut self.physical_return_floors,
+                            identity.pid_tgid,
+                            claim.return_ns
+                        ),
+                        "physical namespace reserved before claim consumption"
+                    );
                 }
                 if ordinals.is_empty() {
                     claimants.remove(&key);
@@ -33268,6 +33400,48 @@ pub(crate) mod tests {
             !scene
                 .adapter
                 .release_orphaned_predecessor_original(&creation, &reborn),
+        );
+    }
+
+    /// Healthy twin of the delayed-END split: when no open entry exists
+    /// at all (a taint, void or disposal already released it, or it
+    /// converted), retirement still reports `NothingRetained` and the
+    /// release refuses — the delayed-END `Orphaned` arm must not swallow
+    /// genuine absence. Kills the unconditional-orphan (N6) mutant.
+    #[test]
+    fn object_journal_predecessor_retire_without_open_entry_reports_nothing_retained() {
+        let (mut scene, used, _, fence) = quarantine_end_stream_scene(true);
+        assert!(scene.adapter.predecessor_claimed(&used));
+        let create = function_id("C_CreateObject");
+        let (native, event) = scene
+            .adapter
+            .open
+            .iter()
+            .find(|(_, entry)| entry.begin_ordinal > fence && entry.function == create)
+            .map(|(native, entry)| {
+                (
+                    *native,
+                    entry
+                        .end
+                        .expect("post-void staged call")
+                        .end
+                        .payload_base()
+                        .event,
+                )
+            })
+            .expect("post-void staged call");
+        let creation = scene.fixture.admit_original_event("C_CreateObject", event);
+        scene.adapter.take_open(native).expect("open entry taken");
+        assert_eq!(
+            scene.adapter.retire_predecessor_original(&creation, &used),
+            PredecessorRetireOutcome::NothingRetained,
+            "no open entry at all is genuine absence, not an orphan"
+        );
+        assert!(
+            !scene
+                .adapter
+                .release_orphaned_predecessor_original(&creation, &used),
+            "nothing retained means nothing to release"
         );
     }
 

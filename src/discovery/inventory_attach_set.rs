@@ -70,7 +70,8 @@ pub(crate) struct CountMembershipCursor {
     header_seen: bool,
 }
 impl CountMembershipCursor {
-    #[cfg(test)]
+    /// Retained cursor keys for the ownership memory row and its
+    /// test census.
     pub(crate) fn retained_keys(&self) -> usize {
         usize::from(self.after.is_some()) + usize::from(self.modules_after.is_some())
     }

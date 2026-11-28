@@ -1476,12 +1476,22 @@ impl CountOwnership {
         )
     }
     /// One `-v` memory row for the retained ownership structures:
-    /// headers, charged associations, summaries and their pending
-    /// cleanup. Read only on the memory-emit path.
+    /// headers, charged associations, summaries and index cells.
+    /// Pending cleanup stays charged in `associations` until the
+    /// bounded drain releases it, so it rides there, never as a
+    /// second row. The index arm counts the same census as
+    /// `retained_cells`: live and stale cells plus each build
+    /// cursor's retained keys. Read only on the memory-emit path.
     pub(super) fn memory_row(&self) -> crate::memory_counters::CounterRow {
         use crate::memory_counters::{HEAP_MAP_ENTRY, counter_row};
         use std::mem::size_of;
-        let cleanup = self.cleanup.iter().map(|entry| entry.cells).sum::<usize>();
+        let cells = |index: &MembershipIndex| {
+            index.cells
+                + index
+                    .cursor
+                    .as_ref()
+                    .map_or(0, CountMembershipCursor::retained_keys)
+        };
         let rows = [
             counter_row(self.callers.len(), size_of::<CallerId>(), HEAP_MAP_ENTRY),
             counter_row(self.associations, size_of::<ModuleKey>(), HEAP_MAP_ENTRY),
@@ -1490,7 +1500,12 @@ impl CountOwnership {
                 size_of::<(CallerId, u32)>() + size_of::<CandidateSummary>(),
                 HEAP_MAP_ENTRY,
             ),
-            counter_row(cleanup, size_of::<ModuleKey>(), HEAP_MAP_ENTRY),
+            counter_row(
+                self.index.as_ref().map_or(0, cells)
+                    + self.stale_index.as_ref().map_or(0, cells),
+                size_of::<ModuleKey>(),
+                HEAP_MAP_ENTRY,
+            ),
         ];
         crate::memory_counters::CounterRow {
             len: rows.iter().map(|row| row.len).sum(),

@@ -879,6 +879,9 @@ fn array_bytes<T>(capacity: usize) -> Option<usize> {
 /// The queued take-requested refresh interests join the receipt limit:
 /// every queued interest can mint one receipt when the tick drains it,
 /// so a reservation that ignored them would latch a legitimate burst.
+/// Interests created after the snapshot draw from a bounded per-pass
+/// headroom instead (creation past it is refused with a typed gap),
+/// so the reservation funds a closed total, never an open burst.
 struct CollectedBudgets {
     receipt_limit: usize,
     nested_per_receipt: usize,
@@ -896,7 +899,8 @@ fn collected_budgets(
     let receipt_limit = partitions
         .checked_add(stashed_count)?
         .checked_add(REFRESHES_PER_BIND)?
-        .checked_add(queued_refresh_interests)?;
+        .checked_add(queued_refresh_interests)?
+        .checked_add(crate::semantic_capture::REFRESH_POST_SNAPSHOT_HEADROOM)?;
     let allocation_limit = receipt_limit.checked_next_power_of_two()?;
     let nested_per_receipt =
         array_bytes::<InstanceId>(MAX_INSTANCES)?.checked_add(watched_bound)?;
@@ -928,8 +932,12 @@ fn collected_budgets(
     // shared-pool argument cannot cover them and each needs a full
     // per-receipt allowance (ids plus padding plus its own watched
     // copy) regardless of overlap. Without this term the count fix
-    // would admit a burst the byte check then latches.
-    let queued_margin = queued_refresh_interests.checked_mul(nested_per_receipt)?;
+    // would admit a burst the byte check then latches. The headroom
+    // funds post-snapshot creation, which the admission gate caps at
+    // exactly this constant: the two cannot drift apart.
+    let queued_margin = queued_refresh_interests
+        .checked_add(crate::semantic_capture::REFRESH_POST_SNAPSHOT_HEADROOM)?
+        .checked_mul(nested_per_receipt)?;
     // Outcome-owned invalidation id lists merge into the same accumulator
     // with no receipt of their own, so they need their own bounded term:
     // at most one id list per merged outcome (merged outcomes are capped
@@ -1049,12 +1057,16 @@ impl CollectedReports {
             );
         }
         // Queued take-requested refresh interests drain into this same
-        // pass's ticks, one receipt each. An unmeasured burst cannot be
-        // covered; without them the limit latches legitimate load.
+        // pass's ticks, one receipt each. The pass opens its interest
+        // budget here (resetting the post-snapshot creation counter
+        // and measuring the queue under one lock); later creates draw
+        // from the funded headroom and refuse past it, so the pass
+        // funds a closed total. Without a live lane there is no
+        // capture to queue on, hence no interests to fund.
         let queued_refresh_interests = lane
             .live
             .as_deref()
-            .map_or(0, |live| live.capture.queued_refresh_interest_count());
+            .map_or(0, |live| live.capture.begin_refresh_interest_pass());
         let budgets = collected_budgets(
             partitions,
             stashed_count,
@@ -6545,16 +6557,23 @@ mod binding_reservation_tests {
 
         let budgets =
             collected_budgets(PARTITIONS, 0, 0, watched_bound, 0).expect("saturated budgets");
-        assert_eq!(budgets.receipt_limit, PARTITIONS + REFRESHES_PER_BIND);
-        // The margin term is load-bearing and exact: varying only the
+        assert_eq!(
+            budgets.receipt_limit,
+            PARTITIONS + REFRESHES_PER_BIND + crate::semantic_capture::REFRESH_POST_SNAPSHOT_HEADROOM
+        );
+        // The margin terms are load-bearing and exact: varying only the
         // watched bound must move the production nested limit by one
-        // watched copy per tick receipt plus exactly four per-receipt
-        // allowances for the post-reservation binder receipts.
+        // watched copy per tick receipt, exactly four per-receipt
+        // allowances for the post-reservation binder receipts, and one
+        // per post-snapshot interest headroom unit.
         let shifted =
             collected_budgets(PARTITIONS, 0, 0, watched_bound + 1_000, 0).expect("shifted budgets");
         assert_eq!(
             shifted.nested_limit - budgets.nested_limit,
-            (PARTITIONS + REFRESHES_PER_BIND) * 1_000
+            (PARTITIONS
+                + REFRESHES_PER_BIND
+                + crate::semantic_capture::REFRESH_POST_SNAPSHOT_HEADROOM)
+                * 1_000
         );
         let measured: usize = receipts
             .iter()
@@ -6569,7 +6588,7 @@ mod binding_reservation_tests {
         let mut reports = accumulator(domain, budgets);
         assert_eq!(
             reports.receipt_limit_for_test(),
-            PARTITIONS + REFRESHES_PER_BIND
+            PARTITIONS + REFRESHES_PER_BIND + crate::semantic_capture::REFRESH_POST_SNAPSHOT_HEADROOM
         );
         assert!(
             receipts.iter().all(|receipt| {
@@ -6595,10 +6614,12 @@ mod binding_reservation_tests {
     /// Queued take-requested refresh interests join the receipt
     /// reservation: each drains into one receipt on the pass, so a
     /// burst the old formula ignored latched the merge. The boundary
-    /// merge (partitions + binder + queued) must succeed, and an
-    /// empty queue keeps the old shape exactly.
+    /// merge (partitions + binder + queued + post-snapshot headroom)
+    /// must succeed; the headroom is unconditional headroom for gated
+    /// post-snapshot creation.
     #[test]
     fn receipt_limit_covers_queued_refresh_interests() {
+        use crate::semantic_capture::REFRESH_POST_SNAPSHOT_HEADROOM;
         const PARTITIONS: usize = 3;
         const QUEUED: usize = 5;
         let domain = NativeDomainId::mint();
@@ -6610,13 +6631,17 @@ mod binding_reservation_tests {
             collected_budgets(PARTITIONS, 0, 0, watched_bound, QUEUED).expect("queued budgets");
         assert_eq!(
             budgets.receipt_limit,
-            PARTITIONS + REFRESHES_PER_BIND + QUEUED
+            PARTITIONS + REFRESHES_PER_BIND + QUEUED + REFRESH_POST_SNAPSHOT_HEADROOM
         );
         let legacy = collected_budgets(PARTITIONS, 0, 0, watched_bound, 0).expect("legacy budgets");
-        assert_eq!(legacy.receipt_limit, PARTITIONS + REFRESHES_PER_BIND);
-        let receipts: Vec<CurrentPartitionReceipt> = (0..PARTITIONS + REFRESHES_PER_BIND + QUEUED)
-            .map(|index| scripted_receipt(domain, 1_000 + index as u64, &watched, Vec::new()))
-            .collect();
+        assert_eq!(
+            legacy.receipt_limit,
+            PARTITIONS + REFRESHES_PER_BIND + REFRESH_POST_SNAPSHOT_HEADROOM
+        );
+        let receipts: Vec<CurrentPartitionReceipt> =
+            (0..PARTITIONS + REFRESHES_PER_BIND + QUEUED + REFRESH_POST_SNAPSHOT_HEADROOM)
+                .map(|index| scripted_receipt(domain, 1_000 + index as u64, &watched, Vec::new()))
+                .collect();
         let mut reports = accumulator(domain, budgets);
         let batch = SemanticBatch::from_tick_report(
             domain,
@@ -6639,6 +6664,7 @@ mod binding_reservation_tests {
     /// merge; without the queued term the same bytes refuse.
     #[test]
     fn binding_nested_limit_covers_queued_refresh_at_saturation() {
+        use crate::semantic_capture::REFRESH_POST_SNAPSHOT_HEADROOM;
         const PARTITIONS: usize = 1_024;
         const QUEUED: usize = 1_024;
         let domain = NativeDomainId::mint();
@@ -6674,12 +6700,12 @@ mod binding_reservation_tests {
         // padding and watched copy. Sized past the whole pre-fix
         // cumulative limit, so the old formula latches this burst.
         for index in 0..QUEUED {
-            let base = (index as u64 * 256) % MAX_INSTANCES as u64;
+            let base = (index as u64 * 512) % MAX_INSTANCES as u64;
             receipts.push(scripted_receipt(
                 domain,
                 3_000 + index as u64,
                 &watched,
-                growth_ids(base, 256),
+                growth_ids(base, 512),
             ));
         }
         assert_eq!(receipts.len(), PARTITIONS + QUEUED);
@@ -6687,17 +6713,17 @@ mod binding_reservation_tests {
             collected_budgets(PARTITIONS, 0, 0, watched_bound, QUEUED).expect("queued budgets");
         assert_eq!(
             budgets.receipt_limit,
-            PARTITIONS + REFRESHES_PER_BIND + QUEUED
+            PARTITIONS + REFRESHES_PER_BIND + QUEUED + REFRESH_POST_SNAPSHOT_HEADROOM
         );
         // The queued term is load-bearing and exact: varying only the
         // watched bound must move the production nested limit by one
-        // watched copy per tick receipt, per binder allowance, and per
-        // queued interest.
+        // watched copy per tick receipt, per binder allowance, per
+        // queued interest, and per headroom unit.
         let shifted = collected_budgets(PARTITIONS, 0, 0, watched_bound + 1_000, QUEUED)
             .expect("shifted budgets");
         assert_eq!(
             shifted.nested_limit - budgets.nested_limit,
-            (PARTITIONS + REFRESHES_PER_BIND + QUEUED) * 1_000
+            (PARTITIONS + REFRESHES_PER_BIND + QUEUED + REFRESH_POST_SNAPSHOT_HEADROOM) * 1_000
         );
         let legacy = collected_budgets(PARTITIONS, 0, 0, watched_bound, 0).expect("legacy budgets");
         let measured: usize = receipts
@@ -6801,7 +6827,9 @@ mod binding_reservation_tests {
             .retained_copy_allocation_charge()
             .expect("a measurable watched copy");
         let budgets = collected_budgets(0, 0, 0, watched_bound, 0).expect("unpartitioned budgets");
-        let heavy: Vec<TickOutcome> = (0..128u64)
+        // Sized past the whole limit including the post-snapshot
+        // interest headroom: the over-bound shape must refuse.
+        let heavy: Vec<TickOutcome> = (0..512u64)
             .map(|slot| scripted_invalidation(domain, slot, growth_ids(slot * 1_024, 1_024)))
             .collect();
         let heavy_bytes: usize = heavy
@@ -6865,7 +6893,9 @@ mod binding_reservation_tests {
             .retained_copy_allocation_charge()
             .expect("a measurable watched copy");
         let budgets = collected_budgets(0, 0, 0, watched_bound, 0).expect("unpartitioned budgets");
-        let heavy: Vec<TickOutcome> = (0..128u64)
+        // Sized past the whole limit including the post-snapshot
+        // interest headroom: the over-bound shape must refuse.
+        let heavy: Vec<TickOutcome> = (0..512u64)
             .map(|slot| scripted_invalidation(domain, slot, growth_ids(slot * 1_024, 1_024)))
             .collect();
         let heavy_bytes: usize = heavy

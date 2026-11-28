@@ -27,6 +27,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicU32;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -1350,6 +1351,17 @@ struct ScanJob {
     )>,
 }
 
+/// Post-snapshot creation headroom, in interests: a collection pass
+/// funds this many take-refresh interests created after its
+/// reservation snapshot, each at worst-case per-receipt cost (see the
+/// reservation formula). Creation past the headroom is refused with a
+/// typed counted gap and retried by the next raced take — fail closed,
+/// never an under-covered burst. Sized for bursty churn, not for the
+/// queue cap: the queue cap still bounds total outstanding, and the
+/// headroom bounds per-pass creation, so worst-case memory scales with
+/// the measured queue plus this constant.
+pub(crate) const REFRESH_POST_SNAPSHOT_HEADROOM: usize = 64;
+
 /// One take-requested partition refresh: re-observe this image and
 /// file so the router follows current truth. The tick resolves the
 /// endpoint fresh from the attachment slot and drops stale
@@ -1360,6 +1372,20 @@ struct RefreshInterest {
     image: ImageIdentity,
     attachment_slot: u32,
     pid: u32,
+}
+
+/// The take-refresh interest queue with its per-pass creation budget,
+/// always used under one mutex: an interest may be created only by
+/// taking a unit (a fresh key below the headroom), so the count of
+/// creatable interests per pass is bounded by construction and the
+/// reservation funds exactly that bound. Re-requests of queued keys
+/// and requeues take no unit (nothing new is created); shed and
+/// minted interests consume no budget action (the budget counts
+/// creations per pass and resets at the next reservation, so it
+/// cannot leak).
+struct RefreshInterestQueue {
+    queued: BTreeMap<(u64, u64, u32), RefreshInterest>,
+    post_snapshot_creates: usize,
 }
 
 /// Leaf units one cadence credit pays for in a memory or map stride
@@ -2034,11 +2060,17 @@ pub(crate) struct SemanticCapture {
     /// (task cookie, exec id, file slot): the next tick re-observes
     /// these keys through the normal joined sweep, so the router
     /// follows current truth and the retried take validates. Takes
-    /// request under shared borrows; the tick drains.
-    refresh_interests: Mutex<BTreeMap<(u64, u64, u32), RefreshInterest>>,
-    /// Refresh requests refused at ingress (a full queue or a
-    /// contended lock): counted in the cadence's dropped total.
+    /// request under shared borrows; the tick drains. Creation takes
+    /// a budget unit (see [`RefreshInterestQueue`]).
+    refresh_interests: Mutex<RefreshInterestQueue>,
+    /// Refresh requests refused at ingress (a full queue, a spent
+    /// creation budget, or a contended lock): counted in the
+    /// cadence's dropped total.
     refresh_ingress_refused: AtomicU64,
+    /// Refresh requests refused at ingress, pending disclosure as a
+    /// typed shed gap: flushed into the next tick or cadence report
+    /// (swap-take, so exactly one report carries each refusal).
+    refresh_ingress_shed: AtomicU32,
     /// Take-refresh keys re-scanned by cadence sweeps
     /// (diagnostic only): counted under the exclusive sweep
     /// borrow; the stop disclosure reads this beside the
@@ -2175,8 +2207,12 @@ impl SemanticCapture {
             hook_misses: 0,
             miss_raises: 0,
             take_drift_tolerated: AtomicU64::new(0),
-            refresh_interests: Mutex::new(BTreeMap::new()),
+            refresh_interests: Mutex::new(RefreshInterestQueue {
+                queued: BTreeMap::new(),
+                post_snapshot_creates: 0,
+            }),
             refresh_ingress_refused: AtomicU64::new(0),
+            refresh_ingress_shed: AtomicU32::new(0),
             take_refresh_scans: 0,
             take_refresh_held: None,
             take_refresh_audit_deferred: false,
@@ -2356,11 +2392,19 @@ impl SemanticCapture {
     /// truth: the next tick re-observes it through the normal
     /// joined sweep, so the router follows current truth and the
     /// retried take validates. One interest per key (a repeat
-    /// request renews it); beyond the pending cap, or on a contended
-    /// queue, the request is refused as a counted gap (see
+    /// request renews it); beyond the pending cap, past the per-pass
+    /// creation budget, on a contended queue, or after stop, the
+    /// request is refused as a counted gap (see
     /// [`Self::take_refresh_counts`]) and re-requested by the next
     /// raced take. Fail-soft throughout: a refused request only
     /// delays the refresh, never fails the take.
+    ///
+    /// This is the sole admission routine for refresh interests: a
+    /// fresh key is created only by taking a per-pass budget unit,
+    /// so post-snapshot creation can never exceed what the pass
+    /// reservation funded. Re-requests of queued keys take no unit.
+    /// Every refusal also feeds the typed shed gap (flushed into the
+    /// next report), never diagnostic-only.
     pub(crate) fn request_partition_refresh(
         &self,
         image: ImageIdentity,
@@ -2368,16 +2412,30 @@ impl SemanticCapture {
         attachment_slot: u32,
         pid: u32,
     ) {
+        // A stopped capture can never drain: refuse up front with the
+        // typed gap instead of queueing into a dead end. (Takes run on
+        // the service thread, so no other thread can stop between this
+        // check and the insert below.)
+        if self.stopped {
+            Self::count_ingress_refusal(&self.refresh_ingress_refused, &self.refresh_ingress_shed);
+            return;
+        }
         let Ok(mut interests) = self.refresh_interests.try_lock() else {
-            self.refresh_ingress_refused.fetch_add(1, Ordering::Relaxed);
+            Self::count_ingress_refusal(&self.refresh_ingress_refused, &self.refresh_ingress_shed);
             return;
         };
         let key = (image.task_cookie, image.exec_id, file_slot);
-        if !interests.contains_key(&key) && interests.len() >= MAX_PENDING {
-            self.refresh_ingress_refused.fetch_add(1, Ordering::Relaxed);
+        if !interests.queued.contains_key(&key)
+            && (interests.queued.len() >= MAX_PENDING
+                || interests.post_snapshot_creates >= REFRESH_POST_SNAPSHOT_HEADROOM)
+        {
+            Self::count_ingress_refusal(&self.refresh_ingress_refused, &self.refresh_ingress_shed);
             return;
         }
-        interests.insert(
+        if !interests.queued.contains_key(&key) {
+            interests.post_snapshot_creates = interests.post_snapshot_creates.saturating_add(1);
+        }
+        interests.queued.insert(
             key,
             RefreshInterest {
                 image,
@@ -2385,6 +2443,24 @@ impl SemanticCapture {
                 pid,
             },
         );
+    }
+
+    /// Count one refused refresh request, diagnostically and toward
+    /// the typed shed gap. Takes the counters directly so callers
+    /// holding the queue guard stay borrow-clean.
+    fn count_ingress_refusal(refused: &AtomicU64, shed: &AtomicU32) {
+        refused.fetch_add(1, Ordering::Relaxed);
+        shed.try_update(Ordering::Relaxed, Ordering::Relaxed, |shed| {
+            Some(shed.saturating_add(1))
+        })
+        .ok();
+    }
+
+    /// Move pending ingress refusals into a report's typed shed
+    /// count. Swap-take: exactly one report carries each refusal.
+    fn flush_ingress_shed(&self, report: &mut TickReport) {
+        let shed = self.refresh_ingress_shed.swap(0, Ordering::Relaxed);
+        report.take_refresh_shed = report.take_refresh_shed.saturating_add(shed);
     }
 
     /// Whether a partition refresh is queued for one key
@@ -2398,7 +2474,7 @@ impl SemanticCapture {
     ) -> bool {
         self.refresh_interests
             .try_lock()
-            .is_ok_and(|interests| interests.contains_key(&(cookie, exec, file_slot)))
+            .is_ok_and(|interests| interests.queued.contains_key(&(cookie, exec, file_slot)))
     }
 
     /// Queued partition refreshes (test-only drain reach for the
@@ -2407,19 +2483,22 @@ impl SemanticCapture {
     pub(crate) fn refresh_interest_count_for_test(&self) -> usize {
         self.refresh_interests
             .try_lock()
-            .map_or(0, |interests| interests.len())
+            .map_or(0, |interests| interests.queued.len())
     }
 
-    /// Queued take-requested partition refresh interests, for the
-    /// receipt reservation: every queued interest can mint one receipt
-    /// when the tick drains it. Fail-soft toward the queue cap
-    /// (MAX_PENDING bounds the queue at ingress and requeue): on lock
-    /// contention the reservation covers the worst case instead of
-    /// under-covering a burst.
-    pub(crate) fn queued_refresh_interest_count(&self) -> usize {
-        self.refresh_interests
-            .try_lock()
-            .map_or(MAX_PENDING, |interests| interests.len())
+    /// Start a collection pass's interest budget: reset the
+    /// post-snapshot creation counter and report the queued depth the
+    /// reservation must fund, under one lock. The reservation covers
+    /// the returned depth plus [`REFRESH_POST_SNAPSHOT_HEADROOM`]
+    /// later creates; creation past the headroom is refused with a
+    /// typed gap, so no pass can be under-covered. Fail-soft toward
+    /// the queue cap on contention (the reservation covers the worst
+    /// case, and the un-reset counter only over-refuses).
+    pub(crate) fn begin_refresh_interest_pass(&self) -> usize {
+        self.refresh_interests.try_lock().map_or(MAX_PENDING, |mut queue| {
+            queue.post_snapshot_creates = 0;
+            queue.queued.len()
+        })
     }
 
     /// Drain take-requested partition refreshes for the tick's
@@ -2429,7 +2508,7 @@ impl SemanticCapture {
         let Ok(mut interests) = self.refresh_interests.try_lock() else {
             return Vec::new();
         };
-        std::mem::take(&mut *interests).into_iter().collect()
+        std::mem::take(&mut interests.queued).into_iter().collect()
     }
 
     /// Pop one take-requested refresh interest (smallest key) for
@@ -2437,8 +2516,8 @@ impl SemanticCapture {
     /// waits for the next eligible step.
     fn take_one_refresh_interest(&self) -> Option<((u64, u64, u32), RefreshInterest)> {
         let mut interests = self.refresh_interests.try_lock().ok()?;
-        let key = interests.keys().next().copied()?;
-        interests.remove_entry(&key)
+        let key = interests.queued.keys().next().copied()?;
+        interests.queued.remove_entry(&key)
     }
 
     /// Re-queue one unprocessed refresh interest for a later step (a
@@ -2450,13 +2529,13 @@ impl SemanticCapture {
         let Ok(mut interests) = self.refresh_interests.try_lock() else {
             return false;
         };
-        if interests.contains_key(&key) {
+        if interests.queued.contains_key(&key) {
             return true;
         }
-        if interests.len() >= MAX_PENDING {
+        if interests.queued.len() >= MAX_PENDING {
             return false;
         }
-        interests.insert(key, interest);
+        interests.queued.insert(key, interest);
         true
     }
 
@@ -2477,7 +2556,7 @@ impl SemanticCapture {
             || self
                 .refresh_interests
                 .try_lock()
-                .is_ok_and(|interests| !interests.is_empty())
+                .is_ok_and(|interests| !interests.queued.is_empty())
     }
 
     /// Take-refresh cadence telemetry (diagnostic only). The dropped
@@ -2554,11 +2633,19 @@ impl SemanticCapture {
         service_deadline: Instant,
     ) -> TickReport {
         let mut report = TickReport::default();
+        // Pending ingress refusals disclose through the first report
+        // that runs, even a quiet one: swap-take, exactly once.
+        self.flush_ingress_shed(&mut report);
         if !self.has_queued_take_refresh() {
             return report;
         }
         if self.stopped {
-            self.take_refresh_held = None;
+            // Defensive: stop() already cleared the held interest, so
+            // this is reachable only with a posed hold; count it all
+            // the same (a held interest dropped is shed, wherever).
+            if self.take_refresh_held.take().is_some() {
+                report.take_refresh_shed = report.take_refresh_shed.saturating_add(1);
+            }
             return report;
         }
         // At most one interest per pass: a resumed one counts.
@@ -5884,6 +5971,9 @@ impl SemanticCapture {
         // anyway). Refresh scans carry no birth cut: they re-prove
         // the partition without offering, and births keep flowing
         // through re-arm accounting.
+        // Pending ingress refusals disclose through this report
+        // (swap-take: a cadence report may have taken them first).
+        self.flush_ingress_shed(&mut report);
         let mut refresh_keys = BTreeSet::new();
         // Drained refreshes this tick may not reach (its scan quota or
         // a capture failure ends the sweep first) are requeued below.
@@ -5960,6 +6050,10 @@ impl SemanticCapture {
         // job of the same key already re-observed it); a full or
         // contended queue makes the loss a counted gap.
         for (key, interest) in drained {
+            // The `|| self.stopped` disjunct below is defensive-dead:
+            // ticks refuse post-stop at entry, stop() clears the
+            // queue, and ingress refuses past stop, so no drained
+            // interest can meet it. Left untouched on purpose.
             if attempted_keys.contains(&key) || self.stopped {
                 continue;
             }
@@ -6032,7 +6126,22 @@ impl SemanticCapture {
             return;
         }
         self.stopped = true;
-        self.take_refresh_held = None;
+        // Stop-time interests are permanent drops, counted like any
+        // shed: the held interest plus everything still queued. The
+        // queue is cleared so nothing lingers uncounted past stop
+        // (post-stop creation is refused at ingress). On a contended
+        // lock the queue stays for post-stop ticks, which count each
+        // dropped interest at the drain below.
+        if self.take_refresh_held.take().is_some() {
+            report.take_refresh_shed = report.take_refresh_shed.saturating_add(1);
+        }
+        if let Ok(mut interests) = self.refresh_interests.try_lock() {
+            let stranded = interests.queued.len();
+            interests.queued.clear();
+            report.take_refresh_shed = report
+                .take_refresh_shed
+                .saturating_add(stranded as u32);
+        }
         self.invalidate(InvalidationScope::Stopped, report);
         let images: Vec<_> = self
             .awaiting

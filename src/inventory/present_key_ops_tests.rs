@@ -3300,6 +3300,63 @@ fn provider_token_rows_sort_by_slot_caller_with_slot_suffixes() {
     );
 }
 
+/// The `render_provider_info_rows` rustdoc states the row contract
+/// exactly as rendered: token order, mechanism order, the line
+/// grammar with its optional name, and the per-kind caller-suffix
+/// rule. The stale order phrase must not return.
+#[test]
+fn provider_row_contract_rustdoc_states_order_and_suffixes() {
+    const SRC: &str = include_str!("present.rs");
+    let flat = SRC.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains(
+            "Token rows sort by (slot, caller); mechanism rows by (slot, mechanism, caller)."
+        ),
+        "the rustdoc states both row orders"
+    );
+    assert!(
+        flat.contains(
+            "Mechanism rows read `mechanism 0x<id> slot <N>: limits <min>-<max>, flags 0x<flags>` with ` (<name>)` after the id when the id is known (bare hex otherwise, never a guessed name)."
+        ),
+        "the rustdoc states the line grammar with its optional name"
+    );
+    assert!(
+        flat.contains(
+            "Token rows sharing a slot within the module name their caller; mechanism rows sharing a (slot, mechanism) pair name theirs (`(caller cN)`)."
+        ),
+        "the rustdoc states both caller-suffix rules"
+    );
+    assert!(
+        !flat.contains("caller[, mechanism]"),
+        "the stale order phrase must not return"
+    );
+}
+
+/// The schema text contract states the row orders and the
+/// per-kind caller-suffix rule exactly as rendered. The stale
+/// shared-slot sentence must not return.
+#[test]
+fn provider_row_contract_schema_states_order_and_suffixes() {
+    const DOC: &str = include_str!("../../docs/schema/inventory-v1.md");
+    let flat = DOC.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains(
+            "Token rows sort by (slot, caller) and name their caller when the slot is shared;"
+        ),
+        "the schema states the token order and suffix rule"
+    );
+    assert!(
+        flat.contains(
+            "mechanism rows sort by (slot, mechanism, caller) and name their caller when the (slot, mechanism) pair is shared (`(caller cN)`)."
+        ),
+        "the schema states the mechanism order and suffix rule"
+    );
+    assert!(
+        !flat.contains("Rows sharing a slot within a module name their caller"),
+        "the stale shared-slot sentence must not return"
+    );
+}
+
 #[test]
 fn provider_verbose_adds_token_and_mechanism_lines() {
     let presentation = provider_presentation();

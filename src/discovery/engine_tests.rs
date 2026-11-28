@@ -98887,6 +98887,89 @@ fn generation_lost_deferred_rearm_retries_without_filing_the_gap() {
     );
 }
 
+/// A generation lost around an ordinary arm failure owes no re-arm:
+/// the failure was attempted and disclosed, so the mark stays unstamped
+/// and export attach files its honest gap instead of retrying.
+#[test]
+fn generation_lost_ordinary_failure_stamps_no_mark() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    engine.scope = Scope::System;
+    let view = engine.views[0].id();
+    let pid = engine.views[0].pid();
+    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    engine.fail_next_loader_locate_for_test = true;
+    engine.lose_generation_after_arm_for_test = true;
+    engine
+        .arm_loader_or_partial(
+            0,
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| skip.subject
+            == "live loader arming"
+            && skip.reason
+                == "the process generation changed before the loader-arm postcheck"),
+        "the lost generation files its change row: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine
+            .refresh_queue
+            .get(&pid)
+            .is_none_or(|request| request.deferred_rearm != Some(view)),
+        "a GenerationLost{{Ordinary}} arm stamps no mark"
+    );
+    let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
+    child.close();
+    assert_eq!(
+        outcome,
+        (false, false, false, false),
+        "an attempted-but-failed arm files honestly instead of retrying"
+    );
+    assert!(
+        export_no_context_gap_filed(&engine),
+        "the honest no-context gap files: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// The expected-exit gate's other half: a generation lost to a proven
+/// exit stays out of the loader aggregate (it can never produce a
+/// future loader hit). The stamp gate reads the same flag, so this
+/// pins the exited disjunct for both uses.
+#[test]
+fn generation_lost_to_a_proven_exit_stays_out_of_the_loader_aggregate() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    engine.scope = Scope::System;
+    let view = engine.views[0].id();
+    child.close();
+    assert_eq!(
+        engine.views[0].original_exited(),
+        Ok(true),
+        "fixture precondition: the pin proves the exit"
+    );
+    engine.fail_next_loader_locate_for_test = true;
+    engine
+        .arm_loader_or_partial(
+            0,
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    assert_eq!(view, engine.views[0].id());
+    let aggregate = engine.loader_discovery();
+    assert_eq!(
+        aggregate.strategies.unavailable, 0,
+        "a loss the exit accounts records nothing: {:?}",
+        engine.counters.object_skips
+    );
+    assert_eq!(aggregate.dlopen_timing.none, 0);
+}
+
 /// A tick stopped by queued retirements postpones nothing observable
 /// only when every queued retirement is an ending group and no newcomer,
 /// refreshed live view or rejected retry waits behind it.

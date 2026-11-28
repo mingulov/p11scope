@@ -102,25 +102,6 @@ def write_executable(path: Path, content: str) -> None:
     path.chmod(0o755)
 
 
-def parity_doc(n_callers, child_entries=0, folded_callers=0, folded_entries=0):
-    """Minimal inventory-shaped doc for admission tests: caller c0 is the
-    long-lived parent (span 100, 500 edge entries); c1.. are short-lived
-    children (span 10), the first carrying child_entries; one module whose
-    departed_use holds folded_callers/folded_entries when nonzero."""
-    callers = [{"id": "c0", "first_seen_ns": 0, "last_seen_ns": 100}]
-    edges = [{"caller": "c0", "entries": {"count": 500}}]
-    for index in range(1, n_callers):
-        callers.append({"id": f"c{index}", "first_seen_ns": 0,
-                        "last_seen_ns": 10})
-        edges.append({"caller": f"c{index}", "entries": {
-            "count": child_entries if index == 1 else 0}})
-    departed = ({"callers": folded_callers,
-                 "entries": {"count": folded_entries}}
-                if folded_callers else None)
-    return {"callers": callers, "edges": edges,
-            "modules": [{"departed_use": departed}]}
-
-
 LEDGER_CALLS_PER_DIGEST = [
     "C_GetSlotList",
     "C_GetSlotList",
@@ -2677,55 +2658,6 @@ class UpgradeGate6PureTests(unittest.TestCase):
             {prefix}, {prefix, f"{prefix}.zzz_new"}, vocabs)
         self.assertEqual(delta["unexpected"], {f"{prefix}.zzz_new"})
 
-    def test_measured_child_entries_unknown_refuses(self):
-        doc = parity_doc(n_callers=3, child_entries=0)
-        for edge in doc["edges"]:
-            if edge["caller"] != "c0":
-                edge["entries"]["observation"] = "unknown (usage observation unavailable)"
-        total, measured = self.gate6.measured_child_entries(doc)
-        self.assertEqual(total, 0)
-        self.assertFalse(measured)
-
-    def test_measured_child_entries_observed_zero_passes(self):
-        doc = parity_doc(n_callers=3, child_entries=0)
-        for edge in doc["edges"]:
-            if edge["caller"] != "c0":
-                edge["entries"]["observation"] = "observed"
-        total, measured = self.gate6.measured_child_entries(doc)
-        self.assertEqual(total, 0)
-        self.assertTrue(measured)
-
-    def test_measured_child_entries_excludes_unknown(self):
-        doc = parity_doc(n_callers=3, child_entries=0)
-        edges = [e for e in doc["edges"] if e["caller"] != "c0"]
-        edges[0]["entries"].update({"observation": "observed", "count": 10})
-        edges[1]["entries"].update(
-            {"observation": "unknown (usage observation lossy)", "count": 99})
-        total, measured = self.gate6.measured_child_entries(doc)
-        self.assertEqual(total, 10)
-        self.assertTrue(measured)
-
-    def test_measured_child_entries_vacuous_without_children(self):
-        total, measured = self.gate6.measured_child_entries(
-            parity_doc(n_callers=1))
-        self.assertEqual((total, measured), (0, True))
-
-    def test_measured_child_entries_departed_measured(self):
-        doc = parity_doc(n_callers=1, folded_callers=2)
-        doc["modules"][0]["departed_use"]["entries"]["coverage"] = {
-            "counted": 2, "witnessed": 0, "watched_no_use": 0}
-        doc["modules"][0]["departed_use"]["entries"]["count"] = 7
-        total, measured = self.gate6.measured_child_entries(doc)
-        self.assertEqual((total, measured), (7, True))
-
-    def test_measured_child_entries_departed_unmeasured(self):
-        doc = parity_doc(n_callers=1, folded_callers=2)
-        doc["modules"][0]["departed_use"]["entries"]["coverage"] = {
-            "counted": 0, "witnessed": 0, "watched_no_use": 0}
-        doc["modules"][0]["departed_use"]["entries"]["count"] = 0
-        total, measured = self.gate6.measured_child_entries(doc)
-        self.assertEqual((total, measured), (0, False))
-
     def test_b1_vocabularies_match_across_eras(self):
         committed = json.loads(self.gate6.VOCABULARIES_MANIFEST.read_text())
         for prefix, labels in committed["v072"].items():
@@ -2739,29 +2671,11 @@ class UpgradeGate6PureTests(unittest.TestCase):
             new_dir = write_ledger_dir(Path(tmp) / "new")
             _, old_payload, _ = self.gate6.validate_ledger(old_dir, "old")
             _, new_payload, _ = self.gate6.validate_ledger(new_dir, "new")
-            ok, detail = self.gate6.admission_parity(
+            ok, detail, _ = self.gate6.admission_parity(
                 old, new, old_payload, new_payload)
         self.assertFalse(ok)
         self.assertIn("entry shortfall", detail)
-
-    def test_admission_parity_unmeasured_oracle_refuses(self):
-        # All ledger children accounted (one row, nine gaps) but the old
-        # entries oracle is unmeasured: non-ledger folded content with an
-        # unmeasured aggregate defeats the vacuous rule.
-        pids = [4242 + i for i in range(10)]
-        old = ledgered_doc(
-            n_rows=1, gap_pids=tuple(pids[1:]), folded_pids=(9999,),
-            departed_measured=False)
-        new = ledgered_doc()
-        with tempfile.TemporaryDirectory() as tmp:
-            old_dir = write_ledger_dir(Path(tmp) / "old")
-            new_dir = write_ledger_dir(Path(tmp) / "new")
-            _, old_payload, _ = self.gate6.validate_ledger(old_dir, "old")
-            _, new_payload, _ = self.gate6.validate_ledger(new_dir, "new")
-            ok, detail = self.gate6.admission_parity(
-                old, new, old_payload, new_payload)
-        self.assertFalse(ok)
-        self.assertIn("entry oracle not measured", detail)
+        self.assertIn("both-measured", detail)
 
     def test_b1_vocab_removed_unexercised_fails(self):
         prefix = "modules[0].unbound_use.reasons"
@@ -3031,22 +2945,32 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
         early = self.gate6.before_admission_set(children, 1000.0)
         self.assertEqual(early, {0})
 
-    def test_account_ledger_child_tiers(self):
+    def test_child_account_tier_is_identity_only(self):
+        # Tiers ignore usage: an unmeasured row is still a row, an
+        # unmeasured fold is still folded. Measurement is a separate axis.
+        doc = ledgered_doc(
+            n_rows=2, measured=False, folded_pids=(4244,),
+            departed_measured=False, gap_pids=(4245,))
+        tier_of = self.gate6.child_account_tier
+        self.assertEqual(tier_of(doc, 4242), "row")
+        self.assertEqual(tier_of(doc, 4243), "row")
+        self.assertEqual(tier_of(doc, 4244), "folded")
+        self.assertEqual(tier_of(doc, 4245), "gap")
+        self.assertEqual(tier_of(doc, 4999), "absent")
+
+    def test_child_usage_measured(self):
         doc = ledgered_doc(
             n_rows=2, folded_pids=(4244,), gap_pids=(4245,))
-        row = ledger_child_record(0, 4242, 1010.0)
-        folded = ledger_child_record(1, 4244, 1011.0)
-        gap = ledger_child_record(2, 4245, 1012.0)
-        absent = ledger_child_record(3, 4999, 1013.0)
-        self.assertEqual(
-            self.gate6.account_ledger_child(doc, row)[0], "row")
-        self.assertEqual(
-            self.gate6.account_ledger_child(doc, folded)[0], "folded")
-        self.assertEqual(
-            self.gate6.account_ledger_child(doc, gap)[0], "gap")
-        tier, detail = self.gate6.account_ledger_child(doc, absent)
-        self.assertEqual(tier, "unaccounted")
-        self.assertIn("4999", detail)
+        usage_of = self.gate6.child_usage
+        self.assertEqual(usage_of(doc, 4242, "row"), (True, 48))
+        self.assertEqual(usage_of(doc, 4244, "folded"), (True, None))
+        self.assertEqual(usage_of(doc, 4245, "gap"), (False, None))
+        self.assertEqual(usage_of(doc, 4999, "absent"), (False, None))
+        dark = ledgered_doc(
+            n_rows=2, measured=False, folded_pids=(4244,),
+            departed_measured=False)
+        self.assertEqual(usage_of(dark, 4242, "row"), (False, None))
+        self.assertEqual(usage_of(dark, 4244, "folded"), (False, None))
 
     def _validated_pair(self, tmp, old_kwargs=None, new_kwargs=None):
         old_kwargs = old_kwargs or {}
@@ -3065,45 +2989,107 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
         return self.gate6.admission_parity(
             old, new, old_payload, new_payload)
 
-    def test_admission_old_baseline_unaccounted_refuses(self):
-        old = ledgered_doc(n_rows=9)
-        new = ledgered_doc()
+    def test_admission_baseline_unmeasured_notes_not_failure(self):
+        old = ledgered_doc(measured=False)
+        pids = [4242 + i for i in range(10)]
+        new = ledgered_doc(n_rows=5, gap_pids=tuple(pids[5:]))
         with tempfile.TemporaryDirectory() as tmp:
             old_payload, new_payload = self._validated_pair(tmp)
-            ok, detail = self._parity(old, new, old_payload, new_payload)
-        self.assertFalse(ok)
-        self.assertIn("old baseline unaccounted", detail)
-        self.assertIn("#9", detail)
+            ok, detail, extra = self._parity(
+                old, new, old_payload, new_payload)
+        self.assertTrue(ok, detail)
+        notes = extra["baseline_unmeasured"]
+        self.assertEqual(len(notes), 10)
+        self.assertIn("row", notes[0])
+        self.assertIn("gap", notes[5])
 
     def test_admission_regression_of_one_child_refuses(self):
         old = ledgered_doc()
         new = ledgered_doc(n_rows=9)
         with tempfile.TemporaryDirectory() as tmp:
             old_payload, new_payload = self._validated_pair(tmp)
-            ok, detail = self._parity(old, new, old_payload, new_payload)
+            ok, detail, _ = self._parity(old, new, old_payload, new_payload)
         self.assertFalse(ok)
         self.assertIn("regression", detail)
         self.assertIn("#9", detail)
+        self.assertIn("lost", detail)
 
     def test_admission_row_usage_unknown_refuses(self):
-        old = ledgered_doc()
-        new = ledgered_doc(measured=False)
+        # The new rows carry a hollow count (99) with unknown
+        # observation: it must never be compared, so losing the old
+        # measured count is a regression.
+        old = ledgered_doc(edge_count=48)
+        new = ledgered_doc(measured=False, edge_count=99)
         with tempfile.TemporaryDirectory() as tmp:
             old_payload, new_payload = self._validated_pair(tmp)
-            ok, detail = self._parity(old, new, old_payload, new_payload)
+            ok, detail, _ = self._parity(old, new, old_payload, new_payload)
         self.assertFalse(ok)
-        self.assertIn("usage", detail)
+        self.assertIn("regression", detail)
+        self.assertNotIn("99", detail)
 
-    def test_admission_folded_unmeasured_refuses(self):
+    def test_admission_folded_unmeasured_is_regression(self):
         old = ledgered_doc()
         new = ledgered_doc(
             n_rows=0, folded_pids=tuple(4242 + i for i in range(10)),
             departed_measured=False)
         with tempfile.TemporaryDirectory() as tmp:
             old_payload, new_payload = self._validated_pair(tmp)
-            ok, detail = self._parity(old, new, old_payload, new_payload)
+            ok, detail, extra = self._parity(
+                old, new, old_payload, new_payload)
         self.assertFalse(ok)
-        self.assertIn("folded", detail)
+        self.assertIn("regression", detail)
+        self.assertIn("folded-unmeasured", detail)
+        self.assertEqual(
+            extra["folded_unmeasured"], {"old": 0, "new": 10})
+
+    def test_admission_gap_losing_old_count_is_regression(self):
+        pids = [4242 + i for i in range(10)]
+        old = ledgered_doc()
+        new = ledgered_doc(n_rows=9, gap_pids=tuple(pids[9:]))
+        with tempfile.TemporaryDirectory() as tmp:
+            old_payload, new_payload = self._validated_pair(tmp)
+            ok, detail, _ = self._parity(old, new, old_payload, new_payload)
+        self.assertFalse(ok)
+        self.assertIn("regression", detail)
+        self.assertIn("#9", detail)
+
+    def test_admission_new_absent_old_unknown_fails_unaccounted(self):
+        old = ledgered_doc(n_rows=9)
+        new = ledgered_doc(n_rows=9)
+        with tempfile.TemporaryDirectory() as tmp:
+            old_payload, new_payload = self._validated_pair(tmp)
+            ok, detail, _ = self._parity(old, new, old_payload, new_payload)
+        self.assertFalse(ok)
+        self.assertIn("new unaccounted", detail)
+        self.assertIn("#9", detail)
+        self.assertNotIn("regression", detail)
+
+    def test_admission_count_dip_compensated_passes(self):
+        # Counts compare at the both-measured total, not per child: a
+        # one-call dip on c1 compensated on c2 is jitter, not regress.
+        old = ledgered_doc(edge_count=48)
+        new = ledgered_doc(edge_count=48)
+        new["edges"][1]["entries"]["count"] = 47
+        new["edges"][2]["entries"]["count"] = 49
+        with tempfile.TemporaryDirectory() as tmp:
+            old_payload, new_payload = self._validated_pair(tmp)
+            ok, detail, extra = self._parity(
+                old, new, old_payload, new_payload)
+        self.assertTrue(ok, detail)
+        self.assertEqual(extra["entry_totals"], {"old": 480, "new": 480})
+        self.assertIn("both-measured", detail)
+
+    def test_admission_vacuous_entries_passes_with_note(self):
+        pids = [4242 + i for i in range(10)]
+        old = ledgered_doc(n_rows=0, gap_pids=tuple(pids))
+        new = ledgered_doc()
+        with tempfile.TemporaryDirectory() as tmp:
+            old_payload, new_payload = self._validated_pair(tmp)
+            ok, detail, extra = self._parity(
+                old, new, old_payload, new_payload)
+        self.assertTrue(ok, detail)
+        self.assertIn("no both-measured children", detail)
+        self.assertEqual(len(extra["baseline_unmeasured"]), 10)
 
     def test_admission_before_admission_sets_must_match(self):
         old = ledgered_doc()
@@ -3111,7 +3097,7 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             old_payload, new_payload = self._validated_pair(
                 tmp, old_kwargs={"birth_offset": 1.0})
-            ok, detail = self._parity(old, new, old_payload, new_payload)
+            ok, detail, _ = self._parity(old, new, old_payload, new_payload)
         self.assertFalse(ok)
         self.assertIn("before-admission", detail)
 
@@ -3135,19 +3121,28 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
                 new_dir, "new")
             self.assertTrue(old_ok)
             self.assertTrue(new_ok)
-            ok, detail = self._parity(old, new, old_payload, new_payload)
+            ok, detail, extra = self._parity(
+                old, new, old_payload, new_payload)
         self.assertTrue(ok, detail)
+        self.assertEqual(len(extra["baseline_unmeasured"]), 5)
 
     def test_admission_parity_ledgered_close_passes(self):
         pids = [4242 + i for i in range(10)]
         old = ledgered_doc()
+        for edge in old["edges"][8:]:
+            edge["entries"]["observation"] = (
+                "unknown (usage observation unavailable)")
         new = ledgered_doc(
             n_rows=6, folded_pids=tuple(pids[6:8]),
             gap_pids=tuple(pids[8:]), edge_count=96)
         with tempfile.TemporaryDirectory() as tmp:
             old_payload, new_payload = self._validated_pair(tmp)
-            ok, detail = self._parity(old, new, old_payload, new_payload)
+            ok, detail, extra = self._parity(
+                old, new, old_payload, new_payload)
         self.assertTrue(ok, detail)
+        self.assertEqual(len(extra["baseline_unmeasured"]), 2)
+        self.assertEqual(
+            extra["folded_unmeasured"], {"old": 0, "new": 0})
 
 
 class UpgradeGate6ActivationTests(unittest.TestCase):
@@ -3272,6 +3267,16 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
         for check_name, kwargs in scenarios:
             with self.subTest(check=check_name):
                 self.assert_gate_failure(check_name, **kwargs)
+
+    def test_run_gate_admission_notes_recorded(self):
+        code, result = self.harness.execute()
+        self.assertEqual(code, 0)
+        admission = result["notes"].get("admission")
+        self.assertIsNotNone(admission)
+        self.assertEqual(admission["baseline_unmeasured"], [])
+        self.assertEqual(
+            admission["folded_unmeasured"], {"old": 0, "new": 0})
+        self.assertEqual(len(admission["both_measured"]), 10)
 
     def test_run_gate_b1_vocab_removed_fires(self):
         prefix = "modules[0].unbound_use.reasons"

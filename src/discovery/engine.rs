@@ -25566,10 +25566,14 @@ impl Engine {
 
     /// Whether this scan's outcome owes a held-decode rescan: the scan ran
     /// while its view was member-stop-held and decoded zero tables for a
-    /// hook-export-bearing module. STUB: the predicate lands with the
-    /// retry commit; until then no scan owes on this ground.
-    fn held_table_gap_owed(_held: bool, _modules: &[ScannedModule]) -> bool {
-        false
+    /// hook-export-bearing module. A frozen first decode proves no absence
+    /// (pre-relocation words decode nothing), so the view rescans after
+    /// release instead of keeping its getters-only plan. Unheld scans owe
+    /// nothing here: their empty decodes already filed the verified row.
+    fn held_table_gap_owed(held: bool, modules: &[ScannedModule]) -> bool {
+        held && modules
+            .iter()
+            .any(|module| module.tables.is_empty() && !module.exports.is_empty())
     }
 
     /// Owned run-tree file learning (E1): stage scan-proven provider

@@ -109071,9 +109071,11 @@ pub(crate) fn table_gap_backstop_engine(
             path: "/opt/p.so".into(),
             tables_scan_finished: true,
             decoder_abi: None,
-            exports: with_exports
-                .then(|| vec!["C_GetFunctionList".to_string()])
-                .unwrap_or_default(),
+            exports: if with_exports {
+                vec!["C_GetFunctionList".to_string()]
+            } else {
+                Vec::new()
+            },
             tables: tables.into_iter().collect(),
             interfaces: vec![],
         },

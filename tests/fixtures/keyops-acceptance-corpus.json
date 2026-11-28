@@ -558,6 +558,12 @@
   "snippet": "````\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n````\n"
  },
  {
+  "name": "badopener-info-n08",
+  "review": "devin21-#1-badopener",
+  "row": "L08",
+  "snippet": "```rust tail\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\ntail\n"
+ },
+ {
   "name": "curly-apos-n04",
   "review": "devin13-F3-P2",
   "row": "L04",

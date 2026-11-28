@@ -13627,7 +13627,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "key-operations tracking claims",
     },
-    // docs/usage.md:1760-1763 [para]
+    // docs/usage.md:1758-1761 [para]
     KeyopsUnitRow {
         id: "u-headerblock#u00",
         class: "Q",
@@ -13642,7 +13642,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "key-operation summary header block",
     },
-    // docs/usage.md:1765-1768 [para]
+    // docs/usage.md:1763-1766 [para]
     KeyopsUnitRow {
         id: "u-headerblock#u01",
         class: "Q",
@@ -13657,7 +13657,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "key-operation summary header block",
     },
-    // docs/usage.md:1770-1869 [para]
+    // docs/usage.md:1768-1867 [para]
     KeyopsUnitRow {
         id: "u-textrows#u00",
         class: "Q",
@@ -13678,7 +13678,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "text-row rendering incl refusals",
     },
-    // docs/usage.md:1871-1900 [para]
+    // docs/usage.md:1869-1898 [para]
     KeyopsUnitRow {
         id: "u-providerinfo#u00",
         class: "Q",
@@ -13693,7 +13693,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "provider-info capture claims",
     },
-    // docs/usage.md:1902-1905 [para]
+    // docs/usage.md:1900-1903 [para]
     KeyopsUnitRow {
         id: "u-firefox#u00",
         class: "Q",
@@ -13708,7 +13708,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "Firefox key-ops example",
     },
-    // docs/usage.md:1907-1909 [para]
+    // docs/usage.md:1905-1907 [para]
     KeyopsUnitRow {
         id: "u-firefox#u01",
         class: "Q",
@@ -13723,7 +13723,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "Firefox key-ops example",
     },
-    // docs/usage.md:1911-1918 [para]
+    // docs/usage.md:1909-1916 [para]
     KeyopsUnitRow {
         id: "u-firefox#u02",
         class: "Q",
@@ -13738,7 +13738,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "Firefox key-ops example",
     },
-    // docs/usage.md:1920-1925 [para]
+    // docs/usage.md:1918-1923 [para]
     KeyopsUnitRow {
         id: "u-json#u00",
         class: "Q",
@@ -13753,7 +13753,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "key-ops JSON claims",
     },
-    // docs/usage.md:1927-1941 [para]
+    // docs/usage.md:1925-1939 [para]
     KeyopsUnitRow {
         id: "u-json#u01",
         class: "Q",
@@ -13768,7 +13768,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "key-ops JSON claims",
     },
-    // docs/usage.md:1943-1951 [para]
+    // docs/usage.md:1941-1949 [para]
     KeyopsUnitRow {
         id: "u-inferred#u00",
         class: "Q",
@@ -15388,6 +15388,12 @@ const KEYOPS_CORPUS: &[KeyopsCorpusProbe] = &[
         snippet: "````\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\n````\n",
     },
     KeyopsCorpusProbe {
+        name: "badopener-info-n08",
+        review: "devin21-#1-badopener",
+        row: "L08",
+        snippet: "```rust tail\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\ntail\n",
+    },
+    KeyopsCorpusProbe {
         name: "curly-apos-n04",
         review: "devin13-F3-P2",
         row: "L04",
@@ -15463,7 +15469,7 @@ const KEYOPS_CORPUS: &[KeyopsCorpusProbe] = &[
 // FNV-1a over the fixture FILE BYTES (hy4f fix17 N2): the
 // corpus test re-hashes the file (no JSON parsing in Rust)
 // and fails LOUD on drift; regen re-pins this const.
-const KEYOPS_CORPUS_FIXTURE_FNV: u64 = 0x2c63511b7680cf14;
+const KEYOPS_CORPUS_FIXTURE_FNV: u64 = 0xb780c84f795b9d5;
 struct KeyopsProducer {
     file: &'static str,
     anchor_trimmed: &'static str,
@@ -22289,10 +22295,78 @@ fn keyops_is_canonical_closer(t: &str, ch: char, n: usize) -> bool {
     t[n..].trim_matches([' ', '\t']).is_empty()
 }
 
+/// Shared canonical-fence state machine. BOTH
+/// `keyops_lex_lenient_file` and `keyops_file_stream` drive
+/// fence handling through `keyops_fence_step` +
+/// `keyops_fence_finish` (enforced by
+/// `keyops_both_streams_share_fence_routine`), so the two
+/// granularities cannot diverge on validation, state, or
+/// attribution.
+struct KeyopsFenceTracker {
+    open: Option<(char, usize, usize)>,
+    offense: Option<usize>,
+}
+
+enum KeyopsFenceLine {
+    Prose,
+    Content,
+    Marker,
+    Malformed,
+}
+
+fn keyops_fence_step(
+    tracker: &mut KeyopsFenceTracker,
+    trim_line: &str,
+    lineno: usize,
+) -> KeyopsFenceLine {
+    let t = trim_line;
+    if !(t.starts_with("```") || t.starts_with("~~~")) {
+        return if tracker.open.is_some() {
+            KeyopsFenceLine::Content
+        } else {
+            KeyopsFenceLine::Prose
+        };
+    }
+    match tracker.open {
+        None => {
+            if keyops_is_canonical_opener(t) {
+                let ch = t.chars().next().unwrap_or('`');
+                tracker.open = Some((ch, keyops_fence_run_len(t, ch), lineno));
+                KeyopsFenceLine::Marker
+            } else {
+                if tracker.offense.is_none() {
+                    tracker.offense = Some(lineno);
+                }
+                KeyopsFenceLine::Malformed
+            }
+        }
+        Some((ch, n, _)) => {
+            if keyops_is_canonical_closer(t, ch, n) {
+                tracker.open = None;
+                KeyopsFenceLine::Marker
+            } else {
+                if tracker.offense.is_none() {
+                    tracker.offense = Some(lineno);
+                }
+                KeyopsFenceLine::Malformed
+            }
+        }
+    }
+}
+
+fn keyops_fence_finish(tracker: &KeyopsFenceTracker) -> Option<usize> {
+    // A recorded malformation wins (it names the line to fix);
+    // otherwise an unclosed fence attributes to its opener.
+    if let Some(l) = tracker.offense {
+        return Some(l);
+    }
+    tracker.open.map(|(_, _, oline)| oline)
+}
+
 fn keyops_lex_lenient_file(text: &str) -> (Vec<String>, Vec<KeyopsLenientSeg>, Option<usize>) {
     // Single-pass lexer (block rule): fences (strict rule:
-    // trim-start ``` or ~~~ toggles, markers dropped, content is
-    // code), clean HTML block comments (a line starting with
+    // trim-start ``` or ~~~ shared routine; markers and
+    // content KEPT), clean HTML block comments (a line starting with
     // `<!--` through the first line ending with `-->` --
     // dropped; anything else kept visible), code spans with
     // state CARRIED across lines (CommonMark; strict run rules;
@@ -22325,8 +22399,10 @@ fn keyops_lex_lenient_file(text: &str) -> (Vec<String>, Vec<KeyopsLenientSeg>, O
                 });
             }
         };
-    let mut fence: Option<(char, usize, usize)> = None;
-    let mut fence_offense: Option<usize> = None;
+    let mut fence_tracker = KeyopsFenceTracker {
+        open: None,
+        offense: None,
+    };
     let mut open_len: Option<usize> = None;
     let trailing_nl = text.ends_with('\n');
     let lines: Vec<&str> = text.split('\n').collect();
@@ -22340,22 +22416,38 @@ fn keyops_lex_lenient_file(text: &str) -> (Vec<String>, Vec<KeyopsLenientSeg>, O
             ""
         };
         let t = raw.trim_start();
-        if t.starts_with("```") || t.starts_with("~~~") {
-            if let Some((ch, n, _)) = fence {
-                if keyops_is_canonical_closer(t, ch, n) {
-                    fence = None;
-                    flush_text(&mut tbuf, &mut segments, tline);
-                    segments.push(KeyopsLenientSeg {
-                        code: false,
-                        fence: false,
-                        start_lineno: lineno,
-                        text: format!("{raw}{nl}"),
-                    });
-                } else {
-                    if fence_offense.is_none() {
-                        fence_offense = Some(lineno);
-                    }
-                    flush_text(&mut tbuf, &mut segments, tline);
+        match keyops_fence_step(&mut fence_tracker, t, lineno) {
+            KeyopsFenceLine::Marker => {
+                open_len = None;
+                flush_text(&mut tbuf, &mut segments, tline);
+                segments.push(KeyopsLenientSeg {
+                    code: false,
+                    fence: false,
+                    start_lineno: lineno,
+                    text: format!("{raw}{nl}"),
+                });
+                idx += 1;
+                continue;
+            }
+            KeyopsFenceLine::Malformed => {
+                open_len = None;
+                flush_text(&mut tbuf, &mut segments, tline);
+                // Malformed lines never toggle, so post-step
+                // openness is the true region: content inside,
+                // text outside.
+                let in_fence = fence_tracker.open.is_some();
+                segments.push(KeyopsLenientSeg {
+                    code: in_fence,
+                    fence: in_fence,
+                    start_lineno: lineno,
+                    text: format!("{raw}{nl}"),
+                });
+                idx += 1;
+                continue;
+            }
+            KeyopsFenceLine::Content => {
+                flush_text(&mut tbuf, &mut segments, tline);
+                if !raw.is_empty() || !nl.is_empty() {
                     segments.push(KeyopsLenientSeg {
                         code: true,
                         fence: true,
@@ -22363,44 +22455,10 @@ fn keyops_lex_lenient_file(text: &str) -> (Vec<String>, Vec<KeyopsLenientSeg>, O
                         text: format!("{raw}{nl}"),
                     });
                 }
-            } else if keyops_is_canonical_opener(t) {
-                let ch = t.chars().next().unwrap_or('`');
-                fence = Some((ch, keyops_fence_run_len(t, ch), lineno));
-                flush_text(&mut tbuf, &mut segments, tline);
-                segments.push(KeyopsLenientSeg {
-                    code: false,
-                    fence: false,
-                    start_lineno: lineno,
-                    text: format!("{raw}{nl}"),
-                });
-            } else {
-                if fence_offense.is_none() {
-                    fence_offense = Some(lineno);
-                }
-                flush_text(&mut tbuf, &mut segments, tline);
-                segments.push(KeyopsLenientSeg {
-                    code: false,
-                    fence: false,
-                    start_lineno: lineno,
-                    text: format!("{raw}{nl}"),
-                });
+                idx += 1;
+                continue;
             }
-            open_len = None;
-            idx += 1;
-            continue;
-        }
-        if fence.is_some() {
-            flush_text(&mut tbuf, &mut segments, tline);
-            if !raw.is_empty() || !nl.is_empty() {
-                segments.push(KeyopsLenientSeg {
-                    code: true,
-                    fence: true,
-                    start_lineno: lineno,
-                    text: format!("{raw}{nl}"),
-                });
-            }
-            idx += 1;
-            continue;
+            KeyopsFenceLine::Prose => {}
         }
         if open_len.is_none()
             && let Some(close) = keyops_find_clean_block_close(&lines, idx)
@@ -22455,14 +22513,7 @@ fn keyops_lex_lenient_file(text: &str) -> (Vec<String>, Vec<KeyopsLenientSeg>, O
         }
         idx += 1;
     }
-    if let Some((_, _, oline)) = fence {
-        // Unclosed with no recorded malformation: attribute to
-        // the opener line. A recorded line always wins (it names
-        // the malformation to fix).
-        if fence_offense.is_none() {
-            fence_offense = Some(oline);
-        }
-    }
+    let fence_offense = keyops_fence_finish(&fence_tracker);
     flush_text(&mut tbuf, &mut segments, tline);
     (defs, segments, fence_offense)
 }
@@ -22702,7 +22753,10 @@ fn keyops_file_stream(path: &std::path::Path, rel: &str, heading: Option<&str>) 
     let text =
         std::str::from_utf8(&bytes).unwrap_or_else(|_| panic!("REFUSAL kind=DECODE file={rel}"));
     let mut parts = Vec::new();
-    let mut fence_open = false;
+    let mut fence_tracker = KeyopsFenceTracker {
+        open: None,
+        offense: None,
+    };
     let mut in_comment = false;
     for (lineno, line) in keyops_release_span_lines(text, heading, rel) {
         if line.trim().is_empty() {
@@ -22719,16 +22773,21 @@ fn keyops_file_stream(path: &std::path::Path, rel: &str, heading: Option<&str>) 
             continue;
         }
         let t = line.trim_start();
-        if t.starts_with("```") || t.starts_with("~~~") {
-            fence_open = !fence_open;
-            // Fence markers are checked as text (never dropped);
-            // only tracking toggles here.
-            parts.push(line.trim().to_string());
-            continue;
-        }
-        if fence_open {
-            parts.push(keyops_process_fence_line(&line, lineno, rel));
-            continue;
+        match keyops_fence_step(&mut fence_tracker, t, lineno) {
+            KeyopsFenceLine::Malformed => {
+                panic!("REFUSAL kind=NONCANONICAL_FENCE file={rel} line={lineno}");
+            }
+            KeyopsFenceLine::Marker => {
+                // Fence markers are checked as text (never
+                // dropped).
+                parts.push(line.trim().to_string());
+                continue;
+            }
+            KeyopsFenceLine::Content => {
+                parts.push(keyops_process_fence_line(&line, lineno, rel));
+                continue;
+            }
+            KeyopsFenceLine::Prose => {}
         }
         if keyops_is_anchor_line(&line) {
             continue;
@@ -22751,8 +22810,10 @@ fn keyops_file_stream(path: &std::path::Path, rel: &str, heading: Option<&str>) 
         }
         parts.push(keyops_process_line(&line, lineno, rel, true));
     }
-    if fence_open {
-        panic!("REFUSAL kind=UNTERMINATED_FENCE file={rel}");
+    if let Some(oline) = keyops_fence_finish(&fence_tracker) {
+        // Fail-fast above means finish() here can only report an
+        // unclosed opener (never a recorded malformation).
+        panic!("REFUSAL kind=UNTERMINATED_FENCE file={rel} line={oline}");
     }
     if in_comment {
         panic!("REFUSAL kind=UNTERMINATED_COMMENT file={rel}");
@@ -22973,17 +23034,29 @@ fn keyops_parse_frozen_outcome(msg: &str) -> Option<(Option<String>, Option<Stri
         if file.is_empty() {
             return None;
         }
+        let mut line_no: Option<&str> = None;
         for part in parts {
             if let Some(num) = part.strip_prefix("line=") {
                 if num.is_empty() || !num.chars().all(|c| c.is_ascii_digit()) {
                     return None;
                 }
+                line_no = Some(num);
             } else {
                 let hex = part.strip_prefix("char=U+")?;
                 if hex.is_empty() || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
                     return None;
                 }
             }
+        }
+        // Fence refusals name file and line; every other kind
+        // keeps its frozen row-less shape.
+        if (kind == "NONCANONICAL_FENCE" || kind == "UNTERMINATED_FENCE")
+            && let Some(num) = line_no
+        {
+            return Some((
+                Some(format!("{file}:{num}")),
+                Some(format!("refusal-{}", kind.to_lowercase())),
+            ));
         }
         return Some((None, Some(format!("refusal-{}", kind.to_lowercase()))));
     }
@@ -24194,6 +24267,21 @@ fn keyops_parse_frozen_outcome_pins() {
             Some("refusal-html_tag"),
         ),
         (
+            "REFUSAL kind=NONCANONICAL_FENCE file=a line=3",
+            Some("a:3"),
+            Some("refusal-noncanonical_fence"),
+        ),
+        (
+            "REFUSAL kind=UNTERMINATED_FENCE file=a line=7",
+            Some("a:7"),
+            Some("refusal-unterminated_fence"),
+        ),
+        (
+            "REFUSAL kind=UNTERMINATED_FENCE file=a",
+            None,
+            Some("refusal-unterminated_fence"),
+        ),
+        (
             "release span missing: docs/known-limitations.md ## Foo",
             None,
             Some("span_missing"),
@@ -24614,13 +24702,32 @@ fn keyops_corpus_code_spans(snippet: &str) -> Vec<KeyopsCorpusSpan> {
         let raw = lines[idx];
         let t = raw.trim_start();
         if t.starts_with("```") || t.starts_with("~~~") {
+            // Canonical markers toggle without emitting spans;
+            // a non-canonical fence-looking line inside an open
+            // fence is VISIBLE content: whole-line span plus
+            // blanking range, so C1 pins its words. (Blanking it
+            // cannot alter fence state: the surrounding markers
+            // are untouched and dots are not fence-looking.)
+            let was_open = fence.is_some();
+            let mut is_marker = false;
             if let Some((ch, n)) = fence {
                 if keyops_corpus_is_canonical_closer(t, ch, n) {
                     fence = None;
+                    is_marker = true;
                 }
             } else if keyops_corpus_is_canonical_opener(t) {
                 let ch = t.chars().next().unwrap_or('`');
                 fence = Some((ch, keyops_corpus_fence_run_len(t, ch)));
+                is_marker = true;
+            }
+            if !is_marker && was_open {
+                spans.push(KeyopsCorpusSpan {
+                    words: keyops_corpus_oracle_fold(raw)
+                        .split_whitespace()
+                        .map(str::to_string)
+                        .collect(),
+                    ranges: vec![(idx, 0, raw.len())],
+                });
             }
             if olen.is_some() {
                 flush(&mut spans, &mut cur_text, &mut cur_ranges);
@@ -24930,7 +25037,7 @@ fn lenient_acceptance_corpus_no_regression() {
         }
     }
     assert_eq!(
-        total_spans, 83,
+        total_spans, 88,
         "corpus oracle span count drifted (vacuity guard)"
     );
     assert!(
@@ -25064,6 +25171,69 @@ fn keyops_corpus_oracle_same_length_runs() {
     assert_eq!(stream, "a b");
 }
 
+/// Mechanical sharing proof: both streams classify every line
+/// through the ONE shared KeyopsFenceTracker routine
+/// (keyops_fence_step), so they cannot apply divergent fence
+/// validation. The test reads the stream bodies (brace-matched)
+/// and requires (a) exactly one `fn keyops_fence_step`
+/// definition, (b) a call inside keyops_lex_lenient_file (the
+/// lenient line classifier) plus delegation from
+/// keyops_lenient_process_text, (c) a call inside
+/// keyops_file_stream, and (d) no remaining private fence
+/// toggle in either classifier.
+#[test]
+fn keyops_both_streams_share_fence_routine() {
+    let src = read("tests/artifact_contracts.rs");
+    let scrape = |name: &str| -> String {
+        let anchor = format!("\nfn {name}(");
+        let start = src
+            .find(&anchor)
+            .unwrap_or_else(|| panic!("{name} body not found"));
+        let tail = &src[start..];
+        let open = tail.find('{').expect("fn has a body");
+        let mut depth = 0usize;
+        let mut end = None;
+        for (i, c) in tail.char_indices().skip(open) {
+            if c == '{' {
+                depth += 1;
+            } else if c == '}' {
+                depth -= 1;
+                if depth == 0 {
+                    end = Some(i + 1);
+                    break;
+                }
+            }
+        }
+        tail[..end.unwrap_or_else(|| panic!("{name} body end not found"))].to_string()
+    };
+    // Line-start anchored: this test's own needle literal must not
+    // self-match.
+    let defs = src.matches("\nfn keyops_fence_step(").count();
+    assert_eq!(
+        defs, 1,
+        "exactly one shared fence routine must exist, found {defs}"
+    );
+    for stream in ["keyops_lex_lenient_file", "keyops_file_stream"] {
+        let body = scrape(stream);
+        assert!(
+            body.contains("keyops_fence_step("),
+            "{stream} must call the shared keyops_fence_step routine"
+        );
+        assert!(
+            !body.contains("fence_open = !"),
+            "{stream} must not keep a private fence toggle"
+        );
+        assert!(
+            !body.contains("in_code = !"),
+            "{stream} must not keep a private code toggle"
+        );
+    }
+    assert!(
+        scrape("keyops_lenient_process_text").contains("keyops_lex_lenient_file("),
+        "the lenient stream entry must delegate to the sharing classifier"
+    );
+}
+
 /// Byte-exact never-drop self-check: the lexer's concatenated
 /// segments equal the input minus clean-block lines ONLY, byte
 /// for byte, over every corpus probe and every release-surface
@@ -25166,6 +25336,46 @@ fn keyops_corpus_oracle_passes_healthy_multicode() {
         &spans
     ));
     assert!(keyops_corpus_check_ordered(&full_words, &spans));
+}
+
+/// The oracle pins malformed fence-content lines: dropping the
+/// visible tilde-close line from a stream copy must fail C1
+/// (previously the oracle skipped such lines, so deletion went
+/// unnoticed with code-ok=true).
+#[test]
+fn keyops_corpus_oracle_kills_malformed_fence_line_drop() {
+    let snippet = "~~~\nsome visible code\n~~~ alpha beta\nafterwards\n";
+    let spans = keyops_corpus_code_spans(snippet);
+    // Content, malformed-close, content, trailing empty: the
+    // malformed line MUST yield a span (regression: skipped).
+    assert_eq!(spans.len(), 4);
+    assert!(
+        spans
+            .iter()
+            .any(|s| s.words == vec!["alpha".to_string(), "beta".to_string()]),
+        "malformed fence-content line has no span: {:?}",
+        spans.iter().map(|s| &s.words).collect::<Vec<_>>()
+    );
+    let full = keyops_lenient_process_text(snippet);
+    let full_words: Vec<&str> = full.split_whitespace().collect();
+    let blanked = keyops_corpus_blank_code(snippet, &spans);
+    let blanked_stream = keyops_lenient_process_text(&blanked);
+    let blanked_words: Vec<&str> = blanked_stream.split_whitespace().collect();
+    assert!(keyops_corpus_check_diff(
+        &full_words,
+        &blanked_words,
+        &spans
+    ));
+    assert!(keyops_corpus_check_ordered(&full_words, &spans));
+    // Mutant: delete the malformed line's words from the stream.
+    let mutated: Vec<&str> = full_words
+        .into_iter()
+        .filter(|w| *w != "alpha" && *w != "beta")
+        .collect();
+    assert!(
+        !keyops_corpus_check_diff(&mutated, &blanked_words, &spans),
+        "C1 must fail when a malformed fence-content line is dropped"
+    );
 }
 
 /// The per-operation scan cap the current docs quote is the one the code

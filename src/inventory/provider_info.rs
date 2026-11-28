@@ -406,6 +406,41 @@ pub(crate) struct ProviderGaps {
 }
 
 impl ProviderGaps {
+    /// Fixed provider-gap reason order (spec §17.5): the single
+    /// source of the reason names and their order, shared by the
+    /// JSON `gaps[]` and the verbose `provider info gaps` line.
+    /// Every reason here must appear in the schema prose list
+    /// (`docs/schema/inventory-v1.md` `gaps[]` bullet) and in the
+    /// frozen v8 schema enum — pinned by
+    /// `info_gap_reasons_all_appear_in_schema_prose` and
+    /// `info_gap_reasons_match_schema_enum`.
+    pub(crate) const REASONS: [&str; 9] = [
+        "info_aliased_endpoint",
+        "info_return_deferred",
+        "info_return_refused_hazard",
+        "info_caller_unavailable",
+        "mechanism_info_refused",
+        "info_token_rows_refused",
+        "info_mechanism_rows_refused",
+        "info_token_departed_folded",
+        "info_mechanism_departed_folded",
+    ];
+
+    /// `(reason, count)` pairs in [`Self::REASONS`] order.
+    pub(crate) fn ordered(&self) -> [(&'static str, u64); 9] {
+        [
+            (Self::REASONS[0], self.aliased),
+            (Self::REASONS[1], self.return_deferred),
+            (Self::REASONS[2], self.return_refused_hazard),
+            (Self::REASONS[3], self.caller_unavailable),
+            (Self::REASONS[4], self.mechanism_refused),
+            (Self::REASONS[5], self.tokens_refused),
+            (Self::REASONS[6], self.mechanisms_refused),
+            (Self::REASONS[7], self.tokens_departed),
+            (Self::REASONS[8], self.mechanisms_departed),
+        ]
+    }
+
     /// Every named gap counted once: the concise coverage segment's
     /// total, equal to the JSON `gaps[].count` sum.
     pub(crate) fn total(&self) -> u64 {
@@ -1057,35 +1092,7 @@ fn mechanism_row_json(row: &MechanismRow) -> serde_json::Value {
 /// Top-level `provider_observations` JSON (section version 8).
 pub(crate) fn provider_observations_json(observations: &ProviderObservations) -> serde_json::Value {
     let mut gaps = Vec::new();
-    for (reason, count) in [
-        ("info_aliased_endpoint", observations.gaps.aliased),
-        ("info_return_deferred", observations.gaps.return_deferred),
-        (
-            "info_return_refused_hazard",
-            observations.gaps.return_refused_hazard,
-        ),
-        (
-            "info_caller_unavailable",
-            observations.gaps.caller_unavailable,
-        ),
-        (
-            "mechanism_info_refused",
-            observations.gaps.mechanism_refused,
-        ),
-        ("info_token_rows_refused", observations.gaps.tokens_refused),
-        (
-            "info_mechanism_rows_refused",
-            observations.gaps.mechanisms_refused,
-        ),
-        (
-            "info_token_departed_folded",
-            observations.gaps.tokens_departed,
-        ),
-        (
-            "info_mechanism_departed_folded",
-            observations.gaps.mechanisms_departed,
-        ),
-    ] {
+    for (reason, count) in observations.gaps.ordered() {
         if count > 0 {
             gaps.push(serde_json::json!({"reason": reason, "count": count}));
         }

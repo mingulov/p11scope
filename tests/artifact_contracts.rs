@@ -23518,7 +23518,10 @@ fn release_docs_carry_no_forbidden_claim_units() {
 /// release span, every docs/deploy page): each whole file reduces
 /// to one mechanical word stream (no per-construct handling) and
 /// every forbidden word sequence must be absent from every stream.
-/// Only undecodable input refuses here.
+/// Typed lenient refusals (malformed link destinations,
+/// quoted tags, stray comment markers, non-canonical
+/// fences) fail closed before streaming; undecodable
+/// input refuses too. Everything else is kept.
 #[test]
 fn release_docs_carry_no_forbidden_claim_units_lenient() {
     keyops_run_recorded(
@@ -24642,44 +24645,45 @@ fn keyops_corpus_find_block_close(lines: &[&str], idx: usize) -> Option<usize> {
     None
 }
 
-fn keyops_corpus_fence_run_len(t: &str, ch: char) -> usize {
-    let b = ch as u8;
-    t.as_bytes().iter().take_while(|c| **c == b).count()
+/// Typed fence refusal from the corpus oracle: the oracle
+/// classifies fences through the SAME shared routine as both
+/// streams (one routine, three callers), so a malformed fence
+/// of any shape -- including a word-empty one -- refuses here
+/// exactly when the streams refuse, instead of yielding a span
+/// the word-only checks cannot pin.
+#[derive(Debug)]
+struct KeyopsCorpusFenceRefusal {
+    kind: &'static str,
+    line: usize,
 }
 
-fn keyops_corpus_is_canonical_opener(t: &str) -> bool {
-    // Own canonical fence predicates (same canonical spec as
-    // the guard, separate code).
-    let ch = t.chars().next().unwrap_or(' ');
-    let rest = t[keyops_corpus_fence_run_len(t, ch)..].trim_matches([' ', '\t']);
-    rest.is_empty() || (!rest.contains(' ') && !rest.contains('\t'))
-}
-
-fn keyops_corpus_is_canonical_closer(t: &str, ch: char, n: usize) -> bool {
-    if keyops_corpus_fence_run_len(t, ch) != n {
-        return false;
-    }
-    t[n..].trim_matches([' ', '\t']).is_empty()
-}
-
-fn keyops_corpus_code_spans(snippet: &str) -> Vec<KeyopsCorpusSpan> {
+fn keyops_corpus_code_spans(
+    snippet: &str,
+) -> Result<Vec<KeyopsCorpusSpan>, KeyopsCorpusFenceRefusal> {
     // Independent multi-line code matcher for the acceptance
-    // corpus (own scanner, own fold; does NOT use the tip lexer
-    // or the strict splitter): canonical fence tracking,
-    // clean-block drops, blank-line reset, and same-length
-    // backtick runs carried across lines (a run only closes a
-    // run of its own length; other runs inside a span are
-    // literal). Unclosed spans run to the fence/blank/EOF.
-    // Returns one span per code run with folded words plus
-    // content ranges for blanking. A refdef-shaped line
-    // carrying a backtick panics LOUD (blanking must not alter
-    // label collection: both stream runs share the same defs
-    // only when no refdef line carries a code span).
+    // corpus (own code-span scanner, own fold; does NOT use the
+    // tip lexer or the strict splitter): fence lines go through
+    // the SHARED canonical routine (third caller), clean-block
+    // drops, blank-line reset, and same-length backtick runs
+    // carried across lines (a run only closes a run of its own
+    // length; other runs inside a span are literal). Unclosed
+    // spans run to the fence/blank/EOF. Returns one span per
+    // code run with folded words plus content ranges for
+    // blanking -- or a typed fence refusal (malformed line, or
+    // unclosed fence at EOF): a malformed fence of any shape,
+    // including a word-empty one, refuses instead of yielding a
+    // span the word-only checks cannot pin. A refdef-shaped
+    // line carrying a backtick panics LOUD (blanking must not
+    // alter label collection: both stream runs share the same
+    // defs only when no refdef line carries a code span).
     let mut spans: Vec<KeyopsCorpusSpan> = Vec::new();
     let mut cur_text: Vec<String> = Vec::new();
     let mut cur_ranges: Vec<(usize, usize, usize)> = Vec::new();
     let mut olen: Option<usize> = None;
-    let mut fence: Option<(char, usize)> = None;
+    let mut fence_tracker = KeyopsFenceTracker {
+        open: None,
+        offense: None,
+    };
     fn flush(
         spans: &mut Vec<KeyopsCorpusSpan>,
         cur_text: &mut Vec<String>,
@@ -24702,32 +24706,22 @@ fn keyops_corpus_code_spans(snippet: &str) -> Vec<KeyopsCorpusSpan> {
         let raw = lines[idx];
         let t = raw.trim_start();
         if t.starts_with("```") || t.starts_with("~~~") {
-            // Canonical markers toggle without emitting spans;
-            // a non-canonical fence-looking line inside an open
-            // fence is VISIBLE content: whole-line span plus
-            // blanking range, so C1 pins its words. (Blanking it
-            // cannot alter fence state: the surrounding markers
-            // are untouched and dots are not fence-looking.)
-            let was_open = fence.is_some();
-            let mut is_marker = false;
-            if let Some((ch, n)) = fence {
-                if keyops_corpus_is_canonical_closer(t, ch, n) {
-                    fence = None;
-                    is_marker = true;
+            // Shared routine (third caller): canonical markers
+            // toggle without emitting spans; a malformed line
+            // refuses typed with its snippet line (fail closed:
+            // a word-empty malformation yields no pinnable
+            // words, so spanning it would false-green C1/C2).
+            match keyops_fence_step(&mut fence_tracker, t, idx + 1) {
+                KeyopsFenceLine::Malformed => {
+                    return Err(KeyopsCorpusFenceRefusal {
+                        kind: "NONCANONICAL_FENCE",
+                        line: idx + 1,
+                    });
                 }
-            } else if keyops_corpus_is_canonical_opener(t) {
-                let ch = t.chars().next().unwrap_or('`');
-                fence = Some((ch, keyops_corpus_fence_run_len(t, ch)));
-                is_marker = true;
-            }
-            if !is_marker && was_open {
-                spans.push(KeyopsCorpusSpan {
-                    words: keyops_corpus_oracle_fold(raw)
-                        .split_whitespace()
-                        .map(str::to_string)
-                        .collect(),
-                    ranges: vec![(idx, 0, raw.len())],
-                });
+                KeyopsFenceLine::Marker => {}
+                KeyopsFenceLine::Content | KeyopsFenceLine::Prose => {
+                    unreachable!("shared step never reports content/prose for a fence-looking line")
+                }
             }
             if olen.is_some() {
                 flush(&mut spans, &mut cur_text, &mut cur_ranges);
@@ -24736,7 +24730,7 @@ fn keyops_corpus_code_spans(snippet: &str) -> Vec<KeyopsCorpusSpan> {
             idx += 1;
             continue;
         }
-        if fence.is_some() {
+        if fence_tracker.open.is_some() {
             // One span per fence content line (whole line).
             spans.push(KeyopsCorpusSpan {
                 words: keyops_corpus_oracle_fold(raw)
@@ -24821,7 +24815,16 @@ fn keyops_corpus_code_spans(snippet: &str) -> Vec<KeyopsCorpusSpan> {
     if olen.is_some() {
         flush(&mut spans, &mut cur_text, &mut cur_ranges);
     }
-    spans
+    // Malformed lines already returned above, so finish() here
+    // can only report an unclosed opener (same attribution as
+    // the strict stream).
+    if let Some(oline) = keyops_fence_finish(&fence_tracker) {
+        return Err(KeyopsCorpusFenceRefusal {
+            kind: "UNTERMINATED_FENCE",
+            line: oline,
+        });
+    }
+    Ok(spans)
 }
 
 fn keyops_corpus_blank_code(snippet: &str, spans: &[KeyopsCorpusSpan]) -> String {
@@ -24921,7 +24924,9 @@ fn keyops_corpus_check_ordered(stream_words: &[&str], spans: &[KeyopsCorpusSpan]
 /// judged by the independent oracle above: C1 multiset
 /// difference between the full and code-blanked streams equals
 /// the span words (occurrence fidelity -- duplicates cancel),
-/// C2 ordered disjoint contiguity (no scattering or reorder).
+/// C2 ordered disjoint contiguity (no scattering or reorder),
+/// or the oracle fails closed with a typed fence refusal that
+/// must coincide with a tip refusal (same shared routine).
 /// The tip needle check is the guard's own contains-match
 /// (mirrors keyops_check_forbidden_lenient exactly -- a
 /// stronger oracle here would pass while the guard misses).
@@ -25002,42 +25007,60 @@ fn lenient_acceptance_corpus_no_regression() {
             if st.contains(&needle) { "HIT" } else { "MISS" }
         };
         let stream: Vec<&str> = tip_stream.split_whitespace().collect();
-        let spans = keyops_corpus_code_spans(probe.snippet);
-        total_spans += spans.len();
         // C1 occurrence fidelity via code-blanking differential,
         // C2 ordered disjoint contiguity. Either failing means
         // visible code text was deleted, duplicated, scattered
-        // or reordered.
-        let blanked = keyops_corpus_blank_code(probe.snippet, &spans);
-        let blanked_stream = keyops_lenient_process_text(&blanked);
-        let blanked_words: Vec<&str> = blanked_stream.split_whitespace().collect();
-        let c1 = keyops_corpus_check_diff(&stream, &blanked_words, &spans);
-        let c2 = keyops_corpus_check_ordered(&stream, &spans);
-        let code_ok = c1 && c2;
-        println!(
-            "{:28} {:>16} {:>16} {:>7} {}",
-            probe.name,
-            base,
-            tip,
-            code_ok,
-            spans.len()
-        );
+        // or reordered. A typed oracle refusal (malformed or
+        // unclosed fence) fails closed instead: it must coincide
+        // with a tip refusal, since both run the same shared
+        // fence routine on the same snippet.
+        match keyops_corpus_code_spans(probe.snippet) {
+            Ok(spans) => {
+                total_spans += spans.len();
+                let blanked = keyops_corpus_blank_code(probe.snippet, &spans);
+                let blanked_stream = keyops_lenient_process_text(&blanked);
+                let blanked_words: Vec<&str> = blanked_stream.split_whitespace().collect();
+                let c1 = keyops_corpus_check_diff(&stream, &blanked_words, &spans);
+                let c2 = keyops_corpus_check_ordered(&stream, &spans);
+                let code_ok = c1 && c2;
+                println!(
+                    "{:28} {:>16} {:>16} {:>7} {}",
+                    probe.name,
+                    base,
+                    tip,
+                    code_ok,
+                    spans.len()
+                );
+                if !code_ok {
+                    let want: Vec<&[String]> = spans.iter().map(|s| s.words.as_slice()).collect();
+                    failures.push(format!(
+                        "{} [{}]: CODE-CHECK-FAILED c1={c1} c2={c2} spans={want:?}",
+                        probe.name, probe.review
+                    ));
+                }
+            }
+            Err(refusal) => {
+                println!(
+                    "{:28} {:>16} {:>16} {:>7} {}",
+                    probe.name, base, tip, "refused", 0
+                );
+                if tip != "REFUSE" {
+                    failures.push(format!(
+                        "{} [{}]: ORACLE-REFUSED-BUT-TIP-PASSED {}:{}",
+                        probe.name, probe.review, refusal.kind, refusal.line
+                    ));
+                }
+            }
+        }
         if base == "HIT" && tip == "MISS" {
             failures.push(format!(
                 "{} [{}]: REGRESSION (base={} tip={})",
                 probe.name, probe.review, base, tip
             ));
         }
-        if !code_ok {
-            let want: Vec<&[String]> = spans.iter().map(|s| s.words.as_slice()).collect();
-            failures.push(format!(
-                "{} [{}]: CODE-CHECK-FAILED c1={c1} c2={c2} spans={want:?}",
-                probe.name, probe.review
-            ));
-        }
     }
     assert_eq!(
-        total_spans, 88,
+        total_spans, 61,
         "corpus oracle span count drifted (vacuity guard)"
     );
     assert!(
@@ -25055,7 +25078,7 @@ fn lenient_acceptance_corpus_no_regression() {
 fn keyops_corpus_oracle_kills_code_deletion() {
     let snippet =
         "The `<pid>` is used only through the held pidfd bracket no pid number is published.";
-    let spans = keyops_corpus_code_spans(snippet);
+    let spans = keyops_corpus_code_spans(snippet).expect("benign snippet spans");
     assert_eq!(spans.len(), 1, "one code span");
     assert_eq!(spans[0].words, vec!["pid".to_string()]);
     let full = keyops_lenient_process_text(snippet);
@@ -25095,7 +25118,7 @@ fn keyops_corpus_oracle_kills_code_deletion() {
 #[test]
 fn keyops_corpus_oracle_kills_duplicate_span_deletion() {
     let snippet = "`callers` and `callers` kept";
-    let spans = keyops_corpus_code_spans(snippet);
+    let spans = keyops_corpus_code_spans(snippet).expect("benign snippet spans");
     assert_eq!(spans.len(), 2);
     let full = keyops_lenient_process_text(snippet);
     let full_words: Vec<&str> = full.split_whitespace().collect();
@@ -25127,7 +25150,7 @@ fn keyops_corpus_oracle_kills_duplicate_span_deletion() {
 #[test]
 fn keyops_corpus_oracle_kills_reorder() {
     let snippet = "`alpha` then `beta`";
-    let spans = keyops_corpus_code_spans(snippet);
+    let spans = keyops_corpus_code_spans(snippet).expect("benign snippet spans");
     assert_eq!(spans.len(), 2);
     let full = keyops_lenient_process_text(snippet);
     let full_words: Vec<&str> = full.split_whitespace().collect();
@@ -25149,7 +25172,7 @@ fn keyops_corpus_oracle_kills_reorder() {
 #[test]
 fn keyops_corpus_oracle_kills_total_suppression() {
     let snippet = "The `<pid>` is used.";
-    let spans = keyops_corpus_code_spans(snippet);
+    let spans = keyops_corpus_code_spans(snippet).expect("benign snippet spans");
     assert_eq!(spans.len(), 1);
     let blanked = keyops_corpus_blank_code(snippet, &spans);
     let blanked_stream = keyops_lenient_process_text(&blanked);
@@ -25164,23 +25187,24 @@ fn keyops_corpus_oracle_kills_total_suppression() {
 /// literal span content, not a delimiter.
 #[test]
 fn keyops_corpus_oracle_same_length_runs() {
-    let spans = keyops_corpus_code_spans("``a`b``\n");
+    let spans = keyops_corpus_code_spans("``a`b``\n").expect("benign snippet spans");
     assert_eq!(spans.len(), 1, "one span, not two");
     assert_eq!(spans[0].words, vec!["a".to_string(), "b".to_string()]);
     let stream = keyops_lenient_process_text("``a`b``\n");
     assert_eq!(stream, "a b");
 }
 
-/// Mechanical sharing proof: both streams classify every line
-/// through the ONE shared KeyopsFenceTracker routine
-/// (keyops_fence_step), so they cannot apply divergent fence
-/// validation. The test reads the stream bodies (brace-matched)
-/// and requires (a) exactly one `fn keyops_fence_step`
-/// definition, (b) a call inside keyops_lex_lenient_file (the
-/// lenient line classifier) plus delegation from
-/// keyops_lenient_process_text, (c) a call inside
-/// keyops_file_stream, and (d) no remaining private fence
-/// toggle in either classifier.
+/// Mechanical sharing proof: both streams AND the corpus
+/// oracle classify every line through the ONE shared
+/// KeyopsFenceTracker routine (keyops_fence_step), so none can
+/// apply divergent fence validation. The test reads the three
+/// caller bodies (brace-matched) and requires (a) exactly one
+/// `fn keyops_fence_step` definition, (b) a call inside
+/// keyops_lex_lenient_file (the lenient line classifier) plus
+/// delegation from keyops_lenient_process_text, (c) a call
+/// inside keyops_file_stream, (d) a call inside
+/// keyops_corpus_code_spans, and (e) no remaining private fence
+/// toggle in any of the three callers.
 #[test]
 fn keyops_both_streams_share_fence_routine() {
     let src = read("tests/artifact_contracts.rs");
@@ -25213,7 +25237,11 @@ fn keyops_both_streams_share_fence_routine() {
         defs, 1,
         "exactly one shared fence routine must exist, found {defs}"
     );
-    for stream in ["keyops_lex_lenient_file", "keyops_file_stream"] {
+    for stream in [
+        "keyops_lex_lenient_file",
+        "keyops_file_stream",
+        "keyops_corpus_code_spans",
+    ] {
         let body = scrape(stream);
         assert!(
             body.contains("keyops_fence_step("),
@@ -25323,7 +25351,7 @@ fn lenient_lexer_keeps_everything_but_blocks() {
 #[test]
 fn keyops_corpus_oracle_passes_healthy_multicode() {
     let snippet = "`Folded edges keep\nthe class\nthe fold.`";
-    let spans = keyops_corpus_code_spans(snippet);
+    let spans = keyops_corpus_code_spans(snippet).expect("benign snippet spans");
     assert_eq!(spans.len(), 1);
     let full = keyops_lenient_process_text(snippet);
     let full_words: Vec<&str> = full.split_whitespace().collect();
@@ -25338,44 +25366,66 @@ fn keyops_corpus_oracle_passes_healthy_multicode() {
     assert!(keyops_corpus_check_ordered(&full_words, &spans));
 }
 
-/// The oracle pins malformed fence-content lines: dropping the
-/// visible tilde-close line from a stream copy must fail C1
-/// (previously the oracle skipped such lines, so deletion went
-/// unnoticed with code-ok=true).
+/// The oracle fails closed on malformed fences through the
+/// shared routine (third caller): a word-carrying malformed
+/// line refuses typed with its snippet line instead of
+/// yielding a span (the whole-line-span approach cannot pin
+/// word-empty shapes, so spanning was replaced by refusal).
 #[test]
-fn keyops_corpus_oracle_kills_malformed_fence_line_drop() {
+fn keyops_corpus_oracle_refuses_malformed_fence_line() {
     let snippet = "~~~\nsome visible code\n~~~ alpha beta\nafterwards\n";
-    let spans = keyops_corpus_code_spans(snippet);
-    // Content, malformed-close, content, trailing empty: the
-    // malformed line MUST yield a span (regression: skipped).
-    assert_eq!(spans.len(), 4);
-    assert!(
-        spans
-            .iter()
-            .any(|s| s.words == vec!["alpha".to_string(), "beta".to_string()]),
-        "malformed fence-content line has no span: {:?}",
-        spans.iter().map(|s| &s.words).collect::<Vec<_>>()
-    );
-    let full = keyops_lenient_process_text(snippet);
-    let full_words: Vec<&str> = full.split_whitespace().collect();
-    let blanked = keyops_corpus_blank_code(snippet, &spans);
-    let blanked_stream = keyops_lenient_process_text(&blanked);
-    let blanked_words: Vec<&str> = blanked_stream.split_whitespace().collect();
-    assert!(keyops_corpus_check_diff(
-        &full_words,
-        &blanked_words,
-        &spans
-    ));
-    assert!(keyops_corpus_check_ordered(&full_words, &spans));
-    // Mutant: delete the malformed line's words from the stream.
-    let mutated: Vec<&str> = full_words
-        .into_iter()
-        .filter(|w| *w != "alpha" && *w != "beta")
-        .collect();
-    assert!(
-        !keyops_corpus_check_diff(&mutated, &blanked_words, &spans),
-        "C1 must fail when a malformed fence-content line is dropped"
-    );
+    match keyops_corpus_code_spans(snippet) {
+        Ok(spans) => panic!(
+            "oracle must refuse the malformed fence line, got {} spans",
+            spans.len()
+        ),
+        Err(refusal) => {
+            assert_eq!(refusal.kind, "NONCANONICAL_FENCE");
+            assert_eq!(refusal.line, 3);
+        }
+    }
+}
+
+/// Word-empty malformed fence lines refuse typed (both chars
+/// plus the empty-info shape): their visible bytes fold to
+/// zero words, so no span could pin them -- refusal is the
+/// only honest oracle verdict. Deleting such a line from a
+/// stream copy must therefore never read code-ok=true.
+#[test]
+fn keyops_corpus_oracle_refuses_word_empty_malformed_fence() {
+    // (snippet, kind, line): pure-tilde mismatched close,
+    // pure-backtick shorter close, closer with an empty
+    // (punctuation-only) info word.
+    for (snippet, kind, line) in [
+        ("```\ncode\n~~~\nafter\n", "NONCANONICAL_FENCE", 3),
+        ("````\ncode\n```\nafter\n", "NONCANONICAL_FENCE", 3),
+        ("```\ncode\n``` `\nafter\n", "NONCANONICAL_FENCE", 3),
+    ] {
+        match keyops_corpus_code_spans(snippet) {
+            Ok(spans) => panic!("oracle must refuse {snippet:?}, got {} spans", spans.len()),
+            Err(refusal) => {
+                assert_eq!(refusal.kind, kind, "kind for {snippet:?}");
+                assert_eq!(refusal.line, line, "line for {snippet:?}");
+            }
+        }
+    }
+}
+
+/// The oracle attributes an unclosed fence to its opener line,
+/// exactly like the strict stream (same shared finish).
+#[test]
+fn keyops_corpus_oracle_refuses_unclosed_fence_at_opener() {
+    let snippet = "```\nsome visible code\n";
+    match keyops_corpus_code_spans(snippet) {
+        Ok(spans) => panic!(
+            "oracle must refuse the unclosed fence, got {} spans",
+            spans.len()
+        ),
+        Err(refusal) => {
+            assert_eq!(refusal.kind, "UNTERMINATED_FENCE");
+            assert_eq!(refusal.line, 1);
+        }
+    }
 }
 
 /// The per-operation scan cap the current docs quote is the one the code

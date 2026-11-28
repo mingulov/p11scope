@@ -1,0 +1,20 @@
+{
+ "entries": {
+  "cap": 18446744073709551615,
+  "count": 504,
+  "coverage": {
+   "detail": null,
+   "first_ns": null,
+   "lossy": false,
+   "reason": null,
+   "since_ns": 296479530134514,
+   "state": "counted",
+   "until_ns": null
+  },
+  "first_seen_ns": 296479530134514,
+  "in_flight": false,
+  "last_seen_ns": 296496267031725,
+  "observation": "observed",
+  "saturated": false
+ }
+}

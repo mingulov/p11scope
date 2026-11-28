@@ -113,6 +113,33 @@ LEDGER_CALLS_PER_DIGEST = [
 ]
 LEDGER_CHILD_COUNT = 10
 
+LIVE_EXACT_PID = 4242
+LIVE_EXACT_COUNT = 504
+
+
+def live_exact_entries():
+    """The real live v0.7.2 exact counted edge entries object.
+
+    Extracted verbatim from the fix14 sm1 capture's new-build report
+    (v072-inventory.json edge c0/m0; sha256
+    bb9e1b2e669556c6de530182db5e2994951cc8c98304305370c03a4add2c17fd);
+    the committed copy is tests/fixtures/upgrade/live-exact-entries.json.
+    Every exact-shape test mutates a copy of this object, never a
+    hand-shaped double.
+    """
+    payload = json.loads(
+        (ROOT / "tests/fixtures/upgrade/live-exact-entries.json").read_text()
+    )
+    return copy.deepcopy(payload["entries"])
+
+
+def exact_shape_doc(entries):
+    """One-row inventory doc carrying one edge entries object."""
+    return {
+        "callers": [{"id": "c0", "pid": LIVE_EXACT_PID}],
+        "edges": [{"caller": "c0", "entries": entries}],
+    }
+
 
 def ledger_child_record(index, pid, start_mono, start_wall=1700000000.0,
                         digests=8, exit_code=0):
@@ -183,9 +210,8 @@ def ledgered_doc(*, n_rows=LEDGER_CHILD_COUNT, first_pid=4242, measured=True,
                  lossy=False, saturated=False):
     """Minimal inventory doc whose caller/edge/folded/gap pids are known.
 
-    Row edges carry every exactness-decisive field in the live v0.7.2
-    shape (coverage/state/lossy/observation/saturated/count); the
-    ancillary clocks mirror the fixture. measured=True is fully
+    Row edges carry the full canonical exact shape (the live v0.7.2
+    c0/m0 edge keys with fixture clocks); measured=True is fully
     exact; each axis mutates independently per test.
     """
     callers = []
@@ -209,9 +235,9 @@ def ledgered_doc(*, n_rows=LEDGER_CHILD_COUNT, first_pid=4242, measured=True,
                     "state": coverage_state,
                     "until_ns": None,
                 },
-                "first_seen_ns": None,
+                "first_seen_ns": 110,
                 "in_flight": False,
-                "last_seen_ns": None,
+                "last_seen_ns": 190,
                 "observation": (
                     "observed" if measured
                     else "unknown (usage observation unavailable)"
@@ -902,6 +928,8 @@ class UpgradeGate6Harness:
             edge["entries"]["coverage"]["reason"] = None
             edge["entries"]["coverage"]["since_ns"] = 110
             edge["entries"]["saturated"] = False
+            edge["entries"]["first_seen_ns"] = 110
+            edge["entries"]["last_seen_ns"] = 190
         return doc
 
     @classmethod
@@ -3251,18 +3279,35 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
         # inside child_usage. Any other site reaching for report
         # usage counts (rows, edges, coverage, aggregates) fails here.
         # Docstrings and full key paths never match: only exact
-        # single-word constants count.
+        # single-word constants count. The canonical exact-shape key
+        # sets are the named exception: they declare the allowlist,
+        # they never read a report.
         source = (ROOT / "scripts/upgrade-gate6.py").read_text()
         tree = ast.parse(source)
         forbidden = {
             "count", "counts", "entries", "coverage", "counted",
             "witnessed", "watched_no_use", "calls", "errors",
-            "state", "lossy", "saturated",
+            "state", "lossy", "saturated", "cap", "since_ns",
+            "until_ns", "first_ns", "first_seen_ns", "last_seen_ns",
+            "in_flight", "observation",
         }
+        allowlist_assigns = {"EXACT_ENTRIES_KEYS", "EXACT_COVERAGE_KEYS"}
         offenders = []
+
+        def is_allowlist_assign(node):
+            return (
+                isinstance(node, ast.Assign)
+                and any(
+                    isinstance(target, ast.Name)
+                    and target.id in allowlist_assigns
+                    for target in node.targets
+                )
+            )
 
         def visit(node, func):
             for child in ast.iter_child_nodes(node):
+                if is_allowlist_assign(child):
+                    continue
                 if isinstance(child, ast.FunctionDef):
                     visit(child, child.name)
                 elif (
@@ -3278,6 +3323,294 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
 
         visit(tree, None)
         self.assertEqual(offenders, [])
+
+    def test_exact_shape_matches_shipped_schema(self):
+        # The canonical exact-shape key sets are derived mechanically
+        # from the product's own shipped schema: they equal the
+        # required entries keys and the required counted-coverage keys
+        # (additionalProperties is false at both levels, so no extra
+        # or missing key is an exact edge).
+        schema = json.loads(
+            (ROOT / "docs/schema/inventory-v1.schema.json").read_text())
+        entries_schema = (
+            schema["properties"]["edges"]["items"]["properties"]["entries"]
+        )
+        self.assertFalse(entries_schema["additionalProperties"])
+        self.assertEqual(
+            set(self.gate6.EXACT_ENTRIES_KEYS),
+            set(entries_schema["required"]),
+        )
+        coverage_schema = entries_schema["properties"]["coverage"]["anyOf"][0]
+        self.assertFalse(coverage_schema["additionalProperties"])
+        self.assertEqual(
+            set(self.gate6.EXACT_COVERAGE_KEYS),
+            set(coverage_schema["required"]),
+        )
+        self.assertEqual(self.gate6.EXACT_EDGE_CAP, 18446744073709551615)
+
+    def test_child_usage_reads_only_canonical_keys(self):
+        # Inverted mechanical pin: child_usage reads no report key
+        # outside the canonical exact shape (plus the document
+        # navigation keys that reach the edge), and it reads every
+        # canonical key (key-set equality plus one value/type rule
+        # per key).
+        source = (ROOT / "scripts/upgrade-gate6.py").read_text()
+        tree = ast.parse(source)
+        canonical = set(self.gate6.EXACT_ENTRIES_KEYS) | set(
+            self.gate6.EXACT_COVERAGE_KEYS
+        )
+        navigation = {
+            "callers", "edges", "caller", "pid", "id", "entries",
+            "coverage",
+        }
+        read = set()
+
+        def visit(node, inside):
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, ast.FunctionDef):
+                    visit(child, child.name == "child_usage")
+                else:
+                    if inside:
+                        if (
+                            isinstance(child, ast.Call)
+                            and isinstance(child.func, ast.Attribute)
+                            and child.func.attr == "get"
+                            and child.args
+                            and isinstance(child.args[0], ast.Constant)
+                        ):
+                            read.add(child.args[0].value)
+                        elif (
+                            isinstance(child, ast.Subscript)
+                            and isinstance(child.slice, ast.Constant)
+                        ):
+                            read.add(child.slice.value)
+                    visit(child, inside)
+
+        visit(tree, False)
+        self.assertEqual(
+            read - canonical - navigation, set(),
+            f"child_usage reads non-canonical keys: {sorted(read - canonical - navigation)}",
+        )
+        self.assertEqual(
+            canonical - read, set(),
+            f"canonical keys never read: {sorted(canonical - read)}",
+        )
+
+    def test_exact_shape_table_from_live_edge(self):
+        # Canonical exact shape, table-driven off the real live
+        # v0.7.2 edge: the clean edge measures; every one-key
+        # mutation (remove, change value, wrong type, plus one extra
+        # key per level) is unmeasured with a typed reason naming the
+        # first mismatching key.
+        clean = live_exact_entries()
+        measured, count, reason = self.gate6.child_usage(
+            exact_shape_doc(clean), LIVE_EXACT_PID, "row", post_stop=True)
+        self.assertTrue(measured, reason)
+        self.assertEqual(count, LIVE_EXACT_COUNT)
+        self.assertIsNone(reason)
+        cap = 18446744073709551615
+        live_first = clean["first_seen_ns"]
+        live_last = clean["last_seen_ns"]
+
+        def remove(path):
+            def apply(entries):
+                node = entries
+                for key in path[:-1]:
+                    node = node[key]
+                del node[path[-1]]
+            return apply
+
+        def set_value(path, value):
+            def apply(entries):
+                node = entries
+                for key in path[:-1]:
+                    node = node[key]
+                node[path[-1]] = value
+            return apply
+
+        cases = [
+            ("count remove", remove(("count",)), "entries.count"),
+            ("count zero", set_value(("count",), 0), "entries.count"),
+            ("count negative", set_value(("count",), -1), "entries.count"),
+            ("count bool", set_value(("count",), True), "entries.count"),
+            ("count str", set_value(("count",), "504"), "entries.count"),
+            ("count float", set_value(("count",), 5.0), "entries.count"),
+            ("count null", set_value(("count",), None), "entries.count"),
+            ("count at cap", set_value(("count",), cap), "entries.count"),
+            ("count over cap",
+             set_value(("count",), cap + 1), "entries.count"),
+            ("cap remove", remove(("cap",)), "entries.cap"),
+            ("cap zero", set_value(("cap",), 0), "entries.cap"),
+            ("cap below count",
+             set_value(("cap",), LIVE_EXACT_COUNT - 1), "entries.cap"),
+            ("cap str", set_value(("cap",), str(cap)), "entries.cap"),
+            ("cap null", set_value(("cap",), None), "entries.cap"),
+            ("saturated remove", remove(("saturated",)),
+             "entries.saturated"),
+            ("saturated true", set_value(("saturated",), True),
+             "entries.saturated"),
+            ("saturated int", set_value(("saturated",), 0),
+             "entries.saturated"),
+            ("saturated str", set_value(("saturated",), "false"),
+             "entries.saturated"),
+            ("first_seen remove", remove(("first_seen_ns",)),
+             "entries.first_seen_ns"),
+            ("first_seen null", set_value(("first_seen_ns",), None),
+             "entries.first_seen_ns"),
+            ("first_seen str",
+             set_value(("first_seen_ns",), str(live_first)),
+             "entries.first_seen_ns"),
+            ("first_seen bool", set_value(("first_seen_ns",), True),
+             "entries.first_seen_ns"),
+            ("first_seen negative", set_value(("first_seen_ns",), -1),
+             "entries.first_seen_ns"),
+            ("first_seen after last",
+             set_value(("first_seen_ns",), live_last + 1),
+             "entries.first_seen_ns"),
+            ("last_seen remove", remove(("last_seen_ns",)),
+             "entries.last_seen_ns"),
+            ("last_seen null", set_value(("last_seen_ns",), None),
+             "entries.last_seen_ns"),
+            ("last_seen negative", set_value(("last_seen_ns",), -5),
+             "entries.last_seen_ns"),
+            ("last_seen float", set_value(("last_seen_ns",), 1.5),
+             "entries.last_seen_ns"),
+            ("in_flight remove", remove(("in_flight",)),
+             "entries.in_flight"),
+            ("in_flight true", set_value(("in_flight",), True),
+             "entries.in_flight"),
+            ("in_flight int", set_value(("in_flight",), 0),
+             "entries.in_flight"),
+            ("in_flight str", set_value(("in_flight",), "false"),
+             "entries.in_flight"),
+            ("observation remove", remove(("observation",)),
+             "entries.observation"),
+            ("observation unknown",
+             set_value(("observation",),
+                       "unknown (usage observation unavailable)"),
+             "entries.observation"),
+            ("observation null", set_value(("observation",), None),
+             "entries.observation"),
+            ("observation int", set_value(("observation",), 0),
+             "entries.observation"),
+            ("coverage remove", remove(("coverage",)), "entries.coverage"),
+            ("coverage null", set_value(("coverage",), None),
+             "entries.coverage"),
+            ("coverage list", set_value(("coverage",), []),
+             "entries.coverage"),
+            ("entries extra key",
+             set_value(("bogus",), 1), "entries.bogus"),
+            ("state remove", remove(("coverage", "state")),
+             "entries.coverage.state"),
+            ("state witnessed",
+             set_value(("coverage", "state"), "witnessed"),
+             "entries.coverage.state"),
+            ("state unknown",
+             set_value(("coverage", "state"), "unknown"),
+             "entries.coverage.state"),
+            ("state null", set_value(("coverage", "state"), None),
+             "entries.coverage.state"),
+            ("since remove", remove(("coverage", "since_ns")),
+             "entries.coverage.since_ns"),
+            ("since null", set_value(("coverage", "since_ns"), None),
+             "entries.coverage.since_ns"),
+            ("since str", set_value(("coverage", "since_ns"), "0"),
+             "entries.coverage.since_ns"),
+            ("since bool", set_value(("coverage", "since_ns"), True),
+             "entries.coverage.since_ns"),
+            ("since negative", set_value(("coverage", "since_ns"), -1),
+             "entries.coverage.since_ns"),
+            ("until remove", remove(("coverage", "until_ns")),
+             "entries.coverage.until_ns"),
+            ("until zero", set_value(("coverage", "until_ns"), 0),
+             "entries.coverage.until_ns"),
+            ("until str", set_value(("coverage", "until_ns"), "x"),
+             "entries.coverage.until_ns"),
+            ("first_ns remove", remove(("coverage", "first_ns")),
+             "entries.coverage.first_ns"),
+            ("first_ns zero", set_value(("coverage", "first_ns"), 0),
+             "entries.coverage.first_ns"),
+            ("lossy remove", remove(("coverage", "lossy")),
+             "entries.coverage.lossy"),
+            ("lossy true", set_value(("coverage", "lossy"), True),
+             "entries.coverage.lossy"),
+            ("lossy null", set_value(("coverage", "lossy"), None),
+             "entries.coverage.lossy"),
+            ("lossy int", set_value(("coverage", "lossy"), 0),
+             "entries.coverage.lossy"),
+            ("reason remove", remove(("coverage", "reason")),
+             "entries.coverage.reason"),
+            ("reason loss", set_value(("coverage", "reason"), "loss"),
+             "entries.coverage.reason"),
+            ("reason use_before_admission",
+             set_value(("coverage", "reason"), "use_before_admission"),
+             "entries.coverage.reason"),
+            ("detail remove", remove(("coverage", "detail")),
+             "entries.coverage.detail"),
+            ("detail exit",
+             set_value(("coverage", "detail"), "the PID target exited"),
+             "entries.coverage.detail"),
+            ("coverage extra key",
+             set_value(("coverage", "bogus"), 1),
+             "entries.coverage.bogus"),
+        ]
+        self.assertEqual(len(cases), 64)
+        for name, mutate, expected in cases:
+            with self.subTest(name=name):
+                entries = copy.deepcopy(clean)
+                mutate(entries)
+                measured, count, reason = self.gate6.child_usage(
+                    exact_shape_doc(entries), LIVE_EXACT_PID, "row",
+                    post_stop=True)
+                self.assertFalse(measured, name)
+                self.assertIsNone(count, name)
+                self.assertEqual(reason, expected, name)
+
+    def test_exact_shape_structural_reasons(self):
+        # The exact shape includes post-stop and one edge; folds, gaps
+        # and absent children carry no edge object, so the typed reason
+        # names the structural mismatch instead of a key.
+        clean = live_exact_entries()
+        measured, count, reason = self.gate6.child_usage(
+            exact_shape_doc(clean), LIVE_EXACT_PID, "row", post_stop=False)
+        self.assertFalse(measured)
+        self.assertIsNone(count)
+        self.assertEqual(reason, "post_stop")
+        two = exact_shape_doc(clean)
+        two["edges"].append(copy.deepcopy(two["edges"][0]))
+        measured, count, reason = self.gate6.child_usage(
+            two, LIVE_EXACT_PID, "row", post_stop=True)
+        self.assertFalse(measured)
+        self.assertIsNone(count)
+        self.assertEqual(reason, "edges")
+        for tier, expected in (
+            ("folded", "tier:folded"),
+            ("gap", "tier:gap"),
+            ("absent", "tier:absent"),
+        ):
+            with self.subTest(tier=tier):
+                measured, count, reason = self.gate6.child_usage(
+                    exact_shape_doc(clean), LIVE_EXACT_PID, tier,
+                    post_stop=True)
+                self.assertFalse(measured)
+                self.assertIsNone(count)
+                self.assertEqual(reason, expected)
+
+    def test_admission_unmeasured_reasons_name_first_key(self):
+        # The gate carries the first-mismatching-key reason per
+        # unmeasured side, so a refusal names the incoherent field.
+        old = ledgered_doc(edge_count=48)
+        new = ledgered_doc(edge_count=48, lossy=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            old_payload, new_payload = self._validated_pair(tmp)
+            ok, detail, extra = self._parity(
+                old, new, old_payload, new_payload)
+        self.assertFalse(ok)
+        self.assertIn("regression", detail)
+        reasons = extra["unmeasured_reasons"]
+        self.assertEqual(len(reasons), 10)
+        self.assertIsNone(reasons[0]["old"])
+        self.assertEqual(reasons[0]["new"], "entries.coverage.lossy")
 
     def _validated_pair(self, tmp, old_kwargs=None, new_kwargs=None):
         old_kwargs = old_kwargs or {}

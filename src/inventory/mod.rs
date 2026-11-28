@@ -24862,6 +24862,210 @@ mod tests {
     }
 
     #[test]
+    fn scan_terminal_prearm_commit_failure_stages_named_gap() {
+        // A failing pre-arm terminal commit stages its named gap and the
+        // tail continues: the run still ends clean and the staged gap
+        // publishes with the next publication.
+        let dir = private_tempdir();
+        let path = dir.path().join("prearm.so");
+        std::fs::copy("/bin/sh", &path).unwrap();
+        let proved = crate::discovery::identity::pin_prearm_proved_in_views_with_budget(
+            std::slice::from_ref(&path),
+            &[],
+            None,
+            0,
+            0,
+            &mut crate::discovery::scan::CaptureWorkBudget::default(),
+        )
+        .expect("test pre-arm proves");
+        let mut coordinator = coordinator();
+        coordinator.set_prearm_pinning(proved);
+        assert!(coordinator.has_prearm(), "the pinning poses pre-arm");
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        fail_next_classic_commit_for_test("scripted tail commit failure");
+        driver.commit_scan_terminal_disclosures(false);
+        assert_eq!(driver.commit_calls, 1, "exactly the pre-arm leg commits");
+        let failures: Vec<(String, String)> = driver
+            .coordinator
+            .registry()
+            .staged_scope_gaps_for_test()
+            .into_iter()
+            .filter(|(subject, _)| subject == "scan terminal prearm commit failed")
+            .collect();
+        assert_eq!(
+            failures,
+            vec![(
+                "scan terminal prearm commit failed".to_string(),
+                "scripted tail commit failure".to_string()
+            )],
+            "the failed pre-arm commit stages its named gap"
+        );
+        let published: Vec<(String, String)> = gaps(&mut driver)
+            .into_iter()
+            .filter(|(subject, _)| subject == "scan terminal prearm commit failed")
+            .collect();
+        assert_eq!(
+            published, failures,
+            "the staged failure gap publishes exactly"
+        );
+    }
+
+    #[test]
+    fn scan_terminal_disclosure_commit_failure_stages_named_gap() {
+        // No pre-arm: the unseated-seal disclosure runs the second leg,
+        // and its commit failure stages the disclosure gap, never
+        // aborting the tail.
+        let mut coordinator = coordinator();
+        assert!(!coordinator.has_prearm(), "no pre-arm poses the leg");
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.scan_seal_pending = true;
+        fail_next_classic_commit_for_test("scripted tail commit failure");
+        driver.commit_scan_terminal_disclosures(false);
+        assert_eq!(driver.commit_calls, 1, "exactly the disclosure leg commits");
+        let failures: Vec<(String, String)> = driver
+            .coordinator
+            .registry()
+            .staged_scope_gaps_for_test()
+            .into_iter()
+            .filter(|(subject, _)| subject == "scan terminal disclosure commit failed")
+            .collect();
+        assert_eq!(
+            failures,
+            vec![(
+                "scan terminal disclosure commit failed".to_string(),
+                "scripted tail commit failure".to_string()
+            )],
+            "the failed disclosure commit stages its named gap"
+        );
+        let published: Vec<(String, String)> = gaps(&mut driver)
+            .into_iter()
+            .filter(|(subject, _)| subject == "scan terminal disclosure commit failed")
+            .collect();
+        assert_eq!(
+            published, failures,
+            "the staged failure gap publishes exactly"
+        );
+    }
+
+    #[test]
+    fn tail_disclosure_guard_stages_each_subject_on_failure() {
+        // The shared guard stages whatever subject the leg names: every
+        // terminal disclosure fails closed under its own name.
+        for subject in [
+            "scan terminal prearm commit failed",
+            "scan terminal disclosure commit failed",
+            "scan terminal reclaim commit failed",
+        ] {
+            let mut coordinator = coordinator();
+            let headless = headless_display();
+            let mut driver = driver_with_display(&mut coordinator, headless.display);
+            fail_next_classic_commit_for_test("scripted tail commit failure");
+            driver.commit_tail_disclosure(subject);
+            let failures: Vec<(String, String)> = driver
+                .coordinator
+                .registry()
+                .staged_scope_gaps_for_test()
+                .into_iter()
+                .filter(|(candidate, _)| candidate == subject)
+                .collect();
+            assert_eq!(
+                failures,
+                vec![(
+                    subject.to_string(),
+                    "scripted tail commit failure".to_string()
+                )],
+                "the failed disclosure stages its subject: {subject}"
+            );
+        }
+    }
+
+    #[test]
+    fn tail_disclosure_guard_healthy_commit_publishes_silently() {
+        // Healthy twin: without a fault the disclosure leg commits and
+        // publishes its disclosure, staging no failure gap.
+        let mut coordinator = coordinator();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.scan_seal_pending = true;
+        driver.commit_scan_terminal_disclosures(false);
+        let failures: Vec<(String, String)> = driver
+            .coordinator
+            .registry()
+            .staged_scope_gaps_for_test()
+            .into_iter()
+            .filter(|(subject, _)| subject.ends_with("commit failed"))
+            .collect();
+        assert!(
+            failures.is_empty(),
+            "a healthy tail stages no failure gap: {failures:?}"
+        );
+        let seal: Vec<(String, String)> = gaps(&mut driver)
+            .into_iter()
+            .filter(|(subject, _)| subject == "key operations unavailable")
+            .collect();
+        assert_eq!(seal.len(), 1, "the healthy leg publishes its disclosure");
+    }
+
+    #[test]
+    fn failed_startup_commit_failure_stages_named_gap() {
+        // The failed-startup commit failure stages its named gap while
+        // the guarded final still renders the prior view (never abort).
+        let mut coordinator = coordinator();
+        coordinator.note_scope_gap("baseline gap".into(), "x".into());
+        coordinator.commit_batch(false).unwrap();
+        let prior = Presentation::capture(&coordinator, "system", 1, 2, 1);
+        coordinator.pose_pending_joint_publication_for_test();
+        assert!(
+            coordinator.publication_pending(),
+            "the posed publication pends"
+        );
+        let dir = private_tempdir();
+        let report_path = dir.path().join("report.json");
+        let events_path = dir.path().join("events.jsonl");
+        let writer = EventWriter::anonymous_test_sink(std::fs::File::create(&events_path).unwrap());
+        let mut stream = EventLogState::new(Some(writer));
+        let mut stdout: Vec<u8> = Vec::new();
+        let error = anyhow::anyhow!("scripted native failure");
+        let finalized = std::cell::Cell::new(false);
+        finish_failed_startup_guarded(
+            coordinator.publication_pending(),
+            Some(&prior),
+            &mut coordinator,
+            "system",
+            1,
+            Some(crate::output::atomic_file_test_fixture(&report_path)),
+            &mut stream,
+            None,
+            true,
+            &mut crate::inventory_output::WriterStdout(&mut stdout),
+            &error,
+            &|| false,
+            &|| {
+                finalized.set(true);
+                false
+            },
+            None,
+        );
+        assert!(finalized.get(), "outputs were attempted");
+        let failures: Vec<(String, String)> = coordinator
+            .registry()
+            .staged_scope_gaps_for_test()
+            .into_iter()
+            .filter(|(subject, _)| subject == "failed startup terminal commit failed")
+            .collect();
+        assert_eq!(
+            failures,
+            vec![(
+                "failed startup terminal commit failed".to_string(),
+                "an unfinished Joint publication must resume its original frame".to_string()
+            )],
+            "the failed startup commit stages its named gap"
+        );
+    }
+
+    #[test]
     fn abandon_unfinished_joint_publication_without_pending_work_is_a_quiet_noop() {
         // Healthy twin: with no unfinished publication the abandon is
         // a quiet no-op (no gap, nothing cleared), and the later plain

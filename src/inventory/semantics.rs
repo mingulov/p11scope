@@ -340,6 +340,12 @@ pub(crate) struct SemanticBatch {
     /// size holds; the ledger folds it into its cumulative counter
     /// at stage time. Never a refused endpoint.
     reload_shed: u32,
+    /// Take-drain shed queued refresh interests, carried to the
+    /// stage gap: stale or requeue-refused interests shed at the
+    /// take boundary upstream. Saturating u32, so the pinned batch size
+    /// holds; the stager folds it into the namespace cumulative and
+    /// records a named gap. Never a refused endpoint.
+    take_refresh_shed: u32,
 }
 
 /// Lane negatives per batch: one cut barrier plus bounded collection
@@ -418,6 +424,9 @@ impl SemanticBatch {
             .reload_shed
             .saturating_add(shed)
             .saturating_add(std::mem::take(&mut report.reload_shed));
+        self.take_refresh_shed = self
+            .take_refresh_shed
+            .saturating_add(std::mem::take(&mut report.take_refresh_shed));
         let report = std::mem::take(report);
         let (mut outcomes, current) = report.into_parts();
         self.outcomes.append(&mut outcomes);
@@ -445,6 +454,7 @@ impl SemanticBatch {
         let continued_across_global = report.continued_across_global;
         let joined_across_global = report.joined_across_global;
         let reload_shed = std::mem::take(&mut report.reload_shed);
+        let take_refresh_shed = std::mem::take(&mut report.take_refresh_shed);
         let (outcomes, current) = report.into_parts();
         if outcomes.len() > crate::discovery::instances::MAX_INSTANCES
             || current.len() > crate::discovery::instances::MAX_INSTANCES
@@ -469,6 +479,7 @@ impl SemanticBatch {
             continued_across_global,
             joined_across_global,
             reload_shed,
+            take_refresh_shed,
         })
     }
 
@@ -590,6 +601,13 @@ impl SemanticBatch {
         )
     }
 
+    /// Move the carried take-drain shed out exactly once at
+    /// staging (plus once more for a stop union appended after
+    /// staging); later drop paths see nothing left to lose.
+    pub(crate) fn take_refresh_shed(&mut self) -> u32 {
+        std::mem::take(&mut self.take_refresh_shed)
+    }
+
     /// Whether the batch carries no outcomes, receipts, negatives,
     /// disclosures, count snapshots or carried shed: tests assert
     /// quiet ticks stage or commit nothing. A disclosure, a nonzero
@@ -604,6 +622,7 @@ impl SemanticBatch {
             && self.continued_across_global == 0
             && self.joined_across_global == 0
             && self.reload_shed == 0
+            && self.take_refresh_shed == 0
     }
 
     /// The batch's own cut fence, if any: the maximum cut-barrier
@@ -1029,7 +1048,7 @@ pub(crate) struct AttestedSemanticLane {
     /// The most recent lane tick's collection stopped at its record
     /// quantum with more possibly waiting. The driver reads this
     /// right after a successful tick and commits promptly so the
-    /// next service drains again. Never on the batch: the 168 B
+    /// next service drains again. Never on the batch: the 176 B
     /// batch size is pinned.
     last_collection_saturated: bool,
     /// Route-labeled shed from oversized tick reports (batch construction
@@ -1264,6 +1283,10 @@ pub(crate) struct RefreshReceiptStash {
     /// the next tick report's own shed, never a refused endpoint.
     /// Saturating u32, matching the carried-shed vocabulary.
     disclosure_shed: u32,
+    /// Stashed take-drain shed refresh interests: carried into the
+    /// next tick report's own shed, never a refused endpoint.
+    /// Saturating u32, matching the carried-shed vocabulary.
+    take_refresh_shed: u32,
     /// Birth-bearing receipts shed past the cap. The stop line
     /// reads it, so shed offers are named, never silent.
     birth_shed: u64,
@@ -1473,12 +1496,15 @@ impl RefreshReceiptStash {
     /// Drain the stashed disclosures in order plus the merged count
     /// snapshots and the carried disclosure shed into the next tick
     /// batch, resetting the snapshots and the shed.
-    pub(crate) fn take_disclosures(&mut self) -> (Vec<ReloadNotExcludedReport>, u64, u64, u32) {
+    pub(crate) fn take_disclosures(
+        &mut self,
+    ) -> (Vec<ReloadNotExcludedReport>, u64, u64, u32, u32) {
         (
             std::mem::take(&mut self.disclosures).into_iter().collect(),
             std::mem::take(&mut self.continued_across_global),
             std::mem::take(&mut self.joined_across_global),
             std::mem::take(&mut self.disclosure_shed),
+            std::mem::take(&mut self.take_refresh_shed),
         )
     }
 
@@ -1522,6 +1548,12 @@ pub(crate) fn stash_refresh_report(
     stash.disclosure_shed = stash
         .disclosure_shed
         .saturating_add(std::mem::take(&mut report.reload_shed));
+    // The take-drain shed rides beside the disclosure shed: a
+    // stashed report's shed joins the stash instead of dropping
+    // with the report.
+    stash.take_refresh_shed = stash
+        .take_refresh_shed
+        .saturating_add(std::mem::take(&mut report.take_refresh_shed));
     (images, shed)
 }
 
@@ -1553,12 +1585,14 @@ pub(crate) fn merge_stash_into_report(
 ) -> u64 {
     let shed = report.merge_stashed_current(stash.take());
     let shed = shed.saturating_add(report.merge_stashed_outcomes(stash.take_outcomes()));
-    let (disclosures, continued, joined, stashed_shed) = stash.take_disclosures();
+    let (disclosures, continued, joined, stashed_shed, stashed_take_shed) =
+        stash.take_disclosures();
     let merged_shed = report.merge_stashed_disclosures(disclosures, continued, joined);
     report.reload_shed = report
         .reload_shed
         .saturating_add(stashed_shed)
         .saturating_add(merged_shed);
+    report.take_refresh_shed = report.take_refresh_shed.saturating_add(stashed_take_shed);
     report.absorb_shed_floor(stash.take_shed_floor());
     shed
 }
@@ -4495,6 +4529,22 @@ impl AttestedSemanticLane {
     /// collected waiter becomes disclosed `unobserved`, keeping the
     /// already-joined outcomes for publication. The lane must be live and
     /// unfinished; gating does not block the expiry itself.
+    /// Test-only guard-stall pose on the live lane for the
+    /// gated-expiry seam: one waiter in the live capture. None
+    /// without a live lane or on a finished one. Never production:
+    /// real stalls arrive through takes.
+    #[cfg(test)]
+    pub(crate) fn pose_live_h0_guard_stall_for_test(
+        &mut self,
+        record: crate::events::DecodedEventRecord,
+    ) -> Option<u64> {
+        let live = self.live.as_deref_mut()?;
+        if live.finished {
+            return None;
+        }
+        Some(live.capture.pose_guard_stall_for_test(record))
+    }
+
     pub(crate) fn expire_joint_h0_stall_for_guard(
         &mut self,
         raw: &mut RawJointQuantum,

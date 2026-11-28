@@ -10836,3 +10836,39 @@ fn stop_merge_sheds_overbound_reload_disclosures() {
         "the union takes the stop quadrant"
     );
 }
+
+// The Stop union carries the stop report's take-drain shed onto the
+// batch: a stop appended after staging still discloses its shed at
+// the stop drain instead of dropping the count.
+#[test]
+fn stop_merge_carries_take_refresh_shed() {
+    use crate::semantic_capture::{Invalidation, InvalidationScope, TickOutcome, TickReport};
+
+    let conv = ConversionScene::new();
+    let domain = conv.detailed();
+    let mut batch = SemanticBatch::from_tick_report(
+        domain,
+        TickReport::scripted(Vec::with_capacity(2), Vec::new()),
+        Vec::new(),
+        100,
+    )
+    .expect("the accumulator respects lane bounds");
+    let mut stop = TickReport::scripted(
+        vec![TickOutcome::Invalidation(Invalidation::scripted(
+            domain,
+            InvalidationScope::CoverageFailed,
+            None,
+        ))],
+        Vec::new(),
+    );
+    stop.take_refresh_shed = 4;
+    batch
+        .merge_collected_stop(&mut stop)
+        .expect("a bounded stop union merges");
+    assert_eq!(
+        batch.take_refresh_shed(),
+        4,
+        "the union carries the stop shed"
+    );
+    assert_eq!(stop.take_refresh_shed, 0, "the union takes the stop shed");
+}

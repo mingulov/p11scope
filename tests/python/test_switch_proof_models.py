@@ -2165,6 +2165,16 @@ class SwitchProofModelTests(unittest.TestCase):
                 self.assertEqual(facts[3].get(("stack", -8, 8)),
                                  ("constant", 5))
 
+    def test_gated_call_ns_pid_tgid_clobbers(self):
+        """get_ns_current_pid_tgid writes its out-param: never clean."""
+        consumer = consumer_of(
+            "85 00 00 00 78 00 00 00 call 0x78",
+            "exit",
+        )
+        clobbers, reasons = CHECKER["_gated_call_clobbers"](consumer, {}, 0)
+        self.assertTrue(clobbers)
+        self.assertTrue(any("unknown helper" in why for why in reasons))
+
     def test_gated_call_unresolved_internal_clobbers(self):
         """An unresolvable internal edge clobbers."""
         consumer = consumer_of(

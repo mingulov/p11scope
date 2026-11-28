@@ -352,7 +352,15 @@ class Consumer:
                     if fact is not None:
                         state[("event_slot",)] = fact
             elif pointer is None:
-                # An unresolved destination cannot preserve output provenance.
+                # An unresolved destination cannot preserve memory
+                # provenance: unless the base is a map-helper result
+                # (disjoint from the frame, as for atomics and the
+                # seed/owned facts), every tracked stack slot may
+                # have been clobbered.
+                if state.get("r" + base, (None,))[0] != "result":
+                    for key in list(state):
+                        if isinstance(key, tuple) and key[0] == "stack":
+                            del state[key]
                 state.pop(("event_slot",), None)
         elif match := LOAD.fullmatch(text):
             dst, width, base, sign, offset = match.groups()
@@ -386,6 +394,15 @@ class Consumer:
                     pointer, size = state.get("r1"), state.get("r2")
                     if pointer and pointer[0] == "stack":
                         forget_stack(state, pointer[1], size[1] if size and size[0] == "constant" else 512)
+                    elif pointer is None:
+                        # Unresolved destination: every tracked stack
+                        # slot may have been clobbered, as for plain
+                        # stores (an absent base cannot be proven
+                        # disjoint from the frame).
+                        for key in list(state):
+                            if isinstance(key, tuple) and key[0] == "stack":
+                                del state[key]
+                        state.pop(("event_slot",), None)
             # Only caller wiring is examined. Known internal output destinations
             # lose facts; keyed owner calls receive const keys and retain them.
             target = self.calls.get(pc, "")
@@ -407,6 +424,15 @@ class Consumer:
                     forget_stack(state, pointer[1], output[1])
                 elif pointer and pointer[0] == "event":
                     forget_event_slot(state, pointer[1], output[1])
+                elif pointer is None:
+                    # Unresolved destination: every tracked stack
+                    # slot may have been clobbered, as for plain
+                    # stores (an absent base cannot be proven
+                    # disjoint from the frame).
+                    for key in list(state):
+                        if isinstance(key, tuple) and key[0] == "stack":
+                            del state[key]
+                    state.pop(("event_slot",), None)
             elif text != "call 0x84" and any(
                 state.get("r" + str(index), (None,))[0] == "event" for index in range(1, 6)
             ):
@@ -4975,6 +5001,67 @@ def _classify_call(consumer, facts, ref, dpc, shapes, depth, seen, pure):
                         depth, seen, pure)
 
 
+def _spill_killers_covered(consumer, facts, load_pc, width, offset):
+    """Whether every may-clobber of one spill slot is covered.
+
+    A reload's value is its last slot-writer's value on the
+    executed path. Same-slot exact-width register-value stores
+    are known writers (their value arms union in the caller); any
+    other instruction the engine's own base transfer treats as
+    clobbering the slot (seeded canary slot fact killed on
+    replay: unresolved or overlapping stores, atomics, buffer,
+    memset and output writes, unsupported writes) holds an
+    unknown value. Such a killer is covered when every path
+    from it to the reload passes a same-slot store (which
+    overwrites it); an uncovered killer may execute last, so the
+    reload is unknown. Killers that cannot reach the reload are
+    covered vacuously. Sound by construction: the checker's own
+    forget-decisions define may-clobber and CFG reachability
+    defines coverage, so transfer-invalidated provenance can
+    never be re-derived here. Straight transfer replay plus
+    cached reachability, no recursion, no fixpoint, no memo.
+    """
+    slot_stores = set()
+    for q, tick in consumer.insns:
+        store = STORE.fullmatch(tick or "")
+        if store is not None and store[1] == width and store[2] == "10" \
+                and store[3] == "-" and store[4] == offset \
+                and re.fullmatch(r"[rw]\d+", store[5] or ""):
+            slot_stores.add(q)
+    preds = {}
+    for pc, succs in consumer.graph.items():
+        for s in succs:
+            preds.setdefault(s, []).append(pc)
+    canreach, pending = set(), [load_pc]
+    while pending:
+        pc = pending.pop()
+        if pc in canreach:
+            continue
+        canreach.add(pc)
+        pending.extend(preds.get(pc, []))
+    key = ("stack", -int(offset, 16), int(width) // 8)
+    canary = ("spill_canary", load_pc)
+    for pc in sorted(canreach):
+        if pc in slot_stores:
+            continue
+        tick = consumer.text.get(pc, "") or ""
+        if LOAD.fullmatch(tick) is not None:
+            continue
+        store = STORE.fullmatch(tick)
+        if store is None and "atomic" not in tick and "xchg" not in tick \
+                and not tick.startswith("lock ") and "*(" not in tick \
+                and "cmpxchg" not in tick and not tick.startswith("call "):
+            continue
+        scratch = facts.get(pc, {}).copy()
+        scratch[key] = canary
+        if Consumer.transfer(consumer, pc, scratch).get(key) == canary:
+            continue
+        if load_pc in _creach(consumer, [s for s in consumer.graph.get(pc, [])],
+                              blocked=slot_stores):
+            return False
+    return True
+
+
 def _classify_spill(consumer, facts, ref, dpc, text, shapes, depth, seen, pure):
     """Arms for a load with untracked content: exact spill slots only."""
     load = LOAD.fullmatch(text or "")
@@ -4996,6 +5083,8 @@ def _classify_spill(consumer, facts, ref, dpc, text, shapes, depth, seen, pure):
         out.update(_classify_arms(consumer, facts, reg(value), q, shapes,
                                    depth + 1, seen, pure))
     if not out:
+        return (("unknown",),)
+    if not _spill_killers_covered(consumer, facts, dpc, width, offset):
         return (("unknown",),)
     return tuple(sorted(out, key=repr))
 

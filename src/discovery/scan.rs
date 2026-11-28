@@ -29896,6 +29896,20 @@ int main(int argc, char **argv) {
         })
     }
 
+    /// Whether the fixture's memory log shows a read starting exactly at
+    /// `offset`. A resumed pass re-reads from its frontier (or skips fully
+    /// swept mappings), so the exact mapping start appears only when the
+    /// pass scanned fresh.
+    fn log_has_memory_read_at(fixture: &BracketFixture, offset: u64) -> bool {
+        fixture.log.borrow().iter().any(|event| {
+            event
+                .strip_prefix("memory ")
+                .and_then(|rest| rest.split_once(' '))
+                .and_then(|(at, _)| u64::from_str_radix(at, 16).ok())
+                .is_some_and(|at| at == offset)
+        })
+    }
+
     /// A truncated mapping snapshot is a resume point, never a completed
     /// decode: the per-object leg covers the first data mapping fully but
     /// stops 0x80 bytes into the second, before its interface triple. Pass
@@ -29979,6 +29993,10 @@ int main(int argc, char **argv) {
             "pre-relocation words decode no tables"
         );
         assert!(
+            first.modules()[0].interfaces.is_empty(),
+            "pre-relocation words link no interfaces"
+        );
+        assert!(
             !first.modules()[0].tables_scan_finished,
             "a held empty decode never finishes"
         );
@@ -30008,10 +30026,21 @@ int main(int argc, char **argv) {
             "pass two must re-read the data range, not replay the absence: {:?}",
             fixture.log.borrow()
         );
+        assert!(
+            log_has_memory_read_at(&fixture, 0x4000),
+            "pass two restarts at the mapping start, never mid-range: {:?}",
+            fixture.log.borrow()
+        );
         assert_eq!(
             second.modules()[0].tables.len(),
             1,
             "pass two decodes the relocated table"
+        );
+        assert_eq!(
+            second.modules()[0].interfaces.len(),
+            1,
+            "pass two re-sweeps the interface range too: {:?}",
+            fixture.log.borrow()
         );
         assert!(
             second.modules()[0].tables_scan_finished,
@@ -30121,6 +30150,232 @@ int main(int argc, char **argv) {
         assert!(
             outcome.modules()[0].tables_scan_finished,
             "unarmed finished-ness is the sole input, not cursor permanence"
+        );
+    }
+
+    /// A held pass over already-recorded partial progress still withholds:
+    /// pass one sweeps partway unheld (genuine partial frontiers, no tables
+    /// yet); pass two, held, resumes from those frontiers (the fully swept
+    /// first mapping is not re-read), decodes nothing new, and stages an
+    /// unfinished cursor with no row. Without the held clause the resumed
+    /// pass would complete its empty decode.
+    #[test]
+    fn held_resumed_pass_withholds_and_keeps_its_frontiers() {
+        let mut fixture = BracketFixture::new(8, false);
+        let _mounts = pin_compact_mountinfo(&[&fixture.path]);
+        let tight = ScanLimits {
+            per_object_bytes: 0x2000 + 0x80,
+            total_bytes: u64::MAX,
+        };
+        let (first, carried) = armed_scan_pass(&mut fixture, tight, RetainedFileFacts::default());
+        let first = first.unwrap();
+        assert_eq!(first.modules().len(), 1);
+        assert!(
+            first.modules()[0].tables.is_empty(),
+            "zero bytes decode no tables"
+        );
+        assert!(
+            !first.modules()[0].tables_scan_finished,
+            "the tight first pass stays partial"
+        );
+        let roomy = ScanLimits {
+            per_object_bytes: u64::MAX,
+            total_bytes: u64::MAX,
+        };
+        let mut budget = CaptureWorkBudget::new(roomy).with_retained_file_facts(carried);
+        budget.set_scan_view_held(true);
+        fixture.log.borrow_mut().clear();
+        let second = fixture.run(&mut budget).unwrap();
+        let carried = budget.take_retained_file_facts();
+        assert!(
+            !log_has_memory_read_at(&fixture, 0x4000),
+            "pass two resumes its frontiers instead of scanning fresh: {:?}",
+            fixture.log.borrow()
+        );
+        assert!(
+            second.modules()[0].tables.is_empty(),
+            "frozen words decode no tables"
+        );
+        assert!(
+            !second.modules()[0].tables_scan_finished,
+            "a held resumed pass never finishes"
+        );
+        assert!(
+            second
+                .skipped()
+                .iter()
+                .all(|skip| !skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+            "no verified-absence row from a frozen snapshot: {:?}",
+            second.skipped()
+        );
+        assert_eq!(
+            carried.cursor_counts().unfinished,
+            1,
+            "the held pass stages an unfinished cursor"
+        );
+    }
+
+    /// Control: an unheld first sighting that decodes tables completes at
+    /// once — only empty decodes wait for confirmation.
+    #[test]
+    fn unheld_nonempty_first_sighting_completes_at_once() {
+        let mut fixture = BracketFixture::new(8, true);
+        let _mounts = pin_compact_mountinfo(&[&fixture.path]);
+        let limits = ScanLimits {
+            per_object_bytes: u64::MAX,
+            total_bytes: u64::MAX,
+        };
+        let (first, carried) = armed_scan_pass(&mut fixture, limits, RetainedFileFacts::default());
+        let first = first.unwrap();
+        assert_eq!(first.modules().len(), 1);
+        assert_eq!(first.modules()[0].tables.len(), 1);
+        assert_eq!(first.modules()[0].interfaces.len(), 1);
+        assert!(
+            first.modules()[0].tables_scan_finished,
+            "a decoded first sighting finishes"
+        );
+        assert!(
+            first
+                .skipped()
+                .iter()
+                .all(|skip| !skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+            "decoded tables owe no absence row: {:?}",
+            first.skipped()
+        );
+        assert_eq!(
+            carried.cursor_counts().unfinished,
+            0,
+            "a decoded first sighting completes its cursor"
+        );
+    }
+
+    /// The held mark is consumed by exactly one scan: a second scan on the
+    /// same budget without a fresh mark files the row normally, proving no
+    /// mark leaks into later scans.
+    #[test]
+    fn held_mark_consumed_once_never_leaks_into_later_scans() {
+        let mut fixture = BracketFixture::new(8, false);
+        let _mounts = pin_compact_mountinfo(&[&fixture.path]);
+        let mut budget = CaptureWorkBudget::default();
+        budget.set_scan_view_held(true);
+        let first = fixture.run(&mut budget).unwrap();
+        assert!(
+            first
+                .skipped()
+                .iter()
+                .all(|skip| !skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+            "the held scan files no row: {:?}",
+            first.skipped()
+        );
+        let second = fixture.run(&mut budget).unwrap();
+        assert!(
+            second
+                .skipped()
+                .iter()
+                .any(|skip| skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+            "the unmarked second scan files its row: {:?}",
+            second.skipped()
+        );
+    }
+
+    /// A withheld restart re-sweeps from word zero, not merely from the
+    /// re-read overlap: pass one scans held over zero bytes; relocation
+    /// then publishes a table at the mapping's first word, which a
+    /// nonzero restart frontier would skip even though its bytes re-read.
+    #[test]
+    fn withheld_restart_resweeps_from_word_zero() {
+        let mut fixture = BracketFixture::new(8, false);
+        let _mounts = pin_compact_mountinfo(&[&fixture.path]);
+        let limits = ScanLimits {
+            per_object_bytes: u64::MAX,
+            total_bytes: u64::MAX,
+        };
+        let mut budget =
+            CaptureWorkBudget::new(limits).with_retained_file_facts(RetainedFileFacts::default());
+        budget.set_scan_view_held(true);
+        let first = fixture.run(&mut budget).unwrap();
+        let carried = budget.take_retained_file_facts();
+        assert!(first.modules()[0].tables.is_empty());
+        assert!(!first.modules()[0].tables_scan_finished);
+        // Relocation publishes the table at the mapping's first word.
+        let mut table = vec![0u8; 69 * 8];
+        table[..2].copy_from_slice(&[2, 40]);
+        for slot in 0..68 {
+            let pointer: u64 = match slot {
+                0 => 0x1100,
+                1 => 0,
+                _ => 0x9100,
+            };
+            table[(slot + 1) * 8..(slot + 2) * 8].copy_from_slice(&pointer.to_le_bytes());
+        }
+        use std::os::unix::fs::FileExt as _;
+        fixture.mem.write_all_at(&table, 0x4000).unwrap();
+        let (second, _) = armed_scan_pass(&mut fixture, limits, carried);
+        let second = second.unwrap();
+        assert_eq!(
+            second.modules()[0].tables.len(),
+            1,
+            "the restarted sweep examines word zero: {:?}",
+            second.modules()[0].tables
+        );
+    }
+
+    /// A deferred first sighting keeps its partial frontiers: pass one
+    /// exhausts its per-object leg partway (empty, unfinished, no row);
+    /// pass two resumes from the byte frontier — the fully swept first
+    /// mapping is not re-read — and completes the confirmed absence.
+    /// Restarting on starve would re-walk proven words every pass.
+    #[test]
+    fn deferred_first_sighting_keeps_its_partial_frontiers() {
+        let mut fixture = BracketFixture::new(8, false);
+        let _mounts = pin_compact_mountinfo(&[&fixture.path]);
+        let tight = ScanLimits {
+            per_object_bytes: 0x2000 + 0x80,
+            total_bytes: u64::MAX,
+        };
+        let (first, carried) = armed_scan_pass(&mut fixture, tight, RetainedFileFacts::default());
+        let first = first.unwrap();
+        assert_eq!(first.modules().len(), 1);
+        assert!(
+            first.modules()[0].tables.is_empty(),
+            "zero bytes decode no tables"
+        );
+        assert!(
+            !first.modules()[0].tables_scan_finished,
+            "the tight first pass stays partial"
+        );
+        let roomy = ScanLimits {
+            per_object_bytes: u64::MAX,
+            total_bytes: u64::MAX,
+        };
+        fixture.log.borrow_mut().clear();
+        let (second, carried) = armed_scan_pass(&mut fixture, roomy, carried);
+        let second = second.unwrap();
+        assert!(
+            !log_has_memory_read_at(&fixture, 0x4000),
+            "pass two resumes its frontiers instead of re-walking: {:?}",
+            fixture.log.borrow()
+        );
+        assert!(
+            second.modules()[0].tables.is_empty(),
+            "the layout stays empty"
+        );
+        assert!(
+            second.modules()[0].tables_scan_finished,
+            "the resumed pass completes the confirmed absence"
+        );
+        assert!(
+            second
+                .skipped()
+                .iter()
+                .any(|skip| skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+            "the confirmed absence files its row: {:?}",
+            second.skipped()
+        );
+        assert_eq!(
+            carried.cursor_counts().unfinished,
+            0,
+            "the confirmed decode converges"
         );
     }
 

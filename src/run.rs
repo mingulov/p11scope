@@ -32925,6 +32925,48 @@ int main(int argc, char **argv) {
     }
 
     #[test]
+    fn evidence_for_appends_table_gap_backstop_row() {
+        let (_dir, engine) =
+            crate::discovery::engine::tests::table_gap_backstop_engine(false, true, false, vec![]);
+        let state = semantics::State::new(engine.plan());
+        let ev = evidence_for(
+            &engine,
+            engine.capture_facts(),
+            0,
+            false,
+            false,
+            Default::default(),
+            render::ObjectCaptureEvidence::for_build(cfg!(feature = "stub-object-attributes")),
+            &[],
+            &[],
+            metrics::KernelEvidence::default(),
+            process::TrackingEvidence::default(),
+            0,
+            &state,
+            false,
+            true,
+            Default::default(),
+            0,
+            None,
+            None,
+            false,
+            render::SchedulingEvidence::default(),
+            None,
+            None,
+            None,
+            0,
+        );
+        assert_eq!(
+            ev.skipped,
+            vec![render::SkippedOut {
+                name: "discovery subject".into(),
+                reason: "function table unavailable in file-backed data".into(),
+            }],
+            "the silent empty decode renders its named gap"
+        );
+    }
+
+    #[test]
     fn evidence_for_metrics_excludes_hidden_selection_at_the_call_boundary() {
         let (clean, truncated) = crate::discovery::engine::tests::selection_output_engines();
         let clean_state = semantics::State::new(clean.plan());

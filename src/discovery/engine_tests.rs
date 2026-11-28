@@ -108997,6 +108997,10 @@ fn held_table_gap_predicate_matches_held_unproven_modules_only() {
 /// The older incomplete ground is unchanged beside it.
 #[test]
 fn held_table_gap_owes_a_bounded_rescan() {
+    assert_eq!(
+        OWNED_INCOMPLETE_SCAN_RETRIES, 3,
+        "the held gap shares the existing bound; the bound itself never rises for it"
+    );
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
     let view = ProcessViewId(9);
     for tick in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
@@ -109022,23 +109026,25 @@ fn held_table_gap_owes_a_bounded_rescan() {
     );
 }
 
-/// Table-gap backstop: a reconciled module whose object exports hook entry
-/// points but whose scan decoded zero tables, and which carries no
-/// verified-absence row, is owed the scan's own no-table row at render.
-/// Modules with tables, without exports, or already carrying the row are
-/// untouched, and the row projects to the finite table-unavailable reason.
-#[test]
-fn table_gap_backstop_names_rowless_empty_decodes() {
-    let object_key = || ObjectKey {
+/// An owned-run engine holding one reconciled module shaped by the
+/// flags, for the table-gap backstop twins (here and at the evidence
+/// boundary in `run.rs`).
+pub(crate) fn table_gap_backstop_engine(
+    with_tables: bool,
+    with_exports: bool,
+    hinted: bool,
+    rows: Vec<Skipped>,
+) -> (tempfile::TempDir, Engine) {
+    let key = ObjectKey {
         device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
         inode: 42,
     };
-    let table = || ScannedTable {
+    let tables = with_tables.then(|| ScannedTable {
         version: (2, 40),
         walk: "full",
         entries: vec![ScannedEntry {
             name: "C_Initialize",
-            object: object_key(),
+            object: key,
             object_path: "/opt/p.so".into(),
             file_offset: 0x1000,
         }],
@@ -109049,47 +109055,59 @@ fn table_gap_backstop_names_rowless_empty_decodes() {
         live_return: false,
         manifest_supported: false,
         extension_impossible: false,
-    };
-    let reconciled =
-        |tables: Vec<ScannedTable>, exports: Vec<String>| ReconciledModule {
-            scanned: ScannedModule {
-                key_is_identity: false,
-                module_hint: None,
-                mapped_identity: None,
-                view: ProcessViewId(9),
-                mount_namespace: crate::process::MountNamespaceId { device: 1, inode: 2 },
-                key: object_key(),
-                double_loaded: false,
-                same_file_loads: 1,
-                pre_copy_up: None,
-                path: "/opt/p.so".into(),
-                tables_scan_finished: true,
-                decoder_abi: None,
-                exports,
-                tables,
-                interfaces: vec![],
-            },
-            object: crate::discovery::identity::PinnedObjectId(7),
-            entry_objects: vec![],
-            forward_verified: vec![],
-            exports: std::sync::Arc::from([]),
-            getter_present: false,
-            witness_fault: false,
-        };
-    let getters = || vec!["C_GetFunctionList".to_string()];
-    let backstop = |tables: Vec<ScannedTable>, exports: Vec<String>, rows: Vec<Skipped>| {
-        let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
-        engine.modules = vec![reconciled(tables, exports)];
-        engine.plan.skipped = rows;
+    });
+    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+    engine.modules = vec![ReconciledModule {
+        scanned: ScannedModule {
+            key_is_identity: false,
+            module_hint: hinted.then(|| PathBuf::from("/opt/p.so")),
+            mapped_identity: None,
+            view: ProcessViewId(9),
+            mount_namespace: crate::process::MountNamespaceId { device: 1, inode: 2 },
+            key,
+            double_loaded: false,
+            same_file_loads: 1,
+            pre_copy_up: None,
+            path: "/opt/p.so".into(),
+            tables_scan_finished: true,
+            decoder_abi: None,
+            exports: with_exports
+                .then(|| vec!["C_GetFunctionList".to_string()])
+                .unwrap_or_default(),
+            tables: tables.into_iter().collect(),
+            interfaces: vec![],
+        },
+        object: crate::discovery::identity::PinnedObjectId(7),
+        entry_objects: vec![],
+        forward_verified: vec![],
+        exports: std::sync::Arc::from([]),
+        getter_present: false,
+        witness_fault: false,
+    }];
+    engine.plan.skipped = rows;
+    (_dir, engine)
+}
+
+/// Table-gap backstop: a reconciled module whose object exports hook entry
+/// points but whose scan decoded zero tables, and which carries no
+/// verified-absence row, is owed the scan's own no-table row at render.
+/// Modules with tables, without exports, or already carrying the row are
+/// untouched; the match is exact on subject and marker, hint-aware, and
+/// the row projects to the finite table-unavailable reason.
+#[test]
+fn table_gap_backstop_names_rowless_empty_decodes() {
+    let backstop = |tables: bool, exports: bool, hinted: bool, rows: Vec<Skipped>| {
+        let (_dir, engine) = table_gap_backstop_engine(tables, exports, hinted, rows);
         engine.table_gap_backstop_skips()
     };
-    let rows = backstop(vec![], getters(), vec![]);
+    let expected = |hinted: bool| Skipped {
+        subject: "/opt/p.so".into(),
+        reason: crate::discovery::scan::no_table_found_reason("/opt/p.so", hinted),
+    };
+    let rows = backstop(false, true, false, vec![]);
     assert_eq!(
         rows,
-        vec![Skipped {
-            subject: "/opt/p.so".into(),
-            reason: crate::discovery::scan::no_table_found_reason("/opt/p.so", false),
-        }],
+        vec![expected(false)],
         "a rowless empty decode is owed exactly the scan's own row"
     );
     assert_eq!(
@@ -109097,21 +109115,48 @@ fn table_gap_backstop_names_rowless_empty_decodes() {
         "function table unavailable in file-backed data",
         "the backstop row projects to the finite table reason"
     );
-    let carried = Skipped {
-        subject: "/opt/p.so".into(),
-        reason: crate::discovery::scan::no_table_found_reason("/opt/p.so", false),
-    };
+    assert_eq!(
+        backstop(false, true, true, vec![]),
+        vec![expected(true)],
+        "a hinted module is owed the hinted row"
+    );
     assert!(
-        backstop(vec![], getters(), vec![carried]).is_empty(),
+        backstop(false, true, false, vec![expected(false)]).is_empty(),
         "an existing row is never duplicated"
     );
     assert!(
-        backstop(vec![table()], getters(), vec![]).is_empty(),
+        backstop(true, true, false, vec![]).is_empty(),
         "decoded tables owe no row"
     );
     assert!(
-        backstop(vec![], vec![], vec![]).is_empty(),
+        backstop(false, false, false, vec![]).is_empty(),
         "an exportless module owes no row"
+    );
+    assert_eq!(
+        backstop(
+            false,
+            true,
+            false,
+            vec![Skipped {
+                subject: "/opt/other.so".into(),
+                reason: crate::discovery::scan::no_table_found_reason("/opt/other.so", false),
+            }],
+        ),
+        vec![expected(false)],
+        "a sibling module's row does not cover this module"
+    );
+    assert_eq!(
+        backstop(
+            false,
+            true,
+            false,
+            vec![Skipped {
+                subject: "/opt/p.so".into(),
+                reason: "a mapping stopped short while it was being read".into(),
+            }],
+        ),
+        vec![expected(false)],
+        "a non-marker row for the module does not cover the table gap"
     );
 }
 

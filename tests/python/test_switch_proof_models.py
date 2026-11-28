@@ -1671,6 +1671,62 @@ class SwitchProofModelTests(unittest.TestCase):
             blocks={"synth_writer": clearing})
         self.assertTrue(clobbers)
 
+    def test_gated_call_shifted_row_refuses_despite_preserving_body(self):
+        """A preserving body cannot clear a shifted-row gated effect.
+
+        The body derivation preserves bit 8 of the callee-local
+        arg+0x100 word, which coincides with the gated word only
+        when the caller passes the row base (owned offset 0). A
+        caller passing row+k with a preserving body must still
+        clobber: the composed write can hit the gated word through
+        the shift. Byte and word bodies, positive and negative
+        shifts; the unshifted row still clears.
+        """
+        clearing_byte = ["   0:\tr6 = r1",
+                         "   1:\t*(u8 *)(r6 + 0xff) = 0x0",
+                         "   2:\texit"]
+        preserving_word = ["   0:\tr6 = r2",
+                           "   1:\tw1 = *(u32 *)(r6 + 0x100)",
+                           "   2:\tr1 |= 0x10",
+                           "   3:\t*(u32 *)(r6 + 0x100) = w1",
+                           "   4:\texit"]
+        keeps, _ = CHECKER["_bit8_preserve_body"](
+            ".text", "synth_writer", clearing_byte)
+        self.assertTrue(keeps, "byte body derives preserving")
+        keeps, _ = CHECKER["_bit8_preserve_body"](
+            ".text", "synth_writer", preserving_word)
+        self.assertTrue(keeps, "word body derives preserving")
+        gated = {"synth_writer": False}
+        for shift in (1, 2, -1):
+            consumer = consumer_of(
+                "call -0x1",
+                "exit",
+                calls={0: "synth_writer"},
+            )
+            facts = {0: {"r1": ("owned", 9, shift)}}
+            bounds = {"synth_writer": (("r1", 0x100 - shift, 0x104 - shift),)}
+            for tag, body in (("byte", clearing_byte),
+                              ("word", preserving_word)):
+                with self.subTest(shift=shift, body=tag):
+                    clobbers, _ = CHECKER["_gated_call_clobbers"](
+                        consumer, facts, 0, gated=gated, bounds=bounds,
+                        shapes={}, blocks={"synth_writer": body})
+                    self.assertTrue(clobbers)
+        unshifted = consumer_of(
+            "call -0x1",
+            "exit",
+            calls={0: "synth_writer"},
+        )
+        facts = {0: {"r1": ("owned", 9, 0)}}
+        bounds = {"synth_writer": (("r1", 0x100, 0x104),)}
+        for tag, body in (("byte", clearing_byte),
+                          ("word", preserving_word)):
+            with self.subTest(shift=0, body=tag):
+                clobbers, _ = CHECKER["_gated_call_clobbers"](
+                    unshifted, facts, 0, gated=gated, bounds=bounds,
+                    shapes={}, blocks={"synth_writer": body})
+                self.assertFalse(clobbers)
+
     def test_gated_call_unresolved_internal_clobbers(self):
         """An unresolvable internal edge clobbers."""
         consumer = consumer_of(

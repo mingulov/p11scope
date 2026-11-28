@@ -111,6 +111,57 @@ CENSUS_SCHEMA = "p11scope/system-cell-census/v1"
 # (system-cell-census.py live_pids); a row outside that range names no
 # process this harness census could observe.
 CENSUS_PID_MAX = 1 << 30
+# Census row kinds the parser accepts.
+CENSUS_ROW_KINDS = frozenset({
+    "header", "baseline", "birth", "ephemeral", "exit", "marker",
+    "trailer", "observer", "harness",
+})
+
+
+# ONE domain table for every census row field the multi-skip parser
+# reads: (kind, field) -> (spec, fact). Specs: ("range", lo, hi) for
+# type-is-int within [lo, hi]; ("enum", members) for membership;
+# ("nullor_range", lo, hi) for a present key with None or in-range
+# value; ("cond", lo, hi) for process-id fields whose zero is allowed
+# only on pid 1 or a kernel thread (the only zero cases the producer
+# emits: init carries ppid/pgrp/session 0, kthreads carry pgrp/session
+# 0; verified across the evidence corpus). fact is the allowlist fact
+# a violation refuses with ("b" exactly for process-id fields, "a"
+# otherwise). The parser validates every field through census_field_ok
+# only; structural rules (cardinality, order, binding, uniqueness)
+# stay in code. Extra object keys are ignored: unread keys cannot
+# inflate the bound.
+CENSUS_FIELD_DOMAINS = {
+    ("*", "type"): (("enum", CENSUS_ROW_KINDS), "a"),
+    ("header", "schema"): (("enum", frozenset({CENSUS_SCHEMA})), "a"),
+    ("header", "workload_pid"): (("range", 1, CENSUS_PID_MAX), "b"),
+    ("header", "poll_ms"): (("range", 1, 1000), "a"),
+    ("header", "census_start_mono_ns"): (("range", 0, 2**64 - 1), "a"),
+    ("baseline", "pid"): (("range", 1, CENSUS_PID_MAX), "b"),
+    ("baseline", "ppid"): (("cond", 0, CENSUS_PID_MAX), "b"),
+    ("baseline", "pgrp"): (("cond", 0, CENSUS_PID_MAX), "b"),
+    ("baseline", "session"): (("cond", 0, CENSUS_PID_MAX), "b"),
+    ("baseline", "flags"): (("range", 0, 2**64 - 1), "a"),
+    ("baseline", "starttime"): (("range", 0, 2**64 - 1), "a"),
+    ("birth", "pid"): (("range", 1, CENSUS_PID_MAX), "b"),
+    ("birth", "ppid"): (("cond", 0, CENSUS_PID_MAX), "b"),
+    ("birth", "pgrp"): (("cond", 0, CENSUS_PID_MAX), "b"),
+    ("birth", "session"): (("cond", 0, CENSUS_PID_MAX), "b"),
+    ("birth", "flags"): (("range", 0, 2**64 - 1), "a"),
+    ("birth", "starttime"): (("range", 0, 2**64 - 1), "a"),
+    ("birth", "seen_mono_ns"): (("range", 0, 2**64 - 1), "a"),
+    ("ephemeral", "pid"): (("range", 1, CENSUS_PID_MAX), "b"),
+    ("ephemeral", "seen_mono_ns"): (("range", 0, 2**64 - 1), "a"),
+    ("exit", "pid"): (("range", 1, CENSUS_PID_MAX), "b"),
+    ("exit", "starttime"): (("range", 0, 2**64 - 1), "a"),
+    ("exit", "birth_seen_mono_ns"): (("nullor_range", 0, 2**64 - 1), "a"),
+    ("exit", "exit_seen_mono_ns"): (("range", 0, 2**64 - 1), "a"),
+    ("marker", "name"): (("enum", frozenset({"capturing", "settled"})), "a"),
+    ("marker", "seen_mono_ns"): (("range", 0, 2**64 - 1), "a"),
+    ("trailer", "census_stop_mono_ns"): (("range", 0, 2**64 - 1), "a"),
+    ("observer", "pid"): (("range", 1, CENSUS_PID_MAX), "b"),
+    ("harness", "pid"): (("range", 1, CENSUS_PID_MAX), "b"),
+}
 # PF_KTHREAD, from linux/sched.h: census exits carrying it are kernel
 # threads, which the product skips from the gap ledger once proven, so
 # they can never join a gap as ambient.
@@ -721,29 +772,39 @@ def strict_object(pairs):
     return result
 
 
-def census_pid_ok(pid):
-    """True when pid names a process the census producer can emit:
-    0 < pid <= CENSUS_PID_MAX. The one shared pid validator for every
-    pid-bearing census row on the multi-skip path."""
-    return integer(pid) and 0 < pid <= CENSUS_PID_MAX
+def census_field_ok(kind, field, value, row, present):
+    """True when a census row field value is inside its tabled domain.
+    The only field validator on the multi-skip path: every entry of
+    CENSUS_FIELD_DOMAINS dispatches here."""
+    spec, _fact = CENSUS_FIELD_DOMAINS[(kind, field)]
+    shape = spec[0]
+    if shape == "range":
+        _shape, lo, hi = spec
+        return type(value) is int and lo <= value <= hi
+    if shape == "enum":
+        return value in spec[1]
+    if shape == "nullor_range":
+        _shape, lo, hi = spec
+        return present and (value is None or (type(value) is int and lo <= value <= hi))
+    if shape == "cond":
+        _shape, lo, hi = spec
+        if not (type(value) is int and lo <= value <= hi):
+            return False
+        if value != 0:
+            return True
+        pid, flags = row.get("pid"), row.get("flags")
+        return pid == 1 or (type(flags) is int and (flags & PF_KTHREAD) != 0)
+    raise AssertionError("unknown census domain spec: %r" % (spec,))
 
 
-def census_process_row_fact(row):
-    """None when a baseline/birth row is a complete in-range process
-    identity, else the failed allowlist fact: "b" for a pid or ppid
-    outside the producer range, "a" for any other malformed or
-    incomplete field (ppid is 0 for init; kernel threads legally
-    carry pgrp/session 0)."""
-    if not census_pid_ok(row.get("pid")):
-        return "b"
-    ppid = row.get("ppid")
-    if not (type(ppid) is int and ppid >= 0):
-        return "a"
-    if ppid > CENSUS_PID_MAX:
-        return "b"
-    for key in ("pgrp", "session", "flags", "starttime"):
-        if not integer(row.get(key)):
-            return "a"
+def census_row_fact(kind, row):
+    """None when every tabled field of a census row validates, else the
+    failed allowlist fact from the table entry."""
+    for (key_kind, field), (_spec, fact) in CENSUS_FIELD_DOMAINS.items():
+        if key_kind != kind:
+            continue
+        if not census_field_ok(kind, field, row.get(field), row, field in row):
+            return fact
     return None
 
 
@@ -768,11 +829,13 @@ def mt_system_multiskip_verdict(skipped, census_text, *, launched_pid):
     alive at the sweep, so a member with a pre-root starttime was
     alive at workload start, and violators are excluded rather than
     refused wholesale; refusal then names (e). Any other unproven
-    fact refuses naming itself. On pass, ambient is the admitted
-    set size; on refusal it is None. This is a bound, not a
-    one-to-one match: the product publishes no per-skip identity,
-    so the count only caps how many extra skips ambient noise can
-    explain."""
+    fact refuses naming itself. Every field validates through the
+    CENSUS_FIELD_DOMAINS table only; row order beyond a leading
+    header, cardinality, binding and uniqueness stay structural.
+    On pass, ambient is the admitted set size; on refusal it is
+    None. This is a bound, not a one-to-one match: the product
+    publishes no per-skip identity, so the count only caps how many
+    extra skips ambient noise can explain."""
     if not (isinstance(skipped, list) and len(skipped) > 1
             and all(skip == DISCLOSABLE_DISCOVERY_SKIP for skip in skipped)):
         return (False, "f", None)
@@ -792,6 +855,9 @@ def mt_system_multiskip_verdict(skipped, census_text, *, launched_pid):
         if not isinstance(row, dict):
             return (False, "a", None)
         kind = row.get("type")
+        failed = census_row_fact("*", row)
+        if failed is not None:
+            return (False, failed, None)
         if first:
             if kind != "header":
                 return (False, "a", None)
@@ -800,16 +866,13 @@ def mt_system_multiskip_verdict(skipped, census_text, *, launched_pid):
             if header_seen:
                 return (False, "a", None)
             header_seen = True
-            if row.get("schema") != CENSUS_SCHEMA:
-                return (False, "a", None)
+            failed = census_row_fact(kind, row)
+            if failed is not None:
+                return (False, failed, None)
             if row.get("workload_pid") != launched_pid:
                 return (False, "a", None)
-            if not integer(row.get("poll_ms")):
-                return (False, "a", None)
-            if not integer(row.get("census_start_mono_ns")):
-                return (False, "a", None)
         elif kind == "baseline":
-            failed = census_process_row_fact(row)
+            failed = census_row_fact(kind, row)
             if failed is not None:
                 return (False, failed, None)
             pid = row["pid"]
@@ -821,54 +884,50 @@ def mt_system_multiskip_verdict(skipped, census_text, *, launched_pid):
             seen_pids.add(pid)
             baselines.append((pid, row["flags"], row["starttime"]))
         elif kind == "birth":
-            failed = census_process_row_fact(row)
+            failed = census_row_fact(kind, row)
             if failed is not None:
                 return (False, failed, None)
-            if not integer(row.get("seen_mono_ns")):
-                return (False, "a", None)
         elif kind == "ephemeral":
-            if not census_pid_ok(row.get("pid")):
-                return (False, "b", None)
-            if not integer(row.get("seen_mono_ns")):
-                return (False, "a", None)
+            failed = census_row_fact(kind, row)
+            if failed is not None:
+                return (False, failed, None)
         elif kind == "exit":
-            if not census_pid_ok(row.get("pid")):
-                return (False, "b", None)
-            if not integer(row.get("starttime")):
-                return (False, "a", None)
-            born = row.get("birth_seen_mono_ns")
-            if born is not None and not integer(born):
-                return (False, "a", None)
-            if not integer(row.get("exit_seen_mono_ns")):
-                return (False, "a", None)
+            failed = census_row_fact(kind, row)
+            if failed is not None:
+                return (False, failed, None)
         elif kind == "marker":
+            failed = census_row_fact(kind, row)
+            if failed is not None:
+                return (False, failed, None)
             name = row.get("name")
-            if name not in ("capturing", "settled"):
-                return (False, "a", None)
             if name in markers:
-                return (False, "a", None)
-            if not integer(row.get("seen_mono_ns")):
                 return (False, "a", None)
             markers[name] = row["seen_mono_ns"]
         elif kind == "trailer":
             if trailer_seen:
                 return (False, "a", None)
             trailer_seen = True
-            if not integer(row.get("census_stop_mono_ns")):
-                return (False, "a", None)
+            failed = census_row_fact(kind, row)
+            if failed is not None:
+                return (False, failed, None)
         elif kind == "observer":
             observers += 1
             if observers > 1:
                 return (False, "a", None)
-            if not census_pid_ok(row.get("pid")):
-                return (False, "b", None)
+            failed = census_row_fact(kind, row)
+            if failed is not None:
+                return (False, failed, None)
         elif kind == "harness":
             harness += 1
             if harness > 1:
                 return (False, "a", None)
-            if not census_pid_ok(row.get("pid")):
-                return (False, "b", None)
+            failed = census_row_fact(kind, row)
+            if failed is not None:
+                return (False, failed, None)
         else:
+            # Unreachable while the dispatch above accepts exactly the
+            # handled kinds; a new kind without a branch refuses here
+            # rather than slipping through unvalidated.
             return (False, "a", None)
     if not header_seen:
         return (False, "a", None)

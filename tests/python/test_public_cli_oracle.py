@@ -1520,6 +1520,135 @@ class RunnerNoiseTests(unittest.TestCase):
                          "owned-provider-counts-with-runner-noise")
         self.assertNotIn("(fact ", result["detail"])
 
+    def test_census_domain_table_matches_producer(self):
+        mod = oracle_module()
+        table = mod["CENSUS_FIELD_DOMAINS"]
+        # Fact letters: b exactly for process-id fields.
+        for (kind, field), (_spec, fact) in table.items():
+            with self.subTest(field="%s.%s" % (kind, field)):
+                want = ("b" if field in ("pid", "ppid", "pgrp", "session",
+                                         "workload_pid") else "a")
+                self.assertEqual(fact, want)
+        # Load-bearing literals, pinned independently of the table.
+        self.assertEqual(mod["CENSUS_PID_MAX"], 1073741824)
+        self.assertEqual(table["header", "poll_ms"][0], ("range", 1, 1000))
+        self.assertEqual(table["baseline", "pid"][0], ("range", 1, 1073741824))
+        # The whole table, pinned literally: the refusal test derives
+        # violations from the table, so only this equality catches a
+        # loosened envelope or a dropped entry. Legit domain changes
+        # update both sides together with producer evidence.
+        ceil = 1073741824
+        mono = ("range", 0, 2**64 - 1)
+        kinds = frozenset({
+            "header", "baseline", "birth", "ephemeral", "exit", "marker",
+            "trailer", "observer", "harness"})
+        identity = [("pid", ("range", 1, ceil), "b"),
+                    ("ppid", ("cond", 0, ceil), "b"),
+                    ("pgrp", ("cond", 0, ceil), "b"),
+                    ("session", ("cond", 0, ceil), "b"),
+                    ("flags", mono, "a"),
+                    ("starttime", mono, "a")]
+        want = {("*", "type"): (("enum", kinds), "a"),
+                ("header", "schema"): (
+                    ("enum", frozenset({"p11scope/system-cell-census/v1"})), "a"),
+                ("header", "workload_pid"): (("range", 1, ceil), "b"),
+                ("header", "poll_ms"): (("range", 1, 1000), "a"),
+                ("header", "census_start_mono_ns"): (mono, "a"),
+                ("birth", "seen_mono_ns"): (mono, "a"),
+                ("ephemeral", "pid"): (("range", 1, ceil), "b"),
+                ("ephemeral", "seen_mono_ns"): (mono, "a"),
+                ("exit", "pid"): (("range", 1, ceil), "b"),
+                ("exit", "starttime"): (mono, "a"),
+                ("exit", "birth_seen_mono_ns"): (("nullor_range", 0, 2**64 - 1), "a"),
+                ("exit", "exit_seen_mono_ns"): (mono, "a"),
+                ("marker", "name"): (
+                    ("enum", frozenset({"capturing", "settled"})), "a"),
+                ("marker", "seen_mono_ns"): (mono, "a"),
+                ("trailer", "census_stop_mono_ns"): (mono, "a"),
+                ("observer", "pid"): (("range", 1, ceil), "b"),
+                ("harness", "pid"): (("range", 1, ceil), "b")}
+        for kind in ("baseline", "birth"):
+            for field, spec, fact in identity:
+                want[(kind, field)] = (spec, fact)
+        self.assertEqual(table, want)
+        # Completeness: every producer-emitted field is tabled (the
+        # per-row "type" dispatches through the shared ("*", "type")
+        # entry), plus the harness-appended observer/harness records
+        # (qualify-public-cli.sh appends them after the daemon stops).
+        for kind, field in producer_emitted_fields():
+            key = ("*", "type") if field == "type" else (kind, field)
+            with self.subTest(field="%s.%s" % (kind, field)):
+                self.assertIn(key, table)
+        for key in (("observer", "pid"), ("harness", "pid")):
+            self.assertIn(key, table)
+        # Shared constants cannot drift from the producer.
+        self.assertEqual(producer_pid_ceiling(), mod["CENSUS_PID_MAX"])
+        self.assertEqual(producer_schema(), mod["CENSUS_SCHEMA"])
+
+    def test_out_of_domain_values_refuse(self):
+        mod = oracle_module()
+        table = mod["CENSUS_FIELD_DOMAINS"]
+        base = ambient_census(5)
+        for (kind, field), (spec, fact) in table.items():
+            if spec[0] == "enum":
+                self.assertNotIn("bogus", spec[1])
+            for case, value in domain_violations(spec):
+                with self.subTest(field="%s.%s/%s" % (kind, field, case)):
+                    census = domain_census(base, kind, field, value)
+                    result = self.run_case_mt_system(
+                        multiskip_two_closed_mutate, want=1, census=census)
+                    self.assertIn("lossy or unknown observation gap class",
+                                  result["detail"])
+                    self.assertIn("(fact %s)" % fact, result["detail"])
+
+    def test_multiskip_parser_reads_only_tabled_fields(self):
+        mod = oracle_module()
+        tabled = {field for (_kind, field) in mod["CENSUS_FIELD_DOMAINS"]}
+        source = ORACLE.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        funcs = {node.name: node for node in ast.walk(tree)
+                 if isinstance(node, ast.FunctionDef)}
+        wanted = {"mt_system_multiskip_verdict", "census_row_fact",
+                  "census_field_ok"}
+        self.assertTrue(wanted <= set(funcs))
+        literal_reads = set()
+        for name in wanted:
+            for sub in ast.walk(funcs[name]):
+                if (isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute)
+                        and isinstance(sub.func.value, ast.Name)
+                        and sub.func.value.id == "row"):
+                    self.assertEqual(sub.func.attr, "get")
+                    arg = sub.args[0]
+                    if isinstance(arg, ast.Constant):
+                        literal_reads.add(arg.value)
+                    else:
+                        self.assertEqual(getattr(arg, "id", None), "field")
+                elif (isinstance(sub, ast.Subscript) and isinstance(sub.value, ast.Name)
+                        and sub.value.id == "row"):
+                    self.assertIsInstance(sub.slice, ast.Constant)
+                    literal_reads.add(sub.slice.value)
+                elif isinstance(sub, ast.Compare):
+                    parts = [sub.left, *sub.comparators]
+                    if any(isinstance(part, ast.Name) and part.id == "row"
+                           for part in parts):
+                        for other in parts:
+                            if isinstance(other, ast.Name) and other.id == "row":
+                                continue
+                            if isinstance(other, ast.Constant):
+                                literal_reads.add(other.value)
+                            else:
+                                self.assertEqual(getattr(other, "id", None), "field")
+                elif (isinstance(sub, ast.Attribute) and isinstance(sub.value, ast.Name)
+                        and sub.value.id == "row" and sub.attr != "get"):
+                    self.fail("unexpected row attribute read: %s" % sub.attr)
+        self.assertEqual(literal_reads - tabled, set())
+        # The dynamic reads above all use the table loop variable; pin
+        # the loop itself so it cannot be rebound silently.
+        loops = [node for node in ast.walk(funcs["census_row_fact"])
+                 if isinstance(node, ast.For)]
+        self.assertTrue(any("CENSUS_FIELD_DOMAINS" in ast.dump(node.iter)
+                            and "'field'" in ast.dump(node.target) for node in loops))
+
     def test_multiskip_bound_late_foreign_is_not_ambient(self):
         # The ruling's second clause: any process born after the
         # workload started is never ambient, even a foreign one. One
@@ -3022,6 +3151,172 @@ def with_extra_row(census, row_text):
     if not sep:
         raise AssertionError("census has no marker row")
     return head + row_text + "\n" + sep + tail
+
+
+ORACLE_MOD = None
+
+
+def oracle_module():
+    """The oracle module itself (side-effect-free under runpy), for
+    the table-driven domain tests that iterate its schema table."""
+    global ORACLE_MOD
+    if ORACLE_MOD is None:
+        ORACLE_MOD = runpy.run_path(str(ORACLE))
+    return ORACLE_MOD
+
+
+_MISSING = object()
+
+
+def multiskip_two_closed_mutate(d, l, r):
+    d["evidence"]["skipped"] = [
+        {"name": "discovery subject", "reason": "discovery unavailable"},
+        {"name": "discovery subject", "reason": "discovery unavailable"},
+    ]
+    d["evidence"]["gap_classes"]["observation"] = {
+        "status": "lossy", "causes": ["skipped"]}
+    d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+
+
+def domain_row(kind, field, value):
+    """A complete valid row of kind with field violated (value or
+    _MISSING to omit the key). Fresh pid 3000 keeps baseline
+    uniqueness out of the verdict, so a refusal pins the field."""
+    rows = {
+        "baseline": {"type": "baseline", "pid": 3000, "ppid": 1,
+                     "pgrp": 3000, "session": 3000, "flags": 0,
+                     "starttime": 5},
+        "birth": {"type": "birth", "pid": 3000, "ppid": 1, "pgrp": 3000,
+                  "session": 3000, "flags": 0, "starttime": 12,
+                  "seen_mono_ns": 15},
+        "ephemeral": {"type": "ephemeral", "pid": 3000, "seen_mono_ns": 15},
+        "exit": {"type": "exit", "pid": 3000, "starttime": 9,
+                 "birth_seen_mono_ns": None, "exit_seen_mono_ns": 25},
+        "trailer": {"type": "trailer", "census_stop_mono_ns": 30},
+        "observer": {"type": "observer", "pid": 456},
+        "harness": {"type": "harness", "pid": 789},
+    }
+    row = dict(rows[kind])
+    if value is _MISSING:
+        del row[field]
+    else:
+        row[field] = value
+    return json.dumps(row)
+
+
+def domain_violations(spec):
+    """Out-of-domain values for a table spec: (case, value) pairs.
+    New spec shapes must extend this (unknown shapes raise) so the
+    table test cannot silently skip them."""
+    shape = spec[0]
+    if shape == "range":
+        _shape, lo, hi = spec
+        return [("below", lo - 1), ("above", hi + 1),
+                ("wrong-type", "x"), ("missing", _MISSING)]
+    if shape == "enum":
+        return [("wrong-value", "bogus"), ("wrong-type", 42),
+                ("missing", _MISSING)]
+    if shape == "nullor_range":
+        _shape, lo, hi = spec
+        return [("below", lo - 1), ("above", hi + 1),
+                ("wrong-type", "x"), ("missing", _MISSING)]
+    if shape == "cond":
+        _shape, lo, hi = spec
+        return [("below", lo - 1), ("above", hi + 1),
+                ("wrong-type", "x"), ("missing", _MISSING),
+                ("zero-unqualified", 0)]
+    raise AssertionError("unknown census domain spec: %r" % (spec,))
+
+
+def domain_census(base, kind, field, value):
+    """base census (passing) with one field violated: header and marker
+    rows are modified in place (a second header or marker would refuse
+    for cardinality instead), all other rows appended."""
+    if kind == "header":
+        lines = base.splitlines()
+        header = json.loads(lines[0])
+        if header.get("type") != "header":
+            raise AssertionError("census does not start with a header")
+        if value is _MISSING:
+            del header[field]
+        else:
+            header[field] = value
+        lines[0] = json.dumps(header)
+        return "\n".join(lines) + "\n"
+    if kind == "marker":
+        lines = base.splitlines()
+        for index, line in enumerate(lines):
+            row = json.loads(line)
+            if row.get("type") == "marker" and row.get("name") == "capturing":
+                if value is _MISSING:
+                    del row[field]
+                else:
+                    row[field] = value
+                lines[index] = json.dumps(row)
+                return "\n".join(lines) + "\n"
+        raise AssertionError("no capturing marker")
+    if kind == "*":
+        if field != "type":
+            raise AssertionError("unexpected *-kind field: %r" % field)
+        if value is _MISSING:
+            return base + "{}\n"
+        return base + json.dumps({"type": value}) + "\n"
+    return base + domain_row(kind, field, value) + "\n"
+
+
+def producer_census_source():
+    return (ROOT / "scripts/system-cell-census.py").read_text(encoding="utf-8")
+
+
+def producer_emitted_fields():
+    """(kind, field) pairs from every json.dumps row the census
+    producer can emit (statically: literal type tag plus literal
+    keys). Anything but a statically known row fails loudly so the
+    table cannot silently miss a producer shape."""
+    pairs = set()
+    tree = ast.parse(producer_census_source())
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "dumps" and node.args):
+            continue
+        arg = node.args[0]
+        if not isinstance(arg, ast.Dict):
+            raise AssertionError("producer row shape not statically known")
+        keys = [key.value for key in arg.keys if isinstance(key, ast.Constant)]
+        kinds = [value.value for key, value in zip(arg.keys, arg.values)
+                 if isinstance(key, ast.Constant) and key.value == "type"
+                 and isinstance(value, ast.Constant)]
+        if len(kinds) != 1 or any(not isinstance(key, str) for key in keys):
+            raise AssertionError("producer row shape not statically known")
+        for key in keys:
+            pairs.add((kinds[0], key))
+    if not pairs:
+        raise AssertionError("no producer census rows found")
+    return pairs
+
+
+def producer_pid_ceiling():
+    """The pid ceiling literal from live_pids (`0 < pid <= 1 << 30`)."""
+    tree = ast.parse(producer_census_source())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == "live_pids":
+            for sub in ast.walk(node):
+                if (isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.LShift)
+                        and isinstance(sub.left, ast.Constant) and sub.left.value == 1
+                        and isinstance(sub.right, ast.Constant)):
+                    return 1 << sub.right.value
+    raise AssertionError("producer pid ceiling not found")
+
+
+def producer_schema():
+    tree = ast.parse(producer_census_source())
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id == "SCHEMA"
+                and isinstance(node.value, ast.Constant)):
+            return node.value.value
+    raise AssertionError("producer SCHEMA not found")
 
 
 def burst_mutate(gaps):

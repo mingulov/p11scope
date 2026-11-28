@@ -1748,6 +1748,31 @@ class SwitchProofModelTests(unittest.TestCase):
             with self.subTest(facts=facts):
                 self.assertFalse(gate(consumer, facts, "r1", 0, {}))
 
+    def test_gated_base_owned_zero_mixed_arms(self):
+        """Mixed owned-zero arms clear only beside clean arms.
+
+        A diamond joining an owned-offset-zero def with a stack
+        def still gates True (the stack path cannot carry the row
+        write); joining it with a scalar def refuses (a scalar base
+        at a reachable call is unmodeled, like the classifier's
+        reachable-dead rule).
+        """
+        join = consumer_of(
+            "if r0 == 0x0 goto +0x2",
+            "r1 = r2",
+            "goto +0x1",
+            "r1 = r3",
+            "call -0x1",
+            "exit",
+            calls={4: "synth_writer"},
+        )
+        gate = CHECKER["_gated_base_owned_zero"]
+        facts = {1: {"r2": ("owned", 9, 0)}, 3: {"r3": ("stack", 8)}}
+        self.assertTrue(gate(join, facts, "r1", 4, {}))
+        facts = {1: {"r2": ("owned", 9, 0)},
+                 3: {"r3": ("constant", 0)}}
+        self.assertFalse(gate(join, facts, "r1", 4, {}))
+
     def test_gated_call_unresolved_internal_clobbers(self):
         """An unresolvable internal edge clobbers."""
         consumer = consumer_of(

@@ -5263,10 +5263,12 @@ def _gated_base_owned_zero(consumer, facts, ref, pc, shapes):
     """Whether (ref, pc) is proven owned-offset-zero on every arm.
 
     True iff at least one arm is owned with offset set exactly
-    {0} and every other arm is clean (stack/map/dead). Arg, row,
+    {0} and every other arm is clean (stack/map). Arg, row, dead,
     unknown and cycle arms refuse: the callee derivation preserves
     the callee-local arg+0x100 word, which names the gated word
-    only when the caller passes the row base itself. Row+0 arms
+    only when the caller passes the row base itself (dead arms
+    refuse like the classifier's reachable-dead rule: a scalar
+    base at a reachable call is unmodeled, never safe). Row+0 arms
     refuse too (fail closed; precision only if a real loadable
     object needs it, with its own mutant). Bounded arm
     enumeration, no fixpoint, no memo.
@@ -5275,7 +5277,7 @@ def _gated_base_owned_zero(consumer, facts, ref, pc, shapes):
                                            0, frozenset(), True))
     seen = False
     for arm in arms:
-        if arm[0] in ("stack", "map", "dead"):
+        if arm[0] in ("stack", "map"):
             continue
         if arm[0] == "owned" and arm[2] == frozenset({0}):
             seen = True

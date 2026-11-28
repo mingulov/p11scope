@@ -5092,7 +5092,7 @@ fn joint_take_refresh_cadence_starts_no_health_op_after_the_window() {
 /// not refused.
 #[test]
 fn joint_take_refresh_cadence_counts_requests_refused_at_ingress() {
-    let (harness, witness, _) = raced_refresh_witness();
+    let (mut harness, witness, _) = raced_refresh_witness();
     let receipt = &witness.candidate.receipt;
     let pid = receipt.pin.pid();
     let capture = &harness.capture;
@@ -5138,6 +5138,15 @@ fn joint_take_refresh_cadence_counts_requests_refused_at_ingress() {
         capture.take_refresh_counts().dropped,
         dropped + 2,
         "a contended request is a counted gap"
+    );
+    // Both ingress refusals (past-cap and contended) also feed the
+    // typed pending side: the terminal stop discloses the queued max
+    // plus exactly the two refusals.
+    let report = harness.capture.stop();
+    assert_eq!(
+        report.take_refresh_shed,
+        max as u32 + 2,
+        "ingress refusals disclose typed through stop"
     );
 }
 

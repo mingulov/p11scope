@@ -493,6 +493,60 @@ class SwitchProofModelTests(unittest.TestCase):
                 "*(u32 *)(r6 + 0x100) = w1", 0),
             ("reject-unresolved",))
 
+    def test_gated_store_result_row_maps_to_owned(self):
+        """A START lookup result overlapping +0x100 refuses.
+
+        Result rows may hold START: a proven START map refuses
+        on overlap, a proven non-START map may skip, and an
+        unknown/unresolved lookup refuses fail-closed.
+        """
+        consumer = consumer_of(
+            "r1 = r10",
+            "r2 = 0x0",
+            "exit",
+        )
+        start = {0: {"r1": ("map", "START")}, 1: {"r0": ("result", 0)}}
+        with self.subTest(lookup="START"):
+            self.assertEqual(
+                CHECKER["_gated_store_class"](
+                    consumer, start, 1, "*(u32 *)(r0 + 0x100) = w2", 99),
+                ("reject-unresolved",))
+        other = {0: {"r1": ("map", "AUDIT")}, 1: {"r0": ("result", 0)}}
+        with self.subTest(lookup="non-START"):
+            self.assertEqual(
+                CHECKER["_gated_store_class"](
+                    consumer, other, 1, "*(u32 *)(r0 + 0x100) = w2", 99),
+                ("skip",))
+        for tag, facts in (("unresolved-maps", {1: {"r0": ("result", 0)}}),
+                           ("dot-maps", {0: {"r1": ("map", ".maps")},
+                                         1: {"r0": ("result", 0)}}),
+                           ("joined", {1: {"r0": ("result", "map")}})):
+            with self.subTest(lookup=tag):
+                self.assertEqual(
+                    CHECKER["_gated_store_class"](
+                        consumer, facts, 1, "*(u32 *)(r0 + 0x100) = w2", 99),
+                    ("reject-unresolved",))
+
+    def test_gated_store_absent_aliased_base_refuses(self):
+        """An unresolvable base aliasing another row refuses.
+
+        The absent-base walk queries any owner (None), not the
+        protected begin: a base that may hold a row distinct
+        from begin still refuses, since tokens never prove
+        disjointness. Reverting to a begin-scoped walk lets it
+        skip.
+        """
+        consumer = consumer_of(
+            "r6 = r7",
+            "r0 = 0x0",
+            "exit",
+        )
+        self.assertEqual(
+            CHECKER["_gated_store_class"](
+                consumer, {0: {"r7": ("owned", 5, 0)}}, 1,
+                "*(u32 *)(r6 + 0x100) = w1", 0),
+            ("reject-unresolved",))
+
     def test_gated_store_cross_token_overlap_refuses(self):
         """A +0x100 overlap through another token refuses.
 

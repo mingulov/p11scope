@@ -410,6 +410,31 @@ class TestCentralCallWriteEffects(unittest.TestCase):
         self.assertIn(("owned_word", 100, 0, 8), after,
                       "row-relative disjoint word died")
 
+    def test_atomic_kills_aliased_begin_rows(self):
+        # The atomic owned-forget is row-relative too: an atomic
+        # RMW through one token kills overlapping words of every
+        # token's row. Both regex families (lock-prefixed and
+        # cmpxchg) drive the guarded line.
+        for label, text in (
+                ("lock", "lock *(u64 *)(r7 + 0x100) += r1"),
+                ("cmpxchg", "r0 = cmpxchg_64(r7 + 0x100, r0, r1)")):
+            with self.subTest(spelling=label):
+                lines = [
+                    "       0:\tb7 00 00 00 00 00 00 00\tr0 = 0x0",
+                    f"       1:\tb7 00 00 00 00 00 00 00\t{text}",
+                    "       2:\t95 00 00 00 00 00 00 00\texit",
+                ]
+                made = CHECKER["_OwnedCaller"]("uprobe", "synth", lines, {})
+                state = {("owned_word", 100, 0x100, 8): ("scalar", 6, 64),
+                         ("owned_word", 100, 0, 8): ("scalar", 6, 64),
+                         "r7": ("owned", 200, 0), "r1": ("constant", 5),
+                         "r10": ("stack", 0)}
+                after = made.step(1, state)
+                self.assertNotIn(("owned_word", 100, 0x100, 8), after,
+                                 f"{label} kept an aliased overlap")
+                self.assertIn(("owned_word", 100, 0, 8), after,
+                              f"{label} killed disjoint words")
+
     def test_gated_word_ignores_call_site_tokens(self):
         # The gated-word verdict never skips an overlapping
         # interval for token inequality.

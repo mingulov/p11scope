@@ -25541,20 +25541,20 @@ impl Engine {
     /// on a second partial scan. A complete scan, a found module, a stopped
     /// capture budget, or a scope the run does not own owes nothing and
     /// forgets the view's count.
-    /// `held_table_gap` additionally owes a rescan when the scan ran while
-    /// the view was member-stop-held and left a hook-bearing module with
-    /// zero decoded tables (see [`held_table_gap_owed`]): a frozen
-    /// first decode proves no absence, so the view rescans after release
-    /// instead of keeping its getters-only plan forever. It shares the
-    /// same bounded retries; the bound itself never rises for it.
+    /// `table_gap` additionally owes a rescan when the scan left a
+    /// hook-bearing module with zero decoded tables (see
+    /// [`table_gap_rescan_owed`]): a first decode proves no absence, so
+    /// the view rescans on a later pass instead of keeping its
+    /// getters-only plan forever. It shares the same bounded retries;
+    /// the bound itself never rises for it.
     fn owe_incomplete_owned_rescan(
         &mut self,
         view: ProcessViewId,
         complete: bool,
         found_modules: bool,
-        held_table_gap: bool,
+        table_gap: bool,
     ) -> bool {
-        let retryable = (!complete && !found_modules) || held_table_gap;
+        let retryable = (!complete && !found_modules) || table_gap;
         if !retryable
             || self.owned_run_pid.is_none()
             || !matches!(self.scope, Scope::Cgroup { .. })
@@ -25564,7 +25564,7 @@ impl Engine {
             if crate::run::capture_diagnostics_on() {
                 eprintln!(
                     "p11scope: owe-incomplete view={} complete={} found={} gap={} owed=false",
-                    view.0, complete, found_modules, held_table_gap,
+                    view.0, complete, found_modules, table_gap,
                 );
             }
             return false;
@@ -25587,22 +25587,41 @@ impl Engine {
         if crate::run::capture_diagnostics_on() {
             eprintln!(
                 "p11scope: owe-incomplete view={} complete={} found={} gap={} retry={} owed={}",
-                view.0, complete, found_modules, held_table_gap, entry.0, owed,
+                view.0, complete, found_modules, table_gap, entry.0, owed,
             );
         }
         owed
     }
 
-    /// Whether this scan's outcome owes a held-decode rescan: the scan ran
-    /// while its view was member-stop-held and decoded zero tables for a
-    /// hook-export-bearing module. A frozen first decode proves no absence
-    /// (pre-relocation words decode nothing), so the view rescans after
-    /// release instead of keeping its getters-only plan. Unheld scans owe
-    /// nothing here: their empty decodes already filed the verified row.
-    fn held_table_gap_owed(held: bool, modules: &[ScannedModule]) -> bool {
-        held && modules
+    /// Whether this scan's outcome owes a table-gap rescan: it decoded
+    /// zero tables for a hook-export-bearing module. A first decode proves
+    /// no absence — frozen pre-relocation words decode nothing, and neither
+    /// do words a racing loader has not relocated yet — so the view
+    /// rescans on a later pass instead of keeping its getters-only plan.
+    /// Live traces show unheld pre-relocation empties routinely; the hold
+    /// widens the window but is not required.
+    fn table_gap_rescan_owed(modules: &[ScannedModule]) -> bool {
+        modules
             .iter()
             .any(|module| module.tables.is_empty() && !module.exports.is_empty())
+    }
+
+    /// Withdraw this scan's verified-absence rows for modules the retry
+    /// will revisit: the rescan re-proves the absence (filing its own row)
+    /// or decodes tables, so keeping this scan's row would strand a stale
+    /// gap on a healed decode. Exact on subject and marker, and only for
+    /// modules the predicate triggers on; every other row rides. Called
+    /// only when the retry is actually owed — an unowed scan keeps its
+    /// rows, and exhausted retries fall back to the render backstop.
+    fn retract_owed_table_gap_rows(skipped: &mut Vec<Skipped>, modules: &[ScannedModule]) {
+        skipped.retain(|skip| {
+            !skip.reason.contains(NO_TABLE_FOUND_MARKER)
+                || !modules.iter().any(|module| {
+                    module.tables.is_empty()
+                        && !module.exports.is_empty()
+                        && skip.subject == module.path
+                })
+        });
     }
 
     /// Owned run-tree file learning (E1): stage scan-proven provider
@@ -34372,11 +34391,10 @@ impl Engine {
             self.scheduler.note_retained_view_attempt(view_id.0);
             let broad_admit = self.broad_admit;
             let cancel = self.cancel_flag.as_deref();
-            // The scan takes this mark on entry (see the initial scan);
-            // the held value below also arms the incomplete-scan retry.
+            // The scan takes this mark on entry (see the initial scan).
             let held_pid = self.views[position].pid();
-            let held = self.member_stops.held.contains_key(&held_pid);
-            self.budget.set_scan_view_held(held);
+            self.budget
+                .set_scan_view_held(self.member_stops.held.contains_key(&held_pid));
             let (scan_result, counters) = Self::scan_retained_view(
                 &self.views[position],
                 &self.module_hints,
@@ -34398,6 +34416,7 @@ impl Engine {
             // downgrade to unknown.
             let waited_for_handles = pins_waited_for_handles_budget(&counters.object_skips);
             let hollow_ending_scan = counters.ending_suppressed_skips > 0;
+            let skips_before = skipped.len();
             skipped.extend(self.absorb_scan_counters(counters));
             match scan_result {
                 // Completeness never retains here: refreshed views are
@@ -34429,15 +34448,22 @@ impl Engine {
                     }
                     // An owned member still mapping its provider keeps
                     // its request for another bounded prompt rescan.
-                    // A held scan that decoded no table for a hook-bearing
-                    // module keeps it on the same ground (its freeze proves
-                    // no absence).
+                    // A scan that decoded no table for a hook-bearing
+                    // module keeps it on the same ground: a first decode
+                    // proves no absence (frozen or racing), so the rescan
+                    // re-proves it. This scan's absence rows for the owed
+                    // modules withdraw (the tail only — sibling views'
+                    // rows ride); the rescan files its own, or the render
+                    // backstop names the gap if no rescan lands.
                     if self.owe_incomplete_owned_rescan(
                         *view_id,
                         complete,
                         !modules.is_empty(),
-                        Self::held_table_gap_owed(held, &modules),
+                        Self::table_gap_rescan_owed(&modules),
                     ) {
+                        let mut owed_tail: Vec<Skipped> = skipped.drain(skips_before..).collect();
+                        Self::retract_owed_table_gap_rows(&mut owed_tail, &modules);
+                        skipped.extend(owed_tail);
                         let pid = self.views[position].pid();
                         self.request_refresh(pid, crate::attach::monotonic_ns());
                         deferred_pids.insert(pid);
@@ -36523,10 +36549,9 @@ impl Engine {
             // new row.
             let admits_before = self.handle_table.stats().admits;
             let cancel = self.cancel_flag.as_deref();
-            // The scan takes this mark on entry (see the initial scan);
-            // the held value below also arms the incomplete-scan retry.
-            let held = self.member_stops.held.contains_key(&pid);
-            self.budget.set_scan_view_held(held);
+            // The scan takes this mark on entry (see the initial scan).
+            self.budget
+                .set_scan_view_held(self.member_stops.held.contains_key(&pid));
             let (scan_result, mut counters) = Self::scan_retained_view(
                 &view,
                 &self.module_hints,
@@ -36553,6 +36578,7 @@ impl Engine {
             // N1: the typed wait causes name the defer-whole tail;
             // taken before the counters move into the absorb below.
             let wait_causes = std::mem::take(&mut counters.pin_wait_causes);
+            let skips_before = skipped.len();
             skipped.extend(self.absorb_scan_counters(counters));
             match scan_result {
                 // A new view has no retained modules, so a partial first
@@ -36670,15 +36696,22 @@ impl Engine {
                     }
                     // An owned member scanned mid-map keeps its request
                     // queued, so the next tick rescans the retained view.
-                    // A held scan that decoded no table for a hook-bearing
-                    // module keeps it on the same ground (its freeze proves
-                    // no absence).
+                    // A scan that decoded no table for a hook-bearing
+                    // module keeps it on the same ground: a first decode
+                    // proves no absence (frozen or racing), so the rescan
+                    // re-proves it. This scan's absence rows for the owed
+                    // modules withdraw (the tail only); the rescan files
+                    // its own, or the render backstop names the gap if no
+                    // rescan lands.
                     if self.owe_incomplete_owned_rescan(
                         view.id(),
                         complete,
                         !modules.is_empty(),
-                        Self::held_table_gap_owed(held, &modules),
+                        Self::table_gap_rescan_owed(&modules),
                     ) {
+                        let mut owed_tail: Vec<Skipped> = skipped.drain(skips_before..).collect();
+                        Self::retract_owed_table_gap_rows(&mut owed_tail, &modules);
+                        skipped.extend(owed_tail);
                         self.request_refresh(pid, crate::attach::monotonic_ns());
                         failed_refresh_pids.insert(pid);
                     }

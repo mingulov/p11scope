@@ -24887,8 +24887,15 @@ impl Engine {
                     // exited: the exit ended the loader observation the scan
                     // belonged to, so the unresolved scan is a counted
                     // truncation, never a reason to abandon the capture
-                    // (`record_pending_loader_scan_end`).
-                    if self.original_exited(key.view) {
+                    // (`record_pending_loader_scan_end`). A fallback pin
+                    // (pidfd refused) still matches an unreaped zombie's
+                    // start time, so the fresh `generation_dead` read covers
+                    // the zombie the pin cannot see, like every member-scan
+                    // site.
+                    if process::scan_failure_gone(
+                        self.original_exited(key.view),
+                        self.views[position].pid(),
+                    ) {
                         self.record_pending_loader_scan_end(
                             "a deferred loader memory scan was unresolved at expected process exit",
                         );
@@ -27608,8 +27615,10 @@ impl Engine {
                 // A scan that failed while its process provably ended: the
                 // exit ended the loader observation the scan belonged to, so
                 // the unresolved scan counts exit-only (the process may well
-                // have run; only its scan outlived it).
-                let ended = self.original_exited(view_id);
+                // have run; only its scan outlived it). The fresh
+                // `generation_dead` read covers a fallback pin's unreaped
+                // zombie, like every member-scan site.
+                let ended = process::scan_failure_gone(self.original_exited(view_id), pid);
                 self.settle_pending_loader_scan(
                     key,
                     "a deferred loader memory scan failed during export-hook preparation",
@@ -27652,8 +27661,10 @@ impl Engine {
             if resolving_pending && result.is_err() {
                 // A zero-state scan that failed after its process provably
                 // ended counts exit-only, but the RT_CONSISTENT code may
-                // have run, so the live loss is kept.
-                if self.original_exited(view_id) {
+                // have run, so the live loss is kept. The fresh
+                // `generation_dead` read covers a fallback pin's unreaped
+                // zombie, like every member-scan site.
+                if process::scan_failure_gone(self.original_exited(view_id), pid) {
                     self.record_pending_loader_scan_end_with_live_loss(
                         "a zero-state opportunity did not complete its deferred loader memory scan",
                     );

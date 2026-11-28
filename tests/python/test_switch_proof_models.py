@@ -1830,6 +1830,98 @@ class SwitchProofModelTests(unittest.TestCase):
         self.assertTrue(any("unknown arm" in why for why in reasons),
                         f"untyped refusal: {reasons}")
 
+    def test_unresolved_buffer_write_invalidates_spills(self):
+        """A buffer helper through an absent base kills spilled facts."""
+        consumer = caller_of(
+            "r1 = 0x5",
+            "*(u64 *)(r10 - 0x8) = r1",
+            "r1 = r2",
+            "85 00 00 00 70 00 00 00 call 0x70",
+            "exit",
+        )
+        facts = consumer.facts()
+        self.assertNotIn(("stack", -8, 8), facts[4],
+                         "spill survives the unresolved buffer write")
+
+    def test_unresolved_memset_invalidates_spills(self):
+        """A memset through an absent base kills spilled facts."""
+        consumer = caller_of(
+            "r1 = 0x5",
+            "*(u64 *)(r10 - 0x8) = r1",
+            "r1 = r2",
+            "call -0x1",
+            "exit",
+            calls={3: "memset"},
+        )
+        facts = consumer.facts()
+        self.assertNotIn(("stack", -8, 8), facts[4],
+                         "spill survives the unresolved memset")
+
+    def test_constant_base_store_invalidates_spills(self):
+        """A store through a constant base is not proven disjoint."""
+        consumer = caller_of(
+            "r2 = 0x5",
+            "*(u64 *)(r10 - 0x8) = r2",
+            "r1 = 0x0",
+            "*(u64 *)(r1 + 0x0) = r2",
+            "exit",
+        )
+        facts = consumer.facts()
+        self.assertNotIn(("stack", -8, 8), facts[4],
+                         "spill survives the constant-base store")
+
+    def test_result_base_store_preserves_spills(self):
+        """A store through a map-helper result cannot hit the frame."""
+        consumer = caller_of(
+            "85 00 00 00 01 00 00 00 call 0x1",
+            "r1 = r0",
+            "r2 = 0x5",
+            "*(u64 *)(r10 - 0x8) = r2",
+            "*(u64 *)(r1 + 0x0) = r2",
+            "exit",
+        )
+        facts = consumer.facts({"r10": ("stack", 0),
+                                "r1": ("map", "FOO")})
+        self.assertEqual(facts[5].get(("stack", -8, 8)),
+                         ("constant", 5))
+
+    def test_spill_recovery_without_killers(self):
+        """A kill-free spill reload recovers its value arms."""
+        consumer = caller_of(
+            "r1 = r10",
+            "r1 += r4",
+            "*(u64 *)(r10 - 0x8) = r1",
+            "r2 = *(u64 *)(r10 - 0x8)",
+            "exit",
+        )
+        facts = consumer.facts()
+        self.assertIsNone(facts[3].get("r2"))
+        arms = CHECKER["_classify_arms"](consumer, facts, "r2", 4, {}, 0,
+                                         frozenset(), True)
+        self.assertEqual(
+            CHECKER["_resolve_cycles"](arms), (("stack",),))
+
+    def test_spill_recovery_with_covered_killer(self):
+        """A killer overwritten by a later re-spill does not poison."""
+        consumer = caller_of(
+            "r1 = r10",
+            "r1 += r4",
+            "*(u64 *)(r10 - 0x8) = r1",
+            "r5 = r6",
+            "*(u64 *)(r5 + 0x0) = r0",
+            "r1 = r10",
+            "r1 += r4",
+            "*(u64 *)(r10 - 0x8) = r1",
+            "r2 = *(u64 *)(r10 - 0x8)",
+            "exit",
+        )
+        facts = consumer.facts()
+        self.assertIsNone(facts[8].get("r2"))
+        arms = CHECKER["_classify_arms"](consumer, facts, "r2", 9, {}, 0,
+                                         frozenset(), True)
+        self.assertEqual(
+            CHECKER["_resolve_cycles"](arms), (("stack",),))
+
     def test_gated_call_unresolved_internal_clobbers(self):
         """An unresolvable internal edge clobbers."""
         consumer = consumer_of(

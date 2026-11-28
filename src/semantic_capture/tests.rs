@@ -2900,8 +2900,8 @@ fn joint_partition_refresh_interests_dedup_and_cap() {
     assert!(harness.capture.has_refresh_interest_for_test(71, 0, 0));
     // Re-arm the per-pass creation budget while filling: the cap (not
     // the budget) is what this test pins.
-    for (i, cookie) in (1000..(1000 + 2 * crate::discovery::instances::MAX_PENDING as u64))
-        .enumerate()
+    for (i, cookie) in
+        (1000..(1000 + 2 * crate::discovery::instances::MAX_PENDING as u64)).enumerate()
     {
         if i % crate::semantic_capture::REFRESH_POST_SNAPSHOT_HEADROOM == 0 {
             harness.capture.begin_refresh_interest_pass();
@@ -3021,6 +3021,112 @@ fn joint_refresh_interest_admission_spends_per_pass_budget() {
     );
 }
 
+/// An ingress refusal discloses through the next tick report: fill
+/// the headroom, drain it, refuse one more against the spent budget,
+/// tick, and the typed shed carries exactly that refusal (the tick
+/// flush call-site twin).
+#[test]
+fn joint_refresh_ingress_refusal_flushes_through_tick() {
+    use crate::semantic_capture::REFRESH_POST_SNAPSHOT_HEADROOM;
+    let (mut harness, _, _) = birth_sealed_witness();
+    harness.capture.begin_refresh_interest_pass();
+    for cookie in 0..REFRESH_POST_SNAPSHOT_HEADROOM as u64 {
+        harness.capture.request_partition_refresh(
+            ImageIdentity {
+                task_cookie: cookie,
+                exec_id: 0,
+            },
+            0,
+            1,
+            100,
+        );
+    }
+    let mut raw = harness.collect();
+    harness
+        .capture
+        .tick_collected_with(&mut harness.io, &mut raw)
+        .expect("an empty tick drains");
+    assert!(
+        !harness.capture.has_queued_take_refresh(),
+        "precondition: queue drained"
+    );
+    // The budget is spent (no re-arm): one more request refuses with
+    // an empty queue behind it.
+    harness.capture.request_partition_refresh(
+        ImageIdentity {
+            task_cookie: 9_999,
+            exec_id: 0,
+        },
+        0,
+        1,
+        100,
+    );
+    assert_eq!(
+        harness.capture.refresh_interest_count_for_test(),
+        0,
+        "the over-budget request never queues"
+    );
+    let mut raw = harness.collect();
+    let report = harness
+        .capture
+        .tick_collected_with(&mut harness.io, &mut raw)
+        .expect("an empty tick drains");
+    assert_eq!(
+        report.take_refresh_shed, 1,
+        "the tick carries exactly the refused interest"
+    );
+}
+
+/// An ingress refusal discloses through the next cadence report too:
+/// refuse after draining, with nothing queued, and the sweep's
+/// report still carries it (the sweep flush call-site twin).
+#[test]
+fn joint_refresh_ingress_refusal_flushes_through_sweep() {
+    use crate::semantic_capture::REFRESH_POST_SNAPSHOT_HEADROOM;
+    let (mut harness, _, _) = birth_sealed_witness();
+    harness.capture.begin_refresh_interest_pass();
+    for cookie in 0..REFRESH_POST_SNAPSHOT_HEADROOM as u64 {
+        harness.capture.request_partition_refresh(
+            ImageIdentity {
+                task_cookie: cookie,
+                exec_id: 0,
+            },
+            0,
+            1,
+            100,
+        );
+    }
+    let mut raw = harness.collect();
+    harness
+        .capture
+        .tick_collected_with(&mut harness.io, &mut raw)
+        .expect("an empty tick drains");
+    assert!(
+        !harness.capture.has_queued_take_refresh(),
+        "precondition: queue drained"
+    );
+    // The budget is spent (no re-arm): one more request refuses with
+    // an empty queue behind it.
+    harness.capture.request_partition_refresh(
+        ImageIdentity {
+            task_cookie: 9_999,
+            exec_id: 0,
+        },
+        0,
+        1,
+        100,
+    );
+    let deadline = harness.io.now() + Duration::from_secs(10);
+    let mut budget = 64;
+    let report = harness
+        .capture
+        .sweep_take_refresh_with(&mut harness.io, &mut budget, deadline);
+    assert_eq!(
+        report.take_refresh_shed, 1,
+        "the sweep carries the refused interest"
+    );
+}
+
 /// Stop discloses its queued interests: everything still queued
 /// counts into the stop report's typed shed, and the queue is empty
 /// afterwards — nothing lingers uncounted past stop.
@@ -3083,10 +3189,7 @@ fn joint_take_refresh_stop_counts_held_interest() {
     let sweep = harness
         .capture
         .sweep_take_refresh_with(&mut harness.io, &mut budget, deadline);
-    assert_eq!(
-        sweep.take_refresh_shed, 0,
-        "the pick drops nothing yet"
-    );
+    assert_eq!(sweep.take_refresh_shed, 0, "the pick drops nothing yet");
     assert_eq!(
         harness.capture.refresh_interest_count_for_test(),
         queued_before - 1,
@@ -3098,8 +3201,7 @@ fn joint_take_refresh_stop_counts_held_interest() {
     );
     let report = harness.capture.stop();
     assert_eq!(
-        report.take_refresh_shed,
-        queued_before as u32,
+        report.take_refresh_shed, queued_before as u32,
         "held plus queued interests all count at stop"
     );
     assert!(
@@ -3213,7 +3315,6 @@ fn joint_take_refresh_requeue_refuses_full_or_contended_queue() {
         );
     }
 }
-
 
 /// A stale refresh interest drops silently: an attachment slot
 /// that no longer resolves never reaches the scan.
@@ -4848,8 +4949,7 @@ fn joint_take_refresh_cadence_counts_requests_refused_at_ingress() {
     };
     // Re-arm the per-pass creation budget while filling: the cap (not
     // the budget) is what this test pins.
-    for (i, cookie) in (0..(max - capture.refresh_interest_count_for_test()) as u64).enumerate()
-    {
+    for (i, cookie) in (0..(max - capture.refresh_interest_count_for_test()) as u64).enumerate() {
         if i % crate::semantic_capture::REFRESH_POST_SNAPSHOT_HEADROOM == 0 {
             capture.begin_refresh_interest_pass();
         }

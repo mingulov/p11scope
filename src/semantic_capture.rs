@@ -2509,10 +2509,12 @@ impl SemanticCapture {
     /// the queue cap on contention (the reservation covers the worst
     /// case, and the un-reset counter only over-refuses).
     pub(crate) fn begin_refresh_interest_pass(&self) -> usize {
-        self.refresh_interests.try_lock().map_or(MAX_PENDING, |mut queue| {
-            queue.post_snapshot_creates = 0;
-            queue.queued.len()
-        })
+        self.refresh_interests
+            .try_lock()
+            .map_or(MAX_PENDING, |mut queue| {
+                queue.post_snapshot_creates = 0;
+                queue.queued.len()
+            })
     }
 
     /// Drain take-requested partition refreshes for the tick's
@@ -6152,9 +6154,7 @@ impl SemanticCapture {
         if let Ok(mut interests) = self.refresh_interests.try_lock() {
             let stranded = interests.queued.len();
             interests.queued.clear();
-            report.take_refresh_shed = report
-                .take_refresh_shed
-                .saturating_add(stranded as u32);
+            report.take_refresh_shed = report.take_refresh_shed.saturating_add(stranded as u32);
         }
         self.invalidate(InvalidationScope::Stopped, report);
         let images: Vec<_> = self

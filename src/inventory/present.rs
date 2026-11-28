@@ -4815,15 +4815,7 @@ fn provider_info_absence_cause(presentation: &Presentation) -> &'static str {
     }
 }
 
-/// Task 7 (§17.5) provider/token/mechanism text: one concise
-/// provider line per module with completed `C_GetInfo` facts, plus
-/// verbose-only token, mechanism and gap lines — or, when the run
-/// requested provider info but observed none, one concise
-/// `requested, but none observed` line naming the cause.
-/// Provider-controlled strings pass through [`escape_controls`];
-/// refused (non-UTF8) strings read `?`. Slot numbers are
-/// per-process, so rows sharing a slot within a module name their
-/// caller.
+/// Row contract: `docs/schema/inventory-v1.md` provider-observations Text bullet.
 fn render_provider_info_lines(out: &mut String, presentation: &Presentation, verbose: bool) {
     use std::fmt::Write as _;
     let observations = presentation.provider_observations.as_ref();
@@ -4914,15 +4906,7 @@ fn render_provider_info_lines(out: &mut String, presentation: &Presentation, ver
     }
 }
 
-/// Verbose-only token/mechanism rows for one module. Token rows
-/// sort by (slot, caller); mechanism rows by (slot, mechanism,
-/// caller). Linear: sharing is counted in one pass, never
-/// rescanned per row. Mechanism rows read
-/// `mechanism 0x<id> slot <N>: limits <min>-<max>, flags
-/// 0x<flags>` with ` (<name>)` after the id when the id is known
-/// (bare hex otherwise, never a guessed name). Token rows sharing
-/// a slot within the module name their caller; mechanism rows
-/// sharing a (slot, mechanism) pair name theirs (`(caller cN)`).
+/// Row contract: `docs/schema/inventory-v1.md` provider-observations Text bullet.
 fn render_provider_info_rows(
     out: &mut String,
     tokens: &[&crate::inventory_provider_info::TokenRow],

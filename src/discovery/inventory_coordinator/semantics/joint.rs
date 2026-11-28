@@ -901,8 +901,10 @@ fn birth_reoffer_keys(
         .filter(|receipt| {
             // Skip only a wholly duplicated receipt: at least one
             // admission entry must match, and every matched entry
-            // must name an installed non-S1Only feed. A mixed
-            // receipt re-offers, so its fresh partitions keep
+            // must name an installed non-S1Only feed that can no
+            // longer upgrade (an upgrade-eligible S1Only birth
+            // re-offers, exactly as the per-key path decides). A
+            // mixed receipt re-offers, so its fresh partitions keep
             // their birth; unmatched routers need no decision.
             let mut matched = false;
             for entry in &batch.entries {
@@ -916,7 +918,7 @@ fn birth_reoffer_keys(
                 {
                     continue;
                 }
-                if !registry.held_feed_is_not_s1only(input) {
+                if !registry.held_feed_is_healthy_duplicate(input) {
                     return true;
                 }
                 matched = true;

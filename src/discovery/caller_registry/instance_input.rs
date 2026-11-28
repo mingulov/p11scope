@@ -226,8 +226,7 @@ impl JointRegistrationPlan<'_> {
     /// already holds an installed non-S1Only feed and can no longer
     /// upgrade. Call only after `validated_position` succeeds.
     fn is_healthy_duplicate(&self, input: &AdmittedInstanceCall) -> bool {
-        self.registry.held_feed_is_not_s1only(input)
-            && !self.registry.joint_upgrade_eligible(&input.key)
+        self.registry.held_feed_is_healthy_duplicate(input)
     }
 
     /// Read-only healthy-duplicate probe for the coordinator: true only
@@ -2988,6 +2987,17 @@ impl CallerRegistry {
     /// keys still re-offer, exactly as the per-key probe decides.
     pub(crate) fn held_feed_is_not_s1only(&self, input: &AdmittedInstanceCall) -> bool {
         self.instance_state.by_key.contains_key(&input.key) && !self.admitted_feed_is_s1only(input)
+    }
+
+    /// Whether this exact admitted key is a healthy duplicate: it
+    /// holds an installed non-S1Only feed (counting this pass's
+    /// validated grant, which reads Joint-selected) and can no
+    /// longer upgrade. The per-key install path and the batch-wide
+    /// deferral path share this probe, so an upgrade-eligible S1Only
+    /// birth is never a final duplicate in one path but not the
+    /// other.
+    pub(crate) fn held_feed_is_healthy_duplicate(&self, input: &AdmittedInstanceCall) -> bool {
+        self.held_feed_is_not_s1only(input) && !self.joint_upgrade_eligible(&input.key)
     }
 
     /// Whether any applied registry key is registered for one of these
@@ -6746,6 +6756,90 @@ mod journal_unavailable_tests {
         assert!(
             scene.registry.held_feed_is_not_s1only(&foreign_input),
             "a key held under another caller is a final duplicate"
+        );
+    }
+
+    /// Truth table for the shared healthy-duplicate probe: only a
+    /// Joint-held key that can no longer upgrade is final. The
+    /// upgrade row is the batch-deferral trap: an untouched S1Only
+    /// key holding its late grant reads held (the grant exception)
+    /// yet stays upgrade-eligible, so the probe says re-offer —
+    /// exactly as the per-key path decides.
+    #[test]
+    fn healthy_duplicate_probe_reoffers_upgrade_eligible_births() {
+        let mut scene = UnlinkedScene::new();
+        scene.registry.note_journal_linked(true);
+        // Unheld and plain-S1Only keys re-offer.
+        let fresh = scene.key(1);
+        let fresh_input = AdmittedInstanceCall::scripted(
+            fresh,
+            scene.caller,
+            1,
+            s1_call("C_Sign", RV_OK, MECHANISM),
+        );
+        assert!(
+            !scene.registry.held_feed_is_healthy_duplicate(&fresh_input),
+            "an unheld key still re-offers"
+        );
+        let (plain_key, _) = scene.register(2);
+        let plain_input = AdmittedInstanceCall::scripted(
+            plain_key,
+            scene.caller,
+            2,
+            s1_call("C_Sign", RV_OK, MECHANISM),
+        );
+        assert!(
+            !scene.registry.held_feed_is_healthy_duplicate(&plain_input),
+            "an S1Only-held key without a grant still re-offers"
+        );
+        // The trap: S1Only plus a held late grant reads held, yet the
+        // key upgrades, so it is not a healthy duplicate.
+        let late_key = scene.key(3);
+        scene
+            .registry
+            .note_instance(AdmittedInstance::scripted(late_key.clone(), scene.caller));
+        scene.registry.publish();
+        assert!(
+            scene
+                .registry
+                .install_joint_receipt(late_key.clone(), birth_receipt()),
+            "the late grant installs"
+        );
+        let late_input = AdmittedInstanceCall::scripted(
+            late_key,
+            scene.caller,
+            3,
+            s1_call("C_Sign", RV_OK, MECHANISM),
+        );
+        assert!(
+            scene.registry.held_feed_is_not_s1only(&late_input),
+            "the held grant flips the S1Only read"
+        );
+        assert!(
+            !scene.registry.held_feed_is_healthy_duplicate(&late_input),
+            "an upgrade-eligible birth re-offers"
+        );
+        // A Joint-held key is the only final duplicate.
+        let joint_key = scene.key(4);
+        assert!(
+            scene
+                .registry
+                .install_joint_receipt(joint_key.clone(), birth_receipt()),
+            "the twin grant installs"
+        );
+        scene
+            .registry
+            .note_instance(AdmittedInstance::scripted(joint_key.clone(), scene.caller));
+        scene.registry.publish();
+        let joint_input = AdmittedInstanceCall::scripted(
+            joint_key,
+            scene.caller,
+            4,
+            s1_call("C_Sign", RV_OK, MECHANISM),
+        );
+        assert!(
+            scene.registry.held_feed_is_healthy_duplicate(&joint_input),
+            "a Joint-held key is a healthy duplicate"
         );
     }
 

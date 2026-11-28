@@ -3297,8 +3297,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Record one dropped semantic batch's disposition shadow: its
     /// minimum outcome position (plus exhaustion) joins the next
     /// derivation as shed, so dropped history never vanishes from H3
-    /// accounting. Later drops overwrite earlier ones: H0 positions
-    /// ascend, so the latest drop covers all previous ones.
+    /// accounting. Later drops merge into earlier ones: the floor
+    /// stays the minimum shed position and exhaustion ORs, so a
+    /// second drop never raises the barrier past known loss or
+    /// clears a latched exhaustion.
     fn record_semantic_drop(&mut self, batch: &crate::inventory_semantics::SemanticBatch) {
         let Some(state) = self
             .semantic_finalizer
@@ -3312,7 +3314,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let floor = batch.min_outcome_position();
         let exhausted = batch.exhausted();
         if floor.is_some() || exhausted {
-            state.pending_drop = Some((floor.unwrap_or(0), exhausted));
+            let floor = floor.unwrap_or(0);
+            state.pending_drop = Some(match state.pending_drop {
+                Some((previous, was_exhausted)) => {
+                    (previous.min(floor), was_exhausted || exhausted)
+                }
+                None => (floor, exhausted),
+            });
         }
     }
 

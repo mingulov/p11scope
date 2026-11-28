@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+"""Central call write-effect model: one path, fail-closed sizes.
+
+Standalone suite (synthetic fixtures, no eBPF objects needed):
+every analysis that consumes memory facts (stack, owned, event)
+goes through the single `_call_write_effects` model, and the
+DEFAULT at every helper call and every BPF-to-BPF call kills all
+memory facts the callee could reach. Unknown or negative constant
+sizes are unknown size: they kill every overlapping fact.
+"""
+
+import ast
+from pathlib import Path
+import runpy
+import unittest
+
+CHECKER_PATH = Path(__file__).resolve().parents[2] / "scripts/check-entry-object.py"
+CHECKER = runpy.run_path(str(CHECKER_PATH))
+
+HELPER_BYTES = "85 00 00 00 00 00 00 00"
+INTERNAL_BYTES = "85 10 00 00 ff ff ff ff"
+MOV_BYTES = "b7 00 00 00 00 00 00 00"
+EXIT_BYTES = "95 00 00 00 00 00 00 00"
+
+
+def synth_lines(call_text, helper=True):
+    """Three-instruction objdump-shaped fixture with one call at pc 1."""
+    call_bytes = HELPER_BYTES if helper else INTERNAL_BYTES
+    return [
+        f"       0:\t{MOV_BYTES}\tr0 = 0x0",
+        f"       1:\t{call_bytes}\t{call_text}",
+        f"       2:\t{EXIT_BYTES}\texit",
+    ]
+
+
+def consumer(cls, call_text, calls=None, helper=True):
+    made = CHECKER[cls]("uprobe", "synth", synth_lines(call_text, helper),
+                         calls or {})
+    assert made.text[1] == call_text, made.text
+    if helper:
+        assert 1 in made.helper, "fixture helper call not recognized"
+    else:
+        assert 1 not in made.helper, "fixture internal call misparsed"
+    return made
+
+
+class TestCentralCallWriteEffects(unittest.TestCase):
+    """One call-effect model; absent args and bad sizes kill."""
+
+    def test_listed_effect_absent_arg_kills_owned(self):
+        # A listed callee whose effect argument is absent may address
+        # any owned row: the owned facts die (fail closed). A
+        # present stack argument is disjoint and keeps them.
+        cases = (("p11_decode_params", "r4"),
+                 ("p11_capture_async_target", "r2"),
+                 ("p11_capture_scalar", "r5"),
+                 ("p11_walk_template", "r4"))
+        for target, arg in cases:
+            with self.subTest(target=target, arg="absent"):
+                made = consumer("_OwnedCaller", "call -0x1",
+                                {1: target}, helper=False)
+                state = {("owned_word", 77, 0, 8): ("scalar", 6, 64),
+                         "r10": ("stack", 0)}
+                after = made.step(1, state)
+                self.assertNotIn(("owned_word", 77, 0, 8), after,
+                                 f"{target}: absent {arg} kept owned facts")
+        with self.subTest(target="p11_decode_params", arg="stack"):
+            made = consumer("_OwnedCaller", "call -0x1",
+                            {1: "p11_decode_params"}, helper=False)
+            state = {("owned_word", 77, 0, 8): ("scalar", 6, 64),
+                     "r4": ("stack", -64), "r10": ("stack", 0)}
+            after = made.step(1, state)
+            self.assertIn(("owned_word", 77, 0, 8), after,
+                          "disjoint stack effect arg must keep owned facts")
+
+    def test_owned_bad_size_kills(self):
+        # Unknown size is unknown size: negative, zero, huge and
+        # register sizes kill every overlapping owned fact.
+        for size in (("constant", -8), ("constant", -1), ("constant", 0)):
+            with self.subTest(size=size):
+                for helper in ("call 0x70", "call 0x72"):
+                    made = consumer("_OwnedCaller", helper)
+                    state = {("owned_word", 77, 0, 8): ("scalar", 6, 64),
+                             "r1": ("owned", 77, 0), "r2": size,
+                             "r10": ("stack", 0)}
+                    after = made.step(1, state)
+                    self.assertNotIn(("owned_word", 77, 0, 8), after,
+                                     f"{helper} size {size} kept owned facts")
+        for size in (("constant", 1 << 40), None):
+            with self.subTest(size=size, pin="huge/absent already kill"):
+                made = consumer("_OwnedCaller", "call 0x70")
+                state = {("owned_word", 77, 0, 8): ("scalar", 6, 64),
+                         "r1": ("owned", 77, 0), "r10": ("stack", 0)}
+                if size is not None:
+                    state["r2"] = size
+                after = made.step(1, state)
+                self.assertNotIn(("owned_word", 77, 0, 8), after,
+                                 f"size {size} must keep killing owned facts")
+
+    def test_memset_absent_dst_kills_owned(self):
+        # Memset with an unresolved destination may write any owned
+        # row: it is not an exemption.
+        made = consumer("_OwnedCaller", "call -0x1",
+                        {1: "memset"}, helper=False)
+        state = {("owned_word", 77, 0, 8): ("scalar", 6, 64),
+                 "r2": ("constant", 0), "r3": ("constant", 8),
+                 "r10": ("stack", 0)}
+        after = made.step(1, state)
+        self.assertNotIn(("owned_word", 77, 0, 8), after,
+                         "memset with absent dst kept owned facts")
+
+    def test_buffer_kills_all_stack(self):
+        # Loop rule: every buffer helper invalidates ALL stack
+        # provenance, even with a fully resolved destination and a
+        # constant size. No precise buffer carve-out survives.
+        for helper in ("call 0x4", "call 0x70", "call 0x71", "call 0x72",
+                       "call 0x73"):
+            with self.subTest(helper=helper):
+                made = consumer("_SeedCaller", helper)
+                state = {("stack", -64, 8): ("constant", 1),
+                         ("stack", -128, 8): ("constant", 2),
+                         "r1": ("stack", -64), "r2": ("constant", 8),
+                         "r10": ("stack", 0)}
+                after = made.step(1, state)
+                self.assertNotIn(("stack", -64, 8), after,
+                                 f"{helper} kept the overlapping cell")
+                self.assertNotIn(("stack", -128, 8), after,
+                                 f"{helper} kept a disjoint cell")
+
+    def test_seed_dies_at_unlisted_call_and_buffer(self):
+        # Seed markers mirror stack verdicts: an unlisted internal
+        # call with a frame argument and any buffer helper kill them.
+        with self.subTest(shape="unlisted internal call"):
+            made = consumer("_SeedCaller", "call -0x1",
+                            {1: "never_listed_xyz"}, helper=False)
+            state = {("seed_marker", -64): True, "r1": ("stack", -64),
+                     "r10": ("stack", 0)}
+            after = made.step(1, state)
+            self.assertNotIn(("seed_marker", -64), after,
+                             "unlisted call kept seed markers")
+        with self.subTest(shape="buffer helper"):
+            made = consumer("_SeedCaller", "call 0x70")
+            state = {("seed_marker", -64): True, "r1": ("stack", -64),
+                     "r2": ("constant", 8), "r10": ("stack", 0)}
+            after = made.step(1, state)
+            self.assertNotIn(("seed_marker", -64), after,
+                             "buffer helper kept seed markers")
+
+    def test_listed_effect_absent_arg_kills_event(self):
+        # Event-absent args fail closed like stack-absent args: a
+        # listed callee whose effect argument is absent kills the
+        # event slot.
+        made = consumer("_SeedCaller", "call -0x1",
+                        {1: "p11_decode_params"}, helper=False)
+        state = {("event_slot",): ("low", ("uprobe", "synth")),
+                 "r10": ("stack", 0)}
+        after = made.step(1, state)
+        self.assertNotIn(("event_slot",), after,
+                         "absent effect arg kept the event slot")
+
+    def test_return_unlisted_buffer_shape_kills_user_type(self):
+        # The return-side user-type fact routes through the central
+        # event verdict: every buffer shape (not just 0x70/0x72)
+        # with an event destination kills it.
+        made = consumer("_ReturnCaller", "call 0x71")
+        state = {("event_user_type",): ("retained", 0x38, 32),
+                 "r1": ("event", 0x60), "r2": ("constant", 32),
+                 "r10": ("stack", 0)}
+        after = made.step(1, state)
+        self.assertNotIn(("event_user_type",), after,
+                         "call 0x71 into the event region kept user_type")
+
+    def test_pure_and_resolved_shapes_keep_facts(self):
+        # Controls: the fail-closed model keeps what it proves
+        # disjoint (map lookup results, resolved memset footprints,
+        # scalar-arg unlisted calls for stack/event).
+        with self.subTest(shape="map lookup keeps owned"):
+            made = consumer("_OwnedCaller", "call 0x1")
+            state = {("owned_word", 77, 0, 8): ("scalar", 6, 64),
+                     "r1": ("map", "START"), "r10": ("stack", 0)}
+            after = made.step(1, state)
+            self.assertIn(("owned_word", 77, 0, 8), after,
+                          "pure helper killed owned facts")
+        with self.subTest(shape="resolved memset keeps disjoint stack"):
+            made = consumer("_SeedCaller", "call -0x1",
+                            {1: "memset"}, helper=False)
+            state = {("stack", -64, 8): ("constant", 1),
+                     ("stack", -128, 8): ("constant", 2),
+                     "r1": ("stack", -64), "r2": ("constant", 0),
+                     "r3": ("constant", 8), "r10": ("stack", 0)}
+            after = made.step(1, state)
+            self.assertEqual(after.get(("stack", -64, 8)), ("constant", 0),
+                             "memset must zero its own footprint")
+            self.assertIn(("stack", -128, 8), after,
+                          "resolved memset killed a disjoint cell")
+        with self.subTest(shape="scalar-arg unlisted call keeps stack"):
+            made = consumer("_SeedCaller", "call -0x1",
+                            {1: "never_listed_xyz"}, helper=False)
+            state = {("stack", -64, 8): ("constant", 1),
+                     "r1": ("constant", 0), "r2": ("constant", 0),
+                     "r3": ("constant", 0), "r4": ("constant", 0),
+                     "r5": ("constant", 0), "r10": ("stack", 0)}
+            after = made.step(1, state)
+            self.assertIn(("stack", -64, 8), after,
+                          "scalar-arg call killed stack facts")
+
+
+MEMORY_KEY_LITERALS = frozenset(
+    {"seed_marker", "event_slot", "event_user_type", "owned_word"})
+FORGET_CALLS = frozenset(
+    {"forget_stack", "forget_owned", "forget_event_slot",
+     "forget_atomic_memory"})
+
+
+def _call_handling_bodies(tree, cls_name):
+    """If-bodies in <cls>.transfer that dispatch on calls.
+
+    A call-handling If is one whose test mentions the callee
+    target, the call map, the helper set, or a call literal.
+    """
+    cls = next(node for node in ast.walk(tree)
+               if isinstance(node, ast.ClassDef) and node.name == cls_name)
+    transfer = next(node for node in cls.body
+                    if isinstance(node, ast.FunctionDef)
+                    and node.name == "transfer")
+    bodies = []
+    for node in ast.walk(transfer):
+        if not isinstance(node, ast.If):
+            continue
+        mentions = False
+        for sub in ast.walk(node.test):
+            if isinstance(sub, ast.Name) and sub.id == "target":
+                mentions = True
+            elif isinstance(sub, ast.Attribute) and sub.attr in (
+                    "calls", "helper"):
+                mentions = True
+            elif (isinstance(sub, ast.Constant) and sub.value == "call "):
+                mentions = True
+        if mentions:
+            bodies.append(node)
+    return bodies
+
+
+class TestSingleCallEffectPath(unittest.TestCase):
+    """Grep-level proof: no second call-effect path.
+
+    Consumer call-handling code applies the central
+    `_call_write_effects` verdicts; it never computes its own
+    forgets, pops, dels, or size caps. Result facts and zeroing
+    installs (plain SetItem, no invalidation) stay local. The
+    closed-effects derivation proof is upstream of the model (it
+    derives the summaries the model consumes), not a second
+    consumption path, so it is out of scope here.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tree = ast.parse(CHECKER_PATH.read_text())
+        by_name = {}
+        for node in ast.walk(cls.tree):
+            if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+                by_name.setdefault(node.name, node)
+        cls.by_name = by_name
+
+    def _assert_no_second_path(self, cls_name):
+        bodies = _call_handling_bodies(self.tree, cls_name)
+        self.assertTrue(bodies, f"{cls_name}.transfer has no call handling")
+        for body in bodies:
+            for sub in ast.walk(body):
+                if (isinstance(sub, ast.Call)
+                        and isinstance(sub.func, ast.Name)
+                        and sub.func.id in FORGET_CALLS):
+                    self.fail(f"{cls_name}.transfer computes forgets "
+                              f"at line {sub.lineno}")
+                if (isinstance(sub, ast.Call)
+                        and isinstance(sub.func, ast.Attribute)
+                        and sub.func.attr == "pop"):
+                    self.fail(f"{cls_name}.transfer pops facts "
+                              f"at line {sub.lineno}")
+                if isinstance(sub, ast.Delete):
+                    self.fail(f"{cls_name}.transfer dels facts "
+                              f"at line {sub.lineno}")
+                if (isinstance(sub, ast.Constant)
+                        and sub.value in MEMORY_KEY_LITERALS):
+                    self.fail(f"{cls_name}.transfer names memory keys "
+                              f"at line {sub.lineno}")
+                if isinstance(sub, ast.Constant) and sub.value == 512:
+                    self.fail(f"{cls_name}.transfer caps a size at 512 "
+                              f"at line {sub.lineno}")
+
+    def test_consumer_call_handling_applies_central_only(self):
+        for cls_name in ("_SeedCaller", "_OwnedCaller", "_ReturnCaller"):
+            with self.subTest(consumer=cls_name):
+                self._assert_no_second_path(cls_name)
+
+    def test_switch_call_handling_names_no_memory_keys(self):
+        # The switch consumer keeps its register-lifetime purge
+        # (values, not memory facts); it must never grow its own
+        # memory-effect code.
+        bodies = _call_handling_bodies(self.tree, "_SwitchConsumer")
+        self.assertTrue(bodies, "_SwitchConsumer.transfer lost call handling")
+        for body in bodies:
+            for sub in ast.walk(body):
+                if (isinstance(sub, ast.Call)
+                        and isinstance(sub.func, ast.Name)
+                        and sub.func.id in FORGET_CALLS):
+                    self.fail("_SwitchConsumer.transfer computes forgets "
+                              f"at line {sub.lineno}")
+                if (isinstance(sub, ast.Constant)
+                        and sub.value in MEMORY_KEY_LITERALS):
+                    self.fail("_SwitchConsumer.transfer names memory keys "
+                              f"at line {sub.lineno}")
+
+    def test_gated_clobber_gate_has_no_size_cap_or_classifier(self):
+        # The gated-word clobber gate consumes the central model:
+        # no 512 size cap and no parallel base classification at
+        # buffer, memset, or internal calls.
+        gate = self.by_name["_gated_call_clobbers"]
+        for sub in ast.walk(gate):
+            if isinstance(sub, ast.Constant) and sub.value == 512:
+                self.fail("_gated_call_clobbers caps a size at 512 "
+                          f"at line {sub.lineno}")
+            if (isinstance(sub, ast.Call)
+                    and isinstance(sub.func, ast.Name)
+                    and sub.func.id == "_classify_base"):
+                self.fail("_gated_call_clobbers classifies bases itself "
+                          f"at line {sub.lineno}")
+
+    def test_base_transfer_consumes_the_central_model(self):
+        cls = self.by_name["Consumer"]
+        transfer = next(node for node in cls.body
+                        if isinstance(node, ast.FunctionDef)
+                        and node.name == "transfer")
+        uses = [sub for sub in ast.walk(transfer)
+                if isinstance(sub, ast.Call)
+                and isinstance(sub.func, ast.Name)
+                and sub.func.id == "_call_write_effects"]
+        self.assertTrue(uses, "Consumer.transfer lost the central model")
+
+
+if __name__ == "__main__":
+    unittest.main()

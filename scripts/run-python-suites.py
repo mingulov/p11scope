@@ -87,6 +87,7 @@ RUN = [
     ("test_bench_profile_overhead.py", []),
     ("test_benign_loader_evidence.py", []),
     ("test_bpf_kernels_contract.py", []),
+    ("test_call_write_effects.py", []),
     ("test_check_bpf_load_journal.py", []),
     ("test_journal_load_verdict.py", []),
     ("test_privileged_tests_workflow.py", []),

@@ -704,6 +704,54 @@ def census_burst_accounting(census_text, *, launched_pid, workload_children,
     return ambient, workload_observed, observer_observed, harness_observed, unknown
 
 
+def mt_system_ambient_count(census_text, *, launched_pid):
+    """Count the vng guest processes ambient to the workload from the
+    harness census baseline: every baseline pid except the launched
+    workload root and kernel threads (a kthread is never a discovery
+    subject). The header must bind the census to this cell's launched
+    pid and both the capturing and settled markers must be present,
+    proving the baseline predates the capture window; anything else
+    (missing or corrupt census, unbound header, missing markers)
+    returns None so the multi-skip arm stays silent and strict
+    rules judge. This is a bound, not a one-to-one match: the
+    product publishes no per-skip identity, so the count only caps
+    how many extra skips ambient noise can explain."""
+    if not isinstance(census_text, str) or type(launched_pid) is not int:
+        return None
+    header_ok = capturing = settled = False
+    pids = set()
+    for line in census_text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            return None
+        if not isinstance(row, dict):
+            return None
+        kind = row.get("type")
+        if kind == "header":
+            if row.get("schema") != "p11scope/system-cell-census/v1":
+                return None
+            if row.get("workload_pid") != launched_pid:
+                return None
+            header_ok = True
+        elif kind == "baseline":
+            pid, flags = row.get("pid"), row.get("flags")
+            if type(pid) is not int or type(flags) is not int:
+                return None
+            if flags & PF_KTHREAD:
+                continue
+            pids.add(pid)
+        elif kind == "marker":
+            if row.get("name") == "capturing":
+                capturing = True
+            elif row.get("name") == "settled":
+                settled = True
+    if not (header_ok and capturing and settled):
+        return None
+    pids.discard(launched_pid)
+    return len(pids)
+
+
 def run_judge(evidence):
     require(evidence.get("pause") == "sigstop", "run pause is not confirmed sigstop")
     attempts, confirmed, partial = (evidence.get("pause_attempts"), evidence.get("pause_confirmed"),
@@ -782,6 +830,34 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         and skip_entries == [DISCLOSABLE_DISCOVERY_SKIP]
         and evidence.get("modules_skipped") == []
         and evidence.get("pid_descendant_gaps", 0) == 0)
+    # Multi-skip lane: the mt-system cells keep exact counts for the
+    # processes the test spawns, so the first closed deferral is the
+    # test-attributable share (the quiet single above) and every
+    # further closed deferral must fit inside the ambient processes
+    # the harness census observed alive at cell start. A bound, not
+    # a one-to-one match: nothing here claims which ambient process
+    # a skip belongs to, and a sterile guest leaves no room for a
+    # second skip. Mid-flight companions never qualify (see above),
+    # and an unproven census bound fails closed through strict rules.
+    ok_multi_skip = False
+    multi_skip_extra = multi_skip_ambient = None
+    if (cell in MT_SYSTEM_CELLS
+            and scope == "system"
+            and observation.get("status") == "lossy"
+            and observation.get("causes") == ["skipped"]
+            and isinstance(skip_entries, list)
+            and len(skip_entries) > 1
+            and all(skip == DISCLOSABLE_DISCOVERY_SKIP for skip in skip_entries)
+            and evidence.get("modules_skipped") == []
+            and evidence.get("pid_descendant_gaps", 0) == 0
+            and census_text is not None):
+        ambient_count = mt_system_ambient_count(
+            census_text, launched_pid=receipt.get("launched_pid"))
+        if ambient_count is not None:
+            extra = len(skip_entries) - 1
+            if extra <= ambient_count:
+                ok_multi_skip = True
+                multi_skip_extra, multi_skip_ambient = extra, ambient_count
     # No exit-ambient arm: the public mid-flight row also projects
     # the engine's live stale-deferral mark (filed for a still-live
     # process with the view retained), so it proves no exit. An exit
@@ -919,7 +995,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
                     (isinstance(skip, dict) and skip.get("reason") == "null pointer")
                     for skip in evidence.get("skipped", [])))
         require(ok_exact or ok_noise or ok_skip_family or ok_ambient or ok_quiet
-                or ok_loader_quiet or ok_learned_first_use,
+                or ok_loader_quiet or ok_learned_first_use or ok_multi_skip,
                 "lossy or unknown observation gap class")
     elif gap66:
         ok_gap = (observation.get("status") == "lossy" and
@@ -933,7 +1009,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         if burst_note is not None:
             gap_detail += "; " + burst_note
         require(ok_exact or ok_ambient or ok_quiet or ok_lone_gap
-                or ok_loader_quiet or ok_learned_first_use,
+                or ok_loader_quiet or ok_learned_first_use or ok_multi_skip,
                 gap_detail)
     else:
         require(ok_exact, "lossy or unknown observation gap class")
@@ -963,13 +1039,14 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         report)
     terminal(evidence, profile=mode == "profile")
     # Past the gap gate above, an accepted ambient shape is exactly
-    # ok_ambient, ok_quiet, ok_lone_gap, ok_loader_quiet or
-    # ok_learned_first_use: any other cause set failed already, so the flags
-    # (not re-spelled causes) decide the qualification. Metrics
-    # evidence carries no gaps keys, which read as zero below;
-    # profile-cgroup/run cells carry them and must read 0.
+    # ok_ambient, ok_quiet, ok_lone_gap, ok_loader_quiet,
+    # ok_learned_first_use or ok_multi_skip: any other cause set failed
+    # already, so the flags (not re-spelled causes) decide the
+    # qualification. Metrics evidence carries no gaps keys, which
+    # read as zero below; profile-cgroup/run cells carry them and
+    # must read 0.
     ambient = (not relaxed and (ok_ambient or ok_quiet or ok_lone_gap or ok_loader_quiet
-                               or ok_learned_first_use))
+                               or ok_learned_first_use or ok_multi_skip))
     if (relaxed or ambient) and evidence.get("pid_descendant_gaps", 0) > 0:
         # The pre-terminal observation pin plus terminal consistency already
         # prove the single observation class: any nonzero multi_rebuild_gaps
@@ -1108,9 +1185,13 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
             staged = evidence.get("learned_staged_files", 0)
             first_use = (f"learned_first_use={rows}; "
                          f"learned_staged_files={staged}; ")
+        multi = ""
+        if ok_multi_skip:
+            multi = (f"multi_skip_bound extra={multi_skip_extra} "
+                     f"ambient={multi_skip_ambient}; ")
         return "owned-provider-counts-with-ambient-gap", (
             "owned physical-provider counts match independent successful ledger; "
-            f"disclosed honest ambient gap: pid_descendant_gaps={gaps}; discovery_skips={skips}; {first_use}"
+            f"disclosed honest ambient gap: pid_descendant_gaps={gaps}; discovery_skips={skips}; {first_use}{multi}"
             "per-caller attribution is not established")
     return "owned-provider-counts", ("owned physical-provider counts match independent successful ledger; "
                                      "per-caller attribution is not established")

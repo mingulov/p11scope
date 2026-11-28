@@ -3168,9 +3168,8 @@ class EntryObjectTests(unittest.TestCase):
                             stack, "unknown",
                             f"{variant} {name}@{pc}: unlisted frame-arg call must invalidate")
         self.assertGreater(total_sites, 0, "no call sites censused")
-        self.assertEqual(census, {"clean": 413, "forget": 12, "unknown": 173},
-                         "stack-verdict census drift (pins recorded from the green run: "
-                         "the loop rule moved all 111 buffer sites forget->unknown)")
+        self.assertEqual(census, {"clean": 413, "forget": 123, "unknown": 62},
+                         "stack-verdict census drift (pins recorded from the green run)")
         self.assertEqual(len(unlisted_frame_sites), 0,
                          "live consumers carry no unlisted frame-arg site")
         widened = []

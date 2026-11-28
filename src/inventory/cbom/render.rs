@@ -226,6 +226,20 @@ fn render_metadata(projection: &Projection) -> Value {
             "p11scope:mechanisms_skipped_invalid_id",
             unknowns.mechanisms_skipped_invalid_id,
         ),
+        ("p11scope:tokens_skipped", unknowns.tokens_skipped),
+        (
+            "p11scope:mechanism_limits_skipped",
+            unknowns.mechanism_limits_skipped,
+        ),
+        ("p11scope:instances_skipped", unknowns.instances_skipped),
+        (
+            "p11scope:key_operations_skipped",
+            unknowns.key_operations_skipped,
+        ),
+        (
+            "p11scope:objects_skipped_invalid_id",
+            unknowns.objects_skipped_invalid_id,
+        ),
     ] {
         if count > 0 {
             properties.push(prop(name, count.to_string()));
@@ -741,6 +755,41 @@ fn coverage_parts(projection: &Projection) -> Vec<String> {
             unknowns.mechanisms_skipped_invalid_id as usize,
             "mechanism row with invalid id skipped",
             "mechanism rows with invalid ids skipped",
+        ));
+    }
+    if unknowns.tokens_skipped > 0 {
+        parts.push(counted(
+            unknowns.tokens_skipped as usize,
+            "malformed token row skipped",
+            "malformed token rows skipped",
+        ));
+    }
+    if unknowns.mechanism_limits_skipped > 0 {
+        parts.push(counted(
+            unknowns.mechanism_limits_skipped as usize,
+            "malformed mechanism limit row skipped",
+            "malformed mechanism limit rows skipped",
+        ));
+    }
+    if unknowns.instances_skipped > 0 {
+        parts.push(counted(
+            unknowns.instances_skipped as usize,
+            "malformed instance row skipped",
+            "malformed instance rows skipped",
+        ));
+    }
+    if unknowns.key_operations_skipped > 0 {
+        parts.push(counted(
+            unknowns.key_operations_skipped as usize,
+            "malformed key-operation row skipped",
+            "malformed key-operation rows skipped",
+        ));
+    }
+    if unknowns.objects_skipped_invalid_id > 0 {
+        parts.push(counted(
+            unknowns.objects_skipped_invalid_id as usize,
+            "object row with invalid id skipped",
+            "object rows with invalid ids skipped",
         ));
     }
     if unknowns.departed_identities_dropped > 0 {

@@ -939,6 +939,7 @@ fn convert_inventory(value: &Value) -> Result<Projection> {
                 row.get("module").and_then(str_of),
                 row.get("caller").and_then(str_of),
             ) else {
+                out.unknowns.tokens_skipped += 1;
                 continue;
             };
             let (Some(provider), true) = (module_ref.get(module), caller_known.contains(caller))
@@ -962,6 +963,7 @@ fn convert_inventory(value: &Value) -> Result<Projection> {
                 row.get("pin_max_len").and_then(u64_of),
             )
             else {
+                out.unknowns.tokens_skipped += 1;
                 continue;
             };
             let manufacturer = row.get("manufacturer").and_then(str_of).map(str::to_string);
@@ -1008,11 +1010,17 @@ fn convert_inventory(value: &Value) -> Result<Projection> {
         // here and the renderer sorts them deterministically.
         let mut limits: BTreeMap<u64, Vec<MechanismLimit>> = BTreeMap::new();
         for row in arr_of(section, "mechanisms") {
-            let (Some(module), Some(caller), Some(id)) = (
+            // The id validates first, so a bad id counts as an
+            // invalid-id skip even when other keys are missing too.
+            let Some(id) = row.get("mechanism").and_then(u64_of) else {
+                out.unknowns.mechanisms_skipped_invalid_id += 1;
+                continue;
+            };
+            let (Some(module), Some(caller)) = (
                 row.get("module").and_then(str_of),
                 row.get("caller").and_then(str_of),
-                row.get("mechanism").and_then(u64_of),
             ) else {
+                out.unknowns.mechanism_limits_skipped += 1;
                 continue;
             };
             if !caller_known.contains(caller) || !module_ref.contains_key(module) {
@@ -1024,9 +1032,11 @@ fn convert_inventory(value: &Value) -> Result<Projection> {
                 row.get("max_key_size").and_then(u64_of),
                 row.get("flags").and_then(u64_of),
             ) else {
+                out.unknowns.mechanism_limits_skipped += 1;
                 continue;
             };
             let Some(slot) = row.get("slot").and_then(u64_of) else {
+                out.unknowns.mechanism_limits_skipped += 1;
                 continue;
             };
             limits.entry(id).or_default().push(MechanismLimit {
@@ -1073,6 +1083,7 @@ fn convert_inventory(value: &Value) -> Result<Projection> {
             instance.get("caller").and_then(str_of),
             instance.get("module").and_then(str_of),
         ) else {
+            out.unknowns.instances_skipped += 1;
             continue;
         };
         if let Some(provider) = module_ref.get(module) {
@@ -1102,6 +1113,7 @@ fn convert_inventory(value: &Value) -> Result<Projection> {
                 row.get("id").and_then(str_of),
                 row.get("caller").and_then(str_of),
             ) else {
+                out.unknowns.instances_skipped += 1;
                 continue;
             };
             instance_module
@@ -1142,6 +1154,7 @@ fn convert_inventory(value: &Value) -> Result<Projection> {
                 row.get("object").and_then(u64_of),
                 row.get("instance").and_then(str_of),
             ) else {
+                out.unknowns.key_operations_skipped += 1;
                 continue;
             };
             key_use
@@ -1153,6 +1166,7 @@ fn convert_inventory(value: &Value) -> Result<Projection> {
     if let Some(section) = observations {
         for object in arr_of(section, "objects") {
             let Some(id) = object.get("object").and_then(u64_of) else {
+                out.unknowns.objects_skipped_invalid_id += 1;
                 continue;
             };
             let established = object.get("established");
@@ -1337,7 +1351,9 @@ fn convert_profile(value: &Value, schema: &str) -> Result<Projection> {
     }
     // Profile mechanism rows carry their display name beside the
     // numeric id; the fold keeps the row's name exactly like the
-    // edge fold, first name wins.
+    // edge fold, first name wins. Names are v3-only additive input:
+    // a v2 row carrying a foreign `name` keeps it out.
+    let allow_mechanism_names = schema == SCHEMA_PROFILE_V3;
     #[derive(Default)]
     struct ProfileMechAccum {
         name: Option<String>,
@@ -1353,7 +1369,7 @@ fn convert_profile(value: &Value, schema: &str) -> Result<Projection> {
             continue;
         };
         let entry = mechs.entry(id).or_default();
-        if entry.name.is_none() {
+        if allow_mechanism_names && entry.name.is_none() {
             entry.name = row.get("name").and_then(str_of).map(str::to_string);
         }
         entry.calls = entry

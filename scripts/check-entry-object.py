@@ -273,6 +273,121 @@ def forget_owned(state, owner=None, offset=0, size=0x1000):
             del state[key]
 
 
+# Helpers proven not to write caller stack memory. Each entry cites
+# its kernel prototype (bpf_helper_defs.h / man bpf-helpers) and why
+# no stack write is possible. Every other helper ID — buffer writers
+# (0x4, 0x70-0x73), out-param writers (0xb8), stack callbacks (0xb5)
+# and unknown IDs — invalidates all stack provenance. This is a
+# separate table from _NON_WRITING_HELPERS on purpose: that set
+# answers "writes nothing relevant to the gated rule", this one
+# answers "writes no caller stack memory" (map writes are fine).
+_STACK_CLEAN_HELPERS = frozenset({
+    "call 0x1",  # bpf_map_lookup_elem(map, key): returns pointer; writes nothing.
+    "call 0x2",  # bpf_map_update_elem(map, const key, const value, flags): map only.
+    "call 0x3",  # bpf_map_delete_elem(map, key): map only.
+    "call 0x5",  # bpf_ktime_get_ns(): scalar.
+    "call 0xc",  # bpf_tail_call(ctx, map, index): jumps; writes nothing.
+    "call 0xe",  # bpf_get_current_pid_tgid(): scalar.
+    "call 0x25",  # bpf_current_task_under_cgroup(map, index): 0/1 test; map read.
+    "call 0x2e",  # bpf_get_socket_cookie(skb/sock/ctx): scalar cookie.
+    "call 0x50",  # bpf_get_current_cgroup_id(): scalar.
+    "call 0x6d",  # bpf_send_signal(sig): no pointer args; writes nothing.
+    "call 0x7f",  # bpf_seq_write(m, const data, len): data is const source.
+    "call 0x82",  # bpf_ringbuf_output(ringbuf, data, size, flags): data is source.
+    "call 0x83",  # bpf_ringbuf_reserve(map, size, flags): returns event pointer.
+    "call 0x84",  # bpf_ringbuf_submit(data, flags): publishes; no caller write.
+    "call 0x85",  # bpf_ringbuf_discard(data, flags): discards; no caller write.
+    "call 0x9c",  # bpf_task_storage_get(map, task, value, flags): map storage.
+    "call 0x9d",  # bpf_task_storage_delete(map, task): map only.
+    "call 0x9e",  # bpf_get_current_task_btf(): returns pointer.
+    "call 0xad",  # bpf_get_func_ip(ctx): scalar.
+    "call 0xae",  # bpf_get_attach_cookie(ctx): scalar.
+})
+
+
+def _call_write_effects(consumer, state, pc, facts=None):
+    """(stack, event) caller-memory write effects of the call at pc.
+
+    Each side is "clean" (proven to write nothing there),
+    ("forget", frozenset((lo, hi))) with resolved absolute byte
+    intervals, or "unknown" (may write anywhere: forget
+    everything there). The single model consumed by transfer,
+    spill recovery (via canary replay) and slot preservation.
+    Helper calls: allowlisted IDs are clean; every other ID is
+    unknown in both domains. Internal calls: memset resolves its
+    length operand (unknown length or base fails closed; no
+    size cap is guessed); audited _CALLEE_GATED_FOOTPRINT (first)
+    and _CALLEE_BOUNDS effects resolve per effect against the
+    state (dynamic or unresolvable frame/event extent fails
+    closed; non-frame bases are disjoint); unlisted targets (and
+    unresolved calls) fail closed in a domain iff any argument
+    may address it — present fact, or absent fact failing closed
+    (transfer passes no facts map; analysis with full facts
+    refines absent stack args through _may_hold_stack_ptr, same
+    fail-closed direction). Event-absent args keep the historical
+    present-only rule (residual: no established walk).
+    """
+    text = consumer.text.get(pc, "") or ""
+    if pc in consumer.helper:
+        if text in _STACK_CLEAN_HELPERS:
+            return ("clean", "clean")
+        return ("unknown", "unknown")
+    target = consumer.calls.get(pc, "")
+    if target == "memset":
+        base, size = state.get("r1"), state.get("r3")
+        if base is None:
+            return ("unknown", "unknown")
+        if base[0] == "stack":
+            if size is not None and size[0] == "constant":
+                return (("forget", frozenset({(base[1], base[1] + size[1])})),
+                        "clean")
+            return ("unknown", "clean")
+        if base[0] == "event":
+            if size is not None and size[0] == "constant":
+                return ("clean",
+                        ("forget", frozenset({(base[1], base[1] + size[1])})))
+            return ("clean", "unknown")
+        return ("clean", "clean")
+    key = _normalize_callee(target) if target else None
+    bounds = _CALLEE_GATED_FOOTPRINT.get(key) if key else None
+    if bounds is None and key:
+        bounds = _CALLEE_BOUNDS.get(key)
+    if bounds is not None:
+        stack_unknown = event_unknown = False
+        stack_iv, event_iv = set(), set()
+        for arg, lo, hi in bounds:
+            fact = state.get(arg)
+            if fact is None:
+                stack_unknown = event_unknown = True
+            elif fact[0] == "stack":
+                if hi is None:
+                    stack_unknown = True
+                else:
+                    stack_iv.add((fact[1] + lo, fact[1] + hi))
+            elif fact[0] == "event":
+                if hi is None:
+                    event_unknown = True
+                else:
+                    event_iv.add((fact[1] + lo, fact[1] + hi))
+        stack = "unknown" if stack_unknown else (
+            ("forget", frozenset(stack_iv)) if stack_iv else "clean")
+        event = "unknown" if event_unknown else (
+            ("forget", frozenset(event_iv)) if event_iv else "clean")
+        return (stack, event)
+    stack_unknown = event_unknown = False
+    for arg in ("r1", "r2", "r3", "r4", "r5"):
+        fact = state.get(arg)
+        if fact is not None:
+            if fact[0] == "stack":
+                stack_unknown = True
+            if fact[0] == "event":
+                event_unknown = True
+        elif facts is None or _may_hold_stack_ptr(consumer, facts, arg, pc):
+            stack_unknown = True
+    return ("unknown" if stack_unknown else "clean",
+            "unknown" if event_unknown else "clean")
+
+
 def sections(disassembly):
     parts = re.split(r"(?m)^Disassembly of section ([^:]+):\s*$", disassembly)
     return dict(zip(parts[1::2], parts[2::2]))
@@ -390,53 +505,23 @@ class Consumer:
                 elif text == "call 0x83" and state.get("r1") == ("map", "EVENTS"):
                     result = ("event", 0)
                     state.pop(("event_slot",), None)
-                elif text in ("call 0x70", "call 0x72"):
-                    pointer, size = state.get("r1"), state.get("r2")
-                    if pointer and pointer[0] == "stack":
-                        forget_stack(state, pointer[1], size[1] if size and size[0] == "constant" else 512)
-                    elif pointer is None:
-                        # Unresolved destination: every tracked stack
-                        # slot may have been clobbered, as for plain
-                        # stores (an absent base cannot be proven
-                        # disjoint from the frame).
-                        for key in list(state):
-                            if isinstance(key, tuple) and key[0] == "stack":
-                                del state[key]
-                        state.pop(("event_slot",), None)
-            # Only caller wiring is examined. Known internal output destinations
-            # lose facts; keyed owner calls receive const keys and retain them.
-            target = self.calls.get(pc, "")
-            output = None
-            if target == "memset":
-                size = state.get("r3")
-                output = ("r1", size[1] if size and size[0] == "constant" else 512)
-            elif target.endswith("scope_auth") or target.endswith("capture_scalar"):
-                output = ("r1", 16)
-            elif target == "p11_link_current_identity":
-                output = ("r1", 16)
-            elif target == "p11_instance_return":
-                # Task 3 Stage A: fills the 40-byte private continuity tail
-                # (EventRecord offset 328) through its second argument.
-                output = ("r2", 40)
-            if output:
-                pointer = state.get(output[0])
-                if pointer and pointer[0] == "stack":
-                    forget_stack(state, pointer[1], output[1])
-                elif pointer and pointer[0] == "event":
-                    forget_event_slot(state, pointer[1], output[1])
-                elif pointer is None:
-                    # Unresolved destination: every tracked stack
-                    # slot may have been clobbered, as for plain
-                    # stores (an absent base cannot be proven
-                    # disjoint from the frame).
-                    for key in list(state):
-                        if isinstance(key, tuple) and key[0] == "stack":
-                            del state[key]
-                    state.pop(("event_slot",), None)
-            elif text != "call 0x84" and any(
-                state.get("r" + str(index), (None,))[0] == "event" for index in range(1, 6)
-            ):
+            # Caller-memory write effects come from the single
+            # _call_write_effects model (no hard-coded extents: widths
+            # derive from the audited tables). Keyed owner calls
+            # receive const keys and retain them in subclasses.
+            stack, event = _call_write_effects(self, state, pc)
+            if stack == "unknown":
+                for key in list(state):
+                    if isinstance(key, tuple) and key[0] == "stack":
+                        del state[key]
+            elif stack != "clean":
+                for lo, hi in stack[1]:
+                    forget_stack(state, lo, hi - lo)
+            if event == "unknown":
                 state.pop(("event_slot",), None)
+            elif event != "clean":
+                for lo, hi in event[1]:
+                    forget_event_slot(state, lo, hi - lo)
             for index in range(6):
                 state.pop("r" + str(index), None)
             if result:
@@ -3852,7 +3937,9 @@ _NON_WRITING_HELPERS = frozenset({
     "call 0x3",  # map_delete_elem
     "call 0x5",  # ktime_get_ns
     "call 0x50",  # get_current_cgroup_id
-    "call 0x78",  # get_ns_current_pid_tgid
+    # NOTE: no call 0x78 here: bpf_get_ns_current_pid_tgid writes its
+    # nsdata out-param (man bpf-helpers), so it is a writer, not a
+    # non-writer. Stack effects use _STACK_CLEAN_HELPERS instead.
     "call 0x82",  # ringbuf_output
     "call 0x83",  # ringbuf_reserve
     "call 0x84",  # ringbuf_submit
@@ -5497,14 +5584,10 @@ def _call_reestablished(consumer, pc, begin, initials):
 def _slot_calls_preserve(consumer, facts, slot, store_pc, reload_pc):
     """Whether every call on any store->reload path preserves the slot.
 
-    Buffer helpers (probe_read 0x70-0x73), memset, the named r1/r2
-    output functions and ABI non-writers are modeled; other listed
-    internal callees resolve through _CALLEE_BOUNDS (only the pinned
-    caller writes can refuse); unknown helper IDs, unresolved
-    internal targets and unlisted calls carrying a present (or
-    provably-derived) stack pointer refuse. Unknown destinations
-    or dynamic sizes fail closed, strictly stronger than the
-    checker's 512 default.
+    Consumes the single _call_write_effects model (with full facts,
+    so absent stack args refine through _may_hold_stack_ptr): an
+    unknown stack verdict refuses, a clean verdict preserves, and
+    resolved intervals refuse only on overlap with the 8-byte slot.
     """
     for q, text in consumer.insns:
         if not text.startswith("call ") or q == store_pc or q == reload_pc:
@@ -5512,73 +5595,12 @@ def _slot_calls_preserve(consumer, facts, slot, store_pc, reload_pc):
         if not (q in _creach(consumer, [store_pc])
                 and reload_pc in _creach(consumer, [q])):
             continue
-        state = facts.get(q, {})
-        output = None
-        if q in consumer.helper:
-            if text in _NON_WRITING_HELPERS:
-                continue
-            if text not in _BUFFER_HELPERS:
-                return False
-            size = state.get("r2")
-            if not size or size[0] != "constant":
-                return False
-            output = ("r1", size[1])
-        else:
-            target = consumer.calls.get(q, "")
-            if not target:
-                return False
-            if target == "memset":
-                size = state.get("r3")
-                if not size or size[0] != "constant":
-                    return False
-                output = ("r1", size[1])
-            elif target.endswith("scope_auth") or target.endswith("capture_scalar"):
-                output = ("r1", 16)
-            elif target == "p11_link_current_identity":
-                output = ("r1", 16)
-            elif target == "p11_instance_return":
-                output = ("r2", 40)
-            else:
-                bounds = _CALLEE_BOUNDS.get(_normalize_callee(target))
-                if bounds is None:
-                    # Unlisted internal call: refuse iff any argument
-                    # may address our frame (present stack fact or
-                    # stack-pointer provenance through absent facts).
-                    # A call with no frame-bound argument cannot reach
-                    # the slot: maps, scalars and the callee's own
-                    # spill slots are disjoint from it.
-                    for arg in ("r1", "r2", "r3", "r4", "r5"):
-                        fact = state.get(arg)
-                        if fact is not None:
-                            if fact[0] == "stack":
-                                return False
-                        elif _may_hold_stack_ptr(consumer, facts, arg, q):
-                            return False
-                    continue
-                # Audited callee: only the pinned (arg, lo, hi) caller
-                # writes can reach the slot. Anything else the body
-                # does (own spills, map updates, scalar returns) is
-                # disjoint by the audit. A dynamic (None-hi) extent
-                # through a frame base is unboundable and refuses; a
-                # provably non-frame base clears it.
-                for arg, lo, hi in bounds:
-                    fact = state.get(arg)
-                    if fact is not None:
-                        if fact[0] != "stack":
-                            continue
-                        if hi is None:
-                            return False
-                        if fact[1] + lo < slot + 8 and slot < fact[1] + hi:
-                            return False
-                    elif _may_hold_stack_ptr(consumer, facts, arg, q):
-                        return False
-                continue
-        pointer = state.get(output[0])
-        if not pointer:
+        stack, _ = _call_write_effects(consumer, facts.get(q, {}), q, facts)
+        if stack == "unknown":
             return False
-        if pointer[0] != "stack":
+        if stack == "clean":
             continue
-        if pointer[1] < slot + 8 and slot < pointer[1] + output[1]:
+        if any(lo < slot + 8 and slot < hi for lo, hi in stack[1]):
             return False
     return True
 

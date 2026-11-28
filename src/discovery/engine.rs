@@ -31379,8 +31379,9 @@ impl Engine {
         pending_views: &mut PendingViewRetirements,
     ) -> Result<bool> {
         // Ownership-gated arming (Package C): loader contexts are finite
-        // capture-lifetime IDs (256, never reused) backing event-driven
-        // tracking, so in multi-process scopes they are spent only where a
+        // slot IDs (256 live; freed slots recycle under pressure with
+        // fresh incarnations, owner 3c) backing event-driven tracking,
+        // so in multi-process scopes they are spent only where a
         // provider is owned. Provider-free views stay unarmed and
         // exploratory: rotation polls them within the exploration bound,
         // and a polling rescan that finds a provider upgrades the view to

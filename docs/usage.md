@@ -1770,8 +1770,6 @@ Limits that matter in pods:
   application app-first-driver [c0 pid 4242 incarnation 0] -> module app-p1.so [m0]: Module mapped; activity not captured; coverage unknown (scan only)
   ```
 
-<!-- EXCERPT: p11scope inventory --pid <fixture-pid> --capture scan -->
-
   The header also carries a key-operation summary block: one header
   line plus one indented line per provider and operation category. Once
   key operations populate (opt in with `--key-operations`), it counts

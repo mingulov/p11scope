@@ -14731,7 +14731,7 @@ const KEYOPS_FORBIDDEN_LENIENT: &[KeyopsForbiddenRow] = &[
     },
     KeyopsForbiddenRow {
         id: "L18",
-        text: "then the subset refuses with incomplete provider the summary reads key operations file 's function table cannot be verified without --manifest rerun with --manifest naming the provider by its file name with zero or several modules the line stays generic provider function tables and per-key rows need a rerun with --manifest manifest json",
+        text: "then the subset refuses with incomplete provider the summary reads key operations file s function table cannot be verified without --manifest rerun with --manifest naming the provider by its file name with zero or several modules the line stays generic provider function tables and per-key rows need a rerun with --manifest manifest json",
         evidence: "same claim as N18 as a lenient word sequence",
     },
     KeyopsForbiddenRow {
@@ -14746,7 +14746,7 @@ const KEYOPS_FORBIDDEN_LENIENT: &[KeyopsForbiddenRow] = &[
     },
     KeyopsForbiddenRow {
         id: "L21",
-        text: "with the opt-in but a refused semantic subset unverifiable scan tables see above it names the rerun instead key operations file 's function table cannot be verified without --manifest rerun with --manifest with zero or several modules the line stays generic provider function tables when the refusal happens on the manifest path it instead reads key operations file 's function table cannot be verified from the supplied --manifest inputs check the manifest",
+        text: "with the opt-in but a refused semantic subset unverifiable scan tables see above it names the rerun instead key operations file s function table cannot be verified without --manifest rerun with --manifest with zero or several modules the line stays generic provider function tables when the refusal happens on the manifest path it instead reads key operations file s function table cannot be verified from the supplied --manifest inputs check the manifest",
         evidence: "same claim as N21 as a lenient word sequence",
     },
     KeyopsForbiddenRow {
@@ -14771,7 +14771,7 @@ const KEYOPS_FORBIDDEN_LENIENT: &[KeyopsForbiddenRow] = &[
     },
     KeyopsForbiddenRow {
         id: "L26",
-        text: "first ns is the earliest fold instant callers edges the folded rows entries the exact sums count saturated and in flight rows first min ns last max ns bounds logical forwarding split as classified at the fold per-observation counts and the coverage distribution with its instant bounds mapping the state evidence distributions with interruptions instant bounds and the bounded distinct-reason set reasons overflow past 32 semantics labels the per-label counts mechanisms one row per folded mechanism id in the edge-row shape calls errors summed operation categories unioned recency maxed function return provenance unioned under the live per-edge bounds with truncated ored null while no folded row held one mechanisms overflow the rows past the 256-per-module 4096 run-wide bounds their calls and errors still folded operations the edge keys summed with the settlement accounted settled machines pending detached open end here settled active keeps the machines' category state distribution under a 64-row bound with its overflow null while no folded row held claims instances the folded load lifetimes state distribution settled live rows torn down at the fold reason distribution instant bounds api-return sums lossy rows and loss reasons and identities the folded callers' named rows caller pid start time incarnation exe authority lifecycle lifecycle reason instants exec observed metadata status up to the 4096-per-module 16384 run-wide bounds identities saturated identities dropped past them",
+        text: "first ns is the earliest fold instant callers edges the folded rows entries the exact sums count saturated and in flight rows first min ns last max ns bounds logical forwarding split as classified at the fold per-observation counts and the coverage distribution with its instant bounds mapping the state evidence distributions with interruptions instant bounds and the bounded distinct-reason set reasons overflow past 32 semantics labels the per-label counts mechanisms one row per folded mechanism id in the edge-row shape calls errors summed operation categories unioned recency maxed function return provenance unioned under the live per-edge bounds with truncated ored null while no folded row held one mechanisms overflow the rows past the 256-per-module 4096 run-wide bounds their calls and errors still folded operations the edge keys summed with the settlement accounted settled machines pending detached open end here settled active keeps the machines category state distribution under a 64-row bound with its overflow null while no folded row held claims instances the folded load lifetimes state distribution settled live rows torn down at the fold reason distribution instant bounds api-return sums lossy rows and loss reasons and identities the folded callers named rows caller pid start time incarnation exe authority lifecycle lifecycle reason instants exec observed metadata status up to the 4096-per-module 16384 run-wide bounds identities saturated identities dropped past them",
         evidence: "same claim as N26 as a lenient word sequence",
     },
     KeyopsForbiddenRow {
@@ -15310,6 +15310,30 @@ const KEYOPS_CORPUS: &[KeyopsCorpusProbe] = &[
         snippet: "cl\u{430}ss words here\n",
     },
     KeyopsCorpusProbe {
+        name: "refdef-angle-n08",
+        review: "devin19b-#1-angle",
+        row: "L08",
+        snippet: "[x]: <Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.>\n",
+    },
+    KeyopsCorpusProbe {
+        name: "refdef-title-double-n08",
+        review: "devin19b-#1-title-double",
+        row: "L08",
+        snippet: "[x]: /u \"Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\"\n",
+    },
+    KeyopsCorpusProbe {
+        name: "refdef-title-single-n08",
+        review: "devin19b-#1-title-single",
+        row: "L08",
+        snippet: "[x]: /u 'Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.'\n",
+    },
+    KeyopsCorpusProbe {
+        name: "refdef-title-paren-n08",
+        review: "devin19b-#1-title-paren",
+        row: "L08",
+        snippet: "[x]: /u (Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.)\n",
+    },
+    KeyopsCorpusProbe {
         name: "curly-apos-n04",
         review: "devin13-F3-P2",
         row: "L04",
@@ -15385,7 +15409,7 @@ const KEYOPS_CORPUS: &[KeyopsCorpusProbe] = &[
 // FNV-1a over the fixture FILE BYTES (hy4f fix17 N2): the
 // corpus test re-hashes the file (no JSON parsing in Rust)
 // and fails LOUD on drift; regen re-pins this const.
-const KEYOPS_CORPUS_FIXTURE_FNV: u64 = 0x9181a184de48212c;
+const KEYOPS_CORPUS_FIXTURE_FNV: u64 = 0xdb1da9bd22f67943;
 struct KeyopsProducer {
     file: &'static str,
     anchor_trimmed: &'static str,
@@ -21958,8 +21982,15 @@ fn keyops_fold_lenient_text(text: &str) -> String {
     }
     let mut words: Vec<String> = Vec::new();
     let mut cur = String::new();
-    for ch in typed.chars().flat_map(|c| c.to_lowercase()) {
-        if ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '\'' || ch == '-' {
+    let lowered: Vec<char> = typed.chars().flat_map(|c| c.to_lowercase()).collect();
+    for (i, &ch) in lowered.iter().enumerate() {
+        let word_char = ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-';
+        let apos_kept = ch == '\''
+            && i > 0
+            && i + 1 < lowered.len()
+            && lowered[i - 1].is_ascii_alphanumeric()
+            && lowered[i + 1].is_ascii_alphanumeric();
+        if word_char || apos_kept {
             cur.push(ch);
         } else if !cur.is_empty() {
             words.push(std::mem::take(&mut cur));
@@ -22089,8 +22120,11 @@ fn keyops_split_code_spans_stateful(
 ) -> (Vec<(bool, String)>, Option<usize>) {
     // Strict split_code_spans rules with carried open state
     // (fix18): code spans may continue across lines (CommonMark).
-    // Unclosed content is code; fence/blank/comment callers reset
-    // the state. The strict per-line splitter is untouched.
+    // Unclosed content is code; fence/blank callers reset the
+    // state. Delimiter runs are their own text parts (byte-
+    // complete segments; the markup join erases them, so folded
+    // streams are unchanged); foreign runs stay literal code
+    // content. The strict per-line splitter is untouched.
     let chars: Vec<char> = text.chars().collect();
     let mut segs: Vec<(bool, String)> = Vec::new();
     let mut cur = String::new();
@@ -22108,15 +22142,17 @@ fn keyops_split_code_spans_stateful(
             while j < chars.len() && chars[j] == '`' {
                 j += 1;
             }
+            let run: String = chars[i..j].iter().collect();
             if !in_code {
                 flush(&mut cur, &mut segs, false);
+                segs.push((false, run));
                 in_code = true;
                 olen = j - i;
             } else if j - i == olen {
                 flush(&mut cur, &mut segs, true);
+                segs.push((false, run));
                 in_code = false;
             } else {
-                let run: String = chars[i..j].iter().collect();
                 cur.push_str(&run);
             }
             i = j;
@@ -22181,9 +22217,12 @@ fn keyops_lex_lenient_file(text: &str) -> (Vec<String>, Vec<KeyopsLenientSeg>) {
     // dropped; anything else kept visible), code spans with
     // state CARRIED across lines (CommonMark; strict run rules;
     // unclosed runs are code), refdef lines (validated, labels
-    // collected, lines dropped). Fences, blank lines and dropped
-    // blocks reset span state and break contiguity; refdefs and
-    // blocks are skipped while a span is open.
+    // collected, lines KEPT as text -- never dropped). Fences,
+    // blank lines and dropped blocks reset span state and break
+    // contiguity; refdefs and blocks are skipped while a span
+    // is open. Blank lines emit their bytes. Concatenated
+    // segments equal the input minus clean-block lines and
+    // fence-marker lines, byte for byte.
     let mut defs = Vec::new();
     let mut segments: Vec<KeyopsLenientSeg> = Vec::new();
     // Text accumulates as PIECES (mirror: a list): even empty
@@ -22246,6 +22285,11 @@ fn keyops_lex_lenient_file(text: &str) -> (Vec<String>, Vec<KeyopsLenientSeg>) {
         if raw.trim().is_empty() {
             open_len = None;
             flush_text(&mut tbuf, &mut segments, tline);
+            if !raw.is_empty() || !nl.is_empty() {
+                tline = lineno;
+                tbuf.push(format!("{raw}{nl}"));
+                flush_text(&mut tbuf, &mut segments, tline);
+            }
             idx += 1;
             continue;
         }
@@ -22254,9 +22298,6 @@ fn keyops_lex_lenient_file(text: &str) -> (Vec<String>, Vec<KeyopsLenientSeg>) {
             && let Some(label) = keyops_parse_refdef_line(line)
         {
             defs.push(label);
-            flush_text(&mut tbuf, &mut segments, tline);
-            idx += 1;
-            continue;
         }
         let (segs, next_open) = keyops_split_code_spans_stateful(line, open_len);
         open_len = next_open;
@@ -23352,14 +23393,14 @@ fn keyops_process_line_pins_edge_cases() {
         ("it’s well–known—done.", "it's well-known-done"),
         ("a\u{a0}b\u{2009}c", "a b c"),
         ("x\u{2010}y\u{2011}z", "x-y-z"),
-        ("“quoted” ‘s’", "'quoted' 's'"),
+        ("“quoted” ‘s’", "quoted s"),
         ("[t](u) and [a][b] left", "t and a b left"),
         ("a*b_c|d\\e<f>g", "ab c d e f g"),
         ("`code` up–low µs", "code up-low s"),
         ("ﬁﬁ … Ａ", "fifi a"),
         ("MiXeD\tSpace\nLines", "mixed space lines"),
         ("ß İ", "i"),
-        ("don't stop-believin' 99", "don't stop-believin' 99"),
+        ("don't stop-believin' 99", "don't stop-believin 99"),
         ("", ""),
         ("   ", ""),
         ("- **Bold** kept", "- bold kept"),
@@ -23495,6 +23536,9 @@ fn keyops_process_line_pins_edge_cases() {
         ("`x\n<!-- y\n-->\nz`", "comment:2"),
         ("<!-- <!-- -->", "comment:1"),
         ("<!-- a --> b -->", "comment:1"),
+        ("[x]: <em title=\"q\">\nnext", "tag:1"),
+        ("[x]: [y](a\"b)\nnext", "link:1"),
+        ("[x]: /u \"t\"\nnext", ""),
     ] {
         let got = keyops_lenient_refusal_scan(raw)
             .map(|(kind, line)| format!("{kind}:{line}"))
@@ -23504,16 +23548,19 @@ fn keyops_process_line_pins_edge_cases() {
     // Whole-file lenient stream (fix17, shared with matrix.py):
     // lexing, defined labels, validated refdefs, code fidelity.
     for (raw, want) in [
-        ("[x]: https://example.invalid/u\nnext", "next"),
+        (
+            "[x]: https://example.invalid/u\nnext",
+            "x https example invalid u next",
+        ),
         (
             "[x]: not a dest with spaces\nnext",
             "x not a dest with spaces next",
         ),
-        ("[a]: <u> \"t\"\nnext", "next"),
+        ("[a]: <u> \"t\"\nnext", "a t next"),
         ("[]: x", "x"),
-        ("[t][r] tail\n[r]: /u\n", "t tail"),
+        ("[t][r] tail\n[r]: /u\n", "t tail r u"),
         ("[t][r] tail", "t r tail"),
-        ("[t][R R]\n[r  r]: /u\n", "t"),
+        ("[t][R R]\n[r  r]: /u\n", "t r r u"),
         ("[t][] tail", "t tail"),
         ("a `b` c", "a b c"),
         ("a`b`c", "abc"),
@@ -23547,6 +23594,8 @@ fn keyops_process_line_pins_edge_cases() {
         ("<!-- open\ntail", "-- open tail"),
         ("x\n<!-- c -->\ny", "x y"),
         ("<!-- ` -->\nok", "ok"),
+        ("[lbl]: /dest/path\nnext", "lbl dest path next"),
+        ("head\n[x]: /u\ntail", "head x u tail"),
     ] {
         assert_eq!(
             keyops_lenient_process_text(raw),
@@ -23787,7 +23836,7 @@ fn lenient_normalizer_has_no_construct_branches() {
         ("for", 3),
         ("loop", 0),
         ("match", 3),
-        ("&&", 15),
+        ("&&", 19),
         ("||", 11),
         ("==", 26),
         ("!=", 8),
@@ -23873,7 +23922,7 @@ fn lenient_normalizer_has_no_construct_branches() {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     assert_eq!(
-        hash, 0x844fa9058116e534,
+        hash, 0x296f8ed53a3370f8,
         "lenient normalizer code changed (hash drifted to {hash:#x}); re-pin explicitly"
     );
     for required in [
@@ -24260,11 +24309,13 @@ const KEYOPS_FORBIDDEN_BASE: &[KeyopsForbiddenRow] = &[
 
 fn keyops_corpus_oracle_fold(s: &str) -> String {
     // Own ASCII fold for the acceptance-corpus oracle (calls NO
-    // guard fn): lowercase, every char outside [a-z0-9'-] to a
-    // space, collapse. Agrees with the guard fold exactly on
-    // ASCII+ZWSP inputs (the NFKC/TYPO tables have no ASCII keys
-    // -- min key 0xA0 both -- and ZWSP is in neither table, so
-    // both sides map it to space); anything else panics LOUD
+    // guard fn): lowercase, every char outside [a-z0-9-] to a
+    // space (apostrophe kept ONLY between ASCII alphanumerics,
+    // like the guard -- a boundary apostrophe is a quote, not
+    // a word char), collapse. Agrees with the guard fold exactly
+    // on ASCII+ZWSP inputs (the NFKC/TYPO tables have no ASCII
+    // keys -- min key 0xA0 both -- and ZWSP is in neither table,
+    // so both sides map it to space); anything else panics LOUD
     // (agreement domain, fail closed).
     for c in s.chars() {
         assert!(
@@ -24272,11 +24323,18 @@ fn keyops_corpus_oracle_fold(s: &str) -> String {
             "corpus oracle agreement domain exceeded: {c:?}"
         );
     }
+    let lowered: String = s.chars().flat_map(|c| c.to_lowercase()).collect();
+    let chars: Vec<char> = lowered.chars().collect();
     let mut out = String::new();
-    for c in s.chars() {
-        let l = c.to_lowercase().next().unwrap_or(c);
-        if matches!(l, 'a'..='z' | '0'..='9' | '\'' | '-') {
-            out.push(l);
+    for (i, &c) in chars.iter().enumerate() {
+        let word_char = c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+        let apos_kept = c == '\''
+            && i > 0
+            && i + 1 < chars.len()
+            && chars[i - 1].is_ascii_alphanumeric()
+            && chars[i + 1].is_ascii_alphanumeric();
+        if word_char || apos_kept {
+            out.push(c);
         } else {
             out.push(' ');
         }
@@ -24337,8 +24395,9 @@ fn keyops_corpus_code_spans(snippet: &str) -> Vec<KeyopsCorpusSpan> {
     // to the fence/blank/EOF. Returns one span per code run with
     // folded words plus content ranges for blanking. A
     // refdef-shaped line carrying a backtick panics LOUD
-    // (oracle limitation: the tip drops refdefs, the oracle
-    // keeps them).
+    // (blanking must not alter label collection: both stream
+    // runs share the same defs only when no refdef line carries
+    // a code span).
     let mut spans: Vec<KeyopsCorpusSpan> = Vec::new();
     let mut cur_text: Vec<String> = Vec::new();
     let mut cur_ranges: Vec<(usize, usize, usize)> = Vec::new();
@@ -24807,6 +24866,83 @@ fn keyops_corpus_oracle_same_length_runs() {
     assert_eq!(spans[0].words, vec!["a".to_string(), "b".to_string()]);
     let stream = keyops_lenient_process_text("``a`b``\n");
     assert_eq!(stream, "a b");
+}
+
+/// Byte-exact never-drop self-check: the lexer's concatenated
+/// segments equal the input minus clean-block lines and
+/// fence-marker lines, byte for byte, over every corpus probe
+/// and every release-surface file. Block lines are the one
+/// recognized invisible form; fence markers are pure syntax the
+/// base drops identically (parity requires it); everything else
+/// -- refdefs, dests, tags, labels, markup, blanks, backticks --
+/// reaches the checker. The expected text is computed
+/// independently (own fence toggle and drop accounting; span
+/// STATE ONLY comes from the shared splitter, and block
+/// validity reuses the oracle's predicate, which pins and
+/// probes verify separately). Any reintroduced drop breaks the
+/// equality loudly.
+#[test]
+fn lenient_lexer_keeps_everything_but_blocks_and_markers() {
+    fn expected_kept(text: &str) -> String {
+        let lines: Vec<&str> = text.split('\n').collect();
+        let ends_nl = text.ends_with('\n');
+        let mut fence_open = false;
+        let mut olen: Option<usize> = None;
+        let mut out = String::new();
+        let mut idx = 0;
+        while idx < lines.len() {
+            let raw = lines[idx];
+            let nl = if idx + 1 < lines.len() || ends_nl {
+                "\n"
+            } else {
+                ""
+            };
+            let t = raw.trim_start();
+            if t.starts_with("```") || t.starts_with("~~~") {
+                fence_open = !fence_open;
+                olen = None;
+                idx += 1;
+                continue;
+            }
+            if fence_open {
+                out.push_str(raw);
+                out.push_str(nl);
+                idx += 1;
+                continue;
+            }
+            if olen.is_none()
+                && let Some(close) = keyops_corpus_find_block_close(&lines, idx)
+            {
+                idx = close + 1;
+                continue;
+            }
+            out.push_str(raw);
+            out.push_str(nl);
+            if raw.trim().is_empty() {
+                olen = None;
+            } else {
+                (_, olen) = keyops_split_code_spans_stateful(raw, olen);
+            }
+            idx += 1;
+        }
+        out
+    }
+    fn check(text: &str, label: &str) {
+        let (_, segments) = keyops_lex_lenient_file(text);
+        let got: String = segments.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(
+            got,
+            expected_kept(text),
+            "lexer dropped or added bytes on {label}"
+        );
+    }
+    for probe in KEYOPS_CORPUS {
+        check(probe.snippet, probe.name);
+    }
+    for path in keyops_surface_files() {
+        let rel = path.to_str().expect("UTF-8 documentation path");
+        check(&read(rel), rel);
+    }
 }
 
 /// Healthy multi-line span passes both checks end to end.

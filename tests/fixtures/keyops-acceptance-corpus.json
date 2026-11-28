@@ -480,6 +480,30 @@
   "snippet": "cl\u0430ss words here\n"
  },
  {
+  "name": "refdef-angle-n08",
+  "review": "devin19b-#1-angle",
+  "row": "L08",
+  "snippet": "[x]: <Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.>\n"
+ },
+ {
+  "name": "refdef-title-double-n08",
+  "review": "devin19b-#1-title-double",
+  "row": "L08",
+  "snippet": "[x]: /u \"Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\"\n"
+ },
+ {
+  "name": "refdef-title-single-n08",
+  "review": "devin19b-#1-title-single",
+  "row": "L08",
+  "snippet": "[x]: /u 'Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.'\n"
+ },
+ {
+  "name": "refdef-title-paren-n08",
+  "review": "devin19b-#1-title-paren",
+  "row": "L08",
+  "snippet": "[x]: /u (Folded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.)\n"
+ },
+ {
   "name": "curly-apos-n04",
   "review": "devin13-F3-P2",
   "row": "L04",

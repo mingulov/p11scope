@@ -57896,6 +57896,102 @@ mod scan_freshness_tests {
         );
     }
 
+    /// Pid reuse through enumeration memory: a task the latest pass
+    /// re-enumerates under the same pid with a new start time drops its
+    /// old generation (reuse inherits nothing) and remembers the new one.
+    #[test]
+    fn applied_pass_evicts_reused_pid_from_enumeration_memory() {
+        let mut coordinator = freshness_coordinator();
+        let generation = |start_time| {
+            Some(crate::inspect_system::MemberGeneration {
+                start_time,
+                exe: None,
+            })
+        };
+        let first = super::tests::capture_catalog(
+            &crate::discovery::identity::PinnedObjects::empty(),
+            &[],
+            11,
+            generation(Some(110)),
+        );
+        coordinator.note_applied_scan_tasks(&first);
+        assert_eq!(
+            coordinator.ever_enumerated_for_test(),
+            BTreeSet::from([(11, Some(110))]),
+            "the first pass remembers the enumerated task"
+        );
+        let second = super::tests::capture_catalog(
+            &crate::discovery::identity::PinnedObjects::empty(),
+            &[],
+            11,
+            generation(Some(999)),
+        );
+        coordinator.note_applied_scan_tasks(&second);
+        assert_eq!(
+            coordinator.ever_enumerated_for_test(),
+            BTreeSet::from([(11, Some(999))]),
+            "pid reuse drops the old generation and remembers the new one"
+        );
+    }
+
+    /// Unknown generations stay conservative through enumeration memory:
+    /// without positive start-time mismatch evidence nothing drops. Both
+    /// directions: a recorded `None` survives a proven live generation,
+    /// and a proven recorded generation survives a live `None`; the new
+    /// observations are remembered beside them.
+    #[test]
+    fn applied_pass_keeps_unknown_generation_tasks() {
+        use crate::inspect_system::{MemberStatus, ProcessRecord};
+        let mut coordinator = freshness_coordinator();
+        let generation = |start_time| {
+            Some(crate::inspect_system::MemberGeneration {
+                start_time,
+                exe: None,
+            })
+        };
+        let record = |pid, start_time, status| ProcessRecord {
+            pid,
+            status,
+            objects: Vec::new(),
+            generation: generation(start_time),
+            complete_scan: None,
+            application: unexamined_application(),
+            hints_examined: true,
+            own_work: 0,
+            work_disposition: crate::inspect_system::MemberWorkDisposition::NoBudgetStop,
+        };
+        let mut first = super::tests::capture_catalog(
+            &crate::discovery::identity::PinnedObjects::empty(),
+            &[],
+            12,
+            generation(None),
+        );
+        first
+            .processes
+            .push(record(13, Some(130), MemberStatus::Scanned));
+        coordinator.note_applied_scan_tasks(&first);
+        assert_eq!(
+            coordinator.ever_enumerated_for_test(),
+            BTreeSet::from([(12, None), (13, Some(130))]),
+            "the first pass remembers both tasks"
+        );
+        let mut second = super::tests::capture_catalog(
+            &crate::discovery::identity::PinnedObjects::empty(),
+            &[],
+            12,
+            generation(Some(200)),
+        );
+        second
+            .processes
+            .push(record(13, None, MemberStatus::Scanned));
+        coordinator.note_applied_scan_tasks(&second);
+        assert_eq!(
+            coordinator.ever_enumerated_for_test(),
+            BTreeSet::from([(12, None), (12, Some(200)), (13, Some(130)), (13, None)]),
+            "unknown generations keep both the recorded and the live task"
+        );
+    }
+
     /// The selection projection re-validates recorded start-times against
     /// live `/proc`: the running test process projects examined, a
     /// mismatched start-time reads fresh (pid reuse inherits nothing), a

@@ -313,24 +313,41 @@ def _call_write_effects(consumer, state, pc, facts=None):
     intervals, or "unknown" (may write anywhere: forget
     everything there). The single model consumed by transfer,
     spill recovery (via canary replay) and slot preservation.
-    Helper calls: allowlisted IDs are clean; every other ID is
-    unknown in both domains. Internal calls: memset resolves its
+    Helper calls: allowlisted IDs are clean; buffer helpers
+    with a fully resolved destination and constant size forget
+    exactly that footprint, and every other ID (or unresolved
+    buffer) is unknown in both domains. Internal calls: memset
+    resolves its
     length operand (unknown length or base fails closed; no
     size cap is guessed); audited _CALLEE_GATED_FOOTPRINT (first)
     and _CALLEE_BOUNDS effects resolve per effect against the
     state (dynamic or unresolvable frame/event extent fails
-    closed; non-frame bases are disjoint); unlisted targets (and
-    unresolved calls) fail closed in a domain iff any argument
-    may address it — present fact, or absent fact failing closed
-    (transfer passes no facts map; analysis with full facts
-    refines absent stack args through _may_hold_stack_ptr, same
-    fail-closed direction). Event-absent args keep the historical
-    present-only rule (residual: no established walk).
+    closed; non-frame bases are disjoint); absent effect args
+    fail closed on stack unless full facts plus
+    _may_hold_stack_ptr clear them. Unlisted targets (and
+    unresolved calls) fail closed on stack iff any argument may
+    address the frame — present stack fact, or absent fact
+    failing closed (transfer passes no facts map; analysis with
+    full facts refines absent args through _may_hold_stack_ptr,
+    same fail-closed direction). Event-absent args keep the
+    historical present-only rule throughout (residual: no
+    established walk).
     """
     text = consumer.text.get(pc, "") or ""
     if pc in consumer.helper:
         if text in _STACK_CLEAN_HELPERS:
             return ("clean", "clean")
+        if text in _BUFFER_HELPERS:
+            # A fully resolved buffer footprint (exact stack
+            # destination and constant size) forgets precisely,
+            # the same exactness the plain-store rule requires;
+            # anything else fails closed. Buffer IDs are never
+            # allowlisted.
+            base, size = state.get("r1"), state.get("r2")
+            if base is not None and base[0] == "stack" \
+                    and size is not None and size[0] == "constant":
+                return (("forget", frozenset({(base[1], base[1] + size[1])})),
+                        "clean")
         return ("unknown", "unknown")
     target = consumer.calls.get(pc, "")
     if target == "memset":
@@ -358,7 +375,11 @@ def _call_write_effects(consumer, state, pc, facts=None):
         for arg, lo, hi in bounds:
             fact = state.get(arg)
             if fact is None:
-                stack_unknown = event_unknown = True
+                # Absent effect arg: stack fails closed unless the
+                # provenance walk clears it; event keeps the
+                # historical present-only rule (residual).
+                if facts is None or _may_hold_stack_ptr(consumer, facts, arg, pc):
+                    stack_unknown = True
             elif fact[0] == "stack":
                 if hi is None:
                     stack_unknown = True
@@ -4992,6 +5013,36 @@ def _shape_arms(shape, consumer=None, facts=None, dpc=None, shapes=None,
     return (("unknown",),)
 
 
+def _shift_alu_arms(arms, text):
+    """Arms after an ALU def whose pre-fact is absent.
+
+    A constant +=/-= delta shifts owned and row offset sets (no
+    wraparound modeling, matching _classify_alu_pre); any other
+    operator or a register/unknown delta makes offsets dynamic
+    (owned arms fail closed to unknown like impure cycles, row
+    arms go offset-None). Stack, map, dead, arg, unknown and
+    cycle arms carry no offsets and pass through. Dropping the
+    delta would under-approximate the value set.
+    """
+    const = re.fullmatch(r"[rw]\d+ ([+-])= (-?0x[0-9a-f]+)", text or "")
+    delta = int(const[2], 16) * (1 if const[1] == "+" else -1) if const else None
+    out = []
+    for arm in arms:
+        if arm[0] == "owned" and len(arm) > 2:
+            if delta is None or not isinstance(arm[2], frozenset):
+                out.append(("unknown",))
+            else:
+                out.append((arm[0], arm[1], frozenset(n + delta for n in arm[2])))
+        elif arm[0] == "row" and len(arm) > 2:
+            if delta is None or not isinstance(arm[2], frozenset):
+                out.append((arm[0], arm[1], None))
+            else:
+                out.append((arm[0], arm[1], frozenset(n + delta for n in arm[2])))
+        else:
+            out.append(arm)
+    return tuple(sorted(set(out), key=repr))
+
+
 def _classify_def(consumer, facts, ref, pc, dpc, shapes, depth, seen, pure):
     """Arms for one reaching definition."""
     text = consumer.text.get(dpc, "") or ""
@@ -5009,8 +5060,9 @@ def _classify_def(consumer, facts, ref, pc, dpc, shapes, depth, seen, pure):
     if alu:
         pre = facts.get(dpc, {}).get(ref)
         if pre is None or pre == ("result", "map"):
-            return _classify_arms(consumer, facts, ref, dpc, shapes,
+            arms = _classify_arms(consumer, facts, ref, dpc, shapes,
                                    depth + 1, seen, pure)
+            return _shift_alu_arms(arms, text)
         return _classify_alu_pre(pre, text, facts)
     if re.fullmatch(r"[rw]\d+ = -?0x[0-9a-f]+( ll)?", text):
         return (("dead",),)
@@ -5093,27 +5145,34 @@ def _spill_killers_covered(consumer, facts, load_pc, width, offset):
 
     A reload's value is its last slot-writer's value on the
     executed path. Same-slot exact-width register-value stores
-    are known writers (their value arms union in the caller); any
-    other instruction the engine's own base transfer treats as
-    clobbering the slot (seeded canary slot fact killed on
-    replay: unresolved or overlapping stores, atomics, buffer,
-    memset and output writes, unsupported writes) holds an
-    unknown value. Such a killer is covered when every path
-    from it to the reload passes a same-slot store (which
-    overwrites it); an uncovered killer may execute last, so the
-    reload is unknown. Killers that cannot reach the reload are
-    covered vacuously. Sound by construction: the checker's own
-    forget-decisions define may-clobber and CFG reachability
-    defines coverage, so transfer-invalidated provenance can
-    never be re-derived here. Straight transfer replay plus
-    cached reachability, no recursion, no fixpoint, no memo.
+    are known writers (their value arms union in the caller);
+    any other may-clobber holds an unknown value. Calls consult
+    the single write-effect model with full facts; stores and
+    atomics whose base fact is absent skip replay when
+    _may_hold_stack_ptr proves the base cannot address the
+    frame (exactly as slot preservation refines absent args);
+    anything else replays the engine's own base transfer over a
+    seeded canary slot fact.
+    Such a killer is covered when every path from it to the
+    reload passes a same-slot store (which overwrites it); an
+    uncovered killer may execute last, so the reload is unknown.
+    Dead code never executes and is excluded, as are killers
+    that cannot reach the reload (covered vacuously).
+    Sound by construction: the checker's own forget-decisions
+    define may-clobber and CFG reachability defines coverage, so
+    transfer-invalidated provenance can never be re-derived here
+    beyond what full-facts analysis proves disjoint. Straight
+    replay plus cached reachability, no recursion, no fixpoint,
+    no memo.
     """
+    live = _creach(consumer, [consumer.insns[0][0]])
     slot_stores = set()
     for q, tick in consumer.insns:
         store = STORE.fullmatch(tick or "")
         if store is not None and store[1] == width and store[2] == "10" \
                 and store[3] == "-" and store[4] == offset \
-                and re.fullmatch(r"[rw]\d+", store[5] or ""):
+                and re.fullmatch(r"[rw]\d+", store[5] or "") \
+                and q in live:
             slot_stores.add(q)
     preds = {}
     for pc, succs in consumer.graph.items():
@@ -5126,8 +5185,11 @@ def _spill_killers_covered(consumer, facts, load_pc, width, offset):
             continue
         canreach.add(pc)
         pending.extend(preds.get(pc, []))
-    key = ("stack", -int(offset, 16), int(width) // 8)
+    slot = -int(offset, 16)
+    size = int(width) // 8
+    key = ("stack", slot, size)
     canary = ("spill_canary", load_pc)
+    canreach = {pc for pc in canreach if pc in live}
     for pc in sorted(canreach):
         if pc in slot_stores:
             continue
@@ -5139,10 +5201,29 @@ def _spill_killers_covered(consumer, facts, load_pc, width, offset):
                 and not tick.startswith("lock ") and "*(" not in tick \
                 and "cmpxchg" not in tick and not tick.startswith("call "):
             continue
-        scratch = facts.get(pc, {}).copy()
-        scratch[key] = canary
-        if Consumer.transfer(consumer, pc, scratch).get(key) == canary:
-            continue
+        if tick.startswith("call "):
+            stack, _ = _call_write_effects(consumer, facts.get(pc, {}), pc,
+                                           facts)
+            if stack == "clean":
+                continue
+            if stack != "unknown" and not any(
+                    lo < slot + size and slot < hi for lo, hi in stack[1]):
+                continue
+        else:
+            base = None
+            if store is not None:
+                base = store[2]
+            else:
+                match = ATOMIC_POINTER.search(tick) or EXCHANGE_POINTER.search(tick)
+                if match is not None:
+                    base = match[2]
+            if base is not None and facts.get(pc, {}).get("r" + base) is None \
+                    and not _may_hold_stack_ptr(consumer, facts, "r" + base, pc):
+                continue
+            scratch = facts.get(pc, {}).copy()
+            scratch[key] = canary
+            if Consumer.transfer(consumer, pc, scratch).get(key) == canary:
+                continue
         if load_pc in _creach(consumer, [s for s in consumer.graph.get(pc, [])],
                               blocked=slot_stores):
             return False
@@ -5150,17 +5231,26 @@ def _spill_killers_covered(consumer, facts, load_pc, width, offset):
 
 
 def _classify_spill(consumer, facts, ref, dpc, text, shapes, depth, seen, pure):
-    """Arms for a load with untracked content: exact spill slots only."""
+    """Arms for a load with untracked content: exact spill slots only.
+
+    Only stores that execute (reachable from entry) and can
+    reach the reload contribute value arms; anything else cannot
+    flow here, so unioning it would poison the answer with dead
+    values and fake cycles.
+    """
     load = LOAD.fullmatch(text or "")
     if load is None:
         return (("unknown",),)
     _dst, width, base, sign, offset = load.groups()
     if base != "10" or sign != "-":
         return (("unknown",),)
+    live = _creach(consumer, [consumer.insns[0][0]])
     out = set()
     for q, tick in consumer.insns:
         store = STORE.fullmatch(tick or "")
         if store is None or store[2] != "10" or store[3] != "-" or store[4] != offset:
+            continue
+        if q not in live or dpc not in _creach(consumer, [q]):
             continue
         if store[1] != width:
             return (("unknown",),)

@@ -2660,13 +2660,10 @@ fn run_with_terminal_budget(
     // never a re-read past retirement: an operator stop or failure ends
     // `Stop`, a deadline `ScopeEnd`. The guarded lane-aware commit publishes
     // the staged changed-identity gap; runs without pre-arm commit nothing
-    // extra, and a pending publication still keeps its prior view.
-    if stopped.is_none() {
-        driver.commit_scan_terminal_disclosures(capture_error.is_some());
-    }
-    // Unconditional: a stalled reclaim discloses on every lane and both
-    // stopped shapes, never only on unstopped scan runs.
-    driver.commit_reclaim_stall_disclosure();
+    // extra, and a pending publication still keeps its prior view. The
+    // dispatcher owns the stopped gate (tested per shape); the reclaim
+    // leg inside runs on every lane.
+    driver.commit_terminal_disclosures_for_final(stopped.is_some(), capture_error.is_some());
     let presentation =
         final_view_guarded(&driver, &stream_state, &scope_label, started_ns, now_ns());
     // Both owners stay alive through the final commit, the immutable
@@ -4400,8 +4397,8 @@ impl ClassicDriver<'_> {
     /// The scan tail's scan-only terminal commits, shared by the classic
     /// and dashboard finals: close the pre-arm watches (or publish the
     /// terminal newcomer/seal disclosures). Runs only while no stop
-    /// finalized (`stopped.is_none()` at both call sites); the all-lane
-    /// reclaim disclosure below runs unconditionally after it.
+    /// finalized (the final dispatcher below gates it); the all-lane
+    /// reclaim disclosure runs unconditionally after it.
     /// `capture_failed` is the run's capture error verdict (an operator
     /// stop or failure ends `Stop`, a deadline `ScopeEnd`); the frozen
     /// probe result is never re-read past retirement.
@@ -4431,11 +4428,26 @@ impl ClassicDriver<'_> {
     /// every lane and both stopped shapes. A stalled reclaim discloses
     /// before the final view commits it even when a native lane stopped
     /// the run, unlike the scan-only legs above, which the stopped gate
-    /// skips. Both finals call this after (never inside) their gate.
+    /// skips. The final dispatcher below calls this unconditionally
+    /// (never inside the stopped gate).
     fn commit_reclaim_stall_disclosure(&mut self) {
         if self.coordinator.disclose_reclaim_stall() {
             self.commit_tail_disclosure("scan terminal reclaim commit failed");
         }
+    }
+
+    /// The final disclosure dispatcher shared by the classic and dashboard
+    /// finals: the scan-only legs run only while no stop finalized, the
+    /// reclaim disclosure always. `stopped` is whether a native-lane stop
+    /// finalized this run. Both tails call this unconditionally; the gate
+    /// lives HERE (tested per stopped shape) rather than at the call
+    /// sites, so a misplaced gate cannot silently drop the reclaim
+    /// disclosure again.
+    fn commit_terminal_disclosures_for_final(&mut self, stopped: bool, capture_failed: bool) {
+        if !stopped {
+            self.commit_scan_terminal_disclosures(capture_failed);
+        }
+        self.commit_reclaim_stall_disclosure();
     }
 
     /// One warning through a split display borrow (the stop
@@ -10776,11 +10788,8 @@ fn run_dashboard(
     // tail also discloses post-pass newcomers, as on the classic path.
     // The unseated-seal leg is a no-op today (the dashboard never arms
     // the seal), but the shared finish stays correct if it ever does.
-    if stopped.is_none() {
-        driver.commit_scan_terminal_disclosures(capture_error.is_some());
-    }
-    // Unconditional, as on the classic path: every lane, both shapes.
-    driver.commit_reclaim_stall_disclosure();
+    // As on the classic path, the dispatcher owns the stopped gate.
+    driver.commit_terminal_disclosures_for_final(stopped.is_some(), capture_error.is_some());
     let presentation =
         final_view_guarded(&driver, &stream_state, &scope_label, started_ns, now_ns());
     begin_scan_stdout(stdout, stopped.is_some());

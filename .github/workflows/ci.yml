@@ -267,15 +267,20 @@ jobs:
             --metadata "Cargo.toml=$RUNNER_TEMP/root-metadata.json" \
             --metadata "crates/ebpf/Cargo.toml=$RUNNER_TEMP/bpf-metadata.json" --ledger
       # Fail closed three ways: the formatter's own exit status (pipefail
-      # propagates it through tee), any reported diff, and a crashed
-      # renderer: rustfmt once aborted mid-diff yet the step exited 0.
+      # propagates it through tee and the captured status exits
+      # explicitly), any reported diff, and a crashed renderer:
+      # rustfmt once aborted mid-diff yet the step exited 0. Each
+      # verdict is an explicit branch: sequential `! grep` shares one
+      # status slot and negated commands are exempt from `bash -e`,
+      # so a diff without the crash marker once exited 0.
       - shell: bash
         run: |
           set -o pipefail
           cargo +"$(cat .release-rust-version)" fmt --all -- --check 2>&1 | tee "$RUNNER_TEMP/fmt-check.log"
-          test "${PIPESTATUS[0]}" -eq 0
-          ! grep -q '^Diff in ' "$RUNNER_TEMP/fmt-check.log"
-          ! grep -q '^memory allocation of .* bytes failed$' "$RUNNER_TEMP/fmt-check.log"
+          fmt_rc=${PIPESTATUS[0]}
+          if [ "$fmt_rc" -ne 0 ]; then exit "$fmt_rc"; fi
+          if grep -q '^Diff in ' "$RUNNER_TEMP/fmt-check.log"; then exit 1; fi
+          if grep -q '^memory allocation of .* bytes failed$' "$RUNNER_TEMP/fmt-check.log"; then exit 1; fi
       - run: cargo +"$(cat .release-rust-version)" check --locked --offline --workspace --all-targets
       - run: cargo +"$(cat .release-rust-version)" clippy --locked --offline --workspace --all-targets -- -D warnings
       # The wide Detailed profile changes the embedded BPF object and the slot

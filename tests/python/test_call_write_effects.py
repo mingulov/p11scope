@@ -118,6 +118,24 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                 self.assertNotIn(("owned_word", 79, 1 << 41, 8), after,
                                  f"size {size} kept a far row")
 
+    def test_memset_owned_dst_kills_precisely_across_begins(self):
+        # Memset through an owned base kills its row-relative
+        # footprint in every token's row; disjoint words live.
+        made = consumer("_OwnedCaller", "call -0x1",
+                        {1: "memset"}, helper=False)
+        state = {("owned_word", 77, 0, 8): ("scalar", 6, 64),
+                 ("owned_word", 77, 32, 8): ("scalar", 6, 64),
+                 ("owned_word", 78, 0, 8): ("scalar", 6, 64),
+                 "r1": ("owned", 77, 0), "r2": ("constant", 0),
+                 "r3": ("constant", 8), "r10": ("stack", 0)}
+        after = made.step(1, state)
+        self.assertNotIn(("owned_word", 77, 0, 8), after,
+                         "memset kept its footprint")
+        self.assertNotIn(("owned_word", 78, 0, 8), after,
+                         "memset kept an aliased overlap")
+        self.assertIn(("owned_word", 77, 32, 8), after,
+                      "memset killed disjoint words")
+
     def test_memset_absent_dst_kills_owned(self):
         # Memset with an unresolved destination may write any owned
         # row: it is not an exemption.

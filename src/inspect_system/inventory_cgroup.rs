@@ -1982,6 +1982,116 @@ mod tests {
     }
 
     #[test]
+    fn catalog_final_charge_exhaustion_keeps_collected_members() {
+        // The final work charge accounts the lowering; when the shared
+        // allowance is exhausted the catalog keeps the collected
+        // members and the latched work-limit stop still incompletes
+        // the transaction (the exhaustion gap stages beside partial
+        // members, never an emptied catalog).
+        let child =
+            crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild::new();
+        let pid = child.id();
+        let (_fixture, root) = fixture(pid);
+        let mut collection = collect(request(root), &[], &HookRegistry::default(), policy());
+        sampled(&mut collection, pid);
+        assert!(collection.permit(pid).is_some());
+        let remaining = collection.work.remaining_work_for_test();
+        assert!(remaining > 0);
+        assert!(collection.work.charge(remaining));
+        let catalog = collection.catalog(&BTreeSet::from([pid]));
+        assert_eq!(
+            catalog
+                .processes
+                .iter()
+                .map(|process| (process.pid, process.status.clone()))
+                .collect::<Vec<_>>(),
+            vec![(pid, MemberStatus::Scanned)],
+            "exhaustion keeps the collected members"
+        );
+        assert_eq!(catalog.enumerated, 1, "exhaustion keeps the roll");
+        assert_eq!(catalog.selected, 1, "exhaustion keeps the selection");
+        assert_eq!(catalog.scanned, 1, "exhaustion keeps the scan count");
+        assert!(
+            catalog.objects.is_empty(),
+            "a plain child binds no provider objects"
+        );
+        assert!(catalog.skipped.is_empty(), "no member loss is staged");
+        assert!(catalog.notes.is_empty(), "no absence note is staged");
+        assert_eq!(catalog.maps_matched, 0, "nothing maps-matches past the cap");
+        assert_eq!(catalog.unexamined, 0, "nothing is left unexamined");
+        assert_eq!(
+            catalog.unexamined_objects, 0,
+            "no shared object is left unexamined"
+        );
+        assert_eq!(
+            catalog.snapshots_unavailable, 0,
+            "no snapshot is unavailable"
+        );
+        assert!(
+            catalog.attribution_losses.is_empty(),
+            "no attribution loss is recorded"
+        );
+        assert_eq!(
+            collection.outcome(),
+            ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::Membership(
+                CgroupIncomplete::WorkLimit
+            )),
+            "the exhaustion gap still stages"
+        );
+    }
+
+    #[test]
+    fn catalog_healthy_final_charge_keeps_collected_members() {
+        // Healthy twin: with work left the same catalog keeps the
+        // same member and the transaction completes.
+        let child =
+            crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild::new();
+        let pid = child.id();
+        let (_fixture, root) = fixture(pid);
+        let mut collection = collect(request(root), &[], &HookRegistry::default(), policy());
+        sampled(&mut collection, pid);
+        assert!(collection.permit(pid).is_some());
+        let catalog = collection.catalog(&BTreeSet::from([pid]));
+        assert_eq!(
+            catalog
+                .processes
+                .iter()
+                .map(|process| (process.pid, process.status.clone()))
+                .collect::<Vec<_>>(),
+            vec![(pid, MemberStatus::Scanned)],
+            "a healthy catalog keeps the collected member"
+        );
+        assert_eq!(
+            collection.outcome(),
+            ScopedCollectionOutcome::Complete,
+            "a healthy transaction completes"
+        );
+        assert_eq!(catalog.enumerated, 1, "a healthy catalog keeps the roll");
+        assert_eq!(catalog.selected, 1, "a healthy catalog keeps the selection");
+        assert_eq!(catalog.scanned, 1, "a healthy catalog keeps the scan count");
+        assert!(
+            catalog.objects.is_empty(),
+            "a plain child binds no provider objects"
+        );
+        assert_eq!(catalog.maps_matched, 0, "nothing maps-matches past the cap");
+        assert_eq!(catalog.unexamined, 0, "nothing is left unexamined");
+        assert_eq!(
+            catalog.unexamined_objects, 0,
+            "no shared object is left unexamined"
+        );
+        assert_eq!(
+            catalog.snapshots_unavailable, 0,
+            "no snapshot is unavailable"
+        );
+        assert!(
+            catalog.attribution_losses.is_empty(),
+            "no attribution loss is recorded"
+        );
+        assert!(catalog.skipped.is_empty(), "no member loss is staged");
+        assert!(catalog.notes.is_empty(), "no absence note is staged");
+    }
+
+    #[test]
     fn operator_stop_after_traversal_interrupts_later_collection_stages() {
         let child =
             crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild::new();

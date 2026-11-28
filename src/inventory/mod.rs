@@ -25222,6 +25222,89 @@ mod tests {
     }
 
     #[test]
+    fn final_dispatcher_stopped_shape_discloses_reclaim_only() {
+        // The stopped (native-lane) final path through the production
+        // dispatcher: the scan-only legs are skipped and the reclaim
+        // disclosure always runs. A posed stall publishes the exact
+        // reclaim gap with exactly one commit, and a pending seal stays
+        // undisclosed (the scan helper never runs).
+        let mut coordinator = coordinator();
+        coordinator.pose_reclaim_stall_for_test();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.scan_seal_pending = true;
+        driver.commit_terminal_disclosures_for_final(true, false);
+        assert_eq!(driver.commit_calls, 1, "only the reclaim leg commits");
+        let published = gaps(&mut driver);
+        let stall: Vec<(String, String)> = published
+            .iter()
+            .filter(|(subject, _)| subject == "pass-heap reclaim stalled")
+            .cloned()
+            .collect();
+        assert_eq!(
+            stall,
+            vec![(
+                "pass-heap reclaim stalled".to_string(),
+                "0 handoffs found the reclaim worker busy; 1 transient held (a file close is blocked, e.g. on a stopped FUSE daemon); 1 service retained custody without a running worker".to_string()
+            )],
+            "the stopped shape discloses the stall exactly"
+        );
+        assert!(
+            published
+                .iter()
+                .all(|(subject, _)| subject != "key operations unavailable"),
+            "the stopped shape runs no scan leg: {published:?}"
+        );
+    }
+
+    #[test]
+    fn final_dispatcher_unstopped_shape_discloses_both() {
+        // The unstopped final path through the production dispatcher:
+        // the scan-only legs run (here the pre-arm close beside the
+        // pending seal) and then the reclaim disclosure, one commit
+        // each, both records exact.
+        let dir = private_tempdir();
+        let path = dir.path().join("prearm.so");
+        std::fs::copy("/bin/sh", &path).unwrap();
+        let proved = crate::discovery::identity::pin_prearm_proved_in_views_with_budget(
+            std::slice::from_ref(&path),
+            &[],
+            None,
+            0,
+            0,
+            &mut crate::discovery::scan::CaptureWorkBudget::default(),
+        )
+        .expect("test pre-arm proves");
+        let mut coordinator = coordinator();
+        coordinator.set_prearm_pinning(proved);
+        coordinator.pose_reclaim_stall_for_test();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.scan_seal_pending = true;
+        driver.commit_terminal_disclosures_for_final(false, false);
+        assert_eq!(driver.commit_calls, 2, "one commit per leg group");
+        let published = gaps(&mut driver);
+        let stall: Vec<(String, String)> = published
+            .iter()
+            .filter(|(subject, _)| subject == "pass-heap reclaim stalled")
+            .cloned()
+            .collect();
+        assert_eq!(
+            stall,
+            vec![(
+                "pass-heap reclaim stalled".to_string(),
+                "0 handoffs found the reclaim worker busy; 1 transient held (a file close is blocked, e.g. on a stopped FUSE daemon); 1 service retained custody without a running worker".to_string()
+            )],
+            "the unstopped shape discloses the stall exactly"
+        );
+        let seal: Vec<(String, String)> = published
+            .into_iter()
+            .filter(|(subject, _)| subject == "key operations unavailable")
+            .collect();
+        assert_eq!(seal.len(), 1, "the unstopped shape publishes its seal");
+    }
+
+    #[test]
     fn failed_startup_commit_failure_stages_named_gap() {
         // The failed-startup commit failure stages its named gap while
         // the guarded final still renders the prior view (never abort).

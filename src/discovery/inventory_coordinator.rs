@@ -4916,6 +4916,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         true
     }
 
+    /// Tests only: pose a stalled pass-heap reclaim (one held value, no
+    /// running worker), so scan-tail twins can prove the terminal stall
+    /// disclosure exactly. Deterministic: no worker thread starts.
+    #[cfg(test)]
+    pub(crate) fn pose_reclaim_stall_for_test(&mut self) {
+        self.pass_reclaim.pose_stall_for_test();
+    }
+
     /// The stall-gap reason over the typed counts, with singular
     /// forms for the common single-handoff stall. The no-worker
     /// clause appears only when a spawn actually failed, so

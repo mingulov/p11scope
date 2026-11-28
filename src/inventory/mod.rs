@@ -1572,6 +1572,16 @@ impl PassReclaim {
         self.spawn_failures_remaining = self.spawn_failures_remaining.saturating_add(n);
     }
 
+    /// Tests only: pose a stalled reclaim (one held value, no running
+    /// worker) so twins can prove the terminal stall disclosure
+    /// exactly. Deterministic: the injected spawn failure keeps the
+    /// worker unstarted, so no thread starts and no custody drains.
+    #[cfg(test)]
+    pub(crate) fn pose_stall_for_test(&mut self) {
+        self.fail_next_spawns(1);
+        self.hand_off(0u8);
+    }
+
     /// Tests only: consume one injected spawn failure.
     fn injected_spawn_failure(&mut self) -> bool {
         #[cfg(test)]

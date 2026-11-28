@@ -446,7 +446,7 @@ class SwitchProofModelTests(unittest.TestCase):
             ("*(u64 *)(r7 + 0x100) = r1", 0, owned, ("reject-shape",)),
             ("*(u16 *)(r7 + 0x102) = w1", 0, owned, ("reject-shape",)),
             ("*(u32 *)(r7 + 0x104) = w1", 0, owned, ("skip",)),
-            ("*(u32 *)(r7 + 0x100) = w1", 9, owned, ("skip",)),
+            ("*(u32 *)(r7 + 0x100) = w1", 9, owned, ("reject-unresolved",)),
             ("*(u32 *)(r10 + 0x100) = w1", 0, {}, ("skip",)),
             ("*(u32 *)(r5 + 0x100) = w1", 0, {"r5": ("map", "M")}, ("skip",)),
             ("*(u32 *)(r5 + 0x100) = w1", 0, {}, ("skip",)),

@@ -5692,15 +5692,19 @@ def _resolve_mem_base(consumer, facts, base, pc, _seen=None):
 def _gated_store_class(consumer, facts, pc, text, begin):
     """Classify a memory write against the gated word.
 
-    Returns ("exact",) for an exact u32 write of an owned +0x100
-    word (begin=None matches any owner; otherwise only begin),
-    ("skip",) when the write provably lands elsewhere,
-    ("reject-unresolved",) for an unresolvable base, and
-    ("reject-shape",) for a resolved overlap through an unmodeled
-    shape (wide/narrow/partial overlap, atomic RMW). Unresolvable
-    is refusal, never assumed safe; resolved stack, immediates,
-    global-var map memory and foreign-helper results are provably
-    disjoint.
+    Returns ("exact",) for an exact u32 write of the proven
+    begin row's +0x100 word (begin=None matches any owner),
+    ("skip",) when the write provably lands elsewhere by
+    row-relative disjointness, ("reject-unresolved",) for an
+    unresolvable base or a may-aliased cross-token overlap,
+    and ("reject-shape",) for a resolved begin-row overlap
+    through an unmodeled shape (wide/narrow/partial overlap,
+    atomic RMW). Call-site tokens never prove disjointness
+    (get can resolve begin's row); a may-aliased write can
+    never satisfy the must-proof, so cross-token overlaps
+    refuse. Unresolvable is refusal, never assumed safe;
+    resolved stack, immediates, global-var map memory and
+    foreign-helper results are provably disjoint.
     """
     store = STORE.fullmatch(text or "")
     mem = _product_mem_write(text or "")
@@ -5713,15 +5717,15 @@ def _gated_store_class(consumer, facts, pc, text, begin):
     _tag, mbase, sign, off, width = mem
     addr = address(facts.get(pc, {}), mbase, sign, off)
     if addr is None:
-        if _may_hold_owned(consumer, facts, "r" + mbase, pc, begin):
+        if _may_hold_owned(consumer, facts, "r" + mbase, pc, None):
             return ("reject-unresolved",)
         return ("skip",)
     if addr[0] != "owned":
         return ("skip",)
-    if begin is not None and addr[1] != begin:
-        return ("skip",)
     if addr[2] >= 0x104 or 0x100 >= addr[2] + width:
         return ("skip",)
+    if begin is not None and addr[1] != begin:
+        return ("reject-unresolved",)
     if store and store[1] == "32" and addr[2] == 0x100:
         return ("exact",)
     return ("reject-shape",)

@@ -343,8 +343,10 @@ judge() {
   # Ambient-burst lane, evidence-only: the harness census of
   # out-of-tree exits annotates system-cell failures for triage; the
   # cells stay strict with or without it (a missing census never
-  # weakens the gate).
-  if [[ "${4:-}" = system || "${4:-}" = mt-system ]] && [ -s "$4.census.jsonl" ]; then
+  # weakens the gate). The mt-system cells also bound multi-skip
+  # qualification by the census baseline (a bound, not a match).
+  if [[ "${4:-}" = system || "${4:-}" = mt-system || "${4:-}" = mt-system-metrics ]] \
+      && [ -s "$4.census.jsonl" ]; then
     extra+=(--census "$4.census.jsonl")
   fi
   local out rc
@@ -388,7 +390,7 @@ gated() {
   esac
   wl=$!; register "$wl" && gen=${CHILDREN[$wl]}
   local census_pid=''
-  case "$cell" in system|mt-system) census_pid=pending;; esac
+  case "$cell" in system|mt-system|mt-system-metrics) census_pid=pending;; esac
   if waitfor "$cell.wl" "^READY pid=$wl$" "$wl" "$READY_TICKS"; then
     ready=1; readygen=$(generation "$wl")
     # Ambient-burst lane: start the fork-free /proc census before the

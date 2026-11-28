@@ -1187,6 +1187,74 @@ class RunnerNoiseTests(unittest.TestCase):
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
 
+    def test_multiskip_bound_ambient_extra_passes_on_mt_system(self):
+        # Multi-skip ruling (bound form): the cell keeps exact counts
+        # for the processes the test spawns, so the first skip is the
+        # test-attributable share and every further closed deferral
+        # must fit inside the ambient processes the harness census
+        # observed alive at cell start. Two closed skips with five
+        # ambient processes qualify; the detail names the bound.
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate, census=ambient_census(5))
+        self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
+        self.assertIn("multi_skip_bound extra=1 ambient=5", result["detail"])
+
+    def test_multiskip_bound_sterile_extra_fails_on_mt_system(self):
+        # Bound twin: a sterile guest (no ambient processes alive at
+        # cell start) leaves no room for a second skip, so the extra
+        # test-spawned-shaped skip still fails strict.
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate, want=1, census=ambient_census(0))
+        self.assertIn("lossy or unknown observation gap class",
+                      result["detail"])
+
+    def test_multiskip_bound_unclosed_reason_fails_on_mt_system(self):
+        # The bound admits the closed deferral family only: a
+        # mid-flight companion never qualifies, however roomy the
+        # ambient set is.
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                {"name": "discovery subject", "reason": "process exited mid-flight"},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate, want=1, census=ambient_census(5))
+        self.assertIn("lossy or unknown observation gap class",
+                      result["detail"])
+
+    def test_multiskip_bound_ambient_extra_passes_on_mt_system_metrics(self):
+        # Metrics twin of the bound positive: the metrics lane reads
+        # the same baseline bound (its harness census starts with the
+        # cell, like the profile lane's).
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate, census=ambient_census(5),
+                                         cell="mt-system-metrics")
+        self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
+        self.assertIn("multi_skip_bound extra=1 ambient=5", result["detail"])
+
     def test_exit_ambient_with_single_exit_fails_on_system_in_strict_mode(self):
         # An exit excuse requires proof the process actually exited.
         # The public exit row also projects the engine's live
@@ -2593,6 +2661,27 @@ def burst_census(*, ambient=0, workload_tree=(), observer_tree=(), baseline_exit
     if broken == "garbage":
         text += "not json\n"
     return text
+
+
+def ambient_census(count, *, launched=123):
+    """Synthetic mt-system census with exactly `count` ambient user
+    processes plus the workload itself: header bound to the launched
+    pid, one baseline row per process, and the capturing/settled
+    markers the bound requires. Exits and the trailer are omitted;
+    the multi-skip bound reads baselines and markers only."""
+    rows = [{"type": "header", "schema": "p11scope/system-cell-census/v1",
+             "workload_pid": launched, "poll_ms": 5,
+             "census_start_mono_ns": 0}]
+    rows.append({"type": "baseline", "pid": launched, "ppid": 100,
+                 "pgrp": 100, "session": 100, "flags": 0, "starttime": 11})
+    for index in range(count):
+        pid = 1000 + index
+        rows.append({"type": "baseline", "pid": pid, "ppid": 1,
+                     "pgrp": pid, "session": pid, "flags": 0,
+                     "starttime": 2 + index})
+    rows.append({"type": "marker", "name": "capturing", "seen_mono_ns": 10})
+    rows.append({"type": "marker", "name": "settled", "seen_mono_ns": 20})
+    return "\n".join(json.dumps(row) for row in rows) + "\n"
 
 
 def burst_mutate(gaps):

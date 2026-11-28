@@ -3307,7 +3307,11 @@ fn provider_token_rows_sort_by_slot_caller_with_slot_suffixes() {
 #[test]
 fn provider_row_contract_rustdoc_states_order_and_suffixes() {
     const SRC: &str = include_str!("present.rs");
-    let flat = SRC.split_whitespace().collect::<Vec<_>>().join(" ");
+    let flat = SRC
+        .split_whitespace()
+        .filter(|token| *token != "///")
+        .collect::<Vec<_>>()
+        .join(" ");
     assert!(
         flat.contains(
             "Token rows sort by (slot, caller); mechanism rows by (slot, mechanism, caller)."

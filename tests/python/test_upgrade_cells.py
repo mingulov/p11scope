@@ -977,9 +977,59 @@ class UpgradeGate6Harness:
                 "reasons_overflow": 0,
                 "state": {"ended": 0, "mapped": 0, "uncertain": 0},
             },
-            "mechanisms": None,
+            # Populated fold content in the shipped-schema shape: one
+            # mechanism row plus the operations aggregate. B1 must allow
+            # these paths from the schema, never from a pinned list.
+            "mechanisms": [
+                {
+                    "calls": 0,
+                    "errors": 0,
+                    "evidence": {
+                        "functions": ["C_Digest"],
+                        "returns": [
+                            {"name": "CKR_OK", "rv": 0, "rv_hex": "0x0"}
+                        ],
+                        "truncated": False,
+                    },
+                    "last_seen_ns": 0,
+                    "mechanism": 592,
+                    "mechanism_hex": "0x250",
+                    "name": "CKM_SHA256",
+                    "operations": [],
+                }
+            ],
             "mechanisms_overflow": {"calls": 0, "errors": 0, "mechs": 0},
-            "operations": None,
+            "operations": {
+                "active": [],
+                "calls": 0,
+                "cancelled": 0,
+                "completed": 0,
+                "dropped": 0,
+                "evidence": {
+                    "async_duplicates": 0,
+                    "async_evictions": 0,
+                    "auth_state_ambiguities": 0,
+                    "operation_state_imports": 0,
+                    "semantic_capture_failures": 0,
+                    "session_cancel_ambiguities": 0,
+                    "session_cancel_unknown_flags": 0,
+                    "state_reconciliations": 0,
+                    "unmatched_closes": 0,
+                },
+                "failed": 0,
+                "last_seen_ns": 0,
+                "orphans": 0,
+                "settled_active": [
+                    {"category": "digest", "state": "open", "count": 0}
+                ],
+                "settled_active_overflow": 0,
+                "settled_detached": 0,
+                "settled_machines": 0,
+                "settled_open": 0,
+                "settled_pending": 0,
+                "started": 0,
+                "unknown": 0,
+            },
             "semantics": {"labels": {}},
         }
         doc["observation"]["semantic_capture"].update(
@@ -1253,6 +1303,7 @@ class UpgradeGate6Harness:
         tamper_fixture=False,
         old_ledger_spec=None,
         new_ledger_spec=None,
+        bad_schema_path=False,
     ):
         gate6 = self.gate6
         old_doc = copy.deepcopy(old_doc) if old_doc is not None else self.good_old_doc()
@@ -1340,6 +1391,12 @@ class UpgradeGate6Harness:
             if not verify_pins:
                 patches.append(
                     mock.patch.object(gate6, "verify_artifact_pin", return_value="")
+                )
+            if bad_schema_path:
+                patches.append(
+                    mock.patch.object(
+                        gate6, "INVENTORY_SCHEMA_PATH",
+                        base / "missing-schema.json")
                 )
             with contextlib.ExitStack() as stack:
                 for patcher in patches:
@@ -2455,6 +2512,12 @@ class UpgradeTagSchemaMatrixTests(unittest.TestCase):
         self.assertTrue(validate(missing, new_prof, head_path, strict=False))
 
 
+#: Minimal inventory schema for B1 unit tests whose scenarios hold no
+#: new-only structural keys (the schema is never consulted; anything
+#: consulted would refuse as undeclared).
+_EMPTY_INVENTORY_SCHEMA = {"type": "object", "properties": {}}
+
+
 class UpgradeGate6PureTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -2478,7 +2541,7 @@ class UpgradeGate6PureTests(unittest.TestCase):
             emitted = json.loads((Path(tmp) / "gate6-result.json").read_text())
         self.assertEqual(emitted, result)
 
-    def test_b1_and_additive_pins_are_exact(self):
+    def test_b1_pins_are_exact(self):
         self.assertEqual(
             set(self.gate6.B1_KEYS),
             {
@@ -2497,96 +2560,6 @@ class UpgradeGate6PureTests(unittest.TestCase):
                 "budgets.native_departed.pair_dropped_rows",
                 "budgets.native_departed.pair_prune_overflow",
                 "modules[0].departed_use",
-            },
-        )
-        self.assertEqual(
-            set(self.gate6.ADDITIVE_KEYS),
-            {
-                "modules[0].departed_use.callers",
-                "modules[0].departed_use.edges",
-                "modules[0].departed_use.entries",
-                "modules[0].departed_use.entries.count",
-                "modules[0].departed_use.entries.coverage",
-                "modules[0].departed_use.entries.coverage.counted",
-                "modules[0].departed_use.entries.coverage.first_min_ns",
-                "modules[0].departed_use.entries.coverage.lossy",
-                "modules[0].departed_use.entries.coverage.pid_exit",
-                "modules[0].departed_use.entries.coverage.since_min_ns",
-                "modules[0].departed_use.entries.coverage.until_max_ns",
-                "modules[0].departed_use.entries.coverage.watched_no_use",
-                "modules[0].departed_use.entries.coverage.witnessed",
-                "modules[0].departed_use.entries.first_min_ns",
-                "modules[0].departed_use.entries.forwarding",
-                "modules[0].departed_use.entries.in_flight",
-                "modules[0].departed_use.entries.last_max_ns",
-                "modules[0].departed_use.entries.logical",
-                "modules[0].departed_use.entries.saturated",
-                "modules[0].departed_use.first_ns",
-                "modules[0].departed_use.folded_instances",
-                "modules[0].departed_use.folded_instances[0].caller",
-                "modules[0].departed_use.folded_instances[0].id",
-                "modules[0].departed_use.folded_instances_dropped",
-                "modules[0].departed_use.folded_instances_saturated",
-                "modules[0].departed_use.identities",
-                "modules[0].departed_use.identities[0].authority",
-                "modules[0].departed_use.identities[0].caller",
-                "modules[0].departed_use.identities[0].exe",
-                "modules[0].departed_use.identities[0].exe.dev",
-                "modules[0].departed_use.identities[0].exe.ino",
-                "modules[0].departed_use.identities[0].exe.mtime_nanos",
-                "modules[0].departed_use.identities[0].exe.mtime_secs",
-                "modules[0].departed_use.identities[0].exe.path",
-                "modules[0].departed_use.identities[0].exec_observed",
-                "modules[0].departed_use.identities[0].first_seen_ns",
-                "modules[0].departed_use.identities[0].incarnation",
-                "modules[0].departed_use.identities[0].last_seen_ns",
-                "modules[0].departed_use.identities[0].lifecycle",
-                "modules[0].departed_use.identities[0].lifecycle_reason",
-                "modules[0].departed_use.identities[0].metadata_status",
-                "modules[0].departed_use.identities[0].pid",
-                "modules[0].departed_use.identities[0].start_time",
-                "modules[0].departed_use.identities_dropped",
-                "modules[0].departed_use.identities_saturated",
-                "modules[0].departed_use.instances",
-                "modules[0].departed_use.instances.api_returns",
-                "modules[0].departed_use.instances.api_returns_saturated_rows",
-                "modules[0].departed_use.instances.first_min_ns",
-                "modules[0].departed_use.instances.folded",
-                "modules[0].departed_use.instances.historical_only_returns",
-                "modules[0].departed_use.instances.last_max_ns",
-                "modules[0].departed_use.instances.lossy_rows",
-                "modules[0].departed_use.instances.null_reasons",
-                "modules[0].departed_use.instances.observed",
-                "modules[0].departed_use.instances.retired",
-                "modules[0].departed_use.instances.settled_live",
-                "modules[0].departed_use.instances.uncertain",
-                "modules[0].departed_use.mapping",
-                "modules[0].departed_use.mapping.evidence",
-                "modules[0].departed_use.mapping.evidence.deep_scan",
-                "modules[0].departed_use.mapping.evidence.maps_match",
-                "modules[0].departed_use.mapping.first_min_ns",
-                "modules[0].departed_use.mapping.interruptions",
-                "modules[0].departed_use.mapping.last_max_ns",
-                "modules[0].departed_use.mapping.reasons_overflow",
-                "modules[0].departed_use.mapping.state",
-                "modules[0].departed_use.mapping.state.ended",
-                "modules[0].departed_use.mapping.state.mapped",
-                "modules[0].departed_use.mapping.state.uncertain",
-                "modules[0].departed_use.mechanisms",
-                "modules[0].departed_use.mechanisms_overflow",
-                "modules[0].departed_use.mechanisms_overflow.calls",
-                "modules[0].departed_use.mechanisms_overflow.errors",
-                "modules[0].departed_use.mechanisms_overflow.mechs",
-                "modules[0].departed_use.operations",
-                "modules[0].departed_use.semantics",
-                "observation.semantic_capture.length_insert_failures",
-                "observation.semantic_capture.length_stash_mismatches",
-                "instance_reload_not_excluded",
-                "instance_reload_not_excluded.continued_across_global",
-                "instance_reload_not_excluded.joined_across_global",
-                "instance_reload_not_excluded.identities",
-                "instance_reload_not_excluded.identities[0].instances",
-                "instance_reload_not_excluded.identities[0].module",
             },
         )
 
@@ -2609,27 +2582,94 @@ class UpgradeGate6PureTests(unittest.TestCase):
         )
 
     def test_b1_delta_is_exact_in_both_directions(self):
+        schema072 = json.loads(
+            (ROOT / "docs/schema/inventory-v1.schema.json").read_text())
         old_keys = {"schema", "modules[0].path"}
-        good_new = old_keys | set(self.gate6.B1_KEYS) | set(self.gate6.ADDITIVE_KEYS)
+        good_new = old_keys | set(self.gate6.B1_KEYS) | {
+            "modules[0].departed_use.mechanisms[0].calls",
+            "modules[0].departed_use.operations.calls",
+        }
         empty = {"v071": {}, "v072": {}}
-        delta = self.gate6.evaluate_b1_delta(old_keys, good_new, empty)
+        delta = self.gate6.evaluate_b1_delta(
+            old_keys, good_new, empty, schema072)
         self.assertEqual(delta["removed"], set())
         self.assertEqual(delta["unexpected"], set())
         self.assertEqual(delta["missing_b1"], set())
 
-        missing = self.gate6.evaluate_b1_delta(old_keys, good_new - {"budgets.edges.folded"}, empty)
+        missing = self.gate6.evaluate_b1_delta(
+            old_keys, good_new - {"budgets.edges.folded"}, empty, schema072)
         self.assertEqual(missing["missing_b1"], {"budgets.edges.folded"})
-        unexpected = self.gate6.evaluate_b1_delta(old_keys, good_new | {"modules[0].surprise"}, empty)
-        self.assertEqual(unexpected["unexpected"], {"modules[0].surprise"})
-        removed = self.gate6.evaluate_b1_delta(old_keys, good_new - {"modules[0].path"}, empty)
+        unexpected = self.gate6.evaluate_b1_delta(
+            old_keys, good_new | {"modules[0].surprise"}, empty, schema072)
+        self.assertEqual(
+            unexpected["unexpected"],
+            {"modules[0].surprise [undeclared in v0.7.2 schema]"})
+        removed = self.gate6.evaluate_b1_delta(
+            old_keys, good_new - {"modules[0].path"}, empty, schema072)
         self.assertEqual(removed["removed"], {"modules[0].path"})
+
+    def test_b1_schema_undeclared_key_fails(self):
+        schema072 = {"type": "object", "properties": {
+            "a": {"type": "integer"}}}
+        delta = self.gate6.evaluate_b1_delta(
+            {"a"}, {"a", "b"}, {"v071": {}, "v072": {}}, schema072)
+        self.assertEqual(
+            delta["unexpected"], {"b [undeclared in v0.7.2 schema]"})
+
+    def test_b1_schema_declared_new_key_passes(self):
+        schema072 = {"type": "object", "properties": {
+            "a": {"type": "integer"},
+            "b": {"type": "array", "items": {"type": "object",
+                  "properties": {"c": {"type": "string"}}}},
+        }}
+        # v071 side vacuous (None: no tag file, the live truth) ...
+        delta = self.gate6.evaluate_b1_delta(
+            {"a"}, {"a", "b", "b[0].c"}, {"v071": {}, "v072": {}},
+            schema072, None)
+        self.assertEqual(delta["unexpected"], set())
+        # ... and explicitly absent from a present v071 schema.
+        schema071 = {"type": "object", "properties": {
+            "a": {"type": "integer"}}}
+        delta = self.gate6.evaluate_b1_delta(
+            {"a"}, {"a", "b", "b[0].c"}, {"v071": {}, "v072": {}},
+            schema072, schema071)
+        self.assertEqual(delta["unexpected"], set())
+
+    def test_b1_schema_type_change_fails(self):
+        schema071 = {"type": "object", "properties": {
+            "b": {"type": "string"}}}
+        schema072 = {"type": "object", "properties": {
+            "b": {"type": "integer"}}}
+        delta = self.gate6.evaluate_b1_delta(
+            set(), {"b"}, {"v071": {}, "v072": {}}, schema072, schema071)
+        self.assertEqual(len(delta["unexpected"]), 1)
+        self.assertIn("type change", next(iter(delta["unexpected"])))
+
+    def test_b1_keys_declared_in_shipped_schema(self):
+        schema072 = json.loads(
+            (ROOT / "docs/schema/inventory-v1.schema.json").read_text())
+        for path in sorted(self.gate6.B1_KEYS):
+            with self.subTest(path=path):
+                node = self.gate6.schema_subschema_for(schema072, path)
+                self.assertIsNotNone(node, path)
+
+    def test_b1_departed_content_declared_in_shipped_schema(self):
+        schema072 = json.loads(
+            (ROOT / "docs/schema/inventory-v1.schema.json").read_text())
+        for path in ("modules[0].departed_use.mechanisms[0].calls",
+                     "modules[0].departed_use.operations.calls"):
+            with self.subTest(path=path):
+                ok, reason = self.gate6.schema_allows_new_key(
+                    path, schema072, None)
+                self.assertTrue(ok, reason)
 
     def test_b1_timing_only_reason_absence_is_not_a_removal(self):
         prefix = "modules[0].unbound_use.reasons"
         vocabs = {"v071": {prefix: ["no_mapping_edge"]},
                   "v072": {prefix: ["no_mapping_edge"]}}
         delta = self.gate6.evaluate_b1_delta(
-            {prefix, f"{prefix}.no_mapping_edge"}, {prefix}, vocabs)
+            {prefix, f"{prefix}.no_mapping_edge"}, {prefix}, vocabs,
+            _EMPTY_INVENTORY_SCHEMA)
         self.assertEqual(delta["removed"], set())
         self.assertEqual(delta["removed_unknown"], set())
 
@@ -2638,7 +2678,8 @@ class UpgradeGate6PureTests(unittest.TestCase):
         vocabs = {"v071": {prefix: ["no_mapping_edge"]},
                   "v072": {prefix: ["no_mapping_edge"]}}
         delta = self.gate6.evaluate_b1_delta(
-            {prefix, f"{prefix}.no_mapping_edge"}, set(), vocabs)
+            {prefix, f"{prefix}.no_mapping_edge"}, set(), vocabs,
+            _EMPTY_INVENTORY_SCHEMA)
         self.assertEqual(delta["removed"], set())
         self.assertEqual(delta["removed_unknown"], set())
 
@@ -2647,7 +2688,8 @@ class UpgradeGate6PureTests(unittest.TestCase):
                     "modules[0].departed_use.mapping.reasons.pid reused: x"}
         new_keys = set()
         delta = self.gate6.evaluate_b1_delta(
-            old_keys, new_keys, {"v071": {}, "v072": {}})
+            old_keys, new_keys, {"v071": {}, "v072": {}},
+            _EMPTY_INVENTORY_SCHEMA)
         self.assertEqual(delta["removed"], set())
         self.assertEqual(delta["removed_unknown"], set())
 
@@ -2655,7 +2697,8 @@ class UpgradeGate6PureTests(unittest.TestCase):
         prefix = "modules[0].unbound_use.reasons"
         vocabs = {"v071": {prefix: []}, "v072": {prefix: []}}
         delta = self.gate6.evaluate_b1_delta(
-            {prefix}, {prefix, f"{prefix}.zzz_new"}, vocabs)
+            {prefix}, {prefix, f"{prefix}.zzz_new"}, vocabs,
+            _EMPTY_INVENTORY_SCHEMA)
         self.assertEqual(delta["unexpected"], {f"{prefix}.zzz_new"})
 
     def test_b1_vocabularies_match_across_eras(self):
@@ -2728,7 +2771,8 @@ class UpgradeGate6PureTests(unittest.TestCase):
         delta = self.gate6.evaluate_b1_delta(
             {"modules[0].unbound_use.reasons",
              "modules[0].unbound_use.reasons.gone"},
-            {"modules[0].unbound_use.reasons"}, vocabs)
+            {"modules[0].unbound_use.reasons"}, vocabs,
+            _EMPTY_INVENTORY_SCHEMA)
         self.assertEqual(delta["removed"],
                          {"modules[0].unbound_use.reasons.gone"})
 
@@ -2738,7 +2782,8 @@ class UpgradeGate6PureTests(unittest.TestCase):
         delta = self.gate6.evaluate_b1_delta(
             {"modules[0].unbound_use.reasons",
              "modules[0].unbound_use.reasons.old_name"},
-            {"modules[0].unbound_use.reasons"}, vocabs)
+            {"modules[0].unbound_use.reasons"}, vocabs,
+            _EMPTY_INVENTORY_SCHEMA)
         self.assertEqual(delta["removed"],
                          {"modules[0].unbound_use.reasons.old_name"})
 
@@ -2748,7 +2793,8 @@ class UpgradeGate6PureTests(unittest.TestCase):
         delta = self.gate6.evaluate_b1_delta(
             {"modules[0].unbound_use.reasons",
              "modules[0].unbound_use.reasons.zzz_forged"},
-            {"modules[0].unbound_use.reasons"}, vocabs)
+            {"modules[0].unbound_use.reasons"}, vocabs,
+            _EMPTY_INVENTORY_SCHEMA)
         self.assertEqual(delta["removed"], set())
         self.assertEqual(delta["removed_unknown"],
                          {"modules[0].unbound_use.reasons.zzz_forged"})
@@ -2758,7 +2804,8 @@ class UpgradeGate6PureTests(unittest.TestCase):
                     "semantic_edges[0].caller"}
         new_keys = {"modules[0].path"}
         vocabs = {"v071": {}, "v072": {}}
-        delta = self.gate6.evaluate_b1_delta(old_keys, new_keys, vocabs)
+        delta = self.gate6.evaluate_b1_delta(
+            old_keys, new_keys, vocabs, _EMPTY_INVENTORY_SCHEMA)
         self.assertEqual(delta["removed"],
                          {"instances[0].caller", "semantic_edges[0].caller"})
 
@@ -3178,6 +3225,7 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
                 "diff_old_new",
                 "diff_typed",
                 "diff_churn_lifecycle",
+                "b1_schemas",
                 "b1_vocabularies",
                 "b1_vocab_removed",
                 "b1_no_removed",
@@ -3200,10 +3248,14 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
     def test_run_gate_activation_negative_controls(self):
         missing_b1 = self.harness.good_new_doc()
         del missing_b1["budgets"]["edges"]["folded"]
+        # Structural-unexpected is unreachable past strict validation
+        # (the strict schema closes every node), so the b1_exact control
+        # fires through a forged reason label on a map the schema leaves
+        # open: strict passes it, the vocabulary refuses it.
         unexpected = self.harness.good_new_doc()
-        unexpected["excluded_modules"] = [
-            {"path": "/x.so", "dev": 1, "ino": 2, "processes": 3}
-        ]
+        unexpected["modules"][0]["departed_use"]["semantics"]["labels"] = {
+            "zzz_new": 1
+        }
         removed = self.harness.good_new_doc()
         for row in removed["callers"]:
             del row["app_hint"]
@@ -3250,6 +3302,7 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
             ("diff_typed", {"fault": "diff-new-wrong-schema"}),
             ("diff_typed", {"fault": "diff-new-sparse"}),
             ("diff_churn_lifecycle", {"fault": "diff-new-lifecycle"}),
+            ("b1_schemas", {"bad_schema_path": True}),
             ("b1_no_removed", {"new_doc": removed}),
             ("b1_all_present", {"new_doc": missing_b1}),
             ("b1_exact", {"new_doc": unexpected}),
@@ -3466,6 +3519,13 @@ class UpgradeSchemaDeltaTests(unittest.TestCase):
         committed = json.loads(self.gate6.VOCABULARIES_MANIFEST.read_text())
         fresh = load_vocab_generator().derive_reason_vocabularies()
         self.assertEqual(fresh, committed)
+
+    def test_tag_v071_has_no_inventory_schema(self):
+        # v0.7.1 shipped prose (.md) but no machine-readable inventory
+        # schema, so the B1 schema comparison's v071 side is vacuous.
+        # History-dependent: lives here, outside the sweep control set.
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.git_show("v0.7.1", "docs/schema/inventory-v1.schema.json")
 
     def git_show(self, rev, path):
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}

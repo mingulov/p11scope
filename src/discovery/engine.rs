@@ -1485,6 +1485,12 @@ pub struct Engine {
     /// their entry twins need their own observation point.
     #[cfg(test)]
     loader_record_scan_after_scan: Option<fn(&mut Engine)>,
+    /// Test-only one-shot: SIGKILL this pid and reap it immediately
+    /// before the next validated loader scan runs, modelling a member
+    /// that exits after its record validated but before its scan runs.
+    /// Consumed on use. Drives view-to-scan race coverage deterministically.
+    #[cfg(test)]
+    kill_pid_before_loader_scan_for_test: Option<u32>,
     /// Test-only: teardown-deferral budget remaining observed by the last
     /// record-path `after_scan` probe.
     #[cfg(test)]
@@ -15520,6 +15526,8 @@ impl Engine {
             #[cfg(test)]
             loader_record_scan_after_scan: None,
             #[cfg(test)]
+            kill_pid_before_loader_scan_for_test: None,
+            #[cfg(test)]
             loader_record_scan_teardown_remaining_for_test: None,
             #[cfg(test)]
             loader_force_record_scan_incomplete: false,
@@ -24170,6 +24178,25 @@ impl Engine {
                 return Err(anyhow!("test-forced loader memory scan failure"));
             }
         }
+        #[cfg(test)]
+        if let Some(pid) = self.kill_pid_before_loader_scan_for_test.take() {
+            // SAFETY: pid names the test's own fixture child, alive until
+            // this kill; the reap below owns its wait status.
+            unsafe {
+                libc::kill(pid as libc::pid_t, libc::SIGKILL);
+            }
+            let mut status = 0;
+            for _ in 0..500 {
+                // SAFETY: pid is the killed fixture child; WNOHANG never
+                // blocks and the status slot is a valid output.
+                let waited =
+                    unsafe { libc::waitpid(pid as libc::pid_t, &mut status, libc::WNOHANG) };
+                if waited == pid as libc::pid_t {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
         let broad_admit = self.broad_admit;
         let record_path = catchup_authority.is_none();
         let cancel = self.cancel_flag.as_deref();
@@ -24741,13 +24768,18 @@ impl Engine {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Choke point (ruling 22:15): deferred loader scans never fail the
+    /// batch. Every scan failure degrades to a counted gap (exit-only on
+    /// proven exit, loss otherwise); the infallible return type makes a
+    /// `?` past this point a compile error. Pinned by
+    /// `deferred_fallback_service_is_infallible`.
     fn service_pending_loader_scans(
         &mut self,
         due: BTreeSet<PendingLoaderScanKey>,
         session: &mut dyn EngineSession,
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
-    ) -> Result<DiscoveryRecordOutcome> {
+    ) -> DiscoveryRecordOutcome {
         let mut changed = false;
         let mut required_complete = true;
         for key in Self::order_loader_scans_freshest_first(&self.pending_loader_scans, &due) {
@@ -24824,22 +24856,33 @@ impl Engine {
                     // exited: the exit ended the loader observation the scan
                     // belonged to, so the unresolved scan is a counted
                     // truncation, never a reason to abandon the capture
-                    // (`record_pending_loader_scan_end`).
+                    // (`record_pending_loader_scan_end`). With exit unproven
+                    // the failure is a counted loss gap (scan failed, exit
+                    // not proven), likewise never fatal: an error about one
+                    // process must never end the capture (ruling 23:52). The
+                    // predicate stays bare and honest (no exit claim without
+                    // proof); only the consequence changed. The scan error
+                    // rides on diagnostics for triage.
                     if self.original_exited(key.view) {
                         self.record_pending_loader_scan_end(
                             "a deferred loader memory scan was unresolved at expected process exit",
                         );
-                        required_complete = false;
-                        continue;
+                    } else {
+                        if crate::run::capture_diagnostics_on() {
+                            eprintln!(
+                                "p11scope: deferred loader scan failed (counted loss): {error:#}"
+                            );
+                        }
+                        self.record_pending_loader_scan_loss(
+                            "a deferred loader memory scan remained unresolved after its one bounded fallback attempt",
+                        );
                     }
-                    self.record_pending_loader_scan_loss(
-                        "a deferred loader memory scan remained unresolved after its one bounded fallback attempt",
-                    );
-                    return Err(error);
+                    required_complete = false;
+                    continue;
                 }
             }
         }
-        Ok(DiscoveryRecordOutcome::applied(changed, required_complete))
+        DiscoveryRecordOutcome::applied(changed, required_complete)
     }
 
     /// Arms kernel file-open learning for system scope: the fanotify
@@ -43301,12 +43344,14 @@ impl Engine {
         {
             changed |= terminal_changed;
         }
+        // Infallible choke (ruling 22:15): deferred scans degrade to gaps,
+        // never `?` (a `?` here fails to compile by return type).
         let fallback = self.service_pending_loader_scans(
             fallback_due,
             session,
             &mut additions_allowed,
             &mut pending_views,
-        )?;
+        );
         changed |= fallback.changed();
         if !fallback.required_complete() {
             closure.fail();

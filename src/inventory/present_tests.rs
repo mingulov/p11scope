@@ -6754,6 +6754,114 @@ fn merged_exe_groups_name_the_group_bound_overflow() {
     );
 }
 
+/// No fold overflow reads as no trailing row: a (0, 0) overflow
+/// adds no segment to the merged line.
+#[test]
+fn merged_exe_groups_omit_the_overflow_row_without_overflow() {
+    let groups = vec![exe_group(
+        "/bin/a",
+        2,
+        4,
+        1000,
+        [1, 2]
+            .into_iter()
+            .map(|pid| unbound_image(pid, 1000 + pid as u64, 2, resolved_exe("/bin/a")))
+            .collect(),
+        None,
+    )];
+    let line = render_merged_exe_groups(&groups, 0, 0, 0).expect("one group");
+    assert_eq!(line, "unidentified executables: a (4 calls, host pids 1, 2)");
+}
+
+/// One folded image past the group bound reads singular with its
+/// call bound — the (1, N) shape, exact nouns.
+#[test]
+fn merged_exe_groups_name_one_image_overflow_singular() {
+    let groups = vec![exe_group(
+        "/bin/a",
+        2,
+        4,
+        1000,
+        [1, 2]
+            .into_iter()
+            .map(|pid| unbound_image(pid, 1000 + pid as u64, 2, resolved_exe("/bin/a")))
+            .collect(),
+        None,
+    )];
+    let line = render_merged_exe_groups(&groups, 1, 2, 0).expect("one group");
+    assert_eq!(
+        line,
+        "unidentified executables: a (4 calls, host pids 1, 2); 1 more image past the exe-group bound (2 calls)"
+    );
+}
+
+/// Folded images with no new calls still name the images: the
+/// (N, 0) shape keeps the image row with its zero call bound.
+#[test]
+fn merged_exe_groups_name_image_overflow_with_zero_calls() {
+    let groups = vec![exe_group(
+        "/bin/a",
+        2,
+        4,
+        1000,
+        [1, 2]
+            .into_iter()
+            .map(|pid| unbound_image(pid, 1000 + pid as u64, 2, resolved_exe("/bin/a")))
+            .collect(),
+        None,
+    )];
+    let line = render_merged_exe_groups(&groups, 3, 0, 0).expect("one group");
+    assert_eq!(
+        line,
+        "unidentified executables: a (4 calls, host pids 1, 2); 3 more images past the exe-group bound (0 calls)"
+    );
+}
+
+/// A calls-only fold overflow (a re-witnessed folded image past
+/// the re-witness window adds calls with no new image) reads as a
+/// named trailing row — never dropped, never silent.
+#[test]
+fn merged_exe_groups_name_the_calls_only_overflow() {
+    let groups = vec![exe_group(
+        "/bin/a",
+        2,
+        4,
+        1000,
+        [1, 2]
+            .into_iter()
+            .map(|pid| unbound_image(pid, 1000 + pid as u64, 2, resolved_exe("/bin/a")))
+            .collect(),
+        None,
+    )];
+    let line = render_merged_exe_groups(&groups, 0, 7, 0).expect("one group");
+    assert_eq!(
+        line,
+        "unidentified executables: a (4 calls, host pids 1, 2); 7 more calls past the exe-group bound (refreshes of folded images)"
+    );
+}
+
+/// One calls-only overflow call reads singular — the (0, 1)
+/// shape, exact nouns.
+#[test]
+fn merged_exe_groups_name_one_calls_only_overflow_call() {
+    let groups = vec![exe_group(
+        "/bin/a",
+        2,
+        4,
+        1000,
+        [1, 2]
+            .into_iter()
+            .map(|pid| unbound_image(pid, 1000 + pid as u64, 2, resolved_exe("/bin/a")))
+            .collect(),
+        None,
+    )];
+    let line = render_merged_exe_groups(&groups, 0, 1, 0).expect("one group");
+    assert_eq!(
+        line,
+        "unidentified executables: a (4 calls, host pids 1, 2); 1 more call past the exe-group bound (refresh of folded images)"
+    );
+}
+
 /// The merged line keeps the ambiguity marker: the richest
 /// candidate list beside the kept name, byte-identical to the
 /// pid-slice line.

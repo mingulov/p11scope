@@ -710,7 +710,10 @@ pub(crate) struct Presentation {
     pub unbound_oldest_pids: Vec<crate::discovery::caller_registry::UnboundPid>,
     /// Folded images past the group bound: counted, never named.
     pub unbound_fold_overflow_images: u64,
-    /// Their folded call lower bound: counted with the images.
+    /// Their folded call lower bound, plus refresh calls on
+    /// already-counted images (a re-witnessed folded image past
+    /// the re-witness window adds calls with no new image):
+    /// counted with the images, or alone.
     pub unbound_fold_overflow_calls: u64,
     /// Distinct images (with their host pids) the run-wide bound
     /// turned away, saturating.
@@ -4383,7 +4386,9 @@ struct RankedExeGroup<'a> {
 
 /// The concise executable line from ranked groups: busiest five with
 /// call counts and oldest pids, the rest counted. `overflow` names
-/// folded images past the group bound (merged path only); `dropped`
+/// the folded past-the-bound counts (merged path only): images
+/// with their call bound, or — when refreshes of folded images
+/// added calls with no new image — the calls alone; `dropped`
 /// counts saturation-dropped images. `None` when there is nothing
 /// to name.
 fn render_ranked_exe_groups(
@@ -4468,12 +4473,26 @@ fn render_ranked_exe_groups(
             if group.calls == 1 { "" } else { "s" },
         ));
     }
-    if let Some((images, calls)) = overflow.filter(|(images, _)| *images > 0) {
-        parts.push(format!(
-            "{images} more image{} past the exe-group bound ({calls} call{})",
-            if images == 1 { "" } else { "s" },
-            if calls == 1 { "" } else { "s" },
-        ));
+    match overflow {
+        Some((images, calls)) if images > 0 => {
+            parts.push(format!(
+                "{images} more image{} past the exe-group bound ({calls} call{})",
+                if images == 1 { "" } else { "s" },
+                if calls == 1 { "" } else { "s" },
+            ));
+        }
+        // A calls-only overflow: re-witnessed folded images past
+        // the re-witness window add calls with no new image. Their
+        // calls stay counted with the overflow; name them, never
+        // drop them.
+        Some((0, calls)) if calls > 0 => {
+            parts.push(format!(
+                "{calls} more call{} past the exe-group bound (refresh{} of folded images)",
+                if calls == 1 { "" } else { "s" },
+                if calls == 1 { "" } else { "es" },
+            ));
+        }
+        _ => {}
     }
     let hidden = groups
         .iter()

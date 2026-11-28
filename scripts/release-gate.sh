@@ -8,9 +8,10 @@
 # OUTDIR/<step>.log and writing a machine-readable OUTDIR/result.json
 # verdict. The verdict never trusts an exit code alone: every
 # "test result:" line of each test step is parsed, and the gate fails on
-# any failure, any empty run, or any test target without a result line.
-# The first failing step stops the gate (fail fast); result.json then
-# holds the steps that ran.
+# any failure, any empty run, or any test target without a result line;
+# the fmt step's log is likewise refused on any reported diff or
+# crashed-renderer marker even at exit 0. The first failing step stops
+# the gate (fail fast); result.json then holds the steps that ran.
 #
 # Cargo always runs through "mise exec -- ./scripts/cargo.sh +<release>"
 # (release Rust version from .release-rust-version), with
@@ -115,6 +116,46 @@ verdict_test_log() {
     return 0
 }
 
+# verdict_fmt_log <log>: 0 when the fmt log proves a clean run — no
+# reported diff and no crashed renderer, even when the step exited 0
+# (rustfmt once aborted mid-diff yet the status came back 0). The two
+# markers mirror the hosted lint fmt step in
+# .github/workflows/ci.yml; keep them in sync. Sets the VERDICT_*
+# totals to zero for result.json either way. Pure: reads the log,
+# reports to stderr, never writes to the log.
+verdict_fmt_log() {
+    local log
+    log=$1
+    VERDICT_PASSED=0
+    VERDICT_FAILED=0
+    VERDICT_IGNORED=0
+    if [ ! -f "$log" ]; then
+        echo "release-gate: fmt verdict: missing log $log" >&2
+        return 1
+    fi
+    if grep -q '^Diff in ' "$log"; then
+        echo "release-gate: fmt verdict: $log reports a diff" >&2
+        return 1
+    fi
+    if grep -q '^memory allocation of .* bytes failed$' "$log"; then
+        echo "release-gate: fmt verdict: $log reports a crashed renderer" >&2
+        return 1
+    fi
+    return 0
+}
+
+# verdict_step_log <kind> <log>: the log verdict for a gate step of
+# <kind>. kind=test parses the test totals, kind=fmt applies the fmt
+# output verdict; any other kind carries no log verdict and the
+# step's exit status alone decides.
+verdict_step_log() {
+    case $1 in
+        test) verdict_test_log "$2" ;;
+        fmt) verdict_fmt_log "$2" ;;
+        *) return 0 ;;
+    esac
+}
+
 expect_accept() {
     if verdict_test_log "$1" 2>/dev/null; then
         return 0
@@ -131,12 +172,29 @@ expect_reject() {
     return 0
 }
 
+expect_step_accept() {
+    if verdict_step_log "$1" "$2" 2>/dev/null; then
+        return 0
+    fi
+    echo "self-test FAIL: $3 unexpectedly rejected" >&2
+    exit 1
+}
+
+expect_step_reject() {
+    if verdict_step_log "$1" "$2" 2>/dev/null; then
+        echo "self-test FAIL: $3 unexpectedly accepted" >&2
+        exit 1
+    fi
+    return 0
+}
+
 self_test_cleanup() {
     rm -rf "$SELF_TEST_WORK"
 }
 
 self_test() {
     local work clean zero failed missing empty doctest stray
+    local fmt_clean fmt_diff fmt_crash fmt_kind
     ensure_gate_tmpdir
     work=$(mktemp -d "$GATE_TMPDIR/release-gate-selftest-XXXXXX")
     SELF_TEST_WORK=$work
@@ -186,6 +244,49 @@ self_test() {
         echo 'note: quarantined probe marked FAILED upstream'
     } >"$stray"
     expect_reject "$stray" stray-failed-token
+    # The fmt step must register a verdict-bearing kind: as kind
+    # `other` its log is never inspected and an exit-0 status-loss
+    # (diffs printed, rustfmt crashed) greens the gate.
+    PROFILES=(default)
+    fmt_kind=
+    probe_fmt_kind() {
+        if [ "$1" = "fmt" ]; then fmt_kind=$2; fi
+    }
+    for_each_step probe_fmt_kind
+    if [ "$fmt_kind" != "fmt" ]; then
+        echo "self-test FAIL: fmt step kind is '$fmt_kind', want 'fmt'" >&2
+        exit 1
+    fi
+    # Fmt log verdict fixtures in the gate's own log shape: the fmt
+    # verdict refuses diff and crash markers even at exit 0 (the c6
+    # status-loss class), while other kinds carry no log verdict.
+    fmt_clean=$work/fmt-clean.log
+    {
+        echo '=== release-gate step fmt start 2026-11-28T00:00:00Z ==='
+        echo '+ TMPDIR=/tmp/gate CARGO_BUILD_JOBS=4 mise exec -- ./scripts/cargo.sh +1.99.1 fmt --all -- --check'
+        echo '=== release-gate step fmt end 2026-11-28T00:00:01Z exit 0 seconds 1 ==='
+    } >"$fmt_clean"
+    expect_step_accept fmt "$fmt_clean" fmt-clean
+    fmt_diff=$work/fmt-diff.log
+    {
+        echo '=== release-gate step fmt start 2026-11-28T00:00:00Z ==='
+        echo '+ TMPDIR=/tmp/gate CARGO_BUILD_JOBS=4 mise exec -- ./scripts/cargo.sh +1.99.1 fmt --all -- --check'
+        echo 'Diff in src/foo.rs at line 1:'
+        echo '-fn old() {}'
+        echo '+fn new() {}'
+        echo '=== release-gate step fmt end 2026-11-28T00:00:01Z exit 0 seconds 1 ==='
+    } >"$fmt_diff"
+    expect_step_reject fmt "$fmt_diff" fmt-diff-at-exit-zero
+    fmt_crash=$work/fmt-crash.log
+    {
+        echo '=== release-gate step fmt start 2026-11-28T00:00:00Z ==='
+        echo '+ TMPDIR=/tmp/gate CARGO_BUILD_JOBS=4 mise exec -- ./scripts/cargo.sh +1.99.1 fmt --all -- --check'
+        echo 'memory allocation of 23341420440 bytes failed'
+        echo '=== release-gate step fmt end 2026-11-28T00:00:01Z exit 0 seconds 1 ==='
+    } >"$fmt_crash"
+    expect_step_reject fmt "$fmt_crash" fmt-crash-at-exit-zero
+    expect_step_accept other "$fmt_diff" other-kind-carries-no-verdict
+    expect_step_accept test "$clean" test-kind-dispatches
     rm -rf "$work"
     SELF_TEST_WORK=
     trap - EXIT
@@ -208,7 +309,7 @@ display_cmd() {
 for_each_step() {
     local callback profile
     callback=$1
-    "$callback" fmt other fmt --all -- --check || return 1
+    "$callback" fmt fmt fmt --all -- --check || return 1
     for profile in "${PROFILES[@]}"; do
         if [ "$profile" = "wide" ]; then
             "$callback" "check-$profile" other check --locked --offline -p p11scope --all-targets --features "$WIDE_FEATURE" "${TARGET_ARGS[@]}" || return 1
@@ -256,9 +357,9 @@ run_step() {
     if [ "$code" -ne 0 ]; then
         step_ok=0
     fi
-    if [ "$kind" = "test" ]; then
+    if [ "$kind" = "test" ] || [ "$kind" = "fmt" ]; then
         set +e
-        verdict_test_log "$log"
+        verdict_step_log "$kind" "$log"
         verdict_code=$?
         set -e
         passed=$VERDICT_PASSED
@@ -266,9 +367,9 @@ run_step() {
         ignored=$VERDICT_IGNORED
         if [ "$verdict_code" -ne 0 ]; then
             step_ok=0
-            echo "release-gate: test totals for $name: passed=$passed failed=$failed ignored=$ignored verdict=FAIL" >>"$log"
+            echo "release-gate: $kind totals for $name: passed=$passed failed=$failed ignored=$ignored verdict=FAIL" >>"$log"
         else
-            echo "release-gate: test totals for $name: passed=$passed failed=$failed ignored=$ignored verdict=PASS" >>"$log"
+            echo "release-gate: $kind totals for $name: passed=$passed failed=$failed ignored=$ignored verdict=PASS" >>"$log"
         fi
     fi
     printf -v row '{"name":"%s","exit":%d,"seconds":%d,"test_totals":{"passed":%d,"failed":%d,"ignored":%d}}' \

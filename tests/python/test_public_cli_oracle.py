@@ -1192,8 +1192,10 @@ class RunnerNoiseTests(unittest.TestCase):
         # for the processes the test spawns, so the first skip is the
         # test-attributable share and every further closed deferral
         # must fit inside the ambient processes the harness census
-        # observed alive at cell start. Two closed skips with five
-        # ambient processes qualify; the detail names the bound.
+        # observed alive before the workload started. Two closed
+        # skips with five ambient processes qualify (the four
+        # baselined workload children are excluded, not counted);
+        # the detail names the bound.
         def mutate(d, l, r):
             d["evidence"]["skipped"] = [
                 {"name": "discovery subject", "reason": "discovery unavailable"},
@@ -1206,10 +1208,14 @@ class RunnerNoiseTests(unittest.TestCase):
         self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
         self.assertIn("multi_skip_bound extra=1 ambient=5", result["detail"])
 
-    def test_multiskip_bound_sterile_extra_fails_on_mt_system(self):
-        # Bound twin: a sterile guest (no ambient processes alive at
-        # cell start) leaves no room for a second skip, so the extra
-        # test-spawned-shaped skip still fails strict.
+    def test_multiskip_bound_workload_children_are_not_ambient(self):
+        # Killing twin: the harness baselines the workload's own four
+        # children (forked before READY), but they are never ambient:
+        # ambient means alive before the workload started. With zero
+        # genuine ambient processes, a second skip still fails strict
+        # even though four workload children sit in the baseline. A
+        # bound that counts the children passes this cell and fails
+        # this twin.
         def mutate(d, l, r):
             d["evidence"]["skipped"] = [
                 {"name": "discovery subject", "reason": "discovery unavailable"},
@@ -1219,6 +1225,43 @@ class RunnerNoiseTests(unittest.TestCase):
                 "status": "lossy", "causes": ["skipped"]}
             d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
         result = self.run_case_mt_system(mutate, want=1, census=ambient_census(0))
+        self.assertIn("lossy or unknown observation gap class",
+                      result["detail"])
+
+    def test_multiskip_bound_duplicate_baseline_row_fails_closed(self):
+        # Anti-inflation: the baseline is a snapshot with one row per
+        # live pid, so a repeated row is corruption and the census
+        # proves no bound. Counting the repeat would admit the extra
+        # skip; failing closed refuses it.
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        census = ambient_census(2) + json.dumps(
+            {"type": "baseline", "pid": 1000, "ppid": 1, "pgrp": 1000,
+             "session": 1000, "flags": 0, "starttime": 2}) + "\n"
+        result = self.run_case_mt_system(mutate, want=1, census=census)
+        self.assertIn("lossy or unknown observation gap class",
+                      result["detail"])
+
+    def test_multiskip_bound_late_foreign_is_not_ambient(self):
+        # The ruling's second clause: any process born after the
+        # workload started is never ambient, even a foreign one. One
+        # late foreign row plus zero pre-existing ambient leaves no
+        # room for a second skip.
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate, want=1, census=ambient_census(0, late=1))
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
 
@@ -2663,22 +2706,35 @@ def burst_census(*, ambient=0, workload_tree=(), observer_tree=(), baseline_exit
     return text
 
 
-def ambient_census(count, *, launched=123):
+def ambient_census(count, *, launched=123, late=0):
     """Synthetic mt-system census with exactly `count` ambient user
-    processes plus the workload itself: header bound to the launched
-    pid, one baseline row per process, and the capturing/settled
-    markers the bound requires. Exits and the trailer are omitted;
-    the multi-skip bound reads baselines and markers only."""
+    processes plus the workload itself and its four children (the
+    ledger's MT_SYSTEM_CHILDREN, forked before READY as mt_fork
+    does, so the harness baselines them): header bound to the
+    launched pid, one baseline row per process, and the
+    capturing/settled markers the bound requires. Ambient rows
+    predate the workload root; `late` extra foreign rows are born
+    after it and are never ambient. Exits and the trailer are
+    omitted; the multi-skip bound reads baselines and markers only."""
     rows = [{"type": "header", "schema": "p11scope/system-cell-census/v1",
              "workload_pid": launched, "poll_ms": 5,
              "census_start_mono_ns": 0}]
     rows.append({"type": "baseline", "pid": launched, "ppid": 100,
                  "pgrp": 100, "session": 100, "flags": 0, "starttime": 11})
+    for child in MT_SYSTEM_CHILDREN:
+        rows.append({"type": "baseline", "pid": child, "ppid": launched,
+                     "pgrp": 100, "session": 100, "flags": 0,
+                     "starttime": 12 + child - MT_SYSTEM_CHILDREN[0]})
     for index in range(count):
         pid = 1000 + index
         rows.append({"type": "baseline", "pid": pid, "ppid": 1,
                      "pgrp": pid, "session": pid, "flags": 0,
                      "starttime": 2 + index})
+    for index in range(late):
+        pid = 2000 + index
+        rows.append({"type": "baseline", "pid": pid, "ppid": 1,
+                     "pgrp": pid, "session": pid, "flags": 0,
+                     "starttime": 30 + index})
     rows.append({"type": "marker", "name": "capturing", "seen_mono_ns": 10})
     rows.append({"type": "marker", "name": "settled", "seen_mono_ns": 20})
     return "\n".join(json.dumps(row) for row in rows) + "\n"

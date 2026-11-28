@@ -3214,11 +3214,11 @@ fn provider_mechanism_line_contract_states_the_optional_name() {
     );
 }
 
-/// Mechanism rows sort by (slot, mechanism, caller): with caller
-/// c0 on mechanism 2 and caller c1 on mechanism 1 in one slot, the
-/// mechanism-1 row leads. Different pairs share nothing, so neither
-/// row names its caller. Insertion is deliberately scrambled: the
-/// order is the sort's, never the ingest's.
+/// Output twins for the provider row contract (schema Text bullet):
+/// with caller c0 on mechanism 2 and caller c1 on mechanism 1 in
+/// one slot, the mechanism-1 row leads and neither row names its
+/// caller. Insertion is deliberately scrambled: the order is the
+/// sort's, never the ingest's.
 #[test]
 fn provider_mechanism_rows_sort_by_slot_mechanism_caller() {
     let mut presentation = provider_presentation();
@@ -3268,8 +3268,9 @@ fn provider_mechanism_rows_sharing_a_pair_name_their_caller() {
     );
 }
 
-/// Token rows sort by (slot, caller): rows sharing a slot name
-/// their caller, a lone slot stays bare.
+/// Output twins for the token half of the row contract: three rows
+/// across two slots render slot-ordered with per-slot caller marks;
+/// a lone slot stays bare.
 #[test]
 fn provider_token_rows_sort_by_slot_caller_with_slot_suffixes() {
     let mut presentation = provider_presentation();
@@ -3297,39 +3298,80 @@ fn provider_token_rows_sort_by_slot_caller_with_slot_suffixes() {
     );
 }
 
-/// The `render_provider_info_rows` rustdoc states the row contract
-/// exactly as rendered: token order, mechanism order, the line
-/// grammar with its optional name, and the per-kind caller-suffix
-/// rule. The stale order phrase must not return.
+/// The row contract lives in exactly one place: the schema Text
+/// bullet. Both provider-text rustdocs point at it; no source
+/// comment anywhere else restates the rule. This pin file is the
+/// check itself, so it is exempt from the scan and must name the
+/// rule to check it.
 #[test]
-fn provider_row_contract_rustdoc_states_order_and_suffixes() {
+fn provider_row_contract_lives_only_in_schema() {
     const SRC: &str = include_str!("present.rs");
-    let flat = SRC
-        .split_whitespace()
-        .filter(|token| *token != "///")
-        .collect::<Vec<_>>()
-        .join(" ");
-    assert!(
-        flat.contains(
-            "Token rows sort by (slot, caller); mechanism rows by (slot, mechanism, caller)."
-        ),
-        "the rustdoc states both row orders"
+    const POINTER: &str = "Row contract: `docs/schema/inventory-v1.md` provider-observations Text bullet.";
+    assert_eq!(
+        SRC.matches(POINTER).count(),
+        2,
+        "both provider-text rustdocs point at the schema bullet"
     );
+    const PHRASES: [&str; 7] = [
+        "sort by (slot",
+        "module name their caller",
+        "(slot, mechanism, caller)",
+        "caller[, mechanism]",
+        "pair is shared",
+        "pair name theirs",
+        "name their caller when",
+    ];
+    const MARKERS: [&str; 6] = ["///", "//", "//!", "/*", "*/", "/**"];
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut stack = vec![
+        root.join("src"),
+        root.join("crates"),
+        root.join("tests"),
+        root.join("examples"),
+        root.join("build_support"),
+    ];
+    let mut files = vec![root.join("build.rs")];
+    while let Some(dir) = stack.pop() {
+        let entries = std::fs::read_dir(&dir)
+            .unwrap_or_else(|_| panic!("row-contract scan reads {}", dir.display()));
+        for entry in entries {
+            let entry = entry.expect("row-contract scan reads an entry");
+            let path = entry.path();
+            if path.is_dir() {
+                let name = entry.file_name();
+                if name == "target" || name == ".git" {
+                    continue;
+                }
+                stack.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs")
+                && !path.ends_with("src/inventory/present_key_ops_tests.rs")
+            {
+                files.push(path);
+            }
+        }
+    }
     assert!(
-        flat.contains(
-            "Mechanism rows read `mechanism 0x<id> slot <N>: limits <min>-<max>, flags 0x<flags>` with ` (<name>)` after the id when the id is known (bare hex otherwise, never a guessed name)."
-        ),
-        "the rustdoc states the line grammar with its optional name"
+        !files.is_empty(),
+        "the row-contract scan covers source files"
     );
+    let mut hits = Vec::new();
+    for path in &files {
+        let text = std::fs::read_to_string(path)
+            .unwrap_or_else(|_| panic!("row-contract scan reads {}", path.display()));
+        let flat = text
+            .split_whitespace()
+            .filter(|token| !MARKERS.contains(token))
+            .collect::<Vec<_>>()
+            .join(" ");
+        for phrase in PHRASES {
+            if flat.contains(phrase) {
+                hits.push(format!("{}: {phrase}", path.display()));
+            }
+        }
+    }
     assert!(
-        flat.contains(
-            "Token rows sharing a slot within the module name their caller; mechanism rows sharing a (slot, mechanism) pair name theirs (`(caller cN)`)."
-        ),
-        "the rustdoc states both caller-suffix rules"
-    );
-    assert!(
-        !flat.contains("caller[, mechanism]"),
-        "the stale order phrase must not return"
+        hits.is_empty(),
+        "rule restatements outside the schema contract: {hits:?}"
     );
 }
 

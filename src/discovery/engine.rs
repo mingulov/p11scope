@@ -24836,13 +24836,23 @@ impl Engine {
                         self.record_pending_loader_scan_end(
                             "a deferred loader memory scan was unresolved at expected process exit",
                         );
-                        required_complete = false;
-                        continue;
+                    } else {
+                        // No single view's scan aborts the capture (data
+                        // always): a live target the scan could not read is
+                        // a counted loss, like every member-scan site. The
+                        // scan error rides on diagnostics for triage, never
+                        // as a fatal.
+                        if crate::run::capture_diagnostics_on() {
+                            eprintln!(
+                                "p11scope: deferred loader scan failed (counted loss): {error:#}"
+                            );
+                        }
+                        self.record_pending_loader_scan_loss(
+                            "a deferred loader memory scan remained unresolved after its one bounded fallback attempt",
+                        );
                     }
-                    self.record_pending_loader_scan_loss(
-                        "a deferred loader memory scan remained unresolved after its one bounded fallback attempt",
-                    );
-                    return Err(error);
+                    required_complete = false;
+                    continue;
                 }
             }
         }

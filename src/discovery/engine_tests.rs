@@ -31276,6 +31276,35 @@ fn deferred_loader_scan_failed_for_pin_live_zombie_is_exit_only_not_fatal() {
     );
 }
 
+/// Member scan robustness (v072-capture-handback): a deferred loader
+/// memory scan that fails for a live target is a counted loss, never a
+/// capture-fatal error. No single view's scan aborts the capture (data
+/// always); the batch already contains record-dispatch failures, and the
+/// deferred fallback matches it.
+#[test]
+fn deferred_loader_scan_failed_for_live_target_is_loss_not_fatal() {
+    let (_fixture, mut engine, _context, mut record, mut session) = armed_seed_route(1);
+    record.announced_count = 1;
+    apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
+    assert_eq!(engine.pending_loader_scans.len(), 1);
+    // The target stays alive (no kill): the forced failure models a live
+    // target the scan could not read (transient /proc pressure).
+    engine.fail_next_loader_memory_scan = true;
+    let truncated_before = engine.discovery_truncated;
+    let exit_before = engine.capture_facts().exit_ended_truncations();
+
+    let outcome = apply_ordinary_batch(&mut engine, &mut session, Vec::new())
+        .expect("a live target's deferred scan failure must not abort the capture");
+    assert!(!outcome.required_complete);
+    assert!(engine.pending_loader_scans.is_empty());
+    assert!(engine.discovery_truncated > truncated_before);
+    assert_eq!(
+        engine.capture_facts().exit_ended_truncations(),
+        exit_before,
+        "a live failure is loss, not exit-only"
+    );
+}
+
 /// R57 boundary fixture: both subjects have the same vendor factory and
 /// no standard PKCS#11 exports. Only one returns a real sparse table. Its
 /// private callback executes three times before the target is ended.

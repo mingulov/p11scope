@@ -332,11 +332,13 @@ def _call_write_effects(consumer, state, pc, facts=None, bounds=None):
     Helper calls: allowlisted IDs write no caller stack; map
     writers (0x2/0x3) may still write owned rows, so they are
     owned-unknown, while the other allowlisted IDs are
-    owned-clean. Buffer helpers invalidate ALL stack provenance
-    (loop rule, even fully resolved); their event side stays
-    clean only for a resolved non-event destination, and their
-    owned side resolves per effect. Every other ID is unknown
-    everywhere. A ring reserve into EVENTS resets event tracking.
+    owned-clean. Buffer helpers (and callee buffer effects)
+    kill ONLY [base, base+size) when the base is fully
+    resolved and the size is a non-negative constant within
+    the page cap (half-open exact; size 0 kills nothing);
+    any other shape kills all reachable facts. Every other
+    ID is unknown everywhere. A ring reserve into EVENTS
+    resets event tracking.
     Internal calls: memset resolves its length operand against
     its destination domain (unknown size or base fails closed);
     return-side tail fills with their boundary destination
@@ -351,9 +353,10 @@ def _call_write_effects(consumer, state, pc, facts=None, bounds=None):
     analyses with full facts refine absent stack/owned args
     through the may-hold walks, same fail-closed direction;
     event has no established walk and always fails closed).
-    Sizes: a positive constant at or below a page resolves
-    precisely; zero, negative, huge, or non-constant sizes are
-    unknown size. Result-typed bases (unresolved maps) may be
+    Sizes: a non-negative constant at or below a page resolves
+    precisely (size 0 writes nothing); negative, huge, or
+    non-constant sizes are unknown size. Result-typed bases
+    (unresolved maps) may be
     START, so they are owned-unknown; entry-context arg bases
     are owned-unknown while context-0 is clean. Disjoint-domain
     and dead-scalar bases reuse the established gated tag sets.
@@ -390,13 +393,13 @@ def _call_write_effects(consumer, state, pc, facts=None, bounds=None):
 def _effect_size_valid(size):
     """Whether a runtime byte count resolves precisely.
 
-    Positive constants at or below a page are exact; zero,
-    negative, huge, or non-constant sizes are unknown size and
-    fail closed. Table widths are audited constants, not runtime
-    sizes, and never reach this check.
+    Non-negative constants at or below a page are exact (size
+    0 writes nothing); negative, huge, or non-constant sizes
+    are unknown size and fail closed. Table widths are audited
+    constants, not runtime sizes, and never reach this check.
     """
     return (size is not None and size[0] == "constant"
-            and 0 < size[1] <= _EFFECT_SIZE_CAP)
+            and 0 <= size[1] <= _EFFECT_SIZE_CAP)
 
 
 def _resolve_effect_base(fact):
@@ -568,6 +571,8 @@ def _memset_write_effects(consumer, state, pc, facts):
             return ("clean", "unknown", "clean")
         return ("clean", "clean", "unknown")
     extent = size[1]
+    if extent == 0:
+        return ("clean", "clean", "clean")
     if domain == "stack":
         return (("forget", frozenset({(at, at + extent)})), "clean", "clean")
     if domain == "event":
@@ -613,11 +618,10 @@ def _map_write_owned(state, text):
 def _buffer_write_effects(consumer, state, pc, facts):
     """Resolve one buffer-helper (r1, r2-byte) call.
 
-    The loop rule: every buffer helper invalidates ALL stack
-    provenance, even fully resolved. The event side stays clean
-    only for a resolved non-event destination (an event
-    destination fails closed: no precise event carve-out). The
-    owned side resolves per effect.
+    Ruling precision: a fully resolved base with a valid size
+    kills ONLY [base, base+size) in its domain (half-open
+    exact; size 0 kills nothing); any other shape kills all
+    reachable facts.
     """
     base, size = state.get("r1"), state.get("r2")
     if base is None:
@@ -626,16 +630,25 @@ def _buffer_write_effects(consumer, state, pc, facts):
     domain, at = _resolve_effect_base(base)
     if domain == "unknown":
         return ("unknown", "unknown", "unknown")
-    event = "clean" if domain != "event" else "unknown"
+    if domain == "clean":
+        return ("clean", "clean", "clean")
     if domain == "owned" and at is None:
-        return ("unknown", event, "unknown")
-    if domain != "owned":
-        return ("unknown", event, "clean")
+        return ("clean", "clean", "unknown")
     if not _effect_size_valid(size):
-        return ("unknown", event, "unknown")
-    begin, off = at
+        if domain == "stack":
+            return ("unknown", "clean", "clean")
+        if domain == "event":
+            return ("clean", "unknown", "clean")
+        return ("clean", "clean", "unknown")
     extent = size[1]
-    return ("unknown", event,
+    if extent == 0:
+        return ("clean", "clean", "clean")
+    if domain == "stack":
+        return (("forget", frozenset({(at, at + extent)})), "clean", "clean")
+    if domain == "event":
+        return ("clean", ("forget", frozenset({(at, at + extent)})), "clean")
+    begin, off = at
+    return ("clean", "clean",
             ("forget", frozenset({(begin, off, off + extent)})))
 
 
@@ -769,23 +782,28 @@ class Consumer:
                         del state[key]
             elif stack != "clean":
                 for lo, hi in stack[1]:
-                    forget_stack(state, lo, hi - lo)
+                    if lo < hi:
+                        forget_stack(state, lo, hi - lo)
             if event == "unknown":
                 state.pop(("event_slot",), None)
             elif event != "clean":
                 for lo, hi in event[1]:
-                    forget_event_slot(state, lo, hi - lo)
+                    if lo < hi:
+                        forget_event_slot(state, lo, hi - lo)
             if owned == "unknown":
                 forget_owned(state)
             elif owned != "clean":
                 for begin, lo, hi in owned[1]:
-                    forget_owned(state, begin, lo, hi - lo)
+                    if lo < hi:
+                        forget_owned(state, begin, lo, hi - lo)
             if stack == "unknown":
                 for key in list(state):
                     if isinstance(key, tuple) and key[0] == "seed_marker":
                         del state[key]
             elif stack != "clean":
                 for lo, hi in stack[1]:
+                    if lo >= hi:
+                        continue
                     for key in list(state):
                         if isinstance(key, tuple) and key[0] == "seed_marker" \
                                 and key[1] < hi and lo < key[1] + 8:
@@ -795,7 +813,7 @@ class Consumer:
             elif event != "clean":
                 lo_region, hi_region = _EVENT_USER_TYPE_REGION
                 for lo, hi in event[1]:
-                    if lo < hi_region and lo_region < hi:
+                    if lo < hi and lo < hi_region and lo_region < hi:
                         state.pop(("event_user_type",), None)
                         break
             for index in range(6):
@@ -5859,7 +5877,7 @@ def _gated_owned_verdict(owned, begin, pc, who, refs):
         if lo < 0 or hi > _GATED_ROW_CAP:
             return (True, [f"{pc}: {who} owned range "
                             f"off={lo:#x} end={hi:#x} leaves the row"])
-        if lo < _GATED_WORD_HI and _GATED_WORD_LO < hi:
+        if lo < hi and lo < _GATED_WORD_HI and _GATED_WORD_LO < hi:
             overlap = True
     if not overlap:
         return (False, [])

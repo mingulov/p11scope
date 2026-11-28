@@ -87,9 +87,10 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                           "listed owned effect killed disjoint words")
 
     def test_owned_bad_size_kills(self):
-        # Unknown size is unknown size: negative, zero, huge and
+        # Unknown size is unknown size: negative, huge and
         # register sizes kill every overlapping owned fact.
-        for size in (("constant", -8), ("constant", -1), ("constant", 0)):
+        # Size 0 writes nothing and keeps facts (ruling).
+        for size in (("constant", -8), ("constant", -1)):
             with self.subTest(size=size):
                 for helper in ("call 0x70", "call 0x72"):
                     made = consumer("_OwnedCaller", helper)
@@ -125,10 +126,9 @@ class TestCentralCallWriteEffects(unittest.TestCase):
         self.assertNotIn(("owned_word", 77, 0, 8), after,
                          "memset with absent dst kept owned facts")
 
-    def test_buffer_kills_all_stack(self):
-        # Loop rule: every buffer helper invalidates ALL stack
-        # provenance, even with a fully resolved destination and a
-        # constant size. No precise buffer carve-out survives.
+    def test_buffer_kills_exactly_footprint(self):
+        # Ruling precision (replaces the loop rule): a resolved
+        # buffer kills ONLY its footprint; disjoint cells survive.
         for helper in ("call 0x4", "call 0x70", "call 0x71", "call 0x72",
                        "call 0x73"):
             with self.subTest(helper=helper):
@@ -140,8 +140,8 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                 after = made.step(1, state)
                 self.assertNotIn(("stack", -64, 8), after,
                                  f"{helper} kept the overlapping cell")
-                self.assertNotIn(("stack", -128, 8), after,
-                                 f"{helper} kept a disjoint cell")
+                self.assertIn(("stack", -128, 8), after,
+                              f"{helper} killed a disjoint cell")
 
     def test_buffer_byte_boundaries_kill_exactly_footprint(self):
         # Ruling: a resolved buffer kills ONLY [base, base+size)
@@ -186,10 +186,11 @@ class TestCentralCallWriteEffects(unittest.TestCase):
         with self.subTest(size="cap"):
             after = run("call 0x70", ("stack", -64),
                         ("constant", 0x1000),
-                        {below: ("constant", 1),
+                        {("stack", -64, 8): ("constant", 1),
                          ("owned_word", 77, 0, 8): ("scalar", 6, 64),
                          ("event_slot",): ("low", ("uprobe", "synth"))})
-            self.assertNotIn(below, after, "cap footprint survived")
+            self.assertNotIn(("stack", -64, 8), after,
+                             "cap footprint survived")
             self.assertIn(("owned_word", 77, 0, 8), after,
                           "cap-precise stack write killed owned")
             self.assertIn(("event_slot",), after,
@@ -250,9 +251,10 @@ class TestCentralCallWriteEffects(unittest.TestCase):
             self.assertIn(("event_slot",), made.step(1, state),
                           "disjoint event write killed the slot")
 
-    def test_seed_dies_at_unlisted_call_and_buffer(self):
+    def test_seed_mirrors_stack_verdicts_at_calls(self):
         # Seed markers mirror stack verdicts: an unlisted internal
-        # call with a frame argument and any buffer helper kill them.
+        # call with a frame argument kills them all, and a buffer
+        # kills overlapping seed while disjoint seed survives.
         with self.subTest(shape="unlisted internal call"):
             made = consumer("_SeedCaller", "call -0x1",
                             {1: "never_listed_xyz"}, helper=False)
@@ -263,11 +265,15 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                              "unlisted call kept seed markers")
         with self.subTest(shape="buffer helper"):
             made = consumer("_SeedCaller", "call 0x70")
-            state = {("seed_marker", -64): True, "r1": ("stack", -64),
+            state = {("seed_marker", -64): True,
+                     ("seed_marker", -128): True,
+                     "r1": ("stack", -64),
                      "r2": ("constant", 8), "r10": ("stack", 0)}
             after = made.step(1, state)
             self.assertNotIn(("seed_marker", -64), after,
-                             "buffer helper kept seed markers")
+                             "buffer helper kept overlapping seed")
+            self.assertIn(("seed_marker", -128), after,
+                          "buffer helper killed disjoint seed")
 
     def test_listed_effect_absent_arg_kills_event(self):
         # Event-absent args fail closed like stack-absent args: a

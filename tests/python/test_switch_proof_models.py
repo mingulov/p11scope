@@ -2027,12 +2027,8 @@ class SwitchProofModelTests(unittest.TestCase):
         self.assertEqual(
             CHECKER["_resolve_cycles"](arms), (("stack",),))
 
-    def test_buffer_resolved_disjoint_invalidates(self):
-        """A resolved buffer write invalidates every stack cell.
-
-        Loop rule (supersedes buffer precision): every buffer
-        helper kills ALL stack provenance, even fully resolved.
-        """
+    def test_buffer_resolved_disjoint_preserves(self):
+        """A resolved buffer write outside the slot preserves it."""
         consumer = caller_of(
             "r2 = 0x5",
             "*(u64 *)(r10 - 0x8) = r2",
@@ -2043,7 +2039,8 @@ class SwitchProofModelTests(unittest.TestCase):
             "exit",
         )
         facts = consumer.facts()
-        self.assertNotIn(("stack", -8, 8), facts[6])
+        self.assertEqual(facts[6].get(("stack", -8, 8)),
+                         ("constant", 5))
 
     def test_alu_shift_truth_table(self):
         """Absent-pre ALU defs compose their delta into arm offsets."""

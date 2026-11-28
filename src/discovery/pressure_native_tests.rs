@@ -1576,6 +1576,200 @@ fn freed_slot_wait_phase_classifies_typed_retirement_state() {
     }
 }
 
+/// Typed per-tick suffix census for one service tick (owner 3c): the
+/// live minted count and the arm count before and after, the widest
+/// per-view context load, and how many live contexts sit on non-owned
+/// views. Read side-effect-free from the engine; never from log text.
+#[derive(Debug, Clone, Copy)]
+struct SuffixTickCensus {
+    minted_before: usize,
+    minted_after: usize,
+    arms_before: u64,
+    arms_after: u64,
+    max_contexts_per_view: usize,
+    foreign_contexts: usize,
+}
+
+/// What one suffix tick did. Owner 3c recycled rearm is ordinary
+/// service, not a stall: the serviced prefix retires first, and once
+/// the 256-request rotation completes, further ticks rearm retired
+/// owned views through recycled loader slots. Whether rearm lands
+/// inside the fixed tick window depends on the host-speed-dependent
+/// per-tick prefix (wall-quantum-bound), so the verdict pins the
+/// causal shape, never a monotonic minted curve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SuffixTickVerdict {
+    /// The live set shrank: retirements outran any rearm.
+    Retired,
+    /// The live set held: an idle tick, or churn that netted flat.
+    Steady,
+    /// The live set grew through owned-only arming: every new live
+    /// context rode an arm attempt into a recycled slot.
+    Rearmed,
+}
+
+/// Classify one suffix tick from its typed census (owner 3c):
+/// foreign contexts and double-armed views fail at once (rearm is
+/// owned-only and single per view, like the checkpoint); minted
+/// growth without arming fails (contexts are never conjured — every
+/// new live context rode an arm attempt); anything else is ordinary
+/// FIFO service. Arm attempts without growth are allowed: attempts
+/// may fail, and only growth needs its causal witness.
+fn suffix_tick_verdict(census: SuffixTickCensus) -> Result<SuffixTickVerdict, &'static str> {
+    if census.foreign_contexts > 0 {
+        return Err("live loader contexts sit on non-owned views");
+    }
+    if census.max_contexts_per_view > 1 {
+        return Err("a view holds two loader contexts");
+    }
+    match census.minted_after.cmp(&census.minted_before) {
+        std::cmp::Ordering::Greater if census.arms_after > census.arms_before => {
+            Ok(SuffixTickVerdict::Rearmed)
+        }
+        std::cmp::Ordering::Greater => Err("minted contexts grew without arming"),
+        std::cmp::Ordering::Less => Ok(SuffixTickVerdict::Retired),
+        std::cmp::Ordering::Equal => Ok(SuffixTickVerdict::Steady),
+    }
+}
+
+/// Verdict-helper truth table on scripted censuses (owner 3c):
+/// retire and steady ticks pass with or without failed arm attempts;
+/// minted growth passes only with arming (the hosted Shape B rearm
+/// trace classifies Rearmed: the old monotonic pin failed it);
+/// foreign contexts, double-armed views and growth without arming
+/// fail, with check order pinned (foreign before double-arm before
+/// conjured growth).
+#[test]
+fn suffix_tick_verdict_classifies_typed_suffix_census() {
+    use SuffixTickVerdict::{Rearmed, Retired, Steady};
+    // (minted before/after, arms before/after, max per view, foreign, verdict)
+    type CensusRow = (
+        usize,
+        usize,
+        u64,
+        u64,
+        usize,
+        usize,
+        Result<SuffixTickVerdict, &'static str>,
+    );
+    let rows: &[CensusRow] = &[
+        // Hosted retire tick (Shape B tick 0, c7/triage2).
+        (256, 194, 256, 256, 1, 0, Ok(Retired)),
+        // Hosted rearm tick (Shape B tick 4: minted 3->24 with arming).
+        (3, 24, 256, 277, 1, 0, Ok(Rearmed)),
+        // Steady ticks, with and without failed arm attempts.
+        (61, 61, 267, 267, 1, 0, Ok(Steady)),
+        (256, 256, 256, 260, 1, 0, Ok(Steady)),
+        // Retirements plus failed arm attempts.
+        (10, 5, 300, 305, 1, 0, Ok(Retired)),
+        // Minimal owned rearm.
+        (100, 101, 400, 401, 1, 0, Ok(Rearmed)),
+        // Conjured growth: minted grew, arms flat.
+        (
+            24,
+            30,
+            277,
+            277,
+            1,
+            0,
+            Err("minted contexts grew without arming"),
+        ),
+        (
+            0,
+            5,
+            300,
+            300,
+            1,
+            0,
+            Err("minted contexts grew without arming"),
+        ),
+        // Double-armed views fail even with arming, on growth and retire.
+        (
+            200,
+            210,
+            256,
+            260,
+            2,
+            0,
+            Err("a view holds two loader contexts"),
+        ),
+        (
+            200,
+            190,
+            260,
+            260,
+            2,
+            0,
+            Err("a view holds two loader contexts"),
+        ),
+        // Foreign contexts fail, single or many.
+        (
+            200,
+            210,
+            256,
+            260,
+            1,
+            3,
+            Err("live loader contexts sit on non-owned views"),
+        ),
+        (
+            100,
+            101,
+            400,
+            401,
+            1,
+            1,
+            Err("live loader contexts sit on non-owned views"),
+        ),
+        // Check order: foreign wins over conjured growth, double-arm
+        // over conjured growth, and foreign over double-arm.
+        (
+            24,
+            30,
+            277,
+            277,
+            1,
+            2,
+            Err("live loader contexts sit on non-owned views"),
+        ),
+        (
+            24,
+            30,
+            277,
+            277,
+            2,
+            0,
+            Err("a view holds two loader contexts"),
+        ),
+        (
+            24,
+            30,
+            277,
+            277,
+            2,
+            2,
+            Err("live loader contexts sit on non-owned views"),
+        ),
+    ];
+    for (minted_before, minted_after, arms_before, arms_after, max_per_view, foreign, verdict) in
+        rows.iter().copied()
+    {
+        assert_eq!(
+            suffix_tick_verdict(SuffixTickCensus {
+                minted_before,
+                minted_after,
+                arms_before,
+                arms_after,
+                max_contexts_per_view: max_per_view,
+                foreign_contexts: foreign,
+            }),
+            verdict,
+            "minted={minted_before}->{minted_after} arms={arms_before}->{arms_after} \
+             max_per_view={max_per_view} foreign={foreign}"
+        );
+    }
+}
+
 /// Zero episode loss: no queue refusal, no dropped newcomer, and no
 /// request-queue or loader-arming loss entry. Discovery-informational
 /// skips (scope notes, ambient misses, cold-table notes) are expected
@@ -4133,17 +4327,24 @@ fn pressure_all_blocked_fail_control_selects_eligible() {
 /// attempts. No capacity reset at the deferral: all 256 contexts survive
 /// identical, views stay live, no retirements queued. The suffix then
 /// advances through ordinary service (FIFO progress): a bounded run of
-/// forced full ticks retires the serviced prefix, so minted contexts
-/// drain monotonically and scan work grows. Neither map convergence nor
-/// rearm is pinned there: at live-256 the post-retirement rescan
+/// forced full ticks scans the serviced prefix, so scan work grows and
+/// the live floor drops below the checkpoint. Map convergence is
+/// deliberately not pinned: at live-256 the post-retirement rescan
 /// systematically defers behind the tick quantum (the initial scan phase
 /// consumes it scan-until-expiry over the 256 refreshed views, and
 /// retirement detaches add wall-time, so every refilled request is
-/// retained while its contexts retire), and rearm is additionally
-/// impossible because phase 1 spent the 256 capture-lifetime loader IDs.
-/// Only progress, the sticky unfinished row and the head's eventual
-/// admission are pinned: the deferral leaves PARTIAL evidence, never
-/// loss. Admission needs a free view slot — at 256 resident views none
+/// retained while its contexts retire). Rearm is ordinary service, not
+/// a stall: once the rotation completes, further ticks rearm retired
+/// owned views through recycled loader slots (owner 3c — slots recycle
+/// under pressure with fresh incarnations; phase 1 spent the fresh IDs,
+/// never the slots). Whether rearm lands inside the fixed window
+/// depends on the host-speed-dependent per-tick prefix, so each suffix
+/// tick carries a typed verdict — retire, steady, or owned-only rearm
+/// (no foreign contexts, no double-armed view, growth only with
+/// arming) — instead of a monotonic minted shape. Only progress, the
+/// sticky unfinished row and the head's eventual admission are pinned:
+/// the deferral leaves PARTIAL evidence, never loss. Admission needs a
+/// free view slot — at 256 resident views none
 /// frees on its own, and the requestless head is P3-ineligible (the
 /// probe gates on a queued request) — so a kill-one leg sacrifices an
 /// owned child after the ledgers and the head admits through the
@@ -4569,15 +4770,21 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // rescan systematically defers (the initial scan phase consumes the
     // tick quantum scan-until-expiry over the 256 refreshed views, and
     // retirement detaches add wall-time, so refilled requests are
-    // retained while their contexts retire), and rearm is additionally
-    // impossible because phase 1 spent the 256 capture-lifetime loader
-    // IDs. The deterministic unit twin drains because its harness never
-    // expires the quantum; requiring convergence here pinned an
-    // unachievable state (0 of 256 refilled requests completed in 137s
-    // of ambient settling while 170 contexts retired). Progress is the
-    // serviced prefix advancing: each running tick scans and retires its
-    // next quantum-bound prefix, so minted contexts drain monotonically
-    // and scan work grows.
+    // retained while their contexts retire). Once the 256-request
+    // rotation completes, further ticks rearm retired owned views
+    // through recycled loader slots (owner 3c: slots recycle under
+    // pressure with fresh incarnations, never fresh IDs past 256).
+    // Whether rearm lands inside the fixed 8-tick window depends on
+    // the host-speed-dependent per-tick prefix, so minted growth is
+    // ordinary service here, never a stall: each tick carries a typed
+    // verdict (retire, steady, or owned-only rearm) instead of a
+    // monotonic minted shape. The deterministic unit twin drains
+    // because its harness never expires the quantum; requiring
+    // convergence here pinned an unachievable state (0 of 256 refilled
+    // requests completed in 137s of ambient settling while 170
+    // contexts retired). Progress is the serviced prefix advancing:
+    // each running tick scans its next quantum-bound prefix, so scan
+    // work grows and the live floor drops below the checkpoint.
     let minted_before_suffix = minted_ids(&engine).len();
     assert_eq!(
         minted_before_suffix, 256,
@@ -4590,6 +4797,8 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     let probation_before_suffix = engine.probationary_completions;
     let scans_before_suffix = engine.deep_scans;
     let mut minted_floor = minted_before_suffix;
+    let mut minted_prev = minted_before_suffix;
+    let mut arms_prev = engine.loader_arms;
     for tick in 0..8u32 {
         engine
             .drain_discovery_shallow(&mut session, true)
@@ -4598,13 +4807,40 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
             .service_backlog_quantum(&mut session)
             .unwrap_or_else(|error| panic!("{WHAT}: suffix service {tick} failed: {error:#}"));
         let minted_now = minted_ids(&engine).len();
-        assert!(
-            minted_now <= minted_floor,
-            "{WHAT}: service never un-retires (tick {tick}: {minted_now} > {minted_floor})"
-        );
-        minted_floor = minted_now;
+        let arms_now = engine.loader_arms;
+        // Per-tick census, read side-effect-free from typed engine
+        // state: the widest per-view context load and the live
+        // contexts on non-owned views. The head holds no view, so
+        // only the 256 owned providers may hold contexts.
+        let mut max_contexts_per_view = 0usize;
+        let mut foreign_contexts = 0usize;
+        for view in &engine.views {
+            let held = engine.loader_registry.ids_for_view(view.id()).len();
+            max_contexts_per_view = max_contexts_per_view.max(held);
+            if held > 0 && !owned.contains(&view.pid()) {
+                foreign_contexts += held;
+            }
+        }
+        let verdict = suffix_tick_verdict(SuffixTickCensus {
+            minted_before: minted_prev,
+            minted_after: minted_now,
+            arms_before: arms_prev,
+            arms_after: arms_now,
+            max_contexts_per_view,
+            foreign_contexts,
+        })
+        .unwrap_or_else(|reason| {
+            panic!(
+                "{WHAT}: suffix tick {tick}: {reason} \
+                 (minted {minted_prev}->{minted_now} arms {arms_prev}->{arms_now} \
+                 max_per_view={max_contexts_per_view} foreign={foreign_contexts})"
+            )
+        });
+        minted_floor = minted_floor.min(minted_now);
+        minted_prev = minted_now;
+        arms_prev = arms_now;
         println!(
-            "t8: {WHAT}: suffix tick {tick}: map={} minted={minted_now} scans={} truncated={} dropped={}",
+            "t8: {WHAT}: suffix tick {tick}: map={} minted={minted_now} arms={arms_now} verdict={verdict:?} scans={} truncated={} dropped={}",
             engine.refresh_queue.len(),
             engine.deep_scans,
             engine.discovery_truncated,
@@ -4650,11 +4886,11 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // suffix. The deferred head holds no queued request, hence the P3
     // probationary probe — which gates on one — never runs for it: no
     // view, no ticket, no loss, still the live newcomer every tick. The
-    // kill-one leg below frees a slot and proves the wait ends.
-    assert_eq!(
-        engine.loader_arms, 256,
-        "{WHAT}: the suffix arms nothing new"
-    );
+    // kill-one leg below frees a slot and proves the wait ends. No
+    // arm-count pin here: suffix arming is owned-only rearm through
+    // recycled slots (owner 3c), pinned per tick by the verdicts above
+    // (every rearmed context owned, single per view, riding an arm
+    // attempt), so the cumulative count legitimately grows past 256.
     assert!(
         engine.views.iter().all(|view| view.pid() != head_pid),
         "{WHAT}: the deferred head still holds no view at capacity"

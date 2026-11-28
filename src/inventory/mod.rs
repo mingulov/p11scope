@@ -2652,30 +2652,7 @@ fn run_with_terminal_budget(
     // the staged changed-identity gap; runs without pre-arm commit nothing
     // extra, and a pending publication still keeps its prior view.
     if stopped.is_none() {
-        let terminal_newcomers = driver.disclose_scan_terminal_newcomers();
-        // A scan seal that never seated would otherwise misread as
-        // "needs --manifest": disclose the terminal state, published
-        // with the same commit as the newcomers.
-        let unseated_seal = driver.disclose_unseated_scan_seal();
-        if driver.coordinator.has_prearm() {
-            let stop = driver.prearm_probe_stop.unwrap_or(false)
-                || capture_error.is_some()
-                || driver.coordinator.capture_failed();
-            let cause = if stop {
-                crate::render::PrearmWatchEnd::Stop
-            } else {
-                crate::render::PrearmWatchEnd::ScopeEnd
-            };
-            driver.coordinator.finish_prearm_watches(cause, None);
-            let _ = driver.commit(false);
-        } else if terminal_newcomers || unseated_seal {
-            let _ = driver.commit(false);
-        }
-    }
-    // A stalled pass-heap reclaim discloses on every lane before the
-    // final view commits it (N2).
-    if driver.coordinator.disclose_reclaim_stall() {
-        let _ = driver.commit(false);
+        driver.commit_scan_terminal_disclosures(capture_error.is_some());
     }
     let presentation =
         final_view_guarded(&driver, &stream_state, &scope_label, started_ns, now_ns());
@@ -4388,6 +4365,47 @@ impl ClassicDriver<'_> {
         // The counted short-lived gap stages beside the named disclosure.
         let counted = self.coordinator.note_short_lived_never_scanned();
         staged || counted
+    }
+
+    /// Publish one staged terminal disclosure. The scan tail shares
+    /// this step so every terminal commit handles failure the same
+    /// way; the subject names the disclosure being published.
+    fn commit_tail_disclosure(&mut self, _subject: &str) {
+        let _ = self.commit(false);
+    }
+
+    /// The scan tail's terminal commits, shared by the classic and
+    /// dashboard finals: close the pre-arm watches (or publish the
+    /// terminal newcomer/seal disclosures), then the reclaim-stall
+    /// disclosure. `capture_failed` is the run's capture error
+    /// verdict (an operator stop or failure ends `Stop`, a deadline
+    /// `ScopeEnd`); the frozen probe result is never re-read past
+    /// retirement.
+    fn commit_scan_terminal_disclosures(&mut self, capture_failed: bool) {
+        let terminal_newcomers = self.disclose_scan_terminal_newcomers();
+        // A scan seal that never seated would otherwise misread as
+        // "needs --manifest": disclose the terminal state, published
+        // with the same commit as the newcomers.
+        let unseated_seal = self.disclose_unseated_scan_seal();
+        if self.coordinator.has_prearm() {
+            let stop = self.prearm_probe_stop.unwrap_or(false)
+                || capture_failed
+                || self.coordinator.capture_failed();
+            let cause = if stop {
+                crate::render::PrearmWatchEnd::Stop
+            } else {
+                crate::render::PrearmWatchEnd::ScopeEnd
+            };
+            self.coordinator.finish_prearm_watches(cause, None);
+            self.commit_tail_disclosure("scan terminal prearm commit failed");
+        } else if terminal_newcomers || unseated_seal {
+            self.commit_tail_disclosure("scan terminal disclosure commit failed");
+        }
+        // A stalled pass-heap reclaim discloses on every lane before the
+        // final view commits it (N2).
+        if self.coordinator.disclose_reclaim_stall() {
+            self.commit_tail_disclosure("scan terminal reclaim commit failed");
+        }
     }
 
     /// One warning through a split display borrow (the stop
@@ -10726,31 +10744,10 @@ fn run_dashboard(
     // native lane already closed before its final commit. Frozen probe
     // plus failure, never a re-read; guarded lane-aware commit. The scan
     // tail also discloses post-pass newcomers, as on the classic path.
+    // The unseated-seal leg is a no-op today (the dashboard never arms
+    // the seal), but the shared finish stays correct if it ever does.
     if stopped.is_none() {
-        let terminal_newcomers = driver.disclose_scan_terminal_newcomers();
-        // A scan seal that never seated would otherwise misread as
-        // "needs --manifest" (a no-op today: the dashboard never arms
-        // the seal, but the finish stays correct if it ever does).
-        let unseated_seal = driver.disclose_unseated_scan_seal();
-        if driver.coordinator.has_prearm() {
-            let stop = driver.prearm_probe_stop.unwrap_or(false)
-                || capture_error.is_some()
-                || driver.coordinator.capture_failed();
-            let cause = if stop {
-                crate::render::PrearmWatchEnd::Stop
-            } else {
-                crate::render::PrearmWatchEnd::ScopeEnd
-            };
-            driver.coordinator.finish_prearm_watches(cause, None);
-            let _ = driver.commit(false);
-        } else if terminal_newcomers || unseated_seal {
-            let _ = driver.commit(false);
-        }
-    }
-    // A stalled pass-heap reclaim discloses on every lane before the
-    // final view commits it (N2).
-    if driver.coordinator.disclose_reclaim_stall() {
-        let _ = driver.commit(false);
+        driver.commit_scan_terminal_disclosures(capture_error.is_some());
     }
     let presentation =
         final_view_guarded(&driver, &stream_state, &scope_label, started_ns, now_ns());

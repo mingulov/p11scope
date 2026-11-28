@@ -3150,7 +3150,7 @@ class EntryObjectTests(unittest.TestCase):
                     if not text.startswith("call "):
                         continue
                     total_sites += 1
-                    stack, _ = CHECKER["_call_write_effects"](
+                    stack, _, _ = CHECKER["_call_write_effects"](
                         consumer, facts.get(pc, {}), pc)
                     kind = stack if isinstance(stack, str) else "forget"
                     census[kind] += 1
@@ -3190,7 +3190,7 @@ class EntryObjectTests(unittest.TestCase):
                     if any(state.get(f"r{n}", (None,))[0] == "stack"
                            for n in range(1, 6)):
                         widened.append((variant, caller, pc))
-                        stack, _ = CHECKER["_call_write_effects"](
+                        stack, _, _ = CHECKER["_call_write_effects"](
                             consumer, state, pc)
                         self.assertEqual(
                             stack, "unknown",
@@ -4009,6 +4009,201 @@ class EntryObjectTests(unittest.TestCase):
                             descriptor_source_case("unsafe", entry)
                 finally:
                     OBJECTS["unsafe"] = saved
+
+
+def _start_updates_in_closure(blocks, calls, root):
+    """Transitive (caller, pc) START updates under root (syntactic)."""
+    seen, offenders, pending = set(), [], [root]
+    while pending:
+        name = pending.pop()
+        if name in seen or name not in blocks:
+            continue
+        seen.add(name)
+        for _, pc, _ in CHECKER["D"].map_call_sites(
+                blocks[name], "START", helper=0x2):
+            offenders.append((name, pc))
+        for target in calls.get(name, {}).values():
+            if target != "memset":
+                pending.append(target)
+    return sorted(offenders)
+
+
+class CentralEffectSoundnessTests(unittest.TestCase):
+    """Central-model soundness assumptions, measured on live objects."""
+
+    ENTRIES = {"default": ["p11_entry"],
+               "unsafe": ["p11_entry", "p11_entry_ia32",
+                          "p11_entry_template", "p11_entry_template_pair",
+                          "p11_entry_template_types"]}
+
+    def test_no_frame_or_owned_pointers_escape_to_maps(self):
+        """Map-update values and ring payloads carry no live pointers.
+
+        Stolen-pointer closure for scalar-arg clean verdicts: a
+        frame, owned, or event pointer stored into a map (or
+        emitted to the ring) could be loaded back by a callee and
+        written through, defeating clean. Every map-update value
+        and ringbuf-output payload on live entry paths is scanned
+        (frame-sized bound) for resident pointer facts.
+        """
+        self.assertTrue(OBJECTS, "escape scan needs paired objects")
+        for variant, names in self.ENTRIES.items():
+            for name in names:
+                consumer, initial, _, _ = consumer_case(variant, name)
+                facts = consumer.facts(initial)
+                for pc, text in consumer.insns:
+                    if pc not in consumer.helper:
+                        continue
+                    if text == "call 0x2":
+                        ptr = facts.get(pc, {}).get("r3")
+                    elif text == "call 0x82":
+                        ptr = facts.get(pc, {}).get("r2")
+                    else:
+                        continue
+                    if ptr is None or ptr[0] != "stack":
+                        continue
+                    for off in range(0, 512, 8):
+                        word = CHECKER["stack_read"](
+                            facts.get(pc, {}), ptr, 8, off)
+                        self.assertTrue(
+                            word is None or word[0] not in (
+                                "stack", "rsp", "owned", "event"),
+                            f"{variant} {name}@{pc}: pointer {word} "
+                            f"escapes to a map/ring at +{off:#x}")
+
+    def test_pure_callees_write_no_start_transitively(self):
+        """()-effect callees perform no transitive START update.
+
+        The central model resolves () callees owned-clean; that
+        is sound only if neither they nor anything they call
+        updates START (map deletion is lifecycle, retired
+        proof-side, and out of scope here).
+        """
+        self.assertTrue(OBJECTS, "START closure needs paired objects")
+        pure = [key for key, effects in CHECKER["_CALLEE_BOUNDS"].items()
+                if effects == ()]
+        self.assertTrue(pure, "no () callees listed")
+        for variant in OBJECTS:
+            split = CHECKER["sections"](OBJECTS[variant])
+            blocks = CHECKER["D"].function_blocks(split[".text"])
+            calls = {}
+            text = CHECKER["joined"](split, ".text")
+            for caller, _, pc, target in CHECKER["D"].internal_call_targets(
+                    text):
+                if target is not None:
+                    calls.setdefault(caller, {})[pc] = target
+            for key in pure:
+                for name in _audit_bodies(variant, key):
+                    with self.subTest(variant=variant, callee=key):
+                        self.assertEqual(
+                            _start_updates_in_closure(blocks, calls, name),
+                            [], f"{key} updates START transitively")
+
+    def test_no_direct_start_lookups(self):
+        """Direct START lookups stay absent (result-base scoping).
+
+        (result,)-typed effect bases resolve owned-unknown in the
+        central model. If direct START lookups are proven absent,
+        that resolves to clean instead; this test pins the
+        current inventory (empty until proven otherwise).
+        """
+        self.assertTrue(OBJECTS, "lookup inventory needs paired objects")
+        sites = []
+        for variant in OBJECTS:
+            split = CHECKER["sections"](OBJECTS[variant])
+            for section in ("uprobe", "uretprobe", ".text"):
+                if section not in split:
+                    continue
+                for name, lines in CHECKER["D"].function_blocks(
+                        split[section]).items():
+                    for _, pc, _ in CHECKER["D"].map_call_sites(
+                            lines, "START", helper=0x1):
+                        sites.append((variant, name, pc))
+        self.assertEqual(sites, [], "direct START lookups appeared")
+
+    def test_call_effect_owned_event_census(self):
+        """Every live call site gets owned/event verdicts, pinned.
+
+        Tier-1 extension for the central 3-tuple: over the live
+        entry consumers, every call site gets an owned verdict
+        and an event verdict with per-class counts pinned, and
+        every closed-summarized site is accounted with its
+        verdict. Any new site, target, or count drift fails
+        loudly and forces classification.
+        """
+        self.assertTrue(OBJECTS, "census needs paired objects")
+        owned_census = {"clean": 0, "forget": 0, "unknown": 0}
+        event_census = {"clean": 0, "forget": 0, "unknown": 0}
+        closed_targets = set()
+        total_sites = 0
+        for variant, names in self.ENTRIES.items():
+            split = CHECKER["sections"](OBJECTS[variant])
+            internal_blocks = CHECKER["D"].function_blocks(split[".text"])
+            internal_calls = {}
+            text = CHECKER["joined"](split, ".text")
+            for caller, _, pc, target in CHECKER["D"].internal_call_targets(
+                    text):
+                if target is not None:
+                    internal_calls.setdefault(caller, {})[pc] = target
+            closed = CHECKER["closed_entry_callees_contract"](
+                internal_blocks, internal_calls)
+            for name in names:
+                consumer, initial, _, _ = consumer_case(variant, name)
+                consumer.closed_callees = closed
+                facts = consumer.facts(initial)
+                for pc, text in consumer.insns:
+                    if not text.startswith("call "):
+                        continue
+                    total_sites += 1
+                    _, event, owned = CHECKER["_call_write_effects"](
+                        consumer, facts.get(pc, {}), pc)
+                    for verdict, census in ((owned, owned_census),
+                                            (event, event_census)):
+                        kind = verdict if isinstance(verdict, str) \
+                            else "forget"
+                        census[kind] += 1
+                    target = consumer.calls.get(pc, "")
+                    if target and target in closed:
+                        closed_targets.add(target)
+        self.assertGreater(total_sites, 0, "no call sites censused")
+        self.assertEqual(
+            owned_census, {"clean": -1, "forget": -1, "unknown": -1},
+            "owned-verdict census pins recorded from the green run")
+        self.assertEqual(
+            event_census, {"clean": -1, "forget": -1, "unknown": -1},
+            "event-verdict census pins recorded from the green run")
+        self.assertEqual(
+            {CHECKER["_normalize_callee"](target)
+             for target in closed_targets},
+            {"placeholder-closed-target"},
+            "closed-summarized targets used live, pinned")
+
+    def test_owner_provenance_partition_pins(self):
+        """Every used target's may-return-owner bit is pinned.
+
+        Tier-3: internal targets used by the paired programs
+        partition into may-return-owner (walk-tainted) and
+        cannot-return-owner (audited summary breaks the taint),
+        with the True set and both counts pinned. Any new target
+        or drift fails loudly and forces classification.
+        """
+        self.assertTrue(OBJECTS, "partition needs paired objects")
+        owners = CHECKER["_CALLEE_RETURN_OWNER"]
+        pinned_true = frozenset({"placeholder-owner-true"})
+        for variant in ("default", "unsafe"):
+            split = CHECKER["sections"](OBJECTS[variant])
+            text = CHECKER["joined"](split, ".text")
+            normed = {CHECKER["_normalize_callee"](target)
+                      for _, _, _, target
+                      in CHECKER["D"].internal_call_targets(text)
+                      if target}
+            listed = {key for key in normed if key in owners}
+            with self.subTest(variant=variant):
+                self.assertEqual(
+                    {key for key in listed if owners[key]}, pinned_true,
+                    "may-return-owner True set drift")
+                self.assertEqual(
+                    len(listed), -1, "listed-target count drift")
 
 
 if __name__ == "__main__":

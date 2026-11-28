@@ -750,6 +750,7 @@ fn convert_inventory(value: &Value) -> Result<Projection> {
         let provider = module_ref.get(module).cloned();
         for row in rows {
             let Some(id) = row.get("mechanism").and_then(u64_of) else {
+                out.unknowns.mechanisms_skipped_invalid_id += 1;
                 continue;
             };
             let entry = mechs.entry(id).or_default();
@@ -863,6 +864,7 @@ fn convert_inventory(value: &Value) -> Result<Projection> {
         }
         for row in rows {
             let Some(id) = row.get("mechanism").and_then(u64_of) else {
+                out.unknowns.mechanisms_skipped_invalid_id += 1;
                 continue;
             };
             let entry = mechs.entry(id).or_default();
@@ -1334,6 +1336,7 @@ fn convert_profile(value: &Value, schema: &str) -> Result<Projection> {
     let mut mechs: BTreeMap<u64, ProfileMechAccum> = BTreeMap::new();
     for row in arr_of(value, "mechanisms") {
         let Some(id) = row.get("mechanism").and_then(u64_of) else {
+            out.unknowns.mechanisms_skipped_invalid_id += 1;
             continue;
         };
         let entry = mechs.entry(id).or_default();
@@ -1358,7 +1361,8 @@ fn convert_profile(value: &Value, schema: &str) -> Result<Projection> {
             out.unknowns.mechanisms_unnamed += 1;
         }
         let operations: Vec<String> = accum.operations.iter().cloned().collect();
-        let classified = super::classify::classify(accum.name.as_deref().unwrap_or(""), &operations);
+        let classified =
+            super::classify::classify(accum.name.as_deref().unwrap_or(""), &operations);
         if classified
             .primitive
             .is_none_or(|primitive| primitive == "unknown")

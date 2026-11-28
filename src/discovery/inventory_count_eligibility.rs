@@ -1501,8 +1501,7 @@ impl CountOwnership {
                 HEAP_MAP_ENTRY,
             ),
             counter_row(
-                self.index.as_ref().map_or(0, cells)
-                    + self.stale_index.as_ref().map_or(0, cells),
+                self.index.as_ref().map_or(0, cells) + self.stale_index.as_ref().map_or(0, cells),
                 size_of::<ModuleKey>(),
                 HEAP_MAP_ENTRY,
             ),

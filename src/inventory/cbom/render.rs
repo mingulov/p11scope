@@ -222,6 +222,10 @@ fn render_metadata(projection: &Projection) -> Value {
             "p11scope:departed_links_withheld",
             unknowns.departed_links_withheld,
         ),
+        (
+            "p11scope:mechanisms_skipped_invalid_id",
+            unknowns.mechanisms_skipped_invalid_id,
+        ),
     ] {
         if count > 0 {
             properties.push(prop(name, count.to_string()));
@@ -730,6 +734,13 @@ fn coverage_parts(projection: &Projection) -> Vec<String> {
             (unknowns.callers_skipped + unknowns.modules_skipped) as usize,
             "malformed caller/module row skipped",
             "malformed caller/module rows skipped",
+        ));
+    }
+    if unknowns.mechanisms_skipped_invalid_id > 0 {
+        parts.push(counted(
+            unknowns.mechanisms_skipped_invalid_id as usize,
+            "mechanism row with invalid id skipped",
+            "mechanism rows with invalid ids skipped",
         ));
     }
     if unknowns.departed_identities_dropped > 0 {

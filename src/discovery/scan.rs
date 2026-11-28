@@ -11553,9 +11553,15 @@ fn scan_view_examined_mode(
         // each failure, and the no-table marker would claim a verified
         // absence from a truncated snapshot. A module with no data
         // mappings at all keeps its row — all zero bytes of its
-        // file-backed data were examined. A held or otherwise unconfirmed
-        // empty decode files nothing yet: the absence is unverified, and
-        // the later rescan (or the render backstop) names it instead.
+        // file-backed data were examined. A multi-pass proof can
+        // complete on a pass that reads nothing fresh (both frontiers
+        // already at end, the debt cleared on an earlier stopped pass):
+        // the cleared debt is the whole-region proof, so the row files
+        // from the accumulated proof, not from fresh bytes. A first
+        // sighting or frozen pass always owes its debt, so this arm
+        // never fires unproven. A held or otherwise unconfirmed empty
+        // decode files nothing yet: the absence is unverified, and the
+        // later rescan (or the render backstop) names it instead.
         let snapshot_bytes: usize = snapshots.iter().map(|shot| shot.bytes.len()).sum();
         if module.tables.is_empty() {
             if module_refused_undecoded(&module, refusals_before_module, budget.refusal_counts()) {
@@ -11568,7 +11574,7 @@ fn scan_view_examined_mode(
                 && !(getter_object && !hinted)
                 && !data_stopped_short
                 && !row_suppressed
-                && (data.is_empty() || snapshot_bytes > 0)
+                && (data.is_empty() || snapshot_bytes > 0 || tables_reprove_below.is_none())
             {
                 // A getter manifest's program object with no file-backed
                 // table is no loss: its getter hooks publish a runtime
@@ -30209,6 +30215,71 @@ int main(int argc, char **argv) {
         );
     }
 
+    /// A held empty decode that stays empty files its row after
+    /// release: pass one (held, roomy) withholds over frozen words;
+    /// pass two, released, re-proves from word zero, finds nothing,
+    /// and completes the confirmed absence with its row.
+    #[test]
+    fn held_empty_decode_files_its_row_after_release() {
+        let mut fixture = BracketFixture::new(8, false);
+        let _mounts = pin_compact_mountinfo(&[&fixture.path]);
+        let limits = ScanLimits {
+            per_object_bytes: u64::MAX,
+            total_bytes: u64::MAX,
+        };
+        let mut budget =
+            CaptureWorkBudget::new(limits).with_retained_file_facts(RetainedFileFacts::default());
+        budget.set_scan_view_held(true);
+        let first = fixture.run(&mut budget).unwrap();
+        let carried = budget.take_retained_file_facts();
+        assert_eq!(first.modules().len(), 1);
+        assert!(
+            first.modules()[0].tables.is_empty(),
+            "frozen words decode no tables"
+        );
+        assert!(
+            !first.modules()[0].tables_scan_finished,
+            "a held empty decode never finishes"
+        );
+        assert!(
+            first
+                .skipped()
+                .iter()
+                .all(|skip| !skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+            "no verified-absence row from a frozen snapshot: {:?}",
+            first.skipped()
+        );
+        fixture.log.borrow_mut().clear();
+        let (second, carried) = armed_scan_pass(&mut fixture, limits, carried);
+        let second = second.unwrap();
+        assert!(
+            log_has_memory_read_at(&fixture, 0x4000),
+            "pass two re-proves its unproven prefix from word zero: {:?}",
+            fixture.log.borrow()
+        );
+        assert!(
+            second.modules()[0].tables.is_empty(),
+            "the layout stays empty"
+        );
+        assert!(
+            second.modules()[0].tables_scan_finished,
+            "the re-proven pass completes the confirmed absence"
+        );
+        assert!(
+            second
+                .skipped()
+                .iter()
+                .any(|skip| skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+            "the confirmed absence files its row: {:?}",
+            second.skipped()
+        );
+        assert_eq!(
+            carried.cursor_counts().unfinished,
+            0,
+            "the confirmed decode converges"
+        );
+    }
+
     /// An unheld empty decode still withholds once: the first sighting of a
     /// layout stages an unconfirmed partial cursor without filing the
     /// verified-absence row; only a second pass over the same layout
@@ -30306,6 +30377,33 @@ int main(int argc, char **argv) {
         assert!(
             outcome.modules()[0].tables_scan_finished,
             "unarmed finished-ness is the sole input, not cursor permanence"
+        );
+    }
+
+    /// Without resume, a clean unheld empty decode files its row on
+    /// the single pass: first evidence stands (the engine's owe and
+    /// retract heals it if a later scan disagrees).
+    #[test]
+    fn unarmed_unheld_empty_decode_files_its_row() {
+        let mut fixture = BracketFixture::new(8, false);
+        let _mounts = pin_compact_mountinfo(&[&fixture.path]);
+        let outcome = fixture.run(&mut CaptureWorkBudget::default()).unwrap();
+        assert_eq!(outcome.modules().len(), 1);
+        assert!(
+            outcome.modules()[0].tables.is_empty(),
+            "zero bytes decode no tables"
+        );
+        assert!(
+            outcome.modules()[0].tables_scan_finished,
+            "the clean single pass finishes"
+        );
+        assert!(
+            outcome
+                .skipped()
+                .iter()
+                .any(|skip| skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+            "the single-pass empty decode files its row: {:?}",
+            outcome.skipped()
         );
     }
 
@@ -30789,7 +30887,7 @@ int main(int argc, char **argv) {
             mem.write_all_at(&table, at).unwrap();
         }
 
-        fn new() -> Self {
+        fn new_empty() -> Self {
             let dir = tempfile::tempdir().unwrap();
             let view = ProcessView::open(ProcessViewId(72), std::process::id()).unwrap();
             let path = dir.path().join("big-provider.so");
@@ -30817,8 +30915,6 @@ int main(int argc, char **argv) {
             );
             let mem = tempfile::tempfile().unwrap();
             mem.set_len(Self::DATA_BASE + Self::DATA_LEN).unwrap();
-            Self::write_table(&mem, Self::DATA_BASE);
-            Self::write_table(&mem, Self::DATA_BASE + Self::RIVAL_AT);
             Self {
                 _dir: dir,
                 path,
@@ -30827,6 +30923,13 @@ int main(int argc, char **argv) {
                 mem,
                 log: Default::default(),
             }
+        }
+
+        fn new() -> Self {
+            let fixture = Self::new_empty();
+            Self::write_table(&fixture.mem, Self::DATA_BASE);
+            Self::write_table(&fixture.mem, Self::DATA_BASE + Self::RIVAL_AT);
+            fixture
         }
 
         fn run(&mut self, budget: &mut CaptureWorkBudget) -> Result<ScanOutcome, String> {
@@ -30908,6 +31011,51 @@ int main(int argc, char **argv) {
             second.take_retained_file_facts().cursor_counts().unfinished,
             0,
             "fully acquired passes converge"
+        );
+    }
+
+    /// A large empty decode completes only with its absence row: 12 MiB
+    /// of zero bytes under production 8 MiB legs needs a re-prove pass
+    /// that itself stops on the leg, so completion lands on a later
+    /// pass that reads no fresh bytes. That pass must still file the
+    /// named absence row — a finished empty decode is never silent.
+    #[test]
+    fn large_empty_reproof_completion_files_its_row() {
+        let mut fixture = BigMappingFixture::new_empty();
+        let limits = ScanLimits {
+            per_object_bytes: 8 << 20,
+            total_bytes: u64::MAX,
+        };
+        let mut carried = RetainedFileFacts::default();
+        let mut finished_passes = 0u32;
+        for pass in 1..=6 {
+            let mut budget =
+                CaptureWorkBudget::new(limits).with_retained_file_facts(carried);
+            let outcome = fixture.run(&mut budget).unwrap();
+            carried = budget.take_retained_file_facts();
+            assert_eq!(outcome.modules().len(), 1, "pass {pass} keeps its module");
+            assert!(
+                outcome.modules()[0].tables.is_empty(),
+                "pass {pass}: zero bytes decode no tables"
+            );
+            if outcome.modules()[0].tables_scan_finished {
+                finished_passes += 1;
+                assert!(
+                    outcome
+                        .skipped()
+                        .iter()
+                        .any(|skip| skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+                    "pass {pass}: a finished empty decode files its absence row: {:?}",
+                    outcome.skipped()
+                );
+            }
+            if carried.cursor_counts().unfinished == 0 {
+                break;
+            }
+        }
+        assert!(
+            finished_passes > 0,
+            "the large empty decode converges (non-vacuous)"
         );
     }
 

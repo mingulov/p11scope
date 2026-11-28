@@ -17030,14 +17030,12 @@ fn churned_workers_share_one_file_proof_and_count_calls_with_named_gaps() {
     assert_eq!(due.len(), 1, "only the exiting worker's scan is due");
     let mut additions_allowed = true;
     let mut pending_views = PendingViewRetirements::new();
-    engine
-        .service_pending_loader_scans(
-            due,
-            &mut session,
-            &mut additions_allowed,
-            &mut pending_views,
-        )
-        .unwrap();
+    engine.service_pending_loader_scans(
+        due,
+        &mut session,
+        &mut additions_allowed,
+        &mut pending_views,
+    );
     assert!(
         !engine
             .pending_loader_scans
@@ -31893,14 +31891,12 @@ fn exit_ended_loader_scan_counts_exit_only_on_fallback_after_exit() {
     let due: BTreeSet<PendingLoaderScanKey> = engine.pending_loader_scans.keys().copied().collect();
     let mut additions_allowed = true;
     let mut pending_views = PendingViewRetirements::new();
-    engine
-        .service_pending_loader_scans(
-            due,
-            &mut session,
-            &mut additions_allowed,
-            &mut pending_views,
-        )
-        .unwrap();
+    engine.service_pending_loader_scans(
+        due,
+        &mut session,
+        &mut additions_allowed,
+        &mut pending_views,
+    );
 
     assert!(engine.pending_loader_scans.is_empty());
     assert!(engine.retirement_intents.is_empty());
@@ -31919,13 +31915,15 @@ fn exit_ended_loader_scan_counts_exit_only_on_fallback_after_exit() {
     }));
 }
 
-/// Route 1 negative: the fallback scan fails but exit is unproven
-/// (scripted `Ok(false)` on a dead child), so the truncation stays a
-/// real loss: the batch fails, the total grows, and exit-only stays
-/// 0. Kills the live-failure-branch mutant (always exit-only).
+/// Route 1 (ruling 23:52): a fallback scan failure with exit unproven
+/// (scripted `Ok(false)` on a dead child) files a typed counted loss gap
+/// (scan failed, exit not proven), keeps coverage partial for that process,
+/// and the capture continues: a later live process admitted afterwards is
+/// still serviced, attached and counted. Never fatal (supersedes
+/// fail-closed abort).
 #[test]
 fn fallback_scan_failure_without_exit_proof_stays_loss() {
-    let (mut fixture, mut engine, _context, mut record, mut session) = armed_seed_route(1);
+    let (mut fixture, mut engine, _context, mut record, mut session) = armed_seed_route(2);
     record.announced_count = 1;
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
     assert_eq!(engine.pending_loader_scans.len(), 1);
@@ -31939,23 +31937,182 @@ fn fallback_scan_failure_without_exit_proof_stays_loss() {
         .extend([PinProbeAnswer::Exited(Ok(false))]);
 
     let before = engine.capture_facts().discovery_losses()[3];
-    apply_ordinary_batch(&mut engine, &mut session, Vec::new())
-        .expect_err("an unproven fallback failure aborts the batch");
+    let exit_before = engine.capture_facts().exit_ended_truncations();
+    let outcome = apply_ordinary_batch(&mut engine, &mut session, Vec::new())
+        .expect("an unproven fallback failure degrades to a loss gap, never fatal");
+    assert!(!outcome.required_complete);
 
     assert!(engine.pending_loader_scans.is_empty());
     assert!(
-        engine
+        !engine
             .views
             .iter()
             .any(|view| view.id() == ProcessViewId(0)),
-        "the loss keeps the view retained"
+        "graceful completion retires the dead view after filing its loss (fatal abort stranded it retained)"
     );
     assert_eq!(engine.capture_facts().discovery_losses()[3], before + 1);
-    assert_eq!(engine.capture_facts().exit_ended_truncations(), 0);
+    assert_eq!(
+        engine.capture_facts().exit_ended_truncations(),
+        exit_before,
+        "unproven stays loss, never exit-only"
+    );
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live loader memory discovery"
+                && skip.reason
+                    == "a deferred loader memory scan remained unresolved after its one bounded fallback attempt"
+        }),
+        "the typed loss gap record (exact equality)"
+    );
     assert!(
         engine.pin_probe_script.borrow().is_empty(),
         "route 1 consumed its scripted exit probe: {:?}",
         engine.pin_probe_script.borrow()
+    );
+    // Later live process still attached and counted: admitted after the
+    // failure, its announced record defers and its deferred scan succeeds
+    // (no new loss), proving the capture continued past the failure.
+    let peer_pid = fixture.spawn_peer();
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
+    let peer_position = engine
+        .views
+        .iter()
+        .position(|view| view.id() == ProcessViewId(1))
+        .expect("peer view index");
+    engine
+        .arm_loader_for_view(
+            peer_position,
+            &mut session,
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    let context1 = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
+    let spec1 = engine
+        .loader_registry
+        .context(context1)
+        .unwrap()
+        .spec
+        .clone();
+    let mapping1 = spec1.mapping.as_ref().unwrap();
+    let mut record1 = loader_record_for(context1, peer_pid);
+    record1.table_ptr = mapping1.start + (spec1.hook.file_offset - mapping1.file_offset);
+    record1.hook_ts_ns = engine.views[peer_position].admitted_ns();
+    record1.announced_count = 1;
+    apply_ordinary_batch(&mut engine, &mut session, vec![record1]).unwrap();
+    assert_eq!(engine.pending_loader_scans.len(), 1);
+    let attempts_before = engine.loader_memory_scan_attempts;
+    let losses_before = engine.capture_facts().discovery_losses()[3];
+    let outcome = apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
+    assert!(
+        engine.pending_loader_scans.is_empty(),
+        "the later scan serviced"
+    );
+    assert_eq!(
+        engine.loader_memory_scan_attempts,
+        attempts_before + 1,
+        "the later scan ran"
+    );
+    assert_eq!(
+        engine.capture_facts().discovery_losses()[3],
+        losses_before,
+        "the later live scan files no loss"
+    );
+    assert!(
+        engine.loader_registry.context(context1).is_some(),
+        "the later process keeps its loader context"
+    );
+    assert!(
+        engine
+            .views
+            .iter()
+            .any(|view| view.id() == ProcessViewId(1)),
+        "the later process stays retained"
+    );
+    assert!(
+        outcome.required_complete,
+        "the later batch completes (capture continued)"
+    );
+}
+
+/// Mechanical choke pin (ruling 22:15): the deferred fallback service is
+/// infallible — its signature returns a plain outcome (no `Result`, so a
+/// `?` past it fails to compile), and its body contains no `return Err`
+/// (every scan failure degrades to a counted gap inside). A new fatal
+/// path past the choke fails this test (and, for `?`, the build).
+#[test]
+fn deferred_fallback_service_is_infallible() {
+    let source = include_str!("engine.rs");
+    let service = source
+        .split_once("    fn service_pending_loader_scans(")
+        .unwrap()
+        .1
+        .split_once("    /// Arms kernel file-open learning for system scope")
+        .unwrap()
+        .0;
+    let signature = service.split_once('{').unwrap().0;
+    assert!(
+        !signature.contains("Result<"),
+        "the choke returns a plain outcome, never Result: {signature}"
+    );
+    assert!(
+        signature.contains("-> DiscoveryRecordOutcome"),
+        "the choke returns the outcome directly: {signature}"
+    );
+    let body = service.split_once('{').unwrap().1;
+    assert!(
+        !body.contains("return Err"),
+        "no scan failure escapes the choke as Err"
+    );
+    assert!(
+        !body.contains(")?;") && !body.contains(")?,"),
+        "no `?` on fallible calls escapes the choke"
+    );
+}
+
+/// Deferred scan robustness (ruling 23:52): a deferred loader memory
+/// scan that fails for a live target is a counted loss gap (scan failed,
+/// exit not proven), never a capture-fatal error. The forced failure
+/// models a live target the scan could not read (transient /proc
+/// pressure); the live target stays retained and a later batch still
+/// completes, proving the capture continued.
+#[test]
+fn deferred_loader_scan_failed_for_live_target_is_loss_not_fatal() {
+    let (_fixture, mut engine, _context, mut record, mut session) = armed_seed_route(1);
+    record.announced_count = 1;
+    apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
+    assert_eq!(engine.pending_loader_scans.len(), 1);
+    // The target stays alive (no kill): the forced failure models a live
+    // target the scan could not read (transient /proc pressure).
+    engine.fail_next_loader_memory_scan = true;
+    let truncated_before = engine.discovery_truncated;
+    let exit_before = engine.capture_facts().exit_ended_truncations();
+
+    let outcome = apply_ordinary_batch(&mut engine, &mut session, Vec::new())
+        .expect("a live target's deferred scan failure must not abort the capture");
+    assert!(!outcome.required_complete);
+    assert!(engine.pending_loader_scans.is_empty());
+    assert!(engine.discovery_truncated > truncated_before);
+    assert_eq!(
+        engine.capture_facts().exit_ended_truncations(),
+        exit_before,
+        "a live failure is loss, not exit-only"
+    );
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live loader memory discovery"
+                && skip.reason
+                    == "a deferred loader memory scan remained unresolved after its one bounded fallback attempt"
+        }),
+        "the typed loss gap record (exact equality)"
+    );
+    // Later work still completes on the live view.
+    let outcome = apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
+    assert!(
+        outcome.required_complete,
+        "a later batch completes (capture continued)"
     );
 }
 
@@ -32003,6 +32160,10 @@ fn exit_ended_loader_scan_counts_exit_only_on_rt_add_settle_after_exit() {
 /// behavior-tested, so replacing the predicate with `true` would
 /// stay green. Pin the predicate and its order: the exit check
 /// precedes the settle, and the first settle passes `ended`.
+/// (Ruling 23:52 extension): the failed announced scan also files its
+/// typed loss gap (exit unproven), keeps coverage partial, and a later
+/// live process is still attached and counted; the batch absorbs the
+/// record failure (never fatal).
 #[test]
 fn rt_add_settle_consults_the_exit_predicate_in_order() {
     let source = include_str!("engine.rs");
@@ -32028,6 +32189,89 @@ fn rt_add_settle_consults_the_exit_predicate_in_order() {
     assert!(
         !call.contains("true") && !call.contains("false"),
         "the settle passes no literal: {call}"
+    );
+    // Behavioral (ruling 23:52 (2)): view-to-scan race (hook kills after
+    // validation, scan meets the reaped pid) with exit unproven (scripted
+    // pin false) files the typed loss gap; a later live process succeeds.
+    let (mut fixture, mut engine, _context, mut record, mut session) = armed_seed_route(2);
+    record.announced_count = 1;
+    engine.kill_pid_before_loader_scan_for_test = Some(fixture.child.id());
+    engine
+        .pin_probe_script
+        .borrow_mut()
+        .extend([PinProbeAnswer::Exited(Ok(false))]);
+    let before = engine.capture_facts().discovery_losses()[3];
+    let exit_before = engine.capture_facts().exit_ended_truncations();
+    let outcome = apply_ordinary_batch(&mut engine, &mut session, vec![record])
+        .expect("a failed announced scan degrades to a loss gap, never fatal");
+    let _ = fixture.child.wait();
+    assert!(!outcome.required_complete);
+    assert!(engine.pending_loader_scans.is_empty());
+    assert_eq!(engine.capture_facts().discovery_losses()[3], before + 1);
+    assert_eq!(
+        engine.capture_facts().exit_ended_truncations(),
+        exit_before,
+        "unproven stays loss, never exit-only"
+    );
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live loader memory discovery"
+                && skip.reason
+                    == "a deferred loader memory scan failed during export-hook preparation"
+        }),
+        "the typed loss gap record (exact equality)"
+    );
+    assert!(
+        engine.pin_probe_script.borrow().is_empty(),
+        "the settle consumed its scripted exit probe"
+    );
+    // Later live process still attached and counted.
+    let peer_pid = fixture.spawn_peer();
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
+    let peer_position = engine
+        .views
+        .iter()
+        .position(|view| view.id() == ProcessViewId(1))
+        .expect("peer view index");
+    engine
+        .arm_loader_for_view(
+            peer_position,
+            &mut session,
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    let context1 = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
+    let spec1 = engine
+        .loader_registry
+        .context(context1)
+        .unwrap()
+        .spec
+        .clone();
+    let mapping1 = spec1.mapping.as_ref().unwrap();
+    let mut record1 = loader_record_for(context1, peer_pid);
+    record1.table_ptr = mapping1.start + (spec1.hook.file_offset - mapping1.file_offset);
+    record1.hook_ts_ns = engine.views[peer_position].admitted_ns();
+    record1.announced_count = 1;
+    apply_ordinary_batch(&mut engine, &mut session, vec![record1]).unwrap();
+    assert_eq!(engine.pending_loader_scans.len(), 1);
+    let losses_before = engine.capture_facts().discovery_losses()[3];
+    let outcome = apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
+    assert!(engine.pending_loader_scans.is_empty());
+    assert_eq!(
+        engine.capture_facts().discovery_losses()[3],
+        losses_before,
+        "the later live scan files no loss"
+    );
+    assert!(
+        engine.loader_registry.context(context1).is_some(),
+        "the later process keeps its loader context"
+    );
+    assert!(
+        outcome.required_complete,
+        "the later batch completes (capture continued)"
     );
 }
 
@@ -32452,6 +32696,10 @@ fn zero_state_settlement_without_exit_proof_stays_loss() {
 /// (a backwards search from the reason text would match that
 /// earlier site and stay green). Inside the block the order is
 /// pinned: the exit check, the exit arm, the else, the loss arm.
+/// (Ruling 23:52 extension): the failed resolving scan with exit
+/// unproven also files its typed loss gap, keeps coverage partial, and
+/// a later live process is still attached and counted; the batch absorbs
+/// the record failure (never fatal).
 #[test]
 fn zero_state_settlement_consults_the_exit_predicate() {
     let source = include_str!("engine.rs");
@@ -32485,6 +32733,183 @@ fn zero_state_settlement_consults_the_exit_predicate() {
     assert!(
         predicate < exit_arm && exit_arm < else_arm && else_arm < loss_arm,
         "the exit check precedes the exit arm, which precedes the loss arm"
+    );
+    // Behavioral (ruling 23:52 (2)): resolving scan meets the reaped pid
+    // (hook kill after validation) with exit unproven (scripted pin false)
+    // files the typed loss gap; a later live process succeeds.
+    let (mut fixture, mut engine, _context, mut record, mut session) = armed_seed_route(3);
+    record.announced_count = 1;
+    apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
+    assert_eq!(engine.pending_loader_scans.len(), 1);
+    engine.kill_pid_before_loader_scan_for_test = Some(fixture.child.id());
+    engine
+        .pin_probe_script
+        .borrow_mut()
+        .extend([PinProbeAnswer::Exited(Ok(false))]);
+    let mut resolving = record;
+    resolving.announced_count = 0;
+    let before = engine.capture_facts().discovery_losses()[3];
+    let exit_before = engine.capture_facts().exit_ended_truncations();
+    let outcome = apply_ordinary_batch(&mut engine, &mut session, vec![resolving])
+        .expect("a failed resolving scan degrades to a loss gap, never fatal");
+    let _ = fixture.child.wait();
+    assert!(!outcome.required_complete);
+    assert!(engine.pending_loader_scans.is_empty());
+    assert_eq!(engine.capture_facts().discovery_losses()[3], before + 1);
+    assert_eq!(
+        engine.capture_facts().exit_ended_truncations(),
+        exit_before,
+        "unproven stays loss, never exit-only"
+    );
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live loader memory discovery"
+                && skip.reason
+                    == "a zero-state opportunity did not complete its deferred loader memory scan"
+        }),
+        "the typed loss gap record (exact equality)"
+    );
+    assert!(
+        engine.pin_probe_script.borrow().is_empty(),
+        "the zero-state branch consumed its scripted exit probe"
+    );
+    // Later live process still attached and counted.
+    let peer_pid = fixture.spawn_peer();
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
+    let peer_position = engine
+        .views
+        .iter()
+        .position(|view| view.id() == ProcessViewId(1))
+        .expect("peer view index");
+    engine
+        .arm_loader_for_view(
+            peer_position,
+            &mut session,
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    let context1 = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
+    let spec1 = engine
+        .loader_registry
+        .context(context1)
+        .unwrap()
+        .spec
+        .clone();
+    let mapping1 = spec1.mapping.as_ref().unwrap();
+    let mut record1 = loader_record_for(context1, peer_pid);
+    record1.table_ptr = mapping1.start + (spec1.hook.file_offset - mapping1.file_offset);
+    record1.hook_ts_ns = engine.views[peer_position].admitted_ns();
+    record1.announced_count = 1;
+    apply_ordinary_batch(&mut engine, &mut session, vec![record1]).unwrap();
+    assert_eq!(engine.pending_loader_scans.len(), 1);
+    let losses_before = engine.capture_facts().discovery_losses()[3];
+    let outcome = apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
+    assert!(engine.pending_loader_scans.is_empty());
+    assert_eq!(
+        engine.capture_facts().discovery_losses()[3],
+        losses_before,
+        "the later live scan files no loss"
+    );
+    assert!(
+        engine.loader_registry.context(context1).is_some(),
+        "the later process keeps its loader context"
+    );
+    assert!(
+        outcome.required_complete,
+        "the later batch completes (capture continued)"
+    );
+}
+
+/// Per-stage newcomer (ruling 22:15): two newcomers arrive together, one
+/// already reaped and one live. The dead member earns silence (proven
+/// gone, existing exited path), the live member is admitted with its
+/// view retained, and the tick completes (never fatal). Guards the
+/// before-view-creation stage.
+#[test]
+fn newcomer_dead_and_live_arrive_together_dead_silent_live_admitted() {
+    struct ChildrenGuard(Vec<std::process::Child>);
+    impl Drop for ChildrenGuard {
+        fn drop(&mut self) {
+            for child in &mut self.0 {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
+    let mut children = ChildrenGuard(
+        (0..2)
+            .map(|_| {
+                std::process::Command::new("sleep")
+                    .arg("600")
+                    .die_with_parent()
+                    .spawn()
+                    .unwrap()
+            })
+            .collect(),
+    );
+    let pids: Vec<_> = children.0.iter().map(|child| child.id()).collect();
+    for pid in &pids {
+        wait_sleep_child_parked(*pid);
+    }
+    // First member reaped before the tick lists it.
+    children.0[0].kill().unwrap();
+    children.0[0].wait().unwrap();
+    let dir = tempfile::tempdir().expect("a scope directory");
+    let listing: String = pids.iter().map(|pid| format!("{pid}\n")).collect();
+    std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
+    let args = CaptureArgs {
+        track_short_lived: false,
+        verbose: false,
+        quiet: false,
+        kind: crate::cli::Kind::Profile,
+        modules: vec![],
+        exclude_modules: vec![],
+        manifests: vec![],
+        prearm_modules: vec![],
+        forwarding_modules: Vec::new(),
+        hooks: HookRegistry::builtin(),
+        scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
+        metrics: false,
+        counter_mode: None,
+        select_endpoint: None,
+        duration: None,
+        out: None,
+        output_owner: None,
+        out_is_stdout: false,
+        max_events: None,
+        ring_bytes: None,
+        drain_interval: None,
+        max_scan_pids: None,
+        unsafe_requested: false,
+        allow_confined_uretprobe: false,
+        attach_backend: BackendSelection::default(),
+    };
+    let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    let mut engine = Engine::discover(&args, &scope, None).expect("a cgroup captures");
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    assert!(
+        engine.request_refresh(pids[0], None),
+        "the dead newcomer queues"
+    );
+    assert!(
+        engine.request_refresh(pids[1], None),
+        "the live newcomer queues"
+    );
+    refresh_inventory_once(&mut engine);
+    assert!(
+        !engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == UNREADABLE_MEMBER_SUBJECT && skip.reason == UNREADABLE_MEMBER_REASON
+        }),
+        "a reaped newcomer earns silence, not an unreadable-member skip: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine.views.iter().any(|view| view.pid() == pids[1]),
+        "the live newcomer is admitted with its view retained"
     );
 }
 
@@ -96755,14 +97180,12 @@ fn handle_table_loader_scan_catchup_reparks_with_stamps_on_budget_wait() {
     let due: BTreeSet<PendingLoaderScanKey> = engine.pending_loader_scans.keys().copied().collect();
     let mut additions_allowed = true;
     let mut pending_views = PendingViewRetirements::new();
-    let outcome = engine
-        .service_pending_loader_scans(
-            due,
-            &mut session,
-            &mut additions_allowed,
-            &mut pending_views,
-        )
-        .unwrap();
+    let outcome = engine.service_pending_loader_scans(
+        due,
+        &mut session,
+        &mut additions_allowed,
+        &mut pending_views,
+    );
     assert!(
         matches!(
             outcome,

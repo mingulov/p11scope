@@ -1320,37 +1320,60 @@ fn convert_profile(value: &Value, schema: &str) -> Result<Projection> {
             .and_then(str_of)
             .map(str::to_string);
     }
-    let mut mechs: BTreeMap<u64, (u64, u64, BTreeSet<String>, u64)> = BTreeMap::new();
+    // Profile mechanism rows carry their display name beside the
+    // numeric id; the fold keeps the row's name exactly like the
+    // edge fold, first name wins.
+    #[derive(Default)]
+    struct ProfileMechAccum {
+        name: Option<String>,
+        calls: u64,
+        errors: u64,
+        operations: BTreeSet<String>,
+        rows: u64,
+    }
+    let mut mechs: BTreeMap<u64, ProfileMechAccum> = BTreeMap::new();
     for row in arr_of(value, "mechanisms") {
         let Some(id) = row.get("mechanism").and_then(u64_of) else {
             continue;
         };
-        let entry = mechs.entry(id).or_insert((0, 0, BTreeSet::new(), 0));
-        entry.0 = entry
-            .0
+        let entry = mechs.entry(id).or_default();
+        if entry.name.is_none() {
+            entry.name = row.get("name").and_then(str_of).map(str::to_string);
+        }
+        entry.calls = entry
+            .calls
             .saturating_add(row.get("calls").and_then(u64_of).unwrap_or(0));
-        entry.1 = entry
-            .1
+        entry.errors = entry
+            .errors
             .saturating_add(row.get("errors").and_then(u64_of).unwrap_or(0));
         for op in arr_of(row, "ops") {
             if let Some(op) = str_of(op) {
-                entry.2.insert(op.to_string());
+                entry.operations.insert(op.to_string());
             }
         }
-        entry.3 += 1;
+        entry.rows += 1;
     }
-    for (id, (calls, errors, operations, rows)) in &mechs {
-        out.unknowns.mechanisms_unnamed += 1;
-        out.unknowns.mechanisms_unknown_primitive += 1;
+    for (id, accum) in &mechs {
+        if accum.name.is_none() {
+            out.unknowns.mechanisms_unnamed += 1;
+        }
+        let operations: Vec<String> = accum.operations.iter().cloned().collect();
+        let classified = super::classify::classify(accum.name.as_deref().unwrap_or(""), &operations);
+        if classified
+            .primitive
+            .is_none_or(|primitive| primitive == "unknown")
+        {
+            out.unknowns.mechanisms_unknown_primitive += 1;
+        }
         out.mechanisms.push(Mechanism {
             id: *id,
-            name: None,
-            calls: *calls,
-            errors: *errors,
-            operations: operations.iter().cloned().collect(),
+            name: accum.name.clone(),
+            calls: accum.calls,
+            errors: accum.errors,
+            operations,
             functions: Vec::new(),
             returns: Vec::new(),
-            rows: *rows,
+            rows: accum.rows,
             limits: Vec::new(),
             limit_only: false,
             bom_ref: format!("p11scope:mechanism:0x{id:x}"),

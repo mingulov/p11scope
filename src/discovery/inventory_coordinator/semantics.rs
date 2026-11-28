@@ -3105,9 +3105,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
 
     /// Stage-time disclosure of shed take-drain refresh interests:
     /// the batch's carried shed joins the namespace cumulative and is
-    /// recorded as a named gap, so a tick that shed queued interests
-    /// at the take boundary is counted, never silent. Zero sheds
-    /// record nothing.
+    /// recorded as a named gap, so a tick that shed interests at the
+    /// take boundary — queued drops or never-queued ingress refusals —
+    /// is counted, never silent. Zero sheds record nothing.
     pub(crate) fn record_take_refresh_shed(&mut self, domain: NativeDomainId, shed: u32) {
         if shed == 0 {
             return;
@@ -3126,12 +3126,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             });
         let reason = match cumulative {
             Some(cumulative) => format!(
-                "{shed} queued refresh interests shed at the take boundary (stale, moved or \
-                 requeue-refused; {cumulative} shed this capture)"
+                "{shed} refresh interests shed at the take boundary (stale, moved, requeue- or \
+                 ingress-refused; {cumulative} shed this capture)"
             ),
             None => format!(
-                "{shed} queued refresh interests shed at the take boundary (stale, moved or \
-                 requeue-refused; batch dropped without a live namespace)"
+                "{shed} refresh interests shed at the take boundary (stale, moved, requeue- or \
+                 ingress-refused; batch dropped without a live namespace)"
             ),
         };
         self.registry.record_gap(RegistryGap {
@@ -6266,8 +6266,8 @@ mod finalizer_history_tests {
         assert_eq!(
             take_shed_gap_reasons(&coordinator),
             vec![
-                "3 queued refresh interests shed at the take boundary (stale, moved or \
-                  requeue-refused; 3 shed this capture)"
+                "3 refresh interests shed at the take boundary (stale, moved, requeue- or \
+                  ingress-refused; 3 shed this capture)"
                     .to_string()
             ],
             "the ended-domain drop discloses its shed"
@@ -6287,8 +6287,8 @@ mod finalizer_history_tests {
         assert_eq!(
             take_shed_gap_reasons(&coordinator),
             vec![
-                "2 queued refresh interests shed at the take boundary (stale, moved or \
-                  requeue-refused; batch dropped without a live namespace)"
+                "2 refresh interests shed at the take boundary (stale, moved, requeue- or \
+                  ingress-refused; batch dropped without a live namespace)"
                     .to_string()
             ],
             "the foreign drop discloses its shed bare"
@@ -6307,8 +6307,8 @@ mod finalizer_history_tests {
         assert_eq!(
             take_shed_gap_reasons(&coordinator),
             vec![
-                "4 queued refresh interests shed at the take boundary (stale, moved or \
-                  requeue-refused; 4 shed this capture)"
+                "4 refresh interests shed at the take boundary (stale, moved, requeue- or \
+                  ingress-refused; 4 shed this capture)"
                     .to_string()
             ],
             "the backpressure drop discloses its shed"

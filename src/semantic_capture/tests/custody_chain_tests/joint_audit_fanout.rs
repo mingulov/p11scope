@@ -3073,7 +3073,7 @@ fn joint_collected_stop_report_records_stop_take_shed_as_gap() {
     assert!(
         shed[0]
             .reason
-            .contains("2 queued refresh interests shed at the take boundary"),
+            .contains("2 refresh interests shed at the take boundary"),
         "the row names the stop count: {}",
         shed[0].reason
     );

@@ -263,6 +263,17 @@ struct FinishMachineFixture {
     /// F2 arm for take-refresh shed: the armed stop report carries
     /// shed interests. Default-off like the quadrant above.
     stop_take_shed: u32,
+    /// Snapshot of the REAL stop report's shed immediately after
+    /// `stop_collected_at_q`, before posed extras join: proves which
+    /// shed the production at-Q drain carried (posed twins assert on
+    /// this; existing tests ignore it).
+    stop_real_shed: u32,
+    /// Arm for the at-Q terminal-drain twin: pose one pending ingress
+    /// refusal (spent budget, drained queue, one fresh key refused)
+    /// immediately before the real at-Q stop, so no interim tick can
+    /// drain it first. Default-off; existing tests observe
+    /// byte-identical behavior.
+    pose_pending_refusal_at_stop: bool,
 }
 
 struct FinishStopObservation {
@@ -486,6 +497,45 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
         let mut held = self.h0.0.borrow_mut();
         let HeldH0 { capture, .. } = &mut *held;
         assert!(!capture.stopped, "the actual Capture stops only once");
+        if finish.pose_pending_refusal_at_stop {
+            // The review's at-Q shape, posed atomically with the gate:
+            // a spent pass budget, a drained queue, one fresh key
+            // refused at admission — pending when the real stop runs.
+            capture.begin_refresh_interest_pass();
+            for cookie in
+                1000..1000 + crate::semantic_capture::REFRESH_POST_SNAPSHOT_HEADROOM as u64
+            {
+                capture.request_partition_refresh(
+                    p11scope_ebpf_common::ImageIdentity {
+                        task_cookie: cookie,
+                        exec_id: 0,
+                    },
+                    0,
+                    1,
+                    100,
+                );
+            }
+            let drained = capture.take_refresh_interests();
+            assert_eq!(
+                drained.len(),
+                crate::semantic_capture::REFRESH_POST_SNAPSHOT_HEADROOM,
+                "the posed burst drains before the at-Q stop"
+            );
+            capture.request_partition_refresh(
+                p11scope_ebpf_common::ImageIdentity {
+                    task_cookie: 9_999,
+                    exec_id: 0,
+                },
+                0,
+                1,
+                100,
+            );
+            assert_eq!(
+                capture.refresh_interest_count_for_test(),
+                0,
+                "the refused key never queues"
+            );
+        }
         capture
             .stop_collected_at_q(
                 raw,
@@ -498,6 +548,10 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
             .map_err(|_| SemanticRefusal::Unavailable)?;
         assert!(capture.stopped);
         assert!(report.current().is_empty());
+        // Snapshot what the REAL at-Q drain carried, before posed
+        // extras join below: the at-Q terminal-drain twin asserts the
+        // pending refusal lands here (unposed runs snapshot 0).
+        finish.stop_real_shed = report.take_refresh_shed;
         // Armed twins simulate a disclosing H0 stop: the quadrant joins
         // after the real stop's pristine checks, so matching, permission
         // and capacity gates observe the same report as an unarmed stop.
@@ -1837,6 +1891,8 @@ impl MachineScene {
             stop_disclosures: Vec::new(),
             stop_snapshots: (0, 0),
             stop_take_shed: 0,
+            stop_real_shed: 0,
+            pose_pending_refusal_at_stop: false,
         });
     }
 
@@ -3075,6 +3131,76 @@ fn joint_collected_stop_report_records_stop_take_shed_as_gap() {
             .reason
             .contains("2 refresh interests shed at the take boundary"),
         "the row names the stop count: {}",
+        shed[0].reason
+    );
+}
+
+/// At-Q half of the terminal-drain composition: a refusal pending in
+/// the real capture when the collected stop runs at the Q gate lands
+/// in the committed final report through the shared first-stop drain
+/// (never stranded in the `FinishStopReport` phase), and the union
+/// records exactly that contribution as the typed gap.
+#[test]
+fn joint_collected_stop_at_q_drains_pending_ingress_refusal() {
+    use crate::discovery::engine::inventory_coordinator::JointCommitProgress;
+    use crate::inventory_semantics::JointServiceProgress;
+
+    let mut fixture = MachineScene::new(1);
+    fixture.prime(1);
+    fixture.scene.push(std::process::id(), 0, "C_SignInit", 2);
+    fixture.published_labeled("Finish quiet-prefix Init", None);
+    assert_eq!(fixture.reduced(), [2]);
+    assert_eq!(fixture.scene.drain.source_mut().remaining(), 0);
+    for _ in 0..3 {
+        let progress = fixture.service(1024).unwrap();
+        assert_eq!(progress, JointServiceProgress::Pending);
+    }
+    fixture.enable_finish_fixture(Vec::new());
+    // Arm the at-Q refusal pose: one pending ingress refusal posed
+    // atomically with the gate (an interim finish tick would drain an
+    // earlier pose through its own report instead).
+    {
+        let armed = fixture.finish.as_mut().expect("finish fixture enabled");
+        armed.pose_pending_refusal_at_stop = true;
+    }
+    fixture.begin_finish().unwrap();
+    let mut saw_stop_ready = false;
+    let mut published = false;
+    for _ in 0..512 {
+        match fixture.poll_finish(1).unwrap() {
+            JointCommitProgress::Published(_) => {
+                published = true;
+                break;
+            }
+            JointCommitProgress::Pending => {
+                saw_stop_ready |= fixture.machine.finish_stop_ready_for_test();
+            }
+        }
+    }
+    assert!(published, "the armed finish publishes within its bound");
+    assert!(
+        saw_stop_ready,
+        "the armed finish runs the collected stop union"
+    );
+    let armed = fixture.finish.as_ref().expect("finish fixture enabled");
+    assert_eq!(armed.stops, 1, "exactly one H0 stop ran");
+    assert_eq!(
+        armed.stop_real_shed, 1,
+        "the real at-Q drain carried the pending refusal"
+    );
+    // The stop's contribution lands in the typed gap, not stranded.
+    let coordinator = &fixture.scene.real.scene.coordinator;
+    let gaps = coordinator.registry().gaps();
+    let shed: Vec<_> = gaps
+        .iter()
+        .filter(|gap| gap.subject == "refresh interests shed")
+        .collect();
+    assert_eq!(shed.len(), 1, "exactly the stop shed row fires: {gaps:?}");
+    assert!(
+        shed[0]
+            .reason
+            .contains("1 refresh interests shed at the take boundary"),
+        "the row names the at-Q count: {}",
         shed[0].reason
     );
 }

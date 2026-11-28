@@ -106,6 +106,11 @@ LEARNED_FIRST_USE_SKIP = {"name": "learned provider file",
                                     "its earlier calls were not observed"}
 # Ambient-burst lane: the harness census schema consumed by the burst arm.
 CENSUS_SCHEMA = "p11scope/system-cell-census/v1"
+# Census pid ceiling shared by every pid check on the multi-skip path:
+# the producer names a pid only when 0 < pid <= 1 << 30
+# (system-cell-census.py live_pids); a row outside that range names no
+# process this harness census could observe.
+CENSUS_PID_MAX = 1 << 30
 # PF_KTHREAD, from linux/sched.h: census exits carrying it are kernel
 # threads, which the product skips from the gap ledger once proven, so
 # they can never join a gap as ambient.
@@ -716,43 +721,63 @@ def strict_object(pairs):
     return result
 
 
-def census_process_fields_ok(row):
-    """True when a baseline/birth row carries a complete typed process
-    identity: a positive integer pid, a non-negative ppid, and integer
-    pgrp, session, flags and starttime (kernel threads legally carry
-    pgrp/session 0). Mirrors the burst ancestry validation."""
-    if not (integer(row.get("pid")) and row["pid"] > 0):
-        return False
-    if not (type(row.get("ppid")) is int and row["ppid"] >= 0):
-        return False
-    return all(integer(row.get(key))
-               for key in ("pgrp", "session", "flags", "starttime"))
+def census_pid_ok(pid):
+    """True when pid names a process the census producer can emit:
+    0 < pid <= CENSUS_PID_MAX. The one shared pid validator for every
+    pid-bearing census row on the multi-skip path."""
+    return integer(pid) and 0 < pid <= CENSUS_PID_MAX
 
 
-def mt_system_ambient_count(census_text, *, launched_pid):
-    """Count the vng guest processes ambient to the workload from the
-    harness census baseline: baseline processes proven alive before
-    the workload root started (starttime strictly before the root's
-    own), minus kernel threads (a kthread is never a discovery
-    subject). The harness baselines the workload's own children too
-    (mt_fork forks before READY), but anything born after the
-    workload started — descendants, harness daemons, late foreign
-    arrivals — is never ambient; same-jiffy births are
-    indistinguishable and fail closed.
+def census_process_row_fact(row):
+    """None when a baseline/birth row is a complete in-range process
+    identity, else the failed allowlist fact: "b" for a pid or ppid
+    outside the producer range, "a" for any other malformed or
+    incomplete field (ppid is 0 for init; kernel threads legally
+    carry pgrp/session 0)."""
+    if not census_pid_ok(row.get("pid")):
+        return "b"
+    ppid = row.get("ppid")
+    if not (type(ppid) is int and ppid >= 0):
+        return "a"
+    if ppid > CENSUS_PID_MAX:
+        return "b"
+    for key in ("pgrp", "session", "flags", "starttime"):
+        if not integer(row.get(key)):
+            return "a"
+    return None
 
-    One strict pass validates every row against the exact census
-    schema before anything is counted: duplicate-key-rejecting JSON,
-    a single leading header bound to the launched pid, complete
-    typed rows, unique baseline pids, ordered capturing/settled
-    markers, and no unknown row types. Any malformed, duplicate or
-    incomplete row yields no bound (None) so the multi-skip arm
-    stays silent and strict rules refuse the cell; a malformed row
-    is never counted as ambient and never skipped over. This is a
-    bound, not a one-to-one match: the product publishes no
-    per-skip identity, so the count only caps how many extra skips
-    ambient noise can explain."""
+
+MULTISKIP_FACT_REASONS = {
+    "a": "census failed strict parse",
+    "b": "census pid outside the producer range",
+    "e": "extra skips exceed the ambient set",
+    "f": "skip reason not ambient-allowed",
+}
+
+
+def mt_system_multiskip_verdict(skipped, census_text, *, launched_pid):
+    """(verdict, failed_fact, ambient) for the mt-system multi-skip
+    allowlist. Default refuse: the cell qualifies only when every
+    proven fact holds — (a) the census parses strictly, (b) every
+    census pid is within the range the producer can name, (c) set
+    members started strictly before the workload root, (d) set
+    members are not kthreads, (e) the extra skip count fits the
+    admitted set, (f) every skip reason is ambient-allowed.
+
+    Facts (c) and (d) are membership predicates: baseline rows are
+    alive at the sweep, so a member with a pre-root starttime was
+    alive at workload start, and violators are excluded rather than
+    refused wholesale; refusal then names (e). Any other unproven
+    fact refuses naming itself. On pass, ambient is the admitted
+    set size; on refusal it is None. This is a bound, not a
+    one-to-one match: the product publishes no per-skip identity,
+    so the count only caps how many extra skips ambient noise can
+    explain."""
+    if not (isinstance(skipped, list) and len(skipped) > 1
+            and all(skip == DISCLOSABLE_DISCOVERY_SKIP for skip in skipped)):
+        return (False, "f", None)
     if not isinstance(census_text, str) or type(launched_pid) is not int:
-        return None
+        return (False, "a", None)
     header_seen = trailer_seen = False
     first = True
     seen_pids = set()
@@ -763,101 +788,106 @@ def mt_system_ambient_count(census_text, *, launched_pid):
         try:
             row = json.loads(line, object_pairs_hook=strict_object)
         except ValueError:
-            return None
+            return (False, "a", None)
         if not isinstance(row, dict):
-            return None
+            return (False, "a", None)
         kind = row.get("type")
         if first:
             if kind != "header":
-                return None
+                return (False, "a", None)
             first = False
         if kind == "header":
             if header_seen:
-                return None
+                return (False, "a", None)
             header_seen = True
             if row.get("schema") != CENSUS_SCHEMA:
-                return None
+                return (False, "a", None)
             if row.get("workload_pid") != launched_pid:
-                return None
+                return (False, "a", None)
             if not integer(row.get("poll_ms")):
-                return None
+                return (False, "a", None)
             if not integer(row.get("census_start_mono_ns")):
-                return None
+                return (False, "a", None)
         elif kind == "baseline":
-            if not census_process_fields_ok(row):
-                return None
+            failed = census_process_row_fact(row)
+            if failed is not None:
+                return (False, failed, None)
             pid = row["pid"]
             if pid in seen_pids:
                 # The baseline is a snapshot: one row per live pid.
                 # A repeated row is corruption, and counting it would
                 # inflate the bound, so the census proves nothing.
-                return None
+                return (False, "a", None)
             seen_pids.add(pid)
             baselines.append((pid, row["flags"], row["starttime"]))
         elif kind == "birth":
-            if not census_process_fields_ok(row):
-                return None
+            failed = census_process_row_fact(row)
+            if failed is not None:
+                return (False, failed, None)
             if not integer(row.get("seen_mono_ns")):
-                return None
+                return (False, "a", None)
         elif kind == "ephemeral":
-            if not (integer(row.get("pid")) and row["pid"] > 0):
-                return None
+            if not census_pid_ok(row.get("pid")):
+                return (False, "b", None)
             if not integer(row.get("seen_mono_ns")):
-                return None
+                return (False, "a", None)
         elif kind == "exit":
-            if not (integer(row.get("pid")) and row["pid"] > 0):
-                return None
+            if not census_pid_ok(row.get("pid")):
+                return (False, "b", None)
             if not integer(row.get("starttime")):
-                return None
+                return (False, "a", None)
             born = row.get("birth_seen_mono_ns")
             if born is not None and not integer(born):
-                return None
+                return (False, "a", None)
             if not integer(row.get("exit_seen_mono_ns")):
-                return None
+                return (False, "a", None)
         elif kind == "marker":
             name = row.get("name")
             if name not in ("capturing", "settled"):
-                return None
+                return (False, "a", None)
             if name in markers:
-                return None
+                return (False, "a", None)
             if not integer(row.get("seen_mono_ns")):
-                return None
+                return (False, "a", None)
             markers[name] = row["seen_mono_ns"]
         elif kind == "trailer":
             if trailer_seen:
-                return None
+                return (False, "a", None)
             trailer_seen = True
             if not integer(row.get("census_stop_mono_ns")):
-                return None
+                return (False, "a", None)
         elif kind == "observer":
             observers += 1
             if observers > 1:
-                return None
-            if not (integer(row.get("pid")) and row["pid"] > 0):
-                return None
+                return (False, "a", None)
+            if not census_pid_ok(row.get("pid")):
+                return (False, "b", None)
         elif kind == "harness":
             harness += 1
             if harness > 1:
-                return None
-            if not (integer(row.get("pid")) and row["pid"] > 0):
-                return None
+                return (False, "a", None)
+            if not census_pid_ok(row.get("pid")):
+                return (False, "b", None)
         else:
-            return None
+            return (False, "a", None)
     if not header_seen:
-        return None
+        return (False, "a", None)
     if markers.get("capturing") is None or markers.get("settled") is None:
-        return None
+        return (False, "a", None)
     if markers["capturing"] > markers["settled"]:
-        return None
+        return (False, "a", None)
     root_start = None
     for pid, _flags, starttime in baselines:
         if pid == launched_pid:
             root_start = starttime
             break
     if root_start is None:
-        return None
-    return sum(1 for _pid, flags, starttime in baselines
-               if starttime < root_start and (flags & PF_KTHREAD) == 0)
+        return (False, "a", None)
+    ambient = sum(1 for _pid, flags, starttime in baselines
+                  if starttime < root_start and (flags & PF_KTHREAD) == 0)
+    if len(skipped) - 1 > ambient:
+        return (False, "e", None)
+    return (True, None, ambient)
 
 
 def run_judge(evidence):
@@ -938,35 +968,36 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         and skip_entries == [DISCLOSABLE_DISCOVERY_SKIP]
         and evidence.get("modules_skipped") == []
         and evidence.get("pid_descendant_gaps", 0) == 0)
-    # Multi-skip lane: the mt-system cells keep exact counts for the
-    # processes the test spawns, so the first closed deferral is the
-    # test-attributable share (the quiet single above) and every
-    # further closed deferral must fit inside the ambient processes
-    # the harness census observed alive before the workload started.
-    # A bound, not a one-to-one match: nothing here claims which
-    # ambient process a skip belongs to, and a guest with no
-    # pre-existing processes leaves no room for a second skip.
-    # Mid-flight companions never qualify (see above), and an
-    # unproven census bound fails closed through strict rules.
+    # Multi-skip lane, allowlist form: the mt-system cells keep exact
+    # counts for the processes the test spawns, so the first closed
+    # deferral is the test-attributable share (the quiet single above)
+    # and the cell qualifies only when every allowlisted fact holds
+    # (see mt_system_multiskip_verdict). Default refuse: any unproven
+    # fact raises naming it, so the refusal carries the failed fact
+    # instead of a bare gap verdict. Strict-only, like the burst lane:
+    # relaxed mode never parses the census, and its skip-family arm
+    # already discloses these shapes (it subsumes this arm's shape),
+    # so the census verdict cannot change a relaxed cell.
     ok_multi_skip = False
     multi_skip_extra = multi_skip_ambient = None
-    if (cell in MT_SYSTEM_CELLS
+    if (not relaxed
+            and cell in MT_SYSTEM_CELLS
             and scope == "system"
             and observation.get("status") == "lossy"
             and observation.get("causes") == ["skipped"]
             and isinstance(skip_entries, list)
             and len(skip_entries) > 1
-            and all(skip == DISCLOSABLE_DISCOVERY_SKIP for skip in skip_entries)
             and evidence.get("modules_skipped") == []
-            and evidence.get("pid_descendant_gaps", 0) == 0
-            and census_text is not None):
-        ambient_count = mt_system_ambient_count(
-            census_text, launched_pid=receipt.get("launched_pid"))
-        if ambient_count is not None:
-            extra = len(skip_entries) - 1
-            if extra <= ambient_count:
-                ok_multi_skip = True
-                multi_skip_extra, multi_skip_ambient = extra, ambient_count
+            and evidence.get("pid_descendant_gaps", 0) == 0):
+        verdict, failed, ambient = mt_system_multiskip_verdict(
+            skip_entries, census_text, launched_pid=receipt.get("launched_pid"))
+        if verdict:
+            ok_multi_skip = True
+            multi_skip_extra, multi_skip_ambient = len(skip_entries) - 1, ambient
+        else:
+            raise EvidenceError(
+                "lossy or unknown observation gap class; multi-skip refused: %s (fact %s)"
+                % (MULTISKIP_FACT_REASONS[failed], failed))
     # No exit-ambient arm: the public mid-flight row also projects
     # the engine's live stale-deferral mark (filed for a still-live
     # process with the view retained), so it proves no exit. An exit
@@ -1103,8 +1134,11 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
             and all(skip == DISCLOSABLE_DISCOVERY_SKIP or
                     (isinstance(skip, dict) and skip.get("reason") == "null pointer")
                     for skip in evidence.get("skipped", [])))
+        # No ok_multi_skip here: the multi-skip verdict is strict-only
+        # (relaxed mode never parses the census), and ok_skip_family
+        # above already subsumes its shape.
         require(ok_exact or ok_noise or ok_skip_family or ok_ambient or ok_quiet
-                or ok_loader_quiet or ok_learned_first_use or ok_multi_skip,
+                or ok_loader_quiet or ok_learned_first_use,
                 "lossy or unknown observation gap class")
     elif gap66:
         ok_gap = (observation.get("status") == "lossy" and

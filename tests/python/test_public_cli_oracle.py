@@ -1227,6 +1227,7 @@ class RunnerNoiseTests(unittest.TestCase):
         result = self.run_case_mt_system(mutate, want=1, census=ambient_census(0))
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
+        self.assertIn("(fact e)", result["detail"])
 
     def test_multiskip_bound_duplicate_baseline_row_fails_closed(self):
         # Anti-inflation: the baseline is a snapshot with one row per
@@ -1262,13 +1263,14 @@ class RunnerNoiseTests(unittest.TestCase):
             d["evidence"]["gap_classes"]["observation"] = {
                 "status": "lossy", "causes": ["skipped"]}
             d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
-        census = with_bad_row(
+        census = with_extra_row(
             ambient_census(0),
             '{"type": "baseline", "pid": -5, "ppid": 1, "pgrp": 5, '
             '"session": 5, "flags": 0, "starttime": 5}')
         result = self.run_case_mt_system(mutate, want=1, census=census)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
+        self.assertIn("(fact b)", result["detail"])
 
     def test_multiskip_bound_zero_pid_refuses(self):
         # Malformed-shape twin: pid zero is never a live process.
@@ -1280,7 +1282,7 @@ class RunnerNoiseTests(unittest.TestCase):
             d["evidence"]["gap_classes"]["observation"] = {
                 "status": "lossy", "causes": ["skipped"]}
             d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
-        census = with_bad_row(
+        census = with_extra_row(
             ambient_census(0),
             '{"type": "baseline", "pid": 0, "ppid": 1, "pgrp": 0, '
             '"session": 0, "flags": 0, "starttime": 5}')
@@ -1300,7 +1302,7 @@ class RunnerNoiseTests(unittest.TestCase):
             d["evidence"]["gap_classes"]["observation"] = {
                 "status": "lossy", "causes": ["skipped"]}
             d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
-        census = with_bad_row(
+        census = with_extra_row(
             ambient_census(0),
             '{"type": "baseline", "pid": 1000, "ppid": 1, "pgrp": 1000, '
             '"session": 1000, "flags": 0, "starttime": -3}')
@@ -1320,7 +1322,7 @@ class RunnerNoiseTests(unittest.TestCase):
             d["evidence"]["gap_classes"]["observation"] = {
                 "status": "lossy", "causes": ["skipped"]}
             d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
-        census = with_bad_row(
+        census = with_extra_row(
             ambient_census(0),
             '{"type": "baseline", "pid": 1000, "ppid": 1, "pgrp": 1000, '
             '"session": 1000, "flags": -4194304, "starttime": 5}')
@@ -1340,7 +1342,7 @@ class RunnerNoiseTests(unittest.TestCase):
             d["evidence"]["gap_classes"]["observation"] = {
                 "status": "lossy", "causes": ["skipped"]}
             d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
-        census = with_bad_row(
+        census = with_extra_row(
             ambient_census(0),
             '{"type": "baseline", "pid": 1000, "pid": 1001, "ppid": 1, '
             '"pgrp": 1000, "session": 1000, "flags": 0, "starttime": 5}')
@@ -1360,7 +1362,7 @@ class RunnerNoiseTests(unittest.TestCase):
             d["evidence"]["gap_classes"]["observation"] = {
                 "status": "lossy", "causes": ["skipped"]}
             d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
-        census = with_bad_row(
+        census = with_extra_row(
             ambient_census(0),
             '{"type": "baseline", "pid": 1000, "ppid": 1, "pgrp": 1000, '
             '"session": 1000, "flags": 0}')
@@ -1421,6 +1423,103 @@ class RunnerNoiseTests(unittest.TestCase):
                 self.assertIn("lossy or unknown observation gap class",
                               result["detail"])
 
+    def test_multiskip_bound_pid_above_producer_ceiling_refuses(self):
+        # Fact-(b) twin: the producer names pids 1..2**30 only, so a
+        # baseline row above the ceiling is impossible evidence. An
+        # untyped bound counts it and passes; the allowlist refuses
+        # naming fact (b).
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        census = with_extra_row(
+            ambient_census(0),
+            '{"type": "baseline", "pid": 1073741825, "ppid": 1, "pgrp": 7, '
+            '"session": 7, "flags": 0, "starttime": 5}')
+        result = self.run_case_mt_system(mutate, want=1, census=census)
+        self.assertIn("lossy or unknown observation gap class",
+                      result["detail"])
+        self.assertIn("(fact b)", result["detail"])
+
+    def test_multiskip_bound_garbage_line_refuses(self):
+        # Fact-(a) twin: a non-JSON census line proves no bound and
+        # refuses naming fact (a).
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        census = with_extra_row(ambient_census(0), "not json")
+        result = self.run_case_mt_system(mutate, want=1, census=census)
+        self.assertIn("lossy or unknown observation gap class",
+                      result["detail"])
+        self.assertIn("(fact a)", result["detail"])
+
+    def test_multiskip_bound_kthread_only_refuses(self):
+        # Fact-(d) twin: a pre-root kernel thread is a valid census
+        # member but never ambient, so it is excluded from the set;
+        # with nothing admitted, the extra skip refuses (fact (e)).
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        census = with_extra_row(
+            ambient_census(0),
+            '{"type": "baseline", "pid": 1000, "ppid": 2, "pgrp": 0, '
+            '"session": 0, "flags": 2097152, "starttime": 5}')
+        result = self.run_case_mt_system(mutate, want=1, census=census)
+        self.assertIn("lossy or unknown observation gap class",
+                      result["detail"])
+        self.assertIn("(fact e)", result["detail"])
+
+    def test_multiskip_bound_extra_beyond_set_refuses(self):
+        # Fact-(e) twin: two extra skips over a one-member ambient
+        # set refuse naming fact (e).
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate, want=1, census=ambient_census(1))
+        self.assertIn("lossy or unknown observation gap class",
+                      result["detail"])
+        self.assertIn("(fact e)", result["detail"])
+
+    def test_multiskip_bound_relaxed_never_parses_the_census(self):
+        # Strict-only pin: under the relaxed flag the skip-family arm
+        # discloses multi closed skips without consulting the census,
+        # so even a garbage census passes and no allowlist fact is
+        # named. Removing the not-relaxed gate raises here instead.
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(
+            mutate, census=with_extra_row(ambient_census(0), "not json"),
+            allow_pid_descendant_gaps=True)
+        self.assertEqual(result["qualification"],
+                         "owned-provider-counts-with-runner-noise")
+        self.assertNotIn("(fact ", result["detail"])
+
     def test_multiskip_bound_late_foreign_is_not_ambient(self):
         # The ruling's second clause: any process born after the
         # workload started is never ambient, even a foreign one. One
@@ -1453,6 +1552,7 @@ class RunnerNoiseTests(unittest.TestCase):
         result = self.run_case_mt_system(mutate, want=1, census=ambient_census(5))
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
+        self.assertIn("(fact f)", result["detail"])
 
     def test_multiskip_bound_ambient_extra_passes_on_mt_system_metrics(self):
         # Metrics twin of the bound positive: the metrics lane reads
@@ -2913,10 +3013,10 @@ def ambient_census(count, *, launched=123, late=0):
     return "\n".join(json.dumps(row) for row in rows) + "\n"
 
 
-def with_bad_row(census, row_text):
+def with_extra_row(census, row_text):
     """Insert a raw census line before the first marker row, a legal
     position (markers follow the baseline sweep), so a refusal pins
-    the row's malformation rather than its placement."""
+    the row's content rather than its placement."""
     marker = '{"type": "marker"'
     head, sep, tail = census.partition(marker)
     if not sep:

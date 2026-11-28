@@ -5884,6 +5884,10 @@ impl ScannedModuleCopy {
             // Base shell: scalars plus exact-capacity vectors.
             0 => {
                 rows.push(ScannedModule {
+                    // The copy is the same observation: attempt-ness
+                    // travels with it (unlike finished-ness, which a
+                    // partial copy cannot claim).
+                    table_decode_attempted: source.table_decode_attempted,
                     // The copy inherits the observation's key-global
                     // proof (like its mapped identity below).
                     key_is_identity: source.key_is_identity,
@@ -13169,6 +13173,7 @@ fn publication_module(
         _ => Vec::new(),
     };
     ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -13497,6 +13502,9 @@ fn merge_scanned_module(
     // sees fewer loads is not fresh evidence of fewer loads.
     existing.double_loaded |= incoming.double_loaded;
     existing.same_file_loads = existing.same_file_loads.max(incoming.same_file_loads);
+    // Attempt-ness unions: a decode attempted on either side counts,
+    // and a union never drops the other's attempt.
+    existing.table_decode_attempted |= incoming.table_decode_attempted;
     // The finished flag ANDs over static tables: both scans must have
     // finished, and the union must add no new static table (a new static
     // table means neither scan alone saw the whole surface). Live tables
@@ -15173,6 +15181,7 @@ fn validate_loader_record_context<'a>(
 
 fn mapped_object(view: &ProcessView, mapping: &MapEntry, path: &Path) -> ScannedModule {
     ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -16695,15 +16704,21 @@ impl Engine {
     }
 
     /// Named-gap backstop for table decodes that never landed: every
-    /// reconciled module whose object exports hook entry points but whose
-    /// scan decoded zero tables, and which carries no verified-absence
-    /// row, is owed the scan's own no-table row at render. Pure function
-    /// of live state (no mutation), so repeated evidence builds cannot
-    /// duplicate it.
+    /// reconciled module whose scan attempted a table decode but decoded
+    /// zero tables from an object that exports hook entry points, and
+    /// which carries no verified-absence row, is owed the scan's own
+    /// no-table row at render. A module that was never decoded (initial
+    /// exports, loader synthesis, projections) is owed nothing: a gap
+    /// for it would be a wrong result. Pure function of live state (no
+    /// mutation), so repeated evidence builds cannot duplicate it.
     pub(crate) fn table_gap_backstop_skips(&self) -> Vec<Skipped> {
         self.modules
             .iter()
-            .filter(|module| module.scanned.tables.is_empty() && !module.scanned.exports.is_empty())
+            .filter(|module| {
+                module.scanned.table_decode_attempted
+                    && module.scanned.tables.is_empty()
+                    && !module.scanned.exports.is_empty()
+            })
             .filter(|module| {
                 !self.plan.skipped.iter().any(|skip| {
                     skip.subject == module.scanned.path
@@ -23465,6 +23480,7 @@ impl Engine {
             observed.walk = "known_prefix";
             let view = &self.views[position];
             lowered.push(ScannedModule {
+                table_decode_attempted: false,
                 key_is_identity: false,
                 module_hint: None,
                 mapped_identity: None,
@@ -30027,6 +30043,7 @@ impl Engine {
         )
         .map_err(anyhow::Error::msg)?;
         let loader_module = ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,

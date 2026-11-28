@@ -915,6 +915,7 @@ mod tests {
 
     fn copyup_module(key: ObjectKey, pre: Option<u32>) -> ScannedModule {
         ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,
@@ -1342,6 +1343,7 @@ mod tests {
     fn sample() -> ScanOutcome {
         ScanOutcome::Scanned {
             modules: vec![ScannedModule {
+                table_decode_attempted: false,
                 key_is_identity: false,
                 module_hint: None,
                 mapped_identity: None,
@@ -1545,6 +1547,7 @@ mod tests {
         let outcome = ScanOutcome::Unavailable {
             reason: "ptrace",
             modules: vec![ScannedModule {
+                table_decode_attempted: false,
                 key_is_identity: false,
                 module_hint: None,
                 mapped_identity: None,
@@ -2192,6 +2195,7 @@ mod tests {
         let outcome = ScanOutcome::Unavailable {
             reason: "ptrace",
             modules: vec![ScannedModule {
+                table_decode_attempted: false,
                 key_is_identity: false,
                 module_hint: None,
                 mapped_identity: None,

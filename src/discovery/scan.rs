@@ -4051,6 +4051,14 @@ pub struct ScannedModule {
     /// synthesized module (heap-lowered records, loader prearm, projections,
     /// manifests); merges AND it and clear it when the union grows.
     pub tables_scan_finished: bool,
+    /// Scan evidence: a table decode was attempted for this module at
+    /// the scan site, whether or not it finished or found tables.
+    /// `false` for modules synthesized without a decode attempt
+    /// (mapping projections, loader prearm, kernel-record lowerings,
+    /// manifests): the table-gap backstop owes them no row, since a
+    /// gap for a module that was never decoded is a wrong result.
+    /// Merges OR it — an attempt on either side counts.
+    pub table_decode_attempted: bool,
     /// ABI used by the userspace memory decoder. Present only when this module
     /// came from `scan_process_view`; mapping and kernel-record projections do
     /// not manufacture this provenance.
@@ -10756,6 +10764,11 @@ fn scan_view_examined_mode(
         // the planner reads it for the operator-named closure exception.
         let module_hint = named_hint;
         let mut module = ScannedModule {
+            // The scan attempts a table decode for every module it
+            // examines, whether or not the sweeps finish or find
+            // tables — the gap backstop owes rowless attempted
+            // decodes their row.
+            table_decode_attempted: true,
             // Fix5 F1: key-global proof for shape credit — without it a
             // same-key different file (Btrfs subvolumes) must not credit.
             key_is_identity: module_mapped.is_some_and(|mapped| mapped.key_is_identity(key)),
@@ -11102,7 +11115,10 @@ fn scan_view_examined_mode(
             if let (Some(target), false) = (cursor.tables_reprove_below, view_held)
                 && frontier_tables.snapshot >= data.len()
             {
-                frontier_tables = SweepFrontier { snapshot: 0, word: 0 };
+                frontier_tables = SweepFrontier {
+                    snapshot: 0,
+                    word: 0,
+                };
                 tables_reproving = Some(target);
             }
         }
@@ -11317,7 +11333,10 @@ fn scan_view_examined_mode(
         // a stopped re-examination resumes as an ordinary sweep (tables
         // run first, so their coverage never starves for this).
         if tables_reproving.is_some() && !module.tables.is_empty() {
-            frontier_ifaces = SweepFrontier { snapshot: 0, word: 0 };
+            frontier_ifaces = SweepFrontier {
+                snapshot: 0,
+                word: 0,
+            };
         }
         // Proof carried forward for an empty decode: a first sighting
         // owes re-proof of everything it read; a re-prove pass clears the
@@ -11347,7 +11366,10 @@ fn scan_view_examined_mode(
         } else if resumed.is_none() {
             Some(frontier_tables)
         } else if view_held {
-            match resumed.as_ref().and_then(|cursor| cursor.tables_reprove_below) {
+            match resumed
+                .as_ref()
+                .and_then(|cursor| cursor.tables_reprove_below)
+            {
                 Some(owed) => Some(owed.max(frontier_tables)),
                 None => Some(frontier_tables),
             }
@@ -11358,7 +11380,9 @@ fn scan_view_examined_mode(
                 Some(target)
             }
         } else {
-            resumed.as_ref().and_then(|cursor| cursor.tables_reprove_below)
+            resumed
+                .as_ref()
+                .and_then(|cursor| cursor.tables_reprove_below)
         };
         let withhold_complete =
             budget.resume_armed() && (view_held || tables_reprove_below.is_some());
@@ -17853,6 +17877,7 @@ int main(int argc, char **argv) {
                 getter_present: false,
                 witness_fault: false,
                 scanned: ScannedModule {
+                    table_decode_attempted: false,
                     key_is_identity: false,
                     module_hint: None,
                     mapped_identity: None,
@@ -29424,8 +29449,8 @@ int main(int argc, char **argv) {
         let mut walked = 0usize;
         let mut hits = [0usize; 3];
         for relative in ["discovery/scan.rs", "discovery/engine.rs"] {
-            let source = product_source(relative)
-                .unwrap_or_else(|| panic!("{relative} must be readable"));
+            let source =
+                product_source(relative).unwrap_or_else(|| panic!("{relative} must be readable"));
             // Production code only (this guard's own literals live in the
             // tests mod): scan.rs and engine.rs declare it differently.
             let cut = ["#[cfg(test)]\nmod tests {", "#[cfg(test)]\n#[path"]
@@ -29450,14 +29475,9 @@ int main(int argc, char **argv) {
                     walked += 1;
                     // The marker's own line first (single-line writes),
                     // then upward (multi-line formats).
-                    let writer = lines[..=index]
-                        .iter()
-                        .rev()
-                        .take(8)
-                        .find(|prior| {
-                            prior.contains("eprintln!")
-                                || prior.contains("try_stderr_line")
-                        });
+                    let writer = lines[..=index].iter().rev().take(8).find(|prior| {
+                        prior.contains("eprintln!") || prior.contains("try_stderr_line")
+                    });
                     match writer {
                         Some(prior) if prior.contains("try_stderr_line") => {}
                         _ => violations.push(format!(
@@ -31029,8 +31049,7 @@ int main(int argc, char **argv) {
         let mut carried = RetainedFileFacts::default();
         let mut finished_passes = 0u32;
         for pass in 1..=6 {
-            let mut budget =
-                CaptureWorkBudget::new(limits).with_retained_file_facts(carried);
+            let mut budget = CaptureWorkBudget::new(limits).with_retained_file_facts(carried);
             let outcome = fixture.run(&mut budget).unwrap();
             carried = budget.take_retained_file_facts();
             assert_eq!(outcome.modules().len(), 1, "pass {pass} keeps its module");

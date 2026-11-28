@@ -32926,8 +32926,13 @@ int main(int argc, char **argv) {
 
     #[test]
     fn evidence_for_appends_table_gap_backstop_row() {
-        let (_dir, engine) =
-            crate::discovery::engine::tests::table_gap_backstop_engine(false, true, false, vec![]);
+        let (_dir, engine) = crate::discovery::engine::tests::table_gap_backstop_engine(
+            true,
+            false,
+            true,
+            false,
+            vec![],
+        );
         let state = semantics::State::new(engine.plan());
         let ev = evidence_for(
             &engine,

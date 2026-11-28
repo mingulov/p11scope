@@ -4430,6 +4430,7 @@ fn double_load_transition_keeps_its_hit_unresolved() {
     let view = engine.views[0].id();
     let mount_namespace = engine.views[0].mount_namespace();
     let module = |double_loaded| ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -4479,6 +4480,7 @@ fn same_file_load_count_change_keeps_its_hit_unresolved() {
     let view = engine.views[0].id();
     let mount_namespace = engine.views[0].mount_namespace();
     let module = |double_loaded, same_file_loads| ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -4528,6 +4530,7 @@ fn stable_same_file_load_count_resolves_benignly() {
     let view = engine.views[0].id();
     let mount_namespace = engine.views[0].mount_namespace();
     let module = ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -4574,6 +4577,7 @@ fn incomplete_loader_record_scan_keeps_its_hit_unresolved() {
     let view = engine.views[0].id();
     let mount_namespace = engine.views[0].mount_namespace();
     let module = ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -6105,6 +6109,7 @@ fn capacity_lowering_and_growth_omission_keep_separate_high_water_marks() {
             entry_objects: vec![vec![object; entries.len()]],
             forward_verified: vec![vec![false; entries.len()]],
             scanned: ScannedModule {
+                table_decode_attempted: false,
                 tables_scan_finished: true,
                 tables: vec![ScannedTable {
                     version: (2, 40),
@@ -6139,6 +6144,7 @@ fn capacity_lowering_and_growth_omission_keep_separate_high_water_marks() {
             entry_objects: vec![vec![object; entries]],
             forward_verified: vec![vec![false; entries]],
             scanned: ScannedModule {
+                table_decode_attempted: false,
                 tables: vec![ScannedTable {
                     version: (2, 40),
                     walk: "full",
@@ -42846,6 +42852,7 @@ fn refresh_continues_second_view_after_first_loader_arm_error() {
 #[test]
 fn merge_scanned_modules_retains_names_and_exact_decoder_provenance() {
     let module = |name_lossy, decoder_abi| ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -42930,6 +42937,7 @@ fn live_union_preserves_finished_scan_without_new_static_table() {
         extension_impossible: false,
     };
     let module = |finished: bool, tables: Vec<ScannedTable>| ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -42997,6 +43005,7 @@ fn merge_scanned_module_caps_tables_per_module_with_counted_overflow() {
         extension_impossible: false,
     };
     let module = |tables: Vec<ScannedTable>, interfaces: Vec<ScannedInterface>| ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -43112,6 +43121,7 @@ fn merge_scanned_module_keeps_live_tables_past_the_merge_cap() {
         extension_impossible: false,
     };
     let module = |tables: Vec<ScannedTable>, interfaces: Vec<ScannedInterface>| ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -43237,6 +43247,7 @@ fn merge_scanned_module_bounds_live_tables_past_the_live_allowance() {
         extension_impossible: false,
     };
     let module = |tables: Vec<ScannedTable>| ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -43306,6 +43317,7 @@ fn merge_scanned_module_entry_bounds_live_tables_with_counted_overflow() {
         extension_impossible: false,
     };
     let module = |tables: Vec<ScannedTable>| ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -43383,6 +43395,7 @@ fn merge_scanned_module_keeps_the_proxy_live_table_in_arrival_order() {
         extension_impossible: false,
     };
     let module = |tables: Vec<ScannedTable>| ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -43459,6 +43472,7 @@ fn merge_tables_marked_counts_live_overflow_with_a_named_gap() {
         extension_impossible: false,
     };
     let module = |tables: Vec<ScannedTable>| ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -43536,6 +43550,7 @@ fn normalize_carried_modules_routes_live_overflow_through_the_choke() {
         extension_impossible: false,
     };
     let carrier = |view: ProcessViewId, tables: Vec<ScannedTable>| ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -43671,6 +43686,7 @@ fn rescan_same_table_new_address_unions_without_reopening_finished() {
         extension_impossible: false,
     };
     let module = |finished: bool, tables: Vec<ScannedTable>| ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -43756,6 +43772,7 @@ fn incomplete_rescan_preserves_double_load_detection() {
     // Clearing happens only by complete-scan replacement, never by
     // union; `false`+`false` stays `false` (no invention).
     let module = |double_loaded| ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -43804,6 +43821,7 @@ fn incomplete_rescan_unions_the_extension_proof() {
     // outright — replaces it. This needs a writable table and lasts until
     // that rescan.
     let module = |extension_impossible| ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -43909,6 +43927,7 @@ fn remapped_legacy_prefix_carries_only_the_fresh_extension_proof() {
         table: Some(0),
     };
     let module = |tables: Vec<ScannedTable>, interfaces: Vec<ScannedInterface>| ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -44143,6 +44162,7 @@ fn remap_match_yields_to_the_exact_live_match() {
     };
     let module = |finished: bool, tables: Vec<ScannedTable>, interfaces: Vec<ScannedInterface>| {
         ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,
@@ -44240,6 +44260,7 @@ fn same_table_redecode_refuses_version_walk_and_hole_mismatches() {
         extension_impossible: false,
     };
     let module = |table: ScannedTable| ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -44352,6 +44373,7 @@ fn incomplete_rescan_preserves_highest_load_count() {
     // (a newly detected third load is not lost). Clearing happens
     // only by complete-scan replacement, never by union.
     let module = |same_file_loads| ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -47584,6 +47606,7 @@ fn valid_manifest_for(paths: &[PathBuf], targets: &[u32]) -> Manifest {
 fn scanned_manifest_replacement(paths: &[PathBuf], targets: &[u32]) -> ScannedModule {
     let facts: Vec<_> = paths.iter().map(|path| object_facts(path)).collect();
     ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -49065,6 +49088,7 @@ fn stale_only_identity_mismatch_becomes_manifest_fallback_for_stable_scope() {
         inode: mapping.inode,
     };
     let module = ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -49308,6 +49332,7 @@ fn corroboration_marks_the_exact_reconciled_object_not_the_raw_key_peer() {
         entry_objects: vec![vec![object]],
         forward_verified: vec![vec![false]],
         scanned: ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,
@@ -49410,6 +49435,7 @@ fn pending_fallback_outcome_follows_the_final_overlay_canonical_id_without_autho
         entry_objects: vec![vec![PinnedObjectId(200)]],
         forward_verified: vec![vec![false]],
         scanned: ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,
@@ -49487,6 +49513,7 @@ fn pending_corroboration_rebuild_resolves_the_current_final_id() {
         entry_objects: vec![vec![object]],
         forward_verified: vec![vec![false]],
         scanned: ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,
@@ -49575,6 +49602,7 @@ fn pinned_owned_fixture() -> (Vec<ScannedModule>, PinnedObjects) {
     let key = object_facts(object).0;
     let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
     let modules = vec![ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -49638,6 +49666,7 @@ fn large_pinnable_provider() -> (tempfile::TempDir, std::path::PathBuf) {
 fn scanned_module_for(view: &ProcessView, path: &std::path::Path) -> ScannedModule {
     let key = object_facts(path).0;
     ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -50719,6 +50748,7 @@ fn scan_view_does_not_choose_the_first_byte_identical_ordinary_file() {
         let file = p11scope_manifest::identity::open_object(path).unwrap();
         let key = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
         ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,
@@ -50810,6 +50840,7 @@ fn byte_identical_distinct_entry_objects_conflict_and_attach_the_union() {
         inode: mapping.inode,
     };
     let module = ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -50995,6 +51026,7 @@ fn retargeting_only_adopts_the_matched_scanned_object() {
     // The same bytes pinned under an identity the scan did not see must not be
     // adopted: a decoy module the matched scan never named.
     let decoy = ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -53066,6 +53098,7 @@ fn fully_examined_shape_covers_same_shape_sharing() {
     }
     fn module(key: ObjectKey, path: &str) -> ScannedModule {
         ScannedModule {
+            table_decode_attempted: false,
             // Proved provider (allowlisted filesystem): the twin pins
             // that proved members still credit.
             key_is_identity: true,
@@ -53241,6 +53274,7 @@ fn reviewed_unproved_provider_must_not_cover_key_collision() {
     }
     fn module(key: ObjectKey, path: &str) -> ScannedModule {
         ScannedModule {
+            table_decode_attempted: false,
             module_hint: None,
             mapped_identity: None,
             key_is_identity: false,
@@ -57140,6 +57174,7 @@ fn loader_rescan_with_a_stale_generation_refuses_without_mutation() {
         witness_fault: false,
         object: PinnedObjectId(7),
         scanned: ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,
@@ -57235,6 +57270,7 @@ fn view_pin_revalidation_detects_replaced_files() {
     let rooted = PathBuf::from(format!("/proc/{pid}/root{}", path.display()));
     let (_, key) = open_view_object(&view, &rooted, &mut budget).unwrap();
     let module = ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
@@ -75872,6 +75908,7 @@ fn midfinal_res3_provider_module(view: ProcessViewId, offsets: &[u64]) -> Reconc
         entry_objects: vec![offsets.iter().map(|_| object).collect()],
         forward_verified: vec![offsets.iter().map(|_| false).collect()],
         scanned: ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,
@@ -88976,6 +89013,7 @@ fn sole_table_module(
         entry_objects: vec![vec![object; entries.len()]],
         forward_verified: vec![vec![false; entries.len()]],
         scanned: ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,
@@ -108951,11 +108989,15 @@ fn table_gap_predicate_matches_unproven_modules_only() {
         extension_impossible: false,
     };
     let module = |tables: Vec<ScannedTable>, exports: Vec<String>| ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
         view: ProcessViewId(9),
-        mount_namespace: crate::process::MountNamespaceId { device: 1, inode: 2 },
+        mount_namespace: crate::process::MountNamespaceId {
+            device: 1,
+            inode: 2,
+        },
         key: object_key(),
         double_loaded: false,
         same_file_loads: 1,
@@ -108975,10 +109017,7 @@ fn table_gap_predicate_matches_unproven_modules_only() {
         gap(vec![], getters()),
         "a scan that decoded nothing for a hook-bearing module owes a rescan"
     );
-    assert!(
-        !gap(vec![table()], getters()),
-        "decoded tables owe nothing"
-    );
+    assert!(!gap(vec![table()], getters()), "decoded tables owe nothing");
     assert!(
         !gap(vec![], vec![]),
         "an exportless module owes nothing: it is no provider"
@@ -109018,11 +109057,15 @@ fn owed_table_gap_retracts_only_its_own_absence_rows() {
         extension_impossible: false,
     };
     let module = |path: &str, tables: Vec<ScannedTable>, exports: Vec<String>| ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,
         view: ProcessViewId(9),
-        mount_namespace: crate::process::MountNamespaceId { device: 1, inode: 2 },
+        mount_namespace: crate::process::MountNamespaceId {
+            device: 1,
+            inode: 2,
+        },
         key,
         double_loaded: false,
         same_file_loads: 1,
@@ -109106,8 +109149,10 @@ fn table_gap_owes_a_bounded_rescan() {
 
 /// An owned-run engine holding one reconciled module shaped by the
 /// flags, for the table-gap backstop twins (here and at the evidence
-/// boundary in `run.rs`).
+/// boundary in `run.rs`). `attempted` stages whether the scan
+/// attempted a table decode for the module.
 pub(crate) fn table_gap_backstop_engine(
+    attempted: bool,
     with_tables: bool,
     with_exports: bool,
     hinted: bool,
@@ -109137,11 +109182,15 @@ pub(crate) fn table_gap_backstop_engine(
     let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
     engine.modules = vec![ReconciledModule {
         scanned: ScannedModule {
+            table_decode_attempted: attempted,
             key_is_identity: false,
             module_hint: hinted.then(|| PathBuf::from("/opt/p.so")),
             mapped_identity: None,
             view: ProcessViewId(9),
-            mount_namespace: crate::process::MountNamespaceId { device: 1, inode: 2 },
+            mount_namespace: crate::process::MountNamespaceId {
+                device: 1,
+                inode: 2,
+            },
             key,
             double_loaded: false,
             same_file_loads: 1,
@@ -109168,23 +109217,26 @@ pub(crate) fn table_gap_backstop_engine(
     (_dir, engine)
 }
 
-/// Table-gap backstop: a reconciled module whose object exports hook entry
-/// points but whose scan decoded zero tables, and which carries no
-/// verified-absence row, is owed the scan's own no-table row at render.
-/// Modules with tables, without exports, or already carrying the row are
-/// untouched; the match is exact on subject and marker, hint-aware, and
-/// the row projects to the finite table-unavailable reason.
+/// Table-gap backstop: a reconciled module whose scan attempted a table
+/// decode but decoded zero tables from an object that exports hook entry
+/// points, and which carries no verified-absence row, is owed the scan's
+/// own no-table row at render. Modules with tables, without exports,
+/// already carrying the row, or never decoded at all are untouched; the
+/// match is exact on subject and marker, hint-aware, and the row projects
+/// to the finite table-unavailable reason.
 #[test]
 fn table_gap_backstop_names_rowless_empty_decodes() {
-    let backstop = |tables: bool, exports: bool, hinted: bool, rows: Vec<Skipped>| {
-        let (_dir, engine) = table_gap_backstop_engine(tables, exports, hinted, rows);
-        engine.table_gap_backstop_skips()
-    };
+    let backstop =
+        |attempted: bool, tables: bool, exports: bool, hinted: bool, rows: Vec<Skipped>| {
+            let (_dir, engine) =
+                table_gap_backstop_engine(attempted, tables, exports, hinted, rows);
+            engine.table_gap_backstop_skips()
+        };
     let expected = |hinted: bool| Skipped {
         subject: "/opt/p.so".into(),
         reason: crate::discovery::scan::no_table_found_reason("/opt/p.so", hinted),
     };
-    let rows = backstop(false, true, false, vec![]);
+    let rows = backstop(true, false, true, false, vec![]);
     assert_eq!(
         rows,
         vec![expected(false)],
@@ -109196,24 +109248,29 @@ fn table_gap_backstop_names_rowless_empty_decodes() {
         "the backstop row projects to the finite table reason"
     );
     assert_eq!(
-        backstop(false, true, true, vec![]),
+        backstop(true, false, true, true, vec![]),
         vec![expected(true)],
         "a hinted module is owed the hinted row"
     );
     assert!(
-        backstop(false, true, false, vec![expected(false)]).is_empty(),
+        backstop(true, false, true, false, vec![expected(false)]).is_empty(),
         "an existing row is never duplicated"
     );
     assert!(
-        backstop(true, true, false, vec![]).is_empty(),
+        backstop(true, true, true, false, vec![]).is_empty(),
         "decoded tables owe no row"
     );
     assert!(
-        backstop(false, false, false, vec![]).is_empty(),
+        backstop(true, false, false, false, vec![]).is_empty(),
         "an exportless module owes no row"
+    );
+    assert!(
+        backstop(false, false, true, false, vec![]).is_empty(),
+        "a module that was never decoded is owed no row"
     );
     assert_eq!(
         backstop(
+            true,
             false,
             true,
             false,
@@ -109227,6 +109284,7 @@ fn table_gap_backstop_names_rowless_empty_decodes() {
     );
     assert_eq!(
         backstop(
+            true,
             false,
             true,
             false,
@@ -113432,6 +113490,7 @@ fn mo_merge_module(
     interfaces: Vec<ScannedInterface>,
 ) -> ScannedModule {
     ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,

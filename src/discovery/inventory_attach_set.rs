@@ -2271,6 +2271,7 @@ pub(crate) mod tests {
             entry_objects: vec![entry_objects],
             forward_verified: vec![vec![false; targets.len()]],
             scanned: ScannedModule {
+                table_decode_attempted: false,
                 key_is_identity: false,
                 module_hint: None,
                 mapped_identity: None,
@@ -3283,6 +3284,7 @@ pub(crate) mod tests {
             entry_objects: vec![entry_objects],
             forward_verified: vec![vec![false; offsets.len()]],
             scanned: ScannedModule {
+                table_decode_attempted: false,
                 key_is_identity: false,
                 module_hint: None,
                 mapped_identity: None,

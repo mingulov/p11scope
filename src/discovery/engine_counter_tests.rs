@@ -608,6 +608,7 @@ fn owning_module_for_test(
         .collect::<Vec<_>>();
     crate::discovery::identity::ReconciledModule {
         scanned: ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,

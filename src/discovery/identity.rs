@@ -14110,6 +14110,7 @@ pub(crate) mod test_fixture {
 
     pub(crate) fn module(key: ObjectKey) -> ScannedModule {
         ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,
@@ -14317,6 +14318,7 @@ pub(crate) mod test_fixture {
             inode: mapping.inode,
         };
         ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,
@@ -15505,6 +15507,7 @@ mod tests {
         for view_id in [first, second] {
             let view = ProcessView::open(view_id, std::process::id()).unwrap();
             let module = ScannedModule {
+                table_decode_attempted: false,
                 key_is_identity: false,
                 module_hint: None,
                 mapped_identity: None,
@@ -15579,6 +15582,7 @@ mod tests {
             inode: mapping.inode,
         };
         ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,
@@ -15624,6 +15628,7 @@ mod tests {
             inode: mapping.inode,
         };
         let module = ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,
@@ -19203,6 +19208,7 @@ mod tests {
         let mapping = mapping_file_key(&file).unwrap();
         let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
         let module = ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,
@@ -19328,6 +19334,7 @@ mod tests {
         let mapping = mapping_file_key(&file).unwrap();
         let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
         let module = ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,
@@ -19407,6 +19414,7 @@ mod tests {
         let mapping = mapping_file_key(&file).unwrap();
         let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
         let module = ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,
@@ -25268,6 +25276,7 @@ mod tests {
         path: &str,
     ) -> crate::discovery::scan::ScannedModule {
         crate::discovery::scan::ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,
@@ -27598,6 +27607,7 @@ mod tests {
         let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
         let read = FileIdentity { dev: 37, ino: 9 };
         let module = |mapped_identity| ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity,

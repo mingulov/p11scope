@@ -219,6 +219,7 @@ fn scan_identity_truncation_is_bounded_and_invalidates_the_journal() {
     let pid = std::process::id();
     let view = ProcessView::open(ProcessViewId(73), pid).unwrap();
     let module = ScannedModule {
+        table_decode_attempted: false,
         key_is_identity: false,
         module_hint: None,
         mapped_identity: None,

@@ -131,6 +131,7 @@ impl ProviderFixture {
                 .unwrap();
         ReconciledModule {
             scanned: ScannedModule {
+                table_decode_attempted: false,
                 key_is_identity: false,
                 module_hint: None,
                 mapped_identity: None,
@@ -978,6 +979,7 @@ fn sole_complete_source(fixture: &ProviderFixture) -> ReconciledModule {
     );
     ReconciledModule {
         scanned: ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,

@@ -85,6 +85,7 @@ impl OwnedFixture {
         let view =
             ProcessView::open(ProcessViewId(0), std::process::id()).map_err(anyhow::Error::msg)?;
         let module = ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,

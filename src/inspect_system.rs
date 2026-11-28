@@ -13278,6 +13278,7 @@ mod bind_collection_strict_tests {
             inode: mapping.inode,
         };
         let mut module = ScannedModule {
+            table_decode_attempted: false,
             key_is_identity: false,
             module_hint: None,
             mapped_identity: None,

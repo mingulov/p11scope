@@ -43,10 +43,11 @@ use crate::discovery::refresh_queue::{
 };
 use crate::discovery::scan::{
     CaptureWorkBudget, LoaderElfFacts, LoaderFactsKey, MapsReadBuffers, MapsReadLimits,
-    ObjectExports, ScanLimits, ScanOutcome, ScanRequest, ScannedEntry, ScannedInterface,
-    ScannedModule, ScannedTable, Skipped, decode_exact_table, decode_observed_words,
-    decoded_table_addresses, exact_legacy_prefix_bytes, exact_table_addresses_n, exact_table_bytes,
-    export_agreement, index_maps_or_refuse, is_provider_mapping, published_walk, read_elf_snapshot,
+    NO_TABLE_FOUND_MARKER, ObjectExports, ScanLimits, ScanOutcome, ScanRequest, ScannedEntry,
+    ScannedInterface, ScannedModule, ScannedTable, Skipped, decode_exact_table,
+    decode_observed_words, decoded_table_addresses, exact_legacy_prefix_bytes,
+    exact_table_addresses_n, exact_table_bytes, export_agreement, index_maps_or_refuse,
+    is_provider_mapping, no_table_found_reason, published_walk, read_elf_snapshot,
     read_maps_or_refuse, read_maps_or_refuse_with_buffers, scan_process_view,
     scan_process_view_examined, scan_process_view_without_memory, scan_skip_truncates,
     table_evidence_score, table_has_only_opaque_interfaces, table_linkage, target_layout,
@@ -16698,9 +16699,27 @@ impl Engine {
     /// scan decoded zero tables, and which carries no verified-absence
     /// row, is owed the scan's own no-table row at render. Pure function
     /// of live state (no mutation), so repeated evidence builds cannot
-    /// duplicate it. STUB: the rows land with the backstop commit.
+    /// duplicate it.
     pub(crate) fn table_gap_backstop_skips(&self) -> Vec<Skipped> {
-        Vec::new()
+        self.modules
+            .iter()
+            .filter(|module| {
+                module.scanned.tables.is_empty() && !module.scanned.exports.is_empty()
+            })
+            .filter(|module| {
+                !self.plan.skipped.iter().any(|skip| {
+                    skip.subject == module.scanned.path
+                        && skip.reason.contains(NO_TABLE_FOUND_MARKER)
+                })
+            })
+            .map(|module| Skipped {
+                subject: module.scanned.path.clone(),
+                reason: no_table_found_reason(
+                    &module.scanned.path,
+                    module.scanned.module_hint.is_some(),
+                ),
+            })
+            .collect()
     }
 
     pub fn capture_facts(&self) -> render::CaptureFacts {

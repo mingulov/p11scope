@@ -1248,6 +1248,179 @@ class RunnerNoiseTests(unittest.TestCase):
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
 
+    def test_multiskip_bound_negative_pid_refuses(self):
+        # Malformed-shape twin: the producer never emits a negative
+        # pid. The row sits in a legal position with a pre-root
+        # starttime, so a bound that counts untyped rows admits the
+        # extra skip; the strict parser refuses the whole census and
+        # strict rules fail the cell.
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        census = with_bad_row(
+            ambient_census(0),
+            '{"type": "baseline", "pid": -5, "ppid": 1, "pgrp": 5, '
+            '"session": 5, "flags": 0, "starttime": 5}')
+        result = self.run_case_mt_system(mutate, want=1, census=census)
+        self.assertIn("lossy or unknown observation gap class",
+                      result["detail"])
+
+    def test_multiskip_bound_zero_pid_refuses(self):
+        # Malformed-shape twin: pid zero is never a live process.
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        census = with_bad_row(
+            ambient_census(0),
+            '{"type": "baseline", "pid": 0, "ppid": 1, "pgrp": 0, '
+            '"session": 0, "flags": 0, "starttime": 5}')
+        result = self.run_case_mt_system(mutate, want=1, census=census)
+        self.assertIn("lossy or unknown observation gap class",
+                      result["detail"])
+
+    def test_multiskip_bound_negative_starttime_refuses(self):
+        # Malformed-shape twin: starttimes are jiffies since boot,
+        # never negative. A negative starttime predates every root,
+        # so an untyped bound always counts it.
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        census = with_bad_row(
+            ambient_census(0),
+            '{"type": "baseline", "pid": 1000, "ppid": 1, "pgrp": 1000, '
+            '"session": 1000, "flags": 0, "starttime": -3}')
+        result = self.run_case_mt_system(mutate, want=1, census=census)
+        self.assertIn("lossy or unknown observation gap class",
+                      result["detail"])
+
+    def test_multiskip_bound_negative_flags_refuses(self):
+        # Malformed-shape twin: flags come from /proc stat, never
+        # negative. -2**22 keeps the kthread bit clear, so an
+        # untyped bound counts the row.
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        census = with_bad_row(
+            ambient_census(0),
+            '{"type": "baseline", "pid": 1000, "ppid": 1, "pgrp": 1000, '
+            '"session": 1000, "flags": -4194304, "starttime": 5}')
+        result = self.run_case_mt_system(mutate, want=1, census=census)
+        self.assertIn("lossy or unknown observation gap class",
+                      result["detail"])
+
+    def test_multiskip_bound_duplicate_key_refuses(self):
+        # Malformed-shape twin: a baseline object repeating a key is
+        # corrupt. Plain JSON parsing silently keeps one winner and
+        # the bound counts it; the strict parser refuses the row.
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        census = with_bad_row(
+            ambient_census(0),
+            '{"type": "baseline", "pid": 1000, "pid": 1001, "ppid": 1, '
+            '"pgrp": 1000, "session": 1000, "flags": 0, "starttime": 5}')
+        result = self.run_case_mt_system(mutate, want=1, census=census)
+        self.assertIn("lossy or unknown observation gap class",
+                      result["detail"])
+
+    def test_multiskip_bound_incomplete_row_refuses(self):
+        # Pin: a baseline row missing starttime proves nothing and
+        # refuses (this already held; the twin locks the incomplete
+        # clause of the strict contract).
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        census = with_bad_row(
+            ambient_census(0),
+            '{"type": "baseline", "pid": 1000, "ppid": 1, "pgrp": 1000, '
+            '"session": 1000, "flags": 0}')
+        result = self.run_case_mt_system(mutate, want=1, census=census)
+        self.assertIn("lossy or unknown observation gap class",
+                      result["detail"])
+
+    def test_multiskip_bound_structural_corruption_refuses(self):
+        # One strict pass judges every row: each structural
+        # corruption below refuses the whole census (hence the
+        # cell), and each pins its parser branch. The base census
+        # would otherwise pass (ambient=5, extra=1).
+        base = ambient_census(5)
+        header = json.dumps({"type": "header", "schema": "p11scope/system-cell-census/v1",
+                             "workload_pid": 123, "poll_ms": 5,
+                             "census_start_mono_ns": 0})
+        trailer = json.dumps({"type": "trailer", "census_stop_mono_ns": 30})
+        marker = json.dumps({"type": "marker", "name": "capturing", "seen_mono_ns": 10})
+        observer = json.dumps({"type": "observer", "pid": 456})
+        harness = json.dumps({"type": "harness", "pid": 789})
+        swapped = base.replace('"capturing", "seen_mono_ns": 10',
+                               '"capturing", "seen_mono_ns": 21')
+        cases = {
+            "duplicate-header": base + header + "\n",
+            "duplicate-trailer": base + trailer + "\n" + trailer + "\n",
+            "duplicate-marker": base + marker + "\n",
+            "unordered-markers": swapped,
+            "unknown-row-type": base + '{"type": "frobnicate"}\n',
+            "second-observer": base + observer + "\n" + observer + "\n",
+            "second-harness": base + harness + "\n" + harness + "\n",
+            "exit-bad-pid": base + json.dumps(
+                {"type": "exit", "pid": -7, "starttime": 9,
+                 "birth_seen_mono_ns": None,
+                 "exit_seen_mono_ns": 25}) + "\n",
+            "birth-bad-seen": base + json.dumps(
+                {"type": "birth", "pid": 3000, "ppid": 1, "pgrp": 3000,
+                 "session": 3000, "flags": 0, "starttime": 12,
+                 "seen_mono_ns": "soon"}) + "\n",
+            "ephemeral-bad-pid": base + json.dumps(
+                {"type": "ephemeral", "pid": -1, "seen_mono_ns": 15}) + "\n",
+            "marker-bad-name": base + json.dumps(
+                {"type": "marker", "name": "midway", "seen_mono_ns": 15}) + "\n",
+            "trailer-bad-stop": base + json.dumps(
+                {"type": "trailer", "census_stop_mono_ns": -1}) + "\n",
+        }
+
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        for name, census in cases.items():
+            with self.subTest(name):
+                result = self.run_case_mt_system(mutate, want=1, census=census)
+                self.assertIn("lossy or unknown observation gap class",
+                              result["detail"])
+
     def test_multiskip_bound_late_foreign_is_not_ambient(self):
         # The ruling's second clause: any process born after the
         # workload started is never ambient, even a foreign one. One
@@ -2738,6 +2911,17 @@ def ambient_census(count, *, launched=123, late=0):
     rows.append({"type": "marker", "name": "capturing", "seen_mono_ns": 10})
     rows.append({"type": "marker", "name": "settled", "seen_mono_ns": 20})
     return "\n".join(json.dumps(row) for row in rows) + "\n"
+
+
+def with_bad_row(census, row_text):
+    """Insert a raw census line before the first marker row, a legal
+    position (markers follow the baseline sweep), so a refusal pins
+    the row's malformation rather than its placement."""
+    marker = '{"type": "marker"'
+    head, sep, tail = census.partition(marker)
+    if not sep:
+        raise AssertionError("census has no marker row")
+    return head + row_text + "\n" + sep + tail
 
 
 def burst_mutate(gaps):

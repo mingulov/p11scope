@@ -26,11 +26,12 @@ Typed checks (exit 0 only if all pass):
   2. New binary reads old via cbom (rc 0, CycloneDX JSON), via diff
      old-vs-old (rc 0 and typed zero changes) and old-vs-new (rc 0).
   3. B1: old has no departed_use key; new has every pinned B1 key; the
-     new-vs-old STRUCTURAL key delta is exactly the B1 set plus a pinned
-     additive set (all optional, all ignored by readers), with no removed
-     keys. Reason-map leaves compare by vocabulary membership (derived
-     label sets per era), never by occurrence; dynamic reason leaves are
-     not compared. Admission parity runs first so shape comparison never
+     new-vs-old STRUCTURAL key delta is exactly the B1 set plus keys
+     the shipped v0.7.2 schema declares (path and type, no v0.7.1 type
+     conflict), with no removed keys. Reason-map leaves compare by
+     vocabulary membership (derived label sets per era), never by
+     occurrence; dynamic reason leaves are not compared. Admission
+     parity runs first so shape comparison never
      masks a shortfall: the churn workload emits a typed ground-truth
      ledger per side (one record per child plus a final record). Per
      child, old measured + new measured must not regress, old measured
@@ -91,8 +92,9 @@ workload = _load_workload()
 
 # B1: exact new-only inventory keys the current binary always emits.
 # Fold budgets plus the per-module departed_use key itself (its populated
-# subtree is conditional and lives in ADDITIVE_KEYS). Every B1 key must be
-# present in the new report; unexpected keys fail b1_exact.
+# subtree is conditional and allowed from the shipped schema, never from
+# a pinned list). Every B1 key must be present in the new report;
+# unexpected keys fail b1_exact.
 B1_KEYS = frozenset(
     [
         "budgets.callers.late_refused",
@@ -112,6 +114,125 @@ B1_KEYS = frozenset(
         "modules[0].departed_use",
     ]
 )
+
+# B1 additive allowance comes from the shipped inventory schema, never
+# from a list copied out of a run. v0.7.1 shipped no machine-readable
+# inventory schema (only prose .md; pinned by
+# test_tag_v071_has_no_inventory_schema), so the v071 side of the
+# schema comparison is vacuous and only the v0.7.2 declaration rule
+# is live; the type-change guard stands tested for schema pairs
+# that both exist.
+INVENTORY_SCHEMA_PATH = ROOT / "docs/schema/inventory-v1.schema.json"
+
+
+def _schema_branches(node):
+    branches = []
+    for key in ("anyOf", "oneOf"):
+        options = node.get(key)
+        if isinstance(options, list):
+            branches.extend(
+                branch for branch in options if isinstance(branch, dict)
+            )
+    return branches
+
+
+def _schema_object_branch(node):
+    if not isinstance(node, dict):
+        return None
+    if node.get("type") == "object" or "properties" in node:
+        return node
+    for branch in _schema_branches(node):
+        if branch.get("type") == "object" or "properties" in branch:
+            return branch
+    return None
+
+
+def _schema_array_branch(node):
+    if not isinstance(node, dict):
+        return None
+    if node.get("type") == "array" or "items" in node:
+        return node
+    for branch in _schema_branches(node):
+        if branch.get("type") == "array" or "items" in branch:
+            return branch
+    return None
+
+
+def schema_subschema_for(schema: dict, path: str):
+    """Subschema a flattened key path resolves to, or None.
+
+    Follows explicit properties/items declarations ([N] list steps map
+    to items); anyOf/oneOf object/array branches resolve by the needed
+    kind. Wildcards (additionalProperties/patternProperties), $refs and
+    boolean schemas never resolve: B1 needs an explicit path AND type.
+    """
+    segments = []
+    for part in path.split("."):
+        name, _, brackets = part.partition("[")
+        segments.append(name)
+        segments.extend(f"[{piece}" for piece in brackets.split("[") if piece)
+    current = schema
+    for segment in segments:
+        if segment.startswith("["):
+            current = _schema_array_branch(current)
+            if current is None or "items" not in current:
+                return None
+            current = current["items"]
+            continue
+        current = _schema_object_branch(current)
+        if current is None:
+            return None
+        properties = current.get("properties") or {}
+        if segment not in properties:
+            return None
+        current = properties[segment]
+    return current
+
+
+def schema_effective_types(node) -> tuple:
+    """Normalized JSON type set of a subschema, () when untyped."""
+    if not isinstance(node, dict):
+        return ()
+    found = set()
+    todo = [node]
+    while todo:
+        current = todo.pop()
+        declared = current.get("type")
+        if isinstance(declared, str):
+            found.add(declared)
+        elif isinstance(declared, list):
+            found.update(item for item in declared if isinstance(item, str))
+        for key in ("anyOf", "oneOf"):
+            branches = current.get(key)
+            if isinstance(branches, list):
+                todo.extend(
+                    branch for branch in branches if isinstance(branch, dict)
+                )
+    return tuple(sorted(found))
+
+
+def schema_allows_new_key(path: str, schema072: dict, schema071=None) -> tuple:
+    """Whether a new-only structural key passes B1 from the schemas.
+
+    Passes only when the v0.7.2 schema declares the path with a type
+    and the v0.7.1 schema (None when the tag never shipped the file)
+    does not declare it with a different type. Returns (allowed,
+    reason).
+    """
+    node072 = schema_subschema_for(schema072, path)
+    if node072 is None:
+        return False, "undeclared in v0.7.2 schema"
+    if schema071 is None:
+        return True, "new in v0.7.2 schema"
+    node071 = schema_subschema_for(schema071, path)
+    if node071 is None:
+        return True, "new in v0.7.2 schema"
+    types072 = schema_effective_types(node072)
+    types071 = schema_effective_types(node071)
+    if types071 != types072:
+        return False, f"type change v0.7.1 {types071} vs v0.7.2 {types072}"
+    return True, "same type in both schemas"
+
 
 # B1 reason vocabularies: flattened paths of count-maps keyed by reason
 # labels. Leaves compare by vocabulary membership (mechanical sets from the
@@ -214,104 +335,6 @@ def split_reason_keys(keys):
     return structural, leaves
 
 
-# Conditional new keys: present only when the capture populated their section.
-# The populated departed_use fold subtree appears only when callers folded
-# during the capture; the semantic_capture counters appear when the
-# observation section carries them. Pinned: any new STRUCTURAL key outside
-# B1+ADDITIVE fails the "nothing else" proof. Reason-map leaves are not
-# pinned here; they compare by vocabulary membership instead.
-ADDITIVE_KEYS = frozenset(
-    [
-        "modules[0].departed_use.callers",
-        "modules[0].departed_use.edges",
-        "modules[0].departed_use.entries",
-        "modules[0].departed_use.entries.count",
-        "modules[0].departed_use.entries.coverage",
-        "modules[0].departed_use.entries.coverage.counted",
-        "modules[0].departed_use.entries.coverage.first_min_ns",
-        "modules[0].departed_use.entries.coverage.lossy",
-        "modules[0].departed_use.entries.coverage.pid_exit",
-        "modules[0].departed_use.entries.coverage.since_min_ns",
-        "modules[0].departed_use.entries.coverage.until_max_ns",
-        "modules[0].departed_use.entries.coverage.watched_no_use",
-        "modules[0].departed_use.entries.coverage.witnessed",
-        "modules[0].departed_use.entries.first_min_ns",
-        "modules[0].departed_use.entries.forwarding",
-        "modules[0].departed_use.entries.in_flight",
-        "modules[0].departed_use.entries.last_max_ns",
-        "modules[0].departed_use.entries.logical",
-        "modules[0].departed_use.entries.saturated",
-        "modules[0].departed_use.first_ns",
-        "modules[0].departed_use.folded_instances",
-        "modules[0].departed_use.folded_instances[0].caller",
-        "modules[0].departed_use.folded_instances[0].id",
-        "modules[0].departed_use.folded_instances_dropped",
-        "modules[0].departed_use.folded_instances_saturated",
-        "modules[0].departed_use.identities",
-        "modules[0].departed_use.identities[0].authority",
-        "modules[0].departed_use.identities[0].caller",
-        "modules[0].departed_use.identities[0].exe",
-        "modules[0].departed_use.identities[0].exe.dev",
-        "modules[0].departed_use.identities[0].exe.ino",
-        "modules[0].departed_use.identities[0].exe.mtime_nanos",
-        "modules[0].departed_use.identities[0].exe.mtime_secs",
-        "modules[0].departed_use.identities[0].exe.path",
-        "modules[0].departed_use.identities[0].exec_observed",
-        "modules[0].departed_use.identities[0].first_seen_ns",
-        "modules[0].departed_use.identities[0].incarnation",
-        "modules[0].departed_use.identities[0].last_seen_ns",
-        "modules[0].departed_use.identities[0].lifecycle",
-        "modules[0].departed_use.identities[0].lifecycle_reason",
-        "modules[0].departed_use.identities[0].metadata_status",
-        "modules[0].departed_use.identities[0].pid",
-        "modules[0].departed_use.identities[0].start_time",
-        "modules[0].departed_use.identities_dropped",
-        "modules[0].departed_use.identities_saturated",
-        "modules[0].departed_use.instances",
-        "modules[0].departed_use.instances.api_returns",
-        "modules[0].departed_use.instances.api_returns_saturated_rows",
-        "modules[0].departed_use.instances.first_min_ns",
-        "modules[0].departed_use.instances.folded",
-        "modules[0].departed_use.instances.historical_only_returns",
-        "modules[0].departed_use.instances.last_max_ns",
-        "modules[0].departed_use.instances.lossy_rows",
-        "modules[0].departed_use.instances.null_reasons",
-        "modules[0].departed_use.instances.observed",
-        "modules[0].departed_use.instances.retired",
-        "modules[0].departed_use.instances.settled_live",
-        "modules[0].departed_use.instances.uncertain",
-        "modules[0].departed_use.mapping",
-        "modules[0].departed_use.mapping.evidence",
-        "modules[0].departed_use.mapping.evidence.deep_scan",
-        "modules[0].departed_use.mapping.evidence.maps_match",
-        "modules[0].departed_use.mapping.first_min_ns",
-        "modules[0].departed_use.mapping.interruptions",
-        "modules[0].departed_use.mapping.last_max_ns",
-        "modules[0].departed_use.mapping.reasons_overflow",
-        "modules[0].departed_use.mapping.state",
-        "modules[0].departed_use.mapping.state.ended",
-        "modules[0].departed_use.mapping.state.mapped",
-        "modules[0].departed_use.mapping.state.uncertain",
-        "modules[0].departed_use.mechanisms",
-        "modules[0].departed_use.mechanisms_overflow",
-        "modules[0].departed_use.mechanisms_overflow.calls",
-        "modules[0].departed_use.mechanisms_overflow.errors",
-        "modules[0].departed_use.mechanisms_overflow.mechs",
-        "modules[0].departed_use.operations",
-        "modules[0].departed_use.semantics",
-        "observation.semantic_capture.length_insert_failures",
-        "observation.semantic_capture.length_stash_mismatches",
-        # B17 leg 2: the staged reload disclosure, present only when the
-        # capture staged instance reloads (observed live on fedora-sm1).
-        "instance_reload_not_excluded",
-        "instance_reload_not_excluded.continued_across_global",
-        "instance_reload_not_excluded.joined_across_global",
-        "instance_reload_not_excluded.identities",
-        "instance_reload_not_excluded.identities[0].instances",
-        "instance_reload_not_excluded.identities[0].module",
-    ]
-)
-
 B3_FIELDS = (
     "pid_descendant_gaps_admitted",
     "member_stop_attached",
@@ -367,7 +390,7 @@ def run(args, timeout=120, **kw):
 def flatten_keys(value, path=""):
     """Yield key paths, uniting keys from every dict element of a list.
 
-    List positions are normalized to ``[0]`` because the pinned key sets
+    List positions are normalized to ``[0]`` because the contract sets
     describe the shape of homogeneous rows, not row identities. Looking at
     every element matters: a key appearing first in modules[1] is still a
     schema-shape delta.
@@ -387,18 +410,21 @@ def flatten_keys(value, path=""):
                 yield from flatten_keys(child, here)
 
 
-def evaluate_b1_delta(old_keys, new_keys, vocabularies) -> dict:
+def evaluate_b1_delta(old_keys, new_keys, vocabularies, schema072,
+                    schema071=None) -> dict:
     """Evaluate the typed B1 key delta in both directions.
 
-    Structural paths compare by occurrence; reason leaves compare by
-    vocabulary membership. An old leaf outside the v0.7.2 vocabulary is a
-    removal when v0.7.1 has it, else unknown (forged input or a derivation
-    gap: fails closed, never silently passes). A new leaf outside the
-    v0.7.2 vocabulary is unexpected. Timing-only absence passes silently.
+    Structural paths compare by occurrence; new-only structural keys
+    pass only from the shipped v0.7.2 schema (declared path and type,
+    no v0.7.1 type conflict), never from a pinned list. Reason leaves
+    compare by vocabulary membership. An old leaf outside the v0.7.2
+    vocabulary is a removal when v0.7.1 has it, else unknown (forged
+    input or a derivation gap: fails closed, never silently passes).
+    A new leaf outside the v0.7.2 vocabulary is unexpected.
+    Timing-only absence passes silently.
     """
     old_struct, old_leaves = split_reason_keys(set(old_keys))
     new_struct, new_leaves = split_reason_keys(set(new_keys))
-    allowed = set(B1_KEYS) | set(ADDITIVE_KEYS)
     removed = set(old_struct - new_struct)
     removed_unknown = set()
     old_vocab = vocabularies.get("v071", {})
@@ -411,7 +437,11 @@ def evaluate_b1_delta(old_keys, new_keys, vocabularies) -> dict:
             removed.add(path)
         else:
             removed_unknown.add(path)
-    unexpected = set((new_struct - old_struct) - allowed)
+    unexpected = set()
+    for path in sorted(new_struct - old_struct):
+        allowed, reason = schema_allows_new_key(path, schema072, schema071)
+        if not allowed:
+            unexpected.add(f"{path} [{reason}]")
     for prefix, label in new_leaves:
         if label not in new_vocab.get(prefix, ()):
             unexpected.add(f"{prefix}.{label}")
@@ -1196,9 +1226,15 @@ def run_gate(args, workdir: Path, result: dict) -> int:
     result["notes"]["admission"] = parity_extra
     check(result, "admission_parity", parity_ok, parity_detail)
 
-    # 2. B1: departed_use delta is exactly B1+additive, nothing else, and
-    # every pinned B1 key is present in the new typed report. Reason leaves
-    # compare by vocabulary, never by occurrence.
+    # 2. B1: departed_use delta is exactly B1 plus schema-declared
+    # keys, nothing else, and every pinned B1 key is present in the new
+    # typed report. Reason leaves compare by vocabulary, never by
+    # occurrence.
+    try:
+        inventory_schema = json.loads(INVENTORY_SCHEMA_PATH.read_text())
+    except (OSError, ValueError) as exc:
+        check(result, "b1_schemas", False, f"schema load: {exc}")
+    check(result, "b1_schemas", True, f"schema={INVENTORY_SCHEMA_PATH}")
     vocabularies, vocab_error = load_reason_vocabularies()
     check(
         result,
@@ -1218,7 +1254,11 @@ def run_gate(args, workdir: Path, result: dict) -> int:
     )
     old_keys = set(flatten_keys(old))
     new_keys = set(flatten_keys(new))
-    delta = evaluate_b1_delta(old_keys, new_keys, vocabularies)
+    # v0.7.1 shipped no inventory schema file, so the v071 side is
+    # vacuous (see INVENTORY_SCHEMA_PATH comment); only the v0.7.2
+    # declaration rule is live.
+    delta = evaluate_b1_delta(old_keys, new_keys, vocabularies,
+                              inventory_schema, None)
     check(
         result,
         "b1_no_removed",

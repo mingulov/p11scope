@@ -401,6 +401,346 @@ fn quarantine_end_claimed_shaped(
     (fixture, ingested2, before)
 }
 
+/// Prepare this scene's births with the real native closure, like the
+/// birth-reservation twins. Returns the disposition plus each installed
+/// witness's (image, file slot). A macro (not a helper): the
+/// disposition type stays behind its module.
+macro_rules! prepare_births {
+    ($fixture:expr, $ingested:expr, $attached:expr) => {{
+        use crate::inventory_semantics::RetainedJointBirths;
+        use crate::semantics_objects::journal::tests::{NativeBirthRows, NativePublisher};
+        let mut births = RetainedJointBirths::new();
+        let h0 = $fixture.real.h0.clone();
+        let publisher = NativePublisher::build();
+        let disposition = $fixture
+            .real
+            .scene
+            .coordinator
+            .prepare_joint_births(
+                $ingested,
+                &$fixture.producers,
+                &mut births,
+                |candidate, absence, input, binding, proof, adapter| {
+                    // A READY marker row: the re-minted observation
+                    // births through the exec-marker arm.
+                    let (row, control, _) =
+                        publisher.publish_stamped(&["0", "1"], $attached.generation());
+                    let mut rows = NativeBirthRows { row, control };
+                    let mut owned = h0.0.borrow_mut();
+                    let super::HeldH0 { capture, io, .. } = &mut *owned;
+                    capture.validate_birth_candidate(io, &candidate, false)?;
+                    let witness = capture.finish_birth(
+                        candidate, absence, input, binding, $attached, proof, adapter, &mut rows,
+                    )?;
+                    Ok(witness)
+                },
+            )
+            .unwrap();
+        let installed: Vec<_> = births
+            .ready_for_test()
+            .map(|witness| {
+                (
+                    witness.candidate.receipt.image(),
+                    witness.candidate.receipt.endpoint().file_slot,
+                )
+            })
+            .collect();
+        (disposition, installed)
+    }};
+}
+
+/// A deferred quarantine-end birth recovers on the next batch: the
+/// second quantum's first call of the binding is the dead
+/// predecessor's, so its birth defers with a re-offer instead of
+/// binding the dead key; executing that re-offer evicts and re-mints
+/// the observation, and the third quantum binds a fresh key whose
+/// birth installs with its grant held and no mismatch. The first offer
+/// is posed (a real offer's capture and cut, re-quantumed: the binding
+/// ended its retry with real routed calls, and evicting for a real
+/// re-mint would reset the router state its mint reads); every path
+/// under test is shipped code, no diagnostic build.
+#[test]
+fn joint_quarantine_end_deferred_birth_installs_on_next_batch() {
+    use crate::semantics_objects::journal::SessionClosureGrant;
+    use p11scope_ebpf_common::ImageIdentity;
+    // Exec 0: the re-minted birth installs through the exec-marker arm,
+    // whose READY marker names this exec.
+    let image = ImageIdentity {
+        task_cookie: 7,
+        exec_id: 0,
+    };
+    let (held, attached) = HeldProviders::with_attachment(1, &["C_SignInit", "C_GenerateKey"]);
+    let mut fixture = JointScene::from_held(held, Some(attached));
+    let pid = std::process::id();
+    let caller = fixture.bind(pid, image, &[0]);
+    let attached = audit_handoff::attachment(&mut fixture);
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .install_closure_grant(&SessionClosureGrant::observe(&attached))
+    );
+    // q1 establishes the key.
+    fixture.push(pid, 0, "C_SignInit", 1);
+    let raw1 = fixture.prepare(1);
+    let (ingested1, proof) = fixture.ingest(raw1);
+    let first_offer = fixture
+        .real
+        .scene
+        .coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .current_receipts()[0]
+        .birth_for_test()
+        .expect("the fresh sighting offers a birth");
+    audit_handoff::claim_and_finish(&mut fixture, &ingested1);
+    assert_eq!(proof.incarnation_for_test(), 0);
+    // No commit: the key must stay unregistered so the re-offer arms
+    // instead of declining to protect a registered feed.
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .pose_capable_doom_for_test(proof),
+        "the tracked key dooms"
+    );
+    // q2: the use runs before the proof, so the binding's first call is
+    // the predecessor's and the birth defers with a re-offer. The offer
+    // is posed (the binding ended its retry with real routed calls);
+    // only its quantum is fresh.
+    fixture.push(pid, 0, "C_SignInit", 2);
+    fixture.push_object(pid, 0, "C_GenerateKey", 3);
+    let raw2 = fixture.prepare(2);
+    let (mut ingested2, _) = fixture.ingest(raw2);
+    claim_all(&mut fixture, &ingested2);
+    assert_eq!(claim_incarnations(&fixture), [0, 1]);
+    let quantum = fixture
+        .real
+        .scene
+        .coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .admission_at(0)
+        .expect("the use stages first")
+        .collected_origin()
+        .expect("the use has an origin")
+        .quantum_for_test();
+    fixture
+        .real
+        .scene
+        .coordinator
+        .inject_current_birth_for_test(0, (first_offer.0, first_offer.1, quantum));
+    let (births2, installed2) = prepare_births!(fixture, &ingested2, &attached);
+    assert_eq!(births2.installed, 0, "the predecessor-first birth defers");
+    assert!(installed2.is_empty(), "nothing installed while deferred");
+    assert_eq!(births2.reoffers.len(), 1, "the deferral re-offers");
+    let reoffer = &births2.reoffers[0];
+    assert_eq!(reoffer.caller, Some(caller));
+    assert_eq!(reoffer.image, image);
+    assert_eq!(reoffer.file, 0);
+    assert_eq!(
+        gap_count(&fixture, "joint_birth_predecessor_first"),
+        1,
+        "the deferral names its gap"
+    );
+    stage_all(&mut fixture, &mut ingested2);
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .finish_prepared_semantic_batch(&fixture.real.lane)
+    );
+    // Execute q2's own re-offer: the observation re-arms, so q3
+    // re-mints the birth.
+    let armed = fixture
+        .real
+        .scene
+        .coordinator
+        .joint_birth_funnel()
+        .reoffer_armed;
+    let mut reoffers = births2.reoffers;
+    let reoffer = reoffers.pop().expect("q2 re-offered");
+    let evicted = {
+        let coordinator = &mut fixture.real.scene.coordinator;
+        let mut h0 = fixture.real.h0.0.borrow_mut();
+        coordinator.execute_birth_reoffer(&mut h0.capture, &reoffer)
+    };
+    assert!(evicted, "the re-offer re-arms the observation");
+    // The eviction arms a one-observation cooldown; consuming it stands
+    // in for the cooldown-sinking re-observation, so the next scan
+    // re-mints.
+    assert!(
+        fixture
+            .real
+            .h0
+            .0
+            .borrow_mut()
+            .capture
+            .take_birth_reoffer_cooldown_for_test(image, 0),
+        "the cooldown consumes exactly once"
+    );
+    fixture
+        .real
+        .h0
+        .0
+        .borrow_mut()
+        .capture
+        .mark_admitted_for(image, 0);
+    assert_eq!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_birth_funnel()
+            .reoffer_armed,
+        armed + 1,
+        "the armed re-offer counts"
+    );
+    // q3: the evicted observation re-mints, so this call binds a fresh
+    // key whose birth installs.
+    fixture.push(pid, 0, "C_SignInit", 4);
+    let raw3 = fixture.prepare(1);
+    let (mut ingested3, _) = fixture.ingest(raw3);
+    claim_all(&mut fixture, &ingested3);
+    assert_eq!(claim_incarnations(&fixture), [0]);
+    {
+        let coordinator = &fixture.real.scene.coordinator;
+        let proof = coordinator
+            .prepared_semantic_batch()
+            .unwrap()
+            .claims()
+            .next()
+            .and_then(|(_, claim)| claim.as_ref().ok().cloned())
+            .expect("q3 claimed");
+        assert!(
+            !coordinator
+                .joint_capture()
+                .adapter()
+                .predecessor_claimed(&proof),
+            "the fresh key is live: no predecessor above it"
+        );
+    }
+    assert_eq!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .prepared_semantic_batch()
+            .unwrap()
+            .current_receipts()
+            .iter()
+            .filter(|receipt| receipt.birth_quantum().is_some())
+            .count(),
+        1,
+        "the re-minted birth rides q3's receipt"
+    );
+    let (births3, installed3) = prepare_births!(fixture, &ingested3, &attached);
+    assert_eq!(births3.installed, 1, "the re-minted birth installs");
+    assert!(
+        births3.reoffers.is_empty(),
+        "nothing left to re-offer: {:?}",
+        births3.reoffers.len()
+    );
+    assert_eq!(
+        installed3.as_slice(),
+        [(image, 0)],
+        "the install lands where the re-offer pointed"
+    );
+    stage_all(&mut fixture, &mut ingested3);
+    finish_and_commit(&mut fixture);
+    assert_eq!(
+        gap_count(&fixture, "joint_birth_original_mismatch"),
+        0,
+        "the installed birth keeps its grant"
+    );
+    assert_eq!(
+        gap_count(&fixture, "joint_birth_predecessor_first"),
+        1,
+        "no second deferral: only the quarantine batch deferred"
+    );
+}
+
+/// Claim every prepared admission of one ingested quantum.
+fn claim_all(fixture: &mut JointScene, ingested: &IngestedRaw) {
+    while fixture
+        .real
+        .scene
+        .coordinator
+        .claim_next_prepared_admission(&fixture.producers, ingested)
+        .unwrap()
+        .is_some()
+    {}
+}
+
+/// Each prepared claim's incarnation in batch order.
+fn claim_incarnations(fixture: &JointScene) -> Vec<u32> {
+    fixture
+        .real
+        .scene
+        .coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .claims()
+        .map(|(_, claim)| {
+            claim
+                .as_ref()
+                .map_or(REFUSED_CLAIM, |proof| proof.incarnation_for_test())
+        })
+        .collect()
+}
+
+/// Stage every prepared admission through the S1-only disposition.
+fn stage_all(fixture: &mut JointScene, ingested: &mut IngestedRaw) {
+    loop {
+        let step = fixture
+            .real
+            .scene
+            .coordinator
+            .stage_next_prepared_admission_with_disposition(&fixture.producers, ingested);
+        if step != Ok(true) {
+            assert_eq!(step, Ok(false), "staging succeeds: {step:?}");
+            break;
+        }
+    }
+}
+
+/// Finish the prepared batch and commit it, like one published pass.
+fn finish_and_commit(fixture: &mut JointScene) {
+    let coordinator = &mut fixture.real.scene.coordinator;
+    assert!(coordinator.finish_prepared_semantic_batch(&fixture.real.lane));
+    commit_only(fixture);
+}
+
+/// Commit the staged batch, like one published pass. The batch must
+/// already be finished (taken).
+fn commit_only(fixture: &mut JointScene) {
+    fixture
+        .real
+        .scene
+        .coordinator
+        .commit_batch_with_semantics(false, Some(&mut fixture.real.lane))
+        .unwrap();
+}
+
+/// Count published plus staged gaps with one reason.
+fn gap_count(fixture: &JointScene, reason: &str) -> usize {
+    let registry = fixture.real.scene.coordinator.registry();
+    let staged = registry.staged_gaps_for_test();
+    registry
+        .gaps()
+        .iter()
+        .chain(staged.iter())
+        .filter(|gap| gap.reason == reason)
+        .count()
+}
+
 /// The successor's birth follows stream order too: after the real
 /// claim scan, a binding whose first claimed call in the batch is the
 /// dead predecessor's (it ran before the batch's new object proof)

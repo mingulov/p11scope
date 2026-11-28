@@ -649,7 +649,9 @@ def match_exit_time_truncation(report, pin, *, verdict_module=None):
     if not isinstance(skipped, list) or not skipped:
         raise DriverRefusal("known-issue signature needs skipped discovery rows")
     for row in skipped:
-        if (not isinstance(row, dict) or set(row) != {"name", "reason"}
+        if (not isinstance(row, dict)
+                or not set(row) <= {"name", "reason", "pid"}
+                or ("pid" in row and not (type(row["pid"]) is int and row["pid"] > 0))
                 or row["name"] != DISCOVERY_SKIP_NAME
                 or row["reason"] != DISCOVERY_SKIP_REASON):
             raise DriverRefusal("known-issue signature needs the exit-time "

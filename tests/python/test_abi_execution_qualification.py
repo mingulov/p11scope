@@ -1031,6 +1031,22 @@ class ExitTimeTruncationTests(unittest.TestCase):
         self.assertEqual(match["discovery_truncated"], 1)
         self.assertEqual(match["skipped_rows"], 2)
 
+    def test_exact_signature_with_subject_pids_still_classified(self):
+        # Multi-skip ruling: the v3 subject pid rides beside the
+        # closed pair, so pid-annotated signature rows match exactly
+        # like their pid-less twins; a mistyped pid still refuses.
+        driver = require_driver(self)
+        require_evidence(self)
+        report = known_shape_report(driver)
+        report["evidence"]["skipped"][0]["pid"] = 4242
+        report["evidence"]["skipped"][1]["pid"] = 9999
+        match = driver.match_exit_time_truncation(report, PIN)
+        self.assertEqual(match["rule"], driver.KNOWN_ISSUE_RULE)
+        self.assertEqual(match["skipped_rows"], 2)
+        report["evidence"]["skipped"][0]["pid"] = "4242"
+        with self.assertRaisesRegex(driver.DriverRefusal, "exit-time"):
+            driver.match_exit_time_truncation(report, PIN)
+
     def test_exact_signature_still_refused_by_the_strict_gate(self):
         driver = require_driver(self)
         require_evidence(self)

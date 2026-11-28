@@ -184,6 +184,23 @@ class SkipReasonVocabularyTests(unittest.TestCase):
             item = {"name": CHECKER["LEARNED_SKIP_SUBJECT"], "reason": reason}
             self.assertFalse(CHECKER["bounded_skip"](item), item)
 
+    def test_bounded_skip_accepts_typed_subject_pid_only(self):
+        # Multi-skip ruling: the optional subject pid rides beside
+        # the closed pair. A positive integer pid validates on a
+        # bounded row; a mistyped, non-positive or null pid fails
+        # exactly like an unknown extra key.
+        base = {"name": "C_Initialize", "reason": "null pointer"}
+        self.assertTrue(CHECKER["bounded_skip"](dict(base)))
+        self.assertTrue(CHECKER["bounded_skip"](dict(base, pid=4242)))
+        for bad in ("4242", 0, -1, None, True, 4.5):
+            with self.subTest(pid=bad):
+                with self.assertRaises(AssertionError):
+                    CHECKER["bounded_skip"](dict(base, pid=bad))
+        with self.assertRaises(AssertionError):
+            CHECKER["bounded_skip"](dict(base, pid=4242, extra=1))
+        disc = {"name": CHECKER["DISCOVERY_SUBJECT"], "reason": "discovery unavailable"}
+        self.assertFalse(CHECKER["bounded_skip"](dict(disc, pid=4242)))
+
     def test_gated_null_skip_matches_plan_subject(self):
         # The one entry-granularity skip whose subject is not a standard
         # function: `capture_skipped_out`'s gated_null branch renames an

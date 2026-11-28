@@ -1160,6 +1160,97 @@ class RunnerNoiseTests(unittest.TestCase):
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
 
+    def test_multiskip_two_ambient_pass_on_mt_system_in_strict_mode(self):
+        # Multi-skip ruling: skips whose typed pid is outside the
+        # test's spawn ledger (launched 123 + children 124-127) are
+        # ambient runner noise, allowed in any number with a typed
+        # reason each. Two ambient discovery skips qualify.
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable",
+                 "pid": 4242},
+                {"name": "discovery subject", "reason": "discovery unavailable",
+                 "pid": 9999},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate)
+        self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
+        self.assertIn("ambient_skips=2", result["detail"])
+        self.assertIn("ambient_pids=[4242, 9999]", result["detail"])
+
+    def test_multiskip_two_workload_fail_on_mt_system_in_strict_mode(self):
+        # Multi-skip ruling twin: the cell keeps exact counts for
+        # the processes the test spawns, so a second test-spawned
+        # skip (both pids inside the ledger) still fails.
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable",
+                 "pid": 124},
+                {"name": "discovery subject", "reason": "discovery unavailable",
+                 "pid": 125},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate, want=1)
+        self.assertIn("lossy or unknown observation gap class",
+                      result["detail"])
+
+    def test_multiskip_workload_one_plus_ambient_two_pass_on_mt_system(self):
+        # The named workload skip coexists with ambient extras: one
+        # ledger-owned disclosable skip plus an ambient disclosable
+        # and an ambient loader-context skip qualify together.
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable",
+                 "pid": 124},
+                {"name": "discovery subject", "reason": "discovery unavailable",
+                 "pid": 4242},
+                {"name": "discovery subject", "reason": "no unique attached loader context",
+                 "pid": 9999},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate)
+        self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
+        self.assertIn("ambient_skips=2", result["detail"])
+
+    def test_multiskip_missing_pid_fails_closed_on_mt_system(self):
+        # Owner classification needs the typed pid: a skip without
+        # one cannot prove ambient, so the shape fails closed.
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable",
+                 "pid": 4242},
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate, want=1)
+        self.assertIn("lossy or unknown observation gap class",
+                      result["detail"])
+
+    def test_multiskip_ambient_midflight_passes_on_mt_system(self):
+        # The mid-flight fold's missing exit proof is exactly ledger
+        # exclusion: an ambient pid qualifies (either reading is
+        # non-owned noise) while workload and pid-less rows still
+        # fail the never-qualify rule elsewhere.
+        def mutate(d, l, r):
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "process exited mid-flight",
+                 "pid": 4242},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate)
+        self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
+        self.assertIn("ambient_skips=1", result["detail"])
+
     def test_exit_ambient_with_deferral_mix_fails_in_strict_mode(self):
         # Exit-ambient lane 2026-11-21 (v0.8.0 flakes), narrowed: a
         # named exit covers only exit rows. The generic

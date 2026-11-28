@@ -86,14 +86,40 @@ LOSS_COUNTERS = ("event_loss", "in_flight_at_end", "start_insert_failures", "unm
 # this generic redacted pair; any other skip (entry loss, another
 # discovery reason) is a different family and still fails.
 DISCLOSABLE_DISCOVERY_SKIP = {"name": "discovery subject", "reason": "discovery unavailable"}
+# Process-skip reasons eligible for owner classification: the product
+# annotates exactly these projected pairs with the subject pid (see
+# Skipped::pid). Every other reason (caps, ceilings, transports,
+# manifests, learned) carries no pid and fails closed here, exactly
+# as before. Mid-flight joins only for ambient pids: the exit proof
+# its never-qualify rule misses is exactly ledger exclusion, which a
+# workload pid cannot supply.
+AMBIENT_PROCESS_SKIP_REASONS = frozenset(
+    {
+        "discovery unavailable",
+        "no unique attached loader context",
+        "process exited mid-flight",
+    }
+)
+
+
+def skip_pair(skip):
+    """Project a skip row to its closed (name, reason) pair, dropping
+    only the optional subject pid. Non-dicts and rows with any other
+    unexpected key pass through untouched, so malformed rows still
+    fail every comparison they reach exactly as before."""
+    if not isinstance(skip, dict):
+        return skip
+    if not set(skip) <= {"name", "reason", "pid"}:
+        return skip
+    return {"name": skip.get("name"), "reason": skip.get("reason")}
 # Exit-ambient row: the render layer folds every mid-flight
-# generation pair to this finite reason (never dropped, never a pid).
-# The fold is ambiguous — it also projects the engine's live
-# stale-deferral mark, filed for a still-live process — so an exit
-# excuse requires proof the process actually exited, which no public
-# row carries. The oracle therefore never qualifies this row: any
-# report containing it fails closed at the gap gate, in every mode.
-# Kept as a named constant so the vocabulary pin
+# generation pair to this finite reason (never dropped). The fold is
+# ambiguous — it also projects the engine's live stale-deferral mark,
+# filed for a still-live process — so an exit excuse requires proof
+# the process actually exited. Workload and pid-less rows still fail
+# closed at the gap gate, in every mode; only an ambient pid (ledger
+# exclusion, where either reading is non-owned noise) qualifies, via
+# the multiskip arm. Kept as a named constant so the vocabulary pin
 # (test_skip_reason_vocabulary.py) keeps it tied to the producer.
 EXIT_MID_FLIGHT_SKIP = {"name": "discovery subject", "reason": "process exited mid-flight"}
 # Learned first-use fixed row (v0.8.0): a provider file the fanotify
@@ -757,13 +783,18 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     # Owned counts stay exact (checked below), owned loss stays zero
     # (checked above) and any other class still fails.
     skip_entries = evidence.get("skipped", [])
+    # Pid-stripped view for the pre-pid arms below: they judge the
+    # closed pair exactly as before, whether or not the producer
+    # annotated a subject pid. Only the multiskip arm reads pids.
+    skip_pairs = ([skip_pair(skip) for skip in skip_entries]
+                  if isinstance(skip_entries, list) else skip_entries)
     ok_ambient = (
         scope == "system"
         and observation.get("status") == "lossy"
         and observation.get("causes") == ["skipped", "pid_descendant_gaps"]
         and isinstance(skip_entries, list)
         and len(skip_entries) >= 1
-        and all(skip == DISCLOSABLE_DISCOVERY_SKIP for skip in skip_entries)
+        and all(skip == DISCLOSABLE_DISCOVERY_SKIP for skip in skip_pairs)
         and evidence.get("modules_skipped") == [])
     # Ambient-skip lane 2026-11-10 (extends the Round-2 mt-system-only
     # pin): quiet vng guests show the lone named discovery skip on any
@@ -779,7 +810,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         scope in ("system", "cgroup")
         and observation.get("status") == "lossy"
         and observation.get("causes") == ["skipped"]
-        and skip_entries == [DISCLOSABLE_DISCOVERY_SKIP]
+        and skip_pairs == [DISCLOSABLE_DISCOVERY_SKIP]
         and evidence.get("modules_skipped") == []
         and evidence.get("pid_descendant_gaps", 0) == 0)
     # No exit-ambient arm: the public mid-flight row also projects
@@ -788,7 +819,10 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     # excuse requires proof the process actually exited; until the
     # producer publishes per-row proof, every report carrying the row
     # fails closed at the gap gate, in every mode. The quiet arm above
-    # keeps the pure single-deferral shape.
+    # keeps the pure single-deferral shape. (The multiskip arm below
+    # accepts only ambient-pid mid-flight rows, where ledger
+    # exclusion is the missing proof and either reading is non-owned
+    # noise; workload and pid-less rows still fail here.)
     # Wave-1 lone-gap lane 2026-11-12 (extends the Nov-9 ambient
     # ruling to the system and mt-system cells): quiet VNG guests
     # disclose exactly one ambient descendant exit with no skip
@@ -826,7 +860,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         (cell == "system" or cell in MT_SYSTEM_CELLS)
         and observation.get("status") == "lossy"
         and observation.get("causes") == ["skipped", "loader_discovery"]
-        and skip_entries == [DISCLOSABLE_DISCOVERY_SKIP]
+        and skip_pairs == [DISCLOSABLE_DISCOVERY_SKIP]
         and evidence.get("modules_skipped") == []
         and evidence.get("pid_descendant_gaps", 0) == 0
         and _strategies.get("unavailable") == 1
@@ -849,7 +883,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         (cell == "system" or cell in MT_SYSTEM_CELLS)
         and observation.get("status") == "lossy"
         and observation.get("causes") == ["skipped", "pid_descendant_gaps"]
-        and skip_entries == [LEARNED_FIRST_USE_SKIP]
+        and skip_pairs == [LEARNED_FIRST_USE_SKIP]
         and evidence.get("modules_skipped") == []
         and type(evidence.get("pid_descendant_gaps", 0)) is int
         and evidence.get("pid_descendant_gaps", 0) >= 1
@@ -859,6 +893,46 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         and evidence.get("learned_event_loss", 0) == 0
         and type(evidence.get("learned_cap_skipped", 0)) is int
         and evidence.get("learned_cap_skipped", 0) == 0)
+    # Multi-skip ruling (fix1): on the mt-system workload cells, skips
+    # whose typed subject pid falls outside the test's spawn ledger
+    # (launched pid plus the ledger's CHILD pids) are ambient runner
+    # noise: allowed in any number, each with a typed process reason.
+    # Ledger-owned skips keep the exact quiet discipline (at most the
+    # one named pair); anything else, including a pid-less row or an
+    # out-of-vocabulary reason, fails closed exactly as before.
+    _spawn_pids = {receipt.get("launched_pid")}
+    for _line in ledger_text.splitlines():
+        _match = re.fullmatch(r"CHILD pid=([0-9]+)", _line)
+        if _match is not None:
+            _spawn_pids.add(int(_match[1]))
+
+    def _typed_process_skip(skip):
+        return (
+            isinstance(skip, dict)
+            and skip.get("name") == "discovery subject"
+            and skip.get("reason") in AMBIENT_PROCESS_SKIP_REASONS
+            and type(skip.get("pid")) is int
+            and skip["pid"] > 0
+        )
+
+    _multiskip_ambient_rows = None
+    if (cell in MT_SYSTEM_CELLS
+            and observation.get("status") == "lossy"
+            and observation.get("causes") == ["skipped"]
+            and isinstance(skip_entries, list)
+            and len(skip_entries) >= 1
+            and evidence.get("modules_skipped") == []
+            and evidence.get("pid_descendant_gaps", 0) == 0
+            and all(_typed_process_skip(skip) for skip in skip_entries)):
+        _workload = [skip for skip in skip_entries
+                     if skip["pid"] in _spawn_pids]
+        _ambient = [skip for skip in skip_entries
+                    if skip["pid"] not in _spawn_pids]
+        if (len(_workload) + len(_ambient) == len(skip_entries)
+                and [skip_pair(skip) for skip in _workload]
+                in ([], [DISCLOSABLE_DISCOVERY_SKIP])):
+            _multiskip_ambient_rows = _ambient
+    ok_multiskip_ambient = _multiskip_ambient_rows is not None
     # No R1 arm (v0.7.2 retire-window lane, audits F1/H1): a
     # proof-backed exit that leaves zero mappers files no coverage
     # retirement, so mt-system reads exact again. A capture that still
@@ -917,15 +991,14 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
             and set(observation["causes"]) <= {"skipped", "pid_descendant_gaps"}
             and all(skip == DISCLOSABLE_DISCOVERY_SKIP or
                     (isinstance(skip, dict) and skip.get("reason") == "null pointer")
-                    for skip in evidence.get("skipped", [])))
+                    for skip in skip_pairs))
         require(ok_exact or ok_noise or ok_skip_family or ok_ambient or ok_quiet
-                or ok_loader_quiet or ok_learned_first_use,
+                or ok_loader_quiet or ok_learned_first_use or ok_multiskip_ambient,
                 "lossy or unknown observation gap class")
     elif gap66:
         ok_gap = (observation.get("status") == "lossy" and
                   observation.get("causes") == ["skipped"] and
-                  evidence.get("skipped") == [{"name": "discovery subject",
-                                               "reason": "discovery unavailable"}])
+                  skip_pairs == [DISCLOSABLE_DISCOVERY_SKIP])
         require(ok_exact or ok_gap or ok_ambient,
                 "lossy or unknown observation gap class")
     elif scope in ("system", "cgroup"):
@@ -933,7 +1006,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         if burst_note is not None:
             gap_detail += "; " + burst_note
         require(ok_exact or ok_ambient or ok_quiet or ok_lone_gap
-                or ok_loader_quiet or ok_learned_first_use,
+                or ok_loader_quiet or ok_learned_first_use or ok_multiskip_ambient,
                 gap_detail)
     else:
         require(ok_exact, "lossy or unknown observation gap class")
@@ -963,13 +1036,13 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         report)
     terminal(evidence, profile=mode == "profile")
     # Past the gap gate above, an accepted ambient shape is exactly
-    # ok_ambient, ok_quiet, ok_lone_gap, ok_loader_quiet or
-    # ok_learned_first_use: any other cause set failed already, so the flags
-    # (not re-spelled causes) decide the qualification. Metrics
-    # evidence carries no gaps keys, which read as zero below;
-    # profile-cgroup/run cells carry them and must read 0.
+    # ok_ambient, ok_quiet, ok_lone_gap, ok_loader_quiet,
+    # ok_learned_first_use or ok_multiskip_ambient: any other cause set
+    # failed already, so the flags (not re-spelled causes) decide the
+    # qualification. Metrics evidence carries no gaps keys, which read
+    # as zero below; profile-cgroup/run cells carry them and must read 0.
     ambient = (not relaxed and (ok_ambient or ok_quiet or ok_lone_gap or ok_loader_quiet
-                               or ok_learned_first_use))
+                               or ok_learned_first_use or ok_multiskip_ambient))
     if (relaxed or ambient) and evidence.get("pid_descendant_gaps", 0) > 0:
         # The pre-terminal observation pin plus terminal consistency already
         # prove the single observation class: any nonzero multi_rebuild_gaps
@@ -1067,7 +1140,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         return "semantic-names", "six independent physical targets carry expected semantic names"
     if relaxed:
         gaps = evidence.get("pid_descendant_gaps", 0)
-        skips = sum(1 for skip in evidence.get("skipped", [])
+        skips = sum(1 for skip in skip_pairs
                     if skip == DISCLOSABLE_DISCOVERY_SKIP)
         if cell in MT_SYSTEM_CELLS or skips > 0:
             noise = (f"pid_descendant_gaps={gaps}; discovery_skips={skips}")
@@ -1078,7 +1151,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
             # disclosure row plus its staged-file count, so a reader
             # need not open the evidence to see the oracle authorized
             # earlier unobserved calls for a staged provider.
-            rows = sum(1 for skip in skip_entries
+            rows = sum(1 for skip in skip_pairs
                        if skip == LEARNED_FIRST_USE_SKIP)
             staged = evidence.get("learned_staged_files", 0)
             noise += f"; learned_first_use={rows}; learned_staged_files={staged}"
@@ -1092,25 +1165,30 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
             f"disclosed runner noise: {noise}; "
             "per-caller attribution is not established")
     if (gap66 and observation.get("causes") == ["skipped"]
-            and skip_entries == [DISCLOSABLE_DISCOVERY_SKIP]):
+            and skip_pairs == [DISCLOSABLE_DISCOVERY_SKIP]):
         return "owned-provider-counts-with-66-discovery-gap", (
             "owned physical-provider counts match independent successful ledger; "
             "disclosed 6.6 discovery gap: discovery subject/discovery unavailable; "
             "per-caller attribution is not established")
     if ambient:
         gaps = evidence.get("pid_descendant_gaps", 0)
-        skips = sum(1 for skip in evidence.get("skipped", [])
+        skips = sum(1 for skip in skip_pairs
                     if skip == DISCLOSABLE_DISCOVERY_SKIP)
         first_use = ""
         if ok_learned_first_use:
-            rows = sum(1 for skip in skip_entries
+            rows = sum(1 for skip in skip_pairs
                        if skip == LEARNED_FIRST_USE_SKIP)
             staged = evidence.get("learned_staged_files", 0)
             first_use = (f"learned_first_use={rows}; "
                          f"learned_staged_files={staged}; ")
+        multi = ""
+        if ok_multiskip_ambient and _multiskip_ambient_rows:
+            pids = sorted(skip["pid"] for skip in _multiskip_ambient_rows)
+            multi = (f"ambient_skips={len(_multiskip_ambient_rows)}; "
+                     f"ambient_pids={pids}; ")
         return "owned-provider-counts-with-ambient-gap", (
             "owned physical-provider counts match independent successful ledger; "
-            f"disclosed honest ambient gap: pid_descendant_gaps={gaps}; discovery_skips={skips}; {first_use}"
+            f"disclosed honest ambient gap: pid_descendant_gaps={gaps}; discovery_skips={skips}; {first_use}{multi}"
             "per-caller attribution is not established")
     return "owned-provider-counts", ("owned physical-provider counts match independent successful ledger; "
                                      "per-caller attribution is not established")

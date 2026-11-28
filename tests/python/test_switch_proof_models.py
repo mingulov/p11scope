@@ -23,6 +23,12 @@ def consumer_of(*texts, calls=None):
                                       ("uprobe", "synth"))
 
 
+def caller_of(*texts, calls=None):
+    """A _SeedCaller over synthetic objdump lines."""
+    lines = [f"   {pc}:\t{text}" for pc, text in enumerate(texts)]
+    return CHECKER["_SeedCaller"]("uprobe", "synth", lines, calls or {})
+
+
 def flag_group_prog(branches, switch_pcs):
     """A declared flag-group shape (membership given, recording bypassed)."""
     from types import SimpleNamespace
@@ -1772,6 +1778,57 @@ class SwitchProofModelTests(unittest.TestCase):
         facts = {1: {"r2": ("owned", 9, 0)},
                  3: {"r3": ("constant", 0)}}
         self.assertFalse(gate(join, facts, "r1", 4, {}))
+
+    def test_gated_call_spill_overwrite_refuses(self):
+        """A spill overwritten through an unresolved alias refuses.
+
+        The owned row pointer is spilled, the spill slot is
+        overwritten through a frame alias the checker cannot
+        resolve (`-=` and reg-reg `+=` kill the facts, but the
+        kernel computes the exact address), and the slot is
+        reloaded and passed to the callee. The unresolved store
+        must invalidate the spilled provenance: the reload carries
+        no owned fact, the owned-zero gate refuses, and the gated
+        call clobbers even though the byte body preserves its
+        callee-local word. Without the invalidation the reloaded
+        pointer is stale-owned-zero and the call is a false
+        green.
+        """
+        consumer = caller_of(
+            "call -0x1",
+            "r2 = r0",
+            "*(u64 *)(r10 - 0x8) = r2",
+            "r5 = r0",
+            "r5 += 0x1",
+            "r4 = 0x0",
+            "r4 -= 0x8",
+            "r1 = r10",
+            "r1 += r4",
+            "*(u64 *)(r1 + 0x0) = r5",
+            "r2 = *(u64 *)(r10 - 0x8)",
+            "r1 = r2",
+            "call -0x1",
+            "exit",
+            calls={0: "p11_owner_start_begin", 12: "synth_writer"},
+        )
+        facts = consumer.facts()
+        self.assertNotIn(("stack", -8, 8), facts[10],
+                         "spill survives the alias overwrite")
+        self.assertFalse(
+            CHECKER["_gated_base_owned_zero"](consumer, facts, "r1", 12, {}))
+        body = ["   0:\tw2 = 0x0",
+                "   1:\t*(u8 *)(r1 + 0x100) = w2",
+                "   2:\texit"]
+        keeps, _ = CHECKER["_bit8_preserve_body"](
+            ".text", "synth_writer", body)
+        self.assertTrue(keeps, "byte body derives preserving")
+        clobbers, reasons = CHECKER["_gated_call_clobbers"](
+            consumer, facts, 12, gated={"synth_writer": False},
+            bounds={"synth_writer": (("r1", 0x100, 0x101),)},
+            shapes={}, blocks={"synth_writer": body})
+        self.assertTrue(clobbers)
+        self.assertTrue(any("unknown arm" in why for why in reasons),
+                        f"untyped refusal: {reasons}")
 
     def test_gated_call_unresolved_internal_clobbers(self):
         """An unresolvable internal edge clobbers."""

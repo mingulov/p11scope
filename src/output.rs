@@ -295,6 +295,14 @@ impl AtomicFile {
         self.fail_write_after = None;
     }
 
+    /// Test-only: swaps the temp handle, so streamed-write twins can
+    /// fail temp writes deterministically (a `/dev/full` handle) and
+    /// drive the recovery dispatch without filling a disk.
+    #[cfg(test)]
+    pub(crate) fn set_temp_file_for_test(&mut self, temp: std::fs::File) {
+        self.temp_file = temp;
+    }
+
     /// Test-only: the next `successes` `write_document` calls succeed,
     /// then every later call fails with `errno`. Pins mid-stream
     /// short writes (a confirmed primary prefix plus a failing tail)
@@ -1569,7 +1577,9 @@ fn openat_stream(
     name: &CString,
     unnamed: bool,
 ) -> std::io::Result<(std::fs::File, StreamOrigin)> {
-    let flags = libc::O_WRONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+    // Read-write, like the profile temps: recovery re-reads the live
+    // bytes from this held descriptor, which needs read access.
+    let flags = libc::O_RDWR | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
     let mut last = std::io::Error::from_raw_os_error(libc::ENOENT);
     for _ in 0..8 {
         let fd = unsafe { libc::openat(directory.as_raw_fd(), name.as_ptr(), flags) };
@@ -1624,7 +1634,7 @@ fn openat_tmpfile(directory: &std::fs::File) -> std::io::Result<std::fs::File> {
         libc::openat(
             directory.as_raw_fd(),
             here.as_ptr(),
-            libc::O_TMPFILE | libc::O_WRONLY | libc::O_CLOEXEC,
+            libc::O_TMPFILE | libc::O_RDWR | libc::O_CLOEXEC,
             0o600,
         )
     };
@@ -2958,6 +2968,21 @@ mod tests {
             0o600
         );
         drop(file);
+    }
+
+    /// Trace recovery re-reads the live `-o` bytes from the held
+    /// descriptor, so the production stream open must grant read
+    /// access: write through the begun handle, read back from it.
+    #[test]
+    fn private_stream_begun_handle_is_readable_for_recovery() {
+        use std::os::unix::fs::FileExt as _;
+        let dir = private_tempdir();
+        let path = dir.path().join("trace.log");
+        let mut file = create_private_stream(&path).unwrap().begin().unwrap();
+        std::io::Write::write_all(&mut file, b"line1\n").unwrap();
+        let mut back = [0u8; 6];
+        file.read_exact_at(&mut back, 0).unwrap();
+        assert_eq!(&back, b"line1\n");
     }
 
     #[test]

@@ -5597,9 +5597,7 @@ fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> Result<()> 
             let streamed = render::StreamedProfileReport::new(
                 &reports, &ev, &envelope, &state, &capture, None, false,
             );
-            if let Err(error) = write_json_report(out_file.file(), &streamed) {
-                return Err(recover_failed_streamed_write(out_file, &streamed, error));
-            }
+            out_file = write_streamed_report_with_recovery(out_file, &streamed)?;
         } else {
             let envelope = render::evidence_envelope(
                 render::metrics_evidence_base_value(&ev),
@@ -5608,9 +5606,7 @@ fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> Result<()> 
             );
             let streamed =
                 render::StreamedMetricsReport::new(&reports, &ev, &envelope, &capture, None, false);
-            if let Err(error) = write_json_report(out_file.file(), &streamed) {
-                return Err(recover_failed_streamed_write(out_file, &streamed, error));
-            }
+            out_file = write_streamed_report_with_recovery(out_file, &streamed)?;
         }
         out_file.commit().map_err(anyhow::Error::msg)?;
         // The file is the report; a display-only stdout failure never
@@ -11031,7 +11027,7 @@ fn capture_profile(
         emit_pidcache_stats(context.0);
 
         poll_terminal_cancellation();
-        if let Some(mut out_file) = context.5.take() {
+        if let Some(out_file) = context.5.take() {
             let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease")
                 .unwrap_or_default()
                 .trim()
@@ -11085,9 +11081,7 @@ fn capture_profile(
                     consumers.scheduling,
                     Some(&out_path),
                     || {
-                        if let Err(error) = write_json_report(out_file.file(), &streamed) {
-                            return Err(recover_failed_streamed_write(out_file, &streamed, error));
-                        }
+                        let out_file = write_streamed_report_with_recovery(out_file, &streamed)?;
                         poll_terminal_cancellation();
                         commit_streamed_report(out_file)?;
                         poll_terminal_cancellation();
@@ -11147,9 +11141,7 @@ fn capture_profile(
                     consumers.scheduling,
                     Some(&out_path),
                     || {
-                        if let Err(error) = write_json_report(out_file.file(), &streamed) {
-                            return Err(recover_failed_streamed_write(out_file, &streamed, error));
-                        }
+                        let out_file = write_streamed_report_with_recovery(out_file, &streamed)?;
                         poll_terminal_cancellation();
                         commit_streamed_report(out_file)?;
                         poll_terminal_cancellation();
@@ -11328,17 +11320,31 @@ fn commit_streamed_report(out_file: crate::output::AtomicFile) -> Result<()> {
     }
 }
 
-/// Saves a streamed report whose temp write failed, for the terminal
-/// `-o` closures above: re-renders the complete in-memory document in
-/// the `-o` (pretty) shape and saves it to the recovery dir with the
-/// write cause, unmarked (it stands in for the `-o` file, not for a
-/// rescue). Without this call a temp-write failure bypasses recovery
-/// straight to the stdout rescue (no save line, the JSON on stdout)
-/// even though the complete render sits in memory. Saved captures
-/// travel typed (the rescue is suppressed, the caller prints the line
-/// once); double failures stay plain (the rescue remains the last
-/// resort). A render failure returns the original write error plain
-/// (a serde failure re-renders nowhere).
+/// Writes one streamed `-o` report, recovering through the shared
+/// saver when the temp write itself fails. THE write-or-recover choke
+/// point for the streamed sites (terminal profile/metrics, handoff
+/// profile/metrics): a temp-write failure otherwise bypasses recovery
+/// even though the complete render sits in memory. Returns the sink
+/// for the commit on success.
+fn write_streamed_report_with_recovery(
+    mut out_file: crate::output::AtomicFile,
+    streamed: &impl serde::Serialize,
+) -> Result<crate::output::AtomicFile> {
+    if let Err(error) = write_json_report(out_file.file(), streamed) {
+        return Err(recover_failed_streamed_write(out_file, streamed, error));
+    }
+    Ok(out_file)
+}
+
+/// Saves a streamed report whose temp write failed: re-renders the
+/// complete in-memory document in the `-o` (pretty) shape and saves
+/// it to the recovery dir with the write cause, unmarked (it stands
+/// in for the `-o` file, not for a rescue). Called only from
+/// `write_streamed_report_with_recovery`. Saved captures travel
+/// typed (the rescue is suppressed, the caller prints the line once);
+/// double failures stay plain (the rescue remains the last resort).
+/// A render failure returns the original write error plain (a serde
+/// failure re-renders nowhere).
 fn recover_failed_streamed_write(
     out_file: crate::output::AtomicFile,
     streamed: &impl serde::Serialize,
@@ -18870,22 +18876,21 @@ mod tests {
     }
 
     /// Mechanical class pin: every report write that can fail routes
-    /// temp-write failures through recovery. Each streamed
-    /// `write_json_report(` call site must dispatch to
-    /// `recover_failed_streamed_write`; both trace `-o`
-    /// constructions must wrap the file; the buffered report writers
-    /// must call the shared saver. Counts are exact: a new
+    /// temp-write failures through recovery. All four streamed sites
+    /// (terminal profile/metrics, handoff profile/metrics) call the
+    /// one write-or-recover routine, which dispatches to the saver;
+    /// both trace `-o` constructions wrap the file; the buffered
+    /// report writers call the shared saver. Counts are exact: a new
     /// report-write site fails here until it gains a row and a twin.
     #[test]
     fn every_report_write_routes_through_recovery() {
         let source = include_str!("run.rs");
         let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
-        // Streamed render sites: terminal profile/metrics plus handoff
-        // profile/metrics (the definition itself excluded). Each window
-        // ends at the next site, so a removed dispatch cannot hide
-        // behind its neighbor's.
+        // The one streamed routine has exactly its four call sites;
+        // each window ends at the next site, so a removed call cannot
+        // hide behind its neighbor's.
         let mut offsets: Vec<usize> = production
-            .match_indices("write_json_report(")
+            .match_indices("write_streamed_report_with_recovery(")
             .map(|(offset, _)| offset)
             .filter(|offset| !production[..*offset].ends_with("fn "))
             .collect();
@@ -18896,25 +18901,30 @@ mod tests {
         );
         offsets.push(production.len());
         for pair in offsets.windows(2) {
-            // The dispatch follows its write within a few lines; the
-            // window ends at the next site (and at eight lines for the
-            // last one), so a removed dispatch cannot hide behind a
-            // neighbor or the helper definition below.
             let region = &production[pair[0]..pair[1]];
             let window: Vec<&str> = region.lines().take(8).collect();
             assert!(
                 window
                     .iter()
-                    .any(|line| line.contains("recover_failed_streamed_write")),
-                "a streamed report write lost its recovery dispatch: {}",
+                    .any(|line| line.contains("out_file") && line.contains("&streamed")),
+                "a streamed site lost its routine call arguments: {}",
                 window.join("\n")
             );
         }
-        assert_eq!(
-            production.matches("recover_failed_streamed_write(").count(),
-            5,
-            "one definition and exactly the four dispatch call sites"
-        );
+        // The routine itself writes through the temp handle and recovers.
+        let body = production
+            .split_once("fn write_streamed_report_with_recovery(")
+            .unwrap()
+            .1
+            .split_once("\n}\n")
+            .unwrap()
+            .0;
+        for hook in ["write_json_report(", "recover_failed_streamed_write("] {
+            assert!(
+                body.contains(hook),
+                "the routine lost its {hook} step: {body}"
+            );
+        }
         // Trace line sites: both `-o` constructions wrap the file, and
         // no other buffered file sink feeds the trace emitters.
         assert_eq!(
@@ -33630,6 +33640,91 @@ int main(int argc, char **argv) {
             !recovered_base.exists(),
             "no recovery save is attempted without a render"
         );
+    }
+
+    /// The shared routine recovers an injected temp-write failure with
+    /// the typed note: a `/dev/full` temp fails every write, so the
+    /// complete render lands in the recovery dir byte-exact and the
+    /// error suppresses the stdout rescue. All four streamed sites
+    /// call this routine.
+    #[test]
+    fn streamed_routine_recovers_an_injected_temp_write_failure() {
+        let json = serde_json::json!({"schema": "p11scope/observed-profile/v3", "n": 1});
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let out_path = dir.path().join("observed.json");
+        let recovered_parent = tempfile::tempdir().unwrap();
+        let recovered_base = recovered_parent.path().join("p11scope-recovered");
+        let mut out_file = AtomicFile::create(&out_path).unwrap();
+        out_file.set_temp_file_for_test(std::fs::File::open("/dev/full").unwrap());
+        let _override = crate::output::hold_recovered_override(&recovered_base);
+        let error = match write_streamed_report_with_recovery(out_file, &json) {
+            Err(error) => error,
+            Ok(_) => panic!("the /dev/full temp must fail the write"),
+        };
+        let text = format!("{error:#}");
+        assert!(text.contains("capture saved to"), "{text}");
+        assert!(
+            commit_saved_to_recovery(&error),
+            "a saved capture suppresses the stdout rescue: {text}"
+        );
+        let saved: Vec<std::path::PathBuf> = std::fs::read_dir(&recovered_base)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(saved.len(), 1, "one fallback file holds the capture");
+        assert_eq!(
+            std::fs::read(&saved[0]).unwrap(),
+            serde_json::to_vec_pretty(&json).unwrap(),
+            "the saved render equals the written document byte-exact"
+        );
+    }
+
+    /// The shared routine stays plain when recovery is refused: the
+    /// double failure names both causes with `capture lost` and the
+    /// rescue gate stays open.
+    #[test]
+    fn streamed_routine_with_refused_recovery_stays_plain_for_the_rescue() {
+        let json = serde_json::json!({"schema": "p11scope/observed-profile/v3", "n": 1});
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let out_path = dir.path().join("observed.json");
+        let plant = tempfile::tempdir().unwrap();
+        let target = plant.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        let link = plant.path().join("p11scope-recovered");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let mut out_file = AtomicFile::create(&out_path).unwrap();
+        out_file.set_temp_file_for_test(std::fs::File::open("/dev/full").unwrap());
+        let _override = crate::output::hold_recovered_override(&link);
+        let error = match write_streamed_report_with_recovery(out_file, &json) {
+            Err(error) => error,
+            Ok(_) => panic!("the /dev/full temp must fail the write"),
+        };
+        let text = format!("{error:#}");
+        assert!(text.contains("capture lost"), "{text}");
+        assert!(
+            !commit_saved_to_recovery(&error),
+            "no suppression without a save: {text}"
+        );
+    }
+
+    /// Healthy twin for the shared routine: a writable temp writes
+    /// through and keeps its sink for the commit, publishing the
+    /// exact document.
+    #[test]
+    fn streamed_routine_publishes_a_healthy_report() {
+        let json = serde_json::json!({"schema": "p11scope/observed-profile/v3"});
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let out_path = dir.path().join("observed.json");
+        let out_file = AtomicFile::create(&out_path).unwrap();
+        let out_file = write_streamed_report_with_recovery(out_file, &json)
+            .expect("a healthy temp writes through the routine");
+        commit_streamed_report(out_file).expect("a healthy report publishes");
+        let parsed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&out_path).unwrap()).unwrap();
+        assert_eq!(parsed["schema"], "p11scope/observed-profile/v3");
     }
 
     /// A failing trace file saves its partial prefix with the typed

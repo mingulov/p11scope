@@ -324,8 +324,12 @@ fn run_recovery_case(name: &str, args: &[String], mode: &str, injector: &Path) {
     let recovered = guard.new_files();
     assert_eq!(recovered.len(), 1, "{name} leaves one recovery file");
     let bytes = std::fs::read(&recovered[0]).unwrap();
-    serde_json::from_slice::<serde_json::Value>(&bytes)
+    let document = serde_json::from_slice::<serde_json::Value>(&bytes)
         .unwrap_or_else(|error| panic!("{name} recovery is not complete JSON: {error}"));
+    assert!(
+        document.get("delivery").is_none(),
+        "{name} recovery stands in for -o unmarked"
+    );
     let (output, _guard) = run_injected(args, &inject_dir, injector, mode, true);
     assert_eq!(
         output.status.code(),
@@ -334,10 +338,12 @@ fn run_recovery_case(name: &str, args: &[String], mode: &str, injector: &Path) {
     );
 }
 
-/// The JSON-lines variant for trace `-o` (a line stream, not one
-/// document): same failure contract, but every recovered line must
-/// parse instead of the whole file.
-fn run_recovery_case_json_lines(name: &str, args: &[String], mode: &str, injector: &Path) {
+/// The text variant for trace `-o` (human lines, not JSON): same
+/// failure contract, but the recovered prefix must equal the emitted
+/// trace text byte-exact. Every line reaches stdout before its file
+/// attempt, so the recovery file is always a byte prefix of stdout;
+/// at most the in-flight line (auto-flush failure) may follow it.
+fn run_recovery_case_text_prefix(name: &str, args: &[String], mode: &str, injector: &Path) {
     let inject_dir = PathBuf::from(args.last().unwrap())
         .parent()
         .unwrap()
@@ -358,13 +364,15 @@ fn run_recovery_case_json_lines(name: &str, args: &[String], mode: &str, injecto
     assert_eq!(recovered.len(), 1, "{name} leaves one recovery file");
     let bytes = std::fs::read(&recovered[0]).unwrap();
     assert!(!bytes.is_empty(), "{name} recovery holds the prefix");
-    for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
-        if line.is_empty() {
-            continue;
-        }
-        serde_json::from_slice::<serde_json::Value>(line)
-            .unwrap_or_else(|error| panic!("{name} recovery line {index} is not JSON: {error}"));
-    }
+    assert!(
+        output.stdout.starts_with(&bytes),
+        "{name} recovery must equal the emitted trace prefix byte-exact"
+    );
+    let rest = &output.stdout[bytes.len()..];
+    assert!(
+        rest.iter().filter(|byte| **byte == b'\n').count() <= 1,
+        "{name} at most the in-flight line may follow the saved prefix"
+    );
     let (output, _guard) = run_injected(args, &inject_dir, injector, mode, true);
     assert_eq!(
         output.status.code(),
@@ -499,7 +507,7 @@ fn trace_write_enospc_recovery_is_one_stderr_line() {
     let target = SleepTarget::spawn();
     let out = temp.path().join("trace-write-out");
     private_output_dir(&out);
-    run_recovery_case_json_lines(
+    run_recovery_case_text_prefix(
         "trace-write",
         &[
             "trace".to_string(),

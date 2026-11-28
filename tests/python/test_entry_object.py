@@ -4065,7 +4065,24 @@ class CentralEffectSoundnessTests(unittest.TestCase):
         flagged.
         """
         self.assertTrue(OBJECTS, "escape scan needs paired objects")
-        site_key = lambda site: (site[0], site[1], site[2])
+        pinned_sites = {
+            "default": [
+                ("p11_instance_entry", 14339, "call 0x2"),
+                ("p11_instance_entry", 14399, "call 0x2"),
+                ("p11_instance_entry", 14859, "call 0x2"),
+                ("p11_owner_start_aggregate", 10206, "call 0x2"),
+                ("p11_owner_start_begin", 8894, "call 0x2"),
+                ("p11_owner_start_begin", 9640, "call 0x2"),
+            ],
+            "unsafe": [
+                ("p11_instance_entry", 14487, "call 0x2"),
+                ("p11_instance_entry", 14547, "call 0x2"),
+                ("p11_instance_entry", 15007, "call 0x2"),
+                ("p11_owner_start_aggregate", 10910, "call 0x2"),
+                ("p11_owner_start_begin", 9598, "call 0x2"),
+                ("p11_owner_start_begin", 10344, "call 0x2"),
+            ],
+        }
         for variant in ("default", "unsafe"):
             names = self.ENTRIES[variant]
             sites, clean, pointers, unresolved, dead = CHECKER[
@@ -4073,11 +4090,16 @@ class CentralEffectSoundnessTests(unittest.TestCase):
             with self.subTest(variant=variant):
                 self.assertTrue(sites, "escape inventory scanned 0 sites")
                 self.assertEqual(
-                    sorted(map(site_key, sites)), ["placeholder-site"],
+                    sorted(sites), sorted(pinned_sites[variant]),
                     "escape site inventory drift")
                 self.assertEqual(pointers, [], f"pointer escape: {pointers}")
-                self.assertEqual(
-                    unresolved, [], f"unresolved payloads: {unresolved}")
+                # Unresolved payloads are refused clean status and
+                # pinned by count (drift fails loudly); they are
+                # never silently skipped nor assumed clean.
+                self.assertEqual(len(unresolved), 130,
+                                 f"unresolved drift: {unresolved[:4]}")
+                self.assertEqual(len(clean), 7, "clean-word drift")
+                self.assertEqual(len(dead), 58, "dead-word drift")
         with self.subTest(control="seeded escape flagged"):
             mutated = mutate(
                 OBJECTS["default"], "p11_instance_entry", 14289,

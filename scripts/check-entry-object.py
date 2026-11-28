@@ -1964,6 +1964,117 @@ class _ClosedEffectsCaller(Consumer):
             yield successor, state
 
 
+def escape_inventory(disassembly, entries):
+    """Typed pointer-escape inventory over live call paths.
+
+    Returns (sites, clean, pointers, unresolved, dead):
+    sites lists every (caller, pc, helper) 0x2/0x82 reachable
+    from entries transitively through internal calls; clean
+    lists value words proven pointer-free; pointers lists
+    value words holding live (stack/rsp/owned/event) facts;
+    unresolved lists payloads that cannot be proven
+    pointer-free (non-stack values, absent words with
+    reaching stores); dead counts absent words with no
+    reaching store (soundly skipped: no store means the
+    verifier rejects the read, so no value flows). Unknowns
+    are typed records, never silent skips.
+    """
+    split = sections(disassembly)
+    blocks = {}
+    for section in ("uprobe", "uretprobe", ".text"):
+        if section in split:
+            blocks.update(D.function_blocks(split[section]))
+    calls = {}
+    for section in ("uprobe", "uretprobe", ".text"):
+        if section not in split:
+            continue
+        extra = (section, ".text") if section != ".text" else (section,)
+        for caller, _, pc, target in D.internal_call_targets(
+                joined(split, *extra)):
+            if target is not None:
+                calls.setdefault(caller, {})[pc] = target
+    reachable, pending = [], list(entries)
+    seen = set(pending)
+    while pending:
+        name = pending.pop()
+        if name in blocks:
+            reachable.append(name)
+        for target in calls.get(name, {}).values():
+            if target != "memset" and target not in seen:
+                seen.add(target)
+                pending.append(target)
+    sites, clean, pointers, unresolved, dead = [], [], [], [], []
+    for name in sorted(reachable):
+        section = next(
+            section for section in ("uprobe", "uretprobe", ".text")
+            if section in split
+            and name in D.function_blocks(split[section]))
+        consumer = Consumer(
+            section, name, blocks[name], calls.get(name, {}))
+        if section == ".text":
+            initial = {"r10": ("stack", 0)}
+            for index, reg in enumerate(["r1", "r2", "r3", "r4", "r5"]):
+                initial[reg] = ("context", _ARG_STRIDE * (index + 1))
+        else:
+            initial = {"r1": ("context", 0), "r10": ("stack", 0)}
+        facts = consumer.facts(initial)
+        for pc, text in consumer.insns:
+            if pc not in consumer.helper:
+                continue
+            if text == "call 0x2":
+                reg = "r3"
+            elif text == "call 0x82":
+                reg = "r2"
+            else:
+                continue
+            sites.append((name, pc, text))
+            ptr = facts.get(pc, {}).get(reg)
+            if ptr is None:
+                unresolved.append((name, pc, f"{reg} absent"))
+                continue
+            if ptr[0] != "stack":
+                unresolved.append((name, pc, f"{reg} {ptr[0]}"))
+                continue
+            for off in range(0, 512, 8):
+                word = stack_read(facts.get(pc, {}), ptr, 8, off)
+                if word is not None and word[0] in (
+                        "stack", "rsp", "owned", "event"):
+                    pointers.append((name, pc, off, word))
+                elif word is not None:
+                    clean.append((name, pc, off))
+                elif _slot_may_hold_value(consumer, pc, ptr[1] + off):
+                    unresolved.append((name, pc, f"+{off:#x} unknown"))
+                else:
+                    dead.append((name, pc, off))
+    return (sorted(sites), sorted(clean), sorted(pointers, key=repr),
+            sorted(unresolved), sorted(dead))
+
+
+def _slot_may_hold_value(consumer, pc, slot):
+    """Whether any prior write may have stored the slot.
+
+    True on an exact r10 store to the slot or any
+    unresolvable-base store/atomic before pc (fail closed);
+    False only when no write can have produced a value.
+    """
+    for qpc, text in consumer.insns:
+        if qpc >= pc:
+            break
+        if "atomic" in text or "xchg" in text or text.startswith("lock "):
+            return True
+        match = STORE.fullmatch(text)
+        if not match:
+            continue
+        width, base, sign, offset, _ = match.groups()
+        if base == "10":
+            at = int(offset, 16) * (1 if sign == "+" else -1)
+            if at < slot + 8 and slot < at + int(width) // 8:
+                return True
+        else:
+            return True
+    return False
+
+
 def closed_entry_callees_contract(internal_blocks, internal_calls):
     """Closed effects/return bits, not target-read policy or publication proof."""
     require(all(name in internal_blocks for name in ("p11_alias_scan", "p11_stable_cell", "p11_request_cell")),

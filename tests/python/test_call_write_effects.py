@@ -199,6 +199,29 @@ class TestCentralCallWriteEffects(unittest.TestCase):
         # Controls: the fail-closed model keeps what it proves
         # disjoint (map lookup results, resolved memset footprints,
         # scalar-arg unlisted calls for stack/event).
+        with self.subTest(shape="map update outside START keeps owned"):
+            made = consumer("_OwnedCaller", "call 0x2")
+            state = {("owned_word", 77, 0, 8): ("scalar", 6, 64),
+                     "r1": ("map", "OBJECT_START"), "r10": ("stack", 0)}
+            after = made.step(1, state)
+            self.assertIn(("owned_word", 77, 0, 8), after,
+                          "non-START map update killed owned facts")
+        with self.subTest(shape="START update kills owned"):
+            made = consumer("_OwnedCaller", "call 0x2")
+            state = {("owned_word", 77, 0, 8): ("scalar", 6, 64),
+                     "r1": ("map", "START"), "r4": ("constant", 0),
+                     "r10": ("stack", 0)}
+            after = made.step(1, state)
+            self.assertNotIn(("owned_word", 77, 0, 8), after,
+                             "START update kept owned facts")
+        with self.subTest(shape="create-only START update keeps owned"):
+            made = consumer("_OwnedCaller", "call 0x2")
+            state = {("owned_word", 77, 0, 8): ("scalar", 6, 64),
+                     "r1": ("map", "START"), "r4": ("constant", 1),
+                     "r10": ("stack", 0)}
+            after = made.step(1, state)
+            self.assertIn(("owned_word", 77, 0, 8), after,
+                          "create-only START update killed owned facts")
         with self.subTest(shape="map lookup keeps owned"):
             made = consumer("_OwnedCaller", "call 0x1")
             state = {("owned_word", 77, 0, 8): ("scalar", 6, 64),

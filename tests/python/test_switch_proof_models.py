@@ -1827,7 +1827,7 @@ class SwitchProofModelTests(unittest.TestCase):
             bounds={"synth_writer": (("r1", 0x100, 0x101),)},
             shapes={}, blocks={"synth_writer": body})
         self.assertTrue(clobbers)
-        self.assertTrue(any("unknown arm" in why for why in reasons),
+        self.assertTrue(any("may write any owned row" in why for why in reasons),
                         f"untyped refusal: {reasons}")
 
     def test_unresolved_buffer_write_invalidates_spills(self):
@@ -2027,8 +2027,12 @@ class SwitchProofModelTests(unittest.TestCase):
         self.assertEqual(
             CHECKER["_resolve_cycles"](arms), (("stack",),))
 
-    def test_buffer_resolved_disjoint_preserves(self):
-        """A resolved buffer write outside the slot preserves it."""
+    def test_buffer_resolved_disjoint_invalidates(self):
+        """A resolved buffer write invalidates every stack cell.
+
+        Loop rule (supersedes buffer precision): every buffer
+        helper kills ALL stack provenance, even fully resolved.
+        """
         consumer = caller_of(
             "r2 = 0x5",
             "*(u64 *)(r10 - 0x8) = r2",
@@ -2039,8 +2043,7 @@ class SwitchProofModelTests(unittest.TestCase):
             "exit",
         )
         facts = consumer.facts()
-        self.assertEqual(facts[6].get(("stack", -8, 8)),
-                         ("constant", 5))
+        self.assertNotIn(("stack", -8, 8), facts[6])
 
     def test_alu_shift_truth_table(self):
         """Absent-pre ALU defs compose their delta into arm offsets."""
@@ -2126,7 +2129,7 @@ class SwitchProofModelTests(unittest.TestCase):
             bounds={"synth_writer": (("r1", 0x100, 0x101),)},
             shapes={}, blocks={"synth_writer": body})
         self.assertTrue(clobbers)
-        self.assertTrue(any("unknown arm" in why for why in reasons),
+        self.assertTrue(any("may write any owned row" in why for why in reasons),
                         f"untyped refusal: {reasons}")
 
     def test_scope_auth_effect_covers_32_bytes(self):
@@ -2336,7 +2339,7 @@ class SwitchProofModelTests(unittest.TestCase):
             calls={2: "synth_other"},
         )
         facts = consumer.facts()
-        stack, _ = CHECKER["_call_write_effects"](
+        stack, _, _ = CHECKER["_call_write_effects"](
             consumer, facts.get(2, {}), 2, facts)
         self.assertEqual(stack, "clean")
 
@@ -2379,7 +2382,7 @@ class SwitchProofModelTests(unittest.TestCase):
             calls={3: "_RNv_13p11scope_ebpf17async_get_id_fact"},
         )
         facts = consumer.facts()
-        stack, _ = CHECKER["_call_write_effects"](
+        stack, _, _ = CHECKER["_call_write_effects"](
             consumer, facts.get(3, {}), 3, facts)
         self.assertEqual(stack, "clean")
 

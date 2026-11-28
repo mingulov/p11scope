@@ -582,15 +582,32 @@ def _helper_write_effects(consumer, state, pc, text, facts):
     if text in _BUFFER_HELPERS:
         return _buffer_write_effects(consumer, state, pc, facts)
     if text in _STACK_CLEAN_HELPERS:
-        # Allowlisted IDs write no caller stack. Map writers may
-        # still write owned rows; every other allowlisted ID is
-        # owned-clean by its cited prototype. A ring reserve into
-        # EVENTS starts a fresh event region (old content stale).
-        owned = "unknown" if text in ("call 0x2", "call 0x3") else "clean"
+        # Allowlisted IDs write no caller stack. Map updates and
+        # deletes are map-scoped for owned rows (only START holds
+        # them; create-only updates touch no existing row), and
+        # every other allowlisted ID is owned-clean by its cited
+        # prototype. A ring reserve into EVENTS starts a fresh
+        # event region (old content stale).
+        owned = _map_write_owned(state, text)
         event = "unknown" if text == "call 0x83" and state.get("r1") == (
             "map", "EVENTS") else "clean"
         return ("clean", event, owned)
     return ("unknown", "unknown", "unknown")
+
+
+def _map_write_owned(state, text):
+    """Owned verdict for a map-update/delete helper."""
+    if text not in ("call 0x2", "call 0x3"):
+        return "clean"
+    if text == "call 0x2" and state.get("r4") == ("constant", 1):
+        # NOEXIST create-only: existing rows are untouched whether
+        # the key exists (update fails) or not (a new row appears).
+        return "clean"
+    target = state.get("r1")
+    if target is not None and target[0] == "map" \
+            and target[1] != "START" and target[1] != ".maps":
+        return "clean"
+    return "unknown"
 
 
 def _buffer_write_effects(consumer, state, pc, facts):
@@ -3869,7 +3886,8 @@ def producer_store_contract(prog, consumer, facts, identity, evidence,
     for pc, text in consumer.insns:
         if not text.startswith("call "):
             continue
-        clobbers, why = _gated_call_clobbers(consumer, facts, pc, blocks=blocks)
+        clobbers, why = _gated_call_clobbers(consumer, facts, pc, blocks=blocks,
+                                                begin=begin)
         if clobbers and not _call_reestablished(consumer, pc, begin, initial):
             require(False, consumer.label(pc) + ": producer call clobbers the gated word: "
                     + "; ".join(why))
@@ -5740,29 +5758,37 @@ def _gated_base_owned_zero(consumer, facts, ref, pc, shapes):
     return seen
 
 
-def _gated_call_clobbers(consumer, facts, pc, gated=None, bounds=None,
-                           shapes=None, blocks=None):
-    """Whether the call at pc may write a gated word.
+# Gated word: owned-row bytes [0x100, 0x104); row-relative
+# writes leaving [0, 0x204) fail closed.
+_GATED_WORD_LO, _GATED_WORD_HI, _GATED_ROW_CAP = 0x100, 0x104, 0x204
 
-    Returns (clobbers, reasons). Unlisted or gated callees, calls
-    with unknown bounds, helper updates of START without NOEXIST
-    create-only semantics, unknown helper IDs and unresolved
-    internal targets clobber; otherwise every bounded arg effect
-    classifies through the gated-word base classifier (caller-side
-    context-0 is the BPF context, never a row). A gated arg effect
-    clears only when a fresh bit-8 derivation over the callee body
-    proves every overlapping arg-channeled store preserves the
-    bit AND the effect base is proven owned-offset-zero on every
-    arm, so body mutants flip live proofs instead of passing
-    against a stale summary and shifted rows cannot smuggle the
-    gated bit through the callee-local offset. Walker callees use
-    the engine-consistent footprint instead of the derived dynamic
-    extent. Tables default to the audited _CALLEE_GATED/
-    _CALLEE_BOUNDS/_CALLEE_RETURN_SHAPE; callers may inject stub
-    tables (models do). blocks maps callee names to body lines for
-    the on-demand derivation; without it gated effects clobber. No
-    pc-pinned exemptions exist: an overlapping write is either
-    preserved by derivation or it clobbers.
+
+def _gated_call_clobbers(consumer, facts, pc, gated=None, bounds=None,
+                         shapes=None, blocks=None, begin=None):
+    """Whether the call at pc may write the gated word (owned +0x100).
+
+    Returns (clobbers, reasons). Lifecycle and default rules stay
+    here (START updates without NOEXIST create-only semantics,
+    map deletion never writing, unlisted or gated callees, calls
+    with unknown bounds, unknown helper IDs, unresolved
+    targets); every memory verdict comes from the central
+    _call_write_effects owned side (frame/event writes are
+    disjoint from the owned word by domain). begin pins the
+    protected row; None means any row. A central-flagged overlap
+    clears only through the bit-8 escape: a fresh derivation
+    over the callee body proves every overlapping arg-channeled
+    store preserves the bit AND the effect base is proven
+    owned-offset-zero on every arm, so body mutants flip live
+    proofs instead of passing against a stale summary and
+    shifted rows cannot smuggle the gated bit through the
+    callee-local offset. Walker callees use the engine-consistent
+    footprint instead of the derived dynamic extent. Tables
+    default to the audited _CALLEE_GATED/_CALLEE_BOUNDS/
+    _CALLEE_RETURN_SHAPE; callers may inject stub tables (models
+    do). blocks maps callee names to body lines for the on-demand
+    derivation; without it gated effects clobber. No pc-pinned
+    exemptions exist: an overlapping write is either preserved by
+    derivation or it clobbers.
     """
     if gated is None:
         gated = _CALLEE_GATED
@@ -5779,35 +5805,23 @@ def _gated_call_clobbers(consumer, facts, pc, gated=None, bounds=None,
                 if r4 != ("constant", 1):
                     return (True, [f"{pc}: START update without NOEXIST"])
                 return (False, [])
-            if r1 is None or r1[0] != "map":
+            if r1 is None or r1[0] != "map" or r1[1] == ".maps":
                 return (True, [f"{pc}: update of unknown map"])
+        elif text == "call 0x3":
+            # Deletion removes rows; it never writes the word.
             return (False, [])
-        if text in _BUFFER_HELPERS:
-            size = facts.get(pc, {}).get("r2")
-            extent = size[1] if size and size[0] == "constant" else 512
-            verdict = _classify_base(consumer, facts, "r1", pc, extent, 0,
-                                     shapes)
-            if verdict[0] == "gated":
-                return (True, [f"{pc}: buffer {why}" for why in verdict[-1]])
-            if verdict[0] == "caller-side" and any(n != 0 for n in verdict[1]):
-                return (True, [f"{pc}: buffer caller-side {verdict[1]}"])
-            return (False, [])
-        if text in _NON_WRITING_HELPERS:
-            return (False, [])
-        return (True, [f"{pc}: unknown helper {text}"])
+        elif text not in _STACK_CLEAN_HELPERS and text not in _BUFFER_HELPERS:
+            return (True, [f"{pc}: unknown helper {text}"])
+        _, _, owned = _call_write_effects(
+            consumer, facts.get(pc, {}), pc, facts)
+        return _gated_owned_verdict(owned, begin, pc, text, None)
     target = consumer.calls.get(pc, "")
     if not target:
         return (True, [f"{pc}: unresolved internal call"])
     if target == "memset":
-        size = facts.get(pc, {}).get("r3")
-        extent = size[1] if size and size[0] == "constant" else 512
-        verdict = _classify_base(consumer, facts, "r1", pc, extent, 0,
-                                 shapes)
-        if verdict[0] == "gated":
-            return (True, [f"{pc}: memset {why}" for why in verdict[-1]])
-        if verdict[0] == "caller-side" and any(n != 0 for n in verdict[1]):
-            return (True, [f"{pc}: memset caller-side {verdict[1]}"])
-        return (False, [])
+        _, _, owned = _call_write_effects(
+            consumer, facts.get(pc, {}), pc, facts)
+        return _gated_owned_verdict(owned, begin, pc, target, None)
     key = _normalize_callee(target)
     if key not in gated:
         return (True, [f"{pc}: unlisted callee {target}"])
@@ -5818,12 +5832,48 @@ def _gated_call_clobbers(consumer, facts, pc, gated=None, bounds=None,
         if key not in bounds:
             return (True, [f"{pc}: callee {target} bounds unknown"])
         effects = bounds[key]
+    _, _, owned = _call_write_effects(
+        consumer, facts.get(pc, {}), pc, facts, bounds)
+    refs = (consumer, facts, target, effects, shapes, blocks)
+    return _gated_owned_verdict(owned, begin, pc, target, refs)
+
+
+def _gated_owned_verdict(owned, begin, pc, who, refs):
+    """Interpret a central owned verdict for the gated word.
+
+    Clean verdicts clear; unknown verdicts clobber; precise
+    intervals clobber on overlap with (begin-or-any, +0x100, 4)
+    or on leaving the row. A flagged overlap clears only through
+    the bit-8 escape over the table effect refs (listed callees
+    only; helpers and memsets have no body to derive, so their
+    overlaps clobber).
+    """
+    if owned == "clean":
+        return (False, [])
+    if owned == "unknown":
+        return (True, [f"{pc}: {who} may write any owned row"])
+    overlap = False
+    for row, lo, hi in owned[1]:
+        if begin is not None and row != begin:
+            continue
+        if lo < 0 or hi > _GATED_ROW_CAP:
+            return (True, [f"{pc}: {who} owned range "
+                            f"off={lo:#x} end={hi:#x} leaves the row"])
+        if lo < _GATED_WORD_HI and _GATED_WORD_LO < hi:
+            overlap = True
+    if not overlap:
+        return (False, [])
+    if refs is None:
+        return (True, [f"{pc}: {who} may write the gated word"])
+    consumer, facts, target, effects, shapes, blocks = refs
     derived = None
     for ref, lo, hi in effects:
-        width = 0x1000 if hi is None else hi - lo
-        verdict = _classify_base(consumer, facts, ref, pc, width, lo,
-                                 shapes)
-        if verdict[0] == "gated":
+        fact = facts.get(pc, {}).get(ref)
+        if fact is not None and fact[0] == "owned" \
+                and isinstance(fact[2], int):
+            if hi is not None and (fact[2] + hi <= _GATED_WORD_LO
+                                   or _GATED_WORD_HI <= fact[2] + lo):
+                continue
             if derived is None:
                 body = blocks.get(target) if blocks else None
                 derived = _bit8_preserve_body(".text", target, body)[0] \
@@ -5831,9 +5881,16 @@ def _gated_call_clobbers(consumer, facts, pc, gated=None, bounds=None,
             if derived and _gated_base_owned_zero(consumer, facts, ref, pc,
                                                   shapes):
                 continue
-            return (True, [f"{pc}: {target} {why}" for why in verdict[-1]])
-        if verdict[0] == "caller-side" and any(n != 0 for n in verdict[1]):
-            return (True, [f"{pc}: {target} caller-side {verdict[1]}"])
+            return (True, [f"{pc}: {target} effect {ref} "
+                            "may write the gated word"])
+        elif fact is not None and (fact[0] in ("stack", "rsp", "event")
+                                   or fact[0] in _GATED_CLEANMAP_FACTS
+                                   or fact[0] in _GATED_SCALAR_FACTS
+                                   or (fact[0] == "context"
+                                       and _decode_arg_num(fact) == 0)):
+            continue
+        return (True, [f"{pc}: {target} effect {ref} "
+                        "has no resolved owned base"])
     return (False, [])
 
 

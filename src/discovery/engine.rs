@@ -19061,6 +19061,12 @@ impl Engine {
         record_hook_ts_ns: Option<u64>,
     ) -> bool {
         let collected_finish = self.collected_finish_actions.is_some();
+        // The waiter proof is owed only when relief or refusal can run
+        // (a full queue without an entry): idempotent retries and roomy
+        // accepts cost no liveness read.
+        let waiter_proof = (self.refresh_queue.get(&pid).is_none()
+            && self.refresh_queue.len() >= MAX_PENDING_REFRESH)
+            .then(|| self.waiter_proof(pid, record_hook_ts_ns));
         match self.refresh_queue.request(
             pid,
             now_ns,
@@ -19068,6 +19074,7 @@ impl Engine {
             owner,
             &self.views,
             collected_finish,
+            waiter_proof,
         ) {
             RefreshIntake::Accepted {
                 serial,
@@ -19142,11 +19149,6 @@ impl Engine {
         }
     }
 
-    /// Whether a refresh refused at a full queue is retried by a later
-    /// pass without a fresh record: some later service pass must run (not
-    /// the collected finish), and the member must still be reachable — a
-    /// retained view (its owed refresh re-requests) or a live pid the pass
-    /// cursor re-lists. Fail-closed: anything else is dropped work.
     /// Whether a recorded leader exit proves the generation behind a
     /// viewless record ended: some ledger exit for `pid` at or after the
     /// record's hook. Same clock (both BPF ktime) and same pid domain
@@ -19159,34 +19161,47 @@ impl Engine {
             .is_some()
     }
 
+    /// The generation proof a refresh waiter carries: relief admits a
+    /// waiter, and refusal defers it, only on a live proof. A retained
+    /// view anchors the member's generation (only the same generation,
+    /// pin-verified, keeps its owed refresh); a viewless live pid
+    /// additionally loses to a recorded exit at or after the record's
+    /// hook. A bare pid or a dead view is not a waiter.
+    fn waiter_proof(
+        &self,
+        pid: u32,
+        record_hook_ts_ns: Option<u64>,
+    ) -> crate::discovery::refresh_queue::WaiterProof {
+        use crate::discovery::refresh_queue::WaiterProof;
+        if self.views.iter().any(|view| view.pid() == pid) {
+            return if self
+                .views
+                .iter()
+                .any(|view| view.pid() == pid && view.still_the_same())
+            {
+                WaiterProof::LiveView
+            } else {
+                WaiterProof::DeadView
+            };
+        }
+        if !self.proc_root.join(pid.to_string()).exists() {
+            return WaiterProof::Gone;
+        }
+        match record_hook_ts_ns {
+            Some(hook) if self.recorded_exit_at_or_after(pid, hook) => {
+                WaiterProof::EndedGeneration
+            }
+            _ => WaiterProof::LivePid,
+        }
+    }
+
     /// Whether a refresh refused at a full queue is retried by a later
     /// pass without a fresh record: some later service pass must run (not
     /// the collected finish), and the member must still be reachable —
-    /// a retained view of the SAME generation (its owed refresh
-    /// re-requests; a dead original under a reused pid is dropped work,
-    /// never retried) or a live pid the pass cursor re-lists whose
-    /// record predates no recorded exit (an exit at or after the hook
-    /// proves the record's generation ended, so the live pid is a
-    /// successor). Fail-closed: anything else is dropped work.
+    /// a live waiter proof. Fail-closed: anything else is dropped work.
     fn refused_refresh_retryable(&self, pid: u32, record_hook_ts_ns: Option<u64>) -> bool {
-        if self.collected_finish_actions.is_some() {
-            return false;
-        }
-        // A retained view anchors the member's generation: only the
-        // same generation (pin-verified) keeps its owed refresh.
-        if self.views.iter().any(|view| view.pid() == pid) {
-            return self
-                .views
-                .iter()
-                .any(|view| view.pid() == pid && view.still_the_same());
-        }
-        if !self.proc_root.join(pid.to_string()).exists() {
-            return false;
-        }
-        !matches!(
-            record_hook_ts_ns,
-            Some(hook) if self.recorded_exit_at_or_after(pid, hook)
-        )
+        self.collected_finish_actions.is_none()
+            && self.waiter_proof(pid, record_hook_ts_ns).is_live()
     }
 
     fn clear_refresh_for_view(&mut self, view: ProcessViewId, pid: u32) {

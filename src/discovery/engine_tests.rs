@@ -60214,6 +60214,31 @@ fn relief_admits_a_live_newcomer_waiter_on_either_proc_root() {
     child.close();
 }
 
+/// A gone waiter is not a waiter even with a victim present: relief
+/// skips it and the refusal files the R2 loss.
+#[test]
+fn relief_skips_a_gone_waiter_and_files_loss() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let pid = FAKE_PID_FLOOR + 30_000;
+    let victim = FAKE_PID_FLOOR;
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&victim),
+        "no relief for a gone waiter: the victim stays queued"
+    );
+}
+
 /// Without a victim no relief grants: a live waiter's refused refresh
 /// still defers as unfinished work (the victim scan is preserved).
 #[test]
@@ -60339,6 +60364,9 @@ fn relief_matched_exec_of_a_dead_view_files_loss() {
         &exec_record_for(pid),
         &mut PendingViewRetirements::new(),
     );
+    // The consumed exec refresh drops with its loss; the retirement
+    // path's own re-request carries no record, so it stays an
+    // unfinished retry row rather than a second loss.
     assert_eq!(
         r2_refusal(&engine, false),
         R2Refusal {
@@ -60347,7 +60375,10 @@ fn relief_matched_exec_of_a_dead_view_files_loss() {
             dropped: 0,
             dropped_unknown: 1,
             max_dropped_age_ms: None,
-            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+            refresh_rows: vec![
+                super::REFRESH_QUEUE_DROPPED_REASON.to_string(),
+                R2_RETRY_UNFINISHED.to_string(),
+            ],
         }
     );
 }

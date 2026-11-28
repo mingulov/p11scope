@@ -1025,8 +1025,11 @@ class SinkProof:
     def retire_owner(state, owner):
         # Aliases keep the original token across registers and spills. A later
         # nonnull test says nothing about that original row's ended lifetime.
+        # Row content retires with the lifetime: a stale owned word could
+        # otherwise load a dead constant and prune a live path.
         state.pop(("live", owner), None)
         state[("retired_owner", owner)] = True
+        forget_owned(state, owner)
 
     def domain(self, state, field):
         return state.get(("domain", field), BYTE_DOMAIN)
@@ -1250,7 +1253,7 @@ class SinkProof:
                 state["r0"] = ("function_value", pc, 0)
         if target == "p11_owner_start_get":
             state["r0"] = ("owned", pc, 0)
-        if target == "p11_owner_start_remove":
+        if target in ("p11_owner_start_remove", "p11_owner_start_remove_reason"):
             owners = {fact[1] for fact in before.values()
                       if isinstance(fact, tuple) and fact and fact[0] == "owned"}
             if self.start[0] == "owned" and before.get(("live", self.start[1])):
@@ -2013,14 +2016,8 @@ class _SeedCaller(Consumer):
                 if isinstance(key, tuple) and key[0] == "seed_marker" and not disjoint:
                     if pointer is None or pointer[0] != "stack" or (key[1] < pointer[1]+int(match[1])//8 and pointer[1] < key[1]+8):
                         del state[key]
-        if target in ("memset", "p11_link_current_identity") or target.endswith("scope_auth"):
-            pointer = incoming.get("r1")
-            size = incoming.get("r3") if target == "memset" else ("constant", 16)
-            width = size[1] if size and size[0] == "constant" else 512
-            for key in list(state):
-                if isinstance(key, tuple) and key[0] == "seed_marker":
-                    if not pointer or pointer[0] != "stack" or (key[1] < pointer[1]+width and pointer[1] < key[1]+8):
-                        del state[key]
+        # Seed-marker invalidation comes from the base transfer's
+        # central stack verdict; only zeroing installs stay here.
         if target == "memset":
             pointer, byte, size = (incoming.get(reg) for reg in ("r1", "r2", "r3"))
             if pointer and pointer[0] == "stack" and byte == ("constant", 0) and size and size[0] == "constant" and 0 < size[1] <= 32 and size[1] % 8 == 0:
@@ -2107,50 +2104,16 @@ class _OwnedCaller(_SeedCaller):
                 forget_owned(state, pointer[1], pointer[2], int(match[1])//8)
             elif pointer is None and not (match and incoming.get("r"+match[2], (None,))[0] == "result"):
                 forget_owned(state)
+        # Owned write effects come from the base transfer's central
+        # verdict; row lifetime retires proof-side. Only result
+        # facts stay here.
         if text.startswith("call "):
             if pc in self.helper and text == "call 0x1" and incoming.get("r1") == ("map", "OBJECT_DESCRIPTORS"):
                 state["r0"] = ("object_descriptor", pc, 0)
-            if not target and pc not in self.helper:
-                forget_owned(state)
-            if pc in self.helper:
-                if text in ("call 0x70", "call 0x72"):
-                    pointer, size = incoming.get("r1"), incoming.get("r2")
-                    if pointer and pointer[0] == "owned" and size and size[0] == "constant":
-                        forget_owned(state, pointer[1], pointer[2], size[1])
-                    elif not pointer or pointer[0] not in ("stack", "result"):
-                        forget_owned(state)
-                elif text not in ("call 0x1", "call 0x5", "call 0xc", "call 0xe", "call 0xae"):
-                    forget_owned(state)
-            if target.endswith("capture_scalar"):
-                pointer = incoming.get("r5")
-                if pointer and pointer[0] == "owned":
-                    forget_owned(state, pointer[1], pointer[2]+0x100, 4)
-            elif target.endswith("capture_async_target"):
-                pointer = incoming.get("r2")
-                if pointer and pointer[0] == "owned":
-                    forget_owned(state, pointer[1], pointer[2]+0x100, 8)
-            elif target in ("p11_decode_params", "p11_walk_template", "p11_walk_template_types"):
-                pointer = incoming.get("r4")
-                if pointer and pointer[0] == "owned":
-                    forget_owned(state, pointer[1], pointer[2], 24 if target == "p11_decode_params" else 80)
             elif target == "p11_owner_start_get":
                 state["r0"] = ("owned", pc, 0)
-            elif target == "p11_owner_start_remove":
-                forget_owned(state)
             elif target == "p11_object_side_get":
                 state["r0"] = ("side", pc, 0)
-            elif target and not (target in ("memset", "p11_link_current_identity", "p11_instance_entry",
-                    "p11_owner_start_begin", "p11_owner_start_aggregate", "p11_object_side_get", "p11_object_fault")
-                    or any(target.endswith(suffix) for suffix in ("scope_auth", "scope_flags_word", "object_marker_for",
-                        "object_record_entry_abi", "object_fill_entry", "object_entry_derive", "object_entry_results",
-                        "object_entry_find", "object_entry_attributes"))
-                    or target in getattr(self, "closed_callees", {})):
-                forget_owned(state)
-            summary = getattr(self, "closed_callees", {}).get(target)
-            if summary and summary["output"]:
-                pointer = incoming.get(summary["output"][0])
-                if pointer and pointer[0] == "stack":
-                    forget_stack(state, pointer[1], summary["output"][1])
         if match := re.fullmatch(r"(r\d+) \+= (-?0x[0-9a-f]+)", text):
             fact = incoming.get(match[1])
             if fact and fact[0] == "owned":
@@ -3062,22 +3025,8 @@ class _ReturnCaller(_SeedCaller):
             pointer = address(incoming, *match.groups()[1:]) if match else None
             if pointer is None or pointer[0] == "event" and pointer[1] < 0x74 and 0x70 < pointer[1]+int(match[1])//8:
                 state.pop(("event_user_type",), None)
-        if pc in self.helper and text == "call 0x83":
-            state.pop(("event_user_type",), None)
-        output = None
-        if target == "memset":
-            output = (incoming.get("r1"), incoming.get("r3"))
-        elif target == "p11_link_current_identity":
-            output = (incoming.get("r1"), ("constant", 16))
-        elif target == "p11_instance_return":
-            output = (incoming.get("r2"), ("constant", 40))
-        elif pc in self.helper and text in ("call 0x70", "call 0x72"):
-            output = (incoming.get("r1"), incoming.get("r2"))
-        if output:
-            pointer, size = output
-            if pointer and pointer[0] == "event" and (not size or size[0] != "constant"
-                    or pointer[1] < 0x74 and 0x70 < pointer[1]+size[1]):
-                state.pop(("event_user_type",), None)
+        # User-type invalidation comes from the base transfer's
+        # central event verdict; only result facts stay here.
         if target == "p11_owner_start_get":
             state["r0"] = ("owned", pc, 0)
         elif target.endswith("scope_flags_word"):
@@ -3086,13 +3035,12 @@ class _ReturnCaller(_SeedCaller):
             fact = incoming.get(match[1])
             if fact and fact[0] in ("owned", "side", "external_key"):
                 state[match[1]] = (fact[0], fact[1], fact[2]+int(match[2],16))
-        # A tail adapter only writes its ObjectCallWire destination. The
-        # base event and local snapshot are disjoint from that narrow region.
+        # The tail output boundary stays a hard proof obligation;
+        # slot preservation for boundary-met tail fills comes from
+        # the central model.
         if any(target.endswith(suffix) for suffix in ("object_tail_fill", "object_emit_find", "object_emit_get_attributes")):
             if self.tail_boundary is not None:
                 require(incoming.get("r1") == self.tail_boundary, self.label(pc)+": return tail output boundary")
-            if ("event_slot",) in incoming:
-                state[("event_slot",)] = incoming[("event_slot",)]
         return state
 
 

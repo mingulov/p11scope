@@ -271,11 +271,12 @@ class TestSingleCallEffectPath(unittest.TestCase):
 
     Consumer call-handling code applies the central
     `_call_write_effects` verdicts; it never computes its own
-    forgets, pops, dels, or size caps. Result facts and zeroing
-    installs (plain SetItem, no invalidation) stay local. The
-    closed-effects derivation proof is upstream of the model (it
-    derives the summaries the model consumes), not a second
-    consumption path, so it is out of scope here.
+    forgets, pops, dels, clears, state rebindings, or size caps.
+    Result facts and zeroing installs (plain SetItem, verified
+    downstream by the proofs) stay local. The closed-effects
+    derivation proof is upstream of the model (it derives the
+    summaries the model consumes), not a second consumption
+    path, so it is out of scope here.
     """
 
     @classmethod
@@ -299,15 +300,21 @@ class TestSingleCallEffectPath(unittest.TestCase):
                               f"at line {sub.lineno}")
                 if (isinstance(sub, ast.Call)
                         and isinstance(sub.func, ast.Attribute)
-                        and sub.func.attr == "pop"):
-                    self.fail(f"{cls_name}.transfer pops facts "
+                        and sub.func.attr in ("pop", "clear")):
+                    self.fail(f"{cls_name}.transfer invalidates facts "
                               f"at line {sub.lineno}")
                 if isinstance(sub, ast.Delete):
                     self.fail(f"{cls_name}.transfer dels facts "
                               f"at line {sub.lineno}")
-                if (isinstance(sub, ast.Constant)
-                        and sub.value in MEMORY_KEY_LITERALS):
-                    self.fail(f"{cls_name}.transfer names memory keys "
+                targets = []
+                if isinstance(sub, (ast.Assign, ast.AnnAssign)):
+                    targets = (sub.targets if isinstance(sub, ast.Assign)
+                               else [sub.target])
+                elif isinstance(sub, ast.NamedExpr):
+                    targets = [sub.target]
+                if any(isinstance(target, ast.Name) and target.id == "state"
+                       for target in targets):
+                    self.fail(f"{cls_name}.transfer rebinds state "
                               f"at line {sub.lineno}")
                 if isinstance(sub, ast.Constant) and sub.value == 512:
                     self.fail(f"{cls_name}.transfer caps a size at 512 "

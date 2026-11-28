@@ -43089,6 +43089,50 @@ fn merge_scanned_module_caps_tables_per_module_with_counted_overflow() {
     assert_eq!(small[0].tables.len(), 2);
 }
 
+/// Merging an attempted module with an unattempted twin keeps the
+/// attempt: a union never drops either side's positive verdict.
+#[test]
+fn merge_scanned_module_unions_the_decode_attempt() {
+    let module = |attempted: bool| ScannedModule {
+        table_decode_attempted: attempted,
+        key_is_identity: false,
+        module_hint: None,
+        mapped_identity: None,
+        double_loaded: false,
+        same_file_loads: 1,
+        pre_copy_up: None,
+        view: ProcessViewId(0),
+        mount_namespace: crate::process::MountNamespaceId {
+            device: 1,
+            inode: 2,
+        },
+        key: ObjectKey {
+            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            inode: 42,
+        },
+        path: "/opt/p.so".into(),
+        tables_scan_finished: true,
+        decoder_abi: None,
+        exports: vec![],
+        tables: vec![],
+        interfaces: vec![],
+    };
+    let mut merged = vec![module(false)];
+    merge_scanned_module(&mut merged, module(true));
+    assert_eq!(merged.len(), 1);
+    assert!(
+        merged[0].table_decode_attempted,
+        "the union keeps an incoming attempt"
+    );
+    let mut merged = vec![module(true)];
+    merge_scanned_module(&mut merged, module(false));
+    assert_eq!(merged.len(), 1);
+    assert!(
+        merged[0].table_decode_attempted,
+        "the union keeps a retained attempt"
+    );
+}
+
 #[test]
 fn merge_scanned_module_keeps_live_tables_past_the_merge_cap() {
     // A live-returned table is proof — an observed export return — not a
@@ -79826,6 +79870,29 @@ fn scanned_module_copy_preserves_the_operator_module_hint() {
     assert_scanned_module_copy_is_exact(&rows[0], &source);
 }
 
+/// The stop-time exact-capacity copy keeps the decode-attempt bit:
+/// the copy is the same observation.
+#[test]
+fn scanned_module_copy_preserves_the_decode_attempt() {
+    let mut source = overlay_module(overlay_key(7));
+    source.table_decode_attempted = true;
+    let mut cursor = ScannedModuleCopy::new();
+    let mut rows = Vec::with_capacity(1);
+    let mut done = false;
+    for _ in 0..100_000 {
+        if cursor.step(&source, &mut rows) {
+            done = true;
+            break;
+        }
+    }
+    assert!(done, "the copy must complete");
+    assert_eq!(rows.len(), 1);
+    assert!(
+        rows[0].table_decode_attempted,
+        "the copy keeps the attempt of its source"
+    );
+}
+
 /// T4b helper: a collected retirement case whose leader exit is dispatched.
 /// The closer is released up front when `release` is set.
 fn graph_case_with_exit(release: bool) -> CollectedFinishGraphCase {
@@ -109295,6 +109362,172 @@ fn table_gap_backstop_names_rowless_empty_decodes() {
         ),
         vec![expected(false)],
         "a non-marker row for the module does not cover the table gap"
+    );
+}
+
+/// Deferred memory scan end to end over a real child provider with
+/// hook exports and no table: the metadata-only scan claims no
+/// attempt and renders no gap; the deferred memory scan attempts,
+/// finds nothing, and the render names the gap.
+#[test]
+fn deferred_memory_scan_files_the_gap_only_after_attempting() {
+    let (fixture, view, _, _) = loaded_seed_provider_with_seed_table(false, false);
+    let library = fixture._dir.path().join("seed-provider.so");
+    let mut engine = Engine::empty();
+    engine.scope = Scope::Pid(fixture.child.id());
+    engine.next_view_id = 1;
+    engine.module_hints = vec![library];
+    engine.views.push(view);
+    let reconcile = |scanned: ScannedModule| ReconciledModule {
+        scanned,
+        object: crate::discovery::identity::PinnedObjectId(7),
+        entry_objects: vec![],
+        forward_verified: vec![],
+        exports: std::sync::Arc::from([]),
+        getter_present: false,
+        witness_fault: false,
+    };
+    let (scan_result, _) = Engine::scan_retained_view_without_memory(
+        &engine.views[0],
+        &engine.module_hints,
+        &engine.hooks,
+        &mut engine.budget,
+        false,
+        &mut engine.stage_timings,
+        &mut TeardownDeferralBudget::new(),
+        None,
+        crate::discovery::handle_table::Filing::Untracked,
+    );
+    let (found, _, complete) = scan_result.expect("the metadata scan runs");
+    assert!(complete, "the metadata scan is complete");
+    assert_eq!(found.len(), 1, "the provider is inventoried");
+    assert!(
+        found[0].tables.is_empty(),
+        "no memory read decodes no tables"
+    );
+    assert!(!found[0].exports.is_empty(), "hook exports are inventoried");
+    assert!(
+        !found[0].table_decode_attempted,
+        "metadata-only inventory claims no table decode attempt"
+    );
+    engine.modules = vec![reconcile(found[0].clone())];
+    engine.plan.skipped = vec![];
+    assert!(
+        engine.table_gap_backstop_skips().is_empty(),
+        "no gap is owed before any decode"
+    );
+    let (scan_result, _) = Engine::scan_retained_view(
+        &engine.views[0],
+        &engine.module_hints,
+        &engine.hooks,
+        &mut engine.budget,
+        false,
+        &mut engine.stage_timings,
+        &mut TeardownDeferralBudget::new(),
+        None,
+        None,
+        crate::discovery::handle_table::Filing::Untracked,
+    );
+    let (found, _, complete) = scan_result.expect("the memory scan runs");
+    assert!(complete, "the memory scan is complete");
+    assert_eq!(found.len(), 1);
+    assert!(
+        found[0].tables.is_empty(),
+        "the seed provider holds no table"
+    );
+    assert!(
+        found[0].table_decode_attempted,
+        "the memory scan attempts the table decode"
+    );
+    engine.modules = vec![reconcile(found[0].clone())];
+    let skips = engine.table_gap_backstop_skips();
+    assert_eq!(skips.len(), 1, "the attempted empty decode is owed its row");
+    let state = semantics::State::new(engine.plan());
+    let ev = crate::run::evidence_for(
+        &engine,
+        engine.capture_facts(),
+        0,
+        false,
+        false,
+        Default::default(),
+        render::ObjectCaptureEvidence::for_build(cfg!(feature = "stub-object-attributes")),
+        &[],
+        &[],
+        crate::metrics::KernelEvidence::default(),
+        crate::process::TrackingEvidence::default(),
+        0,
+        &state,
+        false,
+        true,
+        Default::default(),
+        0,
+        None,
+        None,
+        false,
+        render::SchedulingEvidence::default(),
+        None,
+        None,
+        None,
+        0,
+    );
+    assert!(
+        ev.skipped
+            .iter()
+            .any(|skip| skip.reason == "function table unavailable in file-backed data"),
+        "the render names the attempted gap: {:?}",
+        ev.skipped
+    );
+}
+
+/// Metadata-only replacement carries decode-attempt provenance: a
+/// matched retained module's attempt bit survives into its fresh
+/// shell with its tables; newly observed modules stay unattempted.
+#[test]
+fn metadata_restoration_carries_decode_attempt_provenance() {
+    let scanned = |attempted: bool, path: &str| ScannedModule {
+        table_decode_attempted: attempted,
+        key_is_identity: false,
+        module_hint: None,
+        mapped_identity: None,
+        view: ProcessViewId(9),
+        mount_namespace: crate::process::MountNamespaceId {
+            device: 1,
+            inode: 2,
+        },
+        key: ObjectKey {
+            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            inode: 42,
+        },
+        double_loaded: false,
+        same_file_loads: 1,
+        pre_copy_up: None,
+        path: path.into(),
+        tables_scan_finished: false,
+        decoder_abi: None,
+        exports: vec!["C_GetFunctionList".to_string()],
+        tables: vec![],
+        interfaces: vec![],
+    };
+    let retained = ReconciledModule {
+        scanned: scanned(true, "/opt/p.so"),
+        object: crate::discovery::identity::PinnedObjectId(7),
+        entry_objects: vec![],
+        forward_verified: vec![],
+        exports: std::sync::Arc::from([]),
+        getter_present: false,
+        witness_fault: false,
+    };
+    let mut found = vec![scanned(false, "/opt/p.so")];
+    Engine::restore_retained_decode_state(&mut found, std::slice::from_ref(&retained));
+    assert!(
+        found[0].table_decode_attempted,
+        "replacement keeps a retained genuine attempt"
+    );
+    let mut fresh = vec![scanned(false, "/opt/new.so")];
+    Engine::restore_retained_decode_state(&mut fresh, std::slice::from_ref(&retained));
+    assert!(
+        !fresh[0].table_decode_attempted,
+        "newly observed modules keep unattempted shells"
     );
 }
 

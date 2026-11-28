@@ -10764,11 +10764,11 @@ fn scan_view_examined_mode(
         // the planner reads it for the operator-named closure exception.
         let module_hint = named_hint;
         let mut module = ScannedModule {
-            // The scan attempts a table decode for every module it
-            // examines, whether or not the sweeps finish or find
-            // tables — the gap backstop owes rowless attempted
-            // decodes their row.
-            table_decode_attempted: true,
+            // Fail closed: no attempt is claimed until the module
+            // actually enters the memory-backed table sweep below
+            // (metadata-only scans and mem-unavailable pushes never
+            // get there). Only the sweep entry originates `true`.
+            table_decode_attempted: false,
             // Fix5 F1: key-global proof for shape credit — without it a
             // same-key different file (Btrfs subvolumes) must not credit.
             key_is_identity: module_mapped.is_some_and(|mapped| mapped.key_is_identity(key)),
@@ -11061,6 +11061,10 @@ fn scan_view_examined_mode(
             }
         }
         if let Some(cursor) = resumed.as_ref().filter(|cursor| cursor.complete) {
+            // ATTEMPT-RESTORE: a validated complete cursor proves a past
+            // memory-backed decode (only sweep-entered passes complete),
+            // so the re-emit carries the attempt it replays.
+            module.table_decode_attempted = true;
             module.tables = cursor.cached_tables.clone();
             module.interfaces = cursor.cached_interfaces.clone();
             for (index, interface) in module.interfaces.iter_mut().enumerate() {
@@ -11082,6 +11086,14 @@ fn scan_view_examined_mode(
             modules.push(module);
             continue;
         }
+        // ATTEMPT-PRODUCER: past the mem gate and the replay branch,
+        // this module enters the memory-backed table sweep with live
+        // mem — the single site that originates a decode attempt
+        // (even a zero-byte completion entered the sweep; the
+        // large-empty twin pins that shape). Stops and refusals past
+        // here still count as attempted; mem-absent pushes never
+        // arrive.
+        module.table_decode_attempted = true;
         // Decode frontiers: resume partial progress, else start fresh.
         let mut frontier_tables = SweepFrontier {
             snapshot: 0,
@@ -12489,6 +12501,9 @@ mod tests {
         fail_open_b: bool,
         fail_read_b: bool,
         fail_generation: bool,
+        /// `/proc/<pid>/mem` refuses to open (EIO): the scan keeps its
+        /// object inventory but no target-memory table read happens.
+        fail_mem_open: bool,
         expire_at_b: bool,
         /// Monotonic-clock reads fail during the maps-B snapshot, so the
         /// bracket meets `SCAN_CLOCK_REASON` instead of a deadline.
@@ -12587,6 +12602,9 @@ mod tests {
             _: &ProcessView,
             _: &mut CaptureWorkBudget,
         ) -> std::io::Result<BracketMemory> {
+            if self.fail_mem_open {
+                return Err(std::io::Error::from_raw_os_error(libc::EIO));
+            }
             Ok(BracketMemory {
                 file: self.mem.try_clone()?,
                 log: self.log.clone(),
@@ -12832,6 +12850,7 @@ mod tests {
                 fail_open_b: false,
                 fail_read_b: false,
                 fail_generation: false,
+                fail_mem_open: false,
                 expire_at_b: false,
                 fail_clock_at_b: false,
                 final_generation_spend: 0,
@@ -29515,6 +29534,122 @@ int main(int argc, char **argv) {
         );
     }
 
+    /// Decode-attempt provenance guard: `table_decode_attempted` fails
+    /// closed by construction. Every constructor defaults it to `false`;
+    /// exactly one production site originates `true` (the memory-backed
+    /// sweep entry, marked `ATTEMPT-PRODUCER`); truth moves forward only
+    /// through the enumerated propagations (replay restore, copy
+    /// inherit, merge OR, metadata-restoration carry). Any other
+    /// production write is a fail-open: a gap for a module that was
+    /// never decoded. Test staging is free but lives in tests modules.
+    #[test]
+    fn table_decode_attempted_has_a_single_producer() {
+        let mut violations: Vec<String> = Vec::new();
+        let mut producers = 0usize;
+        let mut restores = 0usize;
+        let mut merges = 0usize;
+        let mut copies = 0usize;
+        let mut carries = 0usize;
+        let mut walked = 0usize;
+        for relative in [
+            "discovery/scan.rs",
+            "discovery/engine.rs",
+            "discovery/identity.rs",
+        ] {
+            let source =
+                product_source(relative).unwrap_or_else(|| panic!("{relative} must be readable"));
+            // Production code only (staging lives in the tests mods):
+            // scan.rs and engine.rs declare it one way, identity.rs
+            // through its test fixture module.
+            let cut = [
+                "#[cfg(test)]\nmod tests {",
+                "#[cfg(test)]\n#[path",
+                "#[cfg(test)]\npub(crate) mod test_fixture {",
+            ]
+            .into_iter()
+            .filter_map(|pat| source.find(pat))
+            .min()
+            .unwrap_or(source.len());
+            let lines: Vec<&str> = source[..cut].lines().collect();
+            for (index, line) in lines.iter().enumerate() {
+                let trimmed = line.trim_start();
+                if trimmed.starts_with("//") || !line.contains("table_decode_attempted") {
+                    continue;
+                }
+                walked += 1;
+                let here = format!("{relative}:{}", index + 1);
+                if line.contains("pub table_decode_attempted: bool,") {
+                    continue;
+                }
+                if line.contains("table_decode_attempted: false,") {
+                    continue;
+                }
+                if line.contains("table_decode_attempted: true") {
+                    violations.push(format!(
+                        "{here}: constructors must not originate the bit (default false)"
+                    ));
+                    continue;
+                }
+                if line.contains("|= incoming.table_decode_attempted") {
+                    merges += 1;
+                    continue;
+                }
+                if line.contains("table_decode_attempted: source.table_decode_attempted,") {
+                    copies += 1;
+                    continue;
+                }
+                if line.contains("= current.scanned.table_decode_attempted") {
+                    carries += 1;
+                    continue;
+                }
+                if line.contains("table_decode_attempted = true") {
+                    let marked = lines[..index]
+                        .iter()
+                        .rev()
+                        .take(10)
+                        .any(|prior| prior.contains("ATTEMPT-PRODUCER"));
+                    let restored = lines[..index]
+                        .iter()
+                        .rev()
+                        .take(10)
+                        .any(|prior| prior.contains("ATTEMPT-RESTORE"));
+                    match (marked, restored) {
+                        (true, false) => producers += 1,
+                        (false, true) => restores += 1,
+                        _ => violations.push(format!(
+                            "{here}: `= true` needs exactly one ATTEMPT-PRODUCER or ATTEMPT-RESTORE marker above it"
+                        )),
+                    }
+                    continue;
+                }
+                if line.contains(':') || line.contains('=') || line.contains("|=") {
+                    violations.push(format!("{here}: unlisted production write to the bit"));
+                }
+                // else: a read (the backstop predicate) — free.
+            }
+        }
+        for (name, count) in [
+            ("ATTEMPT-PRODUCER", producers),
+            ("ATTEMPT-RESTORE", restores),
+            ("merge OR", merges),
+            ("copy inherit", copies),
+            ("restoration carry", carries),
+        ] {
+            if count != 1 {
+                violations.push(format!("expected exactly one {name} site, found {count}"));
+            }
+        }
+        if walked < 10 {
+            violations.push(format!("the guard selected only {walked} field lines"));
+        }
+        assert!(
+            violations.is_empty(),
+            "{} provenance violation(s):\n{}",
+            violations.len(),
+            violations.join("\n")
+        );
+    }
+
     fn bodies_named<'a>(code: &'a str, name: &str) -> Option<&'a str> {
         all_fn_bodies(code)
             .into_iter()
@@ -30738,6 +30873,103 @@ int main(int argc, char **argv) {
                 .any(|skip| skip.reason.contains(NO_TABLE_FOUND_MARKER)),
             "the replayed absence keeps its row: {:?}",
             third.skipped()
+        );
+    }
+
+    /// A metadata-only scan inventories without reading target memory:
+    /// its modules carry no tables and claim no decode attempt.
+    #[test]
+    fn metadata_only_scan_claims_no_decode_attempt() {
+        let mut fixture = BracketFixture::new(8, false);
+        let _mounts = pin_compact_mountinfo(&[&fixture.path]);
+        let view = ProcessView::open(fixture.view.id(), fixture.view.pid()).unwrap();
+        let hooks = HookRegistry::builtin();
+        let hints = [fixture.path.clone()];
+        let mut budget = CaptureWorkBudget::new(ScanLimits {
+            per_object_bytes: u64::MAX,
+            total_bytes: u64::MAX,
+        });
+        let outcome = scan_process_view_with_io_mode(
+            &ScanRequest {
+                pid: view.pid(),
+                hints: &hints,
+                hooks: &hooks,
+            },
+            &view,
+            &mut budget,
+            &mut fixture,
+            false,
+        )
+        .unwrap();
+        assert_eq!(outcome.modules().len(), 1);
+        assert!(
+            outcome.modules()[0].tables.is_empty(),
+            "no memory read decodes no tables"
+        );
+        assert!(
+            !outcome.modules()[0].table_decode_attempted,
+            "metadata-only inventory claims no table decode attempt: {:?}",
+            outcome.modules()[0]
+        );
+    }
+
+    /// A mem-open failure keeps the object inventory but claims no
+    /// decode attempt: the outcome is Unavailable with unattempted
+    /// modules and the mem row naming the failure.
+    #[test]
+    fn mem_open_failure_claims_no_decode_attempt() {
+        let mut fixture = BracketFixture::new(8, false);
+        fixture.fail_mem_open = true;
+        let _mounts = pin_compact_mountinfo(&[&fixture.path]);
+        let mut budget = CaptureWorkBudget::new(ScanLimits {
+            per_object_bytes: u64::MAX,
+            total_bytes: u64::MAX,
+        });
+        let outcome = fixture.run(&mut budget).unwrap();
+        assert!(
+            matches!(outcome, ScanOutcome::Unavailable { .. }),
+            "a refused mem open reports Unavailable"
+        );
+        assert_eq!(outcome.modules().len(), 1);
+        assert!(
+            !outcome.modules()[0].table_decode_attempted,
+            "an unreadable-memory module claims no table decode attempt: {:?}",
+            outcome.modules()[0]
+        );
+        assert!(
+            outcome
+                .skipped()
+                .iter()
+                .any(|skip| skip.subject.contains("/proc/") && skip.subject.contains("/mem")),
+            "the mem failure is still named loudly: {:?}",
+            outcome.skipped()
+        );
+    }
+
+    /// A validated complete cursor re-emits its decode without
+    /// re-sweeping, but the re-emit carries the attempt the completed
+    /// decode proved (exempt replays file no scan row, so the backstop
+    /// needs the carried bit).
+    #[test]
+    fn complete_cursor_replay_carries_the_decode_attempt() {
+        let mut fixture = BracketFixture::new(8, false);
+        let _mounts = pin_compact_mountinfo(&[&fixture.path]);
+        let limits = ScanLimits {
+            per_object_bytes: u64::MAX,
+            total_bytes: u64::MAX,
+        };
+        let (_, carried) = armed_scan_pass(&mut fixture, limits, RetainedFileFacts::default());
+        let (_, carried) = armed_scan_pass(&mut fixture, limits, carried);
+        let (third, _) = armed_scan_pass(&mut fixture, limits, carried);
+        let third = third.unwrap();
+        assert!(
+            third.modules()[0].tables_scan_finished,
+            "the third pass replays the completed cursor"
+        );
+        assert!(
+            third.modules()[0].table_decode_attempted,
+            "the replay carries the attempt its completed decode proved: {:?}",
+            third.modules()[0]
         );
     }
 

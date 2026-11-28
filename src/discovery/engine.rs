@@ -24196,6 +24196,29 @@ impl Engine {
         }
     }
 
+    /// Metadata-only scans inventory without reading memory: carry each
+    /// matched retained module's decoded state (tables, interfaces, and
+    /// decode-attempt provenance) into its fresh shell, so replacement by
+    /// a metadata-only snapshot neither invents tables nor loses a genuine
+    /// attempt. Newly observed modules keep their unattempted shells: no
+    /// decode happened for them.
+    fn restore_retained_decode_state(found: &mut [ScannedModule], retained: &[ReconciledModule]) {
+        for module in found.iter_mut() {
+            let Some(current) = retained.iter().find(|current| {
+                current.scanned.view == module.view
+                    && current.scanned.mount_namespace == module.mount_namespace
+                    && current.scanned.key == module.key
+                    && current.scanned.path == module.path
+                    && current.scanned.decoder_abi == module.decoder_abi
+            }) else {
+                continue;
+            };
+            module.tables = current.scanned.tables.clone();
+            module.interfaces = current.scanned.interfaces.clone();
+            module.table_decode_attempted = current.scanned.table_decode_attempted;
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn process_validated_loader_scan(
         &mut self,
@@ -24336,19 +24359,7 @@ impl Engine {
             self.getter_pass_owed.insert(self.views[position].id());
         }
         if mode == LoaderScanMode::MetadataOnly {
-            for module in &mut found {
-                let Some(current) = self.modules.iter().find(|current| {
-                    current.scanned.view == module.view
-                        && current.scanned.mount_namespace == module.mount_namespace
-                        && current.scanned.key == module.key
-                        && current.scanned.path == module.path
-                        && current.scanned.decoder_abi == module.decoder_abi
-                }) else {
-                    continue;
-                };
-                module.tables = current.scanned.tables.clone();
-                module.interfaces = current.scanned.interfaces.clone();
-            }
+            Self::restore_retained_decode_state(&mut found, &self.modules);
         }
         // Benign-hit accounting (W4-1): a record-driven scan classifies
         // exactly its own hit, before this view's retained modules are

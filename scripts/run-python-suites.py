@@ -233,6 +233,7 @@ RUN = [
     ("test_vng_wrapper_exits.py", []),
     ("test_wide_curation_message.py", []),
     ("test_witness_cli_vng.py", []),
+    ("test_workflow_shell_contract.py", []),
 ]
 
 _ARTIFACT_CONTRACTS = "tests/artifact_contracts.rs"

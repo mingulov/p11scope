@@ -266,7 +266,16 @@ jobs:
             --sources third-party/sources.json \
             --metadata "Cargo.toml=$RUNNER_TEMP/root-metadata.json" \
             --metadata "crates/ebpf/Cargo.toml=$RUNNER_TEMP/bpf-metadata.json" --ledger
-      - run: cargo +"$(cat .release-rust-version)" fmt --all -- --check
+      # Fail closed three ways: the formatter's own exit status (pipefail
+      # propagates it through tee), any reported diff, and a crashed
+      # renderer: rustfmt once aborted mid-diff yet the step exited 0.
+      - shell: bash
+        run: |
+          set -o pipefail
+          cargo +"$(cat .release-rust-version)" fmt --all -- --check 2>&1 | tee "$RUNNER_TEMP/fmt-check.log"
+          test "${PIPESTATUS[0]}" -eq 0
+          ! grep -q '^Diff in ' "$RUNNER_TEMP/fmt-check.log"
+          ! grep -q '^memory allocation of .* bytes failed$' "$RUNNER_TEMP/fmt-check.log"
       - run: cargo +"$(cat .release-rust-version)" check --locked --offline --workspace --all-targets
       - run: cargo +"$(cat .release-rust-version)" clippy --locked --offline --workspace --all-targets -- -D warnings
       # The wide Detailed profile changes the embedded BPF object and the slot
@@ -286,6 +295,7 @@ jobs:
       # filter identically, and all of them fail here.
       - shell: bash
         run: |
+          set -o pipefail
           cargo +"$(cat .release-rust-version)" test --locked --offline --features unsafe-unvalidated-metadata --test artifact_contracts -- --exact --nocapture frozen_policy_inventory_matches_embedded_object | tee "$RUNNER_TEMP/diagnostic-inventory.log"
           grep -q "^test result: ok. 1 passed" "$RUNNER_TEMP/diagnostic-inventory.log"
       # Run the EXEC-ticket pin on the P0 feature set so the stamp boundary
@@ -294,6 +304,7 @@ jobs:
       # grep as the guard above: an empty filter fails here.
       - shell: bash
         run: |
+          set -o pipefail
           cargo +"$(cat .release-rust-version)" test --locked --offline -p p11scope --no-default-features --features stub-object-attributes --test exec_task_continuity -- --exact --nocapture exec_ticket_absent_from_counter_flavors | tee "$RUNNER_TEMP/exec-ticket-p0.log"
           grep -q "^test result: ok. 1 passed" "$RUNNER_TEMP/exec-ticket-p0.log"
       # Run the P0 shape pins on the P0 feature set so the info-pair
@@ -302,6 +313,7 @@ jobs:
       # the guard above: an empty filter fails here.
       - shell: bash
         run: |
+          set -o pipefail
           cargo +"$(cat .release-rust-version)" test --locked --offline -p p11scope --lib --no-default-features --features stub-object-attributes -- --exact --nocapture attach::object_stop::tests::capture_objects_programs_are_scanned attach::inventory::callers::tests::caller_preparation_initializes_and_freezes_native_maps_before_loading_any_program attach::inventory::tests::inventory_full_program_shape_carries_the_info_pair attach::inventory::tests::inventory_full_map_manifest_carries_the_info_ring_and_stash | tee "$RUNNER_TEMP/p0-shape.log"
           grep -q "^test result: ok. 4 passed" "$RUNNER_TEMP/p0-shape.log"
       - name: Run feature host-admission regressions

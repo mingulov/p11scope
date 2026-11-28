@@ -25000,6 +25000,7 @@ mod tests {
         let mut driver = driver_with_display(&mut coordinator, headless.display);
         driver.scan_seal_pending = true;
         driver.commit_scan_terminal_disclosures(false);
+        assert_eq!(driver.commit_calls, 1, "exactly the disclosure leg commits");
         let failures: Vec<(String, String)> = driver
             .coordinator
             .registry()

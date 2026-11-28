@@ -322,13 +322,14 @@ def _call_write_effects(consumer, state, pc, facts=None, bounds=None):
     the gated-word gate) routes through here, and no other
     function computes call effects. Each side is "clean" (proven
     to write nothing there), ("forget", frozenset((lo, hi)))
-    with resolved absolute byte intervals (owned intervals carry
-    their row: (begin, lo, hi)), or "unknown" (may write
+    with resolved absolute byte intervals (owned intervals are
+    row-relative), or "unknown" (may write
     anywhere: forget everything there). The DEFAULT at every
     helper call and every BPF-to-BPF call kills all memory facts
     the callee could reach; only a callee on the central
     allowlist, with its effect stated here and pinned by a test,
-    keeps facts.
+    keeps facts. Owned intervals are row-relative: tokens
+    never prove disjointness.
     Helper calls: allowlisted IDs write no caller stack; map
     writers (0x2/0x3) may still write owned rows, so they are
     owned-unknown, while the other allowlisted IDs are
@@ -347,8 +348,9 @@ def _call_write_effects(consumer, state, pc, facts=None, bounds=None):
     resolve per effect against the state; closed-summarized
     callees resolve their stated output (no output means the
     closure proof showed no caller-memory write at all).
-    Unlisted targets (and unresolved calls) fail closed on a
-    domain iff any argument may address it. Absent effect args
+    Unlisted targets (and unresolved calls) kill every
+    reachable fact in every domain whatever their argument
+    types. Absent effect args
     fail closed on every domain (transfers pass no facts map;
     analyses with full facts refine absent stack/owned args
     through the may-hold walks, same fail-closed direction;
@@ -437,7 +439,11 @@ def _resolve_effect(fact, lo, hi):
     Returns (stack, event, owned) verdicts where each is "clean",
     ("forget", frozenset(intervals)), or "unknown". Dynamic
     extents (hi None) fail the target domain closed; unknown
-    bases fail every domain closed.
+    bases fail every domain closed. Owned intervals are
+    row-relative (lo, hi): call-site tokens never prove
+    runtime-row disjointness, so an overlapping write kills
+    every token's row and disjointness comes only from exact
+    intervals on one resolved base.
     """
     domain, base = _resolve_effect_base(fact)
     if domain == "clean":
@@ -449,9 +455,8 @@ def _resolve_effect(fact, lo, hi):
     if hi is None:
         verdict = "unknown"
     else:
-        verdict = ("forget", frozenset(
-            {(base + lo, base + hi)} if domain != "owned"
-            else {(base[0], base[1] + lo, base[1] + hi)}))
+        at = base[1] if domain == "owned" else base
+        verdict = ("forget", frozenset({(at + lo, at + hi)}))
     if domain == "stack":
         return (verdict, "clean", "clean")
     if domain == "event":
@@ -522,34 +527,16 @@ def _closed_write_effects(consumer, state, pc, facts, summary):
 
 
 def _unlisted_write_effects(consumer, state, pc, facts):
-    """Fail-closed verdicts for unlisted and unresolved calls.
+    """Kill-all verdicts for unlisted and unresolved calls.
 
-    A domain fails closed iff any argument may address it: a
-    present fact of that domain, an absent fact (refined by the
-    walks only with full facts), or an unresolvable base.
+    An unlisted callee is not on the allowlist and has no
+    proven effect summary: it kills every reachable fact in
+    every domain whatever its argument types (scalar arguments
+    included, since owned rows are globally reachable through
+    map lookups inside the callee). Only a listed callee gets
+    less. Unused parameters stay for the uniform call shape.
     """
-    stack_unknown = event_unknown = owned_unknown = False
-    for arg in ("r1", "r2", "r3", "r4", "r5"):
-        fact = state.get(arg)
-        if fact is None:
-            stack, event, owned = _absent_arg_effects(
-                consumer, facts, arg, pc)
-            stack_unknown |= stack == "unknown"
-            event_unknown |= event == "unknown"
-            owned_unknown |= owned == "unknown"
-            continue
-        domain, _ = _resolve_effect_base(fact)
-        if domain == "stack":
-            stack_unknown = True
-        elif domain == "event":
-            event_unknown = True
-        elif domain == "owned":
-            owned_unknown = True
-        elif domain == "unknown":
-            stack_unknown = event_unknown = owned_unknown = True
-    return ("unknown" if stack_unknown else "clean",
-            "unknown" if event_unknown else "clean",
-            "unknown" if owned_unknown else "clean")
+    return ("unknown", "unknown", "unknown")
 
 
 def _memset_write_effects(consumer, state, pc, facts):
@@ -577,9 +564,9 @@ def _memset_write_effects(consumer, state, pc, facts):
         return (("forget", frozenset({(at, at + extent)})), "clean", "clean")
     if domain == "event":
         return ("clean", ("forget", frozenset({(at, at + extent)})), "clean")
-    begin, off = at
+    _, off = at
     return ("clean", "clean",
-            ("forget", frozenset({(begin, off, off + extent)})))
+            ("forget", frozenset({(off, off + extent)})))
 
 
 def _helper_write_effects(consumer, state, pc, text, facts):
@@ -647,9 +634,9 @@ def _buffer_write_effects(consumer, state, pc, facts):
         return (("forget", frozenset({(at, at + extent)})), "clean", "clean")
     if domain == "event":
         return ("clean", ("forget", frozenset({(at, at + extent)})), "clean")
-    begin, off = at
+    _, off = at
     return ("clean", "clean",
-            ("forget", frozenset({(begin, off, off + extent)})))
+            ("forget", frozenset({(off, off + extent)})))
 
 
 def sections(disassembly):
@@ -793,9 +780,9 @@ class Consumer:
             if owned == "unknown":
                 forget_owned(state)
             elif owned != "clean":
-                for begin, lo, hi in owned[1]:
+                for lo, hi in owned[1]:
                     if lo < hi:
-                        forget_owned(state, begin, lo, hi - lo)
+                        forget_owned(state, None, lo, hi - lo)
             if stack == "unknown":
                 for key in list(state):
                     if isinstance(key, tuple) and key[0] == "seed_marker":
@@ -3904,8 +3891,7 @@ def producer_store_contract(prog, consumer, facts, identity, evidence,
     for pc, text in consumer.insns:
         if not text.startswith("call "):
             continue
-        clobbers, why = _gated_call_clobbers(consumer, facts, pc, blocks=blocks,
-                                                begin=begin)
+        clobbers, why = _gated_call_clobbers(consumer, facts, pc, blocks=blocks)
         if clobbers and not _call_reestablished(consumer, pc, begin, initial):
             require(False, consumer.label(pc) + ": producer call clobbers the gated word: "
                     + "; ".join(why))
@@ -5782,7 +5768,7 @@ _GATED_WORD_LO, _GATED_WORD_HI, _GATED_ROW_CAP = 0x100, 0x104, 0x204
 
 
 def _gated_call_clobbers(consumer, facts, pc, gated=None, bounds=None,
-                         shapes=None, blocks=None, begin=None):
+                         shapes=None, blocks=None):
     """Whether the call at pc may write the gated word (owned +0x100).
 
     Returns (clobbers, reasons). Lifecycle and default rules stay
@@ -5791,8 +5777,10 @@ def _gated_call_clobbers(consumer, facts, pc, gated=None, bounds=None,
     with unknown bounds, unknown helper IDs, unresolved
     targets); every memory verdict comes from the central
     _call_write_effects owned side (frame/event writes are
-    disjoint from the owned word by domain). begin pins the
-    protected row; None means any row. A central-flagged overlap
+    disjoint from the owned word by domain). Row tokens never
+    prove runtime-row disjointness (get can resolve begin's
+    row), so every owned overlap clobbers regardless of token.
+    A central-flagged overlap
     clears only through the bit-8 escape: a fresh derivation
     over the callee body proves every overlapping arg-channeled
     store preserves the bit AND the effect base is proven
@@ -5832,14 +5820,14 @@ def _gated_call_clobbers(consumer, facts, pc, gated=None, bounds=None,
             return (True, [f"{pc}: unknown helper {text}"])
         _, _, owned = _call_write_effects(
             consumer, facts.get(pc, {}), pc, facts)
-        return _gated_owned_verdict(owned, begin, pc, text, None)
+        return _gated_owned_verdict(owned, pc, text, None)
     target = consumer.calls.get(pc, "")
     if not target:
         return (True, [f"{pc}: unresolved internal call"])
     if target == "memset":
         _, _, owned = _call_write_effects(
             consumer, facts.get(pc, {}), pc, facts)
-        return _gated_owned_verdict(owned, begin, pc, target, None)
+        return _gated_owned_verdict(owned, pc, target, None)
     key = _normalize_callee(target)
     if key not in gated:
         return (True, [f"{pc}: unlisted callee {target}"])
@@ -5853,15 +5841,15 @@ def _gated_call_clobbers(consumer, facts, pc, gated=None, bounds=None,
     _, _, owned = _call_write_effects(
         consumer, facts.get(pc, {}), pc, facts, bounds)
     refs = (consumer, facts, target, effects, shapes, blocks)
-    return _gated_owned_verdict(owned, begin, pc, target, refs)
+    return _gated_owned_verdict(owned, pc, target, refs)
 
 
-def _gated_owned_verdict(owned, begin, pc, who, refs):
+def _gated_owned_verdict(owned, pc, who, refs):
     """Interpret a central owned verdict for the gated word.
 
     Clean verdicts clear; unknown verdicts clobber; precise
-    intervals clobber on overlap with (begin-or-any, +0x100, 4)
-    or on leaving the row. A flagged overlap clears only through
+    row-relative intervals clobber on overlap with +0x100/4 or
+    on leaving the row. A flagged overlap clears only through
     the bit-8 escape over the table effect refs (listed callees
     only; helpers and memsets have no body to derive, so their
     overlaps clobber).
@@ -5871,9 +5859,7 @@ def _gated_owned_verdict(owned, begin, pc, who, refs):
     if owned == "unknown":
         return (True, [f"{pc}: {who} may write any owned row"])
     overlap = False
-    for row, lo, hi in owned[1]:
-        if begin is not None and row != begin:
-            continue
+    for lo, hi in owned[1]:
         if lo < 0 or hi > _GATED_ROW_CAP:
             return (True, [f"{pc}: {who} owned range "
                             f"off={lo:#x} end={hi:#x} leaves the row"])

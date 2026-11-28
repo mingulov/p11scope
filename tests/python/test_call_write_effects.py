@@ -54,7 +54,8 @@ class TestCentralCallWriteEffects(unittest.TestCase):
         # any owned row: the owned facts die (fail closed). A
         # present stack argument is disjoint and keeps them.
         cases = (("p11_decode_params", "r4"),
-                 ("p11_capture_async_target", "r2"),
+                 ("_RNv_13p11scope_ebpf20capture_async_target", "r2"),
+                 # capture_scalar is unlisted: absent-arg kill-all.
                  ("p11_capture_scalar", "r5"),
                  ("p11_walk_template", "r4"))
         for target, arg in cases:
@@ -376,7 +377,8 @@ class TestCentralCallWriteEffects(unittest.TestCase):
         # Disjointness comes only from exact row-relative
         # intervals on one resolved base.
         made = consumer("_OwnedCaller", "call -0x1",
-                        {1: "p11_capture_async_target"}, helper=False)
+                        {1: "_RNv_13p11scope_ebpf20capture_async_target"},
+                        helper=False)
         state = {("owned_word", 100, 0x100, 4): ("scalar", 6, 32),
                  ("owned_word", 100, 0, 8): ("scalar", 6, 64),
                  "r2": ("owned", 200, 0), "r10": ("stack", 0)}
@@ -466,7 +468,7 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                              "memset must zero its own footprint")
             self.assertIn(("stack", -128, 8), after,
                           "resolved memset killed a disjoint cell")
-        with self.subTest(shape="scalar-arg unlisted call keeps stack"):
+        with self.subTest(shape="scalar-arg unlisted call kills stack"):
             made = consumer("_SeedCaller", "call -0x1",
                             {1: "never_listed_xyz"}, helper=False)
             state = {("stack", -64, 8): ("constant", 1),
@@ -474,8 +476,8 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                      "r3": ("constant", 0), "r4": ("constant", 0),
                      "r5": ("constant", 0), "r10": ("stack", 0)}
             after = made.step(1, state)
-            self.assertIn(("stack", -64, 8), after,
-                          "scalar-arg call killed stack facts")
+            self.assertNotIn(("stack", -64, 8), after,
+                             "scalar-arg call kept stack facts")
 
 
 MEMORY_KEY_LITERALS = frozenset(

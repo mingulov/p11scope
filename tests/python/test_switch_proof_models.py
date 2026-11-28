@@ -2213,8 +2213,8 @@ class SwitchProofModelTests(unittest.TestCase):
         facts = consumer.facts()
         self.assertNotIn(("stack", -8, 8), facts[4])
 
-    def test_unlisted_clean_args_preserve(self):
-        """An unlisted call with proven non-frame args preserves."""
+    def test_unlisted_clean_args_kill(self):
+        """An unlisted call kills even with proven scalar args."""
         consumer = caller_of(
             "r6 = 0x5",
             "*(u64 *)(r10 - 0x8) = r6",
@@ -2228,8 +2228,7 @@ class SwitchProofModelTests(unittest.TestCase):
             calls={7: "synth_other"},
         )
         facts = consumer.facts()
-        self.assertEqual(facts[8].get(("stack", -8, 8)),
-                         ("constant", 5))
+        self.assertNotIn(("stack", -8, 8), facts[8])
 
     def test_empty_bounds_callee_preserves(self):
         """A table-proven effect-free callee preserves spills."""
@@ -2326,8 +2325,8 @@ class SwitchProofModelTests(unittest.TestCase):
         self.assertEqual(facts[4].get(("stack", -8, 8)),
                          ("constant", 5))
 
-    def test_central_unlisted_walk_clears(self):
-        """Central model refines absent args with full facts."""
+    def test_central_unlisted_kills_despite_walk(self):
+        """Unlisted calls kill all even when walks would clear."""
         consumer = caller_of(
             "r1 = r2",
             "r2 = 0x5",
@@ -2336,9 +2335,10 @@ class SwitchProofModelTests(unittest.TestCase):
             calls={2: "synth_other"},
         )
         facts = consumer.facts()
-        stack, _, _ = CHECKER["_call_write_effects"](
+        stack, event, owned = CHECKER["_call_write_effects"](
             consumer, facts.get(2, {}), 2, facts)
-        self.assertEqual(stack, "clean")
+        self.assertEqual((stack, event, owned),
+                         ("unknown", "unknown", "unknown"))
 
     def test_event_output_forget_pin(self):
         """Table-driven outputs forget overlapping event slots."""

@@ -6770,7 +6770,10 @@ fn merged_exe_groups_omit_the_overflow_row_without_overflow() {
         None,
     )];
     let line = render_merged_exe_groups(&groups, 0, 0, 0).expect("one group");
-    assert_eq!(line, "unidentified executables: a (4 calls, host pids 1, 2)");
+    assert_eq!(
+        line,
+        "unidentified executables: a (4 calls, host pids 1, 2)"
+    );
 }
 
 /// One folded image past the group bound reads singular with its

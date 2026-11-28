@@ -2645,8 +2645,7 @@ mod tests {
     fn info_gap_reasons_match_schema_enum() {
         const SCHEMA: &str =
             include_str!("../../docs/schema/inventory-v1-object-observations-v8.schema.json");
-        let schema: serde_json::Value =
-            serde_json::from_str(SCHEMA).expect("the v8 schema parses");
+        let schema: serde_json::Value = serde_json::from_str(SCHEMA).expect("the v8 schema parses");
         let reasons: Vec<&str> = schema["$defs"]["gap_row"]["properties"]["reason"]["enum"]
             .as_array()
             .expect("the gap reason enum exists")

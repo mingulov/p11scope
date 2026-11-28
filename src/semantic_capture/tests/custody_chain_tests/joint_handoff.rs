@@ -1347,6 +1347,365 @@ fn seal_under(
     )
 }
 
+/// Delayed-END orphan setup: like `orphan_seal_outcome` through the
+/// prune, but the pre-proof use's END is late (dropped after claiming,
+/// simulating algorithm-level late delivery): BEGIN retained, dead
+/// claim pruned, ordinary return admitted, END delayed. Returns the
+/// fixture, the second ingest, the successor proof and the closure
+/// generation; the caller stages (or not) and seals.
+fn delayed_end_orphan_setup() -> (
+    JointScene,
+    crate::semantics_objects::journal::joint_driver::IngestedRaw,
+    crate::semantics_objects::journal::JournalDomainProof,
+    u64,
+) {
+    use crate::semantics_objects::journal::{BirthKind, BootstrapReceipt, SessionClosureGrant};
+    let (held, attached) = HeldProviders::with_attachment(1, &["C_SignInit", "C_GenerateKey"]);
+    let mut fixture = JointScene::from_held(held, Some(attached));
+    let pid = std::process::id();
+    fixture.bind(pid, image(7), &[0]);
+    fixture.push(pid, 0, "C_SignInit", 1);
+    let raw1 = fixture.prepare(1);
+    let (ingested1, proof) = fixture.ingest(raw1);
+    audit_handoff::claim_and_finish(&mut fixture, &ingested1);
+    assert_eq!(proof.incarnation_for_test(), 0);
+    let attached = audit_handoff::attachment(&mut fixture);
+    let generation = attached.generation();
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .install_closure_grant(&SessionClosureGrant::observe(&attached))
+    );
+    seal_under(
+        &mut fixture,
+        &BootstrapReceipt::scripted(proof, BirthKind::ExecMarker, 0, generation),
+        generation,
+    )
+    .expect("the first quantum seals");
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .pose_capable_doom_for_test(proof),
+        "the tracked key dooms"
+    );
+    fixture.push(pid, 0, "C_SignInit", 2);
+    fixture.push_object(pid, 0, "C_GenerateKey", 3);
+    let raw2 = fixture.prepare(2);
+    let (ingested2, _) = fixture.ingest(raw2);
+    let coordinator = &mut fixture.real.scene.coordinator;
+    while coordinator
+        .claim_next_prepared_admission(&fixture.producers, &ingested2)
+        .unwrap()
+        .is_some()
+    {}
+    let claims: Vec<u32> = coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .claims()
+        .map(|(_, claim)| {
+            claim
+                .as_ref()
+                .map_or(REFUSED_CLAIM, |proof| proof.incarnation_for_test())
+        })
+        .collect();
+    assert_eq!(claims, [0, 1], "the use binds the dead predecessor");
+    let successor = coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .claims()
+        .nth(1)
+        .and_then(|(_, claim)| claim.as_ref().ok().cloned())
+        .expect("the proof claimed the successor");
+    fixture
+        .real
+        .scene
+        .coordinator
+        .joint_capture_mut()
+        .adapter_mut()
+        .prune_dead_claims_for_test();
+    // Late delivery: the use's END has not arrived yet. Everything
+    // else (BEGIN, admitted return, pruned dead claim) stands.
+    let invocation = fixture
+        .real
+        .scene
+        .coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .admission_at(0)
+        .expect("the use stages first")
+        .joint_resource_origin()
+        .expect("the use names its original")
+        .invocation();
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .pose_drop_staged_end_for_test(invocation),
+        "the use's staged END drops for late delivery"
+    );
+    (fixture, ingested2, successor, generation)
+}
+
+/// Delayed-END twin of the orphan release: BEGIN retained, dead claim
+/// pruned, ordinary return admitted, END delayed. Retirement still
+/// reports Orphaned (never NothingRetained), staging releases under
+/// the orphan gap, and the successor seal completes instead of
+/// stranding on the unclaimed open entry.
+#[test]
+fn joint_quarantine_end_delayed_end_orphan_releases_and_seals() {
+    use crate::semantics_objects::journal::{
+        BirthKind, BootstrapReceipt, PredecessorRetireOutcome, SessionBirthGrant,
+    };
+    let (mut fixture, mut ingested2, successor, generation) = delayed_end_orphan_setup();
+    {
+        let coordinator = &mut fixture.real.scene.coordinator;
+        let batch = coordinator.prepared_semantic_batch().unwrap();
+        let admitted = batch.admission_at(0).expect("the use stages first").clone();
+        let proof = batch
+            .claims()
+            .next()
+            .and_then(|(_, claim)| claim.as_ref().ok().cloned())
+            .expect("the use claimed");
+        assert_eq!(
+            coordinator
+                .joint_capture_mut()
+                .adapter_mut()
+                .retire_predecessor_original(&admitted, &proof),
+            PredecessorRetireOutcome::Orphaned,
+            "a delayed-END original is still retained"
+        );
+    }
+    loop {
+        let step = fixture
+            .real
+            .scene
+            .coordinator
+            .stage_next_prepared_admission_with_disposition(&fixture.producers, &mut ingested2);
+        if step != Ok(true) {
+            assert_eq!(step, Ok(false), "staging succeeds: {step:?}");
+            break;
+        }
+    }
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .finish_prepared_semantic_batch(&fixture.real.lane)
+    );
+    fixture
+        .real
+        .scene
+        .coordinator
+        .commit_batch_with_semantics(false, Some(&mut fixture.real.lane))
+        .unwrap();
+    let orphans = {
+        let coordinator = &mut fixture.real.scene.coordinator;
+        let staged_gaps = coordinator.registry().staged_gaps_for_test();
+        coordinator
+            .registry()
+            .gaps()
+            .iter()
+            .chain(staged_gaps.iter())
+            .filter(|gap| gap.reason == "joint_predecessor_orphan_claim_history_loss")
+            .count()
+    };
+    assert_eq!(orphans, 1, "the delayed use counts exactly its orphan gap");
+    let fence = fixture
+        .real
+        .scene
+        .coordinator
+        .joint_capture()
+        .adapter()
+        .voided_through_for_test();
+    let grant =
+        SessionBirthGrant::scripted(successor, BirthKind::AbsenceAppearance, fence, generation);
+    let fresh = BootstrapReceipt::attest(
+        fixture.real.scene.coordinator.joint_capture().adapter(),
+        &grant,
+    )
+    .expect("the successor birth attests");
+    let (completed, outcome) = match seal_under(&mut fixture, &fresh, generation) {
+        Ok(success) => (true, format!("{success:?}")),
+        Err(failure) => (false, format!("{:?}", failure.gap)),
+    };
+    assert!(
+        completed,
+        "the seal completes past the delayed release: {outcome}"
+    );
+}
+
+/// The orphan release consumes the proved return through the shared
+/// fence: after staging releases the pruned use's original, its
+/// physical namespace is fenced at least at the released return, and
+/// re-attesting the use refuses stale instead of rebinding. (The
+/// replay-across-exec direction of the same fence is pinned by the C2
+/// invariant test; this pins the release-to-floor direction.)
+#[test]
+fn joint_quarantine_end_orphan_release_advances_physical_floor() {
+    use crate::semantics_objects::journal::AttestationRefusal;
+    use QuarantineEndPose::Doom;
+    let (mut fixture, mut ingested2, _) =
+        quarantine_end_claimed(Doom, &["C_SignInit", "C_GenerateKey"]);
+    fixture
+        .real
+        .scene
+        .coordinator
+        .joint_capture_mut()
+        .adapter_mut()
+        .prune_dead_claims_for_test();
+    let before: Vec<u64> = fixture
+        .real
+        .scene
+        .coordinator
+        .joint_capture()
+        .adapter()
+        .physical_return_floors_for_test()
+        .values()
+        .copied()
+        .collect();
+    assert!(
+        before.iter().all(|floor| *floor == 0),
+        "no seal ran, so no return was consumed yet: {before:?}"
+    );
+    let admitted = fixture
+        .real
+        .scene
+        .coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .admission_at(0)
+        .expect("the use stages first")
+        .clone();
+    let return_ns = admitted
+        .journal_return_ns()
+        .expect("the pruned use admitted its return");
+    loop {
+        let step = fixture
+            .real
+            .scene
+            .coordinator
+            .stage_next_prepared_admission_with_disposition(&fixture.producers, &mut ingested2);
+        if step != Ok(true) {
+            assert_eq!(step, Ok(false), "staging succeeds: {step:?}");
+            break;
+        }
+    }
+    let after: Vec<u64> = fixture
+        .real
+        .scene
+        .coordinator
+        .joint_capture()
+        .adapter()
+        .physical_return_floors_for_test()
+        .values()
+        .copied()
+        .collect();
+    assert!(
+        after.iter().any(|floor| *floor >= return_ns),
+        "the release fences at least the released return ({return_ns}): {after:?}"
+    );
+    assert!(
+        after.iter().max() > before.iter().max(),
+        "staging advanced the fence: {before:?} -> {after:?}"
+    );
+    assert_eq!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .attest_key(&admitted),
+        Err(AttestationRefusal::InvocationStale),
+        "the fenced namespace refuses the released use's re-attestation"
+    );
+}
+
+/// Fail-closed twin: without a reserved return-fence namespace the
+/// orphan release refuses and leaves the entry retained, instead of
+/// consuming a return it cannot fence.
+#[test]
+fn joint_quarantine_end_orphan_release_refuses_without_fence_namespace() {
+    use QuarantineEndPose::Doom;
+    let (mut fixture, mut ingested2, _) =
+        quarantine_end_claimed(Doom, &["C_SignInit", "C_GenerateKey"]);
+    fixture
+        .real
+        .scene
+        .coordinator
+        .joint_capture_mut()
+        .adapter_mut()
+        .prune_dead_claims_for_test();
+    let admitted = fixture
+        .real
+        .scene
+        .coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .admission_at(0)
+        .expect("the use stages first")
+        .clone();
+    let invocation = admitted
+        .joint_resource_origin()
+        .expect("the use names its original")
+        .invocation();
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .drop_open_return_floor_for_test(invocation),
+        "precondition: the use's fence namespace drops"
+    );
+    let mut staged = false;
+    loop {
+        let step = fixture
+            .real
+            .scene
+            .coordinator
+            .stage_next_prepared_admission_with_disposition(&fixture.producers, &mut ingested2);
+        if step != Ok(true) {
+            assert_eq!(
+                step,
+                Err(crate::semantics_objects::journal::joint_driver::RawQuantumRefusal::Admission),
+                "the unreleasable orphan refuses the step: {step:?}"
+            );
+            break;
+        }
+        staged = true;
+    }
+    assert!(
+        !staged,
+        "the use stages first, so its refusal is the first step"
+    );
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture()
+            .adapter()
+            .retained_starts_for_test()
+            .iter()
+            .any(|(thread, sequence, _)| (*thread, *sequence) == invocation),
+        "the refused release retains the original"
+    );
+}
+
 /// The released orphan never stalls the successor's seal: after staging
 /// releases the pruned use's original, a direct seal under the
 /// successor's birth completes. Without staging, the retained unclaimed

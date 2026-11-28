@@ -3002,10 +3002,7 @@ fn joint_take_refresh_shed_breaks_tick_quiet() {
         take_refresh_shed: 1,
         ..Default::default()
     };
-    assert!(
-        !report.is_quiet(),
-        "carried shed is evidence, never quiet"
-    );
+    assert!(!report.is_quiet(), "carried shed is evidence, never quiet");
     assert!(
         TickReport::default().is_quiet(),
         "control: an empty report stays quiet"
@@ -3829,7 +3826,7 @@ fn joint_take_refresh_cadence_refuses_a_mismatched_binding() {
     );
     let deadline = harness.io.now() + Duration::from_secs(10);
     let mut budget = 64;
-    harness
+    let report = harness
         .capture
         .sweep_take_refresh_with(&mut harness.io, &mut budget, deadline);
     assert!(
@@ -3845,6 +3842,166 @@ fn joint_take_refresh_cadence_refuses_a_mismatched_binding() {
         harness.capture.take_refresh_counts().dropped,
         1,
         "the consumed interest is a counted gap"
+    );
+    assert_eq!(
+        report.take_refresh_shed, 1,
+        "the stale pick joins the typed shed total"
+    );
+}
+
+/// A binding that moves mid-cadence drops its interest at the custody
+/// gate: custody never runs, nothing scans, and the loss joins the
+/// typed shed total.
+#[test]
+fn joint_take_refresh_cadence_counts_custody_stage_binding_move_as_shed() {
+    let (mut harness, _, _) = raced_refresh_witness();
+    let deadline = harness.io.now() + Duration::from_secs(10);
+    // Pick, health and the first readback stride: safely short of the
+    // custody gate with the interest still held.
+    let mut budget = 3;
+    let report = harness
+        .capture
+        .sweep_take_refresh_with(&mut harness.io, &mut budget, deadline);
+    assert_eq!(report.take_refresh_shed, 0, "nothing dropped yet");
+    assert_eq!(harness.io.spy.custody.get(), 0, "custody not yet run");
+    assert!(harness.io.attempts.is_empty(), "no scan yet");
+    assert!(
+        harness.capture.has_queued_take_refresh(),
+        "interest still held"
+    );
+    harness.io.endpoints = Some(std::collections::BTreeMap::new());
+    let mut budget = 64;
+    let report = harness
+        .capture
+        .sweep_take_refresh_with(&mut harness.io, &mut budget, deadline);
+    assert_eq!(
+        harness.io.spy.custody.get(),
+        0,
+        "custody never runs for a moved binding"
+    );
+    assert!(
+        harness.io.attempts.is_empty(),
+        "the moved binding never scans"
+    );
+    assert_eq!(harness.capture.take_refresh_counts().dropped, 1);
+    assert_eq!(
+        report.take_refresh_shed, 1,
+        "the moved binding joins the typed shed total"
+    );
+}
+
+/// Lost custody drops its interest at the custody gate even though
+/// the binding still resolves: the dead pin fails custody, and the
+/// loss joins the typed shed total.
+#[test]
+fn joint_take_refresh_cadence_counts_lost_custody_as_shed() {
+    struct ChildGuard(std::process::Child);
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let (mut harness, witness, _) = birth_sealed_witness();
+    let receipt = &witness.candidate.receipt;
+    let cookie = receipt.image.task_cookie;
+    // Drain any setup-queued interests first so the custody run and
+    // the drop below belong to this test's interest alone.
+    let deadline = harness.io.now() + Duration::from_secs(10);
+    let mut budget = 64;
+    harness
+        .capture
+        .sweep_take_refresh_with(&mut harness.io, &mut budget, deadline);
+    assert!(
+        !harness.capture.has_queued_take_refresh(),
+        "precondition: setup interests drained"
+    );
+    let mut child = ChildGuard(
+        std::process::Command::new("sleep")
+            .arg("30")
+            .die_with_parent()
+            .spawn()
+            .unwrap(),
+    );
+    let child_pid = child.0.id();
+    let dead = std::sync::Arc::new(crate::process::PidPin::open(child_pid).unwrap());
+    child.0.kill().unwrap();
+    child.0.wait().unwrap();
+    assert!(!dead.still_the_same(), "precondition: the pin is dead");
+    harness.capture.bindings.get_mut(&cookie).unwrap().pin = dead;
+    harness.capture.request_partition_refresh(
+        receipt.image,
+        receipt.endpoint.file_slot,
+        receipt.attachment_slot,
+        child_pid,
+    );
+    harness.io.spy = NativeSpy::default();
+    harness.io.attempts.clear();
+    let dropped_before = harness.capture.take_refresh_counts().dropped;
+    let mut budget = 64;
+    let report = harness
+        .capture
+        .sweep_take_refresh_with(&mut harness.io, &mut budget, deadline);
+    assert_eq!(
+        harness.io.spy.custody.get(),
+        1,
+        "custody ran and refused the dead pin"
+    );
+    assert!(
+        harness.io.attempts.is_empty(),
+        "nothing scans without custody"
+    );
+    assert_eq!(
+        harness.capture.take_refresh_counts().dropped,
+        dropped_before + 1
+    );
+    assert_eq!(
+        report.take_refresh_shed, 1,
+        "the custody loss joins the typed shed total"
+    );
+}
+
+/// A binding that moves after custody drops its interest at the scan
+/// gate: the scan never runs, and the loss joins the typed shed total.
+#[test]
+fn joint_take_refresh_cadence_counts_scan_stage_binding_move_as_shed() {
+    let (mut harness, _, _) = raced_refresh_witness();
+    let deadline = harness.io.now() + Duration::from_secs(10);
+    // Pick through the pre-scan storage sample: held at the scan
+    // gate with custody done and no scan yet.
+    let mut budget = 9;
+    let report = harness
+        .capture
+        .sweep_take_refresh_with(&mut harness.io, &mut budget, deadline);
+    assert_eq!(report.take_refresh_shed, 0, "nothing dropped yet");
+    assert_eq!(
+        harness.io.spy.custody.get(),
+        1,
+        "custody ran, so the hold sits at the scan gate"
+    );
+    assert!(harness.io.attempts.is_empty(), "no scan yet");
+    assert!(
+        harness.capture.has_queued_take_refresh(),
+        "interest still held"
+    );
+    harness.io.endpoints = Some(std::collections::BTreeMap::new());
+    let mut budget = 64;
+    let report = harness
+        .capture
+        .sweep_take_refresh_with(&mut harness.io, &mut budget, deadline);
+    assert_eq!(
+        harness.io.spy.custody.get(),
+        1,
+        "no second custody run past the drop"
+    );
+    assert!(
+        harness.io.attempts.is_empty(),
+        "the moved binding never scans"
+    );
+    assert_eq!(harness.capture.take_refresh_counts().dropped, 1);
+    assert_eq!(
+        report.take_refresh_shed, 1,
+        "the moved binding joins the typed shed total"
     );
 }
 

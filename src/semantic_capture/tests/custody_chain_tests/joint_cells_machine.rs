@@ -1276,7 +1276,7 @@ fn joint_machine_staging_refusal_names_its_sub_exit() {
     assert_eq!(
         detail,
         StagingDetail::StageNext {
-            reason: "Admission",
+            reason: crate::semantics_objects::journal::joint_driver::RawQuantumRefusal::Admission,
             stage,
         }
     );
@@ -1416,12 +1416,13 @@ fn joint_overload_cause_types_staging_refusal_after_rearm() {
     );
 }
 
-/// Staging names an incomplete batch as an overload cause too: the
-/// `Finish` sub-exit latches `Unavailable` with its cursor detail, and
-/// the terminal cause is `Staging`, like `StageNext`.
+/// No false green: the `Finish` sub-exit latches `Unavailable` with
+/// its cursor detail, but an incomplete batch is a cursor invariant,
+/// never overload, so the terminal cause stays empty (rc=1) even with
+/// observed calls. Twin of the `StageNext:Admission` positive above.
 #[test]
-fn joint_overload_cause_types_staging_finish_refusal() {
-    use crate::inventory_semantics::{JointOverloadCause, SemanticRefusal};
+fn joint_overload_cause_ignores_staging_finish_refusal() {
+    use crate::inventory_semantics::SemanticRefusal;
     let mut scene = MachineScene::new(1);
     let pid = std::process::id();
     for seq in 1..=2u64 {
@@ -1446,7 +1447,51 @@ fn joint_overload_cause_types_staging_finish_refusal() {
     );
     assert_eq!(
         scene.machine.overload_cause(),
-        Some(JointOverloadCause::Staging)
+        None,
+        "a Finish invariant latch never types as overload"
+    );
+}
+
+/// No false green: a `StageNext` ownership refusal latches `Unavailable`
+/// with its typed reason, but foreign ownership is an invariant, never
+/// overload, so the terminal cause stays empty (rc=1). Twin of the
+/// `StageNext:Admission` positive above.
+#[test]
+fn joint_overload_cause_ignores_staging_foreign_capture() {
+    use crate::inventory_semantics::SemanticRefusal;
+    use crate::semantics_objects::journal::joint_driver::RawQuantumRefusal;
+    let mut scene = MachineScene::new(1);
+    let pid = std::process::id();
+    for seq in 1..=2u64 {
+        scene.scene.push(pid, 0, "C_SignInit", seq);
+    }
+    scene.machine.begin_commit(true).unwrap();
+    scene.reach_phase("Staging");
+    scene
+        .scene
+        .real
+        .scene
+        .coordinator
+        .pose_prepared_batch_domain_for_test(crate::attach::capture::NativeDomainId::mint());
+    assert_eq!(
+        scene.service(1024).unwrap_err(),
+        SemanticRefusal::Unavailable
+    );
+    assert_eq!(phase_of(&scene), "Staging");
+    assert!(
+        matches!(
+            scene.machine.staging_detail_for_test(),
+            Some(crate::inventory_semantics::StagingDetail::StageNext {
+                reason: RawQuantumRefusal::ForeignCapture,
+                ..
+            })
+        ),
+        "the latch retains its typed ownership refusal"
+    );
+    assert_eq!(
+        scene.machine.overload_cause(),
+        None,
+        "a foreign-ownership latch never types as overload"
     );
 }
 

@@ -646,6 +646,13 @@ impl SemanticBatch {
         Vec<CurrentPartitionReceipt>,
         Vec<LaneNegative>,
     ) {
+        // Staged batches are drained at stage-in and after every stop
+        // union, so no carried shed may still be aboard here; the
+        // ended/foreign arms take theirs before dropping.
+        debug_assert_eq!(
+            self.take_refresh_shed, 0,
+            "staged batches never carry shed into parts"
+        );
         (self.outcomes, self.current, self.negatives)
     }
 }

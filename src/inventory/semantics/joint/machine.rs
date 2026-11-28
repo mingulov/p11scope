@@ -922,6 +922,14 @@ fn collected_budgets(
     // full per-receipt allowances so any four post-reservation receipts
     // fit regardless of id overlap with the tick scans.
     let binder_margin = REFRESHES_PER_BIND.checked_mul(nested_per_receipt)?;
+    // Queued take-requested refresh interests each drain into one
+    // refresh receipt that re-scans its bound pair, exactly like the
+    // binder receipts above: overlap with tick keys is honest, so the
+    // shared-pool argument cannot cover them and each needs a full
+    // per-receipt allowance (ids plus padding plus its own watched
+    // copy) regardless of overlap. Without this term the count fix
+    // would admit a burst the byte check then latches.
+    let queued_margin = queued_refresh_interests.checked_mul(nested_per_receipt)?;
     // Outcome-owned invalidation id lists merge into the same accumulator
     // with no receipt of their own, so they need their own bounded term:
     // at most one id list per merged outcome (merged outcomes are capped
@@ -954,6 +962,7 @@ fn collected_budgets(
     let nested_limit = tick_nested
         .checked_add(stashed_nested)?
         .checked_add(binder_margin)?
+        .checked_add(queued_margin)?
         .checked_add(outcome_nested)?
         .checked_add(disclosure_nested)?;
     // Both the accumulator and the current callback's original buffers
@@ -1349,9 +1358,13 @@ impl CollectedReports {
 /// Which Staging sub-exit refused, retained for diagnosis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StagingDetail {
-    /// The per-admission staging step refused with its exact variant,
-    /// at this stage cursor.
-    StageNext { reason: &'static str, stage: usize },
+    /// The per-admission staging step refused with its exact typed
+    /// refusal, at this stage cursor. The terminal cause reads the
+    /// refusal, never the phase alone.
+    StageNext {
+        reason: crate::semantics_objects::journal::joint_driver::RawQuantumRefusal,
+        stage: usize,
+    },
     /// The batch completion check found this cursor state.
     Finish {
         claim: usize,
@@ -1364,7 +1377,9 @@ pub(crate) enum StagingDetail {
 impl std::fmt::Display for StagingDetail {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::StageNext { reason, stage } => write!(f, "stage_next:{reason}@{stage}"),
+            Self::StageNext { reason, stage } => {
+                write!(f, "stage_next:{}@{stage}", reason.code())
+            }
             Self::Finish {
                 claim,
                 stage,
@@ -1388,9 +1403,11 @@ impl std::fmt::Display for StagingDetail {
 /// an internal fault, never an overload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum JointOverloadCause {
-    /// The terminal latch sits at Staging with a retained sub-exit detail
-    /// (`StageNext`, including `Admission`, or `Finish`): a staging or
-    /// admission refusal under load.
+    /// The terminal latch sits at Staging with a retained overload-shaped
+    /// `StageNext` refusal (resource exhaustion or transient staging
+    /// contention, including `Admission`): a staging or admission
+    /// refusal under load. The `Finish` sub-exit and internal
+    /// `StageNext` refusals never type.
     Staging,
     /// The terminal latch sits at the audit step in the transient shape
     /// the running re-arm admits (Auditing without an audit subject-check
@@ -2287,16 +2304,19 @@ impl LiveJointMachine {
 
     /// The typed overload cause of this machine's terminal latch, if the
     /// latch is overload-shaped ([`JointOverloadCause`]). Per-refusal: the
-    /// cause derives from the terminal latch's own stepped phase and
-    /// retained diagnosis. Early and structural latches never type: they
-    /// leave the predating phase behind. A standing trip always names its
-    /// own latch (it fires in the same poll that latches through an
-    /// advance wrapper, and only a re-arm success clears the audit trip,
-    /// which also clears the latch). A Staging latch retains its sub-exit
-    /// detail, and the phase freezes at the latch, so the detail speaks
-    /// for this latch only. The re-arm arm mirrors the running re-arm's
-    /// own transient shape, minus the audit subject check, which names an
-    /// invariant disagreement, never pressure.
+    /// cause derives from the terminal latch's own retained typed
+    /// refusal, never the phase alone. Early and structural latches
+    /// never type: they leave the predating phase behind. A standing
+    /// trip always names its own latch (it fires in the same poll that
+    /// latches through an advance wrapper, and only a re-arm success
+    /// clears the audit trip, which also clears the latch). A Staging
+    /// latch retains its sub-exit detail, and the phase freezes at the
+    /// latch, so the detail speaks for this latch only; the `Finish`
+    /// sub-exit is a cursor/ownership invariant and never types, while
+    /// `StageNext` types only overload-shaped refusals. The re-arm arm
+    /// mirrors the running re-arm's own transient shape, minus the
+    /// audit subject check, which names an invariant disagreement,
+    /// never pressure.
     pub(crate) fn overload_cause(&self) -> Option<JointOverloadCause> {
         // No latch, no cause. The flag travels atomically with the
         // latch (set only beside a step latch, cleared only beside an
@@ -2312,12 +2332,22 @@ impl LiveJointMachine {
             return Some(JointOverloadCause::AuditWatchdog);
         }
         match self.phase.as_ref() {
-            // A step latch at Staging is the staging refusal itself:
-            // both Staging arms retain their sub-exit detail, and no
-            // other path sets it. A finish-internal latch that found a
-            // prepared batch mid-staging never reaches here: early
-            // latches clear the step flag above.
-            Some(Phase::Staging { .. }) => Some(JointOverloadCause::Staging),
+            // A step latch at Staging types only through its retained
+            // typed refusal: both Staging arms retain their sub-exit
+            // detail, and no other path sets it. A finish-internal
+            // latch that found a prepared batch mid-staging never
+            // reaches here: early latches clear the step flag above.
+            // A missing detail (unreachable: every Staging latch arm
+            // retains one) fails closed to no cause.
+            Some(Phase::Staging { .. })
+                if matches!(
+                    self.staging_detail,
+                    Some(StagingDetail::StageNext { reason, .. })
+                        if reason.is_overload_shaped()
+                ) =>
+            {
+                Some(JointOverloadCause::Staging)
+            }
             // The re-arm-admittable audit step: an Audited frame the
             // commit refused, or an Auditing latch the subject check did
             // not cause. An audit subject-check refusal stays internal.
@@ -4696,10 +4726,7 @@ impl LiveJointMachine {
                         let stage = coordinator
                             .prepared_staging_progress(lane)
                             .map_or(0, |(_, stage, _, _)| stage);
-                        self.staging_detail = Some(StagingDetail::StageNext {
-                            reason: reason.code(),
-                            stage,
-                        });
+                        self.staging_detail = Some(StagingDetail::StageNext { reason, stage });
                         return (
                             Phase::Staging {
                                 original,
@@ -6603,6 +6630,114 @@ mod binding_reservation_tests {
             .expect("the queued burst must merge, not latch");
     }
 
+    /// Queued refresh interests need nested bytes, not just count room:
+    /// each drains into a refresh receipt that re-scans its bound pair
+    /// (overlap with tick keys is honest, as for binder receipts), so
+    /// each needs a full per-receipt allowance of ids plus padding plus
+    /// its own watched copy. A saturated tick plus a full queue of
+    /// watched-copy receipts must fit the production nested limit and
+    /// merge; without the queued term the same bytes refuse.
+    #[test]
+    fn binding_nested_limit_covers_queued_refresh_at_saturation() {
+        const PARTITIONS: usize = 1_024;
+        const QUEUED: usize = 1_024;
+        let domain = NativeDomainId::mint();
+        let watched = watched_target();
+        let watched_bound = watched
+            .retained_copy_allocation_charge()
+            .expect("a measurable watched copy");
+        let mut receipts = Vec::with_capacity(PARTITIONS + QUEUED);
+        let mut next_id = 0u64;
+        for index in 0..PARTITIONS {
+            let len = if index < 819 {
+                5
+            } else if index == 819 {
+                1
+            } else {
+                0
+            };
+            let ids = growth_ids(next_id, len);
+            next_id += len as u64;
+            receipts.push(scripted_receipt(
+                domain,
+                1_000 + index as u64,
+                &watched,
+                ids,
+            ));
+        }
+        assert_eq!(
+            next_id, MAX_INSTANCES as u64,
+            "the saturated tick names the whole mint budget"
+        );
+        // The queued interests re-scan bound pairs: overlap with tick
+        // keys is honest, and each receipt still owns its own list,
+        // padding and watched copy. Sized past the whole pre-fix
+        // cumulative limit, so the old formula latches this burst.
+        for index in 0..QUEUED {
+            let base = (index as u64 * 256) % MAX_INSTANCES as u64;
+            receipts.push(scripted_receipt(
+                domain,
+                3_000 + index as u64,
+                &watched,
+                growth_ids(base, 256),
+            ));
+        }
+        assert_eq!(receipts.len(), PARTITIONS + QUEUED);
+        let budgets =
+            collected_budgets(PARTITIONS, 0, 0, watched_bound, QUEUED).expect("queued budgets");
+        assert_eq!(
+            budgets.receipt_limit,
+            PARTITIONS + REFRESHES_PER_BIND + QUEUED
+        );
+        // The queued term is load-bearing and exact: varying only the
+        // watched bound must move the production nested limit by one
+        // watched copy per tick receipt, per binder allowance, and per
+        // queued interest.
+        let shifted = collected_budgets(PARTITIONS, 0, 0, watched_bound + 1_000, QUEUED)
+            .expect("shifted budgets");
+        assert_eq!(
+            shifted.nested_limit - budgets.nested_limit,
+            (PARTITIONS + REFRESHES_PER_BIND + QUEUED) * 1_000
+        );
+        let legacy = collected_budgets(PARTITIONS, 0, 0, watched_bound, 0).expect("legacy budgets");
+        let measured: usize = receipts
+            .iter()
+            .map(|receipt| receipt.owned_storage_bytes().expect("a measurable receipt"))
+            .sum();
+        assert!(
+            measured > legacy.nested_limit,
+            "the queued burst must exceed the pre-fix byte limit, or the twin is vacuous: \
+             measured={measured} legacy={}",
+            legacy.nested_limit
+        );
+        assert!(
+            measured <= budgets.nested_limit,
+            "a saturated tick plus a full queued burst must fit the nested limit: \
+             measured={measured} limit={}",
+            budgets.nested_limit
+        );
+        let mut reports = accumulator(domain, budgets);
+        assert!(
+            receipts.iter().all(|receipt| {
+                receipt
+                    .owned_storage_bytes()
+                    .is_some_and(|bytes| bytes <= reports.nested_per_receipt_for_test())
+            }),
+            "every receipt passes the per-receipt sanity check"
+        );
+        let batch = SemanticBatch::from_tick_report(
+            domain,
+            TickReport::scripted(Vec::new(), receipts),
+            Vec::new(),
+            0,
+        )
+        .expect("a scripted batch respects lane bounds");
+        reports
+            .merge(batch)
+            .expect("an honest saturated transaction must merge");
+        assert_eq!(reports.nested_used_for_test(), measured);
+    }
+
     /// Merging batches accumulate their carried take-drain shed: a
     /// multi-tick pass discloses every tick's shed, never only the
     /// last one.
@@ -6613,8 +6748,7 @@ mod binding_reservation_tests {
         let watched_bound = watched
             .retained_copy_allocation_charge()
             .expect("a measurable watched copy");
-        let budgets =
-            collected_budgets(0, 0, 0, watched_bound, 0).expect("empty-tick budgets");
+        let budgets = collected_budgets(0, 0, 0, watched_bound, 0).expect("empty-tick budgets");
         let mut reports = accumulator(domain, budgets);
         for shed in [2u32, 3u32] {
             let mut report = TickReport::scripted(Vec::new(), Vec::new());
@@ -6640,8 +6774,7 @@ mod binding_reservation_tests {
         let watched_bound = watched
             .retained_copy_allocation_charge()
             .expect("a measurable watched copy");
-        let budgets =
-            collected_budgets(0, 0, 0, watched_bound, 0).expect("empty-tick budgets");
+        let budgets = collected_budgets(0, 0, 0, watched_bound, 0).expect("empty-tick budgets");
         let mut reports = accumulator(domain, budgets);
         let mut report = TickReport::default();
         report.take_refresh_shed = 3;

@@ -555,6 +555,25 @@ def evaluate_b1_delta(old_keys, new_keys, vocabularies, schema072,
 
 OBSERVED_LABEL = "observed"
 
+# Canonical exact counted-edge shape (allowlist, not a checklist): the
+# entries keys the producer always emits (src/inventory/mod.rs
+# edge_json/coverage_json) with the value/type rule each carries on an
+# exact edge. The key sets equal the shipped schema's required sets
+# (docs/schema/inventory-v1.schema.json, additionalProperties false at
+# both levels; pinned by test_exact_shape_matches_shipped_schema). A
+# count is exact only when the whole edge object matches this shape
+# key-for-key with every rule satisfied; any extra, missing or
+# off-rule key is unmeasured with the first mismatch named.
+EXACT_EDGE_CAP = 18446744073709551615
+EXACT_ENTRIES_KEYS = frozenset({
+    "cap", "count", "coverage", "first_seen_ns", "in_flight",
+    "last_seen_ns", "observation", "saturated",
+})
+EXACT_COVERAGE_KEYS = frozenset({
+    "detail", "first_ns", "lossy", "reason", "since_ns", "state",
+    "until_ns",
+})
+
 BEFORE_ADMISSION_WINDOW_S = 5.0
 
 
@@ -772,26 +791,49 @@ def child_account_tier(document: dict, pid: int) -> str:
     return "absent"
 
 
+def _exact_int(value) -> bool:
+    """True for a genuine JSON integer (never bool, float or null)."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _shape_reason(level: str, actual: dict, allowed: frozenset) -> str:
+    """First key mismatch of one shape level: missing before extra."""
+    missing = sorted(set(allowed) - set(actual))
+    if missing:
+        return f"{level}.{missing[0]}"
+    extra = sorted(set(actual) - set(allowed))
+    return f"{level}.{extra[0]}"
+
+
 def child_usage(document: dict, pid: int, tier: str,
                post_stop=False) -> tuple:
-    """Usage of one ledger child: (measured, count or None).
+    """Usage of one ledger child: (measured, count or None, reason).
 
     THE single definition of measured: a per-child usage record with
     an exact count whose source is that child. A row measures only
-    with exactly one edge whose entries are exactly observed,
-    counted, loss-free, unsaturated and post-stop with an integer
-    count >= 1. Folds carry no per-child usage record (folded
-    identities and folded instances carry identity only; the
-    departed aggregate is shared, never per-child), so folded
-    children are always unmeasured, as are gaps and absent
-    children. Unknown usage is never a comparison value. Every
-    comparison reads only this function (pinned by
-    test_measured_reads_live_in_one_function). post_stop defaults
+    with exactly one edge whose whole entries object matches the
+    canonical exact shape (EXACT_ENTRIES_KEYS/EXACT_COVERAGE_KEYS)
+    key-for-key: no extra or missing key, and every key carrying its
+    exact value or exact type (count an integer 1 <= count < cap;
+    cap exactly EXACT_EDGE_CAP; saturated/in_flight/lossy False;
+    first/last-seen integer nanoseconds, ordered; observation
+    observed; coverage counted with integer since_ns and null
+    until/first/reason/detail), read post-stop. reason is None when
+    measured, else the typed first mismatch (entries.<key>,
+    entries.coverage.<key>, post_stop, edges, or tier:<tier>).
+    Folds carry no per-child usage record (folded identities and
+    folded instances carry identity only; the departed aggregate is
+    shared, never per-child), so folded children are always
+    unmeasured, as are gaps and absent children. Unknown usage is
+    never a comparison value. Every comparison reads only this
+    function (pinned by test_measured_reads_live_in_one_function,
+    and this function reads only canonical keys per
+    test_child_usage_reads_only_canonical_keys). post_stop defaults
     False (fail closed); run_gate passes True because its captures
     run to completion before reports are read.
     """
     if not post_stop:
-        return False, None
+        return False, None, "post_stop"
     if tier == "row":
         row_id = None
         for caller in document.get("callers", []):
@@ -803,33 +845,70 @@ def child_usage(document: dict, pid: int, tier: str,
             if isinstance(item, dict) and item.get("caller") == row_id
         ]
         if len(edges) != 1:
-            return False, None
+            return False, None, "edges"
         entries = edges[0].get("entries")
         if not isinstance(entries, dict):
-            return False, None
-        if entries.get("observation") != OBSERVED_LABEL:
-            return False, None
+            return False, None, "entries"
+        if set(entries) != EXACT_ENTRIES_KEYS:
+            return False, None, _shape_reason(
+                "entries", entries, EXACT_ENTRIES_KEYS)
+        count = entries.get("count")
+        if not _exact_int(count) or count < 1 or count >= EXACT_EDGE_CAP:
+            return False, None, "entries.count"
+        cap = entries.get("cap")
+        if cap != EXACT_EDGE_CAP:
+            return False, None, "entries.cap"
+        saturated = entries.get("saturated")
+        if saturated is not False:
+            return False, None, "entries.saturated"
+        first_seen = entries.get("first_seen_ns")
+        if not _exact_int(first_seen) or first_seen < 0:
+            return False, None, "entries.first_seen_ns"
+        last_seen = entries.get("last_seen_ns")
+        if not _exact_int(last_seen) or last_seen < 0:
+            return False, None, "entries.last_seen_ns"
+        if first_seen > last_seen:
+            return False, None, "entries.first_seen_ns"
+        in_flight = entries.get("in_flight")
+        if in_flight is not False:
+            return False, None, "entries.in_flight"
+        observation = entries.get("observation")
+        if observation != OBSERVED_LABEL:
+            return False, None, "entries.observation"
         coverage = entries.get("coverage")
         if not isinstance(coverage, dict):
-            return False, None
-        if coverage.get("state") != "counted":
-            return False, None
-        if coverage.get("lossy") is not False:
-            return False, None
-        if entries.get("saturated") is not False:
-            return False, None
-        count = entries.get("count")
-        if not isinstance(count, int) or isinstance(count, bool):
-            return False, None
-        if count < 1:
-            return False, None
-        return True, count
+            return False, None, "entries.coverage"
+        if set(coverage) != EXACT_COVERAGE_KEYS:
+            return False, None, _shape_reason(
+                "entries.coverage", coverage, EXACT_COVERAGE_KEYS)
+        state = coverage.get("state")
+        if state != "counted":
+            return False, None, "entries.coverage.state"
+        since_ns = coverage.get("since_ns")
+        if not _exact_int(since_ns) or since_ns < 0:
+            return False, None, "entries.coverage.since_ns"
+        until_ns = coverage.get("until_ns")
+        if until_ns is not None:
+            return False, None, "entries.coverage.until_ns"
+        first_ns = coverage.get("first_ns")
+        if first_ns is not None:
+            return False, None, "entries.coverage.first_ns"
+        lossy = coverage.get("lossy")
+        if lossy is not False:
+            return False, None, "entries.coverage.lossy"
+        reason = coverage.get("reason")
+        if reason is not None:
+            return False, None, "entries.coverage.reason"
+        detail = coverage.get("detail")
+        if detail is not None:
+            return False, None, "entries.coverage.detail"
+        return True, count, None
     # No per-child fold record exists in the product; a shared
     # aggregate (counted, witnessed or watched) never proves an
     # individual child.
     if tier == "folded":
-        return False, None
-    return False, None
+        return False, None, "tier:folded"
+    return False, None, f"tier:{tier}"
 
 
 def folded_unmeasured_count(document: dict, children: list) -> int:
@@ -887,14 +966,18 @@ def admission_parity(old: dict, new: dict, old_ledger: dict,
     notes = []
     old_counts: dict = {}
     new_counts: dict = {}
+    unmeasured_reasons: dict = {}
     for old_child, new_child in zip(old_children, new_children):
         index = old_child["index"]
         old_tier = child_account_tier(old, old_child["pid"])
         new_tier = child_account_tier(new, new_child["pid"])
-        old_measured, old_count = child_usage(
+        old_measured, old_count, old_why = child_usage(
             old, old_child["pid"], old_tier, post_stop=post_stop)
-        new_measured, new_count = child_usage(
+        new_measured, new_count, new_why = child_usage(
             new, new_child["pid"], new_tier, post_stop=post_stop)
+        if not old_measured or not new_measured:
+            unmeasured_reasons[index] = {
+                "old": old_why, "new": new_why}
         if old_count is not None:
             old_counts[index] = old_count
         if new_count is not None:
@@ -934,6 +1017,7 @@ def admission_parity(old: dict, new: dict, old_ledger: dict,
         "folded_unmeasured": folded,
         "both_measured": both,
         "entry_totals": {"old": old_total, "new": new_total},
+        "unmeasured_reasons": unmeasured_reasons,
     }
     folded_detail = (
         f"folded-unmeasured old={folded['old']} new={folded['new']}"

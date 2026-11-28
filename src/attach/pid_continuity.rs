@@ -1733,6 +1733,24 @@ pub(super) mod tests {
             );
         }
     }
+
+    /// Absent-files twin: a kernel without time namespaces
+    /// (`CONFIG_TIME_NS=n`) exposes none of the three files, so every
+    /// clock shares the init origin and absent files compare (v0.7.1
+    /// bound these rows). Only an unreadable, mismatched or
+    /// unparseable file reads incomparable.
+    #[test]
+    fn clock_origins_all_absent_files_compare() {
+        assert!(
+            super::clock_origins_comparable_with(None, None, None),
+            "absent time-namespace files compare: no namespaces, one origin"
+        );
+        assert_eq!(
+            super::clock_origins_incomparable_reason_with(None, None, None),
+            None,
+            "absent files name no incomparability cause"
+        );
+    }
 }
 
 #[cfg(test)]

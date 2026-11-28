@@ -29910,6 +29910,176 @@ int main(int argc, char **argv) {
         );
     }
 
+    /// A held first decode proves no absence and never completes: pass one
+    /// scans a member-stop-held view whose data still holds pre-relocation
+    /// words (zero tables, no verified-absence row, an unfinished cursor);
+    /// pass two, after release and relocation, re-reads the data range and
+    /// decodes the table. A completed-empty cursor would replay the absence
+    /// instead of re-reading, losing every in-table call permanently.
+    #[test]
+    fn held_first_decode_withholds_and_rescans_after_release() {
+        let mut fixture = BracketFixture::new(8, false);
+        let _mounts = pin_compact_mountinfo(&[&fixture.path]);
+        let limits = ScanLimits {
+            per_object_bytes: u64::MAX,
+            total_bytes: u64::MAX,
+        };
+        let mut budget =
+            CaptureWorkBudget::new(limits).with_retained_file_facts(RetainedFileFacts::default());
+        budget.set_scan_view_held(true);
+        let first = fixture.run(&mut budget).unwrap();
+        let carried = budget.take_retained_file_facts();
+        assert_eq!(first.modules().len(), 1);
+        assert!(
+            first.modules()[0].tables.is_empty(),
+            "pre-relocation words decode no tables"
+        );
+        assert!(
+            !first.modules()[0].tables_scan_finished,
+            "a held empty decode never finishes"
+        );
+        assert!(
+            first
+                .skipped()
+                .iter()
+                .all(|skip| !skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+            "no verified-absence row from a frozen snapshot: {:?}",
+            first.skipped()
+        );
+        assert_eq!(
+            carried.cursor_counts(),
+            CursorCounts {
+                cursors: 1,
+                unfinished: 1,
+            },
+            "the held object carries an unfinished cursor, never a completed decode"
+        );
+        // Release lands and the loader relocates: the table appears in memory.
+        BracketFixture::populate_provider_memory(&fixture.mem, 0, 8);
+        fixture.log.borrow_mut().clear();
+        let (second, carried) = armed_scan_pass(&mut fixture, limits, carried);
+        let second = second.unwrap();
+        assert!(
+            log_reread_at_or_after(&fixture, 0x4000),
+            "pass two must re-read the data range, not replay the absence: {:?}",
+            fixture.log.borrow()
+        );
+        assert_eq!(
+            second.modules()[0].tables.len(),
+            1,
+            "pass two decodes the relocated table"
+        );
+        assert!(
+            second.modules()[0].tables_scan_finished,
+            "the relocated decode finishes"
+        );
+        assert_eq!(
+            carried.cursor_counts().unfinished,
+            0,
+            "the confirmed decode converges"
+        );
+    }
+
+    /// An unheld empty decode still withholds once: the first sighting of a
+    /// layout stages an unconfirmed partial cursor without filing the
+    /// verified-absence row; only a second pass over the same layout
+    /// completes the absence and files its row.
+    #[test]
+    fn first_empty_sighting_withholds_until_a_second_pass_confirms() {
+        let mut fixture = BracketFixture::new(8, false);
+        let _mounts = pin_compact_mountinfo(&[&fixture.path]);
+        let limits = ScanLimits {
+            per_object_bytes: u64::MAX,
+            total_bytes: u64::MAX,
+        };
+        let (first, carried) = armed_scan_pass(&mut fixture, limits, RetainedFileFacts::default());
+        let first = first.unwrap();
+        assert_eq!(first.modules().len(), 1);
+        assert!(
+            first.modules()[0].tables.is_empty(),
+            "zero bytes decode no tables"
+        );
+        assert!(
+            !first.modules()[0].tables_scan_finished,
+            "a first-sighting empty decode never finishes"
+        );
+        assert!(
+            first
+                .skipped()
+                .iter()
+                .all(|skip| !skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+            "no verified-absence row before confirmation: {:?}",
+            first.skipped()
+        );
+        assert_eq!(
+            carried.cursor_counts(),
+            CursorCounts {
+                cursors: 1,
+                unfinished: 1,
+            },
+            "the first sighting carries an unfinished cursor"
+        );
+        fixture.log.borrow_mut().clear();
+        let (second, carried) = armed_scan_pass(&mut fixture, limits, carried);
+        let second = second.unwrap();
+        assert!(
+            second.modules()[0].tables.is_empty(),
+            "the layout stays empty"
+        );
+        assert!(
+            log_reread_at_or_after(&fixture, 0x4000),
+            "confirmation re-reads, never replays: {:?}",
+            fixture.log.borrow()
+        );
+        assert!(
+            second.modules()[0].tables_scan_finished,
+            "the second sighting completes the proven absence"
+        );
+        assert!(
+            second
+                .skipped()
+                .iter()
+                .any(|skip| skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+            "the confirmed absence files its row: {:?}",
+            second.skipped()
+        );
+        assert_eq!(
+            carried.cursor_counts().unfinished,
+            0,
+            "the confirmed decode converges"
+        );
+    }
+
+    /// Without resume (single-shot engine and inspect scans) a held empty
+    /// decode files no verified-absence row — but still finishes:
+    /// finished-ness is the sole-gate input, and the engine's prompt
+    /// rescan (not a decode cursor) revisits the decode.
+    #[test]
+    fn unarmed_held_empty_decode_files_no_row_but_finishes() {
+        let mut fixture = BracketFixture::new(8, false);
+        let _mounts = pin_compact_mountinfo(&[&fixture.path]);
+        let mut budget = CaptureWorkBudget::default();
+        budget.set_scan_view_held(true);
+        let outcome = fixture.run(&mut budget).unwrap();
+        assert_eq!(outcome.modules().len(), 1);
+        assert!(
+            outcome.modules()[0].tables.is_empty(),
+            "pre-relocation words decode no tables"
+        );
+        assert!(
+            outcome
+                .skipped()
+                .iter()
+                .all(|skip| !skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+            "no verified-absence row from a frozen snapshot: {:?}",
+            outcome.skipped()
+        );
+        assert!(
+            outcome.modules()[0].tables_scan_finished,
+            "unarmed finished-ness is the sole input, not cursor permanence"
+        );
+    }
+
     /// One provider with a single 12 MiB data mapping holding a table at
     /// offset 0 and a rival table at 9 MiB, scanned under the production
     /// 8 MiB per-object leg: pass one acquires the first 8 MiB only, so

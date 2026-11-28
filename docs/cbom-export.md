@@ -161,7 +161,12 @@ executable path, unavailable object observations, profile inputs'
 missing caller/key/provenance linkage, mechanism rows with a missing
 or non-numeric id (skipped, counted as
 `p11scope:mechanisms_skipped_invalid_id`, and named in the concise
-coverage line), and the departed-fold bounds
+coverage line), malformed token rows (`p11scope:tokens_skipped`),
+malformed mechanism-limit rows with a valid id
+(`p11scope:mechanism_limits_skipped`), malformed instance rows
+(`p11scope:instances_skipped`), malformed key-operation rows
+(`p11scope:key_operations_skipped`), object rows with an invalid id
+(`p11scope:objects_skipped_invalid_id`), and the departed-fold bounds
 (`departed_identities_dropped`, `departed_identities_saturated`,
 `departed_folded_instances_dropped`,
 `departed_folded_instances_saturated`, `departed_mech_overflow` with

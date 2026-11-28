@@ -2619,7 +2619,8 @@ operation categories alone, and key components carry type, size class
 and curve only from established metadata. Key values, CKA labels/IDs,
 PINs, states and dates are never emitted. Unknowns stay explicit:
 unregistered mechanism ids, unnamed primitives, mechanism rows with
-invalid ids, keys without established size, callers without an
+invalid ids, malformed token, limit, instance, key-operation and
+object rows, keys without established size, callers without an
 executable path, and — for profile inputs, which publish no caller,
 usage-edge or key linkage — the missing linkage are counted in the
 document and named in text.

@@ -46,6 +46,10 @@ pub(in crate::discovery::engine::inventory_coordinator) struct SessionFinalizerS
     /// Cumulative identities shed past the ledger cap: saturating,
     /// disclosed through the shed gap's running total.
     pub(super) reload_shed: u64,
+    /// Cumulative take-drain refresh interests shed at the take
+    /// boundary: saturating, disclosed through the shed gap's
+    /// running total.
+    pub(super) take_refresh_shed: u64,
     /// Latest carried router count snapshots: capture-monotonic, so
     /// the maximum wins.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -174,6 +178,7 @@ impl SessionFinalizerState {
             seal_admission: None,
             reload_not_excluded: BTreeMap::new(),
             reload_shed: 0,
+            take_refresh_shed: 0,
             continued_across_global: 0,
             joined_across_global: 0,
             pre_binding: PreBindingHold::new(),

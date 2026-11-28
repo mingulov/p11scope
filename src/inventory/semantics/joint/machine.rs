@@ -876,6 +876,9 @@ fn array_bytes<T>(capacity: usize) -> Option<usize> {
 
 /// Binding budgets computed from measured Binding inputs. A pure function
 /// of its arguments so tests can exercise the exact production formula.
+/// The queued take-requested refresh interests join the receipt limit:
+/// every queued interest can mint one receipt when the tick drains it,
+/// so a reservation that ignored them would latch a legitimate burst.
 struct CollectedBudgets {
     receipt_limit: usize,
     nested_per_receipt: usize,
@@ -888,10 +891,12 @@ fn collected_budgets(
     stashed_count: usize,
     stashed_nested: usize,
     watched_bound: usize,
+    queued_refresh_interests: usize,
 ) -> Option<CollectedBudgets> {
     let receipt_limit = partitions
         .checked_add(stashed_count)?
-        .checked_add(REFRESHES_PER_BIND)?;
+        .checked_add(REFRESHES_PER_BIND)?
+        .checked_add(queued_refresh_interests)?;
     let allocation_limit = receipt_limit.checked_next_power_of_two()?;
     let nested_per_receipt =
         array_bytes::<InstanceId>(MAX_INSTANCES)?.checked_add(watched_bound)?;
@@ -1034,8 +1039,21 @@ impl CollectedReports {
                     .ok_or(SemanticRefusal::ProviderStorage)?,
             );
         }
-        let budgets = collected_budgets(partitions, stashed_count, stashed_nested, watched_bound)
-            .ok_or(SemanticRefusal::ProviderStorage)?;
+        // Queued take-requested refresh interests drain into this same
+        // pass's ticks, one receipt each. An unmeasured burst cannot be
+        // covered; without them the limit latches legitimate load.
+        let queued_refresh_interests = lane
+            .live
+            .as_deref()
+            .map_or(0, |live| live.capture.queued_refresh_interest_count());
+        let budgets = collected_budgets(
+            partitions,
+            stashed_count,
+            stashed_nested,
+            watched_bound,
+            queued_refresh_interests,
+        )
+        .ok_or(SemanticRefusal::ProviderStorage)?;
         let storage = reserve
             .reserve(budgets.bytes)
             .map_err(|_| SemanticRefusal::ProviderStorage)?;
@@ -1079,6 +1097,7 @@ impl CollectedReports {
                 continued_across_global: 0,
                 joined_across_global: 0,
                 reload_shed: 0,
+                take_refresh_shed: 0,
             }),
             refused: None,
             receipt_limit: budgets.receipt_limit,
@@ -1135,6 +1154,7 @@ impl CollectedReports {
                 continued_across_global: 0,
                 joined_across_global: 0,
                 reload_shed: 0,
+                take_refresh_shed: 0,
             }),
             refused: None,
             receipt_limit: budgets.receipt_limit,
@@ -1231,6 +1251,9 @@ impl CollectedReports {
             .reload_shed
             .saturating_add(shed)
             .saturating_add(std::mem::take(&mut incoming.reload_shed));
+        batch.take_refresh_shed = batch
+            .take_refresh_shed
+            .saturating_add(std::mem::take(&mut incoming.take_refresh_shed));
         batch.observed_ns = batch.observed_ns.max(incoming.observed_ns);
         // A resolved old floor must not strand its own collection forever.
         batch.awaiting_floor = incoming.awaiting_floor;
@@ -1308,6 +1331,9 @@ impl CollectedReports {
             .reload_shed
             .saturating_add(shed)
             .saturating_add(std::mem::take(&mut incoming.reload_shed));
+        batch.take_refresh_shed = batch
+            .take_refresh_shed
+            .saturating_add(std::mem::take(&mut incoming.take_refresh_shed));
         incoming.continued_across_global = 0;
         incoming.joined_across_global = 0;
         let mut outcomes = incoming.take_outcomes();
@@ -5614,7 +5640,11 @@ impl JointMachineIo for SessionMachineIo {
         lane: &mut AttestedSemanticLane,
         raw: &mut RawJointQuantum,
     ) -> Result<SemanticBatch, SemanticRefusal> {
-        self.live(lane)?;
+        // Guard expiry is terminal disposal, not service: it runs on a
+        // gated lane (a Finish gates, then its stall guard must still
+        // expire waiters and publish), failing closed only on owner,
+        // finished or producer mismatch like the at-Q paths.
+        self.live_owner(lane)?;
         lane.expire_joint_h0_stall_for_guard(raw)
     }
 
@@ -6487,14 +6517,14 @@ mod binding_reservation_tests {
         assert_eq!(binder_ids, MAX_INSTANCES);
 
         let budgets =
-            collected_budgets(PARTITIONS, 0, 0, watched_bound).expect("saturated budgets");
+            collected_budgets(PARTITIONS, 0, 0, watched_bound, 0).expect("saturated budgets");
         assert_eq!(budgets.receipt_limit, PARTITIONS + REFRESHES_PER_BIND);
         // The margin term is load-bearing and exact: varying only the
         // watched bound must move the production nested limit by one
         // watched copy per tick receipt plus exactly four per-receipt
         // allowances for the post-reservation binder receipts.
         let shifted =
-            collected_budgets(PARTITIONS, 0, 0, watched_bound + 1_000).expect("shifted budgets");
+            collected_budgets(PARTITIONS, 0, 0, watched_bound + 1_000, 0).expect("shifted budgets");
         assert_eq!(
             shifted.nested_limit - budgets.nested_limit,
             (PARTITIONS + REFRESHES_PER_BIND) * 1_000
@@ -6535,6 +6565,97 @@ mod binding_reservation_tests {
         assert_eq!(reports.nested_used_for_test(), measured);
     }
 
+    /// Queued take-requested refresh interests join the receipt
+    /// reservation: each drains into one receipt on the pass, so a
+    /// burst the old formula ignored latched the merge. The boundary
+    /// merge (partitions + binder + queued) must succeed, and an
+    /// empty queue keeps the old shape exactly.
+    #[test]
+    fn receipt_limit_covers_queued_refresh_interests() {
+        const PARTITIONS: usize = 3;
+        const QUEUED: usize = 5;
+        let domain = NativeDomainId::mint();
+        let watched = watched_target();
+        let watched_bound = watched
+            .retained_copy_allocation_charge()
+            .expect("a measurable watched copy");
+        let budgets =
+            collected_budgets(PARTITIONS, 0, 0, watched_bound, QUEUED).expect("queued budgets");
+        assert_eq!(
+            budgets.receipt_limit,
+            PARTITIONS + REFRESHES_PER_BIND + QUEUED
+        );
+        let legacy = collected_budgets(PARTITIONS, 0, 0, watched_bound, 0).expect("legacy budgets");
+        assert_eq!(legacy.receipt_limit, PARTITIONS + REFRESHES_PER_BIND);
+        let receipts: Vec<CurrentPartitionReceipt> = (0..PARTITIONS + REFRESHES_PER_BIND + QUEUED)
+            .map(|index| scripted_receipt(domain, 1_000 + index as u64, &watched, Vec::new()))
+            .collect();
+        let mut reports = accumulator(domain, budgets);
+        let batch = SemanticBatch::from_tick_report(
+            domain,
+            TickReport::scripted(Vec::new(), receipts),
+            Vec::new(),
+            0,
+        )
+        .expect("a scripted batch respects lane bounds");
+        reports
+            .merge(batch)
+            .expect("the queued burst must merge, not latch");
+    }
+
+    /// Merging batches accumulate their carried take-drain shed: a
+    /// multi-tick pass discloses every tick's shed, never only the
+    /// last one.
+    #[test]
+    fn merge_accumulates_take_refresh_shed() {
+        let domain = NativeDomainId::mint();
+        let watched = watched_target();
+        let watched_bound = watched
+            .retained_copy_allocation_charge()
+            .expect("a measurable watched copy");
+        let budgets =
+            collected_budgets(0, 0, 0, watched_bound, 0).expect("empty-tick budgets");
+        let mut reports = accumulator(domain, budgets);
+        for shed in [2u32, 3u32] {
+            let mut report = TickReport::scripted(Vec::new(), Vec::new());
+            report.take_refresh_shed = shed;
+            let batch = SemanticBatch::from_tick_report(domain, report, Vec::new(), 0)
+                .expect("a scripted batch respects lane bounds");
+            reports.merge(batch).expect("quiet batches merge");
+        }
+        let carried = reports
+            .batch
+            .as_mut()
+            .expect("the accumulator retains its batch")
+            .take_refresh_shed();
+        assert_eq!(carried, 5, "both ticks' shed accumulate");
+    }
+
+    /// The pending-Q merge carries the report's take-drain shed onto
+    /// the accumulator like the batch merge does.
+    #[test]
+    fn merge_pending_q_carries_take_refresh_shed() {
+        let domain = NativeDomainId::mint();
+        let watched = watched_target();
+        let watched_bound = watched
+            .retained_copy_allocation_charge()
+            .expect("a measurable watched copy");
+        let budgets =
+            collected_budgets(0, 0, 0, watched_bound, 0).expect("empty-tick budgets");
+        let mut reports = accumulator(domain, budgets);
+        let mut report = TickReport::default();
+        report.take_refresh_shed = 3;
+        reports
+            .merge_pending_q(domain, &mut report)
+            .expect("a quiet pending report merges");
+        let carried = reports
+            .batch
+            .as_mut()
+            .expect("the accumulator retains its batch")
+            .take_refresh_shed();
+        assert_eq!(carried, 3, "the pending shed joins the accumulator");
+    }
+
     /// Outcome-owned invalidation id lists count toward the same
     /// cumulative nested limit in `merge`: an over-bound invalidation
     /// batch refuses with the named storage reason, while an honest
@@ -6546,7 +6667,7 @@ mod binding_reservation_tests {
         let watched_bound = watched
             .retained_copy_allocation_charge()
             .expect("a measurable watched copy");
-        let budgets = collected_budgets(0, 0, 0, watched_bound).expect("unpartitioned budgets");
+        let budgets = collected_budgets(0, 0, 0, watched_bound, 0).expect("unpartitioned budgets");
         let heavy: Vec<TickOutcome> = (0..128u64)
             .map(|slot| scripted_invalidation(domain, slot, growth_ids(slot * 1_024, 1_024)))
             .collect();
@@ -6573,7 +6694,7 @@ mod binding_reservation_tests {
             SemanticRefusal::ProviderStorage
         );
 
-        let budgets = collected_budgets(0, 0, 0, watched_bound).expect("unpartitioned budgets");
+        let budgets = collected_budgets(0, 0, 0, watched_bound, 0).expect("unpartitioned budgets");
         let mut reports = accumulator(domain, budgets);
         let saturated: Vec<TickOutcome> = (0..MAX_INSTANCES as u64)
             .map(|slot| scripted_invalidation(domain, slot, growth_ids(slot, 1)))
@@ -6610,7 +6731,7 @@ mod binding_reservation_tests {
         let watched_bound = watched
             .retained_copy_allocation_charge()
             .expect("a measurable watched copy");
-        let budgets = collected_budgets(0, 0, 0, watched_bound).expect("unpartitioned budgets");
+        let budgets = collected_budgets(0, 0, 0, watched_bound, 0).expect("unpartitioned budgets");
         let heavy: Vec<TickOutcome> = (0..128u64)
             .map(|slot| scripted_invalidation(domain, slot, growth_ids(slot * 1_024, 1_024)))
             .collect();
@@ -6631,7 +6752,7 @@ mod binding_reservation_tests {
             SemanticRefusal::ProviderStorage
         );
 
-        let budgets = collected_budgets(0, 0, 0, watched_bound).expect("unpartitioned budgets");
+        let budgets = collected_budgets(0, 0, 0, watched_bound, 0).expect("unpartitioned budgets");
         let mut reports = accumulator(domain, budgets);
         let saturated: Vec<TickOutcome> = (0..MAX_INSTANCES as u64)
             .map(|slot| scripted_invalidation(domain, slot, growth_ids(slot, 1)))
@@ -6666,7 +6787,7 @@ mod binding_reservation_tests {
         let watched_bound = watched
             .retained_copy_allocation_charge()
             .expect("a measurable watched copy");
-        let budgets = collected_budgets(0, 0, 0, watched_bound).expect("unpartitioned budgets");
+        let budgets = collected_budgets(0, 0, 0, watched_bound, 0).expect("unpartitioned budgets");
         let mut reports = accumulator(domain, budgets);
         let mut tick = TickReport::scripted(Vec::new(), Vec::new());
         tick.reload_not_excluded.push(ReloadNotExcludedReport {
@@ -6710,7 +6831,7 @@ mod binding_reservation_tests {
         let watched_bound = watched
             .retained_copy_allocation_charge()
             .expect("a measurable watched copy");
-        let budgets = collected_budgets(0, 0, 0, watched_bound).expect("unpartitioned budgets");
+        let budgets = collected_budgets(0, 0, 0, watched_bound, 0).expect("unpartitioned budgets");
         let mut reports = accumulator(domain, budgets);
         let batch = SemanticBatch::from_tick_report(
             domain,
@@ -6738,7 +6859,7 @@ mod binding_reservation_tests {
         let watched_bound = watched
             .retained_copy_allocation_charge()
             .expect("a measurable watched copy");
-        let budgets = collected_budgets(0, 0, 0, watched_bound).expect("unpartitioned budgets");
+        let budgets = collected_budgets(0, 0, 0, watched_bound, 0).expect("unpartitioned budgets");
         let mut reports = accumulator(domain, budgets);
         let mut pending = TickReport::scripted(Vec::new(), Vec::new());
         pending.reload_not_excluded.push(ReloadNotExcludedReport {
@@ -6794,7 +6915,7 @@ mod binding_reservation_tests {
         let watched_bound = watched
             .retained_copy_allocation_charge()
             .expect("a measurable watched copy");
-        let budgets = collected_budgets(0, 0, 0, watched_bound).expect("unpartitioned budgets");
+        let budgets = collected_budgets(0, 0, 0, watched_bound, 0).expect("unpartitioned budgets");
         let mut reports = accumulator(domain, budgets);
         let mut pending = TickReport::scripted(Vec::new(), Vec::new());
         reports

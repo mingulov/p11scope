@@ -2536,6 +2536,15 @@ impl InstanceRouter {
         self.expire_cookie(cookie)
     }
 
+    /// Test-only pending-call pose for the guard-expiry seam: queues
+    /// one pending call, so a posed waiter resolves through the
+    /// production expiry path. Never production: real pendings route
+    /// through takes.
+    #[cfg(test)]
+    pub(crate) fn pose_pending_for_test(&mut self, facts: CallFacts) {
+        self.pending.push_back(PendingCall { facts });
+    }
+
     /// The newest observation's recorded storage snapshot for one key, if
     /// the key holds any observation. Test seam for the Q1(b) reference.
     #[cfg(test)]

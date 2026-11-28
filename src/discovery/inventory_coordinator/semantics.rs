@@ -3004,6 +3004,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // silent.
         let (disclosures, continued, joined, carried) = batch.take_reload_disclosures();
         self.drain_reload_disclosures_into_ledger(domain, disclosures, continued, joined, carried);
+        let take_shed = batch.take_refresh_shed();
+        self.record_take_refresh_shed(domain, take_shed);
         if backpressure {
             let births = Self::drained_batch_births(&batch);
             self.joint_birth_funnel.dropped_backpressure = self
@@ -3086,6 +3088,35 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             pid: None,
             subject: "reload disclosure identities shed".into(),
             reason,
+            budget: None,
+            units: None,
+        });
+    }
+
+    /// Stage-time disclosure of shed take-drain refresh interests:
+    /// the batch's carried shed joins the namespace cumulative and is
+    /// recorded as a named gap, so a tick that shed queued interests
+    /// at the take boundary is counted, never silent. Zero sheds
+    /// record nothing.
+    pub(crate) fn record_take_refresh_shed(&mut self, domain: NativeDomainId, shed: u32) {
+        if shed == 0 {
+            return;
+        }
+        let namespace = self
+            .semantic_finalizer
+            .get_or_insert_with(|| SessionFinalizerState::new(domain));
+        debug_assert_eq!(namespace.domain, domain);
+        namespace.take_refresh_shed = namespace.take_refresh_shed.saturating_add(u64::from(shed));
+        let cumulative = namespace.take_refresh_shed;
+        self.registry.record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "refresh interests shed".into(),
+            reason: format!(
+                "{shed} queued refresh interests shed at the take boundary (stale or \
+                 requeue-refused; {cumulative} shed this capture)"
+            ),
             budget: None,
             units: None,
         });

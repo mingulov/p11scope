@@ -382,6 +382,28 @@ mod current_receipts_tests {
     }
 
     #[test]
+    fn stashed_take_refresh_shed_round_trips_into_next_tick() {
+        use crate::inventory_semantics::{
+            RefreshReceiptStash, merge_stash_into_report, stash_refresh_report,
+        };
+
+        let mut stash = RefreshReceiptStash::new();
+        let mut report = TickReport {
+            take_refresh_shed: 3,
+            ..Default::default()
+        };
+        let (_, shed) = stash_refresh_report(&mut stash, &mut report);
+        assert_eq!(shed, 0);
+        assert_eq!(report.take_refresh_shed, 0, "the stash takes the shed");
+        let mut tick = TickReport::default();
+        assert_eq!(merge_stash_into_report(&mut stash, &mut tick), 0);
+        assert_eq!(
+            tick.take_refresh_shed, 3,
+            "the next tick inherits the stashed shed"
+        );
+    }
+
+    #[test]
     fn refresh_outcomes_reach_next_tick_instead_of_dropping() {
         use crate::inventory_semantics::{
             RefreshReceiptStash, merge_stash_into_report, stash_refresh_report,
@@ -2894,6 +2916,25 @@ fn joint_partition_refresh_interests_dedup_and_cap() {
     );
 }
 
+/// The reservation reads the queued interest count: distinct keys
+/// accumulate, and the production counter reports them exactly.
+#[test]
+fn joint_queued_refresh_interest_count_reports_distinct_keys() {
+    let (harness, _, _) = birth_sealed_witness();
+    for cookie in 0..7u64 {
+        harness.capture.request_partition_refresh(
+            ImageIdentity {
+                task_cookie: cookie,
+                exec_id: 0,
+            },
+            0,
+            1,
+            100,
+        );
+    }
+    assert_eq!(harness.capture.queued_refresh_interest_count(), 7);
+}
+
 /// A stale refresh interest drops silently: an attachment slot
 /// that no longer resolves never reaches the scan.
 #[test]
@@ -2922,6 +2963,52 @@ fn joint_partition_refresh_drops_stale_slot() {
         harness.io.attempts.len(),
         scans_before,
         "a stale slot never scans"
+    );
+}
+
+/// A stale refresh interest sheds counted: the drain consumes it
+/// and carries one unit to the batch's shed count for the stage gap.
+#[test]
+fn joint_partition_refresh_stale_slot_sheds_counted() {
+    let (mut harness, witness, _) = birth_sealed_witness();
+    let receipt = &witness.candidate.receipt;
+    harness.capture.request_partition_refresh(
+        receipt.image,
+        receipt.endpoint.file_slot,
+        99,
+        receipt.pin.pid(),
+    );
+    let mut raw = harness.collect();
+    let report = harness
+        .capture
+        .tick_collected_with(&mut harness.io, &mut raw)
+        .expect("an empty tick drains");
+    assert_eq!(
+        harness.capture.refresh_interest_count_for_test(),
+        0,
+        "the drain consumes the interest"
+    );
+    assert_eq!(
+        report.take_refresh_shed, 1,
+        "the stale interest sheds one counted unit"
+    );
+}
+
+/// Carried take-drain shed breaks tick quiet: shed is evidence, so a
+/// shed-only report still stages instead of skipping as quiet.
+#[test]
+fn joint_take_refresh_shed_breaks_tick_quiet() {
+    let report = TickReport {
+        take_refresh_shed: 1,
+        ..Default::default()
+    };
+    assert!(
+        !report.is_quiet(),
+        "carried shed is evidence, never quiet"
+    );
+    assert!(
+        TickReport::default().is_quiet(),
+        "control: an empty report stays quiet"
     );
 }
 
@@ -12653,6 +12740,59 @@ mod b17_wire_projection {
             shed_gaps[1].1.contains("(5 shed this capture)"),
             "the counter is cumulative: {:?}",
             shed_gaps[1].1
+        );
+    }
+
+    // Carried take-drain shed reaches the namespace cumulative and
+    // the named gap: a batch whose tick shed queued interests at
+    // the take boundary discloses the loss at stage time, with a
+    // running total.
+    #[test]
+    fn staged_carried_take_shed_reaches_counter_and_gap() {
+        let mut coordinator = coordinator();
+        let lane = shell_lane();
+        for carried in [3u32, 2u32] {
+            let report = TickReport {
+                take_refresh_shed: carried,
+                ..Default::default()
+            };
+            let batch =
+                SemanticBatch::from_tick_report(lane.domain(), report, Vec::new(), 130).unwrap();
+            assert!(
+                !batch.is_empty(),
+                "carried shed is evidence, never an empty batch"
+            );
+            coordinator.stage_semantic_batch(batch);
+        }
+        let gaps = coordinator.registry().staged_scope_gaps_for_test();
+        let shed_gaps: Vec<_> = gaps
+            .iter()
+            .filter(|(subject, _)| subject == "refresh interests shed")
+            .collect();
+        assert_eq!(shed_gaps.len(), 2, "each shed stage names a gap: {gaps:?}");
+        assert!(
+            shed_gaps[1].1.contains("5 shed this capture"),
+            "the counter is cumulative: {:?}",
+            shed_gaps[1].1
+        );
+    }
+
+    // Control: a quiet stage records no refresh-shed gap. The gap
+    // fires only on real shed (see the carried-shed twin).
+    #[test]
+    fn staged_quiet_batch_records_no_refresh_shed_gap() {
+        let mut coordinator = coordinator();
+        let lane = shell_lane();
+        let batch =
+            SemanticBatch::from_tick_report(lane.domain(), TickReport::default(), Vec::new(), 130)
+                .unwrap();
+        coordinator.stage_semantic_batch(batch);
+        let gaps = coordinator.registry().staged_scope_gaps_for_test();
+        assert!(
+            !gaps
+                .iter()
+                .any(|(subject, _)| subject == "refresh interests shed"),
+            "no shed, no gap: {gaps:?}"
         );
     }
 }

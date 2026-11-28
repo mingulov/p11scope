@@ -5548,6 +5548,126 @@ fn privileged_key_operations_linked_fault_fails_coverage_without_latching() -> R
     Ok(())
 }
 
+/// Gated guard expiry: a Finish gates the lane, then a stalled waiter
+/// set still expires through guard expiry and the finish publishes,
+/// with the expired waiter staged as a typed unobserved outcome and
+/// counted in the unrouted gap. Old code refused the expiry at the
+/// wrapper gate and latched the finish. Root BPF lane, serial.
+#[test]
+#[ignore = "privileged: gated guard expiry expires waiters and publishes"]
+fn privileged_joint_gated_guard_expiry_expires_and_publishes() -> Result<()> {
+    use crate::discovery::instances::{Route, UnknownReason};
+    use crate::semantic_capture::TickOutcome;
+    use std::time::{Duration, Instant};
+    let workload = JointWorkload::build()?;
+    let mut coordinator =
+        system_joint_coordinator(&[workload.soft_copy.clone(), workload.held.clone()])?;
+    let manifest_soft = provider_joint_manifest(
+        workload.workload.dir.path(),
+        &workload.soft_copy,
+        JOINT_SOFT_FUNCTIONS,
+        "keyops-gatedexp-soft.dr37.json",
+    )?;
+    let manifest_held = provider_joint_manifest(
+        workload.workload.dir.path(),
+        &workload.held,
+        &["C_SignInit", "C_Sign"],
+        "keyops-gatedexp-held.dr37.json",
+    )?;
+    if env!("P11SCOPE_JOURNAL_ENABLED") != "1" {
+        return refuse_linked_without_journal(
+            &mut coordinator,
+            vec![manifest_soft, manifest_held],
+            "KEY_OPS_GATEDEXP",
+        );
+    }
+    let mut lane =
+        start_joint_lane_with_journal(&mut coordinator, vec![manifest_soft, manifest_held])?;
+    // One stalled waiter: no job, no hold, no scan, so its floor
+    // holds merges incomplete and quiet until the guard trips.
+    let mut base: p11scope_ebpf_common::EventRecord = unsafe { std::mem::zeroed() };
+    base.event.image = p11scope_ebpf_common::ImageIdentity {
+        task_cookie: 71,
+        exec_id: 0,
+    };
+    base.event.event_type = p11scope_ebpf_common::event_type::CALL;
+    let token = lane
+        .pose_live_h0_guard_stall_for_test(crate::events::DecodedEventRecord {
+            base,
+            object: None,
+            joint_resource: None,
+        })
+        .expect("the live lane poses its stall");
+    lane.begin_joint_finish(&mut coordinator)
+        .map_err(|reason| anyhow::anyhow!("finish begins on the stalled lane: {reason}"))?;
+    let mut published = false;
+    let mut saw_outcome = false;
+    let started = Instant::now();
+    // Single-action polls: the staged batch and gap stay observable
+    // across polls instead of flashing past inside one quantum.
+    for _ in 0..512 {
+        let mut budget = crate::inventory_semantics::JointWorkBudget {
+            remaining_actions: 1,
+            deadline: Instant::now() + Duration::from_secs(60),
+        };
+        match lane.poll_joint_finish(&mut coordinator, &mut budget) {
+            Ok(
+                crate::discovery::engine::inventory_coordinator::JointCommitProgress::Published(_),
+            ) => {
+                published = true;
+            }
+            Ok(crate::discovery::engine::inventory_coordinator::JointCommitProgress::Pending) => {}
+            Err(reason) => anyhow::bail!("finish polls on the stalled lane: {reason}"),
+        }
+        if !saw_outcome && let Some(batch) = coordinator.pending_semantic_batch_for_test() {
+            saw_outcome = batch.outcomes().iter().any(|outcome| {
+                matches!(
+                    outcome,
+                    TickOutcome::Call(call)
+                        if call.token() == Some(token)
+                            && matches!(call.route(), Route::Unknown(UnknownReason::Unobserved))
+                            && call.image().task_cookie == 71
+                )
+            });
+        }
+        if published {
+            break;
+        }
+        ensure!(
+            started.elapsed() < Duration::from_secs(120),
+            "gated-exp: unpublished after 120 s; stuck audit={:?} waiters={:?}",
+            lane.joint_audit_diagnostic_for_test(),
+            lane.joint_stuck_diagnostic_for_test(),
+        );
+    }
+    ensure!(published, "the gated finish publishes after expiry");
+    ensure!(
+        saw_outcome,
+        "the expired waiter stages as a typed unobserved outcome"
+    );
+    // The aggregated unrouted row materializes at publish: the
+    // expired waiter counts there under its reason label.
+    let gaps = coordinator.registry().gaps();
+    let unrouted: Vec<_> = gaps
+        .iter()
+        .filter(|gap| gap.subject.starts_with("semantic calls unrouted"))
+        .collect();
+    ensure!(
+        unrouted.len() == 1,
+        "one aggregated unrouted row names the loss: {gaps:?}"
+    );
+    ensure!(
+        unrouted[0].reason.contains("unobserved=1"),
+        "the row counts the expired waiter: {}",
+        unrouted[0].reason
+    );
+    eprintln!(
+        "KEY_OPS_GATEDEXP token={token} outcome={saw_outcome} gap={}",
+        unrouted[0].reason
+    );
+    Ok(())
+}
+
 /// Healthy linked control: the same linked flow as the fault twin
 /// without the staged fault, through the audited batch. The pump serves
 /// instead of refusing, the audited batch carries no CoverageFailed, and

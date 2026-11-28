@@ -1012,6 +1012,11 @@ pub(crate) struct TickReport {
     /// folds it into its cumulative counter at stage time. Never a
     /// refused endpoint.
     pub(crate) reload_shed: u32,
+    /// Take-requested refresh interests shed by this tick: stale
+    /// endpoints consumed plus requeues refused on a full or contended
+    /// queue. Saturating u32; the batch carries it to a typed gap at
+    /// stage time. Never silent loss.
+    pub(crate) take_refresh_shed: u32,
     /// Guard signals for the Joint no-progress tripwire: scans attempted
     /// for awaited keys this tick (joined-refresh scans excluded), whether
     /// any job for an awaited key still has a future deadline, and whether
@@ -1252,6 +1257,7 @@ impl TickReport {
             && self.continued_across_global == 0
             && self.joined_across_global == 0
             && self.reload_shed == 0
+            && self.take_refresh_shed == 0
     }
 
     /// H3 disposition inputs for the finalizer: the allocation
@@ -2415,6 +2421,18 @@ impl SemanticCapture {
         self.refresh_interests
             .try_lock()
             .map_or(0, |interests| interests.len())
+    }
+
+    /// Queued take-requested partition refresh interests, for the
+    /// receipt reservation: every queued interest can mint one receipt
+    /// when the tick drains it. Fail-soft toward the queue cap
+    /// (MAX_PENDING bounds the queue at ingress and requeue): on lock
+    /// contention the reservation covers the worst case instead of
+    /// under-covering a burst.
+    pub(crate) fn queued_refresh_interest_count(&self) -> usize {
+        self.refresh_interests
+            .try_lock()
+            .map_or(MAX_PENDING, |interests| interests.len())
     }
 
     /// Drain take-requested partition refreshes for the tick's
@@ -4158,6 +4176,39 @@ impl SemanticCapture {
         )
     }
 
+    /// Test-only guard-stall pose for the gated-expiry seam: one
+    /// awaiting waiter plus its router pending, so guard expiry
+    /// expires exactly one typed waiter. The live raw carries its
+    /// own cut from real takes. Returns the waiter token. Never
+    /// production: real stalls arrive through takes.
+    #[cfg(test)]
+    pub(crate) fn pose_guard_stall_for_test(&mut self, record: DecodedEventRecord) -> u64 {
+        let token = self
+            .allocate_position()
+            .expect("a posed stall allocates its waiter token");
+        let image = record.base.event.image;
+        self.awaiting.insert(
+            token,
+            Awaiting {
+                record,
+                endpoint: None,
+                collected_origin: None,
+            },
+        );
+        let domain = self.router.domain();
+        self.router
+            .pose_pending_for_test(crate::discovery::instances::CallFacts {
+                token,
+                domain,
+                image,
+                entry: p11scope_ebpf_common::InstanceStamp::default(),
+                ret: p11scope_ebpf_common::InstanceStamp::default(),
+                ip: crate::discovery::instances::EntryIp::new(0),
+                attached_offset: None,
+            });
+        token
+    }
+
     /// Expire every remaining collected waiter for the no-progress guard's
     /// true stall (no job, no hold, no deadline, no scan): the same disclosed
     /// `unobserved` shed as the deadline expiry, keeping already-joined
@@ -5832,9 +5883,11 @@ impl SemanticCapture {
                 .endpoint(interest.attachment_slot)
                 .filter(|endpoint| endpoint.file_slot == file)
             else {
-                // A stale interest is consumed (counted).
+                // A stale interest is consumed (counted, and carried to
+                // a typed gap with the batch).
                 self.take_refresh_counts.dropped =
                     self.take_refresh_counts.dropped.saturating_add(1);
+                report.take_refresh_shed = report.take_refresh_shed.saturating_add(1);
                 continue;
             };
             drained.insert(key, interest);
@@ -5898,6 +5951,7 @@ impl SemanticCapture {
             if !self.requeue_refresh_interest(key, interest) {
                 self.take_refresh_counts.dropped =
                     self.take_refresh_counts.dropped.saturating_add(1);
+                report.take_refresh_shed = report.take_refresh_shed.saturating_add(1);
             }
         }
         // Retained images that never bind get a bounded horizon: past it

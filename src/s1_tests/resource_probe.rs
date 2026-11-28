@@ -748,11 +748,12 @@ fn native_semantic_resource_final_types_pinned() {
     // (awaiting/shed floors plus exhaustion: +40 B over the 88 B base).
     // B17 W2 adds the ruled disclosure quadrant beside it: one drained
     // disclosures Vec (24 B) plus the two capture-monotonic router
-    // count snapshots (2 x 8 B), +40 B over 128 B = 168 B. Same
-    // justified shape as the previous +40; the terminal stage still
-    // sheds at TERMINAL_STAGED_BATCH_CAP (33), so staged inline
-    // worst case is 33 x 168 B = 5,544 B.
-    pin!(crate::inventory_semantics::SemanticBatch, 168);
+    // count snapshots (2 x 8 B), +40 B over 128 B = 168 B. +8 B
+    // (take-drain shed: one carried u32 plus alignment) = 176 B.
+    // Same justified shape as the previous +40; the terminal stage
+    // still sheds at TERMINAL_STAGED_BATCH_CAP (33), so staged
+    // inline worst case is 33 x 176 B = 5,808 B.
+    pin!(crate::inventory_semantics::SemanticBatch, 176);
     pin!(crate::inventory_semantics::LaneNegative, 16);
     pin!(crate::inventory_semantics::LaneCollectionRefusal, 1);
     pin!(crate::inventory_semantics::LaneCoverage, 64);
@@ -794,7 +795,10 @@ fn native_semantic_resource_final_types_pinned() {
     // The held-admission requeue counts evaluated-but-unqueued keys by
     // named reason (+40 B: five u64 skip slots); the per-tick report is
     // the only channel that names them without new output fields.
-    pin!(crate::semantic_capture::TickReport, 248);
+    // Take-drain shed rides the same channel (+8 B: one carried u32
+    // plus alignment); the byte budgets derive from size_of, so the
+    // reservation adapts.
+    pin!(crate::semantic_capture::TickReport, 256);
     pin!(
         crate::semantic_capture::RoutedCall,
         752 + size_of::<Option<CollectedCallOrigin>>()

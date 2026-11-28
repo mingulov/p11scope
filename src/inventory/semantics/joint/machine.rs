@@ -6559,7 +6559,9 @@ mod binding_reservation_tests {
             collected_budgets(PARTITIONS, 0, 0, watched_bound, 0).expect("saturated budgets");
         assert_eq!(
             budgets.receipt_limit,
-            PARTITIONS + REFRESHES_PER_BIND + crate::semantic_capture::REFRESH_POST_SNAPSHOT_HEADROOM
+            PARTITIONS
+                + REFRESHES_PER_BIND
+                + crate::semantic_capture::REFRESH_POST_SNAPSHOT_HEADROOM
         );
         // The margin terms are load-bearing and exact: varying only the
         // watched bound must move the production nested limit by one
@@ -6588,7 +6590,9 @@ mod binding_reservation_tests {
         let mut reports = accumulator(domain, budgets);
         assert_eq!(
             reports.receipt_limit_for_test(),
-            PARTITIONS + REFRESHES_PER_BIND + crate::semantic_capture::REFRESH_POST_SNAPSHOT_HEADROOM
+            PARTITIONS
+                + REFRESHES_PER_BIND
+                + crate::semantic_capture::REFRESH_POST_SNAPSHOT_HEADROOM
         );
         assert!(
             receipts.iter().all(|receipt| {

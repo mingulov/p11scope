@@ -10061,6 +10061,9 @@ fn scan_view_examined_mode(
     // is taken exactly once, on every path (even the refusals below).
     // A held view is frozen mid-loader: its empty decode proves no absence.
     let view_held = budget.take_scan_view_held();
+    if crate::run::capture_diagnostics_on() {
+        eprintln!("p11scope: decode-scan pid={} held={}", request.pid, view_held);
+    }
     if request.pid != view.pid() {
         return Err("scan request pid does not match its process view".into());
     }
@@ -11347,6 +11350,16 @@ fn scan_view_examined_mode(
                     reason: undecoded_file_reason(budget),
                 });
             }
+            if crate::run::capture_diagnostics_on() {
+                eprintln!(
+                    "p11scope: decode-staged module={} tables={} finished={} complete=false withheld={} row_suppressed={} stopped=true",
+                    module.path,
+                    module.tables.len(),
+                    module.tables_scan_finished,
+                    withhold_complete,
+                    row_suppressed,
+                );
+            }
             modules.push(module);
             break;
         }
@@ -11533,6 +11546,17 @@ fn scan_view_examined_mode(
         // whether this staging records.
         let restart_tables = withhold_complete && frontier_tables.snapshot >= data.len();
         let restart_ifaces = withhold_complete && frontier_ifaces.snapshot >= data.len();
+        if crate::run::capture_diagnostics_on() {
+            eprintln!(
+                "p11scope: decode-staged module={} tables={} finished={} complete={} withheld={} row_suppressed={}",
+                module.path,
+                module.tables.len(),
+                module.tables_scan_finished,
+                decode_finished && !withhold_complete,
+                withhold_complete,
+                row_suppressed,
+            );
+        }
         pending_cursors.push(PendingCursor {
             key: cursor_key,
             module_key: key,

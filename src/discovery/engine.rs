@@ -25561,6 +25561,12 @@ impl Engine {
             || self.budget.stopped_now().is_some()
         {
             self.owned_incomplete_scans.remove(&view);
+            if crate::run::capture_diagnostics_on() {
+                eprintln!(
+                    "p11scope: owe-incomplete view={} complete={} found={} gap={} owed=false",
+                    view.0, complete, found_modules, held_table_gap,
+                );
+            }
             return false;
         }
         // One retry per inventory tick: the tick's post-retirement rescan
@@ -25578,6 +25584,12 @@ impl Engine {
         // The inventory tick runs on the frame cadence; only an expedited
         // frame lands the rescan inside a short-lived worker's life.
         self.learned_frame_owed |= owed;
+        if crate::run::capture_diagnostics_on() {
+            eprintln!(
+                "p11scope: owe-incomplete view={} complete={} found={} gap={} retry={} owed={}",
+                view.0, complete, found_modules, held_table_gap, entry.0, owed,
+            );
+        }
         owed
     }
 

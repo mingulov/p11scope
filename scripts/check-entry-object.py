@@ -4493,7 +4493,7 @@ _CALLEE_GATED = {
     "_RNv_13p11scope_ebpf20object_entry_results": False,
     "_RINv_20p11scope_ebpf_common14object_capture17classify_get_slotQNt_13p11scope_ebpf9BpfReaderQNCNvB1g_26object_emit_get_attributes0EB1g_": True,
     "_RNv_13p11scope_ebpf26object_emit_get_attributes": True,
-    "p11_owner_start_aggregate": False,
+    "p11_owner_start_aggregate": True,
     "p11_request_cell": False,
     "p11_owner_start_get": False,
     "p11_instance_return": False,
@@ -4505,10 +4505,10 @@ _CALLEE_GATED = {
     "p11_journal_submit": False,
     "p11_journal_settle_finish": False,
     "p11_journal_settle_prepare": False,
-    "p11_owner_start_begin": False,
+    "p11_owner_start_begin": True,
     "p11_owner_start_remove": False,
     "p11_journal_returning": False,
-    "p11_owner_start_remove_reason": False,
+    "p11_owner_start_remove_reason": True,
     "_RNv_13p11scope_ebpf15ordinary_return": False,
 }
 

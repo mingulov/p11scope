@@ -1922,6 +1922,55 @@ class SwitchProofModelTests(unittest.TestCase):
         self.assertEqual(
             CHECKER["_resolve_cycles"](arms), (("stack",),))
 
+    def test_spill_killed_by_unresolved_memset(self):
+        """A memset through an absent base poisons later reloads."""
+        consumer = caller_of(
+            "r1 = r10",
+            "r1 += r4",
+            "*(u64 *)(r10 - 0x8) = r1",
+            "call -0x1",
+            "r2 = *(u64 *)(r10 - 0x8)",
+            "exit",
+            calls={3: "memset"},
+        )
+        facts = consumer.facts()
+        arms = CHECKER["_classify_arms"](consumer, facts, "r2", 5, {}, 0,
+                                         frozenset(), True)
+        self.assertEqual(
+            CHECKER["_resolve_cycles"](arms), (("unknown",),))
+
+    def test_spill_killed_by_unresolved_atomic(self):
+        """An atomic through an absent base poisons later reloads."""
+        consumer = caller_of(
+            "r1 = r10",
+            "r1 += r4",
+            "*(u64 *)(r10 - 0x8) = r1",
+            "lock *(u64 *)(r6 + 0x100) += r1",
+            "r2 = *(u64 *)(r10 - 0x8)",
+            "exit",
+        )
+        facts = consumer.facts()
+        arms = CHECKER["_classify_arms"](consumer, facts, "r2", 5, {}, 0,
+                                         frozenset(), True)
+        self.assertEqual(
+            CHECKER["_resolve_cycles"](arms), (("unknown",),))
+
+    def test_spill_killed_by_unparseable_write(self):
+        """Memory-shaped text that does not parse poisons reloads."""
+        consumer = caller_of(
+            "r1 = r10",
+            "r1 += r4",
+            "*(u64 *)(r10 - 0x8) = r1",
+            "*(u96 *)(r6 + 0x100) = w1",
+            "r2 = *(u64 *)(r10 - 0x8)",
+            "exit",
+        )
+        facts = consumer.facts()
+        arms = CHECKER["_classify_arms"](consumer, facts, "r2", 5, {}, 0,
+                                         frozenset(), True)
+        self.assertEqual(
+            CHECKER["_resolve_cycles"](arms), (("unknown",),))
+
     def test_gated_call_unresolved_internal_clobbers(self):
         """An unresolvable internal edge clobbers."""
         consumer = consumer_of(

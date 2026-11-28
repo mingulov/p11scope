@@ -19019,7 +19019,9 @@ impl Engine {
     /// Each consumed record renews pending intent while keeping its first
     /// arrival mark. A refusal at a full queue defers only when a later pass
     /// services the member; otherwise it files explicit loss evidence
-    /// (`refused_refresh_retryable`).
+    /// (`refused_refresh_retryable`). Test-only: production intake passes
+    /// the record hook through [`Self::request_refresh_consumed_for_record`].
+    #[cfg(test)]
     fn request_refresh_consumed(&mut self, pid: u32, now_ns: Option<u64>) -> bool {
         self.request_refresh_with(pid, now_ns, true, None, None)
     }
@@ -19181,10 +19183,10 @@ impl Engine {
         if !self.proc_root.join(pid.to_string()).exists() {
             return false;
         }
-        match record_hook_ts_ns {
-            Some(hook) if self.recorded_exit_at_or_after(pid, hook) => false,
-            _ => true,
-        }
+        !matches!(
+            record_hook_ts_ns,
+            Some(hook) if self.recorded_exit_at_or_after(pid, hook)
+        )
     }
 
     fn clear_refresh_for_view(&mut self, view: ProcessViewId, pid: u32) {

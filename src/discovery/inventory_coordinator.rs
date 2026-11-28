@@ -7274,10 +7274,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if *memo.entry(pid).or_insert_with(|| source.gone(pid)) {
             return true;
         }
-        match (owner_start, source.start_time(pid)) {
-            (Some(expected), Some(current)) if expected != current => true,
-            _ => false,
-        }
+        matches!(
+            (owner_start, source.start_time(pid)),
+            (Some(expected), Some(current)) if expected != current
+        )
     }
 
     /// One rotation step over a drain-ordered `(key, stamp, pid)`

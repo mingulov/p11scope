@@ -98715,7 +98715,10 @@ fn proxy_deferred_rearm_survives_a_claimless_retag_without_a_gap() {
     // Export attach retries with no gap.
     let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
     assert_eq!(outcome, (false, false, true, false));
-    assert!(!export_no_context_gap_filed(&engine), "the retry files no gap");
+    assert!(
+        !export_no_context_gap_filed(&engine),
+        "the retry files no gap"
+    );
     // A claimless retag moves the revision but leaves the mark alone.
     let revision_before = engine.pinned.revision();
     engine.pinned.drop_view_claims(view);
@@ -98734,7 +98737,10 @@ fn proxy_deferred_rearm_survives_a_claimless_retag_without_a_gap() {
     // Export attach still retries with no gap.
     let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
     assert_eq!(outcome, (false, false, true, false));
-    assert!(!export_no_context_gap_filed(&engine), "the retry still files no gap");
+    assert!(
+        !export_no_context_gap_filed(&engine),
+        "the retry still files no gap"
+    );
     // The re-arm lands: the attempt consumes the mark and binds.
     engine
         .arm_loader_or_partial(
@@ -98837,10 +98843,12 @@ fn generation_lost_deferred_rearm_retries_without_filing_the_gap() {
         engine.counters.object_skips
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| skip.subject
-            == "live loader arming"
-            && skip.reason
-                == "the process generation changed before the loader-arm postcheck"),
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live loader arming"
+                && skip.reason == "the process generation changed before the loader-arm postcheck"),
         "the lost generation files its change row: {:?}",
         engine.counters.object_skips
     );
@@ -98851,7 +98859,10 @@ fn generation_lost_deferred_rearm_retries_without_filing_the_gap() {
         (false, false, true, false),
         "a GenerationLost{{Deferred}} arm re-stamps the typed mark, so attach retries"
     );
-    assert!(!export_no_context_gap_filed(&engine), "the retry files no gap");
+    assert!(
+        !export_no_context_gap_filed(&engine),
+        "the retry files no gap"
+    );
     assert!(
         engine
             .refresh_queue
@@ -98908,10 +98919,12 @@ fn generation_lost_ordinary_failure_stamps_no_mark() {
         )
         .unwrap();
     assert!(
-        engine.counters.object_skips.iter().any(|skip| skip.subject
-            == "live loader arming"
-            && skip.reason
-                == "the process generation changed before the loader-arm postcheck"),
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live loader arming"
+                && skip.reason == "the process generation changed before the loader-arm postcheck"),
         "the lost generation files its change row: {:?}",
         engine.counters.object_skips
     );

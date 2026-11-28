@@ -53257,7 +53257,11 @@ int main(void) {
             .values()
             .map(|tomb| tomb.owner_start)
             .collect();
-        assert_eq!(tomb_starts, vec![Some(500)], "the tombstone keeps its owner");
+        assert_eq!(
+            tomb_starts,
+            vec![Some(500)],
+            "the tombstone keeps its owner"
+        );
         let fold_starts: Vec<_> = native
             .scene
             .coordinator

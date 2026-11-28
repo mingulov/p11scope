@@ -6103,6 +6103,82 @@ mod finalizer_history_tests {
         );
     }
 
+    /// Rising floors, no exhaustion: two drops merge to the low floor
+    /// and the real finalization plus a real seal void the known loss.
+    /// The typed evidence carries the merged barrier, and the seal
+    /// verdict is `H3Loss` with its void acknowledgement, recorded
+    /// fence and exactly one per-key degrade — never the `H3Pending`
+    /// stall an overwritten (raised) floor would leave.
+    #[test]
+    fn merged_drop_shadow_voids_known_loss_at_the_seal() {
+        use crate::discovery::caller_registry::instance_input::JointRegistrationWindow;
+        use crate::semantics_objects::journal::tests::seal_h3_verdict_for_test;
+        use crate::semantics_objects::journal::{H3DispositionEvidence, JournalGap};
+        use crate::semantic_capture::{Invalidation, InvalidationScope};
+        use super::joint::{PreparedH3, PreparedSemanticBatch};
+
+        let (mut coordinator, _lane, domain) = drop_test_lanes();
+        let dropped = |position: u64| {
+            SemanticBatch::from_tick_report(
+                domain,
+                TickReport::scripted_with_disposition(
+                    vec![TickOutcome::Invalidation(Invalidation::scripted(
+                        domain,
+                        InvalidationScope::CoverageFailed,
+                        Some(position),
+                    ))],
+                    Vec::new(),
+                    None,
+                    None,
+                    false,
+                ),
+                Vec::new(),
+                130,
+            )
+            .expect("scripted drop respects lane bounds")
+        };
+        coordinator.semantic_finalizer = Some(SessionFinalizerState::new(domain));
+        coordinator.record_semantic_drop(&dropped(5));
+        coordinator.record_semantic_drop(&dropped(9));
+        // No shadow assertion here: the sibling test pins the writer
+        // (and kills its revert). This twin pins the outcome: the
+        // verdict assertion runs first so a raised floor fails as the
+        // H3Pending stall it is, not as a barrier mismatch.
+        let prepared = PreparedSemanticBatch::new(
+            domain,
+            Vec::new(),
+            Vec::new(),
+            JointRegistrationWindow::scripted_empty(),
+            PreparedH3 {
+                negatives: Vec::new(),
+                staged_positions: Vec::new(),
+                awaiting_floor: None,
+                shed_floor: None,
+                exhausted: false,
+            },
+        );
+        coordinator.finish_semantic_preparation(prepared, None);
+        let evidence = coordinator
+            .semantic_finalizer
+            .as_ref()
+            .expect("namespace retained")
+            .h3_pending
+            .clone()
+            .expect("finalization mints H3 evidence");
+        assert_eq!(
+            seal_h3_verdict_for_test(evidence.clone(), 6),
+            (JournalGap::H3Loss, Some(6), Some(2), 1),
+            "known loss voids (ack, fence, one per-key degrade), never stalls pending"
+        );
+        assert!(
+            matches!(
+                evidence,
+                H3DispositionEvidence::StagedLoss { barrier: 5 }
+            ),
+            "the merged barrier is the low floor: {evidence:?}"
+        );
+    }
+
     #[test]
     fn prepare_ended_domain_drop_counts_unjoined_calls_into_shed() {
         use crate::discovery::instances::UnknownReason;

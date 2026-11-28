@@ -17461,6 +17461,54 @@ pub(crate) mod tests {
         }
     }
 
+    /// Test-only H3 seal verdict for coordinator drop twins: seal one
+    /// attested begin/end pair against caller-supplied H3 evidence at
+    /// the given H0 watermark and report the typed outcome: the seal
+    /// gap, the H3-loss acknowledgement, the void fence, and the
+    /// per-key degrade delta (`OutcomeLost` model gaps added by this
+    /// seal). Both below-watermark outcomes refuse, so the helper
+    /// always returns a failure tuple; a sealing receipt is a twin
+    /// bug, never a pass.
+    pub(crate) fn seal_h3_verdict_for_test(
+        h3: H3DispositionEvidence,
+        h0_below: u64,
+    ) -> (JournalGap, Option<u64>, Option<u64>, u64) {
+        use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
+        let mut scene = Scene::new(image_default());
+        let proof = scene.attest();
+        let create = function_id("C_CreateObject");
+        let begin = begin_bytes(1, 1, create, 0);
+        scene.ingest(&begin);
+        scene.ingest(&end_bytes(&begin, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
+        let bootstrap = scene.bootstrap(proof, 0);
+        let frontier = scene.adapter.consumed_frontier();
+        let before = scene.model.project().gap(super::ObjectGap::OutcomeLost);
+        let audit = JournalAuditReceipt::scripted_h0(
+            7,
+            7,
+            None,
+            0,
+            h3,
+            scene.closure_generation(),
+            h0_below,
+        );
+        let failure = scene
+            .seal_explicit(
+                &audit,
+                &bootstrap,
+                frontier,
+                SessionBirthEvidence::scripted_for_receipt(&bootstrap),
+            )
+            .expect_err("H3 evidence below the watermark refuses the seal");
+        let degraded = scene.model.project().gap(super::ObjectGap::OutcomeLost) - before;
+        (
+            failure.gap,
+            failure.h3_voided,
+            failure.fence,
+            degraded,
+        )
+    }
+
     #[test]
     fn object_journal_neutral_vocabulary_is_finite() {
         // Exactly the 41 frozen names, distinct and in plan order.

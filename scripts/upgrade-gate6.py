@@ -496,8 +496,10 @@ def evaluate_b1_delta(old_keys, new_keys, vocabularies, schema072,
     Structural paths compare by occurrence; new-only structural keys
     pass only from the shipped v0.7.2 schema (declared path and type,
     no v0.7.1 type conflict), never from a pinned list; every value
-    at a new-only path must additionally match the declared type
-    exactly. Reason leaves compare by vocabulary membership. An old
+    at a new-only path must additionally match the declared type at
+    exact value-type level (branch exactness stays delegated to the
+    strict validator, which runs first). Reason leaves compare by
+    vocabulary membership. An old
     leaf outside the v0.7.2 vocabulary is a removal when v0.7.1 has
     it, else unknown (forged input or a derivation gap: fails
     closed, never silently passes). A new leaf outside the v0.7.2
@@ -770,36 +772,58 @@ def child_account_tier(document: dict, pid: int) -> str:
     return "absent"
 
 
-def child_usage(document: dict, pid: int, tier: str) -> tuple:
+def child_usage(document: dict, pid: int, tier: str,
+               post_stop=False) -> tuple:
     """Usage of one ledger child: (measured, count or None).
 
     THE single definition of measured: a per-child usage record with
-    an exact count whose source is that child. Rows measure through
-    their observed edge. Folds carry no per-child usage record
-    (folded identities and folded instances carry identity only;
-    the departed aggregate is shared, never per-child), so folded
+    an exact count whose source is that child. A row measures only
+    with exactly one edge whose entries are exactly observed,
+    counted, loss-free, unsaturated and post-stop with an integer
+    count >= 1. Folds carry no per-child usage record (folded
+    identities and folded instances carry identity only; the
+    departed aggregate is shared, never per-child), so folded
     children are always unmeasured, as are gaps and absent
     children. Unknown usage is never a comparison value. Every
     comparison reads only this function (pinned by
-    test_measured_reads_live_in_one_function).
+    test_measured_reads_live_in_one_function). post_stop defaults
+    False (fail closed); run_gate passes True because its captures
+    run to completion before reports are read.
     """
+    if not post_stop:
+        return False, None
     if tier == "row":
         row_id = None
         for caller in document.get("callers", []):
             if isinstance(caller, dict) and caller.get("pid") == pid:
                 row_id = caller.get("id")
                 break
-        edge = next(
-            (
-                item for item in document.get("edges", [])
-                if isinstance(item, dict) and item.get("caller") == row_id
-            ),
-            None,
-        )
-        entries = (edge or {}).get("entries") or {}
-        if edge is not None and entries.get("observation") == OBSERVED_LABEL:
-            return True, entries.get("count")
-        return False, None
+        edges = [
+            item for item in document.get("edges", [])
+            if isinstance(item, dict) and item.get("caller") == row_id
+        ]
+        if len(edges) != 1:
+            return False, None
+        entries = edges[0].get("entries")
+        if not isinstance(entries, dict):
+            return False, None
+        if entries.get("observation") != OBSERVED_LABEL:
+            return False, None
+        coverage = entries.get("coverage")
+        if not isinstance(coverage, dict):
+            return False, None
+        if coverage.get("state") != "counted":
+            return False, None
+        if coverage.get("lossy") is not False:
+            return False, None
+        if entries.get("saturated") is not False:
+            return False, None
+        count = entries.get("count")
+        if not isinstance(count, int) or isinstance(count, bool):
+            return False, None
+        if count < 1:
+            return False, None
+        return True, count
     # No per-child fold record exists in the product; a shared
     # aggregate (counted, witnessed or watched) never proves an
     # individual child.
@@ -832,7 +856,7 @@ def _usage_desc(tier: str, measured: bool, count) -> str:
 
 
 def admission_parity(old: dict, new: dict, old_ledger: dict,
-                     new_ledger: dict) -> tuple:
+                     new_ledger: dict, post_stop=False) -> tuple:
     """Ledger-grounded admission parity: regressions fail, blindness notes.
 
     Per ledger child: old measured + new measured passes (counts
@@ -841,9 +865,12 @@ def admission_parity(old: dict, new: dict, old_ledger: dict,
     comparable and records a typed baseline-unmeasured note with the
     new build's accounting, never a pass reason by itself. The new
     build must account every child (absent fails). Before-admission
-    index sets must match. Returns (ok, detail, extra) where extra
-    carries the notes, the per-build folded-unmeasured counts and the
-    both-measured entry totals.
+    index sets must match. post_stop attests both reports are final
+    post-capture renders (no report field marks it; the gate only
+    reads completed captures); False unmeasures every child.
+    Returns (ok, detail, extra) where extra carries the notes, the
+    per-build folded-unmeasured counts and the both-measured entry
+    totals.
     """
     old_children = old_ledger["children"]
     new_children = new_ledger["children"]
@@ -865,9 +892,9 @@ def admission_parity(old: dict, new: dict, old_ledger: dict,
         old_tier = child_account_tier(old, old_child["pid"])
         new_tier = child_account_tier(new, new_child["pid"])
         old_measured, old_count = child_usage(
-            old, old_child["pid"], old_tier)
+            old, old_child["pid"], old_tier, post_stop=post_stop)
         new_measured, new_count = child_usage(
-            new, new_child["pid"], new_tier)
+            new, new_child["pid"], new_tier, post_stop=post_stop)
         if old_count is not None:
             old_counts[index] = old_count
         if new_count is not None:
@@ -1320,8 +1347,10 @@ def run_gate(args, workdir: Path, result: dict) -> int:
         old_ledger_ok and new_ledger_ok,
         f"old: {old_ledger_detail}; new: {new_ledger_detail}",
     )
+    # Both reports render after their captures complete, so the usage
+    # reads are post-stop by construction (no report field marks it).
     parity_ok, parity_detail, parity_extra = admission_parity(
-        old, new, old_ledger, new_ledger)
+        old, new, old_ledger, new_ledger, post_stop=True)
     result["notes"]["admission"] = parity_extra
     check(result, "admission_parity", parity_ok, parity_detail)
 

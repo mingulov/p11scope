@@ -14712,6 +14712,12 @@ pub(crate) fn evidence_for(
             .skipped
             .iter()
             .map(render::capture_skipped_out)
+            .chain(
+                engine
+                    .table_gap_backstop_skips()
+                    .iter()
+                    .map(render::capture_skipped_out),
+            )
             .collect(),
         discovery_retry_classes: engine.discovery_retry_classes(),
         semantic_unverified_slots: plan.semantic_unverified_slot_count(),

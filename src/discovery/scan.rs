@@ -2436,6 +2436,13 @@ pub struct CaptureWorkBudget {
     /// stays off (no BPF load) and refused overlay ranges keep a named
     /// reason instead of proving.
     explicit_userspace: bool,
+    /// Whether the view this scan examines is currently member-stop-held
+    /// (frozen by this capture's first-map stop, likely mid-loader): an
+    /// empty table decode under a freeze proves no absence, so completion
+    /// and the verified-absence row withhold until a later pass re-reads.
+    /// Set by the engine scan funnels per scan (never by the scan itself);
+    /// inspect/probe budgets never hold and keep the default.
+    scan_view_held: bool,
 }
 
 /// One `--exclude-module` hit: a mapped file the scan skipped by operator
@@ -2683,6 +2690,7 @@ impl CaptureWorkBudget {
             forwarding: Vec::new(),
             getter_objects: Vec::new(),
             explicit_userspace: false,
+            scan_view_held: false,
         }
     }
 
@@ -2696,6 +2704,20 @@ impl CaptureWorkBudget {
     /// Whether explicit userspace disables the deep-scan witness.
     pub(crate) fn explicit_userspace(&self) -> bool {
         self.explicit_userspace
+    }
+
+    /// Mark the view the next scan examines member-stop-held (or clear
+    /// the mark). The scan takes (and clears) the mark on entry, so a
+    /// mark never leaks into a later scan. Engine scan sites only.
+    pub(crate) fn set_scan_view_held(&mut self, held: bool) {
+        self.scan_view_held = held;
+    }
+
+    /// Take the member-stop-held mark for the scan now starting,
+    /// clearing it. The first thing the scan does, on every path, so
+    /// each mark is consumed exactly once, by exactly one scan.
+    pub(crate) fn take_scan_view_held(&mut self) -> bool {
+        std::mem::take(&mut self.scan_view_held)
     }
 
     /// Set the capture's `--exclude-module` inputs before scanning.
@@ -10035,6 +10057,9 @@ fn scan_view_examined_mode(
     scan_memory: bool,
     mut custody: Option<(&mut super::kernel_identity::ExaminedCustody, u64)>,
 ) -> Result<(ScanOutcome, Vec<ExaminedObject>, bool, BTreeSet<ObjectKey>), String> {
+    // First: consume the engine's held mark for this scan, so each mark
+    // is taken exactly once, on every path (even the refusals below).
+    let _view_held = budget.take_scan_view_held();
     if request.pid != view.pid() {
         return Err("scan request pid does not match its process view".into());
     }

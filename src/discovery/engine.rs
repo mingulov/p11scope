@@ -10326,6 +10326,11 @@ fn discover_plan(
         // retain past the cap; shares file no new row.
         let admits_before = discovered.handle_table.stats().admits;
         let stop_before = discovered.budget.stopped_reason();
+        // The scan takes this mark on entry: a held view's empty decode
+        // proves no absence (pre-relocation bytes under the freeze).
+        discovered
+            .budget
+            .set_scan_view_held(discovered.member_stops.held.contains_key(&view.pid()));
         let scan_result = scan_and_pin_with_proof(
             &view,
             &a.modules,
@@ -16686,6 +16691,16 @@ impl Engine {
                     .and_then(|positions| crate::ring_accounting::queued_records(positions, None)),
             },
         }
+    }
+
+    /// Named-gap backstop for table decodes that never landed: every
+    /// reconciled module whose object exports hook entry points but whose
+    /// scan decoded zero tables, and which carries no verified-absence
+    /// row, is owed the scan's own no-table row at render. Pure function
+    /// of live state (no mutation), so repeated evidence builds cannot
+    /// duplicate it. STUB: the rows land with the backstop commit.
+    pub(crate) fn table_gap_backstop_skips(&self) -> Vec<Skipped> {
+        Vec::new()
     }
 
     pub fn capture_facts(&self) -> render::CaptureFacts {
@@ -24173,6 +24188,10 @@ impl Engine {
         let broad_admit = self.broad_admit;
         let record_path = catchup_authority.is_none();
         let cancel = self.cancel_flag.as_deref();
+        // The scan takes this mark on entry (see the initial scan above).
+        let held_pid = self.views[position].pid();
+        self.budget
+            .set_scan_view_held(self.member_stops.held.contains_key(&held_pid));
         let (scan_result, scan_counters) = match mode {
             LoaderScanMode::Memory => Self::scan_retained_view(
                 &self.views[position],
@@ -25344,6 +25363,9 @@ impl Engine {
         let io_before = self.budget.attempted_io_bytes();
         let broad_admit = self.broad_admit;
         let cancel = self.cancel_flag.as_deref();
+        // The scan takes this mark on entry (see the initial scan).
+        self.budget
+            .set_scan_view_held(self.member_stops.held.contains_key(&pid));
         let (scan_result, scan_counters) = Self::scan_retained_view(
             &view,
             &self.module_hints,
@@ -25502,14 +25524,21 @@ impl Engine {
     /// on a second partial scan. A complete scan, a found module, a stopped
     /// capture budget, or a scope the run does not own owes nothing and
     /// forgets the view's count.
+    /// `held_table_gap` additionally owes a rescan when the scan ran while
+    /// the view was member-stop-held and left a hook-bearing module with
+    /// zero decoded tables (see [`held_table_gap_owed`]): a frozen
+    /// first decode proves no absence, so the view rescans after release
+    /// instead of keeping its getters-only plan forever. It shares the
+    /// same bounded retries; the bound itself never rises for it.
     fn owe_incomplete_owned_rescan(
         &mut self,
         view: ProcessViewId,
         complete: bool,
         found_modules: bool,
+        held_table_gap: bool,
     ) -> bool {
-        if complete
-            || found_modules
+        let retryable = (!complete && !found_modules) || held_table_gap;
+        if !retryable
             || self.owned_run_pid.is_none()
             || !matches!(self.scope, Scope::Cgroup { .. })
             || self.budget.stopped_now().is_some()
@@ -25533,6 +25562,14 @@ impl Engine {
         // frame lands the rescan inside a short-lived worker's life.
         self.learned_frame_owed |= owed;
         owed
+    }
+
+    /// Whether this scan's outcome owes a held-decode rescan: the scan ran
+    /// while its view was member-stop-held and decoded zero tables for a
+    /// hook-export-bearing module. STUB: the predicate lands with the
+    /// retry commit; until then no scan owes on this ground.
+    fn held_table_gap_owed(_held: bool, _modules: &[ScannedModule]) -> bool {
+        false
     }
 
     /// Owned run-tree file learning (E1): stage scan-proven provider
@@ -34302,6 +34339,11 @@ impl Engine {
             self.scheduler.note_retained_view_attempt(view_id.0);
             let broad_admit = self.broad_admit;
             let cancel = self.cancel_flag.as_deref();
+            // The scan takes this mark on entry (see the initial scan);
+            // the held value below also arms the incomplete-scan retry.
+            let held_pid = self.views[position].pid();
+            let held = self.member_stops.held.contains_key(&held_pid);
+            self.budget.set_scan_view_held(held);
             let (scan_result, counters) = Self::scan_retained_view(
                 &self.views[position],
                 &self.module_hints,
@@ -34354,7 +34396,15 @@ impl Engine {
                     }
                     // An owned member still mapping its provider keeps
                     // its request for another bounded prompt rescan.
-                    if self.owe_incomplete_owned_rescan(*view_id, complete, !modules.is_empty()) {
+                    // A held scan that decoded no table for a hook-bearing
+                    // module keeps it on the same ground (its freeze proves
+                    // no absence).
+                    if self.owe_incomplete_owned_rescan(
+                        *view_id,
+                        complete,
+                        !modules.is_empty(),
+                        Self::held_table_gap_owed(held, &modules),
+                    ) {
                         let pid = self.views[position].pid();
                         self.request_refresh(pid, crate::attach::monotonic_ns());
                         deferred_pids.insert(pid);
@@ -35950,6 +36000,10 @@ impl Engine {
         // entries and inserts no rows. Modules and completeness still
         // flow for the provider-freedom verdict below.
         let cancel = self.cancel_flag.as_deref();
+        // The scan takes this mark on entry (see the initial scan).
+        let held_pid = view.pid();
+        self.budget
+            .set_scan_view_held(self.member_stops.held.contains_key(&held_pid));
         let (scan_result, counters) = Self::scan_retained_view(
             &view,
             &self.module_hints,
@@ -36436,6 +36490,10 @@ impl Engine {
             // new row.
             let admits_before = self.handle_table.stats().admits;
             let cancel = self.cancel_flag.as_deref();
+            // The scan takes this mark on entry (see the initial scan);
+            // the held value below also arms the incomplete-scan retry.
+            let held = self.member_stops.held.contains_key(&pid);
+            self.budget.set_scan_view_held(held);
             let (scan_result, mut counters) = Self::scan_retained_view(
                 &view,
                 &self.module_hints,
@@ -36579,7 +36637,15 @@ impl Engine {
                     }
                     // An owned member scanned mid-map keeps its request
                     // queued, so the next tick rescans the retained view.
-                    if self.owe_incomplete_owned_rescan(view.id(), complete, !modules.is_empty()) {
+                    // A held scan that decoded no table for a hook-bearing
+                    // module keeps it on the same ground (its freeze proves
+                    // no absence).
+                    if self.owe_incomplete_owned_rescan(
+                        view.id(),
+                        complete,
+                        !modules.is_empty(),
+                        Self::held_table_gap_owed(held, &modules),
+                    ) {
                         self.request_refresh(pid, crate::attach::monotonic_ns());
                         failed_refresh_pids.insert(pid);
                     }

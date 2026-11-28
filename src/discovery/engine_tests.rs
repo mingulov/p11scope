@@ -60843,15 +60843,16 @@ fn order_ledger_overflow_files_once_and_keeps_earlier_proofs() {
     engine.record_all_leader_exit(FAKE_PID_FLOOR + 50_000, 9_000);
     engine.record_all_leader_exit(FAKE_PID_FLOOR + 50_001, 9_001);
     assert_eq!(engine.all_leader_exit_events.len(), MAX_SCAN_PIDS);
+    let overflows: Vec<_> = engine
+        .counters
+        .object_skips
+        .iter()
+        .filter(|skip| skip.reason.contains("exit-order ledger overflowed"))
+        .collect();
+    assert_eq!(overflows.len(), 1, "overflow files exactly once");
     assert_eq!(
-        engine
-            .counters
-            .object_skips
-            .iter()
-            .filter(|skip| skip.reason.contains("exit-order ledger overflowed"))
-            .count(),
-        1,
-        "overflow files exactly once"
+        overflows[0].subject, "live discovery refresh",
+        "the overflow files under its consuming subsystem, leaving ingress counts stable"
     );
     assert!(
         engine

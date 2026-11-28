@@ -17486,8 +17486,11 @@ impl Engine {
         if self.all_leader_exit_events.len() >= MAX_SCAN_PIDS {
             if !self.exit_order_overflow {
                 self.exit_order_overflow = true;
+                // Filed under the consuming subsystem (not ingress
+                // tracking): the degradation is unavailable reuse
+                // proofs at refresh refusal, beside the R2 rows.
                 self.mark_partial(
-                    self.ingress_subject(),
+                    "live discovery refresh",
                     "the bounded exit-order ledger overflowed; pid-reuse order proofs past the bound are unavailable",
                 );
             }

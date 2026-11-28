@@ -94,7 +94,6 @@ fn receipt_at(
                 modules,
                 skipped: if partial {
                     vec![Skipped {
-                        pid: None,
                         subject: "inventory scan".into(),
                         reason: "continuation remains pending".into(),
                     }]
@@ -602,7 +601,6 @@ fn inventory_clock_uncertainty_produces_additions_only_and_preserves_claims() {
             Ok(ScanOutcome::Scanned {
                 modules: Vec::new(),
                 skipped: vec![Skipped {
-                    pid: None,
                     subject: "inventory scan clock".into(),
                     reason: crate::discovery::scan::SCAN_CLOCK_REASON.into(),
                 }],

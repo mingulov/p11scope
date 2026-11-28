@@ -1248,7 +1248,6 @@ fn handle_table_owner_scan_files_only_budget_stop_rows() {
             Ok(ScanOutcome::Scanned {
                 modules,
                 skipped: vec![crate::discovery::scan::Skipped {
-                    pid: None,
                     subject: "/opt/hint-probe.so".into(),
                     reason: crate::discovery::scan::HINT_NOT_MAPPED_REASON.into(),
                 }],

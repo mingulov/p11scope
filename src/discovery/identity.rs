@@ -5085,7 +5085,6 @@ impl PinnedObjects {
                 });
                 if newcomer_hashed && kept_hashed_skew {
                     skipped.push(Skipped {
-                        pid: None,
                         subject: entry.path.clone(),
                         reason: "this maps key already names a hashed observation with a different digest; the divergent observation was not pinned"
                             .into(),
@@ -5106,7 +5105,6 @@ impl PinnedObjects {
                 return None;
             } else {
                 skipped.push(Skipped {
-                    pid: None,
                     subject: entry.path.clone(),
                     reason: if paired.len() >= 2 {
                         "this maps key already names a witness-proven copy-up pair; the divergent observation was not pinned"
@@ -7482,7 +7480,6 @@ mod conservative_copy {
             fn new() -> Self {
                 Self {
                     skip: Skipped {
-                        pid: None,
                         subject: String::new(),
                         reason: String::new(),
                     },
@@ -9464,7 +9461,6 @@ pub(crate) const AMBIGUOUS_REASON: &str = "physical identity is ambiguous: equal
 
 fn ambiguous_identity_skip() -> Skipped {
     Skipped {
-        pid: None,
         subject: AMBIGUOUS_SUBJECT.into(),
         reason: AMBIGUOUS_REASON.into(),
     }
@@ -9532,7 +9528,6 @@ fn overlay_identity_equal(left: &Entry, right: &Entry) -> bool {
 
 fn overlay_uncertainty(entry: &Entry, kept: &Entry) -> Skipped {
     Skipped {
-        pid: None,
         subject: format!("{} ({:?})", entry.path, entry.raw.key),
         reason: format!(
             "mapping {:?} was collapsed onto {:?} by the overlayfs + inode metadata + \
@@ -10829,7 +10824,6 @@ fn pin_manifest_objects_with_read_policy(
                     _ => binding_error,
                 };
                 skipped.push(Skipped {
-                    pid: None,
                     subject: object.path.clone(),
                     reason: format!("manifest object unavailable: {detail}"),
                 });
@@ -10844,7 +10838,6 @@ fn pin_manifest_objects_with_read_policy(
                     Ok((opened, mountinfo)) => (opened, Some(mountinfo)),
                     Err(error) => {
                         skipped.push(Skipped {
-                            pid: None,
                             subject: object.path.clone(),
                             reason: format!("manifest object unavailable: {error}"),
                         });
@@ -10870,7 +10863,6 @@ fn pin_manifest_objects_with_read_policy(
             }
             ManifestLocatorOpen::Fatal(error) => {
                 skipped.push(Skipped {
-                    pid: None,
                     subject: object.path.clone(),
                     reason: format!("manifest object unavailable: {error}"),
                 });
@@ -10887,7 +10879,6 @@ fn pin_manifest_objects_with_read_policy(
                     Ok(table) => table,
                     Err(error) => {
                         skipped.push(Skipped {
-                            pid: None,
                             subject: object.path.clone(),
                             reason: format!("manifest object unavailable: {error}"),
                         });
@@ -10901,7 +10892,6 @@ fn pin_manifest_objects_with_read_policy(
             Ok(pin) => pin,
             Err(error) => {
                 skipped.push(Skipped {
-                    pid: None,
                     subject: object.path.clone(),
                     reason: format!("manifest object unavailable: {error}"),
                 });
@@ -10919,7 +10909,6 @@ fn pin_manifest_objects_with_read_policy(
                 Ok(mapping) => Some(mapping),
                 Err(error) => {
                     skipped.push(Skipped {
-                        pid: None,
                         subject: object.path.clone(),
                         reason: format!("manifest object unavailable: {error}"),
                     });
@@ -10947,7 +10936,6 @@ fn pin_manifest_objects_with_read_policy(
             Ok(inspected) => inspected,
             Err(error) => {
                 skipped.push(Skipped {
-                    pid: None,
                     subject: object.path.clone(),
                     reason: format!(
                         "manifest object unavailable: cannot identify the file now ({error})"
@@ -10965,7 +10953,6 @@ fn pin_manifest_objects_with_read_policy(
             Ok(after) if after == pin => {}
             Ok(_) => {
                 skipped.push(Skipped {
-                    pid: None,
                     subject: object.path.clone(),
                     reason: "manifest object unavailable: file changed while it was being identified - retry".into(),
                 });
@@ -10973,7 +10960,6 @@ fn pin_manifest_objects_with_read_policy(
             }
             Err(error) => {
                 skipped.push(Skipped {
-                    pid: None,
                     subject: object.path.clone(),
                     reason: format!("manifest object unavailable: {error}"),
                 });
@@ -11018,7 +11004,6 @@ fn pin_manifest_objects_with_read_policy(
         }
         if let Some((name, file_offset)) = first_bad {
             skipped.push(Skipped {
-                pid: None,
                 subject: object.path.clone(),
                 reason: format!(
                     "manifest object unavailable: {bad_offsets} function or getter offset(s) outside every executable ELF segment, first {name}+{file_offset:#x}"
@@ -11033,7 +11018,6 @@ fn pin_manifest_objects_with_read_policy(
             Ok(mapping) => mapping,
             Err(error) => {
                 skipped.push(Skipped {
-                    pid: None,
                     subject: object.path.clone(),
                     reason: format!("manifest object unavailable: {error}"),
                 });
@@ -11043,7 +11027,6 @@ fn pin_manifest_objects_with_read_policy(
         let key = object_key(mapping);
         let Some(raw) = RawObjectInstance::manifest(key, object.path.clone()) else {
             skipped.push(Skipped {
-                pid: None,
                 subject: object.path.clone(),
                 reason: "manifest object unavailable: object path cannot be normalized".into(),
             });
@@ -11066,7 +11049,6 @@ fn pin_manifest_objects_with_read_policy(
                 Ok(entry) => entry,
                 Err(reason) => {
                     skipped.push(Skipped {
-                        pid: None,
                         subject: object.path.clone(),
                         reason: trusted_refusal_gap(reason).into(),
                     });
@@ -11075,7 +11057,6 @@ fn pin_manifest_objects_with_read_policy(
             },
             Err(error) => {
                 skipped.push(Skipped {
-                    pid: None,
                     subject: object.path.clone(),
                     reason: format!("manifest object unavailable: {error}"),
                 });
@@ -11133,7 +11114,6 @@ fn pin_manifest_objects_with_read_policy(
         let mut insert_skipped = Vec::new();
         if result.insert_entry(entry, &mut insert_skipped).is_none() {
             skipped.extend(insert_skipped.into_iter().map(|skip| Skipped {
-                pid: None,
                 subject: path.clone(),
                 reason: format!("manifest object unavailable: {}", skip.reason),
             }));
@@ -11363,7 +11343,6 @@ fn prove_prearm_requests_in_views(
         let loader_pid = request.loader_pid;
         if normalize_target_path(&spelling).is_none() {
             skipped.push(Skipped {
-                pid: None,
                 subject: display.clone(),
                 reason: "prearm object unavailable: --prearm-module paths must be absolute".into(),
             });
@@ -11392,7 +11371,6 @@ fn prove_prearm_requests_in_views(
                     },
                     None => {
                         skipped.push(Skipped {
-                            pid: None,
                             subject: display.clone(),
                             reason: format!(
                                 "prearm object unavailable: no exact retained process view exists for pid {pid}"
@@ -11407,7 +11385,6 @@ fn prove_prearm_requests_in_views(
             },
             Err(binding_error) => {
                 skipped.push(Skipped {
-                    pid: None,
                     subject: display.clone(),
                     reason: format!("prearm object unavailable: {binding_error}"),
                 });
@@ -11422,7 +11399,6 @@ fn prove_prearm_requests_in_views(
                     Ok((located, mountinfo)) => (located, Some(mountinfo)),
                     Err(error) => {
                         skipped.push(Skipped {
-                            pid: None,
                             subject: display.clone(),
                             reason: format!("prearm object unavailable: {error}"),
                         });
@@ -11436,7 +11412,6 @@ fn prove_prearm_requests_in_views(
             ManifestLocatorOpen::Opened(file) => file,
             ManifestLocatorOpen::Stale => {
                 skipped.push(Skipped {
-                    pid: None,
                     subject: display.clone(),
                     reason:
                         "prearm object unavailable: the pre-arm file locator no longer resolves"
@@ -11446,7 +11421,6 @@ fn prove_prearm_requests_in_views(
             }
             ManifestLocatorOpen::Fatal(error) => {
                 skipped.push(Skipped {
-                    pid: None,
                     subject: display.clone(),
                     reason: format!("prearm object unavailable: {error}"),
                 });
@@ -11463,7 +11437,6 @@ fn prove_prearm_requests_in_views(
                     Ok(table) => table,
                     Err(error) => {
                         skipped.push(Skipped {
-                            pid: None,
                             subject: display.clone(),
                             reason: format!("prearm object unavailable: {error}"),
                         });
@@ -11477,7 +11450,6 @@ fn prove_prearm_requests_in_views(
             Ok(pin) => pin,
             Err(error) => {
                 skipped.push(Skipped {
-                    pid: None,
                     subject: display.clone(),
                     reason: format!("prearm object unavailable: {error}"),
                 });
@@ -11505,7 +11477,6 @@ fn prove_prearm_requests_in_views(
             Ok(inspected) => inspected,
             Err(error) => {
                 skipped.push(Skipped {
-                    pid: None,
                     subject: spelling.clone(),
                     reason: format!(
                         "prearm object unavailable: cannot identify the file now ({error})"
@@ -11531,7 +11502,6 @@ fn prove_prearm_requests_in_views(
             Ok(after) if after == pin => {}
             Ok(_) => {
                 skipped.push(Skipped {
-                    pid: None,
                     subject: spelling.clone(),
                     reason: "prearm object unavailable: file changed while it was being identified - retry"
                         .into(),
@@ -11540,7 +11510,6 @@ fn prove_prearm_requests_in_views(
             }
             Err(error) => {
                 skipped.push(Skipped {
-                    pid: None,
                     subject: spelling.clone(),
                     reason: format!("prearm object unavailable: {error}"),
                 });
@@ -11552,7 +11521,6 @@ fn prove_prearm_requests_in_views(
                 Ok(mapping) => mapping,
                 Err(error) => {
                     skipped.push(Skipped {
-                        pid: None,
                         subject: spelling.clone(),
                         reason: format!("prearm object unavailable: {error}"),
                     });
@@ -11562,7 +11530,6 @@ fn prove_prearm_requests_in_views(
         let key = object_key(mapping);
         let Some(raw) = RawObjectInstance::prearm(key, spelling.clone()) else {
             skipped.push(Skipped {
-                pid: None,
                 subject: spelling.clone(),
                 reason: "prearm object unavailable: object path cannot be normalized".into(),
             });
@@ -11582,7 +11549,6 @@ fn prove_prearm_requests_in_views(
             Ok(proved) => proved,
             Err(error) => {
                 skipped.push(Skipped {
-                    pid: None,
                     subject: spelling.clone(),
                     reason: format!("prearm object unavailable: {error}"),
                 });
@@ -11669,7 +11635,6 @@ fn file_prearm_proved_objects(proved: PrearmProvedPinning, filing: &mut Filing) 
             Ok(entry) => entry,
             Err(reason) => {
                 skipped.push(Skipped {
-                    pid: None,
                     subject: spelling,
                     reason: trusted_refusal_gap(reason).into(),
                 });
@@ -11679,7 +11644,6 @@ fn file_prearm_proved_objects(proved: PrearmProvedPinning, filing: &mut Filing) 
         let mut insert_skipped = Vec::new();
         if pins.insert_entry(entry, &mut insert_skipped).is_none() {
             skipped.extend(insert_skipped.into_iter().map(|skip| Skipped {
-                pid: None,
                 subject: spelling.clone(),
                 reason: format!("prearm object unavailable: {}", skip.reason),
             }));
@@ -11909,7 +11873,6 @@ fn pin_scanned_view_objects_with(
                 wanted.insert(raw);
             }
             None => skipped.push(Skipped {
-                pid: None,
                 subject: module.path.clone(),
                 reason: "target path cannot be normalized; object was not pinned".into(),
             }),
@@ -11920,7 +11883,6 @@ fn pin_scanned_view_objects_with(
                     wanted.insert(raw);
                 }
                 None => skipped.push(Skipped {
-                    pid: None,
                     subject: entry.name.to_string(),
                     reason: "target path cannot be normalized; entry was not pinned".into(),
                 }),
@@ -12560,7 +12522,6 @@ fn record_scanned_candidate(
                 pinned.proven_collision_keys.insert(entry.raw.key);
                 pinned.ambiguous_keys.insert(entry.raw.key);
                 skipped.push(Skipped {
-                    pid: None,
                     subject: entry.raw.path.clone(),
                     reason: "refused observation contradicts filed observation".to_string(),
                 });
@@ -12589,7 +12550,6 @@ fn record_scanned_candidate(
                 "the run does not retry"
             };
             skipped.push(Skipped {
-                pid: None,
                 subject: PIN_WAIT_SUBJECT.into(),
                 reason: format!("{}: {reason}; {tail}", raw.path),
             });
@@ -12602,7 +12562,6 @@ fn record_scanned_candidate(
             // observations take the I4 fail-closed path below.
             if cause.is_unavailable() {
                 skipped.push(Skipped {
-                    pid: None,
                     subject: raw.path,
                     reason,
                 });
@@ -12631,7 +12590,6 @@ fn record_scanned_candidate(
                 }
             }
             skipped.push(Skipped {
-                pid: None,
                 subject: raw.path,
                 reason,
             });
@@ -12641,7 +12599,6 @@ fn record_scanned_candidate(
             // gap like a refusal but leave the key (and every live view's
             // pins on it) alone; unlike a wait, this never defers.
             skipped.push(Skipped {
-                pid: None,
                 subject: raw.path,
                 reason: outcome.reason().to_string(),
             });
@@ -12903,7 +12860,6 @@ pub(crate) fn bind_scanned_modules_strict_gated(
 /// discovery row and hide which input lost its tables.
 fn learned_table_unbound_skip() -> Skipped {
     Skipped {
-        pid: None,
         subject: crate::render::LEARNED_SKIP_SUBJECT.into(),
         reason: crate::render::LEARNED_TABLE_UNBOUND_REASON.into(),
     }
@@ -12941,13 +12897,11 @@ fn bind_scanned_modules_inner(
             // which capture input lost its tables.
             if module.view == crate::discovery::engine::Engine::RUN_LEARNED_VIEW_ID {
                 lost.push(Skipped {
-                    pid: None,
                     subject: crate::render::LEARNED_SKIP_SUBJECT.into(),
                     reason: crate::render::LEARNED_TABLE_UNBOUND_REASON.into(),
                 });
             } else {
                 lost.push(Skipped {
-                    pid: None,
                     subject: module.path.clone(),
                     reason: "module has no comparable pinned identity; it was not attached".into(),
                 });
@@ -12965,13 +12919,11 @@ fn bind_scanned_modules_inner(
             // that collapses to the generic discovery row.
             if module.view == crate::discovery::engine::Engine::RUN_LEARNED_VIEW_ID {
                 lost.push(Skipped {
-                    pid: None,
                     subject: crate::render::LEARNED_SKIP_SUBJECT.into(),
                     reason: crate::render::LEARNED_TABLE_UNBOUND_REASON.into(),
                 });
             } else {
                 lost.push(Skipped {
-                    pid: None,
                     subject: module.path.clone(),
                     reason: "module decoder ABI disagrees with its retained pinned identity; its tables were not attached"
                         .into(),
@@ -13060,7 +13012,6 @@ fn bind_scanned_modules_inner(
                             && !verified_forward
                         {
                             let skip = Skipped {
-                                pid: None,
                                 subject: entry.name.to_string(),
                                 reason: format!(
                                     "{}{}",
@@ -13096,7 +13047,6 @@ fn bind_scanned_modules_inner(
                             }
                         } {
                             let skip = Skipped {
-                                pid: None,
                                 subject: entry.name.to_string(),
                                 reason: format!(
                                     "{} does not define {} at the uncorroborated offset and the offset is not a proven function entry; entry was not attached",
@@ -13117,7 +13067,6 @@ fn bind_scanned_modules_inner(
                     }
                     candidate => {
                         let skip = Skipped {
-                            pid: None,
                             subject: entry.name.to_string(),
                             reason: if candidate.is_some() {
                                 format!(

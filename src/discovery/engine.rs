@@ -2739,7 +2739,6 @@ fn insert_selection_loss(history: &mut CaptureHistory, reason: &str) {
 
 fn insert_selection_loss_for(history: &mut CaptureHistory, subject: &str, reason: &str) {
     let skipped = Skipped {
-        pid: None,
         subject: subject.into(),
         reason: reason.into(),
     };
@@ -3180,7 +3179,6 @@ fn manifest_function_skip(
         Resolution::Resolved { object, .. } => {
             let Some((key, path)) = capture_manifest_object_key(manifest, *object) else {
                 return Some(Skipped {
-                    pid: None,
                     subject: name.into(),
                     reason: if manifest.objects.iter().any(|record| record.id == *object) {
                         format!("object id {object} has no provenance record")
@@ -3200,7 +3198,6 @@ fn manifest_function_skip(
         Resolution::UnusableFile { reason, .. } => reason.clone(),
     };
     Some(Skipped {
-        pid: None,
         subject: name.into(),
         reason,
     })
@@ -3312,7 +3309,6 @@ struct SlotBindingLoss {
 fn slot_binding_loss_skip(loss: &SlotBindingLoss) -> Skipped {
     if loss.dropped {
         Skipped {
-            pid: None,
             subject: "discovery plan binding".into(),
             reason: format!(
                 "slot {} dropped: its provider exited before binding; calls through it are not counted",
@@ -3321,7 +3317,6 @@ fn slot_binding_loss_skip(loss: &SlotBindingLoss) -> Skipped {
         }
     } else {
         Skipped {
-            pid: None,
             subject: "discovery plan binding".into(),
             reason: format!(
                 "slot {} lost a vanished provider owner; calls remain counted under survivors",
@@ -3861,7 +3856,6 @@ impl CaptureFacts {
                     .null_entries
                     .iter()
                     .map(|name| Skipped {
-                        pid: None,
                         subject: (*name).to_string(),
                         reason: "null pointer".into(),
                     })
@@ -6047,7 +6041,6 @@ impl ScannedModuleCopy {
                         .expect("the table shell is pushed at stage 3")
                         .unpinned
                         .push(Skipped {
-                            pid: None,
                             subject: exact_owned_string(&skip.subject),
                             reason: exact_owned_string(&skip.reason),
                         });
@@ -7751,7 +7744,6 @@ pub(crate) fn scope_pids(scope: &Scope) -> (Vec<u32>, Vec<Skipped>) {
                         Ok(entry) => entry,
                         Err(error) => {
                             lost.push(Skipped {
-                                pid: None,
                                 subject: scope_label(scope),
                                 reason: format!(
                                     "a /proc entry could not be read ({error}); membership absence is not authoritative"
@@ -7770,7 +7762,6 @@ pub(crate) fn scope_pids(scope: &Scope) -> (Vec<u32>, Vec<Skipped>) {
                 }
             }
             Err(error) => lost.push(Skipped {
-                pid: None,
                 subject: scope_label(scope),
                 reason: format!("/proc could not be listed ({error}); no process was discovered"),
             }),
@@ -7818,7 +7809,6 @@ pub(crate) fn scope_pids(scope: &Scope) -> (Vec<u32>, Vec<Skipped>) {
                         format!("{invisible} members are")
                     };
                     lost.push(Skipped {
-                        pid: None,
                         subject: label_dir.display().to_string(),
                         reason: format!(
                             "{members} listed as 0 in cgroup.procs: outside this observer's PID \
@@ -7833,7 +7823,6 @@ pub(crate) fn scope_pids(scope: &Scope) -> (Vec<u32>, Vec<Skipped>) {
             // permission, I/O — means processes exist here that were never listed.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => lost.push(Skipped {
-                pid: None,
                 subject: label_dir.display().to_string(),
                 reason: format!(
                     "cgroup.procs could not be read ({error}); no process of this cgroup \
@@ -7848,7 +7837,6 @@ pub(crate) fn scope_pids(scope: &Scope) -> (Vec<u32>, Vec<Skipped>) {
                         Ok(entry) => entry,
                         Err(error) => {
                             lost.push(Skipped {
-                                pid: None,
                                 subject: label_dir.display().to_string(),
                                 reason: format!(
                                     "a cgroup directory entry could not be read ({error}); membership absence is not authoritative"
@@ -7862,7 +7850,6 @@ pub(crate) fn scope_pids(scope: &Scope) -> (Vec<u32>, Vec<Skipped>) {
                         Ok(kind) if kind.is_dir() => stack.push(relative_entry),
                         Ok(_) => {}
                         Err(error) => lost.push(Skipped {
-                            pid: None,
                             subject: path.join(&relative_entry).display().to_string(),
                             reason: format!(
                                 "a cgroup directory entry type could not be read ({error}); membership absence is not authoritative"
@@ -7877,7 +7864,6 @@ pub(crate) fn scope_pids(scope: &Scope) -> (Vec<u32>, Vec<Skipped>) {
             // parent's listing and this read held no process to lose.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => lost.push(Skipped {
-                pid: None,
                 subject: label_dir.display().to_string(),
                 reason: format!(
                     "the cgroup directory could not be listed ({error}); any process \
@@ -8588,7 +8574,6 @@ fn broad_fixed_pool_pass(
 
 fn broad_note(counters: &mut DiscoveryCounters, subject: &str, reason: &str) {
     let skipped = Skipped {
-        pid: None,
         subject: subject.to_string(),
         reason: reason.to_string(),
     };
@@ -9780,7 +9765,6 @@ impl MapsSweep {
     fn unavailable_skip(&self) -> Option<Skipped> {
         let unavailable = self.attempted() - self.read();
         (unavailable != 0).then(|| Skipped {
-            pid: None,
             subject: "process maps sweep".into(),
             reason: format!(
                 "maps snapshots unavailable for {unavailable} of {} attempted processes; provider presence remains unknown",
@@ -10065,7 +10049,6 @@ fn discover_plan(
     if let Some(block) = crate::process_access::detect(&pids) {
         crate::process_access::warn_once(&block);
         let skipped = Skipped {
-            pid: None,
             subject: crate::process_access::CHECK_NAME.into(),
             reason: crate::process_access::gap_reason(&block, None),
         };
@@ -10158,7 +10141,6 @@ fn discover_plan(
             // cap is undiscovered, unprobed, and has nothing else to show for it.
             // Formed after selection so the counts describe the actual set.
             let skipped = Skipped {
-                pid: None,
                 subject: scope_label(scope),
                 reason: scan_cap_reason(eligible, selected.len(), max_scan_pids, false),
             };
@@ -10181,7 +10163,6 @@ fn discover_plan(
     let mut reserve_tick = crate::fd_budget::FdReserveTick::sample();
     if reserve_tick.is_none() && crate::fd_budget::note_unreadable_reported() {
         let skipped = Skipped {
-            pid: None,
             subject: crate::fd_budget::UNREADABLE_SUBJECT.into(),
             reason: crate::fd_budget::UNREADABLE_REASON.into(),
         };
@@ -10218,7 +10199,6 @@ fn discover_plan(
                 discovered.note_handles_deferred(*deferred_pid);
             }
             let skipped = Skipped {
-                pid: None,
                 subject: "process view".into(),
                 reason: "capture file-descriptor reserve exhausted; remaining processes deferred to the next tick"
                     .into(),
@@ -10243,7 +10223,6 @@ fn discover_plan(
                 discovered.note_handles_deferred(*deferred_pid);
             }
             let skipped = Skipped {
-                pid: None,
                 subject: crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT.into(),
                 reason: crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_INITIAL.into(),
             };
@@ -10264,7 +10243,6 @@ fn discover_plan(
                 Ok(id) => id,
                 Err(_) => {
                     let skipped = Skipped {
-                        pid: None,
                         subject: "process view".into(),
                         reason: format!(
                             "capture process-view capacity {max_scan_pids} was exhausted; remaining generations were not scanned"
@@ -10328,7 +10306,6 @@ fn discover_plan(
         }
         if discovered.retain_view_id(view.id()).is_err() {
             let skipped = Skipped {
-                pid: None,
                 subject: "process view".into(),
                 reason: format!(
                     "capture process-view capacity {max_scan_pids} was exhausted; remaining generations were not scanned"
@@ -10460,7 +10437,6 @@ fn discover_plan(
                             .into()
                     };
                     let skipped = Skipped {
-                        pid: None,
                         subject: "process view".into(),
                         reason,
                     };
@@ -10582,7 +10558,6 @@ fn discover_plan(
             .prune_to_live(&live_pids);
         for (pid, _) in newly_demoted {
             discovered.base_counters.object_skips.push(Skipped {
-                pid: None,
                 subject: crate::discovery::scan_pass::demotion_gap_subject(),
                 reason: format!(
                     "pid {pid} had its scan stopped by a capture budget stop on \
@@ -10922,9 +10897,6 @@ fn record_object_skips(
     // reproduce its predecessor. Already-recorded entries keep their
     // positions; a late out-of-order arrival heals with one publish.
     // Tombstoned and newly contradicted gaps stay out, as above.
-    // Merged filers must agree on the subject pid exactly like
-    // `mark_partial_with_pid`: disagreement voids single-pid
-    // attribution while the row itself still deduplicates as before.
     let mut new: Vec<&Skipped> = skips
         .iter()
         .filter(|skip| {
@@ -10936,22 +10908,13 @@ fn record_object_skips(
                 tombstones.insert(key);
                 return false;
             }
-            true
+            !plan.skipped.contains(skip)
         })
         .collect();
     new.sort_by(|a, b| (&a.subject, &a.reason).cmp(&(&b.subject, &b.reason)));
+    new.dedup();
     for skip in new {
-        if let Some(existing) = plan
-            .skipped
-            .iter_mut()
-            .find(|existing| existing.subject == skip.subject && existing.reason == skip.reason)
-        {
-            if existing.pid != skip.pid {
-                existing.pid = None;
-            }
-        } else {
-            plan.skipped.push(skip.clone());
-        }
+        plan.skipped.push(skip.clone());
     }
     plan.modules = modules;
 }
@@ -11121,7 +11084,6 @@ fn discovery_evidence(
 ) -> (render::DiscoveryEvidence, Vec<Skipped>) {
     fn missing_pin_gap(path: &str) -> Skipped {
         Skipped {
-            pid: None,
             subject: PLANNED_OBJECT_WITHOUT_PIN_SUBJECT.into(),
             reason: format!(
                 "planned object '{}' lost its comparable pin before evidence rendered; its calls are unattributed",
@@ -11131,7 +11093,6 @@ fn discovery_evidence(
     }
     fn dropped_slot_gap(path: &str) -> Skipped {
         Skipped {
-            pid: None,
             subject: PLANNED_OBJECT_WITHOUT_PIN_SUBJECT.into(),
             reason: format!(
                 "planned slot object '{}' dropped with its unrenderable module; its calls are unattributed",
@@ -11141,7 +11102,6 @@ fn discovery_evidence(
     }
     fn missing_replacement_gap(fallback: &ManifestFallback) -> Skipped {
         Skipped {
-            pid: None,
             subject: MANIFEST_FALLBACK_WITHOUT_PIN_SUBJECT.into(),
             reason: format!(
                 "manifest {} object {} lost its replacement pin before evidence rendered; the fallback row is unattributed",
@@ -11306,7 +11266,6 @@ fn corroboration_of(counters: &DiscoveryCounters, m: &plan::ModuleSummary) -> Ve
 
 fn skipped_out(s: &Skipped) -> render::SkippedOut {
     render::SkippedOut {
-        pid: None,
         name: s.subject.clone(),
         reason: s.reason.clone(),
     }
@@ -11593,7 +11552,6 @@ pub(crate) fn unreadable_member_skip(
     }
     noise.note_unreadable(pid, detail);
     Some(Skipped {
-        pid: Some(pid),
         subject: UNREADABLE_MEMBER_SUBJECT.into(),
         reason: UNREADABLE_MEMBER_REASON.into(),
     })
@@ -12176,7 +12134,6 @@ fn rebuild_discovered(discovered: &mut Engine) -> Result<()> {
                 // Never-stop: a stale object with no scanned replacement
                 // becomes a gap, not an abort. Siblings continue.
                 let skip = Skipped {
-                    pid: None,
                     subject: stale.path.clone(),
                     reason: format!(
                         "manifest object unavailable: stale manifest object {} ({}) has no scanned replacement",
@@ -12248,7 +12205,6 @@ fn rebuild_discovered(discovered: &mut Engine) -> Result<()> {
                 // missing, or recorded here when reconciliation lost it).
                 if !manifest_skipped_without_replacement {
                     let skip = Skipped {
-                        pid: None,
                         subject: input.path.display().to_string(),
                         reason: "manifest object unavailable: stale manifest module has no bindable scanned replacement"
                             .into(),
@@ -12276,7 +12232,6 @@ fn rebuild_discovered(discovered: &mut Engine) -> Result<()> {
             // (e.g. every object stale without a replacement) skips this
             // manifest with a gap instead of aborting siblings.
             let skip = Skipped {
-                pid: None,
                 subject: input.path.display().to_string(),
                 reason: format!("manifest object unavailable: {error}"),
             };
@@ -12596,7 +12551,6 @@ fn rebuild_discovered(discovered: &mut Engine) -> Result<()> {
     );
     for reason in selection_refusals {
         counters.object_skips.push(Skipped {
-            pid: None,
             subject: "offline interface selection".into(),
             reason,
         });
@@ -12691,7 +12645,6 @@ fn remove_stale_views(discovered: &mut Engine, stale: &[ProcessViewId]) -> Resul
         discovered.release_view_id(view);
         discovered.scan_inputs.remove(&view);
         let skipped = Skipped {
-            pid: None,
             subject: "process view".into(),
             reason: STALE_VIEW_REASON.into(),
         };
@@ -17574,7 +17527,6 @@ impl Engine {
             return;
         }
         let skipped = Skipped {
-            pid: None,
             subject: self.admission_removal_subject().into(),
             reason: "the monotonic removal boundary was unavailable; the descendant gap count is a lower bound".into(),
         };
@@ -17998,41 +17950,12 @@ impl Engine {
 
     #[track_caller]
     fn mark_partial(&mut self, subject: &str, reason: &str) {
-        self.mark_partial_with_pid(subject, reason, None);
-    }
-
-    /// Subject pid for a view-scoped skip, when the view is still
-    /// retained; `None` (fail closed downstream) when it is gone.
-    fn view_pid(&self, view: ProcessViewId) -> Option<u32> {
-        self.views
-            .iter()
-            .find(|candidate| candidate.id() == view)
-            .map(|candidate| candidate.pid())
-    }
-
-    /// `mark_partial` for a skip about exactly one process: the pid
-    /// annotates the row so consumers can classify its owner. Merged
-    /// filers must agree on it; any disagreement (including an
-    /// unknown co-filer) voids single-pid attribution while the row
-    /// itself still deduplicates exactly as before.
-    #[track_caller]
-    fn mark_partial_with_pid(&mut self, subject: &str, reason: &str, pid: Option<u32>) {
         let skipped = Skipped {
-            pid,
             subject: subject.into(),
             reason: reason.into(),
         };
         attribution::note(&skipped);
-        if let Some(existing) = self
-            .counters
-            .object_skips
-            .iter_mut()
-            .find(|existing| **existing == skipped)
-        {
-            if existing.pid != pid {
-                existing.pid = None;
-            }
-        } else {
+        if !self.counters.object_skips.contains(&skipped) {
             self.counters.object_skips.push(skipped);
         }
         // The batch-tail merge folds `object_skips` into the published
@@ -18074,7 +17997,6 @@ impl Engine {
         }
         let reason = format!("pass {pass} dropped: {key}");
         self.dropped_pass_gap = Some(Skipped {
-            pid: None,
             subject: SUBJECT.into(),
             reason: reason.clone(),
         });
@@ -18179,7 +18101,6 @@ impl Engine {
             let pending = tried + deferred.len();
             let noun = if pending == 1 { "process" } else { "processes" };
             skipped.push(Skipped {
-                pid: None,
                 subject: "live discovery tick".into(),
                 reason: format!(
                     "{pending} new {noun} pending; tick admitted {} for deep scanning (tick limit {})",
@@ -20469,7 +20390,6 @@ impl Engine {
                 continue;
             }
             omission_gaps.push(Skipped {
-                pid: None,
                 subject: PLANNED_OBJECT_WITHOUT_PIN_SUBJECT.into(),
                 reason: format!(
                     "planned object '{}' lost its comparable pin before evidence rendered; its calls are unattributed",
@@ -20504,7 +20424,6 @@ impl Engine {
                 continue;
             }
             omission_gaps.push(Skipped {
-                pid: None,
                 subject: PLANNED_OBJECT_WITHOUT_PIN_SUBJECT.into(),
                 reason: format!(
                     "planned object '{}' lost its comparable pin before evidence rendered; its calls are unattributed",
@@ -23472,7 +23391,6 @@ impl Engine {
             let mut observed = table.clone();
             observed.entries.retain(|entry| entry.object == key);
             observed.unpinned.extend(table.entries.iter().filter(|entry| entry.object != key).map(|entry| Skipped {
-                pid: None,
                 subject: entry.name.to_string(),
                 reason: "target belongs to another observed code object; provider ownership is uncertain".to_string(),
             }));
@@ -26911,7 +26829,6 @@ impl Engine {
                 // never silent); the file stays learnable through
                 // ordinary scans.
                 let skip = Skipped {
-                    pid: None,
                     subject: candidate.display_path.clone(),
                     reason: format!("prearm object unavailable: {}", error.problems().join("; ")),
                 };
@@ -29211,11 +29128,7 @@ impl Engine {
             // A maps read can fail on a transient budget or read refusal:
             // named, and skipped so the view is requested again.
             Err(error) => {
-                self.mark_partial_with_pid(
-                    "live manifest getter hook",
-                    &error.to_string(),
-                    self.view_pid(view),
-                );
+                self.mark_partial("live manifest getter hook", &error.to_string());
                 return (false, false, true, false);
             }
         };
@@ -29235,11 +29148,10 @@ impl Engine {
             })
             .collect();
         if !complete {
-            self.mark_partial_with_pid(
+            self.mark_partial(
                 "live manifest getter hook",
                 "a manifest C_GetInterface getter is not hooked in an aggregate capture; \
                  calls reached only through its table are not counted",
-                self.view_pid(view),
             );
         }
         if sites.is_empty() {
@@ -29266,18 +29178,16 @@ impl Engine {
                 return (false, false, true, false);
             }
             Err(GetterNoOwner::NoUniqueContext) => {
-                self.mark_partial_with_pid(
+                self.mark_partial(
                     "live manifest getter hook",
                     "a manifest getter's process had no unique attached loader context",
-                    self.view_pid(view),
                 );
                 return (false, false, false, false);
             }
             Err(GetterNoOwner::LoaderUnidentifiable) => {
-                self.mark_partial_with_pid(
+                self.mark_partial(
                     "live manifest getter hook",
                     "a manifest getter's process loader could not be identified",
-                    self.view_pid(view),
                 );
                 return (false, false, false, false);
             }
@@ -29298,10 +29208,9 @@ impl Engine {
         for (object, file_offset, name) in sites {
             let (Some(abi), Some(hook_id)) = (self.hooks.abi(&name), self.hooks.id(&name)) else {
                 complete = false;
-                self.mark_partial_with_pid(
+                self.mark_partial(
                     "live manifest getter hook",
                     "a manifest getter named no registered export hook",
-                    self.view_pid(view),
                 );
                 continue;
             };
@@ -29377,10 +29286,9 @@ impl Engine {
                     return (false, false, true, false);
                 }
                 _ => {
-                    self.mark_partial_with_pid(
+                    self.mark_partial(
                         "live export hook",
                         "a refreshed provider had no unique attached loader context",
-                        self.view_pid(view),
                     );
                     return (false, false, false, false);
                 }
@@ -30599,7 +30507,6 @@ impl Engine {
             return;
         }
         let announced = Skipped {
-            pid: None,
             subject: TERMINAL_DRAIN_SUBJECT.into(),
             reason: TERMINAL_DRAIN_RETRY_REASON.into(),
         };
@@ -33501,7 +33408,6 @@ impl Engine {
     /// a republish.
     fn file_handles_wait_gap(&mut self) {
         self.note_object_skips(vec![Skipped {
-            pid: None,
             subject: crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT.into(),
             reason: crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE.into(),
         }]);
@@ -34223,7 +34129,6 @@ impl Engine {
                 let left = ordered.len() - index;
                 let noun = if left == 1 { "view" } else { "views" };
                 let record = Skipped {
-                    pid: None,
                     subject: "live discovery tick".into(),
                     reason: format!(
                         "tick deep-scan quantum exhausted; {left} refreshed {noun} deferred to the next tick"
@@ -34276,7 +34181,6 @@ impl Engine {
                 // built (stale loader context): skip it and disclose PARTIAL
                 // instead of aborting the whole capture.
                 let skip = Skipped {
-                    pid: None,
                     subject: format!("process view {}", view_id.0),
                     reason: format!("{failure}: inventory view is no longer retained"),
                 };
@@ -36183,7 +36087,6 @@ impl Engine {
         let mut reserve_tick = crate::fd_budget::FdReserveTick::sample();
         if reserve_tick.is_none() && crate::fd_budget::note_unreadable_reported() {
             skipped.push(Skipped {
-                pid: None,
                 subject: crate::fd_budget::UNREADABLE_SUBJECT.into(),
                 reason: crate::fd_budget::UNREADABLE_REASON.into(),
             });
@@ -36234,7 +36137,6 @@ impl Engine {
                     failed_refresh_pids.insert(deferred_pid);
                 }
                 skipped.push(Skipped {
-                    pid: None,
                     subject: "live discovery tick".into(),
                     reason: "tick deep-scan quantum exhausted; remaining new processes deferred to the next tick"
                         .into(),
@@ -36255,7 +36157,6 @@ impl Engine {
                     failed_refresh_pids.insert(deferred_pid);
                 }
                 skipped.push(Skipped {
-                    pid: None,
                     subject: "live discovery tick".into(),
                     reason: "capture file-descriptor reserve exhausted; remaining new processes deferred to the next tick"
                         .into(),
@@ -36278,7 +36179,6 @@ impl Engine {
                     failed_refresh_pids.insert(deferred_pid);
                 }
                 skipped.push(Skipped {
-                    pid: None,
                     subject: crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT.into(),
                     reason: crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE.into(),
                 });
@@ -36337,7 +36237,6 @@ impl Engine {
                         self.mark_partial(CAPACITY_NO_VICTIM_SUBJECT, CAPACITY_NO_VICTIM_REASON);
                     }
                     skipped.push(Skipped {
-                        pid: None,
                         subject: "process view".into(),
                         reason: format!(
                             "capture process-view capacity {max_scan_pids} was exhausted; remaining generations were not scanned"
@@ -36516,7 +36415,6 @@ impl Engine {
                                 .into()
                         };
                         skipped.push(Skipped {
-                            pid: None,
                             subject: "live discovery tick".into(),
                             reason,
                         });
@@ -36953,7 +36851,6 @@ impl Engine {
         // scheduler publishes the ordinary/reconcile gaps itself.
         if over_cap && max_scan_pids == 0 {
             skipped.push(Skipped {
-                pid: None,
                 subject: scope_label(&self.scope),
                 reason: scan_cap_reason(enumerated, 0, max_scan_pids, true),
             });
@@ -37228,7 +37125,6 @@ impl Engine {
             let pending = admitted.len() + deferred.len();
             let noun = if pending == 1 { "process" } else { "processes" };
             skipped.push(Skipped {
-                pid: None,
                 subject: "live discovery tick".into(),
                 reason: format!(
                     "{pending} new {noun} pending; tick admitted {} for deep scanning (tick limit {max_new_views})",
@@ -37292,7 +37188,6 @@ impl Engine {
         for (view, _, _) in new_views.iter() {
             if !view.still_the_same() {
                 skipped.push(Skipped {
-                    pid: None,
                     subject: "process view".into(),
                     reason: STALE_VIEW_REASON.into(),
                 });
@@ -40057,7 +39952,6 @@ impl Engine {
             facts.scratch_table += 1;
             if let Err(reason) = scratch.add_selection_table(&self.plan, module, targets) {
                 facts.skips.push_back(Skipped {
-                    pid: None,
                     subject: "offline interface selection".into(),
                     reason,
                 });
@@ -40984,7 +40878,6 @@ impl Engine {
                 scratch.add_selection_table(&self.plan, module_id, table.targets.clone())
             {
                 facts.table_skips.push_back(Skipped {
-                    pid: None,
                     subject: "live interface selection".into(),
                     reason,
                 });
@@ -41677,7 +41570,6 @@ impl Engine {
                     ))
                 {
                     self.plan.skipped.push(Skipped {
-                        pid: None,
                         subject: "live discovery evidence".into(),
                         reason: "a late identity collision invalidated prior exact fallback or corroboration evidence"
                             .into(),
@@ -43166,7 +43058,6 @@ impl Engine {
         // gap; the new interval retries with a fresh allowance.
         if self.budget.pass_owner().end_pass().is_some() {
             self.note_object_skips(vec![Skipped {
-                pid: None,
                 subject: WORK_INTERVAL_GAP_SUBJECT.into(),
                 reason: WORK_INTERVAL_GAP_REASON.into(),
             }]);

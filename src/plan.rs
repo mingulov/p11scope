@@ -4034,14 +4034,7 @@ impl AttachPlan {
                     in_use.saturating_sub(retired),
                     retired,
                 );
-                (
-                    *object,
-                    Skipped {
-                        pid: None,
-                        subject,
-                        reason,
-                    },
-                )
+                (*object, Skipped { subject, reason })
             })
             .collect();
 
@@ -4788,7 +4781,6 @@ impl AttachPlan {
             .reason();
             reason.push_str(marker);
             let skipped = Skipped {
-                pid: None,
                 subject: path,
                 reason,
             };
@@ -4864,7 +4856,6 @@ impl AttachPlan {
             });
             reason.push_str(marker);
             let omission = Skipped {
-                pid: None,
                 subject: path,
                 reason,
             };
@@ -6773,7 +6764,6 @@ fn merge(
                 );
                 decisions[position] = Some(AdmissionDecision::Refused {
                     skipped: Skipped {
-                        pid: None,
                         subject: path.to_string(),
                         reason,
                     },
@@ -6889,7 +6879,6 @@ fn merge(
         // it is appended, so start-anchored `N of M` readers still match.
         if let Some((covered, total)) = closure_prefix {
             let prefix = Skipped {
-                pid: None,
                 subject: path.to_string(),
                 reason: format!(
                     "{covered} of {total} template tables attached; calls through the others are not counted (closure_prefix)"
@@ -6910,7 +6899,6 @@ fn merge(
         // exact.
         if let Some((covered, total)) = closure_published_partial {
             let partial = Skipped {
-                pid: None,
                 subject: path.to_string(),
                 reason: format!(
                     "{covered} of {total} template tables attached; calls through the others are not counted (closure_published_only)"
@@ -6937,7 +6925,6 @@ fn merge(
             }
             reason.push_str(" (provider_prefix)");
             let prefix = Skipped {
-                pid: None,
                 subject: path.to_string(),
                 reason,
             };
@@ -6959,7 +6946,6 @@ fn merge(
             }
             reason.push_str(" (provider_partial)");
             let partial = Skipped {
-                pid: None,
                 subject: path.to_string(),
                 reason,
             };
@@ -7182,7 +7168,6 @@ fn merge(
                 let mut holders_map = holding.clone();
                 holders_map.remove(&object);
                 let omission = Skipped {
-                    pid: None,
                     subject: path.to_string(),
                     reason: growth_omission_reason(&GrowthOmission {
                         omitted: omitted.len(),
@@ -7975,7 +7960,6 @@ mod decoded_occurrence_count_tests {
 
     fn skip(subject: &str, reason: &str) -> Skipped {
         Skipped {
-            pid: None,
             subject: subject.into(),
             reason: reason.into(),
         }
@@ -8558,14 +8542,12 @@ fn lower_scanned_with(module: &ReconciledModule, scan_authorized: bool) -> Disco
             }),
         );
         skipped.extend(table.null_entries.iter().map(|name| Skipped {
-            pid: None,
             subject: presented_name(authorized, name).to_string(),
             reason: "null pointer".into(),
         }));
         // Unpinned subjects are the same ordinal labels (reconciliation records
         // them verbatim), so the same gate applies; the reasons keep the facts.
         skipped.extend(table.unpinned.iter().map(|skip| Skipped {
-            pid: None,
             subject: presented_name(authorized, &skip.subject).to_string(),
             reason: skip.reason.clone(),
         }));
@@ -8743,7 +8725,6 @@ fn lower_manifest<'m>(
         entries_seen += 1;
         let mut skip = |reason: String| {
             skipped.push(Skipped {
-                pid: None,
                 subject: name.clone(),
                 reason,
             })
@@ -8877,7 +8858,6 @@ fn lower_manifest<'m>(
         if crate::manifest_input::selection_table_inventory_incomplete(&m.selection_evidence, table)
         {
             selection_gaps.push(Skipped {
-                pid: None,
                 subject: format!("selection table {}", table.id),
                 reason: format!(
                     "partial function inventory; {} words observed",
@@ -8910,7 +8890,6 @@ fn lower_manifest<'m>(
             };
             if let Some(reason) = reason {
                 selection_gaps.push(Skipped {
-                    pid: None,
                     subject: format!("selection table {} ordinal {ordinal}", table.id),
                     reason,
                 });
@@ -8976,7 +8955,6 @@ fn lower_prearm(piece: &PrearmPlanPiece) -> Discovered<'_> {
     }
     for (name, file_offset) in &piece.non_executable {
         skipped.push(Skipped {
-            pid: None,
             subject: name.clone(),
             reason: format!(
                 "{name}+{file_offset:#x} is outside every executable ELF segment; \
@@ -11857,7 +11835,6 @@ pub(crate) mod tests {
         module.forward_verified[0].remove(position);
         if unpinned {
             table.unpinned.push(Skipped {
-                pid: None,
                 subject: entry.name.to_string(),
                 reason: "target not pinned to a comparable object".into(),
             });
@@ -12462,7 +12439,6 @@ pub(crate) mod tests {
         let entry = paired.scanned.tables[1].entries.remove(position);
         paired.entry_objects[1].remove(position);
         paired.scanned.tables[1].unpinned.push(Skipped {
-            pid: None,
             subject: entry.name.to_string(),
             reason: "target not pinned to a comparable object".into(),
         });
@@ -12690,7 +12666,6 @@ pub(crate) mod tests {
         module.entry_objects[0].remove(position);
         module.forward_verified[0].remove(position);
         module.scanned.tables[0].unpinned.push(Skipped {
-            pid: None,
             subject: entry.name.to_string(),
             reason: "target not pinned to a comparable object".into(),
         });
@@ -13565,7 +13540,6 @@ pub(crate) mod tests {
         module.entry_objects[0].remove(position);
         module.forward_verified[0].remove(position);
         table.unpinned.push(Skipped {
-            pid: None,
             subject: entry.name.to_string(),
             reason: "target not pinned to a comparable object".into(),
         });
@@ -18368,7 +18342,6 @@ pub(crate) mod tests {
         assert_eq!(
             rebuilt.modules_skipped,
             [Skipped {
-                pid: None,
                 subject: path.into(),
                 reason: format!(
                     "module needs 2 more; only {MAX_SLOTS} attach slots are available; \
@@ -25397,13 +25370,11 @@ pub(crate) mod tests {
         assert_eq!(plan.retired_slots.len(), 650);
         let mut a = provider_with_tables(60, "/opt/a.so", 1, 60, false);
         a.scanned.tables[0].unpinned = vec![Skipped {
-            pid: None,
             subject: "C_A".into(),
             reason: "holder-a exited".into(),
         }];
         let mut b = provider_with_tables(61, "/opt/b.so", 1, 60, false);
         b.scanned.tables[0].unpinned = vec![Skipped {
-            pid: None,
             subject: "C_B".into(),
             reason: "holder-b exited".into(),
         }];
@@ -27098,7 +27069,6 @@ pub(crate) mod tests {
             .null_entries
             .retain(|name| *name != "C_GetInfo");
         observed.scanned.tables[4].unpinned.push(Skipped {
-            pid: None,
             subject: "C_GetInfo".into(),
             reason: "unmapped".into(),
         });
@@ -27921,7 +27891,6 @@ pub(crate) mod tests {
             .entries
             .iter()
             .map(|_| Skipped {
-                pid: None,
                 subject: P11_KIT.to_string(),
                 reason: "entry target not pinned".to_string(),
             })

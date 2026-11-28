@@ -5482,7 +5482,6 @@ fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> Result<()> 
             crate::render::escape_controls(&error),
         ));
         handoff_gaps.push(render::SkippedOut {
-            pid: None,
             name: HANDOFF_GAP_PROVIDER_IDENTITY.to_string(),
             reason: HANDOFF_REASON_IDENTITY.to_string(),
         });
@@ -5508,7 +5507,6 @@ fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> Result<()> 
                         crate::render::escape_controls(&format!("{error:#}")),
                     ));
                     handoff_gaps.push(render::SkippedOut {
-                        pid: None,
                         name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),
                         reason: HANDOFF_REASON_TAIL_RETIRE.to_string(),
                     });
@@ -5523,7 +5521,6 @@ fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> Result<()> 
                     "p11scope: root_tail_incomplete: cancelled; remaining={remaining}"
                 ));
                 handoff_gaps.push(render::SkippedOut {
-                    pid: None,
                     name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),
                     reason: HANDOFF_REASON_TAIL_CANCELLED.to_string(),
                 });
@@ -5540,7 +5537,6 @@ fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> Result<()> 
                     "p11scope: root_tail_incomplete: deadline; remaining={remaining}"
                 ));
                 handoff_gaps.push(render::SkippedOut {
-                    pid: None,
                     name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),
                     reason: HANDOFF_REASON_TAIL_DEADLINE.to_string(),
                 });
@@ -5552,7 +5548,6 @@ fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> Result<()> 
                     crate::render::escape_controls(&format!("{error:#}")),
                 ));
                 handoff_gaps.push(render::SkippedOut {
-                    pid: None,
                     name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),
                     reason: HANDOFF_REASON_TAIL_DRAIN.to_string(),
                 });
@@ -5578,7 +5573,6 @@ fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> Result<()> 
                             crate::render::escape_controls(&format!("{error:#}")),
                         ));
                         handoff_gaps.push(render::SkippedOut {
-                            pid: None,
                             name: HANDOFF_GAP_EVENTS_DRAIN.to_string(),
                             reason: HANDOFF_REASON_EVENTS_DRAIN.to_string(),
                         });
@@ -5592,7 +5586,6 @@ fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> Result<()> 
                     crate::render::escape_controls(&format!("{error:#}")),
                 ));
                 handoff_gaps.push(render::SkippedOut {
-                    pid: None,
                     name: HANDOFF_GAP_EVENTS_DRAIN.to_string(),
                     reason: HANDOFF_REASON_EVENTS_OPEN.to_string(),
                 });
@@ -5621,7 +5614,6 @@ fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> Result<()> 
                 crate::render::escape_controls(&format!("{error:#}")),
             ));
             handoff_gaps.push(render::SkippedOut {
-                pid: None,
                 name: HANDOFF_GAP_COUNTER_COLLECTION.to_string(),
                 reason: HANDOFF_REASON_COUNTER.to_string(),
             });
@@ -5692,7 +5684,6 @@ fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> Result<()> 
     // carries the step's details. Every drain and read failure above
     // rides beside it, so the verdict stays a concrete gap.
     ev.skipped.push(render::SkippedOut {
-        pid: None,
         name: context.step.to_string(),
         reason: HANDOFF_REASON_STEP_PROFILE.to_string(),
     });
@@ -5907,7 +5898,6 @@ fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Result<()> {
             crate::render::escape_controls(&format!("{error:#}")),
         ));
         handoff_gaps.push(render::SkippedOut {
-            pid: None,
             name: HANDOFF_GAP_RING_LOSS.to_string(),
             reason: HANDOFF_REASON_RING_LOSS.to_string(),
         });
@@ -5952,7 +5942,6 @@ fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Result<()> {
                     crate::render::escape_controls(&format!("{error:#}")),
                 ));
                 handoff_gaps.push(render::SkippedOut {
-                    pid: None,
                     name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),
                     reason: HANDOFF_REASON_TAIL_RETIRE.to_string(),
                 });
@@ -5967,7 +5956,6 @@ fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Result<()> {
                 "p11scope: root_tail_incomplete: cancelled; remaining={remaining}"
             ));
             handoff_gaps.push(render::SkippedOut {
-                pid: None,
                 name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),
                 reason: HANDOFF_REASON_TAIL_CANCELLED.to_string(),
             });
@@ -5984,7 +5972,6 @@ fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Result<()> {
                 "p11scope: root_tail_incomplete: deadline; remaining={remaining}"
             ));
             handoff_gaps.push(render::SkippedOut {
-                pid: None,
                 name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),
                 reason: HANDOFF_REASON_TAIL_DEADLINE.to_string(),
             });
@@ -5996,7 +5983,6 @@ fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Result<()> {
                 crate::render::escape_controls(&format!("{error:#}")),
             ));
             handoff_gaps.push(render::SkippedOut {
-                pid: None,
                 name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),
                 reason: HANDOFF_REASON_TAIL_DRAIN.to_string(),
             });
@@ -6009,7 +5995,6 @@ fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Result<()> {
             crate::render::escape_controls(&format!("{error:#}")),
         ));
         handoff_gaps.push(render::SkippedOut {
-            pid: None,
             name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),
             reason: HANDOFF_REASON_TAIL_DRAIN.to_string(),
         });
@@ -6039,7 +6024,6 @@ fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Result<()> {
                 crate::render::escape_controls(&format!("{error:#}")),
             ));
             handoff_gaps.push(render::SkippedOut {
-                pid: None,
                 name: HANDOFF_GAP_EVENTS_DRAIN.to_string(),
                 reason: HANDOFF_REASON_EVENTS_DRAIN.to_string(),
             });
@@ -6053,7 +6037,6 @@ fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Result<()> {
             crate::render::escape_controls(&error),
         ));
         handoff_gaps.push(render::SkippedOut {
-            pid: None,
             name: HANDOFF_GAP_PROVIDER_IDENTITY.to_string(),
             reason: HANDOFF_REASON_IDENTITY.to_string(),
         });
@@ -6067,7 +6050,6 @@ fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Result<()> {
                 crate::render::escape_controls(&format!("{error:#}")),
             ));
             handoff_gaps.push(render::SkippedOut {
-                pid: None,
                 name: HANDOFF_GAP_COUNTER_COLLECTION.to_string(),
                 reason: HANDOFF_REASON_COUNTER.to_string(),
             });
@@ -6083,7 +6065,6 @@ fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Result<()> {
                 crate::render::escape_controls(&format!("{error:#}")),
             ));
             handoff_gaps.push(render::SkippedOut {
-                pid: None,
                 name: HANDOFF_GAP_KERNEL_EVIDENCE.to_string(),
                 reason: HANDOFF_REASON_KERNEL.to_string(),
             });
@@ -6153,7 +6134,6 @@ fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Result<()> {
     ev.stdout_data_sink = out_file.is_none();
     ev.trace_truncated = remaining == Some(0);
     ev.skipped.push(render::SkippedOut {
-        pid: None,
         name: context.step.to_string(),
         reason: HANDOFF_REASON_STEP_TRACE.to_string(),
     });
@@ -8772,7 +8752,6 @@ fn apply_terminal_ring_outcome(evidence: &mut render::Evidence, outcome: Termina
         }
     };
     evidence.skipped.push(render::SkippedOut {
-        pid: None,
         name: "discovery subject".into(),
         reason: "discovery unavailable".into(),
     });
@@ -11185,7 +11164,6 @@ fn capture_profile(
             .is_some_and(|owned| owned.settlement_unknown);
         if settlement_unknown {
             ev.skipped.push(crate::render::SkippedOut {
-                pid: None,
                 name: "discovery subject".into(),
                 reason: "discovery unavailable".into(),
             });
@@ -11193,7 +11171,6 @@ fn capture_profile(
         }
         if snapshot_error.is_some() {
             ev.skipped.push(crate::render::SkippedOut {
-                pid: None,
                 name: "discovery subject".into(),
                 reason: "discovery unavailable".into(),
             });
@@ -12807,7 +12784,6 @@ fn capture_trace(
                         .is_some_and(|owned| owned.settlement_unknown);
                     if settlement_unknown {
                         evidence.skipped.push(crate::render::SkippedOut {
-                            pid: None,
                             name: "discovery subject".into(),
                             reason: "discovery unavailable".into(),
                         });
@@ -12815,7 +12791,6 @@ fn capture_trace(
                     }
                     if reports_error.is_some() || kernel_error.is_some() {
                         evidence.skipped.push(crate::render::SkippedOut {
-                            pid: None,
                             name: "discovery subject".into(),
                             reason: "discovery unavailable".into(),
                         });
@@ -12825,7 +12800,6 @@ fn capture_trace(
                     // loss report file here.
                     if watch_error.is_some() || loss_error.is_some() {
                         evidence.skipped.push(crate::render::SkippedOut {
-                            pid: None,
                             name: "discovery subject".into(),
                             reason: "discovery unavailable".into(),
                         });
@@ -34072,7 +34046,6 @@ int main(int argc, char **argv) {
         let mut plan = empty_profile_plan_for_test();
         assert!(plan.modules.is_empty());
         plan.skipped.push(Skipped {
-            pid: None,
             subject: "/opt/provider/libx.so".into(),
             reason: "original_file_unproven: kernel witness unavailable: no BTF".into(),
         });
@@ -34092,7 +34065,6 @@ int main(int argc, char **argv) {
         use crate::discovery::scan::Skipped;
         let mut plan = empty_profile_plan_for_test();
         plan.skipped.push(Skipped {
-            pid: None,
             subject: "/opt/provider/libx.so (deleted)".into(),
             reason: "deleted mapping".into(),
         });
@@ -34110,7 +34082,6 @@ int main(int argc, char **argv) {
         use crate::discovery::scan::Skipped;
         let mut plan = empty_profile_plan_for_test();
         plan.skipped.push(Skipped {
-            pid: None,
             subject: "capture discovery".into(),
             reason: crate::discovery::scan::WORK_CEILING_REASON.to_string(),
         });
@@ -34126,7 +34097,6 @@ int main(int argc, char **argv) {
         use crate::discovery::scan::Skipped;
         let mut plan = empty_profile_plan_for_test();
         plan.skipped.push(Skipped {
-            pid: None,
             subject: "capture discovery".into(),
             reason: crate::discovery::scan::WORK_CEILING_REASON.to_string(),
         });
@@ -34148,12 +34118,10 @@ int main(int argc, char **argv) {
         use crate::discovery::scan::Skipped;
         let mut plan = empty_profile_plan_for_test();
         plan.skipped.push(Skipped {
-            pid: None,
             subject: "/opt/provider/libx.so (deleted)".into(),
             reason: "deleted mapping".into(),
         });
         plan.skipped.push(Skipped {
-            pid: None,
             subject: "capture discovery".into(),
             reason: crate::discovery::scan::WORK_CEILING_REASON.to_string(),
         });
@@ -34176,12 +34144,10 @@ int main(int argc, char **argv) {
         use crate::discovery::scan::Skipped;
         let mut plan = empty_profile_plan_for_test();
         plan.skipped.push(Skipped {
-            pid: None,
             subject: "/opt/provider/lib1.so".into(),
             reason: "provider file was not decoded: table decode ceiling reached".into(),
         });
         plan.skipped.push(Skipped {
-            pid: None,
             subject: "table decode".into(),
             reason: "1 provider file was not decoded: table decode ceiling reached".into(),
         });
@@ -34201,7 +34167,6 @@ int main(int argc, char **argv) {
         use crate::discovery::scan::Skipped;
         let mut plan = empty_profile_plan_for_test();
         plan.modules_skipped.push(Skipped {
-            pid: None,
             subject: "/opt/provider/libx.so".into(),
             reason: "whole refusal: needs 12 slots, 4 free".into(),
         });
@@ -34218,12 +34183,10 @@ int main(int argc, char **argv) {
         use crate::discovery::scan::Skipped;
         let mut plan = empty_profile_plan_for_test();
         plan.skipped.push(Skipped {
-            pid: None,
             subject: "/lib/libc.so.6".into(),
             reason: crate::discovery::scan::NO_TABLE_FOUND_MARKER.to_string(),
         });
         plan.skipped.push(Skipped {
-            pid: None,
             subject: "--module /opt/missing.so".into(),
             reason: crate::discovery::scan::HINT_NOT_MAPPED_REASON.to_string(),
         });
@@ -34240,7 +34203,6 @@ int main(int argc, char **argv) {
         use crate::discovery::scan::Skipped;
         let mut plan = empty_profile_plan_for_test();
         plan.modules_skipped.push(Skipped {
-            pid: None,
             subject: "/opt/proxy/libproxy.so".into(),
             reason: "(a proxy closure array is admitted whole, but no table is published yet)"
                 .into(),
@@ -34261,7 +34223,6 @@ int main(int argc, char **argv) {
     fn refused_provider_skips_land_in_json_as_named_gaps() {
         use crate::discovery::scan::Skipped;
         let internal = Skipped {
-            pid: None,
             subject: "/opt/provider/libx.so".into(),
             reason: "original_file_unproven: kernel witness unavailable: no BTF".into(),
         };
@@ -34295,7 +34256,6 @@ int main(int argc, char **argv) {
     fn replaced_files_are_named_on_stderr_lines_bounded_and_escaped() {
         use crate::discovery::scan::{REPLACED_PROVIDER_REASON, Skipped};
         let skip = |subject: &str, reason: &str| Skipped {
-            pid: None,
             subject: subject.into(),
             reason: reason.into(),
         };
@@ -34352,7 +34312,6 @@ int main(int argc, char **argv) {
     fn capture_start_lines_name_replaced_files_whenever_skipped() {
         use crate::discovery::scan::{REPLACED_PROVIDER_REASON, Skipped};
         let skip = |subject: &str, reason: &str| Skipped {
-            pid: None,
             subject: subject.into(),
             reason: reason.into(),
         };

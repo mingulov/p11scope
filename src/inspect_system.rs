@@ -955,7 +955,6 @@ fn collect_members_identity(
             .filter(|member| matches!(member.status, MemberStatus::Unreadable { .. }))
             .count();
         scope_gaps.push(PidGap::scope(Skipped {
-            pid: None,
             subject: crate::process_access::CHECK_NAME.into(),
             reason: crate::process_access::gap_reason(block, Some(unreadable)),
         }));
@@ -2504,7 +2503,6 @@ fn prepare_count_manifests(
         match accepted {
             Ok(manifest) => bound.count_manifests.push(manifest),
             Err(error) => collection.scope_gaps.push(PidGap::scope(Skipped {
-                pid: None,
                 subject: path.display().to_string(),
                 reason: format!("count manifest refused: {error:#}"),
             })),
@@ -2723,7 +2721,6 @@ fn unexamined_maps_gap(pid: u32, count: usize) -> PidGap {
     PidGap::member(
         pid,
         Skipped {
-            pid: None,
             subject: "maps attribution".into(),
             reason: format!(
                 "maps {count} shared object{} no deep scan examined this pass; {} may be \
@@ -3130,7 +3127,6 @@ fn assemble(
     if let Some(attributed) = &attributed {
         for object in &attributed.refused {
             gaps.push(PidGap::scope(Skipped {
-                pid: None,
                 subject: aggregate.summary(object.object).map_or_else(
                     || "maps attribution".to_string(),
                     |pin| pin.path.to_string(),
@@ -3140,7 +3136,6 @@ fn assemble(
         }
         for (object, reason) in &attributed.changed {
             gaps.push(PidGap::scope(Skipped {
-                pid: None,
                 subject: aggregate.summary(*object).map_or_else(
                     || "maps attribution".to_string(),
                     |pin| pin.path.to_string(),
@@ -3164,7 +3159,6 @@ fn assemble(
             gaps.push(PidGap::member(
                 *pid,
                 Skipped {
-                    pid: None,
                     subject: "maps attribution".into(),
                     reason: "had no maps snapshot this pass; its mappings were never examined"
                         .into(),
@@ -3177,7 +3171,6 @@ fn assemble(
                 .map(|(loss, count)| format!("{count} {}", loss.label()))
                 .collect();
             gaps.push(PidGap::scope(Skipped {
-                pid: None,
                 subject: "maps attribution".into(),
                 reason: format!(
                     "processes mapping pinned provider objects were not attributed to them: {} \
@@ -3226,7 +3219,6 @@ fn assemble(
             }
         }
         gaps.push(PidGap::scope(Skipped {
-            pid: None,
             subject: "discovery capped".into(),
             reason,
         }));
@@ -3417,7 +3409,6 @@ fn kernel_thread_absence_note(absences: u64) -> Option<PidGap> {
         format!("{absences} processes examined are kernel threads with no user memory to scan")
     };
     Some(PidGap::scope(Skipped {
-        pid: None,
         subject: "kernel threads".into(),
         reason,
     }))
@@ -6239,7 +6230,6 @@ mod tests {
             }
         }
         let confined = vec![super::PidGap::scope(super::Skipped {
-            pid: None,
             subject: crate::process_access::CHECK_NAME.into(),
             reason: "confinement (the named gap carries the label)".into(),
         })];
@@ -8160,7 +8150,6 @@ int main(int argc, char **argv) {
                 let outcome = ScanOutcome::Scanned {
                     modules: Vec::new(),
                     skipped: vec![Skipped {
-                        pid: None,
                         subject: "/opt/p11.so".into(),
                         reason,
                     }],
@@ -8209,7 +8198,6 @@ int main(int argc, char **argv) {
                 scan_member_application_with(&mut ProcessViewImageReader::new(&view), |_| {
                     let mut row = member(view.pid());
                     let skipped = Skipped {
-                        pid: None,
                         subject: "capture discovery".into(),
                         reason:
                             "memory scan refused: initial mapping validation unavailable: denied"
@@ -9903,7 +9891,6 @@ int main(int argc, char **argv) {
             cap_hit: false,
             members: Vec::new(),
             scope_gaps: vec![PidGap::scope(Skipped {
-                pid: None,
                 subject: "system".into(),
                 reason: "/proc could not be listed (os error 5); no process was discovered".into(),
             })],
@@ -9925,7 +9912,6 @@ int main(int argc, char **argv) {
             PidGap::generic_member(
                 pid,
                 Skipped {
-                    pid: None,
                     subject: "process view".into(),
                     reason: "a process in scope could not be retained or scanned before it \
                              changed; a provider only that generation mapped was never discovered"
@@ -9940,7 +9926,6 @@ int main(int argc, char **argv) {
                 PidGap::member(
                     7,
                     Skipped {
-                        pid: None,
                         subject: "/opt/a.so".into(),
                         reason: "identity_mismatch: mapping (8:1, 5) != opened (8:1, 6)".into(),
                     },
@@ -9948,7 +9933,6 @@ int main(int argc, char **argv) {
                 PidGap::member(
                     9,
                     Skipped {
-                        pid: None,
                         subject: "/opt/b.so".into(),
                         reason: "no function table was found in its file-backed data".into(),
                     },
@@ -9957,7 +9941,6 @@ int main(int argc, char **argv) {
                 PidGap::member(
                     9,
                     Skipped {
-                        pid: None,
                         subject: "/opt/b.so".into(),
                         reason: "no function table was found in its file-backed data".into(),
                     },
@@ -10786,7 +10769,6 @@ int main(int argc, char **argv) {
             catalog.skipped.push(PidGap::member(
                 pid,
                 Skipped {
-                    pid: None,
                     subject: format!("/proc/{pid}/root/usr/lib/big.so"),
                     reason: format!("too_large ({size} bytes; per-object cap is 536870912)"),
                 },
@@ -10795,7 +10777,6 @@ int main(int argc, char **argv) {
         catalog.skipped.push(PidGap::member(
             23,
             Skipped {
-                pid: None,
                 subject: "/proc/23/root/usr/lib/huge.so".into(),
                 reason: "object is 607976096 bytes; limit is 536870912".into(),
             },
@@ -10830,7 +10811,6 @@ int main(int argc, char **argv) {
             catalog.skipped.push(PidGap::member(
                 pid,
                 Skipped {
-                    pid: None,
                     subject: subject.into(),
                     reason: foreign.into(),
                 },
@@ -10839,7 +10819,6 @@ int main(int argc, char **argv) {
         catalog.skipped.push(PidGap::member(
             31,
             Skipped {
-                pid: None,
                 subject: "/lib/big.so".into(),
                 reason: "object is 578755480 bytes; limit is 536870912".into(),
             },
@@ -10877,7 +10856,6 @@ int main(int argc, char **argv) {
                 catalog.skipped.push(PidGap::member(
                     pid,
                     Skipped {
-                        pid: None,
                         subject: format!("/proc/{pid}/root/usr/lib/object{index}.so"),
                         reason: "opening object within retained target root: No such file or \
                              directory (os error 2)"
@@ -10919,7 +10897,6 @@ int main(int argc, char **argv) {
                 catalog.skipped.push(PidGap::member(
                     pid,
                     Skipped {
-                        pid: None,
                         subject: format!("/proc/{pid}/root/usr/lib/object{index}.so"),
                         reason: "opening object within retained target root: No such file or \\
                              directory (os error 2)"
@@ -10952,7 +10929,6 @@ int main(int argc, char **argv) {
                 catalog.notes.push(PidGap::member(
                     pid,
                     Skipped {
-                        pid: None,
                         subject: format!("/usr/lib/object{index}.so (deleted)"),
                         reason: "deleted mapping".into(),
                     },
@@ -11088,7 +11064,6 @@ int main(int argc, char **argv) {
         catalog.skipped.push(PidGap::member(
             7,
             Skipped {
-                pid: None,
                 subject: "/opt/a.so".into(),
                 reason: "identity_mismatch: mapping (8:1, 5) != opened (8:1, 6)".into(),
             },
@@ -11180,7 +11155,6 @@ int main(int argc, char **argv) {
         catalog.skipped.push(PidGap::member(
             700,
             Skipped {
-                pid: None,
                 subject: "/opt/lib.so".into(),
                 reason: "opening object within retained target root: No such process".into(),
             },
@@ -11188,7 +11162,6 @@ int main(int argc, char **argv) {
         catalog.notes.push(PidGap::member(
             800,
             Skipped {
-                pid: None,
                 subject: "/opt/lib.so".into(),
                 reason: "deleted mapping".into(),
             },
@@ -13234,7 +13207,6 @@ mod bind_collection_strict_tests {
             PidGap::member(
                 7,
                 Skipped {
-                    pid: None,
                     subject: subject.into(),
                     reason: format!("{marker_path}{suffix}"),
                 },
@@ -13264,7 +13236,6 @@ mod bind_collection_strict_tests {
         let gaps = vec![PidGap::member(
             9,
             Skipped {
-                pid: None,
                 subject: "/opt/b.so".into(),
                 reason: no_table_found_reason("/opt/b.so", false),
             },

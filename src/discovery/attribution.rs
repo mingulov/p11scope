@@ -146,7 +146,6 @@ mod tests {
 
     fn skip(subject: &str, reason: &str) -> Skipped {
         Skipped {
-            pid: None,
             subject: subject.into(),
             reason: reason.into(),
         }

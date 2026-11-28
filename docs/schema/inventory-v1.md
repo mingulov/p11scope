@@ -1626,9 +1626,11 @@ when Task 7 content is present, in default inventory as well as under
   only) names section refusals: `info_aliased_endpoint` (an
   endpoint whose slot set is not exactly one info function keeps
   its usage entry), `info_return_deferred` (an EMFILE-deferred info
-  return link), `info_caller_unavailable` (a refused row whose
-  caller identity the return could not obtain),
-  `mechanism_info_refused` (the 128-row per-slot cap),
+  return link), `info_return_refused_hazard` (an info return
+  refused on a uretprobe-hazardous or unproven kernel — the
+  endpoint keeps its usage entry), `info_caller_unavailable`
+  (a refused row whose caller identity the return could not
+  obtain), `mechanism_info_refused` (the 128-row per-slot cap),
   `info_token_rows_refused` / `info_mechanism_rows_refused`
   (the run-wide row caps) and `info_token_departed_folded` /
   `info_mechanism_departed_folded` (departed-caller folding).

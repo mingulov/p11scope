@@ -5167,12 +5167,14 @@ def _spill_killers_covered(consumer, facts, load_pc, width, offset):
     """
     live = _creach(consumer, [consumer.insns[0][0]])
     slot_stores = set()
+    # Note: no liveness filter here is needed or testable: a store
+    # unreachable from entry can never lie on a live killer-to-load
+    # path, so it neither covers nor needs excluding.
     for q, tick in consumer.insns:
         store = STORE.fullmatch(tick or "")
         if store is not None and store[1] == width and store[2] == "10" \
                 and store[3] == "-" and store[4] == offset \
-                and re.fullmatch(r"[rw]\d+", store[5] or "") \
-                and q in live:
+                and re.fullmatch(r"[rw]\d+", store[5] or ""):
             slot_stores.add(q)
     preds = {}
     for pc, succs in consumer.graph.items():

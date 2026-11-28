@@ -2361,6 +2361,70 @@ class SwitchProofModelTests(unittest.TestCase):
                                 ("event_slot",): ("constant", 1)})
         self.assertNotIn(("event_slot",), facts[1])
 
+    def test_central_listed_walk_clears(self):
+        """Central model refines absent effect args with full facts."""
+        consumer = caller_of(
+            "r6 = 0x5",
+            "r6 += r7",
+            "r5 = r6",
+            "call -0x1",
+            "exit",
+            calls={3: "_RNv_13p11scope_ebpf17async_get_id_fact"},
+        )
+        facts = consumer.facts()
+        stack, _ = CHECKER["_call_write_effects"](
+            consumer, facts.get(3, {}), 3, facts)
+        self.assertEqual(stack, "clean")
+
+    def test_slot_preserve_refuses_unlisted_frame_call(self):
+        """Slot preservation refuses unlisted frame-arg calls."""
+        consumer = caller_of(
+            "r2 = 0x5",
+            "*(u64 *)(r10 - 0x8) = r2",
+            "r1 = r10",
+            "r1 += -0x10",
+            "call -0x1",
+            "r2 = *(u64 *)(r10 - 0x8)",
+            "exit",
+            calls={4: "synth_other"},
+        )
+        facts = consumer.facts()
+        self.assertFalse(CHECKER["_slot_calls_preserve"](
+            consumer, facts, -8, 1, 5))
+
+    def test_slot_preserve_allows_clean_call(self):
+        """Slot preservation allows allowlisted calls."""
+        consumer = caller_of(
+            "r2 = 0x5",
+            "*(u64 *)(r10 - 0x8) = r2",
+            "85 00 00 00 01 00 00 00 call 0x1",
+            "r2 = *(u64 *)(r10 - 0x8)",
+            "exit",
+        )
+        facts = consumer.facts()
+        self.assertTrue(CHECKER["_slot_calls_preserve"](
+            consumer, facts, -8, 1, 3))
+
+    def test_spill_kill_check_uses_walk(self):
+        """Kill-check clears listed calls with walk-clean args."""
+        consumer = caller_of(
+            "r1 = r10",
+            "r1 += r4",
+            "*(u64 *)(r10 - 0x8) = r1",
+            "r6 = 0x5",
+            "r6 += r7",
+            "r5 = r6",
+            "call -0x1",
+            "r2 = *(u64 *)(r10 - 0x8)",
+            "exit",
+            calls={6: "_RNv_13p11scope_ebpf17async_get_id_fact"},
+        )
+        facts = consumer.facts()
+        arms = CHECKER["_classify_arms"](consumer, facts, "r2", 8, {}, 0,
+                                         frozenset(), True)
+        self.assertEqual(
+            CHECKER["_resolve_cycles"](arms), (("stack",),))
+
     def test_gated_call_unresolved_internal_clobbers(self):
         """An unresolvable internal edge clobbers."""
         consumer = consumer_of(

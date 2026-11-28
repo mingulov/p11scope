@@ -369,6 +369,57 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                 self.assertNotIn(("owned_word", 77, 0, 8), after,
                                  f"{target} kept row content")
 
+    def test_overlapping_write_kills_aliased_begin_rows(self):
+        # Call-site tokens are not disjointness: a write through
+        # one token kills overlapping words of every token's row
+        # (same runtime row reachable through get and the rest).
+        # Disjointness comes only from exact row-relative
+        # intervals on one resolved base.
+        made = consumer("_OwnedCaller", "call -0x1",
+                        {1: "p11_capture_async_target"}, helper=False)
+        state = {("owned_word", 100, 0x100, 4): ("scalar", 6, 32),
+                 ("owned_word", 100, 0, 8): ("scalar", 6, 64),
+                 "r2": ("owned", 200, 0), "r10": ("stack", 0)}
+        after = made.step(1, state)
+        self.assertNotIn(("owned_word", 100, 0x100, 4), after,
+                         "aliased row survived an overlapping write")
+        self.assertIn(("owned_word", 100, 0, 8), after,
+                      "row-relative disjoint word died")
+
+    def test_gated_word_ignores_call_site_tokens(self):
+        # The gated-word verdict never skips an overlapping
+        # interval for token inequality.
+        verdict = CHECKER["_gated_owned_verdict"](
+            ("forget", frozenset({(0x100, 0x104)})), 7, "synth", None)
+        self.assertTrue(verdict[0], "gated overlap did not clobber")
+        self.assertTrue(
+            any("gated word" in why for why in verdict[1]),
+            f"untyped refusal: {verdict[1]}")
+
+    def test_unlisted_scalar_args_kill_everything_reachable(self):
+        # Unlisted/unresolved callees kill all reachable facts
+        # whatever their argument types: scalar arguments do not
+        # prove an unanalysed callee cannot reach rows (map
+        # globals). Only listed callees get less.
+        for target in ("never_listed_xyz", ""):
+            with self.subTest(target=target or "unresolved"):
+                made = consumer("_SeedCaller", "call -0x1",
+                                {1: target} if target else {},
+                                helper=False)
+                state = {("stack", -64, 8): ("constant", 1),
+                         ("owned_word", 77, 0, 8): ("scalar", 6, 64),
+                         ("event_slot",): ("low", ("uprobe", "synth")),
+                         "r1": ("constant", 0), "r2": ("constant", 0),
+                         "r3": ("constant", 0), "r4": ("constant", 0),
+                         "r5": ("constant", 0), "r10": ("stack", 0)}
+                after = made.step(1, state)
+                self.assertNotIn(("stack", -64, 8), after,
+                                 f"{target}: scalar args kept stack")
+                self.assertNotIn(("owned_word", 77, 0, 8), after,
+                                 f"{target}: scalar args kept owned")
+                self.assertNotIn(("event_slot",), after,
+                                 f"{target}: scalar args kept event")
+
     def test_pure_and_resolved_shapes_keep_facts(self):
         # Controls: the fail-closed model keeps what it proves
         # disjoint (map lookup results, resolved memset footprints,

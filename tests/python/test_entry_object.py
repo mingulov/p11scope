@@ -4049,40 +4049,45 @@ class CentralEffectSoundnessTests(unittest.TestCase):
                           "p11_entry_template", "p11_entry_template_pair",
                           "p11_entry_template_types"]}
 
-    def test_no_frame_or_owned_pointers_escape_to_maps(self):
-        """Map-update values and ring payloads carry no live pointers.
+    def test_escape_inventory_is_non_vacuous_with_control(self):
+        """Pointer-escape inventory scans real sites, with control.
 
-        Stolen-pointer closure for scalar-arg clean verdicts: a
-        frame, owned, or event pointer stored into a map (or
-        emitted to the ring) could be loaded back by a callee and
-        written through, defeating clean. Every map-update value
-        and ringbuf-output payload on live entry paths is scanned
-        (frame-sized bound) for resident pointer facts.
+        Every map-update value and ringbuf-output payload on
+        live entry call paths (transitively through internal
+        callees) is inventoried: value words proven clean,
+        words holding live pointers, and payloads that cannot
+        be proven pointer-free (unresolved map values, absent
+        words with reaching stores) are typed refusals, never
+        silent skips. Dead words (absent with no reaching
+        store) are counted, not skipped silently. The site
+        inventory is pinned nonzero, and a positive control (a
+        frame pointer stored into a real value buffer) must be
+        flagged.
         """
         self.assertTrue(OBJECTS, "escape scan needs paired objects")
-        for variant, names in self.ENTRIES.items():
-            for name in names:
-                consumer, initial, _, _ = consumer_case(variant, name)
-                facts = consumer.facts(initial)
-                for pc, text in consumer.insns:
-                    if pc not in consumer.helper:
-                        continue
-                    if text == "call 0x2":
-                        ptr = facts.get(pc, {}).get("r3")
-                    elif text == "call 0x82":
-                        ptr = facts.get(pc, {}).get("r2")
-                    else:
-                        continue
-                    if ptr is None or ptr[0] != "stack":
-                        continue
-                    for off in range(0, 512, 8):
-                        word = CHECKER["stack_read"](
-                            facts.get(pc, {}), ptr, 8, off)
-                        self.assertTrue(
-                            word is None or word[0] not in (
-                                "stack", "rsp", "owned", "event"),
-                            f"{variant} {name}@{pc}: pointer {word} "
-                            f"escapes to a map/ring at +{off:#x}")
+        site_key = lambda site: (site[0], site[1], site[2])
+        for variant in ("default", "unsafe"):
+            names = self.ENTRIES[variant]
+            sites, clean, pointers, unresolved, dead = CHECKER[
+                "escape_inventory"](OBJECTS[variant], names)
+            with self.subTest(variant=variant):
+                self.assertTrue(sites, "escape inventory scanned 0 sites")
+                self.assertEqual(
+                    sorted(map(site_key, sites)), ["placeholder-site"],
+                    "escape site inventory drift")
+                self.assertEqual(pointers, [], f"pointer escape: {pointers}")
+                self.assertEqual(
+                    unresolved, [], f"unresolved payloads: {unresolved}")
+        with self.subTest(control="seeded escape flagged"):
+            mutated = mutate(
+                OBJECTS["default"], "p11_instance_entry", 14289,
+                "*(u64 *)(r10 - 0x40) = r1", "*(u64 *)(r10 - 0x40) = r10")
+            sites, _, pointers, _, _ = CHECKER["escape_inventory"](
+                mutated, ["p11_entry"])
+            self.assertTrue(
+                [(caller, pc) for caller, pc, _, _ in pointers
+                 if caller == "p11_instance_entry" and pc == 14339],
+                f"seeded escape not flagged: sites={sites} pointers={pointers}")
 
     def test_listed_callees_write_no_start_transitively(self):
         """Listed callees perform no transitive START overwrite.

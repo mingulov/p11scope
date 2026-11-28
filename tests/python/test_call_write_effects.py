@@ -172,6 +172,29 @@ class TestCentralCallWriteEffects(unittest.TestCase):
         self.assertNotIn(("event_user_type",), after,
                          "call 0x71 into the event region kept user_type")
 
+    def test_tail_boundary_keeps_event_slot(self):
+        # Tail fills state their effect in the central model (writes
+        # at/above the tail boundary never hit the slot word); the
+        # boundary itself stays a hard proof obligation.
+        with self.subTest(boundary="met"):
+            made = consumer("_ReturnCaller", "call -0x1",
+                            {1: "x_object_tail_fill"}, helper=False)
+            state = {("event_slot",): ("low", ("uprobe", "synth")),
+                     ("event_user_type",): ("retained", 0x38, 32),
+                     "r1": ("event", 0x170), "r10": ("stack", 0)}
+            after = made.step(1, state)
+            self.assertIn(("event_slot",), after,
+                          "tail fill killed the slot it preserves")
+            self.assertIn(("event_user_type",), after,
+                          "tail fill killed the user type it preserves")
+        with self.subTest(boundary="missed"):
+            made = consumer("_ReturnCaller", "call -0x1",
+                            {1: "x_object_tail_fill"}, helper=False)
+            state = {("event_slot",): ("low", ("uprobe", "synth")),
+                     "r1": ("event", 0), "r10": ("stack", 0)}
+            with self.assertRaisesRegex(RuntimeError, "tail output boundary"):
+                made.step(1, state)
+
     def test_pure_and_resolved_shapes_keep_facts(self):
         # Controls: the fail-closed model keeps what it proves
         # disjoint (map lookup results, resolved memset footprints,

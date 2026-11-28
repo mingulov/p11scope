@@ -305,108 +305,321 @@ _STACK_CLEAN_HELPERS = frozenset({
 })
 
 
-def _call_write_effects(consumer, state, pc, facts=None):
-    """(stack, event) caller-memory write effects of the call at pc.
+# Runtime byte counts above this scale are unknown size (fail
+# closed); table widths are audited constants and never checked
+# against it. Matches the forget-all default scale.
+_EFFECT_SIZE_CAP = 0x1000
 
-    Each side is "clean" (proven to write nothing there),
-    ("forget", frozenset((lo, hi))) with resolved absolute byte
-    intervals, or "unknown" (may write anywhere: forget
-    everything there). The single model consumed by transfer,
-    spill recovery (via canary replay) and slot preservation.
-    Helper calls: allowlisted IDs are clean; buffer helpers
-    with a fully resolved destination and constant size forget
-    exactly that footprint, and every other ID (or unresolved
-    buffer) is unknown in both domains. Internal calls: memset
-    resolves its
-    length operand (unknown length or base fails closed; no
-    size cap is guessed); audited _CALLEE_GATED_FOOTPRINT (first)
-    and _CALLEE_BOUNDS effects resolve per effect against the
-    state (dynamic or unresolvable frame/event extent fails
-    closed; non-frame bases are disjoint); absent effect args
-    fail closed on stack unless full facts plus
-    _may_hold_stack_ptr clear them. Unlisted targets (and
-    unresolved calls) fail closed on stack iff any argument may
-    address the frame — present stack fact, or absent fact
-    failing closed (transfer passes no facts map; analysis with
-    full facts refines absent args through _may_hold_stack_ptr,
-    same fail-closed direction). Event-absent args keep the
-    historical present-only rule throughout (residual: no
-    established walk).
+# Event-region bytes carrying the return-side user-type word.
+_EVENT_USER_TYPE_REGION = (0x70, 0x74)
+
+
+def _call_write_effects(consumer, state, pc, facts=None, bounds=None):
+    """(stack, event, owned) caller-memory write effects of the call at pc.
+
+    THE single call-effect model: every analysis that consumes
+    memory facts (transfers, spill recovery, slot preservation,
+    the gated-word gate) routes through here, and no other
+    function computes call effects. Each side is "clean" (proven
+    to write nothing there), ("forget", frozenset((lo, hi)))
+    with resolved absolute byte intervals (owned intervals carry
+    their row: (begin, lo, hi)), or "unknown" (may write
+    anywhere: forget everything there). The DEFAULT at every
+    helper call and every BPF-to-BPF call kills all memory facts
+    the callee could reach; only a callee on the central
+    allowlist, with its effect stated here and pinned by a test,
+    keeps facts.
+    Helper calls: allowlisted IDs write no caller stack; map
+    writers (0x2/0x3) may still write owned rows, so they are
+    owned-unknown, while the other allowlisted IDs are
+    owned-clean. Buffer helpers invalidate ALL stack provenance
+    (loop rule, even fully resolved); their event side stays
+    clean only for a resolved non-event destination, and their
+    owned side resolves per effect. Every other ID is unknown
+    everywhere. A ring reserve into EVENTS resets event tracking.
+    Internal calls: memset resolves its length operand against
+    its destination domain (unknown size or base fails closed);
+    return-side tail fills with their boundary destination
+    stated here keep the slot word; audited
+    _CALLEE_GATED_FOOTPRINT (first) and _CALLEE_BOUNDS effects
+    resolve per effect against the state; closed-summarized
+    callees resolve their stated output (no output means the
+    closure proof showed no caller-memory write at all).
+    Unlisted targets (and unresolved calls) fail closed on a
+    domain iff any argument may address it. Absent effect args
+    fail closed on every domain (transfers pass no facts map;
+    analyses with full facts refine absent stack/owned args
+    through the may-hold walks, same fail-closed direction;
+    event has no established walk and always fails closed).
+    Sizes: a positive constant at or below a page resolves
+    precisely; zero, negative, huge, or non-constant sizes are
+    unknown size. Result-typed bases (unresolved maps) may be
+    START, so they are owned-unknown; entry-context arg bases
+    are owned-unknown while context-0 is clean. Disjoint-domain
+    and dead-scalar bases reuse the established gated tag sets.
     """
     text = consumer.text.get(pc, "") or ""
+    if bounds is None:
+        bounds = _CALLEE_BOUNDS
     if pc in consumer.helper:
-        if text in _STACK_CLEAN_HELPERS:
-            return ("clean", "clean")
-        if text in _BUFFER_HELPERS:
-            # A fully resolved buffer footprint (exact stack
-            # destination and constant size) forgets precisely,
-            # the same exactness the plain-store rule requires;
-            # anything else fails closed. Buffer IDs are never
-            # allowlisted.
-            base, size = state.get("r1"), state.get("r2")
-            if base is not None and base[0] == "stack" \
-                    and size is not None and size[0] == "constant":
-                return (("forget", frozenset({(base[1], base[1] + size[1])})),
-                        "clean")
-        return ("unknown", "unknown")
+        return _helper_write_effects(consumer, state, pc, text, facts)
     target = consumer.calls.get(pc, "")
     if target == "memset":
-        base, size = state.get("r1"), state.get("r3")
-        if base is None:
-            return ("unknown", "unknown")
-        if base[0] == "stack":
-            if size is not None and size[0] == "constant":
-                return (("forget", frozenset({(base[1], base[1] + size[1])})),
-                        "clean")
-            return ("unknown", "clean")
-        if base[0] == "event":
-            if size is not None and size[0] == "constant":
-                return ("clean",
-                        ("forget", frozenset({(base[1], base[1] + size[1])})))
-            return ("clean", "unknown")
-        return ("clean", "clean")
+        return _memset_write_effects(state)
+    tail = getattr(consumer, "tail_boundary", None)
+    if tail is not None and any(target.endswith(suffix) for suffix in (
+            "object_tail_fill", "object_emit_find",
+            "object_emit_get_attributes")) and state.get("r1") == tail:
+        # Writes at/above the tail boundary never reach the slot
+        # word ([0x68, 0x6c)) or the user-type word ([0x70,
+        # 0x74)), whatever the dynamic extent; the boundary
+        # itself stays a hard proof obligation at the call site.
+        return ("clean", "clean", "clean")
     key = _normalize_callee(target) if target else None
-    bounds = _CALLEE_GATED_FOOTPRINT.get(key) if key else None
-    if bounds is None and key:
-        bounds = _CALLEE_BOUNDS.get(key)
-    if bounds is not None:
-        stack_unknown = event_unknown = False
-        stack_iv, event_iv = set(), set()
-        for arg, lo, hi in bounds:
-            fact = state.get(arg)
-            if fact is None:
-                # Absent effect arg: stack fails closed unless the
-                # provenance walk clears it; event keeps the
-                # historical present-only rule (residual).
-                if facts is None or _may_hold_stack_ptr(consumer, facts, arg, pc):
-                    stack_unknown = True
-            elif fact[0] == "stack":
-                if hi is None:
-                    stack_unknown = True
-                else:
-                    stack_iv.add((fact[1] + lo, fact[1] + hi))
-            elif fact[0] == "event":
-                if hi is None:
-                    event_unknown = True
-                else:
-                    event_iv.add((fact[1] + lo, fact[1] + hi))
-        stack = "unknown" if stack_unknown else (
-            ("forget", frozenset(stack_iv)) if stack_iv else "clean")
-        event = "unknown" if event_unknown else (
-            ("forget", frozenset(event_iv)) if event_iv else "clean")
-        return (stack, event)
-    stack_unknown = event_unknown = False
+    effects = _CALLEE_GATED_FOOTPRINT.get(key) if key else None
+    if effects is None and key:
+        effects = bounds.get(key)
+    if effects is not None:
+        return _listed_write_effects(consumer, state, pc, facts, effects)
+    summary = getattr(consumer, "closed_callees", {}).get(target)
+    if summary is not None:
+        return _closed_write_effects(consumer, state, pc, facts, summary)
+    return _unlisted_write_effects(consumer, state, pc, facts)
+
+
+def _effect_size_valid(size):
+    """Whether a runtime byte count resolves precisely.
+
+    Positive constants at or below a page are exact; zero,
+    negative, huge, or non-constant sizes are unknown size and
+    fail closed. Table widths are audited constants, not runtime
+    sizes, and never reach this check.
+    """
+    return (size is not None and size[0] == "constant"
+            and 0 < size[1] <= _EFFECT_SIZE_CAP)
+
+
+def _resolve_effect_base(fact):
+    """Domain routing for one resolved effect base.
+
+    Returns (domain, base) where domain is "stack", "event",
+    "owned", "clean" (proven disjoint or dead), or "unknown"
+    (may address any domain). Owned bases carry (begin, off);
+    stack/event bases carry their absolute offset.
+    """
+    tag = fact[0]
+    if tag == "stack":
+        return ("stack", fact[1])
+    if tag == "rsp":
+        return ("stack", fact[2])
+    if tag == "event":
+        return ("event", fact[1])
+    if tag == "owned":
+        return ("owned", (fact[1], fact[2]))
+    if tag == "context":
+        # Context-0 is the BPF context itself, never a row; other
+        # entry-arg bases may be caller-passed rows.
+        return ("clean", None) if _decode_arg_num(fact) == 0 else ("owned", None)
+    if tag == "result":
+        # An unresolved map value may be START.
+        return ("owned", None)
+    if tag in _GATED_CLEANMAP_FACTS or tag in _GATED_SCALAR_FACTS:
+        return ("clean", None)
+    return ("unknown", None)
+
+
+def _resolve_effect(fact, lo, hi):
+    """Per-domain verdicts for one (base, lo, hi) effect.
+
+    Returns (stack, event, owned) verdicts where each is "clean",
+    ("forget", frozenset(intervals)), or "unknown". Dynamic
+    extents (hi None) fail the target domain closed; unknown
+    bases fail every domain closed.
+    """
+    domain, base = _resolve_effect_base(fact)
+    if domain == "clean":
+        return ("clean", "clean", "clean")
+    if domain == "unknown":
+        return ("unknown", "unknown", "unknown")
+    if domain == "owned" and base is None:
+        return ("clean", "clean", "unknown")
+    if hi is None:
+        verdict = "unknown"
+    else:
+        verdict = ("forget", frozenset(
+            {(base + lo, base + hi)} if domain != "owned"
+            else {(base[0], base[1] + lo, base[1] + hi)}))
+    if domain == "stack":
+        return (verdict, "clean", "clean")
+    if domain == "event":
+        return ("clean", verdict, "clean")
+    return ("clean", "clean", verdict)
+
+
+def _join_effects(parts):
+    """Join per-effect verdicts into one (stack, event, owned) verdict."""
+    sides = []
+    for index in range(3):
+        unknown = any(part[index] == "unknown" for part in parts)
+        if unknown:
+            sides.append("unknown")
+            continue
+        intervals = frozenset().union(
+            *(part[index][1] for part in parts
+              if part[index] != "clean"))
+        sides.append(("forget", intervals) if intervals else "clean")
+    return tuple(sides)
+
+
+def _absent_arg_effects(consumer, facts, arg, pc):
+    """Fail-closed verdicts for an absent effect argument.
+
+    Without a facts map every domain fails closed. With full
+    facts the stack/owned may-hold walks may clear their domain
+    (same fail-closed direction); event has no established walk
+    and always fails closed.
+    """
+    stack = "clean" if facts is not None and not _may_hold_stack_ptr(
+        consumer, facts, arg, pc) else "unknown"
+    owned = "clean" if facts is not None and not _may_hold_owned(
+        consumer, facts, arg, pc, None) else "unknown"
+    return (stack, "unknown", owned)
+
+
+def _listed_write_effects(consumer, state, pc, facts, effects):
+    """Resolve audited (arg, lo, hi) effects against the state."""
+    parts = []
+    for arg, lo, hi in effects:
+        fact = state.get(arg)
+        if fact is None:
+            parts.append(_absent_arg_effects(consumer, facts, arg, pc))
+        else:
+            parts.append(_resolve_effect(fact, lo, hi))
+    return _join_effects(parts)
+
+
+def _closed_write_effects(consumer, state, pc, facts, summary):
+    """Resolve a closed-summarized callee's stated output.
+
+    No output means the closure proof showed no caller-memory
+    write at all (scalar arguments, no maps, bounded helpers, so
+    the caller frame, event region, and owned rows are all
+    unreachable). A stated (reg, size) output resolves exactly
+    like a listed effect; the size is derivation-audited, not a
+    runtime value.
+    """
+    output = summary["output"]
+    if output is None:
+        return ("clean", "clean", "clean")
+    reg, size = output
+    fact = state.get(reg)
+    if fact is None:
+        return _absent_arg_effects(consumer, facts, reg, pc)
+    return _resolve_effect(fact, 0, size)
+
+
+def _unlisted_write_effects(consumer, state, pc, facts):
+    """Fail-closed verdicts for unlisted and unresolved calls.
+
+    A domain fails closed iff any argument may address it: a
+    present fact of that domain, an absent fact (refined by the
+    walks only with full facts), or an unresolvable base.
+    """
+    stack_unknown = event_unknown = owned_unknown = False
     for arg in ("r1", "r2", "r3", "r4", "r5"):
         fact = state.get(arg)
-        if fact is not None:
-            if fact[0] == "stack":
-                stack_unknown = True
-            if fact[0] == "event":
-                event_unknown = True
-        elif facts is None or _may_hold_stack_ptr(consumer, facts, arg, pc):
+        if fact is None:
+            stack, event, owned = _absent_arg_effects(
+                consumer, facts, arg, pc)
+            stack_unknown |= stack == "unknown"
+            event_unknown |= event == "unknown"
+            owned_unknown |= owned == "unknown"
+            continue
+        domain, _ = _resolve_effect_base(fact)
+        if domain == "stack":
             stack_unknown = True
+        elif domain == "event":
+            event_unknown = True
+        elif domain == "owned":
+            owned_unknown = True
+        elif domain == "unknown":
+            stack_unknown = event_unknown = owned_unknown = True
     return ("unknown" if stack_unknown else "clean",
-            "unknown" if event_unknown else "clean")
+            "unknown" if event_unknown else "clean",
+            "unknown" if owned_unknown else "clean")
+
+
+def _memset_write_effects(state):
+    """Resolve the memset (r1, r3-byte) dynamic effect."""
+    base, size = state.get("r1"), state.get("r3")
+    if base is None:
+        return ("unknown", "unknown", "unknown")
+    domain, at = _resolve_effect_base(base)
+    if domain == "clean":
+        return ("clean", "clean", "clean")
+    if domain == "unknown":
+        return ("unknown", "unknown", "unknown")
+    if domain == "owned" and at is None:
+        return ("clean", "clean", "unknown")
+    if not _effect_size_valid(size):
+        if domain == "stack":
+            return ("unknown", "clean", "clean")
+        if domain == "event":
+            return ("clean", "unknown", "clean")
+        return ("clean", "clean", "unknown")
+    extent = size[1]
+    if domain == "stack":
+        return (("forget", frozenset({(at, at + extent)})), "clean", "clean")
+    if domain == "event":
+        return ("clean", ("forget", frozenset({(at, at + extent)})), "clean")
+    begin, off = at
+    return ("clean", "clean",
+            ("forget", frozenset({(begin, off, off + extent)})))
+
+
+def _helper_write_effects(consumer, state, pc, text, facts):
+    """Resolve one helper call against the state."""
+    if text in _BUFFER_HELPERS:
+        return _buffer_write_effects(consumer, state, pc, facts)
+    if text in _STACK_CLEAN_HELPERS:
+        # Allowlisted IDs write no caller stack. Map writers may
+        # still write owned rows; every other allowlisted ID is
+        # owned-clean by its cited prototype. A ring reserve into
+        # EVENTS starts a fresh event region (old content stale).
+        owned = "unknown" if text in ("call 0x2", "call 0x3") else "clean"
+        event = "unknown" if text == "call 0x83" and state.get("r1") == (
+            "map", "EVENTS") else "clean"
+        return ("clean", event, owned)
+    return ("unknown", "unknown", "unknown")
+
+
+def _buffer_write_effects(consumer, state, pc, facts):
+    """Resolve one buffer-helper (r1, r2-byte) call.
+
+    The loop rule: every buffer helper invalidates ALL stack
+    provenance, even fully resolved. The event side stays clean
+    only for a resolved non-event destination (an event
+    destination fails closed: no precise event carve-out). The
+    owned side resolves per effect.
+    """
+    base, size = state.get("r1"), state.get("r2")
+    if base is None:
+        stack, _, owned = _absent_arg_effects(consumer, facts, "r1", pc)
+        return (stack, "unknown", owned)
+    domain, at = _resolve_effect_base(base)
+    if domain == "unknown":
+        return ("unknown", "unknown", "unknown")
+    event = "clean" if domain != "event" else "unknown"
+    if domain == "owned" and at is None:
+        return ("unknown", event, "unknown")
+    if domain != "owned":
+        return ("unknown", event, "clean")
+    if not _effect_size_valid(size):
+        return ("unknown", event, "unknown")
+    begin, off = at
+    extent = size[1]
+    return ("unknown", event,
+            ("forget", frozenset({(begin, off, off + extent)})))
 
 
 def sections(disassembly):
@@ -525,12 +738,14 @@ class Consumer:
                     result = ("descriptor", pc) if state["r1"][1] == "DESCRIPTORS" else ("result", pc)
                 elif text == "call 0x83" and state.get("r1") == ("map", "EVENTS"):
                     result = ("event", 0)
-                    state.pop(("event_slot",), None)
             # Caller-memory write effects come from the single
             # _call_write_effects model (no hard-coded extents: widths
-            # derive from the audited tables). Keyed owner calls
-            # receive const keys and retain them in subclasses.
-            stack, event = _call_write_effects(self, state, pc)
+            # derive from the audited tables). Seed markers mirror
+            # the stack verdict (same frame cells); the return-side
+            # user-type word mirrors the event verdict over its
+            # region. Keyed owner calls receive const keys and
+            # retain them in subclasses.
+            stack, event, owned = _call_write_effects(self, state, pc)
             if stack == "unknown":
                 for key in list(state):
                     if isinstance(key, tuple) and key[0] == "stack":
@@ -543,6 +758,29 @@ class Consumer:
             elif event != "clean":
                 for lo, hi in event[1]:
                     forget_event_slot(state, lo, hi - lo)
+            if owned == "unknown":
+                forget_owned(state)
+            elif owned != "clean":
+                for begin, lo, hi in owned[1]:
+                    forget_owned(state, begin, lo, hi - lo)
+            if stack == "unknown":
+                for key in list(state):
+                    if isinstance(key, tuple) and key[0] == "seed_marker":
+                        del state[key]
+            elif stack != "clean":
+                for lo, hi in stack[1]:
+                    for key in list(state):
+                        if isinstance(key, tuple) and key[0] == "seed_marker" \
+                                and key[1] < hi and lo < key[1] + 8:
+                            del state[key]
+            if event == "unknown":
+                state.pop(("event_user_type",), None)
+            elif event != "clean":
+                lo_region, hi_region = _EVENT_USER_TYPE_REGION
+                for lo, hi in event[1]:
+                    if lo < hi_region and lo_region < hi:
+                        state.pop(("event_user_type",), None)
+                        break
             for index in range(6):
                 state.pop("r" + str(index), None)
             if result:
@@ -5204,7 +5442,7 @@ def _spill_killers_covered(consumer, facts, load_pc, width, offset):
                 and "cmpxchg" not in tick and not tick.startswith("call "):
             continue
         if tick.startswith("call "):
-            stack, _ = _call_write_effects(consumer, facts.get(pc, {}), pc,
+            stack, _, _ = _call_write_effects(consumer, facts.get(pc, {}), pc,
                                            facts)
             if stack == "clean":
                 continue
@@ -5687,7 +5925,7 @@ def _slot_calls_preserve(consumer, facts, slot, store_pc, reload_pc):
         if not (q in _creach(consumer, [store_pc])
                 and reload_pc in _creach(consumer, [q])):
             continue
-        stack, _ = _call_write_effects(consumer, facts.get(q, {}), q, facts)
+        stack, _, _ = _call_write_effects(consumer, facts.get(q, {}), q, facts)
         if stack == "unknown":
             return False
         if stack == "clean":

@@ -3070,39 +3070,51 @@ class EntryObjectTests(unittest.TestCase):
                                                consumer.label(lookup))
 
     def test_structural_reroute_mutants_fail_closed(self):
-        """Every taken-set diamond reroute is killed or proven redundant.
+        """Every diamond reroute is killed or proven redundant.
 
-        Enumerates every taken-set switch diamond in every live
-        entry consumer (branches and arms derived from the checker's
-        own graph, never hardcoded) and reroutes each (merge taken
-        into falls, invert the condition, retarget onto lookup
-        setup and onto the marker call). A diamond whose taken- or
-        fall-exclusive region reaches an arm-sensitive checked site
-        (lookup, marker call or initial store; read-modify-write
-        checks verify mask chains, not arms) is load-bearing:
-        every reroute must refuse. Otherwise the diamond is
-        redundant: a reroute may pass only with its check set
-        intact (no lookup or marker call lost), else it must
-        refuse. Upstream retargets that lean on mixed-path
-        infeasibility stay filed as residual (region model), out
-        of round.
+        Enumerates every proven switch diamond in every live
+        entry consumer (diamonds, branches and arms derived from
+        the checker's own graph, never hardcoded; taken-set and
+        fall-set alike) and reroutes each (merge both edges into
+        the fallthrough edge, invert the condition, retarget onto
+        lookup setup and onto the marker call). Merge collapses
+        toward the unset side for taken-set diamonds and toward
+        the set side for fall-set ones (collapsing a fall-set
+        diamond toward unset is the unchanged branch); both
+        directions evaporate the evidence separation. A diamond
+        whose taken- or fall-exclusive region reaches a
+        non-redundant arm-sensitive checked site (lookup or
+        initial store; marker calls are provably redundant with
+        downstream lookups, read-modify-write checks verify mask
+        chains, not arms) is load-bearing: every reroute must
+        refuse, for a reason in the pinned proof-failure
+        vocabulary. Otherwise the diamond is redundant: a reroute
+        may pass only with its check set intact (no lookup or
+        marker call lost), else it must refuse. Upstream retargets
+        that lean on mixed-path infeasibility stay filed as
+        residual (region model), out of round. The swept set must
+        equal the checker's diamond set exactly: any unswept
+        diamond fails the test.
         """
         entries = {"default": ["p11_entry"],
                    "unsafe": ["p11_entry", "p11_entry_ia32",
                               "p11_entry_template", "p11_entry_template_pair",
                               "p11_entry_template_types"]}
+        refuse_reasons = ("reaches only via unset evidence",
+                          "needs one flag group",
+                          "stores the 0/0x100 join",
+                          "join is switch-gated",
+                          "resolves its address",
+                          "resolves its map")
         for variant, names in entries.items():
             for name in names:
                 consumer, _, _, _ = consumer_case(variant, name)
                 live = set(CHECKER["_creach"](
                     consumer, [consumer.insns[0][0]]))
                 report = descriptor_source_case(variant, name)
-                branches = [(dpc, consumer.text[dpc])
-                            for dpc, entry in report["diamonds"].items()
-                            if CHECKER["D"].relative_target(dpc, consumer.text[dpc])
-                            == entry["set_edge"]]
+                diamonds = report["diamonds"]
                 self.assertTrue(
-                    branches, f"{variant} {name} pins no taken-set diamond")
+                    diamonds, f"{variant} {name} pins no diamond")
                 kind = {}
                 for pc in report["descriptors_lookups"]:
                     kind[pc] = "lookup"
@@ -3120,19 +3132,30 @@ class EntryObjectTests(unittest.TestCase):
                 invert_op = {"==": "!=", "!=": "==", "<": ">=",
                                  "<=": ">", ">": "<=", ">=": "<",
                                  "s>": "s<=", "s>=": "s<"}
-                for dpc, old in sorted(branches):
+                covered = set()
+                for dpc, entry in sorted(diamonds.items()):
+                    old = consumer.text[dpc]
+                    set_edge, unset_edge = (entry["set_edge"],
+                                            entry["unset_edge"])
+                    succs = consumer.graph.get(dpc, [])
+                    self.assertIn(set_edge, succs,
+                                  f"{dpc}: set edge off the CFG")
+                    self.assertIn(unset_edge, succs,
+                                  f"{dpc}: unset edge off the CFG")
+                    self.assertNotEqual(set_edge, unset_edge,
+                                        f"{dpc}: degenerate diamond")
                     match = CHECKER["BRANCH"].fullmatch(old)
                     reg, op, operand = match[1], match[2], match[3]
                     self.assertIn(op, invert_op, f"uninvertible {old}")
                     taken = CHECKER["D"].relative_target(dpc, old)
-                    falls = [s for s in consumer.graph.get(dpc, []) if s != taken]
+                    falls = [s for s in succs if s != taken]
                     reach_taken = set(CHECKER["_creach"](consumer, [taken]))
                     reach_fall = set()
                     for fall in falls:
                         reach_fall |= set(CHECKER["_creach"](consumer, [fall]))
                     exclusive = ((reach_taken | reach_fall)
                                  - (reach_taken & reach_fall) - {dpc}) & checked
-                    load_bearing = any(kind[p] in ("lookup", "marker", "initial")
+                    load_bearing = any(kind[p] in ("lookup", "initial")
                                        for p in exclusive)
 
                     def goto(target, _dpc=dpc, _reg=reg, _op=op, _rnd=operand):
@@ -3141,7 +3164,7 @@ class EntryObjectTests(unittest.TestCase):
                                 else f"if {_reg} {_op} {_rnd} goto -{-off:#x}")
 
                     cases = []
-                    if len(falls) == 1:
+                    if len(succs) == 2:
                         cases.append(("merge", goto(falls[0])))
                         cases.append(("invert", old.replace(
                             f"{reg} {op} {operand}",
@@ -3149,6 +3172,7 @@ class EntryObjectTests(unittest.TestCase):
                     cases.append(("setup", goto(below[-1])))
                     if markers:
                         cases.append(("marker", goto(markers[0])))
+                    self.assertTrue(cases, f"{dpc}: no reroute case")
                     for tag, new in cases:
                         with self.subTest(variant=variant, consumer=name,
                                           diamond=dpc, reroute=tag,
@@ -3158,11 +3182,16 @@ class EntryObjectTests(unittest.TestCase):
                             target = CHECKER["D"].relative_target(dpc, new)
                             if target == dpc:
                                 self.skipTest("self-loop reroute")
+                            covered.add(dpc)
                             mutant = mutate(OBJECTS[variant], consumer.name,
                                             dpc, old, new)
                             if load_bearing:
-                                with self.assertRaises(RuntimeError):
+                                with self.assertRaises(RuntimeError) as caught:
                                     descriptor_source_case(variant, name, mutant)
+                                self.assertTrue(
+                                    any(why in str(caught.exception)
+                                        for why in refuse_reasons),
+                                    f"unrelated refusal: {caught.exception}")
                                 continue
                             try:
                                 rep = descriptor_source_case(variant, name, mutant)
@@ -3175,6 +3204,8 @@ class EntryObjectTests(unittest.TestCase):
                             self.assertTrue(
                                 set(markers) <= set(rep.get("object_marker_calls") or []),
                                 "redundant reroute lost a marker call")
+                self.assertEqual(covered, set(diamonds),
+                                 f"{variant} {name}: swept != CFG diamonds")
 
     def test_marker_calls_reach_lookups_redundancy(self):
         """Every marker call reaches a lookup (6017 covered by 5990).
@@ -3779,15 +3810,17 @@ class EntryObjectTests(unittest.TestCase):
                 self.assertTrue(gated, "bit-clearing callee re-derives gated")
 
     def test_capture_async_bit_mutants_refuse(self):
-        """Bit-changing mutants of the async triple refuse at full proof.
+        """Bit-changing mutants of every async triple refuse at full proof.
 
         The real `capture_async_target` body preserves bit 8 through
-        a load/or/store triple at pc 1877 (`r1 |= 0x10`). Replacing
-        the mask op with a clearing overwrite (`w1 = 0x10`) or a
-        setting overwrite (`w1 = 0x100`) must flip the bit-8
+        load/or/store triples over the arg+0x100 word (three on
+        current codegen; the count is pinned). Breaking any one
+        triple's mask op with a clearing overwrite (`w1 = 0x10`) or
+        a setting overwrite (`w1 = 0x100`) must flip the bit-8
         derivation to False and refuse both producer proofs whose
         call sites pass the owned row (`p11_entry@1712`,
-        `p11_entry_ia32@4073`).
+        `p11_entry_ia32@4073`). Store sites derive from the body,
+        never hardcoded; each mask op shape is pinned per site.
         """
         self.assertTrue(OBJECTS, "mutant needs --default-object/--unsafe-object")
         self.assertIn("unsafe", OBJECTS, "async body is unsafe-only")
@@ -3797,24 +3830,56 @@ class EntryObjectTests(unittest.TestCase):
         split = CHECKER["sections"](OBJECTS["unsafe"])
         texts = dict(CHECKER["D"].instructions(
             CHECKER["D"].function_blocks(split[".text"])[name]))
-        self.assertEqual(texts[1877], "r1 |= 0x10", "pinned triple op shape")
+        stores = []
+        for pc, tick in sorted(texts.items()):
+            match = CHECKER["STORE"].fullmatch(tick or "")
+            if match is not None and match[1] == "32" \
+                    and match[3] == "+" and match[4] == "100":
+                stores.append((pc, match[2], match[5]))
+        self.assertEqual(len(stores), 3, "async +0x100 store count pinned")
+        sites = []
+        for spc, base, value in stores:
+            digits = re.fullmatch(r"[rw](\d+)", value)[1]
+            load_pc = None
+            for q in sorted(p for p in texts if p < spc):
+                load = CHECKER["LOAD"].fullmatch(texts[q] or "")
+                if load is None or load[1] != value:
+                    continue
+                if load[2] != "32" or load[3] != base:
+                    continue
+                if load[5] != "100" or load[4] != "+":
+                    continue
+                load_pc = q
+            self.assertIsNotNone(load_pc, f"{spc}: triple load present")
+            ops = [q for q in texts
+                   if load_pc < q < spc
+                   and CHECKER["_writes_reg"](texts[q], digits)]
+            self.assertEqual(len(ops), 1, f"{spc}: single triple op")
+            self.assertEqual(texts[ops[0]], f"r{digits} |= 0x10",
+                             f"{spc}: pinned triple op shape")
+            sites.append((spc, ops[0], digits))
         real_lines = CHECKER["D"].function_blocks(split[".text"])[name]
         keeps, _ = CHECKER["_bit8_preserve_body"](".text", name, real_lines)
         self.assertTrue(keeps, "real body preserves bit 8")
-        for tag, new in (("clear", "w1 = 0x10"), ("set", "w1 = 0x100")):
-            mutant = mutate(OBJECTS["unsafe"], name, 1877, texts[1877], new)
-            mutant_lines = CHECKER["D"].function_blocks(
-                CHECKER["sections"](mutant)[".text"])[name]
-            keeps, _ = CHECKER["_bit8_preserve_body"](".text", name, mutant_lines)
-            self.assertFalse(keeps, f"{tag}: derivation still preserves")
-            saved, OBJECTS["unsafe"] = OBJECTS["unsafe"], mutant
-            try:
-                for entry in ("p11_entry", "p11_entry_ia32"):
-                    with self.subTest(direction=tag, entry=entry), \
-                            self.assertRaisesRegex(RuntimeError, "clobbers the gated word"):
-                        descriptor_source_case("unsafe", entry)
-            finally:
-                OBJECTS["unsafe"] = saved
+        for spc, opc, digits in sites:
+            for tag, new in (("clear", f"w{digits} = 0x10"),
+                             ("set", f"w{digits} = 0x100")):
+                mutant = mutate(OBJECTS["unsafe"], name, opc, texts[opc], new)
+                mutant_lines = CHECKER["D"].function_blocks(
+                    CHECKER["sections"](mutant)[".text"])[name]
+                keeps, _ = CHECKER["_bit8_preserve_body"](
+                    ".text", name, mutant_lines)
+                self.assertFalse(keeps, f"{spc}/{tag}: derivation preserves")
+                saved, OBJECTS["unsafe"] = OBJECTS["unsafe"], mutant
+                try:
+                    for entry in ("p11_entry", "p11_entry_ia32"):
+                        with self.subTest(store=spc, direction=tag,
+                                          entry=entry), \
+                                self.assertRaisesRegex(
+                                    RuntimeError, "clobbers the gated word"):
+                            descriptor_source_case("unsafe", entry)
+                finally:
+                    OBJECTS["unsafe"] = saved
 
 
 if __name__ == "__main__":

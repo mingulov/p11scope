@@ -4110,8 +4110,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.joint_first_overload = overload;
     }
 
-    /// Whether the run's first kept Joint hold error is a typed
-    /// no-progress overload trip ([`Self::set_joint_first_overload`]).
+    /// Whether the run's first kept Joint hold error carries a typed
+    /// overload cause ([`Self::set_joint_first_overload`]).
     pub(crate) fn joint_first_overload(&self) -> bool {
         self.joint_first_overload
     }

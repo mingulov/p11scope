@@ -1352,6 +1352,32 @@ impl std::fmt::Display for StagingDetail {
     }
 }
 
+/// Which overload producer the terminal Joint latch came from: the typed
+/// cause the exit hold reads to decide the terminal fold. Exactly the
+/// latch shapes the running re-arm admits as transient, plus the two
+/// watchdog trips (whose shape-gate exclusion is timing, never nature):
+/// a staging or admission refusal, a re-arm-admittable audit-step latch,
+/// or a standing no-progress trip. Any other latch (an audit subject-check
+/// refusal, a finish-internal refusal, any other phase) maps to `None`:
+/// an internal fault, never an overload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JointOverloadCause {
+    /// The terminal latch sits at Staging with a retained sub-exit detail
+    /// (`StageNext`, including `Admission`, or `Finish`): a staging or
+    /// admission refusal under load.
+    Staging,
+    /// The terminal latch sits at the audit step in the transient shape
+    /// the running re-arm admits (Auditing without an audit subject-check
+    /// refusal, or Audited with its frame): mid-run this re-arms past an
+    /// abandoned quantum; at the hold only the active finish (or stop)
+    /// kept it standing.
+    Rearm,
+    /// The running audit no-progress watchdog tripped on the terminal latch.
+    AuditWatchdog,
+    /// The finish no-progress watchdog tripped on the terminal latch.
+    FinishWatchdog,
+}
+
 /// The recorded Audited no-progress trip: the wall-time bound fired on a
 /// wedged finish or a wedged running publication. Commit-free by
 /// necessity: the wedged publication stands in front of the commit, so
@@ -1390,6 +1416,18 @@ pub(crate) struct LiveJointMachine {
     ledger: Option<CollectedLedgerBinding>,
     phase: Option<Phase>,
     state: RunState,
+    /// Whether the standing latch came from stepping the retained
+    /// phase through an advance wrapper (finish or running). Only then
+    /// does the phase name the refusal for the terminal fold's overload
+    /// cause: early and structural latches (discovery reads, finish
+    /// gates, missing phases) leave the predating phase behind, which
+    /// must never type the refusal. Set only at the two advance
+    /// wrappers; every other latch fires where no latch stands, so it
+    /// inherits the clear value from init or the re-arm (the only
+    /// unlatch). PendingQ resolve/merge latches step their phase too,
+    /// but PendingQ never arms an overload cause, so they leave this
+    /// clear; any future PendingQ cause must set it there.
+    latched_at_step: bool,
     grant: Option<SessionDrainGrant>,
     /// Staging diagnosis. Set only on the cold refusal path; a
     /// refused machine retains Staging, so no later success can make
@@ -1575,6 +1613,7 @@ impl LiveJointMachine {
             ledger: None,
             phase: Some(Phase::Idle),
             state: RunState::Runnable,
+            latched_at_step: false,
             grant: None,
             staging_detail: None,
             births: RetainedJointBirths::new(),
@@ -1773,6 +1812,17 @@ impl LiveJointMachine {
     #[cfg(test)]
     pub(crate) fn pose_finish_no_progress_trip_for_test(&mut self) {
         self.finish_no_progress_trip = Some(FinishNoProgressTrip {
+            polls: 1,
+            stalled: Duration::from_secs(6),
+        });
+    }
+
+    /// Pose a running audit no-progress trip on a latched machine (the
+    /// twin for the running-side wall-time bound, mirroring the finish
+    /// pose above).
+    #[cfg(test)]
+    pub(crate) fn pose_audit_no_progress_trip_for_test(&mut self) {
+        self.audit_no_progress_trip = Some(FinishNoProgressTrip {
             polls: 1,
             stalled: Duration::from_secs(6),
         });
@@ -2090,6 +2140,7 @@ impl LiveJointMachine {
         }
         self.phase = Some(Phase::Idle);
         self.state = RunState::Runnable;
+        self.latched_at_step = false;
         // A re-armed Idle episode re-scans absence from scratch (the
         // refusal discarded stuck feeds and recorded a break; covers the
         // latch-at-Idle case where no non-Idle poll cleared the flag).
@@ -2166,6 +2217,16 @@ impl LiveJointMachine {
         Ok(())
     }
 
+    /// Latch a refusal from stepping the retained phase through an
+    /// advance wrapper (finish or running): the phase names the refusal
+    /// for the terminal fold's overload cause. Both wrappers share this
+    /// one arming; PendingQ resolve/merge latches assign state directly
+    /// (PendingQ never arms a cause), as do all early latches.
+    fn latch_step(&mut self, reason: SemanticRefusal) {
+        self.state = RunState::DispositionRequired(reason);
+        self.latched_at_step = true;
+    }
+
     /// Keep the first Finish refusal. A state already latched at its site
     /// keeps its reason; a retryable `ProviderStorage` refusal counts
     /// toward the per-Finish bound instead of latching at once.
@@ -2195,6 +2256,51 @@ impl LiveJointMachine {
             Some(reason)
         } else {
             None
+        }
+    }
+
+    /// The typed overload cause of this machine's terminal latch, if the
+    /// latch is overload-shaped ([`JointOverloadCause`]). Per-refusal: the
+    /// cause derives from the terminal latch's own stepped phase and
+    /// retained diagnosis. Early and structural latches never type: they
+    /// leave the predating phase behind. A standing trip always names its
+    /// own latch (it fires in the same poll that latches through an
+    /// advance wrapper, and only a re-arm success clears the audit trip,
+    /// which also clears the latch). A Staging latch retains its sub-exit
+    /// detail, and the phase freezes at the latch, so the detail speaks
+    /// for this latch only. The re-arm arm mirrors the running re-arm's
+    /// own transient shape, minus the audit subject check, which names an
+    /// invariant disagreement, never pressure.
+    pub(crate) fn overload_cause(&self) -> Option<JointOverloadCause> {
+        // No latch, no cause. The flag travels atomically with the
+        // latch (set only beside a step latch, cleared only beside an
+        // unlatch), so it implies latchedness; early latches inherit
+        // the clear value.
+        if !self.latched_at_step {
+            return None;
+        }
+        if self.finish_no_progress_trip.is_some() {
+            return Some(JointOverloadCause::FinishWatchdog);
+        }
+        if self.audit_no_progress_trip.is_some() {
+            return Some(JointOverloadCause::AuditWatchdog);
+        }
+        match self.phase.as_ref() {
+            // A step latch at Staging is the staging refusal itself:
+            // both Staging arms retain their sub-exit detail, and no
+            // other path sets it. A finish-internal latch that found a
+            // prepared batch mid-staging never reaches here: early
+            // latches clear the step flag above.
+            Some(Phase::Staging { .. }) => Some(JointOverloadCause::Staging),
+            // The re-arm-admittable audit step: an Audited frame the
+            // commit refused, or an Auditing latch the subject check did
+            // not cause. An audit subject-check refusal stays internal.
+            Some(Phase::Audited { frame: Some(_), .. }) | Some(Phase::Auditing { .. })
+                if self.audit_refusal.is_none() =>
+            {
+                Some(JointOverloadCause::Rearm)
+            }
+            _ => None,
         }
     }
 
@@ -2478,7 +2584,7 @@ impl LiveJointMachine {
                                 })
                         );
                     if !retryable {
-                        self.state = RunState::DispositionRequired(reason);
+                        self.latch_step(reason);
                     }
                     return Err(reason);
                 }
@@ -2919,7 +3025,7 @@ impl LiveJointMachine {
                             })
                         )
                     {
-                        self.state = RunState::DispositionRequired(reason);
+                        self.latch_step(reason);
                         self.rearm_eligible = self.running_rearm_shape(reason);
                     }
                     return Err(reason);
@@ -5930,6 +6036,37 @@ impl AttestedSemanticLane {
         POSED_AUDIT_NO_PROGRESS_TRIP.with(|posed| {
             posed.set(trip.map(|(polls, stalled)| FinishNoProgressTrip { polls, stalled }));
         });
+    }
+
+    /// The typed overload cause of this lane's terminal Joint latch, if
+    /// the latch is overload-shaped ([`JointOverloadCause`]). The exit
+    /// hold reads this before anything consumes the lane; the terminal
+    /// fold degrades an `Unavailable` finish with observed S1 data
+    /// exactly when a cause stands. In tests, posed no-progress trips on
+    /// a substituted lane (no live machine) type their watchdog arm, so
+    /// the exit-hold twins pose trips without a live machine.
+    pub(crate) fn joint_overload_cause(&self) -> Option<JointOverloadCause> {
+        if let Some(cause) = self
+            .live
+            .as_deref()
+            .and_then(|live| live.joint_machine.as_ref())
+            .and_then(LiveJointMachine::overload_cause)
+        {
+            return Some(cause);
+        }
+        #[cfg(test)]
+        {
+            if POSED_NO_PROGRESS_TRIP.with(|posed| posed.get()).is_some() {
+                return Some(JointOverloadCause::FinishWatchdog);
+            }
+            if POSED_AUDIT_NO_PROGRESS_TRIP
+                .with(|posed| posed.get())
+                .is_some()
+            {
+                return Some(JointOverloadCause::AuditWatchdog);
+            }
+        }
+        None
     }
 
     /// Whether this lane's machine began a Finish that still owns control.

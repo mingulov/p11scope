@@ -1328,6 +1328,367 @@ fn joint_machine_staging_finish_refusal_names_its_cursors() {
     }
 }
 
+/// Witness shape (tip-loaded-5): staging refusals, an abandoned quantum
+/// via the running re-arm, then a terminal staging latch with no watchdog
+/// trip. The terminal latch types `Staging`: an overload with observed
+/// calls degrades to counted gaps with rc=0. The first abandoned quantum
+/// here is a staging `Finish` refusal (the witness's was `StageNext`);
+/// the typed terminal state is identical: a `StageNext:Admission` latch,
+/// an abandoned quantum behind it, `Unavailable`, and no trip.
+#[test]
+fn joint_overload_cause_types_staging_refusal_after_rearm() {
+    use crate::inventory_semantics::{JointOverloadCause, SemanticRefusal};
+    let mut scene = MachineScene::new(1);
+    scene.native.fail_births = true;
+    let pid = std::process::id();
+    for seq in 1..=2u64 {
+        scene.scene.push(pid, 0, "C_SignInit", seq);
+    }
+    scene.machine.begin_commit(true).unwrap();
+    scene.reach_phase("Staging");
+    scene
+        .scene
+        .real
+        .scene
+        .coordinator
+        .pose_incomplete_claim_scan_for_test();
+    assert_eq!(
+        scene.service(1024).unwrap_err(),
+        SemanticRefusal::Unavailable,
+        "the incomplete batch latches Staging first"
+    );
+    assert_eq!(phase_of(&scene), "Staging");
+    assert!(
+        scene.rearm("semantic_unavailable").is_some(),
+        "the staging latch re-arms past its abandoned quantum"
+    );
+    assert_eq!(
+        scene.machine.running_rearms_for_test(),
+        1,
+        "one quantum abandoned, like the witness"
+    );
+    assert!(
+        scene
+            .all_gap_subjects()
+            .iter()
+            .any(|seen| seen == QUANTUM_ABANDONED),
+        "the abandoned quantum is a counted gap"
+    );
+    for seq in 3..=4u64 {
+        scene.scene.push(pid, 0, "C_SignInit", seq);
+    }
+    scene.machine.begin_commit(true).unwrap();
+    scene.reach_phase("Staging");
+    {
+        let (adapter, model) = scene
+            .scene
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .parts();
+        let _ = adapter.stop(model);
+    }
+    assert_eq!(
+        scene.service(1024).unwrap_err(),
+        SemanticRefusal::Unavailable,
+        "staging refuses the terminal latch"
+    );
+    assert_eq!(phase_of(&scene), "Staging");
+    assert_eq!(
+        scene
+            .machine
+            .staging_detail_for_test()
+            .map(|detail| detail.to_string()),
+        Some("stage_next:Admission@0".to_string()),
+        "the terminal latch is the witness's staging refusal"
+    );
+    assert_eq!(
+        scene.machine.disposition_reason(),
+        Some(SemanticRefusal::Unavailable)
+    );
+    assert_eq!(scene.machine.finish_no_progress_trip_for_test(), None);
+    assert_eq!(scene.machine.audit_no_progress_trip_for_test(), None);
+    assert_eq!(
+        scene.machine.overload_cause(),
+        Some(JointOverloadCause::Staging),
+        "a staging latch with no trip still types its overload cause"
+    );
+}
+
+/// Staging names an incomplete batch as an overload cause too: the
+/// `Finish` sub-exit latches `Unavailable` with its cursor detail, and
+/// the terminal cause is `Staging`, like `StageNext`.
+#[test]
+fn joint_overload_cause_types_staging_finish_refusal() {
+    use crate::inventory_semantics::{JointOverloadCause, SemanticRefusal};
+    let mut scene = MachineScene::new(1);
+    let pid = std::process::id();
+    for seq in 1..=2u64 {
+        scene.scene.push(pid, 0, "C_SignInit", seq);
+    }
+    scene.machine.begin_commit(true).unwrap();
+    scene.reach_phase("Staging");
+    scene
+        .scene
+        .real
+        .scene
+        .coordinator
+        .pose_incomplete_claim_scan_for_test();
+    assert_eq!(
+        scene.service(1024).unwrap_err(),
+        SemanticRefusal::Unavailable
+    );
+    assert_eq!(phase_of(&scene), "Staging");
+    assert!(
+        scene.machine.staging_detail_for_test().is_some(),
+        "the Finish refusal retains its cursor detail"
+    );
+    assert_eq!(
+        scene.machine.overload_cause(),
+        Some(JointOverloadCause::Staging)
+    );
+}
+
+/// The re-arm arm, Audited side: a refused Audited frame latches with no
+/// trip, in the transient shape the running re-arm admits, so the cause
+/// is `Rearm`.
+#[test]
+fn joint_overload_cause_types_audited_frame_refusal() {
+    use crate::inventory_semantics::{JointOverloadCause, SemanticRefusal};
+    let mut scene = MachineScene::new(1);
+    scene.prime(1);
+    scene.refuse_at_audited(2);
+    assert_eq!(phase_of(&scene), "Audited");
+    assert_eq!(
+        scene.machine.disposition_reason(),
+        Some(SemanticRefusal::Unavailable)
+    );
+    assert_eq!(scene.machine.finish_no_progress_trip_for_test(), None);
+    assert_eq!(scene.machine.audit_no_progress_trip_for_test(), None);
+    assert_eq!(scene.machine.audit_refusal(), None);
+    assert_eq!(
+        scene.machine.overload_cause(),
+        Some(JointOverloadCause::Rearm)
+    );
+}
+
+/// The re-arm arm, Auditing side: a native refusal at the audit step
+/// latches Auditing with no subject-check refusal, so the cause is
+/// `Rearm`, like an Audited frame.
+#[test]
+fn joint_overload_cause_types_auditing_refusal_without_subject_check() {
+    use crate::inventory_semantics::{JointOverloadCause, SemanticRefusal};
+    let mut scene = MachineScene::new(1);
+    scene.prime(1);
+    scene.scene.push(std::process::id(), 0, "C_CreateObject", 2);
+    scene.reach_auditing();
+    scene.native.fail_native_once = Some(SemanticRefusal::Unavailable);
+    assert_eq!(
+        scene.service(1024).unwrap_err(),
+        SemanticRefusal::Unavailable
+    );
+    assert_eq!(phase_of(&scene), "Auditing");
+    assert_eq!(scene.machine.audit_refusal(), None);
+    assert_eq!(
+        scene.machine.overload_cause(),
+        Some(JointOverloadCause::Rearm)
+    );
+}
+
+/// Each watchdog trip types its own arm on a latched machine, and a
+/// finish trip wins when both stand (the hold names the finish wedge
+/// first, beside the running trip).
+#[test]
+fn joint_overload_cause_types_each_watchdog_trip() {
+    use crate::inventory_semantics::{JointOverloadCause, SemanticRefusal};
+    for (finish, audit, want) in [
+        (true, false, JointOverloadCause::FinishWatchdog),
+        (false, true, JointOverloadCause::AuditWatchdog),
+        (true, true, JointOverloadCause::FinishWatchdog),
+    ] {
+        let mut scene = MachineScene::new(1);
+        scene.native.fail_births = true;
+        let pid = std::process::id();
+        for seq in 1..=2u64 {
+            scene.scene.push(pid, 0, "C_SignInit", seq);
+        }
+        scene.machine.begin_commit(true).unwrap();
+        scene.reach_phase("Staging");
+        {
+            let (adapter, model) = scene
+                .scene
+                .real
+                .scene
+                .coordinator
+                .joint_capture_mut()
+                .parts();
+            let _ = adapter.stop(model);
+        }
+        assert_eq!(
+            scene.service(1024).unwrap_err(),
+            SemanticRefusal::Unavailable
+        );
+        if finish {
+            scene.machine.pose_finish_no_progress_trip_for_test();
+        }
+        if audit {
+            scene.machine.pose_audit_no_progress_trip_for_test();
+        }
+        assert_eq!(
+            scene.machine.overload_cause(),
+            Some(want),
+            "finish trip {finish}, audit trip {audit}"
+        );
+    }
+}
+
+/// No cause without the frame: an Audited latch whose frame the
+/// abandon already took (the re-arm's partial path) is not the
+/// re-arm-admittable shape, so it types nothing.
+#[test]
+fn joint_overload_cause_ignores_frameless_audited_latch() {
+    use crate::inventory_semantics::SemanticRefusal;
+    let mut scene = MachineScene::new(1);
+    scene.prime(1);
+    scene.refuse_at_audited(2);
+    assert!(scene.machine.take_abandoned_frame().is_some());
+    assert_eq!(phase_of(&scene), "Audited");
+    assert_eq!(
+        scene.machine.disposition_reason(),
+        Some(SemanticRefusal::Unavailable)
+    );
+    assert_eq!(scene.machine.finish_no_progress_trip_for_test(), None);
+    assert_eq!(scene.machine.audit_no_progress_trip_for_test(), None);
+    assert_eq!(
+        scene.machine.overload_cause(),
+        None,
+        "a frameless Audited latch is not re-arm-admittable"
+    );
+}
+
+/// No false green from a predating phase: the unlinked discovery reader
+/// stops the lane without stepping, so its refusal latches at Audited
+/// with the frame held but types no cause, even though the phase alone
+/// is re-arm-shaped.
+#[test]
+fn joint_overload_cause_ignores_early_discovery_latch() {
+    use crate::inventory_semantics::SemanticRefusal;
+    let mut fixture = MachineScene::unlinked(1);
+    fixture.scene.push(std::process::id(), 0, "C_SignInit", 1);
+    fixture.machine.pose_no_progress_poll_for_test(true);
+    fixture.reach_phase("Audited");
+    let mut discovery = LiveMachineDiscovery::bytes(vec![vec![0; 17]]);
+    discovery.fail_read = true;
+    fixture.live_discovery = Some(discovery);
+    assert_eq!(
+        fixture.service(1024),
+        Err(SemanticRefusal::Unavailable),
+        "the failed reader latches the running machine"
+    );
+    assert_eq!(
+        fixture.machine.diagnostic_snapshot_for_test().0,
+        "Audited",
+        "the outside refusal latches at Audited"
+    );
+    assert!(
+        fixture
+            .machine
+            .retained_consumer_progress_for_test()
+            .is_some(),
+        "the Audited phase holds its frame"
+    );
+    assert_eq!(fixture.machine.finish_no_progress_trip_for_test(), None);
+    assert_eq!(fixture.machine.audit_no_progress_trip_for_test(), None);
+    assert_eq!(
+        fixture.machine.overload_cause(),
+        None,
+        "an early latch never types, whatever phase predates it"
+    );
+}
+
+/// No false green from the audit subject check: an Auditing latch the
+/// subject check caused names an invariant disagreement, never pressure,
+/// so it types no cause even with the re-arm-shaped phase.
+#[test]
+fn joint_overload_cause_ignores_audit_subject_refusal() {
+    use crate::inventory_semantics::SemanticRefusal;
+    let mut scene = MachineScene::new(1);
+    scene.prime(1);
+    scene.scene.push(std::process::id(), 0, "C_CreateObject", 2);
+    scene.reach_auditing();
+    scene
+        .scene
+        .real
+        .scene
+        .coordinator
+        .pose_foreign_h3_hold_for_test();
+    assert_eq!(
+        scene.service(1024).unwrap_err(),
+        SemanticRefusal::Unavailable
+    );
+    assert_eq!(phase_of(&scene), "Auditing");
+    assert_eq!(
+        scene.machine.audit_refusal(),
+        Some("ForeignCapture"),
+        "the foreign hold refuses the audit subject check"
+    );
+    assert_eq!(
+        scene.machine.overload_cause(),
+        None,
+        "an audit subject-check refusal stays internal"
+    );
+}
+
+/// No cause without a latch: after a re-arm consumes a staging latch,
+/// the retained detail goes stale, and a fresh unlatched Staging phase
+/// above it types nothing.
+#[test]
+fn joint_overload_cause_ignores_unlatched_staging_phase() {
+    use crate::inventory_semantics::SemanticRefusal;
+    let mut scene = MachineScene::new(1);
+    scene.prime(1);
+    let pid = std::process::id();
+    for seq in 2..=3u64 {
+        scene.scene.push(pid, 0, "C_SignInit", seq);
+    }
+    scene.machine.begin_commit(true).unwrap();
+    scene.reach_phase("Staging");
+    scene
+        .scene
+        .real
+        .scene
+        .coordinator
+        .pose_incomplete_claim_scan_for_test();
+    assert_eq!(
+        scene.service(1024).unwrap_err(),
+        SemanticRefusal::Unavailable
+    );
+    assert!(
+        scene.rearm("semantic_unavailable").is_some(),
+        "the staging latch re-arms"
+    );
+    assert!(
+        scene.machine.staging_detail_for_test().is_some(),
+        "the consumed latch leaves its detail stale"
+    );
+    for seq in 4..=5u64 {
+        scene.scene.push(pid, 0, "C_SignInit", seq);
+    }
+    scene.machine.begin_commit(true).unwrap();
+    scene.reach_phase("Staging");
+    assert_eq!(
+        scene.machine.disposition_reason(),
+        None,
+        "the fresh Staging phase is unlatched"
+    );
+    assert_eq!(
+        scene.machine.overload_cause(),
+        None,
+        "no latch, no cause, however stale the detail"
+    );
+}
+
 /// Push one bare CALL row (the live H8-absent shape: no journal
 /// BEGIN/END enters the drain, so ingest opens no H8 entry).
 fn push_bare_call(scene: &mut MachineScene, pid: u32, name: &str, seq: u64) {

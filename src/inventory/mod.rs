@@ -3331,8 +3331,10 @@ enum JointFinishDriver {
 }
 
 /// One exit hold's run error and its typed cause: `overload` is set
-/// only when the held lane latched a no-progress watchdog trip (finish
-/// or audit), the one Joint stop the terminal fold may degrade.
+/// only when the held lane's terminal latch carries a typed overload
+/// cause (a staging or admission refusal, a re-arm-admittable audit-step
+/// latch, or either no-progress watchdog trip), the Joint stops the
+/// terminal fold may degrade.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct HeldJointError {
     error: String,
@@ -5115,11 +5117,11 @@ impl ClassicDriver<'_> {
         HeldJointError,
         crate::inventory_semantics::SemanticCaptureSummary,
     ) {
-        // A typed no-progress trip (finish or audit watchdog) is the
-        // overload cause the terminal fold may degrade; read it before
-        // anything consumes the lane.
-        let overload = lane.joint_finish_no_progress_trip().is_some()
-            || lane.joint_audit_no_progress_trip().is_some();
+        // A typed overload cause on the terminal latch is what the
+        // terminal fold may degrade: a staging or admission refusal, a
+        // re-arm-admittable audit-step latch, or either no-progress
+        // watchdog trip. Read it before anything consumes the lane.
+        let overload = lane.joint_overload_cause().is_some();
         // Snapshot the retained-decoder total before anything
         // consumes the lane: the hold drops the live drain, and the
         // verbose tails print after it.
@@ -7949,11 +7951,12 @@ impl ClassicDriver<'_> {
     /// terminal Finish. An earlier outcome error stays first. Ordinary
     /// completion must not revive a prior promotion-winding refusal.
     /// Overload degradation: a joint `Unavailable` finish whose first
-    /// kept hold carries a typed no-progress overload trip (the finish
-    /// or audit watchdog, recorded on the coordinator by the hold) and
-    /// has S1 data degrades to its already-staged counted gaps with rc
-    /// 0. Calls happened, so the report shows data; the gaps name the
-    /// loss. Any other `Unavailable` (an internal invariant refusal),
+    /// kept hold carries a typed overload cause (a staging or admission
+    /// refusal, a re-arm-admittable audit-step latch, or either
+    /// no-progress watchdog trip, recorded on the coordinator by the
+    /// hold) and has S1 data degrades to its already-staged counted gaps
+    /// with rc 0. Calls happened, so the report shows data; the gaps name
+    /// the loss. Any other `Unavailable` (an internal invariant refusal),
     /// every other failure, and an overload with no observed S1 edge
     /// still end the run.
     fn fold_retained_joint_error(&mut self, error: Option<anyhow::Error>) -> Option<anyhow::Error> {

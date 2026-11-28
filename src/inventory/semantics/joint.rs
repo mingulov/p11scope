@@ -26,6 +26,8 @@ mod machine;
 #[cfg(test)]
 pub(crate) use machine::JointMachineIo;
 #[cfg(test)]
+pub(crate) use machine::JointOverloadCause;
+#[cfg(test)]
 pub(crate) use machine::MAX_UNPAID_VOID_YIELDS;
 #[cfg(test)]
 pub(crate) use machine::StagingDetail;

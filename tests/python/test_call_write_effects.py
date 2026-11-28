@@ -106,6 +106,7 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                 made = consumer("_OwnedCaller", "call 0x70")
                 state = {("owned_word", 77, 0, 8): ("scalar", 6, 64),
                          ("owned_word", 78, 0, 8): ("scalar", 6, 64),
+                         ("owned_word", 79, 1 << 41, 8): ("scalar", 6, 64),
                          "r1": ("owned", 77, 0), "r10": ("stack", 0)}
                 if size is not None:
                     state["r2"] = size
@@ -114,6 +115,8 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                                  f"size {size} must keep killing owned facts")
                 self.assertNotIn(("owned_word", 78, 0, 8), after,
                                  f"size {size} must kill every row")
+                self.assertNotIn(("owned_word", 79, 1 << 41, 8), after,
+                                 f"size {size} kept a far row")
 
     def test_memset_absent_dst_kills_owned(self):
         # Memset with an unresolved destination may write any owned
@@ -596,17 +599,20 @@ class TestSingleCallEffectPath(unittest.TestCase):
     def test_gated_clobber_gate_has_no_size_cap_or_classifier(self):
         # The gated-word clobber gate consumes the central model:
         # no 512 size cap and no parallel base classification at
-        # buffer, memset, or internal calls.
-        gate = self.by_name["_gated_call_clobbers"]
-        for sub in ast.walk(gate):
-            if isinstance(sub, ast.Constant) and sub.value == 512:
-                self.fail("_gated_call_clobbers caps a size at 512 "
-                          f"at line {sub.lineno}")
-            if (isinstance(sub, ast.Call)
-                    and isinstance(sub.func, ast.Name)
-                    and sub.func.id == "_classify_base"):
-                self.fail("_gated_call_clobbers classifies bases itself "
-                          f"at line {sub.lineno}")
+        # buffer, memset, or internal calls. The delegated owned
+        # verdict helper is in scope too (it interprets central
+        # intervals; a second path there must fail here).
+        for name in ("_gated_call_clobbers", "_gated_owned_verdict"):
+            gate = self.by_name[name]
+            for sub in ast.walk(gate):
+                if isinstance(sub, ast.Constant) and sub.value == 512:
+                    self.fail(f"{name} caps a size at 512 "
+                              f"at line {sub.lineno}")
+                if (isinstance(sub, ast.Call)
+                        and isinstance(sub.func, ast.Name)
+                        and sub.func.id == "_classify_base"):
+                    self.fail(f"{name} classifies bases itself "
+                              f"at line {sub.lineno}")
 
     def test_base_transfer_consumes_the_central_model(self):
         cls = self.by_name["Consumer"]

@@ -227,6 +227,10 @@ versioned separately and are opaque, exact dispatch keys.
   these fell through to the block-cipher family.
 - `run --pause never` now stops descendants at first map (intended
   change from v0.7.1).
+- The `--version` first line names the build flavour in parentheses
+  (`p11scope <semver> (full)`, or what a limited build cannot do),
+  so the operator can tell which build they have; scripts must parse
+  only the `p11scope <semver>` prefix.
 
 ### Fixed
 

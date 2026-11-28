@@ -704,6 +704,31 @@ def census_burst_accounting(census_text, *, launched_pid, workload_children,
     return ambient, workload_observed, observer_observed, harness_observed, unknown
 
 
+def strict_object(pairs):
+    """json object_pairs_hook twin of unique_object for the None-flow
+    census path: a repeated key raises ValueError, refusing the whole
+    census, instead of Nonqualifying."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key: " + key)
+        result[key] = value
+    return result
+
+
+def census_process_fields_ok(row):
+    """True when a baseline/birth row carries a complete typed process
+    identity: a positive integer pid, a non-negative ppid, and integer
+    pgrp, session, flags and starttime (kernel threads legally carry
+    pgrp/session 0). Mirrors the burst ancestry validation."""
+    if not (integer(row.get("pid")) and row["pid"] > 0):
+        return False
+    if not (type(row.get("ppid")) is int and row["ppid"] >= 0):
+        return False
+    return all(integer(row.get(key))
+               for key in ("pgrp", "session", "flags", "starttime"))
+
+
 def mt_system_ambient_count(census_text, *, launched_pid):
     """Count the vng guest processes ambient to the workload from the
     harness census baseline: baseline processes proven alive before
@@ -713,56 +738,116 @@ def mt_system_ambient_count(census_text, *, launched_pid):
     (mt_fork forks before READY), but anything born after the
     workload started — descendants, harness daemons, late foreign
     arrivals — is never ambient; same-jiffy births are
-    indistinguishable and fail closed. The header must bind the
-    census to this cell's launched pid, the root's own baseline row
-    must be present, and both the capturing and settled markers must
-    be present, proving the baseline predates the capture window;
-    anything else (missing or corrupt census, unbound header,
-    missing root row or markers) returns None so the multi-skip arm
-    stays silent and strict rules judge. This is a bound, not a
-    one-to-one match: the product publishes no per-skip identity, so
-    the count only caps how many extra skips ambient noise can
-    explain."""
+    indistinguishable and fail closed.
+
+    One strict pass validates every row against the exact census
+    schema before anything is counted: duplicate-key-rejecting JSON,
+    a single leading header bound to the launched pid, complete
+    typed rows, unique baseline pids, ordered capturing/settled
+    markers, and no unknown row types. Any malformed, duplicate or
+    incomplete row yields no bound (None) so the multi-skip arm
+    stays silent and strict rules refuse the cell; a malformed row
+    is never counted as ambient and never skipped over. This is a
+    bound, not a one-to-one match: the product publishes no
+    per-skip identity, so the count only caps how many extra skips
+    ambient noise can explain."""
     if not isinstance(census_text, str) or type(launched_pid) is not int:
         return None
-    header_ok = capturing = settled = False
-    seen = set()
+    header_seen = trailer_seen = False
+    first = True
+    seen_pids = set()
     baselines = []
+    markers = {}
+    observers = harness = 0
     for line in census_text.splitlines():
         try:
-            row = json.loads(line)
+            row = json.loads(line, object_pairs_hook=strict_object)
         except ValueError:
             return None
         if not isinstance(row, dict):
             return None
         kind = row.get("type")
+        if first:
+            if kind != "header":
+                return None
+            first = False
         if kind == "header":
-            if row.get("schema") != "p11scope/system-cell-census/v1":
+            if header_seen:
+                return None
+            header_seen = True
+            if row.get("schema") != CENSUS_SCHEMA:
                 return None
             if row.get("workload_pid") != launched_pid:
                 return None
-            header_ok = True
+            if not integer(row.get("poll_ms")):
+                return None
+            if not integer(row.get("census_start_mono_ns")):
+                return None
         elif kind == "baseline":
-            pid = row.get("pid")
-            flags = row.get("flags")
-            starttime = row.get("starttime")
-            if type(pid) is not int or type(flags) is not int:
+            if not census_process_fields_ok(row):
                 return None
-            if type(starttime) is not int:
-                return None
-            if pid in seen:
+            pid = row["pid"]
+            if pid in seen_pids:
                 # The baseline is a snapshot: one row per live pid.
                 # A repeated row is corruption, and counting it would
                 # inflate the bound, so the census proves nothing.
                 return None
-            seen.add(pid)
-            baselines.append((pid, flags, starttime))
+            seen_pids.add(pid)
+            baselines.append((pid, row["flags"], row["starttime"]))
+        elif kind == "birth":
+            if not census_process_fields_ok(row):
+                return None
+            if not integer(row.get("seen_mono_ns")):
+                return None
+        elif kind == "ephemeral":
+            if not (integer(row.get("pid")) and row["pid"] > 0):
+                return None
+            if not integer(row.get("seen_mono_ns")):
+                return None
+        elif kind == "exit":
+            if not (integer(row.get("pid")) and row["pid"] > 0):
+                return None
+            if not integer(row.get("starttime")):
+                return None
+            born = row.get("birth_seen_mono_ns")
+            if born is not None and not integer(born):
+                return None
+            if not integer(row.get("exit_seen_mono_ns")):
+                return None
         elif kind == "marker":
-            if row.get("name") == "capturing":
-                capturing = True
-            elif row.get("name") == "settled":
-                settled = True
-    if not (header_ok and capturing and settled):
+            name = row.get("name")
+            if name not in ("capturing", "settled"):
+                return None
+            if name in markers:
+                return None
+            if not integer(row.get("seen_mono_ns")):
+                return None
+            markers[name] = row["seen_mono_ns"]
+        elif kind == "trailer":
+            if trailer_seen:
+                return None
+            trailer_seen = True
+            if not integer(row.get("census_stop_mono_ns")):
+                return None
+        elif kind == "observer":
+            observers += 1
+            if observers > 1:
+                return None
+            if not (integer(row.get("pid")) and row["pid"] > 0):
+                return None
+        elif kind == "harness":
+            harness += 1
+            if harness > 1:
+                return None
+            if not (integer(row.get("pid")) and row["pid"] > 0):
+                return None
+        else:
+            return None
+    if not header_seen:
+        return None
+    if markers.get("capturing") is None or markers.get("settled") is None:
+        return None
+    if markers["capturing"] > markers["settled"]:
         return None
     root_start = None
     for pid, _flags, starttime in baselines:

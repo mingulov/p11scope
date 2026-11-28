@@ -10062,7 +10062,10 @@ fn scan_view_examined_mode(
     // A held view is frozen mid-loader: its empty decode proves no absence.
     let view_held = budget.take_scan_view_held();
     if crate::run::capture_diagnostics_on() {
-        eprintln!("p11scope: decode-scan pid={} held={}", request.pid, view_held);
+        let _ = crate::sink::try_stderr_line(&format!(
+            "p11scope: decode-scan pid={} held={}",
+            request.pid, view_held
+        ));
     }
     if request.pid != view.pid() {
         return Err("scan request pid does not match its process view".into());
@@ -11364,14 +11367,14 @@ fn scan_view_examined_mode(
                 });
             }
             if crate::run::capture_diagnostics_on() {
-                eprintln!(
-                    "p11scope: decode-staged module={} tables={} finished={} complete=false withheld={} row_suppressed={} stopped=true",
+                let _ = crate::sink::try_stderr_line(&format!(
+                    "p11scope: decode-staged module={:?} tables={} finished={} complete=false withheld={} row_suppressed={} stopped=true",
                     module.path,
                     module.tables.len(),
                     module.tables_scan_finished,
                     withhold_complete,
                     row_suppressed,
-                );
+                ));
             }
             modules.push(module);
             break;
@@ -11560,15 +11563,15 @@ fn scan_view_examined_mode(
         let restart_tables = withhold_complete && frontier_tables.snapshot >= data.len();
         let restart_ifaces = withhold_complete && frontier_ifaces.snapshot >= data.len();
         if crate::run::capture_diagnostics_on() {
-            eprintln!(
-                "p11scope: decode-staged module={} tables={} finished={} complete={} withheld={} row_suppressed={}",
+            let _ = crate::sink::try_stderr_line(&format!(
+                "p11scope: decode-staged module={:?} tables={} finished={} complete={} withheld={} row_suppressed={}",
                 module.path,
                 module.tables.len(),
                 module.tables_scan_finished,
                 decode_finished && !withhold_complete,
                 withhold_complete,
                 row_suppressed,
-            );
+            ));
         }
         pending_cursors.push(PendingCursor {
             key: cursor_key,
@@ -29365,6 +29368,89 @@ int main(int argc, char **argv) {
         assert!(
             violations.is_empty(),
             "{} unmetered site(s):\n{}",
+            violations.len(),
+            violations.join("\n")
+        );
+    }
+
+    /// Capture-diagnostics transport guard: the decode/retry trace lines
+    /// must reach stderr only through the bounded no-wait sink
+    /// (`try_stderr_line`), never a direct blocking `eprintln!`. A full
+    /// pipe or stalled terminal must shed these lines, never park the
+    /// capture thread. Target-controlled path text stays Debug-quoted at
+    /// the terminal boundary (no log-line injection).
+    #[test]
+    fn decode_trace_lines_use_the_bounded_stderr_sink() {
+        let mut violations: Vec<String> = Vec::new();
+        let mut walked = 0usize;
+        let mut hits = [0usize; 3];
+        for relative in ["discovery/scan.rs", "discovery/engine.rs"] {
+            let source = product_source(relative)
+                .unwrap_or_else(|| panic!("{relative} must be readable"));
+            // Production code only (this guard's own literals live in the
+            // tests mod): scan.rs and engine.rs declare it differently.
+            let cut = ["#[cfg(test)]\nmod tests {", "#[cfg(test)]\n#[path"]
+                .into_iter()
+                .filter_map(|pat| source.find(pat))
+                .min()
+                .unwrap_or(source.len());
+            let lines: Vec<&str> = source[..cut].lines().collect();
+            for (slot, marker) in [
+                "p11scope: decode-scan",
+                "p11scope: decode-staged",
+                "p11scope: owe-incomplete",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                for (index, line) in lines.iter().enumerate() {
+                    if !line.contains(marker) {
+                        continue;
+                    }
+                    hits[slot] += 1;
+                    walked += 1;
+                    // The marker's own line first (single-line writes),
+                    // then upward (multi-line formats).
+                    let writer = lines[..=index]
+                        .iter()
+                        .rev()
+                        .take(8)
+                        .find(|prior| {
+                            prior.contains("eprintln!")
+                                || prior.contains("try_stderr_line")
+                        });
+                    match writer {
+                        Some(prior) if prior.contains("try_stderr_line") => {}
+                        _ => violations.push(format!(
+                            "{relative}: `{marker}` is not written through the bounded sink"
+                        )),
+                    }
+                    if marker.contains("decode-staged") && !line.contains("{:?}") {
+                        violations.push(format!(
+                            "{relative}: `{marker}` must Debug-quote its module path"
+                        ));
+                    }
+                }
+            }
+        }
+        for (slot, marker) in [
+            "p11scope: decode-scan",
+            "p11scope: decode-staged",
+            "p11scope: owe-incomplete",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if hits[slot] == 0 {
+                violations.push(format!("`{marker}` trace is missing"));
+            }
+        }
+        if walked < 5 {
+            violations.push(format!("the guard selected only {walked} trace lines"));
+        }
+        assert!(
+            violations.is_empty(),
+            "{} unbounded trace site(s):\n{}",
             violations.len(),
             violations.join("\n")
         );

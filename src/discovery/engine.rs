@@ -25562,10 +25562,10 @@ impl Engine {
         {
             self.owned_incomplete_scans.remove(&view);
             if crate::run::capture_diagnostics_on() {
-                eprintln!(
+                let _ = crate::sink::try_stderr_line(&format!(
                     "p11scope: owe-incomplete view={} complete={} found={} gap={} owed=false",
                     view.0, complete, found_modules, table_gap,
-                );
+                ));
             }
             return false;
         }
@@ -25585,10 +25585,10 @@ impl Engine {
         // frame lands the rescan inside a short-lived worker's life.
         self.learned_frame_owed |= owed;
         if crate::run::capture_diagnostics_on() {
-            eprintln!(
+            let _ = crate::sink::try_stderr_line(&format!(
                 "p11scope: owe-incomplete view={} complete={} found={} gap={} retry={} owed={}",
                 view.0, complete, found_modules, table_gap, entry.0, owed,
-            );
+            ));
         }
         owed
     }

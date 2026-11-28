@@ -426,18 +426,32 @@ impl ProviderGaps {
         "info_mechanism_departed_folded",
     ];
 
-    /// `(reason, count)` pairs in [`Self::REASONS`] order.
+    /// `(reason, count)` pairs in [`Self::REASONS`] order. The
+    /// exhaustive destructure fails to compile when a field is
+    /// added, so a new reason cannot silently bypass the
+    /// renderers: it must take a pair here.
     pub(crate) fn ordered(&self) -> [(&'static str, u64); 9] {
+        let Self {
+            aliased,
+            return_deferred,
+            return_refused_hazard,
+            caller_unavailable,
+            mechanism_refused,
+            tokens_refused,
+            mechanisms_refused,
+            tokens_departed,
+            mechanisms_departed,
+        } = self;
         [
-            (Self::REASONS[0], self.aliased),
-            (Self::REASONS[1], self.return_deferred),
-            (Self::REASONS[2], self.return_refused_hazard),
-            (Self::REASONS[3], self.caller_unavailable),
-            (Self::REASONS[4], self.mechanism_refused),
-            (Self::REASONS[5], self.tokens_refused),
-            (Self::REASONS[6], self.mechanisms_refused),
-            (Self::REASONS[7], self.tokens_departed),
-            (Self::REASONS[8], self.mechanisms_departed),
+            (Self::REASONS[0], *aliased),
+            (Self::REASONS[1], *return_deferred),
+            (Self::REASONS[2], *return_refused_hazard),
+            (Self::REASONS[3], *caller_unavailable),
+            (Self::REASONS[4], *mechanism_refused),
+            (Self::REASONS[5], *tokens_refused),
+            (Self::REASONS[6], *mechanisms_refused),
+            (Self::REASONS[7], *tokens_departed),
+            (Self::REASONS[8], *mechanisms_departed),
         ]
     }
 
@@ -2653,6 +2667,46 @@ mod tests {
             .map(|reason| reason.as_str().expect("a reason string"))
             .collect();
         assert_eq!(reasons, ProviderGaps::REASONS);
+    }
+
+    /// `ordered()` covers every `ProviderGaps` field exactly once:
+    /// one record with a distinct nonzero count per field renders
+    /// to the exact (reason, count) vector, and `total()` agrees
+    /// with the rendered counts. The struct literal and the
+    /// destructure inside `ordered()` both fail to compile when a
+    /// field is added, so a new reason cannot silently bypass
+    /// either the renderers or the coverage total.
+    #[test]
+    fn info_gaps_ordered_covers_every_field_exactly() {
+        let gaps = ProviderGaps {
+            aliased: 1,
+            return_deferred: 2,
+            return_refused_hazard: 3,
+            caller_unavailable: 4,
+            mechanism_refused: 5,
+            tokens_refused: 6,
+            mechanisms_refused: 7,
+            tokens_departed: 8,
+            mechanisms_departed: 9,
+        };
+        let pairs: Vec<(&str, u64)> = gaps.ordered().into_iter().collect();
+        assert_eq!(
+            pairs,
+            vec![
+                ("info_aliased_endpoint", 1),
+                ("info_return_deferred", 2),
+                ("info_return_refused_hazard", 3),
+                ("info_caller_unavailable", 4),
+                ("mechanism_info_refused", 5),
+                ("info_token_rows_refused", 6),
+                ("info_mechanism_rows_refused", 7),
+                ("info_token_departed_folded", 8),
+                ("info_mechanism_departed_folded", 9),
+            ]
+        );
+        let rendered: u64 = pairs.iter().map(|(_, count)| count).sum();
+        assert_eq!(gaps.total(), rendered);
+        assert_eq!(gaps.total(), 45);
     }
 
     /// Root-crate LP64 cross-check (spec §17.1 layer 3): the shared

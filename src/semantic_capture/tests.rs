@@ -2989,13 +2989,13 @@ fn joint_refresh_interest_admission_spends_per_pass_budget() {
         "the refusal is a counted gap"
     );
     let mut report = TickReport::default();
-    harness.capture.flush_ingress_shed(&mut report);
+    harness.capture.drain_pending_shed(&mut report);
     assert_eq!(
         report.take_refresh_shed, 1,
         "the refusal feeds the typed shed total"
     );
     let mut again = TickReport::default();
-    harness.capture.flush_ingress_shed(&mut again);
+    harness.capture.drain_pending_shed(&mut again);
     assert_eq!(
         again.take_refresh_shed, 0,
         "each refusal discloses exactly once"
@@ -3210,13 +3210,19 @@ fn joint_take_refresh_stop_counts_held_interest() {
     );
 }
 
-/// Post-stop creation is refused at ingress with a typed pending
-/// count: a stopped capture can never drain, so requests fail
-/// closed instead of queueing into a dead end.
+/// Post-stop creation is refused at ingress and the refusal discloses
+/// through the production stop path: a stopped capture can never
+/// drain, so requests fail closed instead of queueing into a dead
+/// end, and a repeat stop carries the pending refusal (both stop
+/// arms run the shared terminal drain).
 #[test]
 fn joint_take_refresh_post_stop_request_refuses_typed() {
     let (mut harness, _, _) = birth_sealed_witness();
-    harness.capture.stop();
+    let first = harness.capture.stop();
+    assert_eq!(
+        first.take_refresh_shed, 0,
+        "nothing pending at the terminal stop"
+    );
     harness.capture.request_partition_refresh(
         ImageIdentity {
             task_cookie: 71,
@@ -3231,11 +3237,167 @@ fn joint_take_refresh_post_stop_request_refuses_typed() {
         0,
         "nothing queues past stop"
     );
-    let mut report = TickReport::default();
-    harness.capture.flush_ingress_shed(&mut report);
+    let second = harness.capture.stop();
+    assert_eq!(
+        second.take_refresh_shed, 1,
+        "the repeat stop discloses the post-stop refusal"
+    );
+    let third = harness.capture.stop();
+    assert_eq!(
+        third.take_refresh_shed, 0,
+        "each refusal discloses exactly once"
+    );
+}
+
+/// LOOP-RULE coverage: every [`PendingShedSides`] field drains through
+/// the terminal routine into the stop report. Posed through an
+/// exhaustive destructure (no `..`), the same shape as the drain: a
+/// new side-counter field breaks compilation here until this twin
+/// poses and counts it, and the `-D warnings` gate turns an unposed
+/// (unused) binding into an error. Gutting the drain breaks the
+/// value assert below, since the pose bypasses the drain.
+#[test]
+fn joint_pending_shed_drain_covers_every_side_counter() {
+    use super::PendingShedSides;
+    use std::sync::atomic::Ordering;
+    let (mut harness, _, _) = birth_sealed_witness();
+    let mut posed = 0u32;
+    {
+        let PendingShedSides { ingress_shed } = &harness.capture.pending_shed;
+        ingress_shed.store(1, Ordering::Relaxed);
+        posed += 1;
+    }
+    let report = harness.capture.stop();
+    assert_eq!(
+        report.take_refresh_shed, posed,
+        "every posed side unit discloses through the terminal stop"
+    );
+    let again = harness.capture.stop();
+    assert_eq!(
+        again.take_refresh_shed, 0,
+        "the terminal drain consumes what it carries"
+    );
+}
+
+/// A final-quantum birth revalidation refused at admission (spent
+/// pass budget, empty queue so no cadence sweep can rescue it)
+/// discloses through the production stop report: the terminal drain
+/// runs before invalidation. The review's reachable shape, end to
+/// end through `stop()`.
+#[test]
+fn joint_stop_report_carries_refused_final_revalidation() {
+    use crate::semantic_capture::REFRESH_POST_SNAPSHOT_HEADROOM;
+    let (mut harness, witness, mut rows) = birth_sealed_witness();
+    // Spend the pass budget, then drain: the queue is empty with the
+    // budget at 64 behind it, as after earlier interests drain.
+    harness.capture.begin_refresh_interest_pass();
+    for cookie in 100..100 + REFRESH_POST_SNAPSHOT_HEADROOM as u64 {
+        harness.capture.request_partition_refresh(
+            ImageIdentity {
+                task_cookie: cookie,
+                exec_id: 0,
+            },
+            0,
+            1,
+            100,
+        );
+    }
+    let drained = harness.capture.take_refresh_interests();
+    assert_eq!(
+        drained.len(),
+        REFRESH_POST_SNAPSHOT_HEADROOM,
+        "earlier interests drain first"
+    );
+    assert_eq!(
+        harness.capture.refresh_interest_count_for_test(),
+        0,
+        "the queue is empty behind the spent budget"
+    );
+    // The final-quantum revalidation races live truth; admission
+    // refuses its fresh key against the spent budget.
+    harness.io.receipt_epochs = Some(CompleteEpochs {
+        local: 1,
+        global: 5,
+        fault: 0,
+        sticky: 0,
+        record_flags: 0,
+    });
+    let refusal = witness
+        .fresh_evidence_with(
+            &mut harness.io,
+            &mut rows,
+            &harness.capture,
+            harness.fixture.attachment(),
+            harness.fixture.binding(),
+        )
+        .expect_err("a raced take refuses");
+    assert_eq!(refusal, crate::attach::BirthObservationRefusal::EpochDrift);
+    assert_eq!(
+        harness.capture.refresh_interest_count_for_test(),
+        0,
+        "the refused key never queues"
+    );
+    let report = harness.capture.stop();
     assert_eq!(
         report.take_refresh_shed, 1,
-        "the refusal feeds the typed shed total"
+        "the terminal stop discloses the refused revalidation"
+    );
+}
+
+/// Pending shed disclosure wakes the cadence predicate even with an
+/// empty queue, so a mid-run refusal earns a sweep report instead of
+/// waiting for stop; the terminal stop drain stays the backstop.
+#[test]
+fn joint_pending_shed_wakes_cadence_predicate() {
+    use crate::semantic_capture::REFRESH_POST_SNAPSHOT_HEADROOM;
+    let (mut harness, _, _) = birth_sealed_witness();
+    assert!(
+        !harness.capture.has_queued_take_refresh(),
+        "an idle capture rests"
+    );
+    harness.capture.begin_refresh_interest_pass();
+    for cookie in 0..REFRESH_POST_SNAPSHOT_HEADROOM as u64 {
+        harness.capture.request_partition_refresh(
+            ImageIdentity {
+                task_cookie: cookie,
+                exec_id: 0,
+            },
+            0,
+            1,
+            100,
+        );
+    }
+    let _ = harness.capture.take_refresh_interests();
+    harness.capture.request_partition_refresh(
+        ImageIdentity {
+            task_cookie: 9_999,
+            exec_id: 0,
+        },
+        0,
+        1,
+        100,
+    );
+    assert_eq!(
+        harness.capture.refresh_interest_count_for_test(),
+        0,
+        "the queue is empty behind the refusal"
+    );
+    assert!(
+        harness.capture.has_queued_take_refresh(),
+        "pending shed is cadence work"
+    );
+    let deadline = harness.io.now() + Duration::from_secs(10);
+    let mut budget = 64;
+    let report = harness
+        .capture
+        .sweep_take_refresh_with(&mut harness.io, &mut budget, deadline);
+    assert_eq!(
+        report.take_refresh_shed, 1,
+        "the shed-only sweep carries the refusal"
+    );
+    assert!(
+        !harness.capture.has_queued_take_refresh(),
+        "the predicate rests once disclosure lands"
     );
 }
 

@@ -1388,6 +1388,23 @@ struct RefreshInterestQueue {
     post_snapshot_creates: usize,
 }
 
+/// Every swap-take shed/refusal side counter: pending disclosure that
+/// exactly one report must carry. LOOP RULE: a new pending-disclosure
+/// counter goes HERE, and [`SemanticCapture::drain_pending_shed`]
+/// destructures this struct exhaustively (no `..`), so a new field
+/// breaks compilation in the drain until it is drained; the coverage
+/// twin poses one unit per field through the same exhaustive
+/// destructure, so it breaks too. Diagnostic cumulative counters
+/// (additive reads, never drained — e.g. `refresh_ingress_refused`,
+/// read by [`SemanticCapture::take_refresh_counts`]) stay OUTSIDE this
+/// struct by design; moving one in would wrongly consume it.
+struct PendingShedSides {
+    /// Refresh requests refused at ingress, pending disclosure as a
+    /// typed shed gap: flushed into the next tick, cadence or stop
+    /// report (swap-take, so exactly one report carries each refusal).
+    ingress_shed: AtomicU32,
+}
+
 /// Leaf units one cadence credit pays for in a memory or map stride
 /// (runtime contract INV-2): a credit is one native call or at most
 /// this many entries.
@@ -2067,10 +2084,10 @@ pub(crate) struct SemanticCapture {
     /// creation budget, or a contended lock): counted in the
     /// cadence's dropped total.
     refresh_ingress_refused: AtomicU64,
-    /// Refresh requests refused at ingress, pending disclosure as a
-    /// typed shed gap: flushed into the next tick or cadence report
-    /// (swap-take, so exactly one report carries each refusal).
-    refresh_ingress_shed: AtomicU32,
+    /// Pending-disclosure shed/refusal side counters (see
+    /// [`PendingShedSides`]): drained by [`Self::drain_pending_shed`]
+    /// into every tick, cadence and stop report.
+    pending_shed: PendingShedSides,
     /// Take-refresh keys re-scanned by cadence sweeps
     /// (diagnostic only): counted under the exclusive sweep
     /// borrow; the stop disclosure reads this beside the
@@ -2212,7 +2229,9 @@ impl SemanticCapture {
                 post_snapshot_creates: 0,
             }),
             refresh_ingress_refused: AtomicU64::new(0),
-            refresh_ingress_shed: AtomicU32::new(0),
+            pending_shed: PendingShedSides {
+                ingress_shed: AtomicU32::new(0),
+            },
             take_refresh_scans: 0,
             take_refresh_held: None,
             take_refresh_audit_deferred: false,
@@ -2417,11 +2436,17 @@ impl SemanticCapture {
         // the service thread, so no other thread can stop between this
         // check and the insert below.)
         if self.stopped {
-            Self::count_ingress_refusal(&self.refresh_ingress_refused, &self.refresh_ingress_shed);
+            Self::count_ingress_refusal(
+                &self.refresh_ingress_refused,
+                &self.pending_shed.ingress_shed,
+            );
             return;
         }
         let Ok(mut interests) = self.refresh_interests.try_lock() else {
-            Self::count_ingress_refusal(&self.refresh_ingress_refused, &self.refresh_ingress_shed);
+            Self::count_ingress_refusal(
+                &self.refresh_ingress_refused,
+                &self.pending_shed.ingress_shed,
+            );
             return;
         };
         let key = (image.task_cookie, image.exec_id, file_slot);
@@ -2429,7 +2454,10 @@ impl SemanticCapture {
             && (interests.queued.len() >= MAX_PENDING
                 || interests.post_snapshot_creates >= REFRESH_POST_SNAPSHOT_HEADROOM)
         {
-            Self::count_ingress_refusal(&self.refresh_ingress_refused, &self.refresh_ingress_shed);
+            Self::count_ingress_refusal(
+                &self.refresh_ingress_refused,
+                &self.pending_shed.ingress_shed,
+            );
             return;
         }
         if !interests.queued.contains_key(&key) {
@@ -2447,19 +2475,28 @@ impl SemanticCapture {
 
     /// Count one refused refresh request, diagnostically and toward
     /// the typed shed gap. Takes the counters directly so callers
-    /// holding the queue guard stay borrow-clean.
+    /// holding the queue guard stay borrow-clean. The typed increment
+    /// cannot drop on CAS contention: `try_update` retries until the
+    /// closure's value lands, and the closure always returns `Some`
+    /// (the `Err` arm is unreachable by construction).
     fn count_ingress_refusal(refused: &AtomicU64, shed: &AtomicU32) {
         refused.fetch_add(1, Ordering::Relaxed);
-        shed.try_update(Ordering::Relaxed, Ordering::Relaxed, |shed| {
+        let _ = shed.try_update(Ordering::Relaxed, Ordering::Relaxed, |shed| {
             Some(shed.saturating_add(1))
-        })
-        .ok();
+        });
     }
 
-    /// Move pending ingress refusals into a report's typed shed
-    /// count. Swap-take: exactly one report carries each refusal.
-    fn flush_ingress_shed(&self, report: &mut TickReport) {
-        let shed = self.refresh_ingress_shed.swap(0, Ordering::Relaxed);
+    /// Drain every pending shed/refusal side counter into a report's
+    /// typed shed count. Swap-take: exactly one report carries each
+    /// refusal. THE terminal routine: the tick, the cadence sweep and
+    /// both stop arms call this same routine, so a refusal pending at
+    /// any report boundary discloses through the first report that
+    /// runs. The destructure below is exhaustive on purpose (no `..`):
+    /// a new [`PendingShedSides`] field breaks compilation here until
+    /// the drain carries it.
+    fn drain_pending_shed(&self, report: &mut TickReport) {
+        let PendingShedSides { ingress_shed } = &self.pending_shed;
+        let shed = ingress_shed.swap(0, Ordering::Relaxed);
         report.take_refresh_shed = report.take_refresh_shed.saturating_add(shed);
     }
 
@@ -2550,11 +2587,14 @@ impl SemanticCapture {
 
     /// Whether any take-refresh work waits (production reach for the
     /// cadence sweep): a queued interest (only raced takes queue
-    /// them) or one the cadence cursor holds between passes.
+    /// them), one the cadence cursor holds between passes, or pending
+    /// shed disclosure (a refusal with an empty queue still needs a
+    /// report to carry it; the sweep flushes before its early return).
     /// Fail-soft: a contended queue check reads empty and the next
     /// service retries.
     pub(crate) fn has_queued_take_refresh(&self) -> bool {
         self.take_refresh_held.is_some()
+            || self.pending_shed.ingress_shed.load(Ordering::Relaxed) > 0
             || self
                 .refresh_interests
                 .try_lock()
@@ -2635,9 +2675,9 @@ impl SemanticCapture {
         service_deadline: Instant,
     ) -> TickReport {
         let mut report = TickReport::default();
-        // Pending ingress refusals disclose through the first report
-        // that runs, even a quiet one: swap-take, exactly once.
-        self.flush_ingress_shed(&mut report);
+        // Pending shed discloses through the first report that runs,
+        // even a quiet one: the shared terminal drain, exactly once.
+        self.drain_pending_shed(&mut report);
         if !self.has_queued_take_refresh() {
             return report;
         }
@@ -5973,9 +6013,9 @@ impl SemanticCapture {
         // anyway). Refresh scans carry no birth cut: they re-prove
         // the partition without offering, and births keep flowing
         // through re-arm accounting.
-        // Pending ingress refusals disclose through this report
-        // (swap-take: a cadence report may have taken them first).
-        self.flush_ingress_shed(&mut report);
+        // Pending shed discloses through this report (swap-take: a
+        // cadence report may have taken it first): the shared drain.
+        self.drain_pending_shed(&mut report);
         let mut refresh_keys = BTreeSet::new();
         // Drained refreshes this tick may not reach (its scan quota or
         // a capture failure ends the sweep first) are requeued below.
@@ -6124,10 +6164,21 @@ impl SemanticCapture {
 
     fn stop_into(&mut self, report: &mut TickReport) {
         if self.stopped {
+            // A repeat stop still drains: refusals counted after the
+            // terminal stop (post-stop requests fail closed into the
+            // same pending counter) disclose through the next stop
+            // report instead of stranding.
+            self.drain_pending_shed(report);
             self.stamp_disposition(report);
             return;
         }
         self.stopped = true;
+        // The terminal drain runs before invalidation: a refusal
+        // pending after the last tick/sweep (e.g. a final-quantum
+        // birth revalidation refused at admission with an empty
+        // queue, so no cadence sweep runs) discloses through this
+        // stop report instead of stranding in the side counter.
+        self.drain_pending_shed(report);
         // Stop-time interests are permanent drops, counted like any
         // shed: the held interest plus everything still queued. The
         // queue is cleared so nothing lingers uncounted past stop

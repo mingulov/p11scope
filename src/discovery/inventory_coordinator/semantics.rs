@@ -6012,6 +6012,89 @@ mod finalizer_history_tests {
         );
     }
 
+    /// A second backpressure drop merges into the pending shadow instead
+    /// of overwriting it: the floor stays the minimum shed position and
+    /// exhaustion ORs, so the next mint voids the known loss (H3Loss)
+    /// instead of stalling on a raised floor (H3Pending). Both floor
+    /// orders plus the exhausted-then-clean order pin the merge; the
+    /// pending shadow is the exact typed record after every drop.
+    #[test]
+    fn second_semantic_drop_merges_floor_and_exhaustion() {
+        use crate::semantic_capture::{Invalidation, InvalidationScope};
+
+        let (mut coordinator, _lane, domain) = drop_test_lanes();
+        let dropped = |position: u64, exhausted: bool| {
+            SemanticBatch::from_tick_report(
+                domain,
+                TickReport::scripted_with_disposition(
+                    vec![TickOutcome::Invalidation(Invalidation::scripted(
+                        domain,
+                        InvalidationScope::CoverageFailed,
+                        Some(position),
+                    ))],
+                    Vec::new(),
+                    None,
+                    None,
+                    exhausted,
+                ),
+                Vec::new(),
+                130,
+            )
+            .expect("scripted drop respects lane bounds")
+        };
+        let pending = |coordinator: &InventoryCoordinator<OsProcessSource>| {
+            coordinator
+                .semantic_finalizer
+                .as_ref()
+                .expect("namespace retained")
+                .pending_drop
+        };
+
+        // Rising floors, exhaustion on the second: the min floor stays.
+        coordinator.semantic_finalizer = Some(SessionFinalizerState::new(domain));
+        coordinator.record_semantic_drop(&dropped(5, false));
+        assert_eq!(
+            pending(&coordinator),
+            Some((5, false)),
+            "the first drop shadows its floor"
+        );
+        coordinator.record_semantic_drop(&dropped(9, true));
+        assert_eq!(
+            pending(&coordinator),
+            Some((5, true)),
+            "the second drop keeps the min floor and ORs exhaustion"
+        );
+
+        // Falling floors, exhaustion on the first: neither is lost.
+        coordinator.semantic_finalizer = Some(SessionFinalizerState::new(domain));
+        coordinator.record_semantic_drop(&dropped(9, true));
+        coordinator.record_semantic_drop(&dropped(5, false));
+        assert_eq!(
+            pending(&coordinator),
+            Some((5, true)),
+            "order never raises the floor or clears exhaustion"
+        );
+
+        // A clean batch after an exhausted drop keeps the exhaustion.
+        coordinator.semantic_finalizer = Some(SessionFinalizerState::new(domain));
+        coordinator.record_semantic_drop(&dropped(7, true));
+        coordinator.record_semantic_drop(&dropped(7, false));
+        assert_eq!(
+            pending(&coordinator),
+            Some((7, true)),
+            "a later clean drop never clears exhaustion"
+        );
+
+        // A single drop still shadows exactly (no merge partner).
+        coordinator.semantic_finalizer = Some(SessionFinalizerState::new(domain));
+        coordinator.record_semantic_drop(&dropped(4, false));
+        assert_eq!(
+            pending(&coordinator),
+            Some((4, false)),
+            "one drop shadows its own floor"
+        );
+    }
+
     #[test]
     fn prepare_ended_domain_drop_counts_unjoined_calls_into_shed() {
         use crate::discovery::instances::UnknownReason;

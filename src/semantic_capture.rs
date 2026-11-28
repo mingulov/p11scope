@@ -147,6 +147,20 @@ impl CurrentPartitionReceipt {
         self.birth_retry && self.birth.is_some()
     }
 
+    /// Test-only birth attachment: deferral twins need a
+    /// birth-bearing receipt, which only the synchronous accepted
+    /// scan path mints in production. The cut is never examined by
+    /// the deferral path (only the quantum's presence matters).
+    #[cfg(test)]
+    pub(crate) fn attach_birth_for_test(
+        &mut self,
+        identity: u64,
+        cut: JournalBirthCut,
+        quantum: crate::semantics_objects::journal::joint_driver::RawQuantumIdentity,
+    ) {
+        self.birth = Some((identity, cut, quantum));
+    }
+
     fn matches_admitted_partition(
         &self,
         input: &crate::discovery::caller_registry::instance_input::AdmittedInstanceCall,

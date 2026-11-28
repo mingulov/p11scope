@@ -2741,4 +2741,197 @@ mod tests {
             "the marks counter counts only dispositions that reported a mark"
         );
     }
+
+    /// Batch-wide deferral re-offers an upgrade-eligible S1Only birth:
+    /// the key's held grant flips `held_feed_is_not_s1only` to true
+    /// (the grant exception), but the per-key path would NOT call it
+    /// a healthy duplicate (`is_healthy_duplicate` also requires
+    /// `!joint_upgrade_eligible`), so skipping it strands the birth
+    /// silently. A genuinely Joint-held key still skips: its healthy
+    /// duplicate is final. The re-offer set is the exact typed
+    /// record: the upgrade key present, the Joint key absent.
+    #[test]
+    fn batch_deferral_reoffers_upgrade_eligible_s1only_birth() {
+        use crate::discovery::caller_registry::instance_input::{
+            AdmittedInstance, AdmittedInstanceCall, InstanceKey, RegistryInstanceId,
+        };
+        use crate::discovery::caller_registry::{CallerId, ModuleKey};
+        use crate::discovery::identity::PinnedObjectId;
+        use crate::discovery::identity::test_fixture;
+        use crate::discovery::instances::InstanceId;
+        use crate::semantic_capture::{CurrentPartitionReceipt, Endpoint};
+        use crate::semantics_key_use::FeedMode;
+        use crate::semantics_objects::journal::joint_driver::RawQuantumIdentity;
+        use crate::semantics_objects::journal::tests::AttestationFixture;
+        use crate::semantics_objects::journal::{
+            BirthKind, BootstrapReceipt, JournalAdapter, JournalBirthCut, JournalLimits,
+            SessionClosureGrant,
+        };
+        use crate::semantics_edge::SemanticCall;
+        use p11scope_ebpf_common::ImageIdentity;
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        const MECHANISM: u64 = 0x40;
+        const RV_OK: u64 = 0;
+
+        fn facts() -> SemanticCall {
+            use p11scope_ebpf_common::capture;
+            SemanticCall {
+                function: "C_Sign".into(),
+                rv: RV_OK,
+                session: 7,
+                mechanism: MECHANISM,
+                capture: capture::MECHANISM_VALUE | capture::OUTPUT_NON_NULL,
+                ..SemanticCall::default()
+            }
+        }
+
+        fn grant() -> BootstrapReceipt {
+            let mut fixture = AttestationFixture::new(ImageIdentity {
+                task_cookie: 71,
+                exec_id: 0,
+            });
+            let mut adapter = JournalAdapter::new(JournalLimits::policy());
+            let closure = SessionClosureGrant::observe(fixture.attachment());
+            let _ = adapter.install_closure_grant(&closure);
+            let admitted = fixture.admit_function("C_SignInit");
+            let proof = adapter.attest_key(&admitted).expect("key attests");
+            BootstrapReceipt::scripted(
+                proof,
+                BirthKind::ExecMarker,
+                0,
+                fixture.attachment().generation(),
+            )
+        }
+
+        let domain = NativeDomainId::mint();
+        let caller = CallerId(7);
+        let module = ModuleKey::Physical {
+            dev_major: 1,
+            dev_minor: 2,
+            ino: 3,
+            sha256: None,
+        };
+        let mut registry = empty_registry();
+        registry.note_journal_linked(true);
+        registry.scripted_module_edge(module.clone(), caller);
+
+        // The bug scene: registered S1Only (its sighting pass carried
+        // no birth), then its first call's grant arrives late. The
+        // grant exception flips the held probe, but the key stays
+        // upgrade-eligible, so the per-key path would proceed.
+        let upgrade_image = ImageIdentity {
+            task_cookie: 101,
+            exec_id: 1,
+        };
+        let upgrade_router = InstanceId::from_raw(1);
+        let upgrade_key =
+            InstanceKey::scripted(domain, upgrade_image, upgrade_router, module.clone());
+        registry.note_instance(AdmittedInstance::scripted(upgrade_key.clone(), caller));
+        registry.publish();
+        assert_eq!(
+            registry.feed_mode_for_test(RegistryInstanceId::from_raw(0)),
+            Some(FeedMode::S1Only),
+            "sighted without a birth"
+        );
+        assert!(
+            registry.install_joint_receipt(upgrade_key.clone(), grant()),
+            "the late grant installs"
+        );
+        let upgrade_input =
+            AdmittedInstanceCall::scripted(upgrade_key.clone(), caller, 1, facts());
+        assert!(
+            registry.held_feed_is_not_s1only(&upgrade_input),
+            "the held grant flips the S1Only read (the trap)"
+        );
+
+        // The healthy twin: grant first, then registration drains Joint.
+        let joint_image = ImageIdentity {
+            task_cookie: 102,
+            exec_id: 1,
+        };
+        let joint_router = InstanceId::from_raw(2);
+        let joint_key = InstanceKey::scripted(domain, joint_image, joint_router, module);
+        assert!(
+            registry.install_joint_receipt(joint_key.clone(), grant()),
+            "the twin grant installs"
+        );
+        registry.note_instance(AdmittedInstance::scripted(joint_key.clone(), caller));
+        registry.publish();
+        assert_eq!(
+            registry.feed_mode_for_test(RegistryInstanceId::from_raw(1)),
+            Some(FeedMode::Joint),
+            "drained with a receipt on a linked journal"
+        );
+        let joint_input = AdmittedInstanceCall::scripted(joint_key, caller, 2, facts());
+        assert!(
+            registry.held_feed_is_not_s1only(&joint_input),
+            "a Joint-held key reads held"
+        );
+
+        // One birth-bearing receipt per key plus its matching entry.
+        let pins = test_fixture::real_scan_pin(
+            &std::env::current_exe().unwrap(),
+            None,
+            1,
+            "held-test-image",
+        );
+        let watched = pins.retain_inventory_target(PinnedObjectId(0)).unwrap();
+        let receipt =
+            |image: ImageIdentity, router: InstanceId, file: u32, quantum: u64| {
+                let mut receipt = CurrentPartitionReceipt::scripted(
+                    domain,
+                    image,
+                    Arc::new(crate::process::PidPin::test_proc_only(4321)),
+                    Endpoint {
+                        object: PinnedObjectId(0),
+                        file_slot: file,
+                        offset: 0x1200,
+                    },
+                    0,
+                    watched.share(),
+                    crate::attach::image_query::CompleteEpochs {
+                        local: 0,
+                        global: 0,
+                        fault: 0,
+                        sticky: 0,
+                        record_flags: 0,
+                    },
+                    0,
+                    Instant::now() + Duration::from_secs(60),
+                    vec![router],
+                );
+                receipt.attach_birth_for_test(
+                    1,
+                    JournalBirthCut::for_test(domain, 1, 1),
+                    RawQuantumIdentity::for_test(quantum),
+                );
+                receipt
+            };
+        let batch = PreparedSemanticBatch::new(
+            domain,
+            vec![
+                PreparedAdmission::new((Some(caller), 1, Ok(upgrade_input))),
+                PreparedAdmission::new((Some(caller), 2, Ok(joint_input))),
+            ],
+            vec![
+                receipt(upgrade_image, upgrade_router, 3, 11),
+                receipt(joint_image, joint_router, 5, 12),
+            ],
+            crate::discovery::caller_registry::instance_input::JointRegistrationWindow::scripted_empty(),
+            PreparedH3 {
+                negatives: Vec::new(),
+                staged_positions: Vec::new(),
+                awaiting_floor: None,
+                shed_floor: None,
+                exhausted: false,
+            },
+        );
+        assert_eq!(
+            birth_reoffer_keys(&registry, &batch),
+            vec![(upgrade_image, 3)],
+            "the upgrade-eligible birth re-offers; the Joint duplicate stays final"
+        );
+    }
 }

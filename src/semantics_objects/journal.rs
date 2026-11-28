@@ -7725,6 +7725,24 @@ pub(crate) struct JournalBirthCut {
     ordinal: ConsumptionOrdinal,
 }
 
+impl JournalBirthCut {
+    /// Test-only birth cut: birth-bearing receipt twins need a present
+    /// cut the deferral twins never examine (only `birth_quantum`'s
+    /// presence matters there). No wire meaning; never adapter-checked.
+    #[cfg(test)]
+    pub(crate) fn for_test(native: NativeDomainId, ledger: u64, ordinal: u64) -> Self {
+        Self {
+            binding: BirthStreamBinding {
+                native,
+                events: 0,
+                cursor: 0,
+                ledger: ledger::LedgerGeneration::for_test(ledger),
+            },
+            ordinal: ConsumptionOrdinal::for_test(ordinal),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BirthCutRefusal {
     Foreign,

@@ -17,6 +17,15 @@ static NEXT_LEDGER_GENERATION: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct LedgerGeneration(u64);
 
+impl LedgerGeneration {
+    /// Test-only generation mint for scripted birth cuts (no ledger
+    /// meaning; the cut twins never reach an adapter check).
+    #[cfg(test)]
+    pub(super) fn for_test(value: u64) -> Self {
+        Self(value)
+    }
+}
+
 /// `Role::Model` namespace for deferred-origin charges (6.07b): the
 /// origin ticket doubles as the pending-call charge key under
 /// namespace 0, so deferred records charge here instead.

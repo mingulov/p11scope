@@ -3214,6 +3214,92 @@ fn provider_mechanism_line_contract_states_the_optional_name() {
     );
 }
 
+/// Mechanism rows sort by (slot, mechanism, caller): with caller
+/// c0 on mechanism 2 and caller c1 on mechanism 1 in one slot, the
+/// mechanism-1 row leads. Different pairs share nothing, so neither
+/// row names its caller. Insertion is deliberately scrambled: the
+/// order is the sort's, never the ingest's.
+#[test]
+fn provider_mechanism_rows_sort_by_slot_mechanism_caller() {
+    let mut presentation = provider_presentation();
+    presentation
+        .provider_observations
+        .as_mut()
+        .expect("observations")
+        .mechanisms = vec![
+        info_mechanism_row(0, 0, 2),
+        info_mechanism_row(1, 0, 1),
+    ];
+    let verbose = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Verbose);
+    let lines: Vec<&str> = verbose
+        .lines()
+        .filter(|line| line.starts_with("  mechanism 0x"))
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            "  mechanism 0x1 (CKM_RSA_PKCS) slot 0: limits 1024-4096, flags 0x1",
+            "  mechanism 0x2 (CKM_RSA_9796) slot 0: limits 1024-4096, flags 0x1",
+        ]
+    );
+}
+
+/// Mechanism rows sharing one (slot, mechanism) pair name their
+/// caller; the pair sorts by caller.
+#[test]
+fn provider_mechanism_rows_sharing_a_pair_name_their_caller() {
+    let mut presentation = provider_presentation();
+    presentation
+        .provider_observations
+        .as_mut()
+        .expect("observations")
+        .mechanisms = vec![
+        info_mechanism_row(1, 0, 1082),
+        info_mechanism_row(0, 0, 1082),
+    ];
+    let verbose = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Verbose);
+    let lines: Vec<&str> = verbose
+        .lines()
+        .filter(|line| line.starts_with("  mechanism 0x"))
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            "  mechanism 0x43a slot 0: limits 1024-4096, flags 0x1 (caller c0)",
+            "  mechanism 0x43a slot 0: limits 1024-4096, flags 0x1 (caller c1)",
+        ]
+    );
+}
+
+/// Token rows sort by (slot, caller): rows sharing a slot name
+/// their caller, a lone slot stays bare.
+#[test]
+fn provider_token_rows_sort_by_slot_caller_with_slot_suffixes() {
+    let mut presentation = provider_presentation();
+    presentation
+        .provider_observations
+        .as_mut()
+        .expect("observations")
+        .tokens = vec![
+        info_token_row(1, 0),
+        info_token_row(0, 1),
+        info_token_row(0, 0),
+    ];
+    let verbose = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Verbose);
+    let lines: Vec<&str> = verbose
+        .lines()
+        .filter(|line| line.starts_with("  token slot"))
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            "  token slot 0: TokenMfr Model-X fw 2.7 hw 2.6 pin 4-255 (caller c0)",
+            "  token slot 0: TokenMfr Model-X fw 2.7 hw 2.6 pin 4-255 (caller c1)",
+            "  token slot 1: TokenMfr Model-X fw 2.7 hw 2.6 pin 4-255",
+        ]
+    );
+}
+
 #[test]
 fn provider_verbose_adds_token_and_mechanism_lines() {
     let presentation = provider_presentation();

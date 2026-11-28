@@ -60023,6 +60023,335 @@ fn refresh_queue_full_retry_of_a_gone_member_stays_unfinished() {
     );
 }
 
+/// Waits until `pid` reads as a zombie (an unreaped dead generation),
+/// or fails past a bounded deadline. Kill delivery is asynchronous;
+/// an immediate read would race it.
+fn wait_sleep_child_zombie(pid: u32) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !crate::process::process_is_zombie(pid) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the waiter must zombify within the deadline"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// An engine whose refresh queue is full of ownerless departed entries
+/// (fake pids, never alive), so every one is a relief victim and the
+/// next new request exercises the relief decision.
+fn relief_full_queue_engine() -> (Engine, tempfile::TempDir) {
+    let proc_root = tempfile::tempdir().expect("hermetic proc root");
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    engine.proc_root = proc_root.path().to_path_buf();
+    for offset in 0..MAX_PENDING_REFRESH as u32 {
+        assert!(engine.request_refresh_consumed(FAKE_PID_FLOOR + offset, Some(1_000)));
+    }
+    assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
+    (engine, proc_root)
+}
+
+/// Fail-closed twin: a dead retained view is not a waiter — relief
+/// must not admit its refresh for a later pass that can never service
+/// the dead generation. The refusal files the R2 loss instead.
+#[test]
+fn relief_refuses_a_dead_view_waiter_and_files_loss() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let view = ProcessViewId(5_001);
+    engine.views.push(ProcessView::open(view, pid).unwrap());
+    assert!(
+        engine.views[0].still_the_same(),
+        "fixture precondition: the retained view is live"
+    );
+    child.close();
+    assert!(
+        !engine.views[0].still_the_same(),
+        "fixture precondition: the retained generation died"
+    );
+    let accepted = engine.request_refresh_consumed_for_view(pid, Some(4_000_000), view);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// Fail-closed twin: a reused pid is not the waiter's generation — a
+/// recorded exit at the record's hook proves the waiter's generation
+/// ended, so relief must refuse and the refusal files the R2 loss.
+/// The waiter is a genuinely live process (so current relief engages
+/// through real `/proc`) with a scripted older-generation exit.
+#[test]
+fn relief_refuses_a_reused_pid_waiter_and_files_loss() {
+    let (mut engine, proc_root) = relief_full_queue_engine();
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    engine.unmatched_leader_exit_events.insert((pid, 6_000));
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    child.close();
+}
+
+/// Healthy twin: a live retained view is a waiter — relief evicts a
+/// departed victim and admits the refresh.
+#[test]
+fn relief_admits_a_live_view_waiter() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let me = std::process::id();
+    let view = ProcessViewId(5_000);
+    engine.views.push(ProcessView::open(view, me).unwrap());
+    let victim = FAKE_PID_FLOOR;
+    assert!(
+        engine.refresh_queue.contains_key(&victim),
+        "fixture precondition: the lowest fake pid is queued"
+    );
+    let accepted = engine.request_refresh_consumed_for_view(me, Some(4_000_000), view);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: true,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![],
+        }
+    );
+    assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
+    assert!(
+        !engine.refresh_queue.contains_key(&victim),
+        "relief evicted the departed victim"
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&me),
+        "relief admitted the live waiter's refresh"
+    );
+}
+
+/// Healthy twin: a live viewless pid with no exit against its record
+/// is a waiter — relief evicts a departed victim and admits it.
+#[test]
+fn relief_admits_a_live_newcomer_waiter() {
+    let (mut engine, proc_root) = relief_full_queue_engine();
+    let pid = FAKE_PID_FLOOR + 30_000;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let victim = FAKE_PID_FLOOR;
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: true,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![],
+        }
+    );
+    assert!(
+        !engine.refresh_queue.contains_key(&victim),
+        "relief evicted the departed victim"
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&pid),
+        "relief admitted the live newcomer's refresh"
+    );
+}
+
+/// Healthy twin across the liveness-source change: a genuinely live
+/// newcomer is admitted by relief both through real `/proc` (current)
+/// and through the hermetic root (fixed).
+#[test]
+fn relief_admits_a_live_newcomer_waiter_on_either_proc_root() {
+    let (mut engine, proc_root) = relief_full_queue_engine();
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let victim = FAKE_PID_FLOOR;
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: true,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![],
+        }
+    );
+    assert!(
+        !engine.refresh_queue.contains_key(&victim),
+        "relief evicted the departed victim"
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&pid),
+        "relief admitted the live newcomer's refresh"
+    );
+    child.close();
+}
+
+/// Without a victim no relief grants: a live waiter's refused refresh
+/// still defers as unfinished work (the victim scan is preserved).
+#[test]
+fn relief_without_victim_defers_a_live_waiter() {
+    let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
+    let pid = FAKE_PID_FLOOR + 20_000;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![R2_UNFINISHED.to_string()],
+        }
+    );
+}
+
+/// An unknown hook proves nothing: a live waiter's refresh still
+/// relieves (fail-open, as before).
+#[test]
+fn relief_admits_unknown_hook_waiter() {
+    let (mut engine, proc_root) = relief_full_queue_engine();
+    let pid = FAKE_PID_FLOOR + 30_000;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let accepted = engine.request_refresh_consumed(pid, Some(4_000_000));
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: true,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![],
+        }
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&pid),
+        "relief admitted the unknown-hook waiter's refresh"
+    );
+}
+
+/// A zombie generation whose exit is recorded is dead work: relief
+/// refuses it and the refusal files the R2 loss (zombies count as
+/// gone, like everywhere else).
+#[test]
+fn relief_refuses_a_recorded_zombie_waiter_and_files_loss() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    engine.proc_root = std::path::PathBuf::from("/proc");
+    let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    child
+        .inner_mut()
+        .kill()
+        .expect("kill the waiter without reaping it");
+    wait_sleep_child_zombie(pid);
+    engine.unmatched_leader_exit_events.insert((pid, 6_000));
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// A zombie without a recorded exit proves nothing either way: relief
+/// still admits it (fail-open, as before).
+#[test]
+fn relief_admits_an_unrecorded_zombie_waiter() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    engine.proc_root = std::path::PathBuf::from("/proc");
+    let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    child
+        .inner_mut()
+        .kill()
+        .expect("kill the waiter without reaping it");
+    wait_sleep_child_zombie(pid);
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: true,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![],
+        }
+    );
+}
+
+/// Caller-level twin (exec intake): an exec matched to a dead retained
+/// view is not a waiter — relief refuses it and the R2 loss files.
+#[test]
+fn relief_matched_exec_of_a_dead_view_files_loss() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(5_001), pid).unwrap());
+    child.close();
+    assert!(
+        !engine.views[0].still_the_same(),
+        "fixture precondition: the retained generation died"
+    );
+    engine.dispatch_lifecycle_record(
+        &mut ScriptedSession::default(),
+        &exec_record_for(pid),
+        &mut PendingViewRetirements::new(),
+    );
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
 fn polling_engine_with_full_exec_queue(
     count: usize,
 ) -> (Vec<SystemScopeChildGuard>, Engine, Vec<u32>) {

@@ -633,6 +633,100 @@ class TestSingleCallEffectPath(unittest.TestCase):
                     self.fail(f"{name} classifies bases itself "
                               f"at line {sub.lineno}")
 
+    def test_no_token_based_disjointness_outside_pin(self):
+        # Mechanical tripwire for the aliasing class: every
+        # token comparison and token-variable read in
+        # write-effect verdict code is pinned with its
+        # justification. Any new one (including a reintroduced
+        # token-inequality skip) fails here. Tokens must never
+        # prove disjointness.
+        verdict_methods = {
+            ("Consumer", "transfer"), ("_SeedCaller", "transfer"),
+            ("_OwnedCaller", "transfer"), ("_ReturnCaller", "transfer"),
+            ("_JournalReturnCaller", "transfer"),
+            ("_SwitchConsumer", "transfer"),
+            ("_ClosedEffectsCaller", "transfer"),
+        }
+        verdict_functions = {
+            "_gated_store_class", "_gated_call_clobbers",
+            "_gated_owned_verdict", "_classify_capture_store",
+            "_call_write_effects", "_resolve_effect_base",
+            "_resolve_effect", "_absent_arg_effects",
+            "_listed_write_effects", "_closed_write_effects",
+            "_unlisted_write_effects", "_memset_write_effects",
+            "_helper_write_effects", "_buffer_write_effects",
+            "_may_hold_owned", "forget_owned", "forget_stack",
+            "forget_event_slot", "escape_inventory",
+            "_slot_may_hold_value",
+        }
+        watched = {"addr", "fact", "pointer", "row", "token", "base",
+                   "word", "value", "ref", "left", "right", "key"}
+        token_names = {"begin", "owner", "token", "row"}
+
+        def is_begin_read(node):
+            return (isinstance(node, ast.Subscript)
+                    and isinstance(node.value, ast.Name)
+                    and node.value.id in watched
+                    and isinstance(node.slice, ast.Constant)
+                    and node.slice.value == 1)
+
+        def is_token_name(node):
+            return (isinstance(node, ast.Name)
+                    and node.id in token_names
+                    and isinstance(node.ctx, ast.Load))
+
+        def is_owned_tuple(node):
+            return (isinstance(node, ast.Tuple)
+                    and node.elts
+                    and isinstance(node.elts[0], ast.Constant)
+                    and node.elts[0].value == "owned")
+
+        from collections import Counter
+        hits = Counter()
+
+        def scan(func, label):
+            for sub in ast.walk(func):
+                if isinstance(sub, ast.Compare):
+                    operands = [sub.left, *sub.comparators]
+                    reads = [op for op in operands if is_begin_read(op)]
+                    names = [op for op in operands if is_token_name(op)]
+                    tuples = [op for op in operands if is_owned_tuple(op)]
+                    if reads and (names or len(reads) > 1 or tuples):
+                        hits[(label, "token-compare")] += 1
+                    if tuples and names:
+                        hits[(label, "token-compare")] += 1
+                if is_token_name(sub):
+                    hits[(label, sub.id)] += 1
+
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.ClassDef):
+                for item in node.body:
+                    if (isinstance(item, ast.FunctionDef)
+                            and (node.name, item.name) in verdict_methods):
+                        scan(item, f"{node.name}.{item.name}")
+            elif (isinstance(node, ast.FunctionDef)
+                    and node.name in verdict_functions):
+                scan(node, node.name)
+        # Reviewed pin: every token read in verdict code and why
+        # it is not token-based disjointness.
+        # - _may_hold_owned taint query (equality taints, fail closed).
+        # - _may_hold_owned memo tag (cache key, not a verdict).
+        # - forget_owned row filter (fires only for retire-on-death;
+        #   stores/loads/calls pass owner None).
+        # - _gated_store_class refuse-on-mismatch (never skip).
+        # - _classify_capture_store RMW match (both branches sound:
+        #   misclassified RMW faces the strict join obligation).
+        pinned = Counter({
+            ("_may_hold_owned", "begin"): 3,
+            ("_may_hold_owned", "token-compare"): 1,
+            ("forget_owned", "owner"): 2,
+            ("forget_owned", "token-compare"): 1,
+            ("_gated_store_class", "begin"): 2,
+            ("_gated_store_class", "token-compare"): 1,
+            ("_classify_capture_store", "owner"): 1,
+        })
+        self.assertEqual(hits, pinned, "token-read set drift")
+
     def test_base_transfer_consumes_the_central_model(self):
         cls = self.by_name["Consumer"]
         transfer = next(node for node in cls.body

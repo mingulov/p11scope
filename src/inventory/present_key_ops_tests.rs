@@ -3375,6 +3375,68 @@ fn provider_row_contract_lives_only_in_schema() {
     );
 }
 
+/// Output twins for module scoping: rows group by module even
+/// when a later module holds lower-numbered slots, and each
+/// module renders its token rows before its mechanism rows. The
+/// cross-module section order itself is observed, not contractual.
+#[test]
+fn provider_rows_group_by_module_with_token_blocks_first() {
+    let mut presentation = provider_presentation();
+    let mut second = presentation.modules[0].clone();
+    second.id = InfoModuleId(1);
+    second.provider_info = None;
+    presentation.modules.push(second);
+    let mut m1_token = info_token_row(0, 0);
+    m1_token.module = InfoModuleId(1);
+    let mut m1_mech = info_mechanism_row(0, 0, 1);
+    m1_mech.module = InfoModuleId(1);
+    presentation
+        .provider_observations
+        .as_mut()
+        .expect("observations")
+        .tokens = vec![info_token_row(0, 5), m1_token];
+    presentation
+        .provider_observations
+        .as_mut()
+        .expect("observations")
+        .mechanisms = vec![info_mechanism_row(0, 5, 2), m1_mech];
+    let verbose = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Verbose);
+    let lines: Vec<&str> = verbose
+        .lines()
+        .filter(|line| {
+            line.starts_with("provider:")
+                || line.starts_with("  token slot")
+                || line.starts_with("  mechanism 0x")
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            "provider: SoftHSM v2 2.6 (cryptoki 3.1, SoftHSM)",
+            "  token slot 5: TokenMfr Model-X fw 2.7 hw 2.6 pin 4-255",
+            "  mechanism 0x2 (CKM_RSA_9796) slot 5: limits 1024-4096, flags 0x1",
+            "  token slot 0: TokenMfr Model-X fw 2.7 hw 2.6 pin 4-255",
+            "  mechanism 0x1 (CKM_RSA_PKCS) slot 0: limits 1024-4096, flags 0x1",
+        ]
+    );
+}
+
+/// The schema text contract states the module grouping and the
+/// token-before-mechanism block order.
+#[test]
+fn provider_row_contract_schema_states_module_scope() {
+    const DOC: &str = include_str!("../../docs/schema/inventory-v1.md");
+    let flat = DOC.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains("Rows group by module, token rows before mechanism rows;"),
+        "the schema states module grouping and block order"
+    );
+    assert!(
+        flat.contains("the orders above apply within each module."),
+        "the schema scopes the orders within each module"
+    );
+}
+
 /// The schema text contract states the row orders and the
 /// per-kind caller-suffix rule exactly as rendered. The stale
 /// shared-slot sentence must not return.

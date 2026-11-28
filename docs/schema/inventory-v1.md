@@ -1652,7 +1652,8 @@ when Task 7 content is present, in default inventory as well as under
   sort by (slot, caller) and name their caller when the slot is
   shared; mechanism rows sort by (slot, mechanism, caller) and
   name their caller when the (slot, mechanism) pair is shared
-  (`(caller cN)`).
+  (`(caller cN)`). Rows group by module, token rows before
+  mechanism rows; the orders above apply within each module.
 - Privacy: no serial number, token label, session count, memory
   size or clock reading key exists anywhere in this section, and no
   other section carries them either. PIN-state flag bits and PIN

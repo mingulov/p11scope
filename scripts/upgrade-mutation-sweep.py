@@ -72,22 +72,6 @@ MUTATIONS = [
         "killer": "UpgradeGate6ActivationTests.test_run_gate_activation_negative_controls",
     },
     {
-        "site": "measured observed gate",
-        "file": "scripts/upgrade-gate6.py",
-        "old": "    return entries.get(\"observation\") == OBSERVED_LABEL",
-        "new": "    return True",
-        "killer": "UpgradeGate6LedgerTests.test_admission_row_usage_unknown_refuses",
-    },
-    {
-        "site": "measured departed coverage gate",
-        "file": "scripts/upgrade-gate6.py",
-        "old": """        if coverage.get("counted", 0) + coverage.get("witnessed", 0) + coverage.get(
-            "watched_no_use", 0
-        ) > 0:""",
-        "new": "        if True:",
-        "killer": "UpgradeGate6LedgerTests.test_admission_folded_unmeasured_is_regression",
-    },
-    {
         "site": "workload child digest loop",
         "file": "scripts/upgrade-softhsm-workload.py",
         "old": "    for _ in range(count):",
@@ -141,6 +125,21 @@ MUTATIONS = [
         "killer": "UpgradeGate6LedgerTests.test_ledger_record_untyped_refuses",
     },
     {
+        "site": "ledger duplicate pid refusal",
+        "file": "scripts/upgrade-gate6.py",
+        "old": """        if record["pid"] in seen_pids:
+            return False, {}, f"{side} ledger duplicate pid {record['pid']}\"""",
+        "new": "        pass",
+        "killer": "UpgradeGate6LedgerTests.test_ledger_duplicate_pid_refuses",
+    },
+    {
+        "site": "ledger index set refusal",
+        "file": "scripts/upgrade-gate6.py",
+        "old": "    if set(children) | crashed_indexes != set(range(child_count)):",
+        "new": "    if False:",
+        "killer": "UpgradeGate6LedgerTests.test_ledger_shifted_index_set_refuses",
+    },
+    {
         "site": "admission tier row identity",
         "file": "scripts/upgrade-gate6.py",
         "old": "            return \"row\"",
@@ -185,8 +184,8 @@ MUTATIONS = [
     {
         "site": "admission folded-unmeasured count",
         "file": "scripts/upgrade-gate6.py",
-        "old": "        if not measured:",
-        "new": "        if False:",
+        "old": "        if child_account_tier(document, child[\"pid\"]) == \"folded\"",
+        "new": "        if child_account_tier(document, child[\"pid\"]) != \"folded\"",
         "killer": "UpgradeGate6LedgerTests.test_admission_folded_unmeasured_is_regression",
     },
     {
@@ -204,17 +203,26 @@ MUTATIONS = [
         "killer": "UpgradeGate6LedgerTests.test_admission_before_admission_sets_must_match",
     },
     {
-        "site": "admission row usage gate",
+        "site": "measured row observed gate",
         "file": "scripts/upgrade-gate6.py",
-        "old": "        if edge is not None and edge_entries_measured(edge):",
+        "old": "        if edge is not None and entries.get(\"observation\") == OBSERVED_LABEL:",
         "new": "        if edge is not None:",
         "killer": "UpgradeGate6LedgerTests.test_admission_row_usage_unknown_refuses",
     },
     {
-        "site": "admission folded usage gate",
+        "site": "measured row count read",
         "file": "scripts/upgrade-gate6.py",
-        "old": "        if departed_entries_measured(document):",
-        "new": "        if True:",
+        "old": "            return True, entries.get(\"count\")",
+        "new": "            return True, 0",
+        "killer": "UpgradeGate6LedgerTests.test_admission_count_dip_compensated_passes",
+    },
+    {
+        "site": "measured folded exclusion",
+        "file": "scripts/upgrade-gate6.py",
+        "old": """    if tier == "folded":
+        return False, None""",
+        "new": """    if tier == "folded":
+        return True, None""",
         "killer": "UpgradeGate6LedgerTests.test_admission_folded_unmeasured_is_regression",
     },
     {
@@ -258,6 +266,48 @@ MUTATIONS = [
         "old": "    if types071 != types072:",
         "new": "    if False:",
         "killer": "UpgradeGate6PureTests.test_b1_schema_type_change_fails",
+    },
+    {
+        "site": "b1 schema nonempty type guard",
+        "file": "scripts/upgrade-gate6.py",
+        "old": "    if not schema_effective_types(node072):",
+        "new": "    if False:",
+        "killer": "UpgradeGate6PureTests.test_b1_typeless_declaration_refuses",
+    },
+    {
+        "site": "b1 schema enum type inference",
+        "file": "scripts/upgrade-gate6.py",
+        "old": "        if isinstance(enum, list):",
+        "new": "        if False:",
+        "killer": "UpgradeGate6PureTests.test_b1_value_type_match_passes",
+    },
+    {
+        "site": "b1 schema const type inference",
+        "file": "scripts/upgrade-gate6.py",
+        "old": "        if \"const\" in current:",
+        "new": "        if False:",
+        "killer": "UpgradeGate6PureTests.test_b1_value_type_match_passes",
+    },
+    {
+        "site": "b1 value type gate",
+        "file": "scripts/upgrade-gate6.py",
+        "old": "            if not json_value_matches_type(value, want):",
+        "new": "            if False:",
+        "killer": "UpgradeGate6PureTests.test_b1_value_type_mismatch_fails",
+    },
+    {
+        "site": "b1 values coverage guard",
+        "file": "scripts/upgrade-gate6.py",
+        "old": "    if missing_values:",
+        "new": "    if False:",
+        "killer": "UpgradeGate6PureTests.test_b1_values_map_must_cover_consulted_paths",
+    },
+    {
+        "site": "b1 values wiring",
+        "file": "scripts/upgrade-gate6.py",
+        "old": "    delta = evaluate_b1_delta(old_keys, new_keys, vocabularies,\n                              inventory_schema, None,\n                              new_values=new_values)",
+        "new": "    delta = evaluate_b1_delta(old_keys, new_keys, vocabularies,\n                              inventory_schema, None)",
+        "killer": "UpgradeGate6ActivationTests.test_run_gate_positive_synthetic_typed_flow_is_exact",
     },
     {
         "site": "b1 schemas wiring",

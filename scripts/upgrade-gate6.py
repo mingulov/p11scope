@@ -189,8 +189,54 @@ def schema_subschema_for(schema: dict, path: str):
     return current
 
 
+def json_value_type(value) -> str:
+    """JSON type name of one value, mirroring the strict validator.
+
+    Boolean precedes integer (True is not an integer here); floats
+    are number even when integral, exactly like
+    json_schema._type_name (pinned by
+    test_json_value_type_matches_validator). Unreachable values for
+    JSON documents report "unknown" and match nothing.
+    """
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, dict):
+        return "object"
+    if isinstance(value, list):
+        return "array"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "number"
+    return "unknown"
+
+
+def json_value_matches_type(value, want: tuple) -> bool:
+    """Whether a value satisfies a declared effective type set.
+
+    Set membership plus the one JSON numeric subsumption (an
+    integer value satisfies a number declaration), mirroring the
+    strict validator's per-type check. Branch-counting (oneOf
+    exactness) stays the validator's job; the shipped schema uses
+    only anyOf, where union membership is exact.
+    """
+    found = json_value_type(value)
+    if found in want:
+        return True
+    return found == "integer" and "number" in want
+
+
 def schema_effective_types(node) -> tuple:
-    """Normalized JSON type set of a subschema, () when untyped."""
+    """Normalized JSON type set of a subschema, () when untyped.
+
+    Inferred from type, anyOf/oneOf branches, enum value types and
+    const. Nodes with none of those (plain {}, $refs, boolean
+    schemas) carry no type.
+    """
     if not isinstance(node, dict):
         return ()
     found = set()
@@ -202,26 +248,34 @@ def schema_effective_types(node) -> tuple:
             found.add(declared)
         elif isinstance(declared, list):
             found.update(item for item in declared if isinstance(item, str))
+        enum = current.get("enum")
+        if isinstance(enum, list):
+            found.update(json_value_type(item) for item in enum)
+        if "const" in current:
+            found.add(json_value_type(current["const"]))
         for key in ("anyOf", "oneOf"):
             branches = current.get(key)
             if isinstance(branches, list):
                 todo.extend(
                     branch for branch in branches if isinstance(branch, dict)
                 )
+    found.discard("unknown")
     return tuple(sorted(found))
 
 
 def schema_allows_new_key(path: str, schema072: dict, schema071=None) -> tuple:
     """Whether a new-only structural key passes B1 from the schemas.
 
-    Passes only when the v0.7.2 schema declares the path with a type
-    and the v0.7.1 schema (None when the tag never shipped the file)
-    does not declare it with a different type. Returns (allowed,
-    reason).
+    Passes only when the v0.7.2 schema declares the path with a
+    non-empty type and the v0.7.1 schema (None when the tag never
+    shipped the file) does not declare it with a different type.
+    Returns (allowed, reason).
     """
     node072 = schema_subschema_for(schema072, path)
     if node072 is None:
         return False, "undeclared in v0.7.2 schema"
+    if not schema_effective_types(node072):
+        return False, "declaration without a type"
     if schema071 is None:
         return True, "new in v0.7.2 schema"
     node071 = schema_subschema_for(schema071, path)
@@ -410,18 +464,46 @@ def flatten_keys(value, path=""):
                 yield from flatten_keys(child, here)
 
 
+def flatten_values(value, path="", into=None):
+    """Map every flattened key path to its value occurrences.
+
+    Mirrors flatten_keys traversal exactly (same paths, [0]-normalized
+    across every list element); each path maps to the list of values
+    found there, so multi-occurrence paths check every element.
+    """
+    if into is None:
+        into = {}
+    if isinstance(value, dict):
+        for key, child in value.items():
+            here = f"{path}.{key}" if path else key
+            into.setdefault(here, []).append(child)
+            flatten_values(child, here, into)
+    elif isinstance(value, list):
+        for row in value:
+            if not isinstance(row, dict):
+                continue
+            for key, child in row.items():
+                here = f"{path}[0].{key}" if path else f"[0].{key}"
+                into.setdefault(here, []).append(child)
+                flatten_values(child, here, into)
+    return into
+
+
 def evaluate_b1_delta(old_keys, new_keys, vocabularies, schema072,
-                    schema071=None) -> dict:
+                    schema071=None, *, new_values) -> dict:
     """Evaluate the typed B1 key delta in both directions.
 
     Structural paths compare by occurrence; new-only structural keys
     pass only from the shipped v0.7.2 schema (declared path and type,
-    no v0.7.1 type conflict), never from a pinned list. Reason leaves
-    compare by vocabulary membership. An old leaf outside the v0.7.2
-    vocabulary is a removal when v0.7.1 has it, else unknown (forged
-    input or a derivation gap: fails closed, never silently passes).
-    A new leaf outside the v0.7.2 vocabulary is unexpected.
-    Timing-only absence passes silently.
+    no v0.7.1 type conflict), never from a pinned list; every value
+    at a new-only path must additionally match the declared type
+    exactly. Reason leaves compare by vocabulary membership. An old
+    leaf outside the v0.7.2 vocabulary is a removal when v0.7.1 has
+    it, else unknown (forged input or a derivation gap: fails
+    closed, never silently passes). A new leaf outside the v0.7.2
+    vocabulary is unexpected. Timing-only absence passes silently.
+    new_values must cover every consulted path (fail closed on a
+    programmer-skipped map, never silently uncompared).
     """
     old_struct, old_leaves = split_reason_keys(set(old_keys))
     new_struct, new_leaves = split_reason_keys(set(new_keys))
@@ -437,11 +519,27 @@ def evaluate_b1_delta(old_keys, new_keys, vocabularies, schema072,
             removed.add(path)
         else:
             removed_unknown.add(path)
+    added = sorted(new_struct - old_struct)
+    missing_values = [path for path in added if path not in new_values]
+    if missing_values:
+        raise ValueError(
+            f"B1 values map skips consulted paths: {missing_values}"
+        )
     unexpected = set()
-    for path in sorted(new_struct - old_struct):
+    for path in added:
         allowed, reason = schema_allows_new_key(path, schema072, schema071)
         if not allowed:
             unexpected.add(f"{path} [{reason}]")
+            continue
+        node = schema_subschema_for(schema072, path)
+        want = schema_effective_types(node)
+        for value in new_values[path]:
+            if not json_value_matches_type(value, want):
+                unexpected.add(
+                    f"{path} [value {json_value_type(value)} vs "
+                    f"declared {','.join(want)}]"
+                )
+                break
     for prefix, label in new_leaves:
         if label not in new_vocab.get(prefix, ()):
             unexpected.add(f"{prefix}.{label}")
@@ -456,26 +554,6 @@ def evaluate_b1_delta(old_keys, new_keys, vocabularies, schema072,
 OBSERVED_LABEL = "observed"
 
 BEFORE_ADMISSION_WINDOW_S = 5.0
-
-
-def edge_entries_measured(edge: dict) -> bool:
-    """True when a usage edge carries observed (measured) usage."""
-    entries = (edge or {}).get("entries") or {}
-    return entries.get("observation") == OBSERVED_LABEL
-
-
-def departed_entries_measured(document: dict) -> bool:
-    """True when any module folded aggregate carries counted, witnessed
-    or watched content."""
-    for module in document.get("modules", []):
-        departed = (module or {}).get("departed_use") or {}
-        entries = departed.get("entries") or {}
-        coverage = entries.get("coverage") or {}
-        if coverage.get("counted", 0) + coverage.get("witnessed", 0) + coverage.get(
-            "watched_no_use", 0
-        ) > 0:
-            return True
-    return False
 
 
 def ledger_dir_for(output: Path) -> Path:
@@ -587,6 +665,13 @@ def validate_ledger(ledger_dir, side: str) -> tuple:
             f"{side} ledger shortfall: completed={len(children)} "
             f"expected={child_count} unrecorded={unrecorded}"
         )
+    if set(children) | crashed_indexes != set(range(child_count)):
+        return False, {}, (
+            f"{side} ledger index set is not 0..{child_count - 1}: "
+            f"children={sorted(children)} "
+            f"crashed={sorted(crashed_indexes)}"
+        )
+    seen_pids = set()
     for index in children:
         path = ledger_dir / f"child-{index:02d}.json"
         if not path.is_file():
@@ -598,6 +683,9 @@ def validate_ledger(ledger_dir, side: str) -> tuple:
         error = _ledger_record_error(path, record, index, crashed=False)
         if error:
             return False, {}, f"{side} ledger {error}"
+        if record["pid"] in seen_pids:
+            return False, {}, f"{side} ledger duplicate pid {record['pid']}"
+        seen_pids.add(record["pid"])
     for row in crashed:
         path = ledger_dir / f"child-{row['index']:02d}.json"
         if not path.is_file():
@@ -613,6 +701,9 @@ def validate_ledger(ledger_dir, side: str) -> tuple:
             return False, {}, (
                 f"{side} ledger {path.name} exit/final cross-check"
             )
+        if record["pid"] in seen_pids:
+            return False, {}, f"{side} ledger duplicate pid {record['pid']}"
+        seen_pids.add(record["pid"])
     try:
         attach = json.loads((ledger_dir / "attach.json").read_text())
     except (OSError, ValueError) as exc:
@@ -682,9 +773,15 @@ def child_account_tier(document: dict, pid: int) -> str:
 def child_usage(document: dict, pid: int, tier: str) -> tuple:
     """Usage of one ledger child: (measured, count or None).
 
-    Rows measure through their edge; folds through the shared departed
-    aggregate (no per-child folded count exists); gaps and absent
-    children never measure. Unknown usage is never a comparison value.
+    THE single definition of measured: a per-child usage record with
+    an exact count whose source is that child. Rows measure through
+    their observed edge. Folds carry no per-child usage record
+    (folded identities and folded instances carry identity only;
+    the departed aggregate is shared, never per-child), so folded
+    children are always unmeasured, as are gaps and absent
+    children. Unknown usage is never a comparison value. Every
+    comparison reads only this function (pinned by
+    test_measured_reads_live_in_one_function).
     """
     if tier == "row":
         row_id = None
@@ -699,27 +796,29 @@ def child_usage(document: dict, pid: int, tier: str) -> tuple:
             ),
             None,
         )
-        if edge is not None and edge_entries_measured(edge):
-            return True, (edge.get("entries") or {}).get("count")
+        entries = (edge or {}).get("entries") or {}
+        if edge is not None and entries.get("observation") == OBSERVED_LABEL:
+            return True, entries.get("count")
         return False, None
+    # No per-child fold record exists in the product; a shared
+    # aggregate (counted, witnessed or watched) never proves an
+    # individual child.
     if tier == "folded":
-        if departed_entries_measured(document):
-            return True, None
         return False, None
     return False, None
 
 
 def folded_unmeasured_count(document: dict, children: list) -> int:
-    """Ledger children folded with no usage count in one build report."""
-    total = 0
-    for child in children:
-        pid = child["pid"]
-        if child_account_tier(document, pid) != "folded":
-            continue
-        measured, _ = child_usage(document, pid, "folded")
-        if not measured:
-            total += 1
-    return total
+    """Ledger children folded with no usage count in one build report.
+
+    Every folded child is unmeasured by construction (see
+    child_usage), so this counts the folded tier.
+    """
+    return sum(
+        1
+        for child in children
+        if child_account_tier(document, child["pid"]) == "folded"
+    )
 
 
 def _usage_desc(tier: str, measured: bool, count) -> str:
@@ -1254,11 +1353,13 @@ def run_gate(args, workdir: Path, result: dict) -> int:
     )
     old_keys = set(flatten_keys(old))
     new_keys = set(flatten_keys(new))
+    new_values = flatten_values(new)
     # v0.7.1 shipped no inventory schema file, so the v071 side is
     # vacuous (see INVENTORY_SCHEMA_PATH comment); only the v0.7.2
     # declaration rule is live.
     delta = evaluate_b1_delta(old_keys, new_keys, vocabularies,
-                              inventory_schema, None)
+                              inventory_schema, None,
+                              new_values=new_values)
     check(
         result,
         "b1_no_removed",

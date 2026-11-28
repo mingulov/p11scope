@@ -11078,7 +11078,9 @@ fn capture_profile(
                     consumers.scheduling,
                     Some(&out_path),
                     || {
-                        write_json_report(out_file.file(), &streamed)?;
+                        if let Err(error) = write_json_report(out_file.file(), &streamed) {
+                            return Err(recover_failed_streamed_write(out_file, &streamed, error));
+                        }
                         poll_terminal_cancellation();
                         commit_streamed_report(out_file)?;
                         poll_terminal_cancellation();
@@ -11138,7 +11140,9 @@ fn capture_profile(
                     consumers.scheduling,
                     Some(&out_path),
                     || {
-                        write_json_report(out_file.file(), &streamed)?;
+                        if let Err(error) = write_json_report(out_file.file(), &streamed) {
+                            return Err(recover_failed_streamed_write(out_file, &streamed, error));
+                        }
                         poll_terminal_cancellation();
                         commit_streamed_report(out_file)?;
                         poll_terminal_cancellation();
@@ -11314,6 +11318,34 @@ fn commit_streamed_report(out_file: crate::output::AtomicFile) -> Result<()> {
         Ok(()) => Ok(()),
         Err(failure) if failure.saved_to_recovery().is_some() => Err(anyhow::Error::new(failure)),
         Err(failure) => Err(anyhow::Error::msg(failure.into_message())),
+    }
+}
+
+/// Saves a streamed report whose temp write failed, for the terminal
+/// `-o` closures above: re-renders the complete in-memory document in
+/// the `-o` (pretty) shape and saves it to the recovery dir with the
+/// write cause, unmarked (it stands in for the `-o` file, not for a
+/// rescue). Without this call a temp-write failure bypasses recovery
+/// straight to the stdout rescue (no save line, the JSON on stdout)
+/// even though the complete render sits in memory. Saved captures
+/// travel typed (the rescue is suppressed, the caller prints the line
+/// once); double failures stay plain (the rescue remains the last
+/// resort). A render failure returns the original write error plain
+/// (a serde failure re-renders nowhere).
+fn recover_failed_streamed_write(
+    out_file: crate::output::AtomicFile,
+    streamed: &impl serde::Serialize,
+    error: anyhow::Error,
+) -> anyhow::Error {
+    let bytes = match serde_json::to_vec_pretty(streamed) {
+        Ok(bytes) => bytes,
+        Err(_) => return error,
+    };
+    let failure = out_file.fail_write_with_recovery(&bytes, format!("{error:#}"));
+    if failure.saved_to_recovery().is_some() {
+        anyhow::Error::new(failure)
+    } else {
+        anyhow::Error::msg(failure.into_message())
     }
 }
 
@@ -33317,6 +33349,128 @@ int main(int argc, char **argv) {
         let parsed: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&out_path).unwrap()).unwrap();
         assert_eq!(parsed["schema"], "p11scope/observed-profile/v3");
+    }
+
+    /// A streamed temp-write failure recovers through the output layer
+    /// instead of bypassing recovery straight to the stdout rescue
+    /// (the leg's c6 shape: no save line, the JSON on stdout): the
+    /// complete render is saved unmarked in the `-o` shape, the error
+    /// travels typed, and the suppression predicate holds.
+    #[test]
+    fn streamed_write_failure_recovers_typed_and_suppresses_the_rescue() {
+        let json = serde_json::json!({"schema": "p11scope/observed-profile/v3", "n": 1});
+        let dir = tempfile::tempdir().unwrap();
+        let permissions = std::fs::Permissions::from_mode(0o700);
+        std::fs::set_permissions(dir.path(), permissions).unwrap();
+        let out_path = dir.path().join("observed.json");
+        let recovered_parent = tempfile::tempdir().unwrap();
+        let recovered_base = recovered_parent.path().join("p11scope-recovered");
+        let out_file = AtomicFile::create(&out_path).unwrap();
+        let _override = crate::output::hold_recovered_override(&recovered_base);
+        let write_error =
+            anyhow::Error::msg("writing profile output: simulated disk-full on temp write");
+        let error = recover_failed_streamed_write(out_file, &json, write_error);
+        let text = format!("{error:#}");
+        assert!(text.contains("capture saved to"), "{text}");
+        assert!(
+            commit_saved_to_recovery(&error),
+            "a saved capture suppresses the stdout rescue: {text}"
+        );
+        let saved: Vec<std::path::PathBuf> = std::fs::read_dir(&recovered_base)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(saved.len(), 1, "one fallback file holds the capture");
+        let bytes = std::fs::read(&saved[0]).unwrap();
+        assert_eq!(
+            bytes,
+            serde_json::to_vec_pretty(&json).unwrap(),
+            "the saved render is the complete -o document"
+        );
+        let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            !doc.as_object().unwrap().contains_key("delivery"),
+            "a recovery save stands in for -o unmarked: {doc}"
+        );
+    }
+
+    /// A streamed temp-write failure with a refused recovery dir stays
+    /// plain for the rescue gate: both failures are named with
+    /// `capture lost`, the error is not a typed save, and nothing is
+    /// written through the refused base.
+    #[test]
+    fn streamed_write_failure_with_refused_recovery_stays_plain_for_the_rescue() {
+        let json = serde_json::json!({"schema": "p11scope/observed-profile/v3", "n": 1});
+        let dir = tempfile::tempdir().unwrap();
+        let permissions = std::fs::Permissions::from_mode(0o700);
+        std::fs::set_permissions(dir.path(), permissions).unwrap();
+        let out_path = dir.path().join("observed.json");
+        let plant = tempfile::tempdir().unwrap();
+        let target = plant.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        let link = plant.path().join("p11scope-recovered");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let out_file = AtomicFile::create(&out_path).unwrap();
+        let _override = crate::output::hold_recovered_override(&link);
+        let write_error =
+            anyhow::Error::msg("writing profile output: simulated disk-full on temp write");
+        let error = recover_failed_streamed_write(out_file, &json, write_error);
+        let text = format!("{error:#}");
+        assert!(text.contains("capture lost"), "{text}");
+        assert!(
+            error
+                .downcast_ref::<crate::output::CommitFailure>()
+                .is_none(),
+            "a lost capture stays a plain error so the rescue fires: {text}"
+        );
+        assert!(
+            !commit_saved_to_recovery(&error),
+            "no suppression without a save: {text}"
+        );
+        let target_files: Vec<std::path::PathBuf> = std::fs::read_dir(&target)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert!(
+            target_files.is_empty(),
+            "nothing is written through the refused link: {target_files:?}"
+        );
+    }
+
+    /// A render that cannot serialize returns the original write
+    /// error plain: recovery re-renders the same document, so a serde
+    /// failure re-renders nowhere and must not invent a save.
+    struct FailRender;
+    impl serde::Serialize for FailRender {
+        fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+            Err(serde::ser::Error::custom("simulated render failure"))
+        }
+    }
+
+    #[test]
+    fn streamed_write_render_failure_returns_the_plain_write_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let permissions = std::fs::Permissions::from_mode(0o700);
+        std::fs::set_permissions(dir.path(), permissions).unwrap();
+        let out_path = dir.path().join("observed.json");
+        let recovered_parent = tempfile::tempdir().unwrap();
+        let recovered_base = recovered_parent.path().join("p11scope-recovered");
+        let out_file = AtomicFile::create(&out_path).unwrap();
+        let _override = crate::output::hold_recovered_override(&recovered_base);
+        let write_error = anyhow::Error::msg("writing profile output: simulated render failure");
+        let error = recover_failed_streamed_write(out_file, &FailRender, write_error);
+        let text = format!("{error:#}");
+        assert!(text.contains("simulated render failure"), "{text}");
+        assert!(
+            error
+                .downcast_ref::<crate::output::CommitFailure>()
+                .is_none(),
+            "an unrenderable report stays plain: {text}"
+        );
+        assert!(
+            !recovered_base.exists(),
+            "no recovery save is attempted without a render"
+        );
     }
 
     /// A rescue shed by backpressure is drained and named: the terminal

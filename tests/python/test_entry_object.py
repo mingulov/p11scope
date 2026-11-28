@@ -3069,6 +3069,135 @@ class EntryObjectTests(unittest.TestCase):
                 CHECKER["require_unset_placed"](consumer, evidence, lookup,
                                                consumer.label(lookup))
 
+    def test_call_effect_coverage_pins_every_used_id(self):
+        """Every helper ID and internal target in the programs is classified.
+
+        Mechanical coverage for the call write-effect model. Helper
+        IDs used by the paired programs partition exactly into
+        allowlisted (proven non-stack-writing) and invalidating
+        (buffer writers, out-param writers, callbacks, unknown
+        IDs), with both sets and counts pinned. Internal call
+        targets partition into table-driven (bounds/footprint/
+        memset), unlisted (frame-arg rule) and unresolved, with
+        sets and counts pinned. Over the live entry consumers,
+        every call site gets a stack verdict (clean/forget/
+        unknown) with per-class counts pinned, and every
+        unlisted-target site with a present stack argument must
+        invalidate. Any new ID, target or count drift fails
+        loudly and forces classification.
+        """
+        self.assertTrue(OBJECTS, "coverage needs --default-object/--unsafe-object")
+        allowlist = CHECKER["_STACK_CLEAN_HELPERS"]
+        bounds = CHECKER["_CALLEE_BOUNDS"]
+        footprint = CHECKER["_CALLEE_GATED_FOOTPRINT"]
+        pinned_allowlisted = frozenset({
+            "call 0x1", "call 0x2", "call 0x25", "call 0x3", "call 0x5",
+            "call 0x50", "call 0x6d", "call 0x7f", "call 0x82", "call 0x83",
+            "call 0x84", "call 0x85", "call 0x9c", "call 0x9d", "call 0x9e",
+            "call 0xad", "call 0xae", "call 0xc", "call 0xe"})
+        pinned_invalidating = frozenset({
+            "call 0x70", "call 0x71", "call 0x72", "call 0xb5", "call 0xb8"})
+        pinned_unlisted = frozenset({
+            "_RNv_13p11scope_ebpf11emit_export",
+            "_RNv_13p11scope_ebpf25classify_direct_interface",
+            "p11_exe_identity",
+            "p11_instance_exit_summary",
+            "p11_link_current_cookie",
+            "p11_owner_discovery_get",
+            "p11_owner_discovery_insert",
+            "p11_owner_discovery_remove"})
+        for variant in ("default", "unsafe"):
+            split = CHECKER["sections"](OBJECTS[variant])
+            helper_ids = set()
+            for section, body in split.items():
+                for _, pc, text in CHECKER["D"].instruction_entries(
+                        body.splitlines(keepends=True)):
+                    if text.startswith("85 00 ") and "call 0x" in text:
+                        helper_ids.add("call 0x" + text.split(
+                            "call 0x")[1].split()[0])
+            with self.subTest(variant=variant, group="helpers"):
+                self.assertTrue(helper_ids, "no helper IDs found")
+                self.assertEqual(helper_ids & allowlist, pinned_allowlisted)
+                self.assertEqual(helper_ids - allowlist, pinned_invalidating)
+                self.assertEqual(len(helper_ids), 24)
+            text = CHECKER["joined"](split, ".text")
+            targets = {(pc, target) for _, _, pc, target
+                       in CHECKER["D"].internal_call_targets(text)}
+            unresolved = sorted(pc for pc, target in targets if not target)
+            normed = sorted({CHECKER["_normalize_callee"](target)
+                             for _, target in targets if target})
+            table = [t for t in normed
+                     if t in bounds or t in footprint or t == "memset"]
+            unlisted = [t for t in normed
+                        if t not in bounds and t not in footprint
+                        and t != "memset"]
+            with self.subTest(variant=variant, group="targets"):
+                self.assertEqual(unresolved, [])
+                self.assertEqual(set(unlisted), pinned_unlisted)
+                self.assertEqual(len(table), {"default": 23, "unsafe": 28}[variant])
+        entries = {"default": ["p11_entry"],
+                   "unsafe": ["p11_entry", "p11_entry_ia32",
+                              "p11_entry_template", "p11_entry_template_pair",
+                              "p11_entry_template_types"]}
+        census = {"clean": 0, "forget": 0, "unknown": 0}
+        unlisted_frame_sites = []
+        total_sites = 0
+        for variant, names in entries.items():
+            for name in names:
+                consumer, initial, _, _ = consumer_case(variant, name)
+                facts = consumer.facts(initial)
+                for pc, text in consumer.insns:
+                    if not text.startswith("call "):
+                        continue
+                    total_sites += 1
+                    stack, _ = CHECKER["_call_write_effects"](
+                        consumer, facts.get(pc, {}), pc)
+                    kind = stack if isinstance(stack, str) else "forget"
+                    census[kind] += 1
+                    target = consumer.calls.get(pc, "")
+                    if pc in consumer.helper or not target:
+                        continue
+                    key = CHECKER["_normalize_callee"](target)
+                    if key in bounds or key in footprint or target == "memset":
+                        continue
+                    state = facts.get(pc, {})
+                    if any(state.get(f"r{n}", (None,))[0] == "stack"
+                           for n in range(1, 6)):
+                        unlisted_frame_sites.append((variant, name, pc))
+                        self.assertEqual(
+                            stack, "unknown",
+                            f"{variant} {name}@{pc}: unlisted frame-arg call must invalidate")
+        self.assertGreater(total_sites, 0, "no call sites censused")
+        self.assertEqual(census, {"clean": 413, "forget": 12, "unknown": 173},
+                         "stack-verdict census drift (pins recorded from the green run)")
+        self.assertEqual(len(unlisted_frame_sites), 0,
+                         "live consumers carry no unlisted frame-arg site")
+        widened = []
+        for variant in ("default", "unsafe"):
+            split = CHECKER["sections"](OBJECTS[variant])
+            text = CHECKER["joined"](split, ".text")
+            callers = {}
+            for caller, _, pc, target in CHECKER["D"].internal_call_targets(text):
+                if not target or target == "memset":
+                    continue
+                key = CHECKER["_normalize_callee"](target)
+                if key not in bounds and key not in footprint:
+                    callers.setdefault(caller, []).append(pc)
+            for caller, pcs in sorted(callers.items()):
+                consumer, facts, _ = _audit_consumer(variant, caller)
+                for pc in pcs:
+                    state = facts.get(pc, {})
+                    if any(state.get(f"r{n}", (None,))[0] == "stack"
+                           for n in range(1, 6)):
+                        widened.append((variant, caller, pc))
+                        stack, _ = CHECKER["_call_write_effects"](
+                            consumer, state, pc)
+                        self.assertEqual(
+                            stack, "unknown",
+                            f"{variant} {caller}@{pc}: unlisted frame-arg call must invalidate")
+        self.assertEqual(len(widened), 16,
+                         "widened unlisted frame-arg site count drift")
+
     def test_structural_reroute_mutants_fail_closed(self):
         """Every diamond reroute is killed or proven redundant.
 

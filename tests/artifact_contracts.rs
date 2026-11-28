@@ -24933,6 +24933,20 @@ fn keyops_corpus_check_ordered(stream_words: &[&str], spans: &[KeyopsCorpusSpan]
 /// Base-miss probes are tabulated for the v0.8.0 list, not
 /// asserted. Prints one table row per probe (run with
 /// --nocapture for corpus.log).
+/// Every oracle-refused probe has a typed expected outcome
+/// below (name, kind, snippet line), asserted by exact
+/// equality; the refused set must equal the table exactly, so
+/// a bypass that skips a refusal (or an unexpected new one)
+/// fails even though refused probes contribute zero spans.
+const KEYOPS_CORPUS_ORACLE_REFUSALS: &[(&str, &str, usize)] = &[
+    ("tilde-trailing-close-n08", "NONCANONICAL_FENCE", 3),
+    ("backtick-trailing-close-n08", "NONCANONICAL_FENCE", 3),
+    ("longer-close-n08", "NONCANONICAL_FENCE", 3),
+    ("shorter-close-n08", "NONCANONICAL_FENCE", 3),
+    ("mismatched-char-n08", "NONCANONICAL_FENCE", 3),
+    ("unclosed-fence-n08", "UNTERMINATED_FENCE", 1),
+    ("badopener-info-n08", "NONCANONICAL_FENCE", 1),
+];
 #[test]
 fn lenient_acceptance_corpus_no_regression() {
     let text = read("tests/artifact_contracts.rs");
@@ -24964,6 +24978,7 @@ fn lenient_acceptance_corpus_no_regression() {
     println!("{:28} {:>16} {:>16} code-ok spans", "probe", "base", "tip");
     let mut failures = Vec::new();
     let mut total_spans = 0usize;
+    let mut refused: Vec<&str> = Vec::new();
     for probe in KEYOPS_CORPUS {
         let base_row_id = probe.row.replace('L', "N");
         let base_needle = KEYOPS_FORBIDDEN_BASE
@@ -25044,6 +25059,21 @@ fn lenient_acceptance_corpus_no_regression() {
                     "{:28} {:>16} {:>16} {:>7} {}",
                     probe.name, base, tip, "refused", 0
                 );
+                refused.push(probe.name);
+                match KEYOPS_CORPUS_ORACLE_REFUSALS
+                    .iter()
+                    .find(|(name, _, _)| *name == probe.name)
+                {
+                    Some((_, kind, line)) if *kind == refusal.kind && *line == refusal.line => {}
+                    Some((_, kind, line)) => failures.push(format!(
+                        "{} [{}]: ORACLE-REFUSAL-MISMATCH got {}:{} want {kind}:{line}",
+                        probe.name, probe.review, refusal.kind, refusal.line
+                    )),
+                    None => failures.push(format!(
+                        "{} [{}]: UNEXPECTED-ORACLE-REFUSAL {}:{}",
+                        probe.name, probe.review, refusal.kind, refusal.line
+                    )),
+                }
                 if tip != "REFUSE" {
                     failures.push(format!(
                         "{} [{}]: ORACLE-REFUSED-BUT-TIP-PASSED {}:{}",
@@ -25062,6 +25092,17 @@ fn lenient_acceptance_corpus_no_regression() {
     assert_eq!(
         total_spans, 61,
         "corpus oracle span count drifted (vacuity guard)"
+    );
+    let mut refused_sorted = refused.clone();
+    refused_sorted.sort_unstable();
+    let mut wanted: Vec<&str> = KEYOPS_CORPUS_ORACLE_REFUSALS
+        .iter()
+        .map(|(name, _, _)| *name)
+        .collect();
+    wanted.sort_unstable();
+    assert_eq!(
+        refused_sorted, wanted,
+        "refused probe set drifted (a skipped or unexpected oracle refusal)"
     );
     assert!(
         failures.is_empty(),
@@ -25203,8 +25244,13 @@ fn keyops_corpus_oracle_same_length_runs() {
 /// keyops_lex_lenient_file (the lenient line classifier) plus
 /// delegation from keyops_lenient_process_text, (c) a call
 /// inside keyops_file_stream, (d) a call inside
-/// keyops_corpus_code_spans, and (e) no remaining private fence
-/// toggle in any of the three callers.
+/// keyops_corpus_code_spans, (e) no remaining private fence
+/// toggle in any of the three callers, (f) the shared call is
+/// the FIRST fence decision in each caller (no
+/// continue/return between the trim binding and the call, so a
+/// selective pre-call bypass cannot hide), and (g) no direct
+/// canonical-predicate calls in any caller body (all fence
+/// validation goes through the routine).
 #[test]
 fn keyops_both_streams_share_fence_routine() {
     let src = read("tests/artifact_contracts.rs");
@@ -25255,6 +25301,33 @@ fn keyops_both_streams_share_fence_routine() {
             !body.contains("in_code = !"),
             "{stream} must not keep a private code toggle"
         );
+        // First-fence-decision: nothing may divert control
+        // between the line's trim binding and the shared call.
+        let call = body
+            .find("keyops_fence_step(")
+            .expect("shared call present");
+        let bind = body[..call]
+            .rfind("trim_start()")
+            .unwrap_or_else(|| panic!("{stream} has no trim binding before the shared call"));
+        let gap = &body[bind..call];
+        assert!(
+            !gap.contains("continue"),
+            "{stream} must not continue before the shared fence call"
+        );
+        assert!(
+            !gap.contains("return"),
+            "{stream} must not return before the shared fence call"
+        );
+        for helper in [
+            "keyops_is_canonical_opener(",
+            "keyops_is_canonical_closer(",
+            "keyops_fence_run_len(",
+        ] {
+            assert!(
+                !body.contains(helper),
+                "{stream} must not call {helper} directly (use the shared routine)"
+            );
+        }
     }
     assert!(
         scrape("keyops_lenient_process_text").contains("keyops_lex_lenient_file("),
@@ -25406,6 +25479,30 @@ fn keyops_corpus_oracle_refuses_word_empty_malformed_fence() {
             Err(refusal) => {
                 assert_eq!(refusal.kind, kind, "kind for {snippet:?}");
                 assert_eq!(refusal.line, line, "line for {snippet:?}");
+            }
+        }
+    }
+}
+
+/// Malformed OPENERS refuse typed at line 1 through the
+/// shared routine (both chars): a selective bypass that skips
+/// the shared call exactly for openers must fail here (and in
+/// the corpus test's per-probe expects). The backtick shape is
+/// the collected badopener-info-n08 snippet verbatim.
+#[test]
+fn keyops_corpus_oracle_refuses_malformed_opener() {
+    for snippet in [
+        "```rust tail\nFolded edges keep the class the fold classified from their frozen exited state, so both totals stay exact across the fold.\ntail\n",
+        "~~~rust tail\ncode\n~~~\n",
+    ] {
+        match keyops_corpus_code_spans(snippet) {
+            Ok(spans) => panic!(
+                "oracle must refuse the malformed opener {snippet:?}, got {} spans",
+                spans.len()
+            ),
+            Err(refusal) => {
+                assert_eq!(refusal.kind, "NONCANONICAL_FENCE", "kind for {snippet:?}");
+                assert_eq!(refusal.line, 1, "line for {snippet:?}");
             }
         }
     }

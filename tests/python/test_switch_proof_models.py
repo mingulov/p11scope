@@ -1971,6 +1971,22 @@ class SwitchProofModelTests(unittest.TestCase):
         self.assertEqual(
             CHECKER["_resolve_cycles"](arms), (("unknown",),))
 
+    def test_spill_killed_by_unresolved_cmpxchg(self):
+        """A cmpxchg through an absent base poisons later reloads."""
+        consumer = caller_of(
+            "r1 = r10",
+            "r1 += r4",
+            "*(u64 *)(r10 - 0x8) = r1",
+            "r0 = cmpxchg_64(r9 + 0x8, r0, r2)",
+            "r2 = *(u64 *)(r10 - 0x8)",
+            "exit",
+        )
+        facts = consumer.facts()
+        arms = CHECKER["_classify_arms"](consumer, facts, "r2", 5, {}, 0,
+                                         frozenset(), True)
+        self.assertEqual(
+            CHECKER["_resolve_cycles"](arms), (("unknown",),))
+
     def test_gated_call_unresolved_internal_clobbers(self):
         """An unresolvable internal edge clobbers."""
         consumer = consumer_of(

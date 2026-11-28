@@ -19188,12 +19188,14 @@ impl Engine {
     }
 
     /// Whether a recorded leader exit proves the generation behind a
-    /// viewless record ended: some ledger exit for `pid` at or after the
-    /// record's hook. Same clock (both BPF ktime) and same pid domain
-    /// (both ring-attributed), so the ordering is sound; a live pid
-    /// beside such an exit is a successor, never the record's owner.
+    /// viewless record ended: some complete-ledger exit for `pid` at or
+    /// after the record's hook. Same clock (both BPF ktime) and same
+    /// pid domain (both ring-attributed), so the ordering is sound; a
+    /// live pid beside such an exit is a successor, never the record's
+    /// owner. The complete ledger (not the gap-attribution subset)
+    /// keeps matched exits proving order after attribution.
     fn recorded_exit_at_or_after(&self, pid: u32, hook_ts_ns: u64) -> bool {
-        self.unmatched_leader_exit_events
+        self.all_leader_exit_events
             .range((pid, hook_ts_ns)..=(pid, u64::MAX))
             .next()
             .is_some()

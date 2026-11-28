@@ -1879,6 +1879,55 @@ class SwitchProofModelTests(unittest.TestCase):
         keeps, _ = CHECKER["_bit8_preserve_consumer"](consumer, facts)
         self.assertTrue(keeps)
 
+    def test_preserve_helper_call_branches(self):
+        """Every helper-call branch of the preserve scan is pinned."""
+        stride = CHECKER["_ARG_STRIDE"]
+
+        def helped(imm):
+            return consumer_of(
+                f"85 00 00 00 {imm:02x} 00 00 00 call 0x{imm:x}",
+                "exit",
+            )
+
+        cases = [
+            ("start without noexist fails",
+             helped(0x2), {0: {"r1": ("map", "START"),
+                               "r4": ("constant", 0)}}, False),
+            ("start with noexist passes",
+             helped(0x2), {0: {"r1": ("map", "START"),
+                               "r4": ("constant", 1)}}, True),
+            ("update of absent map fails",
+             helped(0x2), {}, False),
+            ("update of non-map fails",
+             helped(0x2), {0: {"r1": ("constant", 0)}}, False),
+            ("unknown helper fails",
+             helped(0x99), {}, False),
+            ("non-writing helper passes",
+             helped(0x1), {}, True),
+            ("dynamic buffer size fails",
+             helped(0x70), {0: {"r1": ("context", 2 * stride)}}, False),
+            ("unanchored buffer arg fails",
+             helped(0x70), {0: {"r2": ("constant", 8)}}, False),
+            ("missing buffer range passes",
+             helped(0x70), {0: {"r1": ("context", 2 * stride),
+                                "r2": ("constant", 8)}}, True),
+        ]
+        for label, consumer, facts, expected in cases:
+            with self.subTest(label=label):
+                keeps, _ = CHECKER["_bit8_preserve_consumer"](
+                    consumer, facts)
+                self.assertEqual(keeps, expected)
+
+    def test_preserve_unparseable_write_fails(self):
+        """Memory-shaped text that does not parse fails closed."""
+        consumer = consumer_of(
+            "*(u96 *)(r6 + 0x100) = w1",
+            "exit",
+        )
+        keeps, reasons = CHECKER["_bit8_preserve_consumer"](consumer, {})
+        self.assertFalse(keeps)
+        self.assertTrue(any("unparseable" in why for why in reasons))
+
     def test_owned_offset_call_def_is_unknown(self):
         """A call-produced value has no single-step offset."""
         consumer = consumer_of(

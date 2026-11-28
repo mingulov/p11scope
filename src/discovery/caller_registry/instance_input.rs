@@ -1282,6 +1282,11 @@ pub(crate) enum PlainS1Cause {
     /// while a later incarnation is live: it executed before the
     /// binding's quarantine-end proof, so the successor never owns it.
     Predecessor,
+    /// The call is the predecessor's, but the strict sole-claim
+    /// retirement refused (its dead claim was pruned, or never singled
+    /// it out): the exact original was released instead, so no
+    /// successor seal waits on it.
+    PredecessorOrphan,
 }
 
 impl PlainS1Cause {
@@ -1292,6 +1297,7 @@ impl PlainS1Cause {
             Self::Unretained => "joint_unretained_claim_history_loss",
             Self::Unclaimable => "joint_unclaimable_claim_history_loss",
             Self::Predecessor => "joint_predecessor_claim_history_loss",
+            Self::PredecessorOrphan => "joint_predecessor_orphan_claim_history_loss",
         }
     }
 }

@@ -60383,6 +60383,484 @@ fn relief_matched_exec_of_a_dead_view_files_loss() {
     );
 }
 
+/// An engine past a matched exit, ready for a reuse refusal: a live
+/// view admitted with a cgroup admission, a matched leader exit
+/// dispatched through the real funnel (closing the admission and
+/// landing in the order ledger, but not in the unmatched ledger),
+/// the view retired (the closed admission survives the removal), the
+/// pid live again under a successor, and a full queue (with relief
+/// victims when `victims`, fully owned otherwise). Returns the
+/// engine, its proc root, the pid, and the exit hook.
+fn matched_exit_reused_state(victims: bool) -> (Engine, tempfile::TempDir, u32, u64) {
+    let (mut engine, proc) = if victims {
+        relief_full_queue_engine()
+    } else {
+        r2_full_queue_engine(Scope::System)
+    };
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let view = ProcessViewId(6_001);
+    engine.views.push(ProcessView::open(view, pid).unwrap());
+    let exit_hook = engine.views[0].admitted_ns();
+    engine.admitted_cgroup_views.insert(
+        view,
+        CgroupAdmission {
+            pid,
+            admitted_ns: 1,
+            closed_ns: None,
+        },
+    );
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = exit_hook;
+    engine.dispatch_lifecycle_record(
+        &mut ScriptedSession::default(),
+        &exit,
+        &mut PendingViewRetirements::new(),
+    );
+    assert_eq!(
+        engine
+            .admitted_cgroup_views
+            .get(&view)
+            .and_then(|admission| admission.closed_ns),
+        Some(exit_hook),
+        "fixture precondition: the exit matched and closed the admission"
+    );
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, exit_hook)),
+        "fixture precondition: the matched exit lands in the order ledger"
+    );
+    assert!(
+        !engine
+            .unmatched_leader_exit_events
+            .contains(&(pid, exit_hook)),
+        "fixture precondition: the matched exit stays out of the unmatched ledger"
+    );
+    // The view retires; the closed admission survives the removal.
+    engine.views.retain(|candidate| candidate.id() != view);
+    // The original died; a successor answers under the pid.
+    child.close();
+    std::fs::create_dir(proc.path().join(pid.to_string())).unwrap();
+    (engine, proc, pid, exit_hook)
+}
+
+/// Admitted-then-retired twin (export intake): the record predates a
+/// matched exit, so the live pid is a successor and the refused
+/// refresh drops with the R2 loss.
+#[test]
+fn matched_exit_orders_export_reuse_loss() {
+    let (mut engine, _proc, pid, exit_hook) = matched_exit_reused_state(false);
+    let hook = exit_hook.saturating_sub(1_000);
+    assert!(hook < exit_hook, "the record predates the exit");
+    let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    record.kind = DISCOVERY_KIND_FUNCTION_LIST_RETURN;
+    record.symbol_id = HookRegistry::builtin().id("C_GetFunctionList").unwrap();
+    record.pid_tgid = u64::from(pid) << 32;
+    record.hook_ts_ns = hook;
+    let outcome = engine
+        .process_export_record(
+            &record,
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    assert_eq!(
+        outcome,
+        DiscoveryRecordOutcome::Rejected(RecordRejection::ExportNoRetainedView)
+    );
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// Admitted-then-retired twin (selection intake): same ordering
+/// through the selection lowering seam.
+#[test]
+fn matched_exit_orders_selection_reuse_loss() {
+    let (mut engine, _proc, pid, exit_hook) = matched_exit_reused_state(false);
+    let hook = exit_hook.saturating_sub(1_000);
+    assert!(hook < exit_hook, "the record predates the exit");
+    engine.selection_bindings.insert(
+        7,
+        SelectionBindingFact {
+            id: 7,
+            context: LoaderContextId::from_case_id(1),
+            view: ProcessViewId(999),
+            object: PinnedObjectId(1),
+            file_offset: 0,
+            hook_id: HookRegistry::builtin().id("C_GetInterface").unwrap(),
+            abi: HookAbi::Interface,
+            attached: true,
+            retired: false,
+            provider: plan::ModuleId(0),
+            observed: false,
+            coverage: SelectionCoverageState::OwnedOpen(NonZeroU64::new(1).unwrap()),
+        },
+    );
+    let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    record.kind = DISCOVERY_KIND_INTERFACE_RETURN;
+    record.pid_tgid = u64::from(pid) << 32;
+    record.binding_id = 7;
+    record.hook_ts_ns = hook;
+    let outcome = engine
+        .process_selection_lowering(
+            &record,
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    assert_eq!(
+        outcome,
+        DiscoveryRecordOutcome::Rejected(RecordRejection::SelectionUnattributed)
+    );
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// Admitted-then-retired twin (loader intake): same ordering through
+/// the loader seam.
+#[test]
+fn matched_exit_orders_loader_reuse_loss() {
+    let (mut engine, _proc, pid, exit_hook) = matched_exit_reused_state(false);
+    let hook = exit_hook.saturating_sub(1_000);
+    assert!(hook < exit_hook, "the record predates the exit");
+    engine.counter_snapshot.loader_hits = 1;
+    let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    record.kind = DISCOVERY_KIND_LOADER;
+    record.pid_tgid = u64::from(pid) << 32;
+    record.hook_ts_ns = hook;
+    let outcome = engine
+        .process_loader_record(
+            QueuedDiscoveryRecord {
+                record,
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            },
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+    assert_eq!(
+        outcome,
+        DiscoveryRecordOutcome::Rejected(RecordRejection::LoaderNoRetainedView)
+    );
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// Admitted-then-retired twin (exec intake): same ordering through
+/// the unmatched exec seam (the view is gone, so no owner matches).
+#[test]
+fn matched_exit_orders_exec_reuse_loss() {
+    let (mut engine, _proc, pid, exit_hook) = matched_exit_reused_state(false);
+    let hook = exit_hook.saturating_sub(1_000);
+    assert!(hook < exit_hook, "the record predates the exit");
+    let mut record = exec_record_for(pid);
+    record.hook_ts_ns = hook;
+    engine.dispatch_lifecycle_record(
+        &mut ScriptedSession::default(),
+        &record,
+        &mut PendingViewRetirements::new(),
+    );
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// Integrated twin: even with relief victims available, a record
+/// that predates a matched exit is not a waiter — relief skips it
+/// (the victim stays queued) and the refusal files the R2 loss.
+#[test]
+fn matched_exit_reuse_skips_relief_despite_victims() {
+    let (mut engine, _proc, pid, exit_hook) = matched_exit_reused_state(true);
+    let hook = exit_hook.saturating_sub(1_000);
+    assert!(hook < exit_hook, "the record predates the exit");
+    let victim = FAKE_PID_FLOOR;
+    assert!(
+        engine.refresh_queue.contains_key(&victim),
+        "fixture precondition: a relief victim is queued"
+    );
+    let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    record.kind = DISCOVERY_KIND_FUNCTION_LIST_RETURN;
+    record.symbol_id = HookRegistry::builtin().id("C_GetFunctionList").unwrap();
+    record.pid_tgid = u64::from(pid) << 32;
+    record.hook_ts_ns = hook;
+    engine
+        .process_export_record(
+            &record,
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&victim),
+        "relief skipped the dead waiter: the victim stays queued"
+    );
+}
+
+/// The order ledger splits from gap attribution: a matched exit lands
+/// in the order ledger while the unmatched ledger stays empty.
+#[test]
+fn matched_exit_lands_only_in_the_order_ledger() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let view = ProcessViewId(6_002);
+    engine.views.push(ProcessView::open(view, pid).unwrap());
+    let hook = engine.views[0].admitted_ns();
+    engine.admitted_cgroup_views.insert(
+        view,
+        CgroupAdmission {
+            pid,
+            admitted_ns: 1,
+            closed_ns: None,
+        },
+    );
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = hook;
+    engine.dispatch_lifecycle_record(
+        &mut ScriptedSession::default(),
+        &exit,
+        &mut PendingViewRetirements::new(),
+    );
+    child.close();
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, hook)),
+        "a matched exit lands in the order ledger"
+    );
+    assert!(
+        engine.unmatched_leader_exit_events.is_empty(),
+        "a matched exit stays out of gap attribution"
+    );
+}
+
+/// An unmatched exit lands in both ledgers: ordering and gap
+/// attribution share the fact.
+#[test]
+fn unmatched_exit_lands_in_both_ledgers() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    let pid = FAKE_PID_FLOOR + 40_000;
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 6_000;
+    engine.dispatch_lifecycle_record(
+        &mut ScriptedSession::default(),
+        &exit,
+        &mut PendingViewRetirements::new(),
+    );
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 6_000)),
+        "an unmatched exit lands in the order ledger"
+    );
+    assert!(
+        engine.unmatched_leader_exit_events.contains(&(pid, 6_000)),
+        "an unmatched exit lands in gap attribution"
+    );
+}
+
+/// A covered-but-viewless exit (the view retired before the ring exit
+/// arrived) still lands in the order ledger; gap attribution skips it
+/// because the admission already covers the generation.
+#[test]
+fn covered_exit_lands_only_in_the_order_ledger() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    let pid = FAKE_PID_FLOOR + 40_000;
+    engine.admitted_cgroup_views.insert(
+        ProcessViewId(6_003),
+        CgroupAdmission {
+            pid,
+            admitted_ns: 1,
+            closed_ns: None,
+        },
+    );
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 6_000;
+    engine.dispatch_lifecycle_record(
+        &mut ScriptedSession::default(),
+        &exit,
+        &mut PendingViewRetirements::new(),
+    );
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 6_000)),
+        "a covered exit lands in the order ledger"
+    );
+    assert!(
+        engine.unmatched_leader_exit_events.is_empty(),
+        "a covered exit stays out of gap attribution"
+    );
+}
+
+/// A proved-kthread exit lands in the order ledger (the death fact is
+/// real) while gap attribution skips kthreads.
+#[test]
+fn kthread_exit_lands_only_in_the_order_ledger() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    let pid = FAKE_PID_FLOOR + 40_000;
+    engine.known_kernel_threads.insert(pid, 0);
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 6_000;
+    engine.dispatch_lifecycle_record(
+        &mut ScriptedSession::default(),
+        &exit,
+        &mut PendingViewRetirements::new(),
+    );
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 6_000)),
+        "a kthread exit lands in the order ledger"
+    );
+    assert!(
+        engine.unmatched_leader_exit_events.is_empty(),
+        "a kthread exit stays out of gap attribution"
+    );
+}
+
+/// A redelivered exit records once: the second delivery changes
+/// nothing and files nothing new.
+#[test]
+fn redelivered_exit_records_once_in_the_order_ledger() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    let pid = FAKE_PID_FLOOR + 40_000;
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 6_000;
+    for _ in 0..2 {
+        engine.dispatch_lifecycle_record(
+            &mut ScriptedSession::default(),
+            &exit,
+            &mut PendingViewRetirements::new(),
+        );
+    }
+    assert_eq!(engine.all_leader_exit_events.len(), 1);
+    assert!(engine
+        .all_leader_exit_events
+        .contains(&(pid, 6_000)));
+}
+
+/// A hook-unknown exit proves no ordering and stays out of the order
+/// ledger.
+#[test]
+fn hook_unknown_exit_stays_out_of_the_order_ledger() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    let pid = FAKE_PID_FLOOR + 40_000;
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 0;
+    engine.dispatch_lifecycle_record(
+        &mut ScriptedSession::default(),
+        &exit,
+        &mut PendingViewRetirements::new(),
+    );
+    assert!(
+        engine.all_leader_exit_events.is_empty(),
+        "a hook-unknown exit records nothing"
+    );
+}
+
+/// Past the bound further exits drop with one honest PARTIAL; earlier
+/// entries keep proving order.
+#[test]
+fn order_ledger_overflow_files_once_and_keeps_earlier_proofs() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    for offset in 0..MAX_SCAN_PIDS as u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 1_000 + u64::from(offset));
+    }
+    assert_eq!(engine.all_leader_exit_events.len(), MAX_SCAN_PIDS);
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.reason.contains("exit-order ledger overflowed")),
+        "no overflow PARTIAL at the bound"
+    );
+    engine.record_all_leader_exit(FAKE_PID_FLOOR + 50_000, 9_000);
+    engine.record_all_leader_exit(FAKE_PID_FLOOR + 50_001, 9_001);
+    assert_eq!(engine.all_leader_exit_events.len(), MAX_SCAN_PIDS);
+    assert_eq!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .filter(|skip| skip.reason.contains("exit-order ledger overflowed"))
+            .count(),
+        1,
+        "overflow files exactly once"
+    );
+    assert!(
+        engine.all_leader_exit_events.contains(&(FAKE_PID_FLOOR, 1_000)),
+        "earlier entries keep proving order past the overflow"
+    );
+}
+
 fn polling_engine_with_full_exec_queue(
     count: usize,
 ) -> (Vec<SystemScopeChildGuard>, Engine, Vec<u32>) {

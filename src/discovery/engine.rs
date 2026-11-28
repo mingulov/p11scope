@@ -1272,6 +1272,15 @@ pub struct Engine {
     /// with a ledger entry), so it shares that ledger's bound.
     consumed_leader_exit_events: BTreeSet<(u32, u64)>,
     cgroup_ingress_overflow: bool,
+    /// Every leader exit once, before matched/unmatched attribution:
+    /// the complete order ledger behind reuse proofs. Gap attribution
+    /// consumes `unmatched_leader_exit_events` without erasing the
+    /// generation-order fact a later reuse check needs; matched exits,
+    /// covered-but-viewless exits, and proved-kthread exits all land
+    /// here (a hook-unknown exit proves no ordering and is skipped).
+    /// Bounded like the unmatched ledger, with its own honest overflow.
+    all_leader_exit_events: BTreeSet<(u32, u64)>,
+    exit_order_overflow: bool,
     /// Extensive-mode executable dependency hints (6.14 Option B):
     /// capture-local exe stash, scan-learned paths, and hint counts.
     /// Disabled unless the operator armed `--track-short-lived`.
@@ -15467,6 +15476,8 @@ impl Engine {
             unmatched_leader_exit_events: BTreeSet::new(),
             consumed_leader_exit_events: BTreeSet::new(),
             cgroup_ingress_overflow: false,
+            all_leader_exit_events: BTreeSet::new(),
+            exit_order_overflow: false,
             extensive: elf_needed::ExtensiveState::new(),
             exit_map: ExitMappingState::default(),
             extensive_owned: None,
@@ -17456,6 +17467,33 @@ impl Engine {
             // late-watch rule.
             self.exit_map.drop_exec_for_pid(pid);
         }
+    }
+
+    /// Records one leader exit in the complete order ledger: every
+    /// ring exit lands here exactly once (set semantics dedupe
+    /// redeliveries), before matched/unmatched attribution splits it.
+    /// A hook-unknown exit proves no ordering and is skipped. Past the
+    /// bound further exits drop with one honest PARTIAL: reuse proofs
+    /// past the bound are unavailable, so affected refusals defer
+    /// instead of filing loss.
+    fn record_all_leader_exit(&mut self, pid: u32, hook_ts_ns: u64) {
+        if hook_ts_ns == 0 {
+            return;
+        }
+        if self.all_leader_exit_events.contains(&(pid, hook_ts_ns)) {
+            return;
+        }
+        if self.all_leader_exit_events.len() >= MAX_SCAN_PIDS {
+            if !self.exit_order_overflow {
+                self.exit_order_overflow = true;
+                self.mark_partial(
+                    self.ingress_subject(),
+                    "the bounded exit-order ledger overflowed; pid-reuse order proofs past the bound are unavailable",
+                );
+            }
+            return;
+        }
+        self.all_leader_exit_events.insert((pid, hook_ts_ns));
     }
 
     fn record_unmatched_cgroup_leader_exit(
@@ -33011,6 +33049,7 @@ impl Engine {
             record.kind,
             DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
         ) {
+            self.record_all_leader_exit(pid, record.hook_ts_ns);
             self.note_exit_tap(pid, record.hook_ts_ns);
         }
         // 6.14 Option B: seed the exe-identity stash from every EXEC,

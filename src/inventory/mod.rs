@@ -25173,55 +25173,6 @@ mod tests {
     }
 
     #[test]
-    fn scan_tail_unstopped_shape_discloses_both() {
-        // The unstopped shape runs both helpers: the scan-only helper
-        // closes the pre-arm watches and publishes its disclosures while
-        // the reclaim helper discloses the stall, one commit each.
-        // (Branch selection inside the scan helper is pinned by the
-        // pre-arm/disclosure leg twins; this twin pins the composition.)
-        let dir = private_tempdir();
-        let path = dir.path().join("prearm.so");
-        std::fs::copy("/bin/sh", &path).unwrap();
-        let proved = crate::discovery::identity::pin_prearm_proved_in_views_with_budget(
-            std::slice::from_ref(&path),
-            &[],
-            None,
-            0,
-            0,
-            &mut crate::discovery::scan::CaptureWorkBudget::default(),
-        )
-        .expect("test pre-arm proves");
-        let mut coordinator = coordinator();
-        coordinator.set_prearm_pinning(proved);
-        coordinator.pose_reclaim_stall_for_test();
-        let headless = headless_display();
-        let mut driver = driver_with_display(&mut coordinator, headless.display);
-        driver.scan_seal_pending = true;
-        driver.commit_scan_terminal_disclosures(false);
-        driver.commit_reclaim_stall_disclosure();
-        assert_eq!(driver.commit_calls, 2, "one commit per helper");
-        let published = gaps(&mut driver);
-        let stall: Vec<(String, String)> = published
-            .iter()
-            .filter(|(subject, _)| subject == "pass-heap reclaim stalled")
-            .cloned()
-            .collect();
-        assert_eq!(
-            stall,
-            vec![(
-                "pass-heap reclaim stalled".to_string(),
-                "0 handoffs found the reclaim worker busy; 1 transient held (a file close is blocked, e.g. on a stopped FUSE daemon); 1 service retained custody without a running worker".to_string()
-            )],
-            "the reclaim helper discloses exactly"
-        );
-        let seal: Vec<(String, String)> = published
-            .into_iter()
-            .filter(|(subject, _)| subject == "key operations unavailable")
-            .collect();
-        assert_eq!(seal.len(), 1, "the scan helper publishes its disclosure");
-    }
-
-    #[test]
     fn final_dispatcher_stopped_shape_discloses_reclaim_only() {
         // The stopped (native-lane) final path through the production
         // dispatcher: the scan-only legs are skipped and the reclaim

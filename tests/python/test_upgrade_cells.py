@@ -15,6 +15,7 @@ run_gate activation wiring through typed doubles, sparse-artifact refusals,
 and the exact B1/B2/B3 schema deltas from the tree alone.
 """
 
+import ast
 import contextlib
 import copy
 import importlib.util
@@ -2589,30 +2590,39 @@ class UpgradeGate6PureTests(unittest.TestCase):
             "modules[0].departed_use.mechanisms[0].calls",
             "modules[0].departed_use.operations.calls",
         }
+        values = {path: [0] for path in good_new - old_keys}
+        values["modules[0].departed_use"] = [None]
+        values["budgets.departed_use"] = [{}]
+        values["budgets.native_departed"] = [{}]
         empty = {"v071": {}, "v072": {}}
         delta = self.gate6.evaluate_b1_delta(
-            old_keys, good_new, empty, schema072)
+            old_keys, good_new, empty, schema072, new_values=values)
         self.assertEqual(delta["removed"], set())
         self.assertEqual(delta["unexpected"], set())
         self.assertEqual(delta["missing_b1"], set())
 
         missing = self.gate6.evaluate_b1_delta(
-            old_keys, good_new - {"budgets.edges.folded"}, empty, schema072)
+            old_keys, good_new - {"budgets.edges.folded"}, empty,
+            schema072, new_values=values)
         self.assertEqual(missing["missing_b1"], {"budgets.edges.folded"})
         unexpected = self.gate6.evaluate_b1_delta(
-            old_keys, good_new | {"modules[0].surprise"}, empty, schema072)
+            old_keys, good_new | {"modules[0].surprise"}, empty,
+            schema072,
+            new_values=dict(values, **{"modules[0].surprise": [1]}))
         self.assertEqual(
             unexpected["unexpected"],
             {"modules[0].surprise [undeclared in v0.7.2 schema]"})
         removed = self.gate6.evaluate_b1_delta(
-            old_keys, good_new - {"modules[0].path"}, empty, schema072)
+            old_keys, good_new - {"modules[0].path"}, empty,
+            schema072, new_values=values)
         self.assertEqual(removed["removed"], {"modules[0].path"})
 
     def test_b1_schema_undeclared_key_fails(self):
         schema072 = {"type": "object", "properties": {
             "a": {"type": "integer"}}}
         delta = self.gate6.evaluate_b1_delta(
-            {"a"}, {"a", "b"}, {"v071": {}, "v072": {}}, schema072)
+            {"a"}, {"a", "b"}, {"v071": {}, "v072": {}}, schema072,
+            new_values={"a": [1], "b": [2]})
         self.assertEqual(
             delta["unexpected"], {"b [undeclared in v0.7.2 schema]"})
 
@@ -2622,17 +2632,18 @@ class UpgradeGate6PureTests(unittest.TestCase):
             "b": {"type": "array", "items": {"type": "object",
                   "properties": {"c": {"type": "string"}}}},
         }}
+        values = {"a": [1], "b": [[{"c": "x"}]], "b[0].c": ["x"]}
         # v071 side vacuous (None: no tag file, the live truth) ...
         delta = self.gate6.evaluate_b1_delta(
             {"a"}, {"a", "b", "b[0].c"}, {"v071": {}, "v072": {}},
-            schema072, None)
+            schema072, None, new_values=values)
         self.assertEqual(delta["unexpected"], set())
         # ... and explicitly absent from a present v071 schema.
         schema071 = {"type": "object", "properties": {
             "a": {"type": "integer"}}}
         delta = self.gate6.evaluate_b1_delta(
             {"a"}, {"a", "b", "b[0].c"}, {"v071": {}, "v072": {}},
-            schema072, schema071)
+            schema072, schema071, new_values=values)
         self.assertEqual(delta["unexpected"], set())
 
     def test_b1_schema_type_change_fails(self):
@@ -2641,9 +2652,150 @@ class UpgradeGate6PureTests(unittest.TestCase):
         schema072 = {"type": "object", "properties": {
             "b": {"type": "integer"}}}
         delta = self.gate6.evaluate_b1_delta(
-            set(), {"b"}, {"v071": {}, "v072": {}}, schema072, schema071)
+            set(), {"b"}, {"v071": {}, "v072": {}}, schema072, schema071,
+            new_values={"b": [1]})
         self.assertEqual(len(delta["unexpected"]), 1)
         self.assertIn("type change", next(iter(delta["unexpected"])))
+
+    def test_b1_value_type_mismatch_fails(self):
+        cases = [
+            ("x", {"type": "integer"}),
+            (None, {"type": "integer"}),
+            (True, {"type": "integer"}),
+            (1, {"type": "boolean"}),
+            ([1], {"type": "object"}),
+            ({"k": 1}, {"type": "array"}),
+            (3.0, {"type": "integer"}),
+        ]
+        for value, declared in cases:
+            with self.subTest(value=value, declared=declared):
+                schema072 = {"type": "object",
+                             "properties": {"b": declared}}
+                delta = self.gate6.evaluate_b1_delta(
+                    set(), {"b"}, {"v071": {}, "v072": {}},
+                    schema072, None, new_values={"b": [value]})
+                self.assertEqual(len(delta["unexpected"]), 1)
+                entry = next(iter(delta["unexpected"]))
+                self.assertIn("b [value", entry)
+
+    def test_b1_value_type_match_passes(self):
+        cases = [
+            (1, {"type": "integer"}),
+            (1, {"type": "number"}),
+            (3.0, {"type": "number"}),
+            (3.5, {"type": "number"}),
+            (True, {"type": "boolean"}),
+            (None, {"type": ["object", "null"]}),
+            ("x", {"type": "string"}),
+            ([], {"type": "array"}),
+            ({}, {"type": "object"}),
+            ("a", {"enum": ["a", "b"]}),
+            (5, {"const": 5}),
+        ]
+        for value, declared in cases:
+            with self.subTest(value=value, declared=declared):
+                schema072 = {"type": "object",
+                             "properties": {"b": declared}}
+                delta = self.gate6.evaluate_b1_delta(
+                    set(), {"b"}, {"v071": {}, "v072": {}},
+                    schema072, None, new_values={"b": [value]})
+                self.assertEqual(delta["unexpected"], set())
+
+    def test_b1_typeless_declaration_refuses(self):
+        for declared in ({"description": "typeless"},
+                         {"$ref": "#/nowhere"}, True):
+            with self.subTest(declared=declared):
+                schema072 = {"type": "object",
+                             "properties": {"b": declared}}
+                delta = self.gate6.evaluate_b1_delta(
+                    set(), {"b"}, {"v071": {}, "v072": {}},
+                    schema072, None, new_values={"b": [1]})
+                self.assertEqual(len(delta["unexpected"]), 1)
+                self.assertIn(
+                    "without a type", next(iter(delta["unexpected"])))
+
+    def test_b1_multi_occurrence_value_refuses(self):
+        doc = {"rows": [{"n": 1}, {"n": "x"}]}
+        schema072 = {"type": "object", "properties": {
+            "rows": {"type": "array", "items": {"type": "object",
+                     "properties": {"n": {"type": "integer"}}}}}}
+        keys = set(self.gate6.flatten_keys(doc))
+        values = self.gate6.flatten_values(doc)
+        delta = self.gate6.evaluate_b1_delta(
+            set(), keys, {"v071": {}, "v072": {}}, schema072, None,
+            new_values=values)
+        self.assertEqual(len(delta["unexpected"]), 1)
+        self.assertIn("rows[0].n [value", next(iter(delta["unexpected"])))
+
+    def test_b1_values_map_must_cover_consulted_paths(self):
+        schema072 = {"type": "object", "properties": {
+            "b": {"type": "integer"}}}
+        with self.assertRaises(ValueError):
+            self.gate6.evaluate_b1_delta(
+                set(), {"b"}, {"v071": {}, "v072": {}}, schema072,
+                None, new_values={})
+
+    def test_flatten_values_collects_across_elements(self):
+        doc = {"rows": [{"n": 1}, {"n": 2}], "name": "x"}
+        values = self.gate6.flatten_values(doc)
+        self.assertEqual(values["rows[0].n"], [1, 2])
+        self.assertEqual(values["name"], ["x"])
+        self.assertEqual(values["rows"], [[{"n": 1}, {"n": 2}]])
+        self.assertEqual(
+            set(values), set(self.gate6.flatten_keys(doc)))
+
+    def test_json_value_type_edges(self):
+        typeof = self.gate6.json_value_type
+        self.assertEqual(typeof(None), "null")
+        self.assertEqual(typeof(True), "boolean")
+        self.assertEqual(typeof(False), "boolean")
+        self.assertEqual(typeof(1), "integer")
+        self.assertEqual(typeof(3.0), "number")
+        self.assertEqual(typeof("x"), "string")
+        self.assertEqual(typeof([]), "array")
+        self.assertEqual(typeof({}), "object")
+
+    def test_json_value_type_matches_validator(self):
+        mine = self.gate6.json_value_type
+        theirs = load_artifact_validation().json_schema._type_name
+        values = (None, True, False, 0, 1, -5, 3.0, 3.5, "", "x",
+                  [], [1], {}, {"a": 1})
+        for value in values:
+            with self.subTest(value=value):
+                self.assertEqual(mine(value), theirs(value))
+
+    def test_shipped_schema_has_no_ambiguous_branches(self):
+        # The resolver takes the first matching anyOf/oneOf branch;
+        # this pins that the shipped schema never offers two object
+        # or two array branches at one node.
+        schema = json.loads(
+            (ROOT / "docs/schema/inventory-v1.schema.json").read_text())
+        bad = []
+
+        def walk(node, path):
+            if isinstance(node, dict):
+                for key in ("anyOf", "oneOf"):
+                    branches = node.get(key)
+                    if not isinstance(branches, list):
+                        continue
+                    kinds = [
+                        "object" if (b.get("type") == "object"
+                                     or "properties" in b)
+                        else "array" if (b.get("type") == "array"
+                                         or "items" in b)
+                        else "other"
+                        for b in branches if isinstance(b, dict)
+                    ]
+                    if kinds.count("object") > 1 or kinds.count("array") > 1:
+                        bad.append(path)
+                for key, child in node.items():
+                    walk(child, f"{path}/{key}" if path else key)
+            elif isinstance(node, list):
+                for child in node:
+                    walk(child, path)
+
+        walk(schema, "")
+        self.assertEqual(bad, [])
 
     def test_b1_keys_declared_in_shipped_schema(self):
         schema072 = json.loads(
@@ -2669,7 +2821,7 @@ class UpgradeGate6PureTests(unittest.TestCase):
                   "v072": {prefix: ["no_mapping_edge"]}}
         delta = self.gate6.evaluate_b1_delta(
             {prefix, f"{prefix}.no_mapping_edge"}, {prefix}, vocabs,
-            _EMPTY_INVENTORY_SCHEMA)
+            _EMPTY_INVENTORY_SCHEMA, new_values={})
         self.assertEqual(delta["removed"], set())
         self.assertEqual(delta["removed_unknown"], set())
 
@@ -2679,7 +2831,7 @@ class UpgradeGate6PureTests(unittest.TestCase):
                   "v072": {prefix: ["no_mapping_edge"]}}
         delta = self.gate6.evaluate_b1_delta(
             {prefix, f"{prefix}.no_mapping_edge"}, set(), vocabs,
-            _EMPTY_INVENTORY_SCHEMA)
+            _EMPTY_INVENTORY_SCHEMA, new_values={})
         self.assertEqual(delta["removed"], set())
         self.assertEqual(delta["removed_unknown"], set())
 
@@ -2689,7 +2841,7 @@ class UpgradeGate6PureTests(unittest.TestCase):
         new_keys = set()
         delta = self.gate6.evaluate_b1_delta(
             old_keys, new_keys, {"v071": {}, "v072": {}},
-            _EMPTY_INVENTORY_SCHEMA)
+            _EMPTY_INVENTORY_SCHEMA, new_values={})
         self.assertEqual(delta["removed"], set())
         self.assertEqual(delta["removed_unknown"], set())
 
@@ -2698,7 +2850,7 @@ class UpgradeGate6PureTests(unittest.TestCase):
         vocabs = {"v071": {prefix: []}, "v072": {prefix: []}}
         delta = self.gate6.evaluate_b1_delta(
             {prefix}, {prefix, f"{prefix}.zzz_new"}, vocabs,
-            _EMPTY_INVENTORY_SCHEMA)
+            _EMPTY_INVENTORY_SCHEMA, new_values={})
         self.assertEqual(delta["unexpected"], {f"{prefix}.zzz_new"})
 
     def test_b1_vocabularies_match_across_eras(self):
@@ -2772,7 +2924,7 @@ class UpgradeGate6PureTests(unittest.TestCase):
             {"modules[0].unbound_use.reasons",
              "modules[0].unbound_use.reasons.gone"},
             {"modules[0].unbound_use.reasons"}, vocabs,
-            _EMPTY_INVENTORY_SCHEMA)
+            _EMPTY_INVENTORY_SCHEMA, new_values={})
         self.assertEqual(delta["removed"],
                          {"modules[0].unbound_use.reasons.gone"})
 
@@ -2783,7 +2935,7 @@ class UpgradeGate6PureTests(unittest.TestCase):
             {"modules[0].unbound_use.reasons",
              "modules[0].unbound_use.reasons.old_name"},
             {"modules[0].unbound_use.reasons"}, vocabs,
-            _EMPTY_INVENTORY_SCHEMA)
+            _EMPTY_INVENTORY_SCHEMA, new_values={})
         self.assertEqual(delta["removed"],
                          {"modules[0].unbound_use.reasons.old_name"})
 
@@ -2794,7 +2946,7 @@ class UpgradeGate6PureTests(unittest.TestCase):
             {"modules[0].unbound_use.reasons",
              "modules[0].unbound_use.reasons.zzz_forged"},
             {"modules[0].unbound_use.reasons"}, vocabs,
-            _EMPTY_INVENTORY_SCHEMA)
+            _EMPTY_INVENTORY_SCHEMA, new_values={})
         self.assertEqual(delta["removed"], set())
         self.assertEqual(delta["removed_unknown"],
                          {"modules[0].unbound_use.reasons.zzz_forged"})
@@ -2805,7 +2957,7 @@ class UpgradeGate6PureTests(unittest.TestCase):
         new_keys = {"modules[0].path"}
         vocabs = {"v071": {}, "v072": {}}
         delta = self.gate6.evaluate_b1_delta(
-            old_keys, new_keys, vocabs, _EMPTY_INVENTORY_SCHEMA)
+            old_keys, new_keys, vocabs, _EMPTY_INVENTORY_SCHEMA, new_values={})
         self.assertEqual(delta["removed"],
                          {"instances[0].caller", "semantic_edges[0].caller"})
 
@@ -2965,6 +3117,32 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("child-02", detail)
 
+    def test_ledger_duplicate_pid_refuses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pids = [4242 + i for i in range(10)]
+            pids[5] = pids[3]
+            ledger = write_ledger_dir(Path(tmp) / "ledger", pids=pids)
+            ok, _, detail = self.gate6.validate_ledger(ledger, "old")
+        self.assertFalse(ok)
+        self.assertIn("duplicate pid", detail)
+
+    def test_ledger_shifted_index_set_refuses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = write_ledger_dir(Path(tmp) / "ledger")
+            for i in range(10):
+                record = json.loads(
+                    (ledger / f"child-{i:02d}.json").read_text())
+                record["index"] = i + 10
+                (ledger / f"child-{i + 10:02d}.json").write_text(
+                    json.dumps(record))
+                (ledger / f"child-{i:02d}.json").unlink()
+            final = json.loads((ledger / "final.json").read_text())
+            final["children"] = list(range(10, 20))
+            (ledger / "final.json").write_text(json.dumps(final))
+            ok, _, detail = self.gate6.validate_ledger(ledger, "old")
+        self.assertFalse(ok)
+        self.assertIn("index set", detail)
+
     def test_ledger_completed_crosscheck_refuses(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = write_ledger_dir(
@@ -3006,11 +3184,16 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
         self.assertEqual(tier_of(doc, 4999), "absent")
 
     def test_child_usage_measured(self):
+        # F1: measured means a per-child record with an exact count
+        # from that child. Rows measure through their observed edge;
+        # folds carry no per-child record (the departed aggregate is
+        # shared), so folded children are always unmeasured — even
+        # with a counted aggregate.
         doc = ledgered_doc(
             n_rows=2, folded_pids=(4244,), gap_pids=(4245,))
         usage_of = self.gate6.child_usage
         self.assertEqual(usage_of(doc, 4242, "row"), (True, 48))
-        self.assertEqual(usage_of(doc, 4244, "folded"), (True, None))
+        self.assertEqual(usage_of(doc, 4244, "folded"), (False, None))
         self.assertEqual(usage_of(doc, 4245, "gap"), (False, None))
         self.assertEqual(usage_of(doc, 4999, "absent"), (False, None))
         dark = ledgered_doc(
@@ -3018,6 +3201,38 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
             departed_measured=False)
         self.assertEqual(usage_of(dark, 4242, "row"), (False, None))
         self.assertEqual(usage_of(dark, 4244, "folded"), (False, None))
+
+    def test_measured_reads_live_in_one_function(self):
+        # F1 class closure, mechanical: usage counts may be read only
+        # inside child_usage. Any other site reaching for report
+        # usage counts (rows, edges, coverage, aggregates) fails here.
+        # Docstrings and full key paths never match: only exact
+        # single-word constants count.
+        source = (ROOT / "scripts/upgrade-gate6.py").read_text()
+        tree = ast.parse(source)
+        forbidden = {
+            "count", "counts", "entries", "coverage", "counted",
+            "witnessed", "watched_no_use", "calls", "errors",
+        }
+        offenders = []
+
+        def visit(node, func):
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, ast.FunctionDef):
+                    visit(child, child.name)
+                elif (
+                    isinstance(child, ast.Constant)
+                    and isinstance(child.value, str)
+                    and child.value in forbidden
+                    and func != "child_usage"
+                ):
+                    offenders.append(
+                        (func or "<module>", child.lineno, child.value))
+                else:
+                    visit(child, func)
+
+        visit(tree, None)
+        self.assertEqual(offenders, [])
 
     def _validated_pair(self, tmp, old_kwargs=None, new_kwargs=None):
         old_kwargs = old_kwargs or {}
@@ -3086,6 +3301,72 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("regression", detail)
         self.assertIn("folded-unmeasured", detail)
+        self.assertEqual(
+            extra["folded_unmeasured"], {"old": 0, "new": 10})
+
+    def _folded_new(self, coverage):
+        new = ledgered_doc(
+            n_rows=0, folded_pids=tuple(4242 + i for i in range(10)))
+        new["modules"][0]["departed_use"]["entries"]["coverage"] = coverage
+        return new
+
+    def test_admission_folded_witnessed_is_regression(self):
+        # Witnessed means seen but nothing counts it (contract); a
+        # witnessed-only aggregate never measures a folded child.
+        old = ledgered_doc()
+        new = self._folded_new(
+            {"counted": 0, "witnessed": 1, "watched_no_use": 0})
+        with tempfile.TemporaryDirectory() as tmp:
+            old_payload, new_payload = self._validated_pair(tmp)
+            ok, detail, _ = self._parity(
+                old, new, old_payload, new_payload)
+        self.assertFalse(ok)
+        self.assertIn("regression", detail)
+
+    def test_admission_folded_counted_is_regression(self):
+        # One shared counted aggregate proves nothing per child: ten
+        # old per-child counts against zero new per-child counts is a
+        # regression even with 480 calls in the aggregate.
+        old = ledgered_doc()
+        new = self._folded_new(
+            {"counted": 10, "witnessed": 0, "watched_no_use": 0})
+        new["modules"][0]["departed_use"]["entries"]["count"] = 480
+        with tempfile.TemporaryDirectory() as tmp:
+            old_payload, new_payload = self._validated_pair(tmp)
+            ok, detail, extra = self._parity(
+                old, new, old_payload, new_payload)
+        self.assertFalse(ok)
+        self.assertIn("regression", detail)
+        self.assertEqual(extra["both_measured"], [])
+        self.assertEqual(
+            extra["folded_unmeasured"], {"old": 0, "new": 10})
+
+    def test_admission_folded_mixed_is_regression(self):
+        old = ledgered_doc()
+        new = self._folded_new(
+            {"counted": 2, "witnessed": 0, "watched_no_use": 0,
+             "unknown": {"use_before_admission": 8}})
+        with tempfile.TemporaryDirectory() as tmp:
+            old_payload, new_payload = self._validated_pair(tmp)
+            ok, detail, _ = self._parity(
+                old, new, old_payload, new_payload)
+        self.assertFalse(ok)
+        self.assertIn("regression", detail)
+
+    def test_admission_folded_old_blind_notes(self):
+        # Aggregate content is irrelevant in every direction: with an
+        # unmeasured old baseline, folded new children note and pass
+        # even under a counted aggregate.
+        pids = [4242 + i for i in range(10)]
+        old = ledgered_doc(n_rows=0, gap_pids=tuple(pids))
+        new = self._folded_new(
+            {"counted": 10, "witnessed": 0, "watched_no_use": 0})
+        with tempfile.TemporaryDirectory() as tmp:
+            old_payload, new_payload = self._validated_pair(tmp)
+            ok, detail, extra = self._parity(
+                old, new, old_payload, new_payload)
+        self.assertTrue(ok, detail)
+        self.assertEqual(len(extra["baseline_unmeasured"]), 10)
         self.assertEqual(
             extra["folded_unmeasured"], {"old": 0, "new": 10})
 
@@ -3174,9 +3455,12 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
         self.assertEqual(len(extra["baseline_unmeasured"]), 5)
 
     def test_admission_parity_ledgered_close_passes(self):
+        # Mixed tiers pass only with an unmeasured old baseline under
+        # the folds and gaps; folds are unmeasured even though the
+        # departed aggregate is counted.
         pids = [4242 + i for i in range(10)]
         old = ledgered_doc()
-        for edge in old["edges"][8:]:
+        for edge in old["edges"][6:]:
             edge["entries"]["observation"] = (
                 "unknown (usage observation unavailable)")
         new = ledgered_doc(
@@ -3187,9 +3471,9 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
             ok, detail, extra = self._parity(
                 old, new, old_payload, new_payload)
         self.assertTrue(ok, detail)
-        self.assertEqual(len(extra["baseline_unmeasured"]), 2)
+        self.assertEqual(len(extra["baseline_unmeasured"]), 4)
         self.assertEqual(
-            extra["folded_unmeasured"], {"old": 0, "new": 0})
+            extra["folded_unmeasured"], {"old": 0, "new": 2})
 
 
 class UpgradeGate6ActivationTests(unittest.TestCase):

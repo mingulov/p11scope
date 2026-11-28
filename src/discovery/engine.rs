@@ -16703,9 +16703,7 @@ impl Engine {
     pub(crate) fn table_gap_backstop_skips(&self) -> Vec<Skipped> {
         self.modules
             .iter()
-            .filter(|module| {
-                module.scanned.tables.is_empty() && !module.scanned.exports.is_empty()
-            })
+            .filter(|module| module.scanned.tables.is_empty() && !module.scanned.exports.is_empty())
             .filter(|module| {
                 !self.plan.skipped.iter().any(|skip| {
                     skip.subject == module.scanned.path

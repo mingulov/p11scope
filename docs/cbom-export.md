@@ -112,9 +112,14 @@ Key-generation spellings carry their family's primitive with
 `cryptoFunctions: keygen` (the family is name-determined; only
 family-less spellings like `CKM_GENERIC_SECRET_KEY_GEN` read
 unknown). Anything else — unregistered ids (no name), profile rows
-(names are not in the published JSON and are never re-resolved
-here), unknown categories — reads `primitive: unknown` with the raw
-input kept in `properties`.
+without a name, unknown categories — reads `primitive: unknown`
+with the raw input kept in `properties`. Profile v3 rows carry an
+optional display `name` (absent from v2 documents); the projection
+keeps the first row name with the same first-wins rule as inventory
+edges, and a named row classifies exactly like an edge row, so a
+classifiable name (for example `CKM_AES_GCM`, which reads `ae`)
+never counts as unknown primitive. Only ids without any name count
+as unnamed.
 S1 output carries no sizes, curves or parameters, so those keys are
 always absent on algorithm components; the omission is stated, not
 defaulted.
@@ -153,14 +158,19 @@ scope, passes, gap count and coverage notes). Every unknown the input
 states stays an explicit unknown: unregistered mechanism ids, unnamed
 primitives, keys without established size, callers without an
 executable path, unavailable object observations, profile inputs'
-missing caller/key/provenance linkage, and the departed-fold bounds
+missing caller/key/provenance linkage, mechanism rows with a missing
+or non-numeric id (skipped, counted as
+`p11scope:mechanisms_skipped_invalid_id`, and named in the concise
+coverage line), and the departed-fold bounds
 (`departed_identities_dropped`, `departed_identities_saturated`,
 `departed_folded_instances_dropped`,
 `departed_folded_instances_saturated`, `departed_mech_overflow` with
 its calls/errors, and `departed_links_withheld`) are counted in
 properties and
 named in text. The departed properties ride only when nonzero, so
-inputs without a fold render exactly as before. Text output follows
+inputs without a fold render exactly as before; the invalid-id
+property and coverage note ride only when rows actually skip, so
+clean inputs render exactly as before. Text output follows
 the usual contract (concise
 default, `-v` detail, `--quiet` head only, `--json`/`-o` complete);
 a malformed crypto detail degrades its component to unknown with a

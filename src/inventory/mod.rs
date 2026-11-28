@@ -25069,6 +25069,150 @@ mod tests {
     }
 
     #[test]
+    fn scan_tail_reclaim_stall_discloses_exactly() {
+        // The stopped (native-lane) shape runs only the reclaim helper:
+        // with a posed stall it commits once and publishes the exact
+        // stall gap. Both finals call this helper unconditionally, so
+        // this twin covers the stopped shape of each; the unstopped
+        // shape adds the scan-only helper beside it.
+        let mut coordinator = coordinator();
+        coordinator.pose_reclaim_stall_for_test();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.commit_reclaim_stall_disclosure();
+        assert_eq!(driver.commit_calls, 1, "the stalled leg commits once");
+        let disclosed: Vec<(String, String)> = gaps(&mut driver)
+            .into_iter()
+            .filter(|(subject, _)| subject == "pass-heap reclaim stalled")
+            .collect();
+        assert_eq!(
+            disclosed,
+            vec![(
+                "pass-heap reclaim stalled".to_string(),
+                "0 handoffs found the reclaim worker busy; 1 transient held (a file close is blocked, e.g. on a stopped FUSE daemon); 1 service retained custody without a running worker".to_string()
+            )],
+            "the stall discloses exactly"
+        );
+    }
+
+    #[test]
+    fn scan_tail_reclaim_commit_failure_stages_named_gap() {
+        // Failure twin: when the reclaim commit fails, the reclaim leg
+        // stages its named failure gap and the tail continues.
+        let mut coordinator = coordinator();
+        coordinator.pose_reclaim_stall_for_test();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        fail_next_classic_commit_for_test("scripted tail commit failure");
+        driver.commit_reclaim_stall_disclosure();
+        assert_eq!(driver.commit_calls, 1, "the stalled leg commits once");
+        let failures: Vec<(String, String)> = driver
+            .coordinator
+            .registry()
+            .staged_scope_gaps_for_test()
+            .into_iter()
+            .filter(|(subject, _)| subject == "scan terminal reclaim commit failed")
+            .collect();
+        assert_eq!(
+            failures,
+            vec![(
+                "scan terminal reclaim commit failed".to_string(),
+                "scripted tail commit failure".to_string()
+            )],
+            "the failed reclaim commit stages its named gap"
+        );
+        let published: Vec<(String, String)> = gaps(&mut driver)
+            .into_iter()
+            .filter(|(subject, _)| subject == "scan terminal reclaim commit failed")
+            .collect();
+        assert_eq!(
+            published, failures,
+            "the staged failure gap publishes exactly"
+        );
+    }
+
+    #[test]
+    fn scan_tail_reclaim_absent_commits_nothing() {
+        // Negative twin: without a stall the reclaim helper attempts no
+        // commit and stages nothing.
+        let mut coordinator = coordinator();
+        assert_eq!(
+            coordinator.reclaim_counts(),
+            ReclaimCounts {
+                worker_busy: 0,
+                held: 0,
+                handed: 0,
+                unavailable: 0,
+            },
+            "a fresh coordinator pends no reclaim"
+        );
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.commit_reclaim_stall_disclosure();
+        assert_eq!(driver.commit_calls, 0, "no stall means no commit");
+        let reclaim: Vec<(String, String)> = gaps(&mut driver)
+            .into_iter()
+            .filter(|(subject, _)| {
+                subject == "pass-heap reclaim stalled"
+                    || subject == "scan terminal reclaim commit failed"
+            })
+            .collect();
+        assert!(
+            reclaim.is_empty(),
+            "no stall means no disclosure: {reclaim:?}"
+        );
+    }
+
+    #[test]
+    fn scan_tail_unstopped_shape_discloses_both() {
+        // The unstopped shape runs both helpers: the scan-only helper
+        // closes the pre-arm watches and publishes its disclosures while
+        // the reclaim helper discloses the stall, one commit each.
+        // (Branch selection inside the scan helper is pinned by the
+        // pre-arm/disclosure leg twins; this twin pins the composition.)
+        let dir = private_tempdir();
+        let path = dir.path().join("prearm.so");
+        std::fs::copy("/bin/sh", &path).unwrap();
+        let proved = crate::discovery::identity::pin_prearm_proved_in_views_with_budget(
+            std::slice::from_ref(&path),
+            &[],
+            None,
+            0,
+            0,
+            &mut crate::discovery::scan::CaptureWorkBudget::default(),
+        )
+        .expect("test pre-arm proves");
+        let mut coordinator = coordinator();
+        coordinator.set_prearm_pinning(proved);
+        coordinator.pose_reclaim_stall_for_test();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.scan_seal_pending = true;
+        driver.commit_scan_terminal_disclosures(false);
+        driver.commit_reclaim_stall_disclosure();
+        assert_eq!(driver.commit_calls, 2, "one commit per helper");
+        let published = gaps(&mut driver);
+        let stall: Vec<(String, String)> = published
+            .iter()
+            .filter(|(subject, _)| subject == "pass-heap reclaim stalled")
+            .cloned()
+            .collect();
+        assert_eq!(
+            stall,
+            vec![(
+                "pass-heap reclaim stalled".to_string(),
+                "0 handoffs found the reclaim worker busy; 1 transient held (a file close is blocked, e.g. on a stopped FUSE daemon); 1 service retained custody without a running worker".to_string()
+            )],
+            "the reclaim helper discloses exactly"
+        );
+        let seal: Vec<(String, String)> = published
+            .into_iter()
+            .filter(|(subject, _)| subject == "key operations unavailable")
+            .collect();
+        assert_eq!(seal.len(), 1, "the scan helper publishes its disclosure");
+    }
+
+    #[test]
     fn failed_startup_commit_failure_stages_named_gap() {
         // The failed-startup commit failure stages its named gap while
         // the guarded final still renders the prior view (never abort).

@@ -4568,8 +4568,7 @@ def entry_skips(evidence):
 
 def bounded_skip(item):
     require(
-        isinstance(item, dict) and set(item) <= {"name", "reason", "pid"}
-        and ("pid" not in item or (type(item["pid"]) is int and item["pid"] > 0)),
+        isinstance(item, dict) and set(item) == {"name", "reason"},
         f"invalid capture skip: {item!r}",
     )
     require(

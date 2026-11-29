@@ -1582,7 +1582,6 @@ def parse_args(argv):
 
 
 def main(argv=None):
-    evidence.install_allowlisted_streams()
     try:
         result = capture(parse_args(sys.argv[1:] if argv is None else argv))
     except CaptureError as error:

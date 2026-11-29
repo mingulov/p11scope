@@ -1554,6 +1554,7 @@ jobs:
               "cargo-build-script-failed": r"^error: failed to run custom build command for ",
               "python-assertion-failed": r"^AssertionError(?::|$)",
               "capture-evidence-rejected": r"^capture evidence rejected:",
+              "privacy-canary-failed": r"^privacy canary failed: [0-9]{1,6} hits in [0-9]{1,6} files; diagnostics withheld$",
               "canary-workload-identity-unavailable": r"^[a-z-]+ workload identity unavailable$",
               "canary-workload-exited-before-ready": r"^[a-z-]+ workload exited before complete READY$",
               "canary-workload-ready-missing": r"^[a-z-]+ workload never published complete READY$",

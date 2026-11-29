@@ -3,7 +3,6 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 """Validate canary capture evidence without import-time side effects."""
 
-import ast
 import ctypes
 import hashlib
 import json
@@ -17,6 +16,10 @@ import struct
 import subprocess
 import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.dont_write_bytecode = True
+from _canary_emit import emit_privacy_failure
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 
@@ -103,7 +106,7 @@ def fixture_sentinels():
         for value in found:
             family = value.split(b"_", 2)[1].decode()
             prior = by_family.setdefault(family, value)
-            assert prior == value, f"conflicting {family} canaries: {red(prior)}, {red(value)}"
+            assert prior == value, f"conflicting {family} canaries: {prior!r}, {value!r}"
     assert set(by_family) == EXPECTED_SENTINEL_FAMILIES, (
         set(by_family), EXPECTED_SENTINEL_FAMILIES
     )
@@ -212,176 +215,6 @@ LOADER_PAUSE_IDENTITIES = {
 DISTINCTIVE_FLOOR = 1 << 20
 
 
-def red(value):
-    """Render an untrusted capture value for diagnostics without its bytes.
-
-    Mirrors check-capture-evidence.py: failure text reaches the release-body
-    logs, which are uploaded on failure, so a privacy regression must never
-    be republished by the diagnostic that reports it. Only None/bool and
-    sub-distinctive-floor ints render literally; every other value renders
-    as type and shape.
-    """
-    if value is None or value is True or value is False:
-        return repr(value)
-    if isinstance(value, int):
-        if -DISTINCTIVE_FLOOR < value < DISTINCTIVE_FLOOR:
-            return repr(value)
-        return "<int>"
-    if isinstance(value, float):
-        return "<float>"
-    if isinstance(value, str):
-        return f"<str len={len(value)}>"
-    if isinstance(value, (bytes, bytearray)):
-        return f"<bytes len={len(value)}>"
-    if isinstance(value, dict):
-        return f"<dict keys={len(value)}>"
-    if isinstance(value, (list, tuple)):
-        return f"<{type(value).__name__} len={len(value)}>"
-    if isinstance(value, (set, frozenset)):
-        return f"<{type(value).__name__} len={len(value)}>"
-    return f"<{type(value).__name__}>"
-
-
-# --- Allowlisted diagnostics -------------------------------------------------
-# Mirrors check-capture-evidence.py: field names render literally only on
-# the fixed schema vocabulary, every other key/path renders as a marker,
-# and the CLI installs allowlist streams so no token outside this file's
-# own vocabulary (plus plain counts) can reach stdout/stderr at all.
-
-_FIELD_ALLOWLIST = None
-_DIAG_VOCABULARY = None
-_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
-
-
-def _own_source_paths():
-    # capture-stopped-canary.py installs these streams for its own CLI, so
-    # its literal vocabulary (e.g. CANARY_READY_BOUND_DECLARED) is part of
-    # the same fixed allowlist.
-    sibling = Path(__file__).with_name("capture-stopped-canary.py")
-    paths = [Path(__file__)]
-    if sibling.exists():
-        paths.append(sibling)
-    return paths
-
-
-def _own_source_tree(path):
-    try:
-        return ast.parse(Path(path).read_text(encoding="utf-8"))
-    except Exception:
-        return None
-
-
-def _field_allowlist():
-    global _FIELD_ALLOWLIST
-    if _FIELD_ALLOWLIST is None:
-        fields = set()
-        for name, value in list(globals().items()):
-            if name.endswith(("_KEYS", "_FIELDS", "_REQUIRED")) and isinstance(
-                    value, (set, frozenset, tuple, list)):
-                fields.update(item for item in value if isinstance(item, str))
-        for path in _own_source_paths():
-            tree = _own_source_tree(path)
-            if tree is not None:
-                for node in ast.walk(tree):
-                    if isinstance(node, ast.Constant) and isinstance(node.value, str) \
-                            and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", node.value):
-                        fields.add(node.value)
-        _FIELD_ALLOWLIST = frozenset(fields)
-    return _FIELD_ALLOWLIST
-
-
-def field_name(name):
-    """An untrusted JSON key, literal only when on the fixed field list."""
-    if isinstance(name, str) and name in _field_allowlist():
-        return name
-    return "<redacted-field>"
-
-
-def key_names(keys):
-    """A key set rendered through the field allowlist, count-capped."""
-    names = [field_name(key) for key in sorted(keys, key=lambda key: str(key))]
-    if len(names) > 16:
-        names = names[:16] + [f"+{len(names) - 16} more"]
-    return "[" + ", ".join(names) + "]"
-
-
-def _diag_vocabulary():
-    global _DIAG_VOCABULARY
-    if _DIAG_VOCABULARY is None:
-        vocab = {"redacted", "unlisted", "more"}
-        for path in _own_source_paths():
-            tree = _own_source_tree(path)
-            if tree is None:
-                continue
-            docstrings = set()
-            for node in ast.walk(tree):
-                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef,
-                                     ast.AsyncFunctionDef)) and node.body \
-                        and isinstance(node.body[0], ast.Expr) \
-                        and isinstance(node.body[0].value, ast.Constant):
-                    docstrings.add(id(node.body[0].value))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Constant) and id(node) not in docstrings:
-                    if isinstance(node.value, str):
-                        vocab.update(_TOKEN_RE.findall(node.value))
-                    elif isinstance(node.value, bytes):
-                        vocab.update(_TOKEN_RE.findall(
-                            node.value.decode("utf-8", "ignore")))
-                elif isinstance(node, ast.Name):
-                    vocab.add(node.id)
-                elif isinstance(node, ast.Attribute):
-                    vocab.add(node.attr)
-                elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    vocab.add(node.name)
-                elif isinstance(node, ast.arg):
-                    vocab.add(node.arg)
-        _DIAG_VOCABULARY = frozenset(vocab)
-    return _DIAG_VOCABULARY
-
-
-def allowlisted_text(text):
-    """Final emit boundary: only vocabulary tokens and counts survive."""
-    vocab = _diag_vocabulary()
-
-    def keep(match):
-        token = match.group(0)
-        if token.isdigit() or (len(token) <= 64 and token in vocab):
-            return token
-        return "<redacted>"
-
-    return _TOKEN_RE.sub(keep, text)
-
-
-class _AllowlistStream:
-    """Line-buffering stream wrapper applying allowlisted_text to all output."""
-
-    def __init__(self, wrapped):
-        self._wrapped = wrapped
-        self._pending = ""
-
-    def write(self, text):
-        self._pending += text
-        while "\n" in self._pending:
-            line, self._pending = self._pending.split("\n", 1)
-            self._wrapped.write(allowlisted_text(line) + "\n")
-        return len(text)
-
-    def flush(self):
-        if self._pending:
-            self._wrapped.write(allowlisted_text(self._pending))
-            self._pending = ""
-        return self._wrapped.flush()
-
-    def __getattr__(self, name):
-        return getattr(self._wrapped, name)
-
-
-def install_allowlisted_streams():
-    """The single write path for everything this process prints or uploads."""
-    sys.stdout = _AllowlistStream(sys.stdout)
-    sys.stderr = _AllowlistStream(sys.stderr)
-
-
 def identity_patterns(values):
     patterns = []
     for value in values:
@@ -398,24 +231,12 @@ def identity_patterns(values):
     return patterns
 
 
-_IDENTITY_NAME_BY_VALUE = {value: name for name, value in LOADER_PAUSE_IDENTITIES.items()}
-assert len(_IDENTITY_NAME_BY_VALUE) == len(LOADER_PAUSE_IDENTITIES), \
-    "loader/pause identity values must be unique for named reports"
-
-
 def assert_no_loader_pause_identity(label, data, values=None):
     values = list(LOADER_PAUSE_IDENTITIES.values()) if values is None else values
     if isinstance(data, str):
         data = data.encode()
-    for value in values:
-        for pattern in identity_patterns([value]):
-            offset = data.find(pattern)
-            if offset >= 0:
-                name = _IDENTITY_NAME_BY_VALUE.get(value, "unlisted")
-                raise AssertionError(
-                    f"{label} published loader/pause identity {name} "
-                    f"at offset {red(offset)} (value redacted)"
-                )
+    for pattern in identity_patterns(values):
+        assert pattern not in data, f"{label} published loader/pause identity {pattern!r}"
 
 
 # The published loader/pause field names, mirroring
@@ -485,9 +306,8 @@ def assert_json_identity_structure(label, value, path="$"):
                 or not (key.startswith(IDENTITY_PREFIXES)
                         or key.endswith(IDENTITY_SUFFIXES))
             )
-            assert published, \
-                f"{label} publishes loader/pause identity {path}.{field_name(key)}"
-            assert_json_identity_structure(label, item, f"{path}.{field_name(key)}")
+            assert published, f"{label} publishes loader/pause identity {path}.{key}"
+            assert_json_identity_structure(label, item, f"{path}.{key}")
     elif isinstance(value, list):
         for index, item in enumerate(value):
             assert_json_identity_structure(label, item, f"{path}[{index}]")
@@ -521,7 +341,7 @@ def trace_scannable(label, text):
             kept.append(line)
             continue
         event = TRACE_EVENT.match(line)
-        assert event, f"{label} rendered an unfrozen trace line: {red(line)}"
+        assert event, f"{label} rendered an unfrozen trace line: {line!r}"
         rest = event.group("rest")
         body = rest
         # Keep the session in the scanned suffix, but validate its one reserved
@@ -529,9 +349,9 @@ def trace_scannable(label, text):
         if body.startswith("sess#"):
             session, separator, body = body.partition(" ")
             assert separator and re.fullmatch(r"sess#[0-9]+", session), \
-                f"{label} rendered a malformed trace session: {red(line)}"
+                f"{label} rendered a malformed trace session: {line!r}"
         assert body and not body.startswith(("pid ", "Unknown executable ", "sess#", '"')) and not re.match(r"[A-Za-z_][A-Za-z0-9_]*=", body), \
-            f"{label} rendered duplicate trace identity/session: {red(line)}"
+            f"{label} rendered duplicate trace identity/session: {line!r}"
         if event.group("basename") is not None:
             atoms = [event.group("basename"), event.group("path")]
             values = [json.loads(atom) for atom in atoms]
@@ -553,28 +373,28 @@ def selection_terminal(ev):
     assert {
         "interface_selection", "attach_mechanisms", "pid_descendant_gaps",
         "multi_rebuild_gaps",
-    } <= set(ev), red(ev)
+    } <= set(ev), ev
     selection = ev["interface_selection"]
     assert set(selection) == {
         "providers", "standard_exports", "inventory_surfaces", "tuples",
         "selection_truncated",
-    }, red(selection)
+    }, selection
     assert all(isinstance(selection[name], list) for name in (
         "providers", "standard_exports", "inventory_surfaces", "tuples",
-    )), red(selection)
-    assert isinstance(selection["selection_truncated"], bool), red(selection)
+    )), selection
+    assert isinstance(selection["selection_truncated"], bool), selection
     mechanisms = ev["attach_mechanisms"]
-    assert mechanisms == sorted(set(mechanisms)), red(mechanisms)
-    assert set(mechanisms) <= {"per-offset", "uprobe-multi"}, red(mechanisms)
+    assert mechanisms == sorted(set(mechanisms)), mechanisms
+    assert set(mechanisms) <= {"per-offset", "uprobe-multi"}, mechanisms
     for name in ("pid_descendant_gaps", "multi_rebuild_gaps"):
         assert isinstance(ev[name], int) and not isinstance(ev[name], bool)
-        assert 0 <= ev[name] <= (1 << 64) - 1, red(ev[name])
+        assert 0 <= ev[name] <= (1 << 64) - 1, ev[name]
 
 
 def exact_role_counts(description):
     assert description == {
         "observer_calls": 0, "inspect_calls": 0, "helper_calls": 10,
-    }, red(description)
+    }, description
 
 
 def sealed_completeness(ev):
@@ -586,13 +406,13 @@ def sealed_completeness(ev):
 
 
 def profile_terminal(doc, schema="p11scope/observed-profile/v3"):
-    assert doc["schema"] == schema, red(doc["schema"])
+    assert doc["schema"] == schema, doc["schema"]
     ev = doc["evidence"]
-    assert "secret_selection_payload" not in ev, red(ev)
-    assert ev["completeness"] == sealed_completeness(ev), red(ev)
+    assert "secret_selection_payload" not in ev, ev
+    assert ev["completeness"] == sealed_completeness(ev), ev
     assert isinstance(ev["task_uprobe_link_losses"], int) and not isinstance(
         ev["task_uprobe_link_losses"], bool
-    ) and 0 <= ev["task_uprobe_link_losses"] <= (1 << 64) - 1, red(ev)
+    ) and 0 <= ev["task_uprobe_link_losses"] <= (1 << 64) - 1, ev
     if schema == "p11scope/observed-profile/v3":
         selection_terminal(ev)
 
@@ -607,15 +427,15 @@ def trace_terminal(text, privacy):
     assert len(counts) == 1, f"expected one COUNT_EVIDENCE record, got {len(counts)}"
     assert counts[0] + 1 == evidence[0], "COUNT_EVIDENCE must immediately precede EVIDENCE"
     count = json.loads(lines[counts[0]].removeprefix("COUNT_EVIDENCE "))
-    assert set(count) == {"stats_entered", "stats_returned", "raw_calls"}, red(count)
+    assert set(count) == {"stats_entered", "stats_returned", "raw_calls"}, count
     assert all(isinstance(value, int) and not isinstance(value, bool)
-               and 0 <= value <= (1 << 64) - 1 for value in count.values()), red(count)
+               and 0 <= value <= (1 << 64) - 1 for value in count.values()), count
     ev = json.loads(lines[evidence[0]].removeprefix("EVIDENCE "))
-    assert ev["privacy_mode"] == privacy, red(ev)
-    assert ev["completeness"] == sealed_completeness(ev), red(ev)
-    assert ev["capture_aborted"] is None, red(ev)
-    assert ev["final_drain"] is (ev.get("drain_proven") is True), red(ev)
-    assert ev["counters_available"] is True, red(ev)
+    assert ev["privacy_mode"] == privacy, ev
+    assert ev["completeness"] == sealed_completeness(ev), ev
+    assert ev["capture_aborted"] is None, ev
+    assert ev["final_drain"] is (ev.get("drain_proven") is True), ev
+    assert ev["counters_available"] is True, ev
     selection_terminal(ev)
     return ev
 
@@ -635,7 +455,7 @@ def trace_abort_terminal(text, privacy):
         "final_drain": False,
         "counters_available": False,
         "event_loss": None,
-    }, red(ev)
+    }, ev
     return ev
 
 
@@ -644,63 +464,63 @@ def mechanism_map(doc):
 
 
 def assert_safe_profile(doc):
-    assert doc["capture"]["mode"] == "profile", red(doc["capture"])
-    assert doc["capture"]["privacy_mode"] == "allowlisted", red(doc["capture"])
+    assert doc["capture"]["mode"] == "profile", doc["capture"]
+    assert doc["capture"]["privacy_mode"] == "allowlisted", doc["capture"]
     profile_terminal(doc)
     mechanisms = mechanism_map(doc)
     assert REGISTERED in mechanisms, "registered standard mechanism was not useful"
-    assert mechanisms[REGISTERED]["registered"] is True, red(mechanisms[REGISTERED])
+    assert mechanisms[REGISTERED]["registered"] is True, mechanisms[REGISTERED]
     if TARGET_BITS == 32:
         # Narrow unknown ids publish as approved registered:false rows:
         # the numeric id with its call count, null params, never named.
         for value in (UNKNOWN, MAXIMUM):
             assert value in mechanisms, f"32-bit safe profile missed {value:#x}"
             row = mechanisms[value]
-            assert row["registered"] is False, red(row)
-            assert row["params"] is None and row.get("params_omitted") == "policy", red(row)
-            assert row["calls"] == 1, red(row)
-            assert "name" not in row, red(row)
-            assert row.get("mechanism_hex") == f"0x{value:x}", red(row)
+            assert row["registered"] is False, row
+            assert row["params"] is None and row.get("params_omitted") == "policy", row
+            assert row["calls"] == 1, row
+            assert "name" not in row, row
+            assert row.get("mechanism_hex") == f"0x{value:x}", row
         assert {mid for mid, row in mechanisms.items()
                 if row.get("registered") is False} == {UNKNOWN, MAXIMUM}, \
-            red(mechanisms.keys())
+            mechanisms.keys()
     else:
         # Wider-than-32-bit words are counted, never published.
-        assert UNKNOWN not in mechanisms and MAXIMUM not in mechanisms, red(mechanisms.keys())
+        assert UNKNOWN not in mechanisms and MAXIMUM not in mechanisms, mechanisms.keys()
         assert all(row.get("registered") is not False for row in mechanisms.values()), \
-            red(mechanisms)
+            mechanisms
     # F-21: the policy null names its cause.
     assert all(item["params"] is None and item.get("params_omitted") == "policy"
-               for item in mechanisms.values()), red(mechanisms)
+               for item in mechanisms.values()), mechanisms
     cgroups = doc.get("cgroups", [])
-    assert isinstance(cgroups, list), red(doc.get("cgroups"))
+    assert isinstance(cgroups, list), doc.get("cgroups")
     for entry in cgroups:
         rows = entry.get("mechanisms", [])
-        assert isinstance(rows, list), red(entry)
+        assert isinstance(rows, list), entry
         for row in rows:
             assert set(row) == {"mechanism", "mechanism_hex", "name",
                                 "registered", "attribution_basis",
-                                "calls", "errors"}, red(row)
-            assert isinstance(row["mechanism"], int) and row["mechanism_hex"] == f"0x{row['mechanism']:x}", red(row)
-            assert row["attribution_basis"] == "manifest", red(row)
-            assert row["name"] is None or isinstance(row["name"], str), red(row)
+                                "calls", "errors"}, row
+            assert isinstance(row["mechanism"], int) and row["mechanism_hex"] == f"0x{row['mechanism']:x}", row
+            assert row["attribution_basis"] == "manifest", row
+            assert row["name"] is None or isinstance(row["name"], str), row
             if row["mechanism"] == REGISTERED:
-                assert row["name"] == "CKM_SHA256", red(row)
+                assert row["name"] == "CKM_SHA256", row
             if TARGET_BITS == 32:
                 if row["registered"] is False:
-                    assert row["mechanism"] in (UNKNOWN, MAXIMUM), red(row)
-                    assert row["name"] is None, red(row)
+                    assert row["mechanism"] in (UNKNOWN, MAXIMUM), row
+                    assert row["name"] is None, row
             else:
-                assert row["registered"] is True, red(row)
-    assert doc["templates"]["operations"] == [], red(doc["templates"])
+                assert row["registered"] is True, row
+    assert doc["templates"]["operations"] == [], doc["templates"]
     ev = doc["evidence"]
-    assert ev["unregistered_mechanisms"] == 2, red(ev)
-    assert ev["semantic_capture_failures"] == 3, red(ev)
-    assert ev["async_target_failures"] == 2, red(ev)
+    assert ev["unregistered_mechanisms"] == 2, ev
+    assert ev["semantic_capture_failures"] == 3, ev
+    assert ev["async_target_failures"] == 2, ev
 
 
 def assert_safe_trace(text):
-    assert text.startswith("CAPTURE privacy=allowlisted\n"), red(text[:200])
+    assert text.startswith("CAPTURE privacy=allowlisted\n"), text[:200]
     ev = trace_terminal(text, "allowlisted")
     events = [line for line in text.splitlines()
               if line and not line.startswith((
@@ -709,12 +529,12 @@ def assert_safe_trace(text):
     assert events, "safe trace has no rendered call"
     assert "C_DigestInit 0x250" in text, "registered mechanism missing from trace"
     for value in set(ALIASES.values()) - {UNKNOWN}:
-        assert str(value) not in text and f"0x{value:x}" not in text, red(value)
+        assert str(value) not in text and f"0x{value:x}" not in text, value
     if TARGET_BITS == 32:
         # The narrow unknown ids may appear only as mechanism tokens
         # (` C_<name> 0x... -> `, exactly one occurrence on the line).
         for value in (UNKNOWN, MAXIMUM):
-            assert str(value) not in text, red(value)
+            assert str(value) not in text, value
             token = f"0x{value:x}"
             hits = [line for line in events if token in line]
             assert hits, f"unregistered {token} missing from trace"
@@ -722,26 +542,26 @@ def assert_safe_trace(text):
                 re.search(rf" C_[A-Za-z]+ {token} -> ", line) is not None
                 and line.count(token) == 1
                 for line in hits
-            ), red(hits)
+            ), hits
     else:
         for value in (UNKNOWN, MAXIMUM):
-            assert str(value) not in text and f"0x{value:x}" not in text, red(value)
-    assert ev["unregistered_mechanisms"] == 2, red(ev)
-    assert ev["semantic_capture_failures"] == 3, red(ev)
-    assert ev["async_target_failures"] == 2, red(ev)
+            assert str(value) not in text and f"0x{value:x}" not in text, value
+    assert ev["unregistered_mechanisms"] == 2, ev
+    assert ev["semantic_capture_failures"] == 3, ev
+    assert ev["async_target_failures"] == 2, ev
 
 
 def assert_unsafe_profile(doc):
-    assert doc["capture"]["mode"] == "profile", red(doc["capture"])
+    assert doc["capture"]["mode"] == "profile", doc["capture"]
     assert doc["capture"]["privacy_mode"] == "unsafe-unvalidated-metadata"
     profile_terminal(doc)
     mechanisms = mechanism_map(doc)
     for mechanism in (REGISTERED, UNKNOWN, MAXIMUM, 0xD, 0x1087):
         assert mechanism in mechanisms, f"diagnostic profile missed {mechanism:#x}"
     for mechanism in (REGISTERED, 0xD, 0x1087):
-        assert mechanisms[mechanism]["registered"] is True, red(mechanisms[mechanism])
+        assert mechanisms[mechanism]["registered"] is True, mechanisms[mechanism]
     for mechanism in (UNKNOWN, MAXIMUM):
-        assert mechanisms[mechanism]["registered"] is False, red(mechanisms[mechanism])
+        assert mechanisms[mechanism]["registered"] is False, mechanisms[mechanism]
     assert doc["evidence"]["unregistered_mechanisms"] == 0
 
     pss = mechanisms[0xD]["params"]
@@ -749,64 +569,64 @@ def assert_unsafe_profile(doc):
         "shape": "rsa_pkcs_pss", "hash_alg": ALIASES["pss_hash"],
         "hash_alg_hex": f"0x{ALIASES['pss_hash']:x}", "mgf": ALIASES["pss_mgf"],
         "salt_len": ALIASES["pss_salt"], "count": 1,
-    }], red(pss)
+    }], pss
     gcm = {(item["layout"], item["iv_len"], item["aad_len"], item["tag_bits"])
            for item in mechanisms[0x1087]["params"]}
     assert gcm == {
         ("v2.20", ALIASES["gcm220_iv"], ALIASES["gcm220_aad"], ALIASES["gcm220_tag"]),
         ("v2.40", ALIASES["gcm240_iv"], ALIASES["gcm240_aad"], ALIASES["gcm240_tag"]),
-    }, red(gcm)
+    }, gcm
 
     operations = [item for item in doc["templates"]["operations"]
                   if "C_CreateObject" in item["names"]]
-    assert len(operations) == 1, red(operations)
+    assert len(operations) == 1, operations
     operation = operations[0]
     assert operation["requested"] is True
     attr_types = {item["attr_type"] for item in operation["attr_types"]}
-    assert ALIASES["template_type"] in attr_types, red(attr_types)
+    assert ALIASES["template_type"] in attr_types, attr_types
     assert set(operation["policy_booleans"]["observed_true"]) == POLICY_BOOLEANS
     assert operation["policy_booleans"]["observed_false"] == []
     faults = {item["names"][0]: item for item in doc["templates"]["operations"]
               if item["names"] in (["C_CopyObject"], ["C_SetAttributeValue"])}
-    assert set(faults) == {"C_CopyObject", "C_SetAttributeValue"}, red(faults)
+    assert set(faults) == {"C_CopyObject", "C_SetAttributeValue"}, faults
     for name, attr_type in (("C_CopyObject", 2), ("C_SetAttributeValue", 1)):
         fault = faults[name]
-        assert [item["attr_type"] for item in fault["attr_types"]] == [attr_type], red(fault)
+        assert [item["attr_type"] for item in fault["attr_types"]] == [attr_type], fault
         assert fault["policy_booleans"] == {
             "observed_true": [], "observed_false": []
-        }, red(fault)
+        }, fault
     ev = doc["evidence"]
-    assert ev["semantic_capture_failures"] == 7, red(ev)
-    assert ev["async_target_failures"] == 2, red(ev)
-    assert ev["templates_truncated"] is False, red(ev)
+    assert ev["semantic_capture_failures"] == 7, ev
+    assert ev["async_target_failures"] == 2, ev
+    assert ev["templates_truncated"] is False, ev
 
 
 def assert_unsafe_trace(text):
-    assert text.startswith("CAPTURE privacy=unsafe-unvalidated-metadata\n"), red(text[:200])
+    assert text.startswith("CAPTURE privacy=unsafe-unvalidated-metadata\n"), text[:200]
     ev = trace_terminal(text, "unsafe-unvalidated-metadata")
     for value in [UNKNOWN, MAXIMUM, *[ALIASES[name] for name in (
         "pss_hash", "pss_mgf", "pss_salt", "gcm220_iv", "gcm220_aad",
         "gcm220_tag", "gcm240_iv", "gcm240_aad", "gcm240_tag")]]:
         assert str(value) in text or f"0x{value:x}" in text, f"trace missed {value:#x}"
-    assert ev["semantic_capture_failures"] == 7, red(ev)
-    assert ev["async_target_failures"] == 2, red(ev)
+    assert ev["semantic_capture_failures"] == 7, ev
+    assert ev["async_target_failures"] == 2, ev
 
 
 def _assert_aggregate_metrics(doc, expected_calls):
-    assert set(doc) == {"schema", "lane", "capture", "evidence", "functions", "layer_totals"}, red(doc)
+    assert set(doc) == {"schema", "lane", "capture", "evidence", "functions", "layer_totals"}, doc
     assert doc["schema"] == "p11scope/observed-profile/v3-metrics"
-    assert doc["lane"] == "metrics", red(doc)
+    assert doc["lane"] == "metrics", doc
     assert doc["capture"]["mode"] == "metrics"
     assert doc["capture"]["privacy_mode"] == "aggregate-only"
-    assert "secret_selection_payload" not in doc["evidence"], red(doc["evidence"])
+    assert "secret_selection_payload" not in doc["evidence"], doc["evidence"]
     profile_terminal(doc, "p11scope/observed-profile/v3-metrics")
-    assert sum(item["calls"] for item in doc["functions"]) == expected_calls, red(doc["functions"])
+    assert sum(item["calls"] for item in doc["functions"]) == expected_calls, doc["functions"]
     # Single-layer canary captures never forward: logical carries the
     # whole ledger, forwarding stays zero.
     assert doc["layer_totals"] == {
         "logical": {"calls": expected_calls, "errors": 0, "in_flight": 0},
         "forwarding": {"calls": 0, "errors": 0, "in_flight": 0},
-    }, red(doc["layer_totals"])
+    }, doc["layer_totals"]
 
 
 def assert_aggregate_metrics(doc):
@@ -819,26 +639,26 @@ def assert_owned_aggregate_metrics(doc):
 
 def assert_scan_only_hostile_output(doc, text, hostile):
     """The scan-only COUNT_ONLY rendering contract, independent of live BPF."""
-    assert doc["capture"]["mode"] == "profile", red(doc["capture"])
-    assert doc["capture"]["privacy_mode"] == "allowlisted", red(doc["capture"])
+    assert doc["capture"]["mode"] == "profile", doc["capture"]
+    assert doc["capture"]["privacy_mode"] == "allowlisted", doc["capture"]
     profile_terminal(doc)
     evidence = doc["evidence"]
-    assert evidence["table_entries"] == evidence["slots"] == 1, red(evidence)
-    assert evidence["attached_probes"] == 2, red(evidence)
+    assert evidence["table_entries"] == evidence["slots"] == 1, evidence
+    assert evidence["attached_probes"] == 2, evidence
     assert evidence["surfaces"] == [{
         "source": "/opt/p11.so table 2.40", "walk": "full", "acquisition": "ok", "functions": 1,
-    }], red(evidence)
-    assert len(evidence["discovery"]) == 1, red(evidence)
+    }], evidence
+    assert len(evidence["discovery"]) == 1, evidence
     discovered = evidence["discovery"][0]
     module = {"dev": [8, 1], "ino": 42, "sha256": "11" * 32}
-    assert {field: discovered[field] for field in module} == module, red(discovered)
-    assert discovered["sources"] == ["scan"], red(discovered)
+    assert {field: discovered[field] for field in module} == module, discovered
+    assert discovered["sources"] == ["scan"], discovered
     assert discovered["tables"] == [
         {"version": [2, 40], "entries": 1, "source": "scan"},
-    ], red(discovered)
+    ], discovered
     assert doc["capture"]["modules"] == [{
         **module, "path": "/opt/p11.so", "build_id": "aabb",
-    }], red(doc["capture"])
+    }], doc["capture"]
     assert doc["functions"] == [{
         "names": ["C_OpenSession"], "aliased": False, "module": module,
         # The owner relation is exclusive: an owned cell states both reasons
@@ -855,30 +675,26 @@ def assert_scan_only_hostile_output(doc, text, hostile):
             "0x0000000000000005": 3,
             "0x0000000000000204": 5,
         },
-    }], red(doc["functions"])
-    assert doc["mechanisms"] == [], red(doc["mechanisms"])
+    }], doc["functions"]
+    assert doc["mechanisms"] == [], doc["mechanisms"]
     assert doc["sessions"] == {
         "opened": 0, "inherited": 0, "closed": 0, "async_opened": 0,
         "peak_concurrent": 0, "balance": 0,
-    }, red(doc["sessions"])
-    assert doc["logins"] == {}, red(doc["logins"])
-    assert doc["templates"]["operations"] == [], red(doc["templates"])
+    }, doc["sessions"]
+    assert doc["logins"] == {}, doc["logins"]
+    assert doc["templates"]["operations"] == [], doc["templates"]
     assert doc["cgroups"] == [{
         "cgroup_id": 7, "label": None, "calls": 25, "errors": 3,
         "mechanisms": [],
-    }], red(doc["cgroups"])
+    }], doc["cgroups"]
     rendered = json.dumps(doc, sort_keys=True) + "\n" + text
-    for index, sentinel in enumerate(hostile):
-        offset = rendered.find(sentinel)
-        assert offset < 0, (
-            f"scan-only output leaked hostile value {index} "
-            f"at offset {red(offset)} (value redacted)"
-        )
-    assert text.startswith("CAPTURE privacy=allowlisted\n"), red(text[:200])
+    for sentinel in hostile:
+        assert sentinel not in rendered, f"scan-only output leaked {sentinel}"
+    assert text.startswith("CAPTURE privacy=allowlisted\n"), text[:200]
     terminal = trace_terminal(text, "allowlisted")
-    assert terminal["table_entries"] == terminal["slots"] == 1, red(terminal)
-    assert terminal["attached_probes"] == 2, red(terminal)
-    assert terminal["semantic_capture_failures"] == 0, red(terminal)
+    assert terminal["table_entries"] == terminal["slots"] == 1, terminal
+    assert terminal["attached_probes"] == 2, terminal
+    assert terminal["semantic_capture_failures"] == 0, terminal
     events = [line for line in text.splitlines()
               if line and not line.startswith((
                   "CAPTURE ", "COUNT_EVIDENCE ", "EVIDENCE ", "LOST "
@@ -887,7 +703,7 @@ def assert_scan_only_hostile_output(doc, text, hostile):
         "00:00:00.000000 pid 100 tid 1 C_OpenSession [semantics unverified] -> CKR_OK 100ns",
         "00:00:00.000001 pid 100 tid 1 C_OpenSession [semantics unverified] -> CKR_GENERAL_ERROR 100ns",
         "00:00:00.000024 pid 100 tid 1 C_OpenSession [semantics unverified] -> CKR_PENDING 100ns",
-    ], red(events)
+    ], events
 
 
 def read_json(path):
@@ -899,7 +715,7 @@ def bpftool_bytes(value, expected):
     assert isinstance(value, list) and all(
         isinstance(item, str) and re.fullmatch(r"0x[0-9a-fA-F]{2}", item)
         for item in value
-    ), red(value)
+    ), value
     raw = bytes(int(item, 16) for item in value)
     assert len(raw) == expected, f"bpftool blob is {len(raw)} bytes, expected {expected}"
     return raw
@@ -917,7 +733,7 @@ def decode_start(raw):
     assert len(raw) == CALL_START_SIZE
     marker = u64(raw, 264)
     assert marker == 0 or marker in OBJECT_ELIGIBLE_MARKERS, \
-        f"CallStart object marker {red(marker)} is not finite and required"
+        f"CallStart object marker {marker} is not finite and required"
     return {
         "raw": raw, "session": u64(raw, 8), "slot_id": u64(raw, 16),
         "mechanism": u64(raw, 24), "mechanism_ptr": u64(raw, 32),
@@ -937,7 +753,7 @@ def decode_start(raw):
 def decode_event(raw):
     assert len(raw) in (EVENT_SIZE, OBJECT_EVENT_SIZE), len(raw)
     root_affiliation = u64(raw, 320)
-    assert root_affiliation in (0, 1), f"invalid root affiliation {red(root_affiliation)}"
+    assert root_affiliation in (0, 1), f"invalid root affiliation {root_affiliation}"
     event = {
         "raw": raw, "pid_tgid": u64(raw, 16), "session": u64(raw, 32),
         "mechanism": u64(raw, 48), "p0": u64(raw, 72), "p1": u64(raw, 80),
@@ -981,21 +797,21 @@ def decode_object_tail(tail):
     version, size = struct.unpack_from("<HH", tail, 0)
     index, flags = struct.unpack_from("<II", tail, 4)
     layout, action, entry_derive = tail[12], tail[13], tail[14]
-    assert (version, size) == (1, OBJECT_TAIL_SIZE), red((version, size))
+    assert (version, size) == (1, OBJECT_TAIL_SIZE), (version, size)
     assert 1 <= index <= 104, index
     assert index - 1 in {marker - 2 for marker in OBJECT_ELIGIBLE_MARKERS}, index
-    assert flags & ~0xFF == 0, red(flags)
-    assert layout in (1, 2), red(layout)
-    assert 1 <= action <= OBJECT_ACTION_MAX, red(action)
-    assert entry_derive <= 4, red(entry_derive)
+    assert flags & ~0xFF == 0, flags
+    assert layout in (1, 2), layout
+    assert 1 <= action <= OBJECT_ACTION_MAX, action
+    assert entry_derive <= 4, entry_derive
     assert tail[15] == 0 and tail[127] == 0 and tail[236:240] == bytes(4), "tail padding"
 
     def check_word(status, word, where):
-        assert status <= 10, red((where, status))
+        assert status <= 10, (where, status)
         if status == 1:
-            assert word != 0, red((where, "zero VALUE word"))
+            assert word != 0, (where, "zero VALUE word")
         else:
-            assert word == 0, red((where, status, word))
+            assert word == 0, (where, status, word)
 
     input_handles = struct.unpack_from("<2Q", tail, 16)
     result_handles = struct.unpack_from("<2Q", tail, 32)
@@ -1017,27 +833,27 @@ def decode_object_tail(tail):
                 and (find_len, find_flags, find_valid) == (0, 0, 0)), "Find section"
 
     def check_list(blob, where):
-        assert len(blob) == 36, red(where)
+        assert len(blob) == 36, where
         inspected, list_flags = blob[32], blob[33]
-        assert blob[34] == 0 and blob[35] == 0, red((where, "list padding"))
-        assert list_flags & ~0x1F == 0, red((where, list_flags))
+        assert blob[34] == 0 and blob[35] == 0, (where, "list padding")
+        assert list_flags & ~0x1F == 0, (where, list_flags)
         if list_flags & 0x10:
             assert (inspected, list_flags) == (0, 0x10) and blob[:32] == bytes(32), \
-                red((where, "dishonest uninspected marker"))
+                (where, "dishonest uninspected marker")
             return
-        assert inspected <= 8, red((where, inspected))
+        assert inspected <= 8, (where, inspected)
         if inspected:
-            assert list_flags & 1, red((where, "present bit"))
+            assert list_flags & 1, (where, "present bit")
         if list_flags & 2:
-            assert inspected == 8, red((where, "truncated short list"))
+            assert inspected == 8, (where, "truncated short list")
         for position in range(inspected, 8):
-            assert blob[4 * position:4 * position + 3] == bytes(3), red((where, position))
+            assert blob[4 * position:4 * position + 3] == bytes(3), (where, position)
         for position in range(inspected):
             kind, status = blob[4 * position], blob[4 * position + 1]
             value = struct.unpack_from("<H", blob, 4 * position + 2)[0]
-            assert kind <= 6 and status <= 10, red((where, position, kind, status))
+            assert kind <= 6 and status <= 10, (where, position, kind, status)
             if value:
-                assert status == 1, red((where, position, value))
+                assert status == 1, (where, position, value)
 
     requested = [tail[128:164], tail[164:200]]
     check_list(requested[0], "requested0")
@@ -1063,7 +879,7 @@ def zero_metadata(record):
 
 def manifest_map(path, name):
     matches = [item for item in read_json(path) if item["name"] == name]
-    assert len(matches) == 1, f"expected one {name} in {path}, got {red(matches)}"
+    assert len(matches) == 1, f"expected one {name} in {path}, got {matches}"
     return matches[0]
 
 
@@ -1075,20 +891,20 @@ def assert_async_targets(records):
     expected = {0x11d: 30, 0x11e: FUNCTION_NONE, 0x11f: FUNCTION_NONE}
     if 0x302 in by_session:
         expected = {0x302: 30, 0x303: FUNCTION_NONE, 0x304: FUNCTION_NONE}
-    assert set(by_session) == set(expected), red((set(by_session), set(expected)))
+    assert set(by_session) == set(expected), (set(by_session), set(expected))
     assert {session: by_session[session]["target"] for session in expected} == expected
 
 
 def assert_hostile_records(starts, pointers):
     assert len(starts) == 4, f"hostile START has {len(starts)} entries"
     by_session = {start["session"]: start for start in starts}
-    assert set(by_session) == {0x301, 0x302, 0x303, 0x304}, red(set(by_session))
+    assert set(by_session) == {0x301, 0x302, 0x303, 0x304}, set(by_session)
     for start in starts:
-        assert start["mechanism"] == MECH_NONE and zero_metadata(start), red(start)
+        assert start["mechanism"] == MECH_NONE and zero_metadata(start), start
         assert (start["slot_id"], start["flags"], start["out_ptr"],
                 start["user_type"], start["async_value"]) == (
                     0, 0, 0, (1 << 32) - 1, 0
-                ), red(start)
+                ), start
         assert struct.pack("<Q", UNKNOWN) not in start["raw"]
     assert_async_targets(starts)
     assert {session: by_session[session]["mechanism_ptr"] for session in by_session} == {
@@ -1098,29 +914,29 @@ def assert_hostile_records(starts, pointers):
         0x301: 0, 0x302: 0, 0x303: ARG_READ_FAILURE, 0x304: ARG_READ_FAILURE,
     }
     assert all(isinstance(pointer, int) and pointer > 0 for pointer in pointers.values())
-    assert len(set(pointers.values())) == 4, red(pointers)
+    assert len(set(pointers.values())) == 4, pointers
     meaningful = b"".join(start["raw"][:268] for start in starts)
     for name, pointer in pointers.items():
         encoded = struct.pack("<Q", pointer)
         expected = 1 if name == "unknown_mechanism" else 0
-        assert meaningful.count(encoded) == expected, red((name, pointer, expected))
+        assert meaningful.count(encoded) == expected, (name, pointer, expected)
     encoded_unknown = struct.pack("<Q", pointers["unknown_mechanism"])
     assert by_session[0x301]["raw"][:268].find(encoded_unknown) == 32
 
 
 def assert_hostile_starts(manifest, workload_log, workload_pid):
     item = manifest_map(manifest, "START")
-    assert item["oracle"] == "dump" and item["type"] == "hash", red(item)
+    assert item["oracle"] == "dump" and item["type"] == "hash", item
     entries = read_json(item["file"])
     starts = []
     for entry in entries:
         key = bpftool_bytes(entry["key"], 16)
-        assert u64(key, 0) >> 32 == workload_pid, red((u64(key, 0), workload_pid))
+        assert u64(key, 0) >> 32 == workload_pid, (u64(key, 0), workload_pid)
         starts.append(decode_start(bpftool_bytes(entry["value"], CALL_START_SIZE)))
     log_lines = [line.removeprefix("P11SCOPE_POINTERS ")
                  for line in Path(workload_log).read_text().splitlines()
                  if line.startswith("P11SCOPE_POINTERS ")]
-    assert len(log_lines) == 1, red(log_lines)
+    assert len(log_lines) == 1, log_lines
     assert_hostile_records(starts, json.loads(log_lines[0]))
 
 
@@ -1128,12 +944,7 @@ def value_total(value):
     if isinstance(value, dict):
         encoded = value.get("value")
         if isinstance(encoded, list) and encoded and all(isinstance(item, str) for item in encoded):
-            try:
-                raw = bytes(int(item, 16) for item in encoded)
-            except ValueError:
-                raise AssertionError(
-                    f"non-hex hostile cell value: {red(encoded)}"
-                ) from None
+            raw = bytes(int(item, 16) for item in encoded)
             assert len(raw) % 8 == 0, len(raw)
             return sum(struct.unpack(f"<{len(raw) // 8}Q", raw))
         return sum(value_total(child) for child in value.values())
@@ -1145,14 +956,14 @@ def value_total(value):
 def assert_fault_records(starts, evidence_total):
     assert len(starts) == 2, f"fault START has {len(starts)} entries"
     by_session = {start["session"]: start for start in starts}
-    assert set(by_session) == {0x401, 0x402}, red(set(by_session))
+    assert set(by_session) == {0x401, 0x402}, set(by_session)
     for session, attr_type in ((0x401, 2), (0x402, 1)):
         start = by_session[session]
-        assert start["attrs"] == (attr_type, 0, 0, 0, 0, 0, 0, 0), red(start)
-        assert (start["attr_count"], start["attr_total"]) == (1, 1), red(start)
-        assert (start["attr_bools"], start["attr_seen"]) == (0, 0), red(start)
-        assert start["capture"] & ARG_READ_FAILURE, red(start)
-    assert evidence_total == 2, red(evidence_total)
+        assert start["attrs"] == (attr_type, 0, 0, 0, 0, 0, 0, 0), start
+        assert (start["attr_count"], start["attr_total"]) == (1, 1), start
+        assert (start["attr_bools"], start["attr_seen"]) == (0, 0), start
+        assert start["capture"] & ARG_READ_FAILURE, start
+    assert evidence_total == 2, evidence_total
 
 
 def assert_fault_starts(manifest, workload_pid):
@@ -1165,7 +976,7 @@ def assert_fault_starts(manifest, workload_pid):
         starts.append(decode_start(bpftool_bytes(entry["value"], CALL_START_SIZE)))
     evidence = read_json(manifest_map(manifest, "EVIDENCE")["file"])
     cells = [entry for entry in evidence if u32(bpftool_bytes(entry["key"], 4), 0) == 5]
-    assert len(cells) == 1, red(cells)
+    assert len(cells) == 1, cells
     assert_fault_records(starts, value_total(cells[0].get("values", [])))
 
 
@@ -1251,10 +1062,10 @@ def object_ledger_entries(workload_log):
     assert [(entry["index"], entry["name"]) for entry in entries] == \
         list(OBJECT_LEDGER) + [(24, "C_GetAttributeValue")] * 5
     for position, entry in enumerate(entries):
-        assert set(entry) == {"index", "name", "session", "rv", "ready"}, red(entry)
+        assert set(entry) == {"index", "name", "session", "rv", "ready"}, entry
         session, rv = ((0x601 + position, 0) if position < 25
                        else OBJECT_GET_RVS[position - 25][:2])
-        assert (entry["session"], entry["rv"], entry["ready"]) == (session, rv, 1), red(entry)
+        assert (entry["session"], entry["rv"], entry["ready"]) == (session, rv, 1), entry
     return entries
 
 
@@ -1268,13 +1079,13 @@ def assert_object_completion_records(raw_records, lane, workload_pid):
     by_session = {event["session"]: event for event in events}
     assert set(by_session) == ({0x601 + position for position in range(25)} |
                               {entry[0] for entry in OBJECT_GET_RVS}), \
-        red({hex(session) for session in by_session})
+        {hex(session) for session in by_session}
     for position, (ordinal, name) in enumerate(OBJECT_LEDGER):
         tail = by_session[0x601 + position]["object"]
-        assert tail["index"] == ordinal + 1, red((name, tail))
-        assert tail["layout"] == (2 if lane == "object-ia32" else 1), red((name, "target width"))
+        assert tail["index"] == ordinal + 1, (name, tail)
+        assert tail["layout"] == (2 if lane == "object-ia32" else 1), (name, "target width")
         raw_tail = by_session[0x601 + position]["raw"][EVENT_SIZE:]
-        assert u64(by_session[0x601 + position]["raw"], 64) == 0, red((name, "RV"))
+        assert u64(by_session[0x601 + position]["raw"], 64) == 0, (name, "RV")
         zero_list = bytes(36)
         public = object_canary_attributes((4, 16, 1, 32, 2048, 1))
         private = object_canary_attributes((2, 3, 0, 24, 4096, 2))
@@ -1288,29 +1099,29 @@ def assert_object_completion_records(raw_records, lane, workload_pid):
         if object_attributes_absent() and ordinal == 24:
             requested0_present = True
         assert raw_tail[128:164] == (public if requested0_present else zero_list), \
-            red((name, "requested0 six fields/absence"))
+            (name, "requested0 six fields/absence")
         assert raw_tail[164:200] == (private if ordinal == 59 else zero_list), \
-            red((name, "pair separation/absent requested1"))
+            (name, "pair separation/absent requested1")
         assert raw_tail[200:236] == (public if ordinal == 24 else zero_list), \
-            red((name, "Get six results/absence"))
+            (name, "Get six results/absence")
         if ordinal in OBJECT_RESULT_PRESETS:
             for slot, preset in enumerate(OBJECT_RESULT_PRESETS[ordinal]):
                 status = raw_tail[114 + slot]
                 word = struct.unpack_from("<Q", raw_tail, 32 + 8 * slot)[0]
-                assert (status, word) == (1, preset), red((name, slot, status, hex(word)))
+                assert (status, word) == (1, preset), (name, slot, status, hex(word))
         if ordinal == 27:
             assert raw_tail[124] == 8 and raw_tail[126] == 1, "Find length/valid"
             for slot, preset in enumerate(OBJECT_FIND_PRESETS):
                 status = raw_tail[116 + slot]
                 word = struct.unpack_from("<Q", raw_tail, 48 + 8 * slot)[0]
-                assert (status, word) == (1, preset), red(("C_FindObjects", slot))
+                assert (status, word) == (1, preset), ("C_FindObjects", slot)
         for slot, preset in enumerate(OBJECT_INPUT_PRESETS[ordinal]):
             status = raw_tail[112 + slot]
             word = struct.unpack_from("<Q", raw_tail, 16 + 8 * slot)[0]
-            assert (status, word) == (1, preset), red((name, slot, status, hex(word)))
+            assert (status, word) == (1, preset), (name, slot, status, hex(word))
     for session, rv, curve in OBJECT_GET_RVS:
         event = by_session[session]
-        assert u64(event["raw"], 64) == rv, red((session, "Get RV"))
+        assert u64(event["raw"], 64) == rv, (session, "Get RV")
         assert event["object"] == {"index": 25, "action": 11,
                                    "layout": 2 if lane == "object-ia32" else 1, "flags": 0}
         tail = event["raw"][EVENT_SIZE:]
@@ -1318,9 +1129,9 @@ def assert_object_completion_records(raw_records, lane, workload_pid):
             # Same present pair zero as the ledger Get: marked, with pair
             # one absent.
             assert tail[128:200] == OBJECT_ATTR_UNINSPECTED + bytes(36), \
-                red((session, "Get requested pair marked, pair one absent"))
+                (session, "Get requested pair marked, pair one absent")
         else:
-            assert tail[128:200] == bytes(72), red((session, "Get has no requested values"))
+            assert tail[128:200] == bytes(72), (session, "Get has no requested values")
         if object_attributes_absent():
             # The stub establishes no Get results at any return value; the
             # tail keeps the fill's UNINSPECTED marking on all five returns.
@@ -1328,8 +1139,8 @@ def assert_object_completion_records(raw_records, lane, workload_pid):
         else:
             expected = (object_canary_attributes((4, 16, 1, 32, 2048, curve)) if curve is not None
                         else bytes(32) + bytes((0, 16, 0, 0)))
-        assert tail[200:236] == expected, red((session, "accepted Get results or unread refusal"))
-        assert (tail[112], u64(tail, 16)) == (1, 0x224), red((session, "Get input"))
+        assert tail[200:236] == expected, (session, "accepted Get results or unread refusal")
+        assert (tail[112], u64(tail, 16)) == (1, 0x224), (session, "Get input")
 
 
 def object_canary_attributes(values):
@@ -1388,7 +1199,7 @@ def assert_object_starts(completed_manifest, blocked_manifest, completed_log,
     lines = [line.removeprefix("P11SCOPE_OBJECT_POINTERS ")
              for line in Path(blocked_log).read_text().splitlines()
              if line.startswith("P11SCOPE_OBJECT_POINTERS ")]
-    assert len(lines) == 1, red(lines)
+    assert len(lines) == 1, lines
     assert_object_side_rows(side_rows, starts, json.loads(lines[0]), target_bits)
     # Sentinel absence on every object surface the oracle reads itself;
     # the final all-lane scan covers the same artifacts globally.
@@ -1409,14 +1220,14 @@ def assert_object_side_rows(side_rows, starts, pointers, target_bits):
     seen = set()
     for key, row in side_rows:
         tid = u64(key, 0) & 0xFFFFFFFF
-        assert tid in starts, red(hex(tid))
+        assert tid in starts, hex(tid)
         session = starts[tid]["session"]
-        assert session in expect and session not in seen, red(hex(session))
+        assert session in expect and session not in seen, hex(session)
         seen.add(session)
         index, action = expect[session]
-        assert row["descriptor_index"] == index, red((hex(session), row["descriptor_index"]))
+        assert row["descriptor_index"] == index, (hex(session), row["descriptor_index"])
         assert (row["layout"], row["action"], row["derive"], row["phase"]) == (
-            layout, action, 0, 2), red((hex(session), row["layout"], row["action"]))
+            layout, action, 0, 2), (hex(session), row["layout"], row["action"])
         assert row["image"]["task_cookie"] != 0 and row["entry_ns"] != 0
         # Build the exact allowed row. Only the existing image/entry clock
         # controls vary. Every pointer/capacity exception below has its exact
@@ -1450,7 +1261,7 @@ def assert_object_side_rows(side_rows, starts, pointers, target_bits):
                 for slot, (pointer, capacity) in enumerate(zip(pointers["get_values"], (width, width, 1, width, width, 10))):
                     struct.pack_into("<QQQBBB5x", allowed, 96 + 32 * slot,
                                      pointer, capacity, 0, slot + 1, slot, 0)
-        assert row["raw"] == bytes(allowed), red((hex(session), "side row field/zero-neighbor mismatch"))
+        assert row["raw"] == bytes(allowed), (hex(session), "side row field/zero-neighbor mismatch")
 
 
 def ring_raw_records(manifest, lane):
@@ -1464,7 +1275,7 @@ def ring_raw_records(manifest, lane):
         assert len(raw) - offset >= 8, f"{lane}: raw surface ends mid-header"
         length, flags = struct.unpack_from("<II", raw, offset)
         assert flags == 0, f"{lane}: raw surface carries flags"
-        assert length in RING_RECORD_LENGTHS["EVENTS"], f"{lane}: size {red(length)}"
+        assert length in RING_RECORD_LENGTHS["EVENTS"], f"{lane}: size {length}"
         assert len(raw) - offset - 8 >= length, f"{lane}: raw surface ends mid-record"
         records.append(bytes(raw[offset + 8:offset + 8 + length]))
         offset += 8 + length
@@ -1540,15 +1351,15 @@ class RetainedRingReader:
 
     def __init__(self, item):
         assert platform.machine() == "x86_64", "raw ring oracle requires Linux x86-64"
-        assert isinstance(item, dict) and item.get("oracle") == "mmap" and "file" not in item, red(item)
+        assert isinstance(item, dict) and item.get("oracle") == "mmap" and "file" not in item, item
         assert (item.get("type"), item.get("key_size"), item.get("value_size")) == (
-            "ringbuf", 0, 0), red(item)
+            "ringbuf", 0, 0), item
         assert (type(item.get("id")) is int and item["id"] > 0
-                and item.get("name") in RING_RECORD_SIZES), red(item)
+                and item.get("name") in RING_RECORD_SIZES), item
         capacity = item.get("max_entries")
         assert (type(capacity) is int and capacity >= mmap.PAGESIZE
                 and capacity & (capacity - 1) == 0
-                and capacity % mmap.PAGESIZE == 0), red(item)
+                and capacity % mmap.PAGESIZE == 0), item
         self.item = item
         self.fd = None
         self.consumer = None
@@ -1560,7 +1371,7 @@ class RetainedRingReader:
         if self.fd < 0:
             self.fd = None
             error = ctypes.get_errno()
-            raise OSError(error, f"BPF_MAP_GET_FD_BY_ID for {red(item['name'])} id {red(map_id)}")
+            raise OSError(error, f"BPF_MAP_GET_FD_BY_ID for {item['name']} id {map_id}")
         page = mmap.PAGESIZE
         try:
             self.consumer = mmap.mmap(self.fd, page, flags=mmap.MAP_SHARED,
@@ -1655,9 +1466,9 @@ def assert_event_records(raw_records, lane, workload_pid):
             # assert_safe_lane_alias_privacy), so this oracle pins
             # every other offset fail-closed.
             assert mechanisms <= {MECH_NONE, REGISTERED, UNKNOWN, MAXIMUM,
-                                  0xD, 0x1087}, red(mechanisms)
+                                  0xD, 0x1087}, mechanisms
             assert {REGISTERED, UNKNOWN, MAXIMUM, 0xD, 0x1087} <= mechanisms, \
-                red(mechanisms)
+                mechanisms
             for event in events:
                 raw = event["raw"]
                 for value in (UNKNOWN, MAXIMUM):
@@ -1683,39 +1494,39 @@ def assert_event_records(raw_records, lane, workload_pid):
                             approved = (found_at == 48)
                         else:
                             approved = found_at in (36, 48, 52, 53, 54, 55, 108, 112)
-                        assert approved, red((lane, hex(value), found_at))
+                        assert approved, (lane, hex(value), found_at)
                         start = found_at + 1
         else:
-            assert mechanisms <= {MECH_NONE, REGISTERED, 0xD, 0x1087}, red(mechanisms)
+            assert mechanisms <= {MECH_NONE, REGISTERED, 0xD, 0x1087}, mechanisms
             assert {REGISTERED, 0xD, 0x1087} <= mechanisms
         return
     mechanisms = {event["mechanism"] for event in events}
-    assert {REGISTERED, UNKNOWN, MAXIMUM, 0xD, 0x1087} <= mechanisms, red(mechanisms)
+    assert {REGISTERED, UNKNOWN, MAXIMUM, 0xD, 0x1087} <= mechanisms, mechanisms
     pss = [(event["shape"], event["p0"], event["p1"], event["p2"])
            for event in events
            if event["mechanism"] == 0xD and event["shape"] != 0]
-    assert pss == [(1, ALIASES["pss_hash"], ALIASES["pss_mgf"], ALIASES["pss_salt"])], red(pss)
+    assert pss == [(1, ALIASES["pss_hash"], ALIASES["pss_mgf"], ALIASES["pss_salt"])], pss
     gcm = {(event["shape"], event["p0"], event["p1"], event["p2"])
            for event in events
            if event["mechanism"] == 0x1087 and event["shape"] != 0}
     assert gcm == {
         (3, ALIASES["gcm220_iv"], ALIASES["gcm220_aad"], ALIASES["gcm220_tag"]),
         (4, ALIASES["gcm240_iv"], ALIASES["gcm240_aad"], ALIASES["gcm240_tag"]),
-    }, red(gcm)
+    }, gcm
     templates = [event for event in events
                  if event["attrs"][0] == ALIASES["template_type"]]
     assert [(event["attrs"], event["attr_count"], event["attr_total"],
              event["attr_bools"], event["attr_seen"]) for event in templates] == [
         ((ALIASES["template_type"], *POLICY_BOOLEAN_TYPES[:6], 0), 7, 7, 0x3F, 0x3F),
         ((ALIASES["template_type"], *POLICY_BOOLEAN_TYPES[6:], 0, 0), 6, 6, 0x7C0, 0x7C0),
-    ], red(templates)
+    ], templates
     faults = [event for event in events
               if event["attrs"][0] in {1, 2}
               and event["capture"] & ARG_READ_FAILURE]
-    assert sorted(event["attrs"][0] for event in faults) == [1, 2], red(faults)
+    assert sorted(event["attrs"][0] for event in faults) == [1, 2], faults
     for event in faults:
         assert (event["attr_count"], event["attr_total"], event["attr_bools"],
-                event["attr_seen"]) == (1, 1, 0, 0), red(event)
+                event["attr_seen"]) == (1, 1, 0, 0), event
 
 
 def assert_start_event_records(raw_records, lane):
@@ -1781,11 +1592,11 @@ def owned_metrics_position_fault(positions):
 
 def assert_retained_ring_records(retained, lane, workload_pid, positions):
     """Validate already-retained ring bytes without opening or mapping BPF maps."""
-    assert isinstance(retained, dict) and set(retained) == set(RING_RECORD_SIZES), red(retained)
-    assert isinstance(positions, dict) and set(positions) == set(RING_RECORD_SIZES), red(positions)
+    assert isinstance(retained, dict) and set(retained) == set(RING_RECORD_SIZES), retained
+    assert isinstance(positions, dict) and set(positions) == set(RING_RECORD_SIZES), positions
     for name, expected_size in RING_RECORD_SIZES.items():
         records = retained[name]
-        assert isinstance(records, list), red((name, type(records).__name__))
+        assert isinstance(records, list), (name, type(records).__name__)
         assert all(type(record) is bytes and len(record) in RING_RECORD_LENGTHS[name]
                    for record in records), name
         fault = ring_position_fault(name, positions[name], records)
@@ -1959,7 +1770,7 @@ def assert_stopped_snapshot(manifest, prefix):
                     length, flags = struct.unpack_from("<II", raw, offset)
                     require(flags == 0, "ring surface carries a busy/discarded record")
                     require(length in RING_RECORD_LENGTHS[name],
-                            f"ring surface record size {red(length)}")
+                            f"ring surface record size {length}")
                     require(len(raw) - offset - 8 >= length, "ring surface ends mid-record")
                     ring_records.append(bytes(raw[offset + 8:offset + 8 + length]))
                     offset += 8 + length
@@ -2040,26 +1851,26 @@ def owned_map_surfaces(label, manifest, expected, prefix):
     if any("snapshot" in item for item in manifest):
         assert_stopped_snapshot(manifest, prefix)
     names = {item["name"] for item in manifest}
-    assert names == expected, f"{label}: map inventory {red(names)} != {expected}"
+    assert names == expected, f"{label}: map inventory {names} != {expected}"
     ids = [item['id'] for item in manifest]
-    assert all(isinstance(map_id, int) and map_id > 0 for map_id in ids), red(ids)
-    assert len(ids) == len(set(ids)), f"{label}: duplicate observer-owned map ids {red(ids)}"
+    assert all(isinstance(map_id, int) and map_id > 0 for map_id in ids), ids
+    assert len(ids) == len(set(ids)), f"{label}: duplicate observer-owned map ids {ids}"
     surfaces = []
     for item in manifest:
         if item["type"] == "ringbuf":
-            assert item["oracle"] == "mmap" and "file" not in item, red(item)
-            assert item["key_size"] == item["value_size"] == 0, red(item)
+            assert item["oracle"] == "mmap" and "file" not in item, item
+            assert item["key_size"] == item["value_size"] == 0, item
             path = ring_raw_path(prefix, item["name"])
         elif item["type"] == "task_storage":
-            assert item["oracle"] == "task-storage", red(item)
+            assert item["oracle"] == "task-storage", item
             path = Path(item.get("file", ""))
         elif item["type"] == "cgroup_array":
-            assert item["oracle"] == "refused-lookup", red(item)
+            assert item["oracle"] == "refused-lookup", item
             path = Path(item.get("file", ""))
         else:
-            assert item["oracle"] == "dump", red(item)
+            assert item["oracle"] == "dump", item
             path = Path(item.get("file", ""))
-        assert path.is_file(), f"{label}: {red(item['name'])} has no scanned surface {path}"
+        assert path.is_file(), f"{label}: {item['name']} has no scanned surface {path}"
         surfaces.append(path)
     return surfaces
 
@@ -2406,7 +2217,6 @@ def extract_object_attributes(argv):
 
 
 def main(argv=None):
-    install_allowlisted_streams()
     argv = sys.argv[1:] if argv is None else list(argv)
     if not argv:
         print("usage: check-canary-evidence.py [--object-attributes=MODE] MODE ... BITS",
@@ -2777,7 +2587,7 @@ def main(argv=None):
         # parameter alias smuggled into a row, a misplaced token, or
         # packed bytes all survive it for the unchanged alias scan.
         stripped = strip_approved_unregistered_rows(json.dumps(safe32).encode())
-        assert alias_hits(stripped) == set(), red(stripped)
+        assert alias_hits(stripped) == set(), stripped
         smuggled = json.loads(json.dumps(safe32))
         smuggled["mechanisms"].append(
             {"mechanism": ALIASES["pss_hash"], "params": None,
@@ -3641,10 +3451,10 @@ def main(argv=None):
             write_surfaces(manifest)
             surfaces = owned_map_surfaces("lane", manifest, SAFE_MAPS, prefix)
             assert len(surfaces) == len(SAFE_MAPS)
-            assert all(path.is_file() for path in surfaces), red(surfaces)
+            assert all(path.is_file() for path in surfaces), surfaces
             assert {path.name for path in surfaces} >= {
                 f"default-safe-profile.{name}.raw" for name in RING_RECORD_SIZES
-            }, red(surfaces)
+            }, surfaces
             print("owned map inventory routes every map by type: OK")
 
             for label, mutate in (
@@ -3719,8 +3529,8 @@ def main(argv=None):
                     )
                     if hits:
                         found[path.name] = sorted(hits)
-                assert list(found.values()) == [["PIN"]], red((name, found))
-                assert name in next(iter(found)), red((name, found))
+                assert list(found.values()) == [["PIN"]], (name, found)
+                assert name in next(iter(found)), (name, found)
                 write_surfaces(manifest)
             print("every owned map is a scanned canary surface: OK")
 
@@ -3837,4 +3647,10 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        code = main()
+    except Exception:
+        # Every failure, whatever its cause, emits only the fixed message:
+        # no diagnostics, no keys, no counts objects, no event text.
+        emit_privacy_failure()
+    raise SystemExit(code)

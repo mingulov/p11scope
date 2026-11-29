@@ -287,6 +287,7 @@
     "discovery::scan::tests::privileged_chrooted_process_scan_resolves_host_mappings",
     "discovery::scan::tests::privileged_foreign_mount_namespace_scan_collapses_unopenable_objects",
     "discovery::identity::tests::privileged_jailed_view_pins_through_map_files_without_poisoning_its_group",
+    "discovery::identity::tests::privileged_clone_mount_tmpfs_file_keeps_unique_inodes",
     "inventory::joint_stop_races_privileged_tests::privileged_joint_seal_pending_across_stop_falls_back_live_lp64",
     "inventory::joint_stop_races_privileged_tests::privileged_joint_seal_shed_across_stop_falls_back_live_lp64",
     "attach::tests::full_root_load_refusal_is_classified"

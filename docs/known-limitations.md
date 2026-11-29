@@ -1987,8 +1987,9 @@ case is covered by an automated privileged cell. What remains:
   refuses the whole collision group (drops it, with an ambiguity gap)
   rather than attaching either copy. This covers FUSE (virtiofs, AppImage,
   sshfs, fuse-overlayfs), NFS, SMB/CIFS/SMB2, 9p, Ceph, AFS, Coda, tmpfs
-  mounted `inode32`, and tmpfs whose mount cannot be resolved (including a
-  container tmpfs seen through the observer's mount table, which is
+  mounted `inode32`, and tmpfs whose superblock the observer cannot see
+  (a mount-namespace clone or bind mount of an observer-visible tmpfs
+  resolves through the shared superblock's row instead, still
   classified from the observer's table).
 - On kernels built without CONFIG_TMPFS_INODE64, tmpfs uses 32-bit inode
   numbers that can repeat after about 4 billion files on one mount;

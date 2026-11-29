@@ -40096,6 +40096,92 @@ fn manifest_getter_no_context_row_stays_at_capture_end_when_the_view_never_attac
     );
 }
 
+/// Getter settlement cause twin: a getter ambiguity files a permanent
+/// row. A later collapse to one attached context lets the attach
+/// proceed, but the row stays.
+#[test]
+fn manifest_getter_ambiguous_row_stays_at_capture_end_when_the_ambiguity_collapses_to_unique() {
+    use p11scope_manifest::elf::SymbolFact;
+
+    let sleeps = e06_spawn_sleeps(1);
+    let pids: Vec<u32> = sleeps.iter().map(|sleep| sleep.pid()).collect();
+    let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    refresh_inventory_once(&mut engine);
+    let view = engine.views[0].id();
+    let pid = engine.views[0].pid();
+    let (path, offset) = executable_file_mapping(pid);
+    let (manifest, pins) = manifest_and_pins_for(&path);
+    let mut manifest = with_getters(manifest, &[("C_GetFunctionList", 0, offset + 0x10)]);
+    manifest.surfaces.clear();
+    assert!(crate::manifest_input::is_getter_only(&manifest));
+    let _ = engine.pinned.absorb(pins);
+    engine.manifests = vec![manifest];
+    engine.manifest_ordinals = vec![0];
+    engine.getter_loader_views.insert(view);
+    let mut contexts = Vec::new();
+    for hook in [0x2100u64, 0x2200u64] {
+        let spec = LoaderContextSpec {
+            view,
+            loader: PinnedObjectId(9),
+            mapping: Some(MapEntry {
+                start: 0x4000,
+                end: 0x5000,
+                file_offset: 0x2000,
+                permissions: *b"r-xp",
+                device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+                inode: 7,
+                raw_path: Some(b"/lib/ld.so".to_vec()),
+            }),
+            hook: SymbolFact {
+                virtual_address: hook,
+                file_offset: hook,
+            },
+            state_address: None,
+        };
+        let prepared = engine.loader_registry.preflight(spec).unwrap();
+        let context = engine.loader_registry.prepare(prepared).unwrap();
+        engine.loader_registry.mark_attached(context).unwrap();
+        contexts.push(context);
+    }
+    let mut session = ScriptedSession::default();
+    let mut additions_allowed = true;
+    let outcome = engine.attach_manifest_getters(view, &mut session, &mut additions_allowed);
+    assert_eq!(outcome, (false, false, false, false));
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live manifest getter hook"
+                && skip.reason
+                    == "a manifest getter's process had no unique attached loader context"
+        }),
+        "precondition: the getter ambiguity filed its row: {:?}",
+        engine.counters.object_skips
+    );
+    // The ambiguity collapses: one context detaches, the getters attach
+    // under the unique survivor.
+    engine.loader_registry.tombstone(contexts[0]).unwrap();
+    let _ = engine.attach_manifest_getters(view, &mut session, &mut additions_allowed);
+    engine.settle_terminal_drain();
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live manifest getter hook"
+                && skip.reason
+                    == "a manifest getter's process had no unique attached loader context"
+        }),
+        "a collapsed getter ambiguity keeps its row: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine.plan.skipped.iter().any(|skip| {
+            skip.subject == "live manifest getter hook"
+                && skip.reason
+                    == "a manifest getter's process had no unique attached loader context"
+        }),
+        "the plan getter row stands with the counter row: {:?}",
+        engine.plan.skipped
+    );
+}
+
 /// A view whose manifest getter work a closed or spent pass skipped is
 /// requested again even with no loader context (a static program's owner
 /// is view-owned); a settled view is not.
@@ -98435,6 +98521,76 @@ fn no_context_row_stays_at_capture_end_when_the_filed_view_leaves() {
         }),
         "a filed view that left keeps its row: {:?}",
         engine.counters.object_skips
+    );
+}
+
+/// Settlement cause twin: an ambiguity files a permanent row. A later
+/// collapse to one attached context (the loser detaches) lets the
+/// attach proceed, but the row stays: ambiguity can never retry, so
+/// its settlement differs from the transient arm-not-landed race.
+#[test]
+fn ambiguous_row_stays_at_capture_end_when_the_ambiguity_collapses_to_unique() {
+    use p11scope_manifest::elf::SymbolFact;
+
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let mut contexts = Vec::new();
+    for hook in [0x2100u64, 0x2200u64] {
+        let spec = LoaderContextSpec {
+            view,
+            loader: PinnedObjectId(9),
+            mapping: Some(MapEntry {
+                start: 0x4000,
+                end: 0x5000,
+                file_offset: 0x2000,
+                permissions: *b"r-xp",
+                device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+                inode: 7,
+                raw_path: Some(b"/lib/ld.so".to_vec()),
+            }),
+            hook: SymbolFact {
+                virtual_address: hook,
+                file_offset: hook,
+            },
+            state_address: None,
+        };
+        let prepared = engine.loader_registry.preflight(spec).unwrap();
+        let context = engine.loader_registry.prepare(prepared).unwrap();
+        engine.loader_registry.mark_attached(context).unwrap();
+        contexts.push(context);
+    }
+    let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
+    assert_eq!(outcome, (false, false, false, false));
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"
+        }),
+        "precondition: the ambiguity filed its row: {:?}",
+        engine.counters.object_skips
+    );
+    // The ambiguity collapses: one context detaches, the attach proceeds
+    // under the unique survivor.
+    engine.loader_registry.tombstone(contexts[0]).unwrap();
+    let _ = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
+    engine.settle_terminal_drain();
+    child.close();
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"
+        }),
+        "a collapsed ambiguity keeps its row: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine.plan.skipped.iter().any(|skip| {
+            skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"
+        }),
+        "the plan row stands with the counter row: {:?}",
+        engine.plan.skipped
     );
 }
 

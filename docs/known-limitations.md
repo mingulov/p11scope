@@ -186,19 +186,25 @@ Planned fix: 0.8.0.
 ### KI-14: Firefox RSA client-certificate rows can be lost
 
 A Firefox run presenting an RSA client certificate can lose those per-key
-rows while call counts stay exact. Treat the missing rows as unknown, not
-as proof that no signature happened.
+rows while call counts stay exact. Per-key tracking now resumes after an
+audit void (see KI-15), which may recover post-void rows, but this shape
+is unconfirmed. Treat the missing rows as unknown, not as proof that no
+signature happened.
 
 Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 
 <a id="ki-15"></a>
 ### KI-15: Low per-key coverage on busy hosts after an audit void
 
-An audit void still fences every key, so per-key coverage can drop on
-busy hosts even though call counts stay exact. Re-entry after a void is
-planned for 0.8.x. Rerun the capture or narrow the scope with `--pid`.
+After an audit void, per-key tracking now resumes on fresh proof, with one
+`joint_reentry_completed` row per recovered feed. Calls made during the void
+window stay lost and counted, and a feed with no fresh proof — or a
+stuck-degraded feed until the next void — does not resume. Call counts stay
+exact throughout. Rerun the capture or narrow the scope with `--pid` when
+coverage matters.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.8.x.
+Since: improved in 0.7.2; v0.7.1 never resumed after a void. Planned fix:
+further coverage work in 0.8.x.
 
 <a id="ki-16"></a>
 ### KI-16: Inventory memory still grows slowly
@@ -318,11 +324,12 @@ failure is red).
 <a id="ki-27"></a>
 ### KI-27: A folded key operation can lose its provider/application join
 
-When the instance row behind a key operation folds after its caller
-exits, the key row and its counts remain, but CBOM cannot always join
-that operation back to its provider and application (`keys_unjoinable`).
-Concise text can then read as an unidentified provider. Treat the join
-as unknown, not as proof of a different provider.
+When the instance row behind a key operation folds, bounded join keys
+(`folded_instances`, 4096 per module / 16384 run-wide) keep the key row
+joined to its provider and application. Past those bounds only the drop
+count survives: CBOM reports `keys_unjoinable` and concise text can read
+as an unidentified provider. Treat the join as unknown, not as proof of
+a different provider.
 
 Since: new with the departed-caller fold in v0.7.2. Planned fix: 0.8.0.
 
@@ -407,12 +414,13 @@ Since: unknown; no provider call is lost in this shape. Planned fix:
 ### KI-36: A stop can drop the last inventory calls without counting them
 
 Pressing Ctrl-C twice, or a stop that takes longer than about 13 s, can
-drop the last calls of an inventory capture. With `--key-operations`,
-a call still in flight when the capture stops can also abandon the
-Finish. The report names the stop or the abandon but does not count
-the dropped calls.
+drop the last calls of an inventory capture; the report names the stop but
+does not count the dropped calls. With `--key-operations`, entries still
+open at stop now dispose as counted stop-loss in the gap instead of
+abandoning the finish.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
+Since: the inventory half behaves the same in v0.7.1; key-ops stop-loss
+counting is new in 0.7.2. Planned fix: 0.8.0 for the inventory half.
 
 
 ## Known limitations in 0.7.0

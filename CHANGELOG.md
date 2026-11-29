@@ -104,7 +104,7 @@ versioned separately and are opaque, exact dispatch keys.
   `semantic_edges[]`, folding into the new per-module `departed_use`
   aggregate (call counts, mechanism rows in the edge-row shape, summed
   operation keys with their settlement, and named identities up to the
-  documented bounds). Consumers that
+  documented bounds). Inventory consumers that
   enumerate callers, edges or instances must also read `departed_use`:
   pre-fold snapshots keep exited rows in place, post-fold snapshots
   do not. New `budgets` counters (`callers.retired` /
@@ -140,40 +140,53 @@ versioned separately and are opaque, exact dispatch keys.
   `p11scope:departed_links_withheld`, not joined.
 - The machine profile schema leaves the four v0.7.2-new evidence
   fields (`pid_descendant_gaps_admitted`, `member_stop_attached`,
-  `member_stop_unattached`, `coverage_retired_slots`) optional, so
-  v0.7.1 profiles and metrics validate against it; the product still
-  always emits them. The reverse is unchanged: the v0.7.1 schema
+  `member_stop_unattached`, `coverage_retired_slots`) optional, with
+  `dependentRequired` binding them all-or-none on profile documents, so
+  v0.7.1 profiles and metrics validate against it. Current profile output
+  always emits all four; metrics output carries only
+  `coverage_retired_slots`. The reverse is unchanged: the v0.7.1 schema
   rejects 0.7.2 profiles.
 - Retired counting coverage is disclosed instead of silently
-  narrowing the capture: when an attached counting slot retires
-  mid-capture (a `run` member exits, a scope detaches), the
-  affected records carry a `coverage_retired` unobserved window
-  and `evidence.coverage_retired_slots` counts the retired slots.
+  narrowing the capture (profile and metrics documents): when an
+  attached counting slot retires mid-capture (a `run` member exits, a
+  scope detaches), the affected records carry a `coverage_retired`
+  unobserved window and `evidence.coverage_retired_slots` counts the
+  retired slots.
   Run-tree retire windows attribute to the member that actually
   retired. A retire whose every scanned mapper exited or
   provably left the scope discloses nothing unless a process is later
   seen mapping the provider. Each module keeps at most 8 windows;
   a retire after the module's last window closed folds into the last
   one past the cap and counts in the record's `coverage_retired_folded`.
-- Recovered scoped activations report as typed top-level `notes[]`
-  rows (`activation_deferred`, `activation_unsettled`) instead of gaps;
-  `notes_suppressed` counts notes dropped past the shared `--max-gaps`
-  bound. Notes never count toward PARTIAL.
-- Departed native retention is accounted under `budgets.native_departed`:
-  `pair_fold_memory_overflow` counts remembered witness-pair folds dropped
-  past their bound, with later revivals in the affected window filing a
-  disclosed gap instead of re-crediting.
+- In inventory documents, recovered scoped activations report as typed
+  top-level `notes[]` rows (`activation_deferred`, `activation_unsettled`)
+  instead of gaps; `notes_suppressed` counts notes dropped past the shared
+  `--max-gaps` bound. Notes never count toward PARTIAL.
+- In inventory documents, departed native retention is accounted under
+  `budgets.native_departed`: `pair_fold_memory_overflow` counts remembered
+  witness-pair folds dropped past their bound, with later revivals in the
+  affected window filing a disclosed gap instead of re-crediting.
+- Runs with `--event-log` add top-level `event_output` to the inventory
+  `-o` report and `--json` document: `complete`, `truncated` or `failed`,
+  with the lines and bytes shed and the first shed cause. Runs without an
+  event log omit the field.
+- Doctor text names the answering binary
+  (`Binary: <path> (p11scope <version>).`) so a shadowed install is visible.
 - Operation counts changed for length-query conventions: `wrap`,
   `encapsulate` and `wrap_authenticated` no longer count a NULL-buffer
   length query as a completed operation. Total API calls and successful
   mechanism-call claims still count both calls.
-- JSON-consumer note: three `skipped[].reason` values changed names
-  (`process exited mid-flight`, `scan budget exhausted` and `no unique attached loader context`, all formerly `discovery unavailable`), and
-  retired counting coverage adds the `unobserved_windows` reason
-  `coverage_retired`. Consumers that match the old reason string or pin
-  the v0.7.1 reason enum must update.
+- JSON-consumer note: in profile and metrics documents, three
+  `skipped[].reason` values changed names (`process exited mid-flight`,
+  `scan budget exhausted` and `no unique attached loader context`, all
+  formerly `discovery unavailable` at their sites). The same vocabulary adds
+  ten reasons: two learned-table, three learned-note, one work-ceiling, two
+  pause-arm, one first-map-stop and the counting-coverage retirement.
+  `unobserved_windows` gains the `coverage_retired` reason. Consumers that
+  match reason strings or pin the v0.7.1 reason vocabulary must update;
+  `discovery unavailable` itself stays for other sites.
 - The `pid_descendant_gaps` text now splits short-lived process gaps
-  into admitted/scanned and never-observed counts (`N short-lived process gaps (A admitted/scanned, B never observed)`), backed by the
+  into seen-after-start and never-seen counts (`N short-lived process gaps (A seen after start, B never seen)`), backed by the
   new `pid_descendant_gaps_admitted`, `member_stop_attached` and
   `member_stop_unattached` evidence keys.
 - `inspect --system` now reports refused static entries as skipped,
@@ -280,15 +293,54 @@ versioned separately and are opaque, exact dispatch keys.
   unsettled expected image resolves to a typed `notes[]` row once the same
   caller incarnation commits its owner, instead of leaving the cgroup capture
   PARTIAL; an activation that never recovers stays a loss row.
+- Per-key tracking now resumes after an audit void: a voided feed reseeds
+  onto a fresh birth with one `joint_reentry_completed` row per recovered
+  feed, while the voided window stays counted. Feeds with no fresh proof,
+  and stuck-degraded feeds until the next void, do not resume.
+- Run-learned provider tables are stricter: heap-resident tables without a
+  file offset no longer persist as run authority (loud refusal through the
+  unbound row), a rejected entry dependency no longer discards its whole
+  module, cross-object entries need export agreement, and learning work is
+  charged to the capture work budget; cap, bind and ABI losses file named
+  gaps.
+- The provider helper runs under a tighter isolated profile: direct
+  cross-process memory access and fd theft are denied, as are
+  mount-configuration, namespace-creation and non-route-netlink syscalls;
+  set-id credentials are refused on the root-drop branch. Helper manifests
+  publish through one validated path, discovered interface names stay scoped
+  to provider mappings, and diagnostics record fixed text instead of
+  addresses.
+- Terminal rebind lookups derive their pre-copy-up marker exactly like
+  direct binds, and unparseable ELF table counts are zeroed before charging.
+- With `--key-operations`, folding an exited caller while a staged disposal
+  drains no longer loses rows silently: folds wait for the drain, and
+  mid-disposal loss counts as a named gap.
+- A failed pause arm no longer leaves the started program stopped: the child
+  is released, pause disarms (retrying an unproven removal), and the run
+  continues with named `owned pause` and `run first-map stop` gaps;
+  fully-paused loader timing no longer files a gap.
+- CBOM and coverage output no longer drops mechanism rows without usable ids
+  or malformed input rows: they count in unknowns tallies (nonzero-only JSON
+  metadata plus the concise coverage line), and profile mechanism names are
+  kept in CBOM output.
+- Unambiguous short-lived callers bind and count on the edge instead of
+  staying unbound; post-admission exits read `caller_exited_before_match`.
+- A run whose short-lived target exits before its deferred loader scan no
+  longer loses the whole capture: the capture continues, with the loader-scan
+  loss recorded, instead of exiting 1 with no report.
+- Inventory runs preserve an inherited SIGHUP ignore, so captures started
+  under `nohup` keep going after logout.
+- Key-operation entries still open at stop dispose as counted stop-loss in
+  the gap instead of abandoning the finish.
 - Retiring the last Joint feed no longer hides proved key-operation
   rows or erases named loss counts: the fold carries the departing
   feed's finite counters and final authority into bounded
   capture-owned evidence, proved rows keep their status on JSON,
-  JSONL and text, and the live-feed census decrements. A key
-  operation whose instance row folded still loses its
-  provider/application join in CBOM (`keys_unjoinable`) and reads
-  as an unidentified provider in concise text; rows and counts
-  stay exact.
+  JSONL and text, and the live-feed census decrements. A folded key
+  operation keeps its provider/application join through bounded
+  folded-instance keys; past the 4096-per-module / 16384 run-wide bounds
+  it loses the join in CBOM (`keys_unjoinable`) and reads as an
+  unidentified provider in concise text; rows and counts stay exact.
 - Folded callers release their semantic binding, accepted-scan
   history and pidfd custody once quiescent, so the semantic budget
   recycles with the caller slots instead of refusing the 4,097th

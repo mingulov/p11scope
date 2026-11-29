@@ -75,6 +75,9 @@ Next: choose --pid <PID> or --cgroup <PATH> to assess a target scope.
 run with -v for details
 ```
 
+Since v0.7.2, `doctor` prints a second line naming the answering
+binary (`Binary: <path> (p11scope <version>).`).
+
 ```sh
 sudo p11scope inventory --system --duration 15s
 ```

@@ -103,6 +103,9 @@ run with -v for details
 
 Rows vary by host; `run with -v for details` lists every check.
 
+Since v0.7.2 the second line names the answering binary
+(`Binary: <path> (p11scope <version>).`).
+
 `<PID>` is the program you picked. Add `-o report.json` to also save the full machine-readable report next to the terminal summary. If a command refuses instead of capturing, see [troubleshooting](docs/troubleshooting.md).
 Text is concise by default; `-v` shows full detail. Complete output: `--json` on inspect/inventory (incl. inventory diff, cbom); `-o FILE` on profile/run/inventory; trace streams text to `-o FILE` or `-o -`; inventory streams `--event-log`; doctor is text-only.
 

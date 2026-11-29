@@ -831,9 +831,18 @@ fn assert_hosted_offline_gates(ci: &str) -> Result<(), String> {
         "check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes",
         "check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes --target x86_64-unknown-linux-musl",
     ] {
-        if !step_calls(lint)
-            .any(|call| call == format!("cargo +\"$(cat .release-rust-version)\" {gate}"))
-        {
+        let want = format!("cargo +\"$(cat .release-rust-version)\" {gate}");
+        // A gate piped through tee still runs: the lint fmt step tees
+        // its output for the diff/crash verdicts (fail-closed). Only
+        // that exact hardened shape counts; anything else must stay
+        // a bare one-liner.
+        let piped = format!("{want} 2>&1 | tee ");
+        let found = step_calls(lint).any(|call| call == want)
+            || lint
+                .lines()
+                .map(str::trim)
+                .any(|line| line.starts_with(&piped));
+        if !found {
             return Err(format!(
                 "the scope line claims the {gate} gate, which no lint step runs"
             ));

@@ -70,7 +70,9 @@ parse_args() {
       --old) need_value "$1" "$#"; OLD="$2"; shift 2;;
       --new) need_value "$1" "$#"; NEW="$2"; shift 2;;
       --workdir) need_value "$1" "$#"; WORKDIR="$2"; shift 2;;
-      --self-test) need_value "$1" "$#"; SELF_TEST_DIR="$2"; shift 2;;
+      --self-test)
+        if [ $# -gt 1 ]; then SELF_TEST_DIR="$2"; shift 2
+        else SELF_TEST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/upgrade-gate5-selftest.XXXXXX")"; shift; fi;;
       *) echo "unknown arg: $1" >&2; exit 2;;
     esac
   done

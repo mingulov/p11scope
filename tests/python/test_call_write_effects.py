@@ -841,6 +841,10 @@ class TestCentralCallWriteEffects(unittest.TestCase):
         self.assertEqual(err.name, made.name)
         self.assertEqual(err.pc, pc)
         self.assertEqual(err.text, text)
+        self.assertEqual(
+            str(err),
+            f"{made.section}:{made.name}:{pc}: "
+            f"unknown_mem_write refused: {text}")
 
     def test_xadd_spellings_refuse_typed(self):
         # Twins: xadd spellings (parsed nowhere) refuse with

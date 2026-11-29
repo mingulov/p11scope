@@ -11100,7 +11100,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &[
             "- `run`, `inventory --cgroup` and `inventory --system` captures no longer drop an attached provider when processes turn over: the turnover shape was not reproduced in 100 of 100 runs on 6.6 and 20 of 20 on 6.12 and 7.4-rc2 (7.3.1 was not re-run), and loss in that turnover case is disclosed with a gap row.",
         ],
-        evidence: "a6e83fe6c carry + c2053dd7f pause-never + 54d91d958 verification (fix3 measured wording)",
+        evidence: "a6e83fe6c carry + c2053dd7f pause-never; counts per release plan e.1 (fix3 measured wording)",
     },
     // CHANGELOG.md:329-337 [bullet]
     KeyopsUnitRow {
@@ -12847,7 +12847,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &[
             "- The run-tree turnover shape (a `run` capture with many short-lived children missing seconds of calls without a gap row) was not reproduced in 100 of 100 runs on 6.6 and 20 of 20 on 6.12 and 7.4-rc2 (7.3.1 was not re-run); loss in that turnover case is disclosed with a gap row.",
         ],
-        evidence: "a6e83fe6c carry + c2053dd7f pause-never + 54d91d958 verification (fix3 measured wording)",
+        evidence: "a6e83fe6c carry + c2053dd7f pause-never; counts per release plan e.1 (fix3 measured wording)",
     },
     // docs/releases/v0.7.2.md:33-33 [para]
     KeyopsUnitRow {
@@ -13580,7 +13580,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &[
             "- Under constant provider-file churn, this release attaches to a changing provider more often than v0.7.1, but the target's stop pauses are longer (see KI-31 for the replace-while-attaching shape).",
         ],
-        evidence: "df2401d80 file-changed pin retry; aggregate attach rate per live A/B measurement 31/60 vs 16/60 (fix3; 9b3a31a6e not on c12)",
+        evidence: "cb3d18eca generation-pin rotation (c12 port of 9b3a31a6e); A/B 31/60 vs 16/60 per controller-answers 11-27 04:14; owner kept line",
     },
     // docs/releases/v0.7.2.md:93-93 [bullet]
     KeyopsUnitRow {
@@ -14313,7 +14313,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &[
             "Fixed in 0.7.2: `run`, `inventory --cgroup` and `inventory --system` captures no longer drop attached providers when processes turn over; the turnover shape was not reproduced in 100 of 100 runs on 6.6 and 20 of 20 on 6.12 and 7.4-rc2 (7.3.1 was not re-run), and loss in that turnover case is disclosed with a gap row. Other loss shapes keep their own entries: a mid-load plan rebuild still loses first calls in its replace window without disclosure (see above), and KI-21, KI-22 and KI-36 name further uncounted shapes. Before 0.7.2, on several kernels, a `p11scope run` capture with many short-lived child processes could rarely miss a few seconds of calls without recording a gap row for the interval.",
         ],
-        evidence: "a6e83fe6c carry + c2053dd7f pause-never + 54d91d958 verification (fix3 measured wording)",
+        evidence: "a6e83fe6c carry + c2053dd7f pause-never; counts per release plan e.1 (fix3 measured wording)",
     },
     // docs/known-limitations.md:584-598 [para]
     KeyopsUnitRow {

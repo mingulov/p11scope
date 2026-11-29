@@ -200,10 +200,11 @@ After an audit void, per-key tracking now resumes on fresh proof, with one
 `joint_reentry_completed` row per recovered feed. Calls made during the void
 window stay lost and counted. A feed with no fresh proof does not resume; a
 stuck-degraded feed resumes once its cooldown is served and its session is
-healthy, without waiting for another void. A reseeded feed that stuck-degrades
-first loses its unsettled staged work under a `joint_reentry_stuck_degraded`
-gap. Call counts stay exact throughout. Rerun the capture or narrow the scope
-with `--pid` when coverage matters.
+healthy, without waiting for another void. Staged calls discarded by a
+stuck-session re-arm stay counted in the re-arm loss row; if the reseed itself
+keeps staging into stuck audits, the feed degrades after the bounded streak
+under a `joint_reentry_stuck_degraded` gap. Call counts stay exact throughout.
+Rerun the capture or narrow the scope with `--pid` when coverage matters.
 
 Since: improved in 0.7.2; v0.7.1 never resumed after a void. Planned fix:
 further coverage work in 0.8.x.

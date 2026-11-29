@@ -828,14 +828,19 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                       "clean result store killed owned words")
 
     def assert_refuses_unknown(self, made, state, text, pc=1):
-        # An unknown memory write refuses loudly: typed reason,
-        # instruction index, and text all travel in the error.
-        with self.assertRaises(RuntimeError) as refused:
+        # An unknown memory write refuses loudly: the verdict
+        # is a typed record (reason enum + section/name/pc +
+        # text), asserted by exact field equality, never by
+        # matching message text.
+        with self.assertRaises(CHECKER["RefusalError"]) as refused:
             made.step(pc, state)
-        message = str(refused.exception)
-        self.assertIn("unknown_mem_write", message)
-        self.assertIn(f":{pc}:", message)
-        self.assertIn(text, message)
+        err = refused.exception
+        self.assertIs(err.reason,
+                      CHECKER["RefusalReason"].UNKNOWN_MEM_WRITE)
+        self.assertEqual(err.section, made.section)
+        self.assertEqual(err.name, made.name)
+        self.assertEqual(err.pc, pc)
+        self.assertEqual(err.text, text)
 
     def test_xadd_spellings_refuse_typed(self):
         # Twins: xadd spellings (parsed nowhere) refuse with
@@ -925,23 +930,26 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                 if healthy:
                     made.facts(initial)
                 else:
-                    with self.assertRaises(RuntimeError) as refused:
+                    with self.assertRaises(
+                            CHECKER["RefusalError"]) as refused:
                         made.facts(initial)
-                    message = str(refused.exception)
-                    self.assertIn("unknown_mem_write", message)
-                    self.assertIn(":1:", message)
-                    self.assertIn(text, message)
+                    err = refused.exception
+                    self.assertIs(
+                        err.reason,
+                        CHECKER["RefusalReason"].UNKNOWN_MEM_WRITE)
+                    self.assertEqual(err.pc, 1)
+                    self.assertEqual(err.text, text)
 
     def test_return_proof_refuses_unknown_write(self):
         # Proof-level closing test (Devin cont18 probe): a
         # return proof refuses xadd and malformed shapes with
-        # the typed reason, and still refuses the parsed
-        # START write for its own immutability reason.
-        for text, reason in (
-                ("xadd_32(r1)", "unknown_mem_write"),
-                ("*(u64 *)(r1 + 0x0) = ", "unknown_mem_write"),
-                ("*(u64 *)(r1 + 0x0) = r2",
-                 "unknown or immutable START")):
+        # the typed record, and still refuses the parsed
+        # START write through the plain require channel (not
+        # the unknown verdict).
+        for text, typed in (
+                ("xadd_32(r1)", True),
+                ("*(u64 *)(r1 + 0x0) = ", True),
+                ("*(u64 *)(r1 + 0x0) = r2", False)):
             with self.subTest(text=text):
                 lines = [
                     f"       0:\tb7 00 00 00 00 00 00 00\t{text}",
@@ -958,7 +966,17 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                            ("reservation",): "disposed"}
                 with self.assertRaises(RuntimeError) as refused:
                     made.facts(initial, proof)
-                self.assertIn(reason, str(refused.exception))
+                err = refused.exception
+                if typed:
+                    self.assertIsInstance(err, CHECKER["RefusalError"])
+                    self.assertIs(
+                        err.reason,
+                        CHECKER["RefusalReason"].UNKNOWN_MEM_WRITE)
+                    self.assertEqual(err.pc, 0)
+                    self.assertEqual(err.text, text)
+                else:
+                    self.assertNotIsInstance(
+                        err, CHECKER["RefusalError"])
 
     def test_flow_stash_clears_after_facts(self):
         # The flow table is live only during facts(): a stale
@@ -993,9 +1011,17 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                              "r1": ("map", "EVIDENCE")}
                     mem = classify(text)
                     if mem is not None and mem[0] == "unknown":
-                        with self.assertRaises(RuntimeError,
-                                               msg=text):
+                        with self.assertRaises(
+                                CHECKER["RefusalError"],
+                                msg=text) as refused:
                             made.step(1, state)
+                        err = refused.exception
+                        self.assertIs(
+                            err.reason,
+                            CHECKER["RefusalReason"].UNKNOWN_MEM_WRITE,
+                            text)
+                        self.assertEqual(err.pc, 1, text)
+                        self.assertEqual(err.text, text)
                         continue
                     if mem is not None:
                         state["r" + mem[2]] = ("result", 0)
@@ -1060,6 +1086,45 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                                      "r2": ("constant", 1)}, {})
         made = store_consumer("Consumer", "r9 = 0x0")
         proof.transfer(made, 1, {}, {})
+
+    def test_sink_proof_gate_refuses_xadd(self):
+        # Bare xadd refuses through the routed gate (the old
+        # spelling gate never saw it: no atomic/xchg/lock
+        # substring).
+        proof = CHECKER["SinkProof"](8, 0, True, ("owned", 7, 0))
+        proof.effect_start = ("owned", 7, 0)
+        made = store_consumer("Consumer", "xadd_32(r1)")
+        with self.assertRaisesRegex(
+                RuntimeError, "unsupported callee memory footprint"):
+            proof.transfer(made, 1, {"r1": ("stack", -8)}, {})
+
+    def test_closed_effects_gate_refuses_xadd(self):
+        # Bare xadd refuses at the atomic gate itself, not at
+        # the later unknown-instruction fallback.
+        proof = CHECKER["_ClosedEffectsProof"]({}, frozenset())
+        made = store_consumer("Consumer", "xadd_32(r1)")
+        with self.assertRaisesRegex(
+                RuntimeError, "memory atomic footprint"):
+            proof.transfer(made, 1, {"r1": ("stack", -8)}, {})
+
+    def test_owned_sink_proof_gate_refuses_xadd(self):
+        # Bare xadd refuses through the routed gate (the old
+        # spelling gate skipped it).
+        proof = CHECKER["_OwnedSinkProof"](8, 0, True, ("owned", 7, 0))
+        made = store_consumer("Consumer", "xadd_32(r1)")
+        with self.assertRaisesRegex(
+                RuntimeError,
+                "request publication unknown/side atomic output footprint"):
+            proof.transfer(made, 1, {}, {})
+
+    def test_return_proof_gate_refuses_xadd(self):
+        # Bare xadd refuses through the routed gate (the old
+        # spelling gate skipped it).
+        proof = CHECKER["_ReturnProof"](0, True, 7, "ordinary", {})
+        made = store_consumer("Consumer", "xadd_32(r1)")
+        with self.assertRaisesRegex(
+                RuntimeError, "immutable or unknown atomic footprint"):
+            proof.transfer(made, 1, {}, {})
 
     def test_proof_mode_flow_clears_after_facts(self):
         # The proof-mode flow table is live only during

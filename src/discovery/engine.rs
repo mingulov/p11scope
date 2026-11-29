@@ -17499,6 +17499,31 @@ impl Engine {
         self.all_leader_exit_events.insert((pid, hook_ts_ns));
     }
 
+    /// hg#2: seed the exit-order ledger from every leader exit in hand
+    /// before records dispatch. The exit tap in
+    /// `dispatch_lifecycle_record` records each exit as it dispatches;
+    /// a refusal judged before a same-batch exit dispatches — always,
+    /// for deferred viewless exits — would otherwise miss it and defer
+    /// dead work as unfinished with no reconciliation. The batch's own
+    /// exits are order facts whether or not they have dispatched yet,
+    /// so refusals (and relief) see them through the same function the
+    /// tap calls; dispatch re-records idempotently (overflow files the
+    /// same deduped row, only earlier in the batch).
+    fn preseed_exit_order_ledger(&mut self, queued: &[QueuedDiscoveryRecord]) {
+        for queued in queued.iter() {
+            let record = &queued.record;
+            if matches!(
+                record.kind,
+                DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
+            ) {
+                self.record_all_leader_exit(
+                    (record.pid_tgid >> 32) as u32,
+                    record.hook_ts_ns,
+                );
+            }
+        }
+    }
+
     fn record_unmatched_cgroup_leader_exit(
         &mut self,
         record: &DiscoveryRecord,
@@ -34009,6 +34034,15 @@ impl Engine {
             closure.fail();
             return Ok(false);
         }
+        // hg#2: no seed at pass entry. The extraction sites that own
+        // these vecs (ordinary batch, backlog quantum) seed every exit
+        // in hand — including inline retained-pid exits — before
+        // records dispatch, so a pass only ever re-sees seeded exits.
+        // The other callers cannot meet a refusal with a same-pass
+        // exit (collected-finish singles carry no pair, session-startup
+        // vecs meet an empty queue, tick re-dispatches share the owned
+        // vec). Records pulled mid-pass (nested pulls) stay unseeded
+        // until they dispatch — a narrower same-class residual.
         // A re-parked rotation never leaks across record passes: this pass
         // sets it again only if it re-parks a head itself.
         self.pressure_rotation_pending = false;
@@ -43376,6 +43410,10 @@ impl Engine {
         let retained_pids: BTreeSet<_> = self.views.iter().map(ProcessView::pid).collect();
         self.prune_group_last_records(&retained_pids);
         self.note_session_probe_scope(session);
+        // hg#2: seed the full in-hand vec before the extraction below
+        // splits it; inline retained-pid exits never join the deferred
+        // subset, so seeding after the split would miss them.
+        self.preseed_exit_order_ledger(&queued);
         let mut deferred_exits = Vec::new();
         if self.admits_generations() {
             deferred_exits.extend(queued.extract_if(.., |queued| {
@@ -43611,6 +43649,10 @@ impl Engine {
         let retained_pids: BTreeSet<_> = self.views.iter().map(ProcessView::pid).collect();
         self.prune_group_last_records(&retained_pids);
         self.note_session_probe_scope(session);
+        // hg#2: seed the full in-hand vec before the extraction below
+        // splits it; inline retained-pid exits never join the deferred
+        // subset, so seeding after the split would miss them.
+        self.preseed_exit_order_ledger(&records);
         let mut deferred_exits = Vec::new();
         if self.admits_generations() {
             // Move-only: the deferred exits move out in encounter order;

@@ -252,6 +252,20 @@ MUTATIONS = [
         "killer": "UpgradeGate6LedgerTests.test_admission_multi_edge_is_unmeasured",
     },
     {
+        "site": "measured row-id extraction",
+        "file": "scripts/upgrade-gate6.py",
+        "old": "                row_id = caller.get(\"id\")",
+        "new": "                row_id = \"c0\"",
+        "killer": "UpgradeGate6LedgerTests.test_source_linkage_resolves_each_pid_own_row",
+    },
+    {
+        "site": "measured edge-caller match",
+        "file": "scripts/upgrade-gate6.py",
+        "old": "            if isinstance(item, dict) and item.get(\"caller\") == row_id",
+        "new": "            if isinstance(item, dict)",
+        "killer": "UpgradeGate6LedgerTests.test_source_linkage_resolves_each_pid_own_row",
+    },
+    {
         "site": "measured coverage state gate",
         "file": "scripts/upgrade-gate6.py",
         "old": "        if state != \"counted\":",
@@ -378,6 +392,20 @@ MUTATIONS = [
         "new": """    if tier == "folded":
         return True, None, None""",
         "killer": "UpgradeGate6LedgerTests.test_admission_folded_unmeasured_is_regression",
+    },
+    {
+        "site": "measured reasons recording",
+        "file": "scripts/upgrade-gate6.py",
+        "old": "            unmeasured_reasons[index] = {\n                \"old\": old_why, \"new\": new_why}",
+        "new": "            pass",
+        "killer": "UpgradeGate6LedgerTests.test_admission_unmeasured_reasons_name_first_key",
+    },
+    {
+        "site": "measured reasons export",
+        "file": "scripts/upgrade-gate6.py",
+        "old": "        \"unmeasured_reasons\": unmeasured_reasons,",
+        "new": "        \"unmeasured_reasons_typo\": unmeasured_reasons,",
+        "killer": "UpgradeGate6LedgerTests.test_admission_unmeasured_reasons_name_first_key",
     },
     {
         "site": "admission entries shortfall refusal",

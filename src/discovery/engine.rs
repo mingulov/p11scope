@@ -437,6 +437,33 @@ struct CarriedDropCache {
     views_len: usize,
 }
 
+/// One published exit-race record awaiting terminal judgment: a
+/// mid-flight or loader-arm mark filed while its views' exits were
+/// unproven. Capture end withdraws the record when every tracked
+/// generation provably exited and every filing's safety flags held —
+/// the filing-time silence rule with later proof. Any untracked
+/// filing (a pinless site filed this pair, a view was already gone,
+/// or the per-record view cap overflowed) keeps the record, as does
+/// any unsafe filing. Keyed by exact (subject, reason): each pair has
+/// its own record, so one pair's proof never withdraws another's.
+struct ExitWithdrawalRecord {
+    record: Skipped,
+    complete: bool,
+    clean: bool,
+    any_proves: bool,
+    views: Vec<ExitWithdrawalView>,
+}
+
+/// One tracked filing: the view's own pin, which still names the
+/// original generation after the view is released or its id reused.
+struct ExitWithdrawalView {
+    pin: Arc<PidPin>,
+}
+
+/// Views tracked per exit-race record; past the cap the record simply
+/// stays (fail-closed, like the released leader-exit proofs).
+const EXIT_WITHDRAWAL_VIEWS_PER_RECORD: usize = 512;
+
 pub struct Engine {
     return_probe_admission: Option<crate::uretprobe_hazard::ReturnProbeAdmission>,
     plan: plan::AttachPlan,
@@ -1159,6 +1186,12 @@ pub struct Engine {
     /// the owed list bounded by the retained views.
     quantum_deferral_unsettled: bool,
     quantum_deferral_records: Vec<Skipped>,
+    /// Exit-race marks awaiting terminal judgment, by exact
+    /// (subject, reason): mid-flight and loader-arm filings whose
+    /// views' exits were unproven when filed. Capture end re-polls
+    /// each tracked pin and withdraws the records a later proven
+    /// exit moots, mirroring the filing-time silence rules.
+    exit_withdrawals: BTreeMap<(String, String), ExitWithdrawalRecord>,
     retirement_intents: PendingViewRetirements,
     ready_expected_removals: BTreeSet<ProcessViewId>,
     // Original custody and exact Session endpoint proof survive only the
@@ -8053,6 +8086,12 @@ thread_local! {
         const { std::cell::Cell::new(false) };
     pub(crate) static INJECT_SCAN_SKIPS: std::cell::RefCell<Vec<Skipped>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    // Test-only: file unreadable-member marks as if the exit were
+    // unproven, so withdrawal twins can drive the real filing sites
+    // for a view whose pin then proves the exit (the production race
+    // is a pidfd that is not ready yet at filing time).
+    pub(crate) static FORCE_MEMBER_LIVE_FOR_TEST: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 /// Pin refusals that come from the target process's own namespace, root
@@ -10281,7 +10320,11 @@ fn discover_plan(
                         &mut discovered.base_counters.noise,
                     ) {
                         attribution::note(&skipped);
-                        discovered.base_counters.object_skips.push(skipped);
+                        discovered.base_counters.object_skips.push(skipped.clone());
+                        // Pinless filing (the open failed): birth
+                        // authority never exists, so the record stays.
+                        discovered
+                            .note_exit_withdrawal_untracked(&skipped.subject, &skipped.reason);
                     }
                     continue;
                 }
@@ -10298,7 +10341,10 @@ fn discover_plan(
                     &mut discovered.base_counters.noise,
                 ) {
                     attribution::note(&skipped);
-                    discovered.base_counters.object_skips.push(skipped);
+                    discovered.base_counters.object_skips.push(skipped.clone());
+                    // Pinless filing (the open failed): no birth
+                    // authority, so the record never withdraws.
+                    discovered.note_exit_withdrawal_untracked(&skipped.subject, &skipped.reason);
                 }
                 continue;
             }
@@ -10527,14 +10573,16 @@ fn discover_plan(
                 // back to /proc identity: silent like a reaped exit
                 // instead of an unreadable-member skip.
                 let gone = process::scan_failure_gone(view.original_exited() == Ok(true), *pid);
-                if let Some(skipped) = unreadable_member_skip(
-                    *pid,
-                    gone,
-                    &format!("the process could not be scanned: {error:#}"),
-                    &mut discovered.base_counters.noise,
-                ) {
+                let detail = format!("the process could not be scanned: {error:#}");
+                if let Some(skipped) =
+                    unreadable_member_skip(*pid, gone, &detail, &mut discovered.base_counters.noise)
+                {
                     attribution::note(&skipped);
-                    discovered.base_counters.object_skips.push(skipped);
+                    discovered.base_counters.object_skips.push(skipped.clone());
+                    // First scan, never decoded: an exit cannot moot
+                    // content that was never read (p2-class loss), so
+                    // the record never withdraws.
+                    discovered.note_exit_withdrawal_untracked(&skipped.subject, &skipped.reason);
                 }
                 // A failed scan of a live view stays fresh for a retry
                 // without accruing; an exited view reports nothing (it
@@ -11590,6 +11638,8 @@ pub(crate) fn unreadable_member_skip(
     detail: &str,
     noise: &mut DiscoveryNoiseAggregator,
 ) -> Option<Skipped> {
+    #[cfg(test)]
+    let gone = gone && !FORCE_MEMBER_LIVE_FOR_TEST.with(std::cell::Cell::get);
     if gone {
         return None;
     }
@@ -15076,6 +15126,17 @@ fn stale_process_views(
         .collect()
 }
 
+/// Whether every stale view is retained: one expression for the
+/// preflight loss verdict and the withdrawal flag at both preflight
+/// sites. A stale view this engine never retained may be a loss no
+/// exit explains, so only a fully retained set tracks clean.
+fn preflight_stale_fully_retained(
+    stale: &BTreeSet<ProcessViewId>,
+    retained_stale: &BTreeSet<ProcessViewId>,
+) -> bool {
+    stale.iter().all(|view| retained_stale.contains(view))
+}
+
 /// True when every stale view names an original generation that is
 /// provably gone two ways: the retained pin answers exited (no live
 /// generation, no poll error) and the pid has no live generation right
@@ -15438,6 +15499,7 @@ impl Engine {
             quantum_deferred_views: Vec::new(),
             quantum_deferral_unsettled: false,
             quantum_deferral_records: Vec::new(),
+            exit_withdrawals: BTreeMap::new(),
             retirement_intents: PendingViewRetirements::new(),
             ready_expected_removals: BTreeSet::new(),
             ended_pid_retirement: None,
@@ -18492,6 +18554,13 @@ impl Engine {
             return;
         }
         self.mark_live_loss(subject, reason);
+        // A generation change a later proven exit moots withdraws at
+        // capture end; a view already gone from the table never does.
+        if let Some(tracked) = self.exit_withdrawal_pin(view) {
+            self.track_exit_withdrawal(subject, reason, &[tracked], true, false);
+        } else {
+            self.note_exit_withdrawal_untracked(subject, reason);
+        }
     }
 
     #[track_caller]
@@ -21239,11 +21308,13 @@ impl Engine {
             // as a dead one's) and loses its module from `attach_gap_ms`,
             // so a newcomer that mapped a provider must never vanish
             // silently. Only an empty delta drops nothing.
-            if stale_views_all_dead(&outcome.stale_views, &self.views, extra_views)
-                && candidate.delta.new.is_empty()
+            // One expression for the silence rule and the withdrawal
+            // flag below: a dropped attach target never withdraws,
+            // whatever exits later.
+            let delta_clean = candidate.delta.new.is_empty()
                 && candidate.delta.replace.is_empty()
-                && stale_views_own_no_delta_target(&outcome.stale_views, &candidate)
-            {
+                && stale_views_own_no_delta_target(&outcome.stale_views, &candidate);
+            if stale_views_all_dead(&outcome.stale_views, &self.views, extra_views) && delta_clean {
                 // The mark stays silent but the publication inputs still
                 // changed (the abort drops this candidate's mutations), so
                 // the loader-plan cache goes, exactly as on the loud path.
@@ -21255,10 +21326,26 @@ impl Engine {
                     "candidate generation exited before mutation; canonical identity, plan, and links were unchanged",
                 );
             } else {
-                self.mark_partial(
+                let (subject, reason) = (
                     "live discovery generation",
                     "candidate generation changed before mutation; canonical identity, plan, and links were unchanged",
                 );
+                self.mark_partial(subject, reason);
+                let mut views = Vec::new();
+                let mut untracked = false;
+                for id in &outcome.stale_views {
+                    if let Some(tracked) = self.exit_withdrawal_pin(*id) {
+                        views.push(tracked);
+                    } else if let Some(extra) = extra_views.iter().find(|view| view.id() == *id) {
+                        views.push(extra.retained_pin_arc().clone());
+                    } else {
+                        untracked = true;
+                    }
+                }
+                if untracked {
+                    self.note_exit_withdrawal_untracked(subject, reason);
+                }
+                self.track_exit_withdrawal(subject, reason, &views, delta_clean, false);
             }
             if crate::run::capture_diagnostics_on() && carries_run_learned {
                 eprintln!("p11scope: run-learned apply refused on stale generation");
@@ -29734,16 +29821,18 @@ impl Engine {
         // namespace or mappings: the group is ending, not refused. Only
         // when every skip is such a per-process refusal; a budget stop or
         // any other skip keeps the arming gap.
-        if !loader_skips.is_empty()
-            && loader_skips.iter().all(skip_is_ending_refusal)
-            && self.original_ending(view_id)
-        {
+        let all_ending_refusal = loader_skips.iter().all(skip_is_ending_refusal);
+        if !loader_skips.is_empty() && all_ending_refusal && self.original_ending(view_id) {
             self.invalidate_causal_timing();
             return Err(LoaderArmFailure::NotArmable);
         }
         let skipped = loader_skips;
         for skip in &skipped {
             self.mark_partial(&skip.subject, &skip.reason);
+            // Never withdrawn: pin skips carry dynamic object-path
+            // subjects shared with untracked pin and scan paths, so
+            // no per-row exit verdict can exclusively own the record.
+            self.note_exit_withdrawal_untracked(&skip.subject, &skip.reason);
         }
         let Some(local_loader_id) =
             loader_pins.id_for_scanned(&loader_module, loader_module.key, &loader_module.path)
@@ -30623,7 +30712,23 @@ impl Engine {
             LoaderArmOutcome::Changed(changed) => Ok(changed),
             LoaderArmOutcome::OrdinaryFailure(error) => {
                 self.invalidate_causal_timing();
-                self.mark_partial("live loader arming", &format!("{error:#}"));
+                let detail = format!("{error:#}");
+                self.mark_partial("live loader arming", &detail);
+                // Mirrors the NotArmable silence rule above: a bound
+                // context or a capture-wide budget stop never withdraws.
+                let clean = !self.loader_view_has_live_context(view_id)
+                    && !crate::discovery::scan::names_capture_budget_stop(&detail);
+                if let Some(tracked) = self.exit_withdrawal_pin(view_id) {
+                    self.track_exit_withdrawal(
+                        "live loader arming",
+                        &detail,
+                        &[tracked],
+                        clean,
+                        false,
+                    );
+                } else {
+                    self.note_exit_withdrawal_untracked("live loader arming", &detail);
+                }
                 Ok(false)
             }
             LoaderArmOutcome::Invariant(error) => Err(error),
@@ -30727,6 +30832,7 @@ impl Engine {
         );
         self.withdraw_exited_counted_leader_exit_losses();
         self.withdraw_completed_quantum_deferrals();
+        self.withdraw_exited_race_marks();
         self.pending_leader_exit_order.clear();
         for view in pending_views {
             self.close_owned_selection_for_view(view);
@@ -30740,6 +30846,113 @@ impl Engine {
         };
         self.counters.object_skips.retain(|skip| *skip != announced);
         self.plan.skipped.retain(|skip| *skip != announced);
+    }
+
+    /// The retained pin for terminal exit-withdrawal tracking, if the
+    /// view is still retained: the pin names the original generation
+    /// even after the view is released or its id reused.
+    fn exit_withdrawal_pin(&self, id: ProcessViewId) -> Option<Arc<PidPin>> {
+        self.views
+            .iter()
+            .find(|view| view.id() == id)
+            .map(|view| view.retained_pin_arc().clone())
+    }
+
+    /// Track one exit-race filing for terminal judgment: `pins` are
+    /// the filing's view pins, `clean` ANDs the filing's safety flags
+    /// (the silence rule minus the exit proof), and `any_proves`
+    /// mirrors an ANY silent rule (pair 5 only).
+    fn track_exit_withdrawal(
+        &mut self,
+        subject: &str,
+        reason: &str,
+        pins: &[Arc<PidPin>],
+        clean: bool,
+        any_proves: bool,
+    ) {
+        let entry = self
+            .exit_withdrawals
+            .entry((subject.to_string(), reason.to_string()))
+            .or_insert_with(|| ExitWithdrawalRecord {
+                record: Skipped {
+                    subject: subject.into(),
+                    reason: reason.into(),
+                },
+                complete: true,
+                clean: true,
+                any_proves: false,
+                views: Vec::new(),
+            });
+        entry.clean &= clean;
+        entry.any_proves |= any_proves;
+        for pin in pins {
+            if entry.views.len() >= EXIT_WITHDRAWAL_VIEWS_PER_RECORD {
+                entry.complete = false;
+                break;
+            }
+            entry.views.push(ExitWithdrawalView { pin: pin.clone() });
+        }
+    }
+
+    /// A pinless filing of this pair exists (a site without birth
+    /// authority filed it, or a view was already gone): the record
+    /// can never withdraw, however many tracked generations exit.
+    fn note_exit_withdrawal_untracked(&mut self, subject: &str, reason: &str) {
+        let entry = self
+            .exit_withdrawals
+            .entry((subject.to_string(), reason.to_string()))
+            .or_insert_with(|| ExitWithdrawalRecord {
+                record: Skipped {
+                    subject: subject.into(),
+                    reason: reason.into(),
+                },
+                complete: true,
+                clean: true,
+                any_proves: false,
+                views: Vec::new(),
+            });
+        entry.complete = false;
+    }
+
+    /// Capture end: withdraw exit-race records whose tracked
+    /// generations provably exited with every safety flag held. Each
+    /// pin re-polls its original generation (a pidfd names it even
+    /// after its view is released or its id reused; a poll failure or
+    /// a live generation keeps the record), mirroring the filing-time
+    /// silence rules with later proof. Scrubbed everywhere the record
+    /// was published, like a settled quantum deferral.
+    fn withdraw_exited_race_marks(&mut self) {
+        let mut withdrawn = Vec::new();
+        for record in self.exit_withdrawals.values() {
+            if !record.complete || !record.clean || record.views.is_empty() {
+                continue;
+            }
+            let proven = if record.any_proves {
+                record
+                    .views
+                    .iter()
+                    .any(|view| view.pin.original_exited() == Ok(true))
+            } else {
+                record
+                    .views
+                    .iter()
+                    .all(|view| view.pin.original_exited() == Ok(true))
+            };
+            if proven {
+                withdrawn.push(record.record.clone());
+            }
+        }
+        for record in withdrawn {
+            self.counters.object_skips.retain(|skip| *skip != record);
+            self.plan.skipped.retain(|skip| *skip != record);
+            for input in self.scan_inputs.values_mut() {
+                input.counters.object_skips.retain(|skip| *skip != record);
+            }
+            self.capture_facts
+                .visible_history_mut()
+                .losses
+                .remove(&scan_gap_key(&record));
+        }
     }
 
     /// Capture end: a tick-quantum deferral whose every deferred pid was
@@ -31190,15 +31403,34 @@ impl Engine {
                         closure.fail();
                     }
                 }
-                Err(_) => {
+                Err(error) => {
                     closure.fail();
                     if self.record_generation_ended(origin) {
                         self.invalidate_causal_timing();
                     } else {
-                        self.mark_live_loss(
+                        let (subject, reason) = (
                             "live discovery record",
                             "a structurally valid private terminal record failed exact live resolution",
                         );
+                        self.mark_live_loss(subject, reason);
+                        // Mirrors the ANY silent rule above: with no
+                        // retained view the origin's birth is unknown
+                        // and the record never withdraws. A capture-wide
+                        // budget stop is the capture's limit, never an
+                        // exit race, so it never withdraws either.
+                        let clean = !crate::discovery::scan::names_capture_budget_stop(&format!(
+                            "{error:#}"
+                        ));
+                        let views: Vec<_> = self
+                            .views
+                            .iter()
+                            .filter(|view| view.pid() == origin)
+                            .map(|view| view.retained_pin_arc().clone())
+                            .collect();
+                        if views.is_empty() {
+                            self.note_exit_withdrawal_untracked(subject, reason);
+                        }
+                        self.track_exit_withdrawal(subject, reason, &views, clean, true);
                     }
                 }
             }
@@ -31598,7 +31830,7 @@ impl Engine {
         stale: &BTreeSet<ProcessViewId>,
     ) -> bool {
         self.retained_generation_lost(retained_stale)
-            || stale.iter().any(|view| !retained_stale.contains(view))
+            || !preflight_stale_fully_retained(stale, retained_stale)
     }
 
     /// Whether any of these retained views changed generation other than by
@@ -31732,10 +31964,19 @@ impl Engine {
                     cause = RetirementCause::ExpectedRemoval;
                 }
                 Some(Ok(OriginalGenerationState::Current)) | Some(Err(_)) | None => {
-                    self.mark_partial(
+                    let (subject, reason) = (
                         "live discovery generation",
                         "a stale generation report was contradicted or unprovable on pin recheck; retirement deferred",
                     );
+                    self.mark_partial(subject, reason);
+                    // A deferred retirement a later proven exit moots
+                    // withdraws at capture end; a view already gone
+                    // from the table never does.
+                    if let Some(tracked) = self.exit_withdrawal_pin(view) {
+                        self.track_exit_withdrawal(subject, reason, &[tracked], true, false);
+                    } else {
+                        self.note_exit_withdrawal_untracked(subject, reason);
+                    }
                     return;
                 }
                 // The exit/reuse won the race after the stale report (or
@@ -31983,6 +32224,14 @@ impl Engine {
             return Err(LoaderArmFailure::NotArmable);
         }
         self.mark_partial("live loader arming", reason);
+        // Mirrors the silence rule above: a capture-wide budget stop
+        // never withdraws, whatever exits later.
+        let clean = !crate::discovery::scan::names_capture_budget_stop(reason);
+        if let Some(tracked) = self.exit_withdrawal_pin(view) {
+            self.track_exit_withdrawal("live loader arming", reason, &[tracked], clean, false);
+        } else {
+            self.note_exit_withdrawal_untracked("live loader arming", reason);
+        }
         Ok(false)
     }
 
@@ -33609,17 +33858,36 @@ impl Engine {
                 }
                 None
             }
-            Err(_) => {
+            Err(error) => {
                 closure.fail();
                 if self.record_generation_ended(origin) {
                     if record_could_publish_callable_code(&record) {
                         self.invalidate_causal_timing();
                     }
                 } else {
-                    self.mark_live_loss(
+                    let (subject, reason) = (
                         "live discovery record",
                         "a structurally valid private record failed exact live resolution",
                     );
+                    self.mark_live_loss(subject, reason);
+                    // Same ANY rule as the terminal twin: with no
+                    // retained view the origin's birth is unknown and
+                    // the record never withdraws. A capture-wide budget
+                    // stop (an expired batch deadline refuses the live
+                    // snapshot before a byte is read) is the capture's
+                    // limit, never an exit race, so it never withdraws.
+                    let clean =
+                        !crate::discovery::scan::names_capture_budget_stop(&format!("{error:#}"));
+                    let views: Vec<_> = self
+                        .views
+                        .iter()
+                        .filter(|view| view.pid() == origin)
+                        .map(|view| view.retained_pin_arc().clone())
+                        .collect();
+                    if views.is_empty() {
+                        self.note_exit_withdrawal_untracked(subject, reason);
+                    }
+                    self.track_exit_withdrawal(subject, reason, &views, clean, true);
                 }
                 None
             }
@@ -34528,12 +34796,23 @@ impl Engine {
                     );
                     failed_pids.insert(pid);
                     let detail = format!("{failure}: {error:#}");
-                    skipped.extend(unreadable_member_skip(
-                        pid,
-                        gone,
-                        &detail,
-                        &mut self.counters.noise,
-                    ));
+                    if let Some(filed) =
+                        unreadable_member_skip(pid, gone, &detail, &mut self.counters.noise)
+                    {
+                        skipped.push(filed.clone());
+                        // A capture-wide budget stop is the capture's
+                        // limit, never an exit race, so it never
+                        // withdraws.
+                        let clean = !crate::discovery::scan::names_capture_budget_stop(&detail);
+                        let pin = self.views[position].retained_pin_arc().clone();
+                        self.track_exit_withdrawal(
+                            &filed.subject,
+                            &filed.reason,
+                            std::slice::from_ref(&pin),
+                            clean,
+                            false,
+                        );
+                    }
                 }
             }
         }
@@ -36553,12 +36832,17 @@ impl Engine {
                     // A zombie is an exited generation: silent like a reaped
                     // exit instead of an unreadable-member skip.
                     let gone = process::generation_dead(pid);
-                    skipped.extend(unreadable_member_skip(
+                    if let Some(filed) = unreadable_member_skip(
                         pid,
                         gone,
                         &format!("the process generation could not be retained: {error}"),
                         &mut self.counters.noise,
-                    ));
+                    ) {
+                        skipped.push(filed.clone());
+                        // Pinless filing (the open failed): no birth
+                        // authority, so the record never withdraws.
+                        self.note_exit_withdrawal_untracked(&filed.subject, &filed.reason);
+                    }
                     continue;
                 }
             };
@@ -36756,12 +37040,17 @@ impl Engine {
                     // back to /proc identity: silent like a reaped exit
                     // instead of an unreadable-member skip.
                     let gone = process::scan_failure_gone(view.original_exited() == Ok(true), pid);
-                    skipped.extend(unreadable_member_skip(
-                        pid,
-                        gone,
-                        &format!("the process generation could not be scanned: {error:#}"),
-                        &mut self.counters.noise,
-                    ));
+                    let detail = format!("the process generation could not be scanned: {error:#}");
+                    if let Some(filed) =
+                        unreadable_member_skip(pid, gone, &detail, &mut self.counters.noise)
+                    {
+                        skipped.push(filed.clone());
+                        // First scan, never decoded and never admitted:
+                        // an exit cannot moot content that was never
+                        // read (p2-class loss), so the record never
+                        // withdraws.
+                        self.note_exit_withdrawal_untracked(&filed.subject, &filed.reason);
+                    }
                 }
             }
         }
@@ -37587,10 +37876,25 @@ impl Engine {
                 }
             }
             if generation_lost {
-                self.mark_live_loss(
+                let (subject, reason) = (
                     "live inventory generation",
                     "an exact retained or newly opened process generation changed during inventory preflight",
                 );
+                self.mark_live_loss(subject, reason);
+                let clean = preflight_stale_fully_retained(&admission.stale_views, &retained_stale);
+                let mut views = Vec::new();
+                let mut untracked = false;
+                for id in &retained_stale {
+                    if let Some(tracked) = self.exit_withdrawal_pin(*id) {
+                        views.push(tracked);
+                    } else {
+                        untracked = true;
+                    }
+                }
+                if untracked {
+                    self.note_exit_withdrawal_untracked(subject, reason);
+                }
+                self.track_exit_withdrawal(subject, reason, &views, clean, false);
             } else {
                 self.invalidate_causal_timing();
             }
@@ -38049,10 +38353,25 @@ impl Engine {
                 }
             }
             if generation_lost {
-                self.mark_live_loss(
+                let (subject, reason) = (
                     "live inventory generation",
                     "an exact retained or newly opened process generation changed during post-retirement preflight",
                 );
+                self.mark_live_loss(subject, reason);
+                let clean = preflight_stale_fully_retained(&admission.stale_views, &retained_stale);
+                let mut views = Vec::new();
+                let mut untracked = false;
+                for id in &retained_stale {
+                    if let Some(tracked) = self.exit_withdrawal_pin(*id) {
+                        views.push(tracked);
+                    } else {
+                        untracked = true;
+                    }
+                }
+                if untracked {
+                    self.note_exit_withdrawal_untracked(subject, reason);
+                }
+                self.track_exit_withdrawal(subject, reason, &views, clean, false);
             } else if !admission.stale_views.is_empty() {
                 self.invalidate_causal_timing();
             }

@@ -102061,7 +102061,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     // instead of passing green-to-green. Update deliberately with each
     // conversion (bare→guarded moves one unit from the exemption list
     // to the guarded count).
-    assert_eq!(guarded_total, 213, "guarded constructor occurrences");
+    assert_eq!(guarded_total, 217, "guarded constructor occurrences");
     assert_eq!(other, 53, "Other (allowlisted literal) occurrences");
     assert_eq!(waited, 4, "inline-waited occurrences");
     assert_eq!(
@@ -117877,5 +117877,1607 @@ fn s1_two_retired_views_with_unreadable_names_stay_distinct() {
         admitted.len(),
         2,
         "both views' identities are distinct inventory evidence"
+    );
+}
+
+// Terminal withdrawal of exit-race marks: a mid-flight or loader-arm
+// mark filed while its views' exits were unproven withdraws at
+// capture end when the views' own pins prove the exits. Each twin
+// below drives a real filing path (or the shared tracker for the
+// decision matrix) with real forked children, so exit proof is a
+// reaped process, never a scripted boolean.
+
+/// RAII reset for FORCE_MEMBER_LIVE_FOR_TEST (test threads are
+/// reused: a panic must not leak `true` into a later test).
+struct ForceMemberLiveGuard;
+impl ForceMemberLiveGuard {
+    fn set() -> Self {
+        FORCE_MEMBER_LIVE_FOR_TEST.with(|flag| flag.set(true));
+        ForceMemberLiveGuard
+    }
+}
+impl Drop for ForceMemberLiveGuard {
+    fn drop(&mut self) {
+        FORCE_MEMBER_LIVE_FOR_TEST.with(|flag| flag.set(false));
+    }
+}
+
+/// One retained view on a settled live sleeper, for withdrawal
+/// drivers. The caller kills/reaps the child (or not), then judges.
+fn withdrawal_engine() -> (ParkedSleep, Engine, ProcessViewId) {
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    wait_sleep_child_settled(child.pid());
+    let id = ProcessViewId(9000);
+    let view = ProcessView::open(id, child.pid()).unwrap();
+    let mut engine = Engine::empty();
+    engine.views.push(view);
+    (child, engine, id)
+}
+
+/// File one exit-race record through the real mark path plus every
+/// other location the terminal withdrawal must scrub.
+fn publish_exit_race_record(engine: &mut Engine, subject: &str, reason: &str) {
+    engine.mark_partial(subject, reason);
+    let probe = Skipped {
+        subject: subject.into(),
+        reason: reason.into(),
+    };
+    engine.plan.skipped.push(probe.clone());
+    engine.scan_inputs.insert(
+        ProcessViewId(9000),
+        ScanInput {
+            modules: Vec::new(),
+            pins: PinnedObjects::empty(),
+            counters: DiscoveryCounters::default(),
+        },
+    );
+    engine
+        .scan_inputs
+        .get_mut(&ProcessViewId(9000))
+        .expect("seeded scan input")
+        .counters
+        .object_skips
+        .push(probe.clone());
+    engine
+        .capture_facts
+        .visible_history_mut()
+        .losses
+        .insert((subject.into(), reason.into()), probe);
+}
+
+/// True when the exact record survives anywhere the terminal
+/// withdrawal must scrub.
+fn exit_race_record_published(engine: &mut Engine, subject: &str, reason: &str) -> bool {
+    let probe = Skipped {
+        subject: subject.into(),
+        reason: reason.into(),
+    };
+    engine.counters.object_skips.contains(&probe)
+        || engine.plan.skipped.contains(&probe)
+        || engine
+            .scan_inputs
+            .values()
+            .any(|input| input.counters.object_skips.contains(&probe))
+        || engine
+            .capture_facts
+            .visible_history_mut()
+            .losses
+            .contains_key(&(subject.into(), reason.into()))
+}
+
+/// The shared decision, all exits proven: every copy of the record
+/// goes, from object skips, plan skips and visible history alike.
+#[test]
+fn exit_withdrawal_proven_exits_withdraw_every_copy() {
+    let (child, mut engine, _) = withdrawal_engine();
+    let (subject, reason) = ("live discovery generation", "withdrawal decision probe");
+    publish_exit_race_record(&mut engine, subject, reason);
+    let pin = engine.views[0].retained_pin_arc().clone();
+    engine.track_exit_withdrawal(subject, reason, std::slice::from_ref(&pin), true, false);
+    child.close();
+    engine.withdraw_exited_race_marks();
+    assert!(
+        !exit_race_record_published(&mut engine, subject, reason),
+        "a proven exit withdraws every copy: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// The shared decision, still live: the record stays.
+#[test]
+fn exit_withdrawal_live_generation_keeps_the_record() {
+    let (child, mut engine, _) = withdrawal_engine();
+    let (subject, reason) = ("live discovery generation", "withdrawal liveness probe");
+    publish_exit_race_record(&mut engine, subject, reason);
+    let pin = engine.views[0].retained_pin_arc().clone();
+    engine.track_exit_withdrawal(subject, reason, std::slice::from_ref(&pin), true, false);
+    engine.withdraw_exited_race_marks();
+    assert!(
+        exit_race_record_published(&mut engine, subject, reason),
+        "a live generation keeps its record"
+    );
+    child.close();
+}
+
+/// The shared decision, unsafe filing: a dirty safety flag keeps the
+/// record however many generations exited.
+#[test]
+fn exit_withdrawal_unsafe_filing_keeps_the_record() {
+    let (child, mut engine, _) = withdrawal_engine();
+    let (subject, reason) = ("live discovery generation", "withdrawal safety probe");
+    publish_exit_race_record(&mut engine, subject, reason);
+    let pin = engine.views[0].retained_pin_arc().clone();
+    engine.track_exit_withdrawal(subject, reason, std::slice::from_ref(&pin), false, false);
+    child.close();
+    engine.withdraw_exited_race_marks();
+    assert!(
+        exit_race_record_published(&mut engine, subject, reason),
+        "an unsafe filing keeps its record"
+    );
+}
+
+/// The shared decision, untracked filing: a pinless companion filing
+/// keeps the record however many tracked generations exited.
+#[test]
+fn exit_withdrawal_untracked_filing_keeps_the_record() {
+    let (child, mut engine, _) = withdrawal_engine();
+    let (subject, reason) = ("live discovery generation", "withdrawal untracked probe");
+    publish_exit_race_record(&mut engine, subject, reason);
+    let pin = engine.views[0].retained_pin_arc().clone();
+    engine.track_exit_withdrawal(subject, reason, std::slice::from_ref(&pin), true, false);
+    engine.note_exit_withdrawal_untracked(subject, reason);
+    child.close();
+    engine.withdraw_exited_race_marks();
+    assert!(
+        exit_race_record_published(&mut engine, subject, reason),
+        "an untracked filing keeps its record"
+    );
+}
+
+/// The shared ANY decision (pair 5): one proven exit withdraws even
+/// beside a live generation, mirroring the ANY silent rule.
+#[test]
+fn exit_withdrawal_any_proof_withdraws_beside_a_live_generation() {
+    let (first, mut engine, _) = withdrawal_engine();
+    let second = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    wait_sleep_child_settled(second.pid());
+    let second_id = ProcessViewId(9001);
+    engine
+        .views
+        .push(ProcessView::open(second_id, second.pid()).unwrap());
+    let (subject, reason) = ("live discovery record", "withdrawal ANY probe");
+    publish_exit_race_record(&mut engine, subject, reason);
+    let pins: Vec<_> = engine
+        .views
+        .iter()
+        .map(|view| view.retained_pin_arc().clone())
+        .collect();
+    assert_eq!(pins.len(), 2);
+    engine.track_exit_withdrawal(subject, reason, &pins, true, true);
+    first.close();
+    engine.withdraw_exited_race_marks();
+    assert!(
+        !exit_race_record_published(&mut engine, subject, reason),
+        "one proven exit withdraws under the ANY rule: {:?}",
+        engine.counters.object_skips
+    );
+    second.close();
+}
+
+/// The shared ANY decision, all live: the record stays.
+#[test]
+fn exit_withdrawal_any_rule_keeps_an_all_live_record() {
+    let (child, mut engine, _) = withdrawal_engine();
+    let (subject, reason) = ("live discovery record", "withdrawal ANY liveness probe");
+    publish_exit_race_record(&mut engine, subject, reason);
+    let pin = engine.views[0].retained_pin_arc().clone();
+    engine.track_exit_withdrawal(subject, reason, std::slice::from_ref(&pin), true, true);
+    engine.withdraw_exited_race_marks();
+    assert!(
+        exit_race_record_published(&mut engine, subject, reason),
+        "an all-live ANY record stays"
+    );
+    child.close();
+}
+
+/// The shared decision, mixed filings: one live generation keeps a
+/// record its exited siblings would otherwise withdraw.
+#[test]
+fn exit_withdrawal_mixed_filings_keep_the_record() {
+    let (first, mut engine, _) = withdrawal_engine();
+    let second = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    wait_sleep_child_settled(second.pid());
+    let second_id = ProcessViewId(9001);
+    engine
+        .views
+        .push(ProcessView::open(second_id, second.pid()).unwrap());
+    let (subject, reason) = ("live discovery generation", "withdrawal mixed probe");
+    publish_exit_race_record(&mut engine, subject, reason);
+    let pins: Vec<_> = engine
+        .views
+        .iter()
+        .map(|view| view.retained_pin_arc().clone())
+        .collect();
+    for pin in &pins {
+        engine.track_exit_withdrawal(subject, reason, std::slice::from_ref(pin), true, false);
+    }
+    first.close();
+    engine.withdraw_exited_race_marks();
+    assert!(
+        exit_race_record_published(&mut engine, subject, reason),
+        "one live generation keeps a mixed record"
+    );
+    second.close();
+}
+
+/// The per-record view cap: past it the record is incomplete and
+/// stays, however many generations exited.
+#[test]
+fn exit_withdrawal_capped_record_keeps_the_record() {
+    let (child, mut engine, _) = withdrawal_engine();
+    let (subject, reason) = ("live discovery generation", "withdrawal cap probe");
+    publish_exit_race_record(&mut engine, subject, reason);
+    let pin = engine.views[0].retained_pin_arc().clone();
+    // One past the 512 cap, as a literal (looping to the const would
+    // hang the cap-raised mutant instead of killing it fast).
+    for _ in 0..513 {
+        engine.track_exit_withdrawal(subject, reason, std::slice::from_ref(&pin), true, false);
+    }
+    let entry = engine
+        .exit_withdrawals
+        .get(&(subject.to_string(), reason.to_string()))
+        .expect("the capped record is tracked");
+    assert!(!entry.complete, "past the cap the record is incomplete");
+    child.close();
+    engine.withdraw_exited_race_marks();
+    assert!(
+        exit_race_record_published(&mut engine, subject, reason),
+        "a capped record stays"
+    );
+}
+
+/// A tracked record with no views at all never withdraws: proof
+/// requires at least one proven generation.
+#[test]
+fn exit_withdrawal_viewless_record_keeps_the_record() {
+    let mut engine = Engine::empty();
+    let (subject, reason) = ("live discovery generation", "withdrawal viewless probe");
+    publish_exit_race_record(&mut engine, subject, reason);
+    engine.track_exit_withdrawal(subject, reason, &[], true, false);
+    engine.withdraw_exited_race_marks();
+    assert!(
+        exit_race_record_published(&mut engine, subject, reason),
+        "a viewless record stays"
+    );
+}
+
+const STALE_DEFERRAL_SUBJECT: &str = "live discovery generation";
+const STALE_DEFERRAL_REASON: &str =
+    "a stale generation report was contradicted or unprovable on pin recheck; retirement deferred";
+
+/// Pair 4 through the real retirement path: a stale report for a
+/// live view defers, and the later proven exit withdraws the mark.
+#[test]
+fn stale_deferral_for_an_exited_view_withdraws() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    let mut pending = PendingViewRetirements::new();
+    engine.queue_retirement(view, RetirementCause::GenerationLost, &mut pending);
+    let probe = Skipped {
+        subject: STALE_DEFERRAL_SUBJECT.into(),
+        reason: STALE_DEFERRAL_REASON.into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the live stale report defers: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the deferral is tracked");
+    assert_eq!(tracked.views.len(), 1);
+    assert!(tracked.complete && tracked.clean);
+    assert!(!tracked.any_proves);
+    child.close();
+    engine.withdraw_exited_race_marks();
+    assert!(
+        !engine.counters.object_skips.contains(&probe),
+        "the proven exit withdraws the deferral: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// Pair 4, still live: the deferred retirement keeps its mark.
+#[test]
+fn stale_deferral_for_a_live_view_keeps_the_mark() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    let mut pending = PendingViewRetirements::new();
+    engine.queue_retirement(view, RetirementCause::GenerationLost, &mut pending);
+    let probe = Skipped {
+        subject: STALE_DEFERRAL_SUBJECT.into(),
+        reason: STALE_DEFERRAL_REASON.into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the live stale report defers: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the deferral is tracked");
+    assert!(tracked.complete && tracked.clean);
+    assert!(!tracked.any_proves);
+    engine.withdraw_exited_race_marks();
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "a live view keeps its deferral"
+    );
+    child.close();
+}
+
+const CANDIDATE_SUBJECT: &str = "live discovery generation";
+const CANDIDATE_REASON: &str = "candidate generation changed before mutation; canonical identity, plan, and links were unchanged";
+
+/// Pair 1, dropped attach target: a dead stale view that owns a
+/// pending target keeps its mark however proven the exit is.
+#[test]
+fn candidate_change_with_a_dropped_target_keeps_the_mark() {
+    let (mut fixture, view, module, pins) = loaded_seed_provider();
+    let id = view.id();
+    let mut engine = Engine::empty();
+    engine.views.push(view);
+    let mut candidate = engine
+        .live_candidate(pins, vec![module.clone()], Vec::new())
+        .expect("a seed candidate builds");
+    candidate.views.insert(id);
+    let object = candidate
+        .pinned
+        .id_for_scanned(&module, module.key, &module.path)
+        .unwrap();
+    let owner = candidate
+        .plan
+        .modules
+        .iter()
+        .find(|summary| summary.object == object)
+        .unwrap()
+        .id;
+    let file_offset = ElfSnapshot::read(candidate.pinned.file_for(object).unwrap())
+        .unwrap()
+        .defined_symbol("C_GetFunctionList")
+        .unwrap()
+        .unwrap()
+        .file_offset;
+    let slot = candidate
+        .plan
+        .add_provisional_get_function_list(plan::ProvisionalGetFunctionList {
+            module: owner,
+            object,
+            object_path: module.path.clone(),
+            file_offset,
+        })
+        .unwrap()
+        .unwrap();
+    candidate.delta.new.push(slot);
+    fixture.child.kill().unwrap();
+    fixture.child.wait().unwrap();
+    let mut session = ScriptedSession::default();
+    let mut additions_allowed = true;
+    engine
+        .apply_candidate(&mut session, candidate, &mut additions_allowed, false, &[])
+        .expect("the aborted apply still returns");
+    let probe = Skipped {
+        subject: CANDIDATE_SUBJECT.into(),
+        reason: CANDIDATE_REASON.into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "a dropped attach target keeps the named mark: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the candidate change is tracked");
+    assert!(!tracked.clean, "a dropped target is never clean");
+    assert!(!tracked.any_proves);
+    assert_eq!(tracked.views.len(), 1);
+    engine.withdraw_exited_race_marks();
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "a dropped target keeps its mark after withdrawal"
+    );
+}
+
+/// Pair 1, stale id with no retained view: without a pin there is no
+/// birth authority, so the mark stays.
+#[test]
+fn candidate_change_for_an_unknown_view_keeps_the_mark() {
+    let mut engine = Engine::empty();
+    let mut candidate = engine
+        .live_candidate(PinnedObjects::empty(), Vec::new(), Vec::new())
+        .expect("an empty candidate builds");
+    candidate.views.insert(ProcessViewId(4242));
+    let mut session = ScriptedSession::default();
+    let mut additions_allowed = true;
+    engine
+        .apply_candidate(&mut session, candidate, &mut additions_allowed, false, &[])
+        .expect("the aborted apply still returns");
+    let probe = Skipped {
+        subject: CANDIDATE_SUBJECT.into(),
+        reason: CANDIDATE_REASON.into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "an unknown stale view files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the candidate change is tracked");
+    assert!(!tracked.complete, "a pinless filing is never complete");
+    assert!(tracked.clean, "an empty delta is clean");
+    assert!(!tracked.any_proves);
+    engine.withdraw_exited_race_marks();
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "a pinless filing keeps its record"
+    );
+}
+
+const LIVE_RECORD_SUBJECT: &str = "live discovery record";
+const LIVE_RECORD_REASON: &str = "a structurally valid private record failed exact live resolution";
+const TERMINAL_RECORD_REASON: &str =
+    "a structurally valid private terminal record failed exact live resolution";
+
+/// Live-record twin, budget stop: an expired batch deadline refuses
+/// the live snapshot, and the capture's limit never withdraws even
+/// beside a proven exit.
+#[test]
+fn live_record_refused_by_deadline_keeps_the_mark() {
+    let (view, _maps, record) = self_export_fixture(ProcessViewId(0));
+    let mut engine = Engine::empty();
+    engine.next_view_id = 1;
+    engine.views.push(view);
+    let mut session = ScriptedSession::default();
+    let mut collect = Engine::collect_discovery_records;
+    engine
+        .apply_discovery_batch_with(
+            &mut session,
+            vec![record],
+            0,
+            true,
+            false,
+            &mut collect,
+            Some(0),
+        )
+        .expect("a refused live snapshot is loss, never a batch error");
+    let probe = Skipped {
+        subject: LIVE_RECORD_SUBJECT.into(),
+        reason: LIVE_RECORD_REASON.into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the deadline refusal files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the live-record loss is tracked");
+    assert!(
+        !tracked.clean,
+        "a budget stop is never clean (the origin test process stays live)"
+    );
+    assert!(tracked.any_proves, "record sites use the ANY rule");
+    engine.withdraw_exited_race_marks();
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "a budget stop keeps its mark"
+    );
+}
+
+/// Pair 5, budget stop: an expired terminal deadline refuses the
+/// retained record, and the capture's limit never withdraws.
+#[test]
+fn terminal_record_refused_by_deadline_keeps_the_mark() {
+    let (mut fixture, mut engine, context, record, mut session) = armed_seed_route(1);
+    engine
+        .begin_terminal_drain(context, Vec::new(), || Ok::<(), anyhow::Error>(()))
+        .unwrap()
+        .unwrap();
+    engine.retain_terminal_batch([record], true, 0).unwrap();
+    let mut collect = Engine::collect_discovery_records;
+    engine
+        .apply_discovery_batch_with(
+            &mut session,
+            Vec::new(),
+            0,
+            true,
+            true,
+            &mut collect,
+            Some(0),
+        )
+        .expect("a refused terminal batch is loss, never an error");
+    let probe = Skipped {
+        subject: LIVE_RECORD_SUBJECT.into(),
+        reason: TERMINAL_RECORD_REASON.into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the terminal deadline refusal files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the terminal-record loss is tracked");
+    assert!(!tracked.clean, "a budget stop is never clean");
+    assert!(tracked.any_proves, "record sites use the ANY rule");
+    // The origin exits after filing: only the budget flag keeps the
+    // record, proving the flag decides rather than liveness.
+    fixture.child.kill().unwrap();
+    fixture.child.wait().unwrap();
+    engine.withdraw_exited_race_marks();
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "a budget stop keeps its mark"
+    );
+}
+
+const MEMBER_SUBJECT: &str = "process view";
+const MEMBER_REASON: &str = "a process in scope could not be retained or scanned before it changed; a provider only that generation mapped was never discovered";
+
+/// Pair 6, retained rescan: a rescan that fails on an exited view
+/// files, and the proven exit withdraws the mark.
+#[test]
+fn unreadable_retained_rescan_for_an_exited_view_withdraws() {
+    let mut fixture = RefreshFairnessFixture::new();
+    let mut failing = e06_spawn_sleeps(1);
+    let id = ProcessViewId(0);
+    let view = ProcessView::open(id, failing[0].pid()).unwrap();
+    failing[0].reap().unwrap();
+    let survivor = ProcessView::open(ProcessViewId(1), fixture.children[0].pid()).unwrap();
+    fixture.engine.views = vec![view, survivor];
+    fixture
+        .engine
+        .scheduler
+        .set_tick_quantum_ns_for_test(u64::MAX);
+    fixture.engine.scheduler.begin_deep_scan_tick(Some(0));
+    let views = BTreeSet::from([id, ProcessViewId(1)]);
+    {
+        let _forced = ForceMemberLiveGuard::set();
+        let (_scans, failed, _, skipped) =
+            fixture
+                .engine
+                .scan_inventory_views(&views, "withdrawal", &mut || Some(0));
+        fixture.engine.counters.object_skips.extend(skipped);
+        assert!(!failed.is_empty(), "the reaped rescan genuinely failed");
+    }
+    let engine = &mut fixture.engine;
+    let probe = Skipped {
+        subject: MEMBER_SUBJECT.into(),
+        reason: MEMBER_REASON.into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the failed rescan files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the rescan failure is tracked");
+    assert!(tracked.complete && tracked.clean);
+    assert!(!tracked.any_proves);
+    engine.withdraw_exited_race_marks();
+    assert!(
+        !engine.counters.object_skips.contains(&probe),
+        "the proven exit withdraws the rescan failure: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// Pair 6, retained rescan refused by the capture deadline: a
+/// budget stop surfaces as its own content skip, never as an
+/// unreadable-member mark, so the pair-6 budget flag has nothing to
+/// do (it stays as defense in depth).
+#[test]
+fn unreadable_retained_rescan_refused_by_deadline_files_no_member_mark() {
+    let mut fixture = RefreshFairnessFixture::new();
+    let live = e06_spawn_sleeps(1);
+    let id = ProcessViewId(7001);
+    let view = ProcessView::open(id, live[0].pid()).unwrap();
+    fixture.engine.views = vec![view];
+    fixture
+        .engine
+        .scheduler
+        .set_tick_quantum_ns_for_test(u64::MAX);
+    fixture.engine.scheduler.begin_deep_scan_tick(Some(0));
+    fixture.engine.budget.set_deadline(Some(1));
+    let (_scans, _failed, _, _) =
+        fixture
+            .engine
+            .scan_inventory_views(&BTreeSet::from([id]), "withdrawal", &mut || Some(0));
+    let engine = &mut fixture.engine;
+    assert!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| { crate::discovery::scan::names_capture_budget_stop(&skip.reason) }),
+        "the deadline took effect: {:?}",
+        engine.counters.object_skips
+    );
+    let probe = Skipped {
+        subject: MEMBER_SUBJECT.into(),
+        reason: MEMBER_REASON.into(),
+    };
+    assert!(
+        !engine.counters.object_skips.contains(&probe),
+        "a budget stop never files a member mark: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        !engine
+            .exit_withdrawals
+            .contains_key(&(probe.subject.clone(), probe.reason.clone())),
+        "a budget stop never tracks a member mark"
+    );
+}
+
+/// Pair 6, refresh scan of a live member whose memory refuses the
+/// scan: init's mappings stay unreadable to an unprivileged observer,
+/// so the allocated view files and the live generation keeps it. (An
+/// open-ok scan failure followed by an exit is the production timing
+/// race itself and has no deterministic driver; the exit decision is
+/// shared with the retained-rescan twin.)
+#[test]
+fn unreadable_refresh_scan_for_a_live_view_keeps_the_mark() {
+    assert_ne!(
+        // SAFETY: geteuid takes no arguments and has no failure mode.
+        unsafe { libc::geteuid() },
+        0,
+        "the init-memory twin needs an unprivileged user"
+    );
+    let (mut engine, dir) = engine_over_cgroup_naming(&[]);
+    engine.max_scan_pids = 8;
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    std::fs::write(dir.path().join("cgroup.procs"), "1\n").unwrap();
+    let mut session = ScriptedSession::default();
+    refresh_inventory_with(&mut engine, &mut session);
+    let probe = Skipped {
+        subject: MEMBER_SUBJECT.into(),
+        reason: MEMBER_REASON.into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the refused refresh scan files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the refresh failure is tracked");
+    assert!(
+        !tracked.complete,
+        "a never-decoded first scan never withdraws"
+    );
+    assert!(!tracked.any_proves);
+    engine.withdraw_exited_race_marks();
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "a live view keeps its refresh failure"
+    );
+}
+
+/// Pair 6, named pid that exited before discovery: the pinless
+/// gap never withdraws.
+#[test]
+fn unreadable_named_exit_before_discovery_keeps_the_mark() {
+    let victim = spawn_execed_sleep();
+    let pid = victim.pid();
+    victim.close();
+    let args = CaptureArgs {
+        track_short_lived: false,
+        verbose: false,
+        quiet: false,
+        kind: crate::cli::Kind::Profile,
+        modules: vec![],
+        exclude_modules: vec![],
+        manifests: vec![],
+        prearm_modules: vec![],
+        forwarding_modules: Vec::new(),
+        hooks: HookRegistry::builtin(),
+        scope: crate::cli::ScopeArg::Pid(pid),
+        metrics: false,
+        counter_mode: None,
+        select_endpoint: None,
+        duration: None,
+        out: None,
+        output_owner: None,
+        out_is_stdout: false,
+        max_events: None,
+        ring_bytes: None,
+        drain_interval: None,
+        max_scan_pids: None,
+        unsafe_requested: false,
+        allow_confined_uretprobe: false,
+        attach_backend: BackendSelection::default(),
+    };
+    let _forced = ForceMemberLiveGuard::set();
+    let mut engine =
+        Engine::discover(&args, &Scope::Pid(pid), None).expect("a named exit still discovers");
+    drop(_forced);
+    let probe = Skipped {
+        subject: MEMBER_SUBJECT.into(),
+        reason: MEMBER_REASON.into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the named exit files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the named exit is tracked");
+    assert!(!tracked.complete, "a pinless filing is never complete");
+    engine.withdraw_exited_race_marks();
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "a pinless filing keeps its record"
+    );
+}
+
+/// Pair 6, initial scan refused for a live member: init's memory
+/// refuses the initial scan too, and the never-decoded first scan
+/// never withdraws.
+#[test]
+fn unreadable_initial_scan_for_a_live_view_keeps_the_mark() {
+    assert_ne!(
+        // SAFETY: geteuid takes no arguments and has no failure mode.
+        unsafe { libc::geteuid() },
+        0,
+        "the init-memory twin needs an unprivileged user"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("cgroup.procs"), "1\n").unwrap();
+    let args = CaptureArgs {
+        track_short_lived: false,
+        verbose: false,
+        quiet: false,
+        kind: crate::cli::Kind::Profile,
+        modules: vec![],
+        exclude_modules: vec![],
+        manifests: vec![],
+        prearm_modules: vec![],
+        forwarding_modules: Vec::new(),
+        hooks: HookRegistry::builtin(),
+        scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
+        metrics: false,
+        counter_mode: None,
+        select_endpoint: None,
+        duration: None,
+        out: None,
+        output_owner: None,
+        out_is_stdout: false,
+        max_events: None,
+        ring_bytes: None,
+        drain_interval: None,
+        max_scan_pids: None,
+        unsafe_requested: false,
+        allow_confined_uretprobe: false,
+        attach_backend: BackendSelection::default(),
+    };
+    let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    let mut engine = Engine::discover(&args, &scope, None).expect("init member discovers");
+    let probe = Skipped {
+        subject: MEMBER_SUBJECT.into(),
+        reason: MEMBER_REASON.into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the refused initial scan files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the initial failure is tracked");
+    assert!(
+        !tracked.complete,
+        "a never-decoded first scan never withdraws"
+    );
+    engine.withdraw_exited_race_marks();
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "a live view keeps its initial failure"
+    );
+}
+
+/// Pair 6, initial open failure: a reaped member fails its initial
+/// open pinlessly and never withdraws.
+#[test]
+fn unreadable_initial_open_failure_keeps_the_mark() {
+    let victim = spawn_execed_sleep();
+    let pid = victim.pid();
+    victim.close();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("cgroup.procs"), format!("{pid}\n")).unwrap();
+    let args = CaptureArgs {
+        track_short_lived: false,
+        verbose: false,
+        quiet: false,
+        kind: crate::cli::Kind::Profile,
+        modules: vec![],
+        exclude_modules: vec![],
+        manifests: vec![],
+        prearm_modules: vec![],
+        forwarding_modules: Vec::new(),
+        hooks: HookRegistry::builtin(),
+        scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
+        metrics: false,
+        counter_mode: None,
+        select_endpoint: None,
+        duration: None,
+        out: None,
+        output_owner: None,
+        out_is_stdout: false,
+        max_events: None,
+        ring_bytes: None,
+        drain_interval: None,
+        max_scan_pids: None,
+        unsafe_requested: false,
+        allow_confined_uretprobe: false,
+        attach_backend: BackendSelection::default(),
+    };
+    let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    let _forced = ForceMemberLiveGuard::set();
+    let mut engine = Engine::discover(&args, &scope, None).expect("dead member discovers");
+    drop(_forced);
+    let probe = Skipped {
+        subject: MEMBER_SUBJECT.into(),
+        reason: MEMBER_REASON.into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the pinless initial open files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the pinless failure is tracked");
+    assert!(!tracked.complete, "a pinless filing is never complete");
+    assert!(!tracked.any_proves);
+    engine.withdraw_exited_race_marks();
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "a pinless filing keeps its record"
+    );
+}
+
+/// Pair 6, pinless open failure: without birth authority the record
+/// never withdraws, however proven the exit is.
+#[test]
+fn unreadable_open_failure_keeps_the_mark() {
+    let victim = spawn_execed_sleep();
+    let pid = victim.pid();
+    victim.close();
+    let (mut engine, dir) = engine_over_cgroup_naming(&[]);
+    engine.max_scan_pids = 8;
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    std::fs::write(dir.path().join("cgroup.procs"), format!("{pid}\n")).unwrap();
+    let mut session = ScriptedSession::default();
+    {
+        let _forced = ForceMemberLiveGuard::set();
+        refresh_inventory_with(&mut engine, &mut session);
+    }
+    let probe = Skipped {
+        subject: MEMBER_SUBJECT.into(),
+        reason: MEMBER_REASON.into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the pinless open failure files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the pinless failure is tracked");
+    assert!(!tracked.complete, "a pinless filing is never complete");
+    assert!(!tracked.any_proves);
+    engine.withdraw_exited_race_marks();
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "a pinless filing keeps its record"
+    );
+}
+
+const LOADER_ARM_SUBJECT: &str = "live loader arming";
+
+/// Loader OrdinaryFailure through a real arm: a locate failure on a
+/// live view files, and the proven exit withdraws the mark.
+#[test]
+fn loader_arm_failure_for_an_exited_view_withdraws() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    engine.fail_next_loader_locate_for_test = true;
+    engine.fail_next_loader_locate_reason_for_test = Some("No such file or directory (os error 2)");
+    let armed = engine.arm_loader_or_partial(
+        0,
+        &mut ScriptedSession::default(),
+        &mut true,
+        &mut PendingViewRetirements::new(),
+    );
+    let _ = armed;
+    let probe = Skipped {
+        subject: LOADER_ARM_SUBJECT.into(),
+        reason: "No such file or directory (os error 2)".into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the failed arm files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the arm failure is tracked");
+    assert!(tracked.complete && tracked.clean);
+    assert!(!tracked.any_proves);
+    child.close();
+    engine.withdraw_exited_race_marks();
+    assert!(
+        !engine.counters.object_skips.contains(&probe),
+        "the proven exit withdraws the arm failure: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// Loader OrdinaryFailure, still live: the failed arm keeps its mark.
+#[test]
+fn loader_arm_failure_for_a_live_view_keeps_the_mark() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    engine.fail_next_loader_locate_for_test = true;
+    engine.fail_next_loader_locate_reason_for_test = Some("No such file or directory (os error 2)");
+    let armed = engine.arm_loader_or_partial(
+        0,
+        &mut ScriptedSession::default(),
+        &mut true,
+        &mut PendingViewRetirements::new(),
+    );
+    let _ = armed;
+    let probe = Skipped {
+        subject: LOADER_ARM_SUBJECT.into(),
+        reason: "No such file or directory (os error 2)".into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the failed arm files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the arm failure is tracked");
+    assert!(tracked.complete && tracked.clean);
+    assert!(!tracked.any_proves);
+    engine.withdraw_exited_race_marks();
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "a live view keeps its arm failure"
+    );
+    child.close();
+}
+
+/// Loader OrdinaryFailure naming a budget stop: the capture's limit
+/// never withdraws, even for an exited view.
+#[test]
+fn loader_arm_failure_naming_a_budget_stop_keeps_the_mark() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    engine.fail_next_loader_locate_for_test = true;
+    engine.fail_next_loader_locate_reason_for_test = Some(SCAN_DEADLINE_REASON);
+    let armed = engine.arm_loader_or_partial(
+        0,
+        &mut ScriptedSession::default(),
+        &mut true,
+        &mut PendingViewRetirements::new(),
+    );
+    let _ = armed;
+    let probe = Skipped {
+        subject: LOADER_ARM_SUBJECT.into(),
+        reason: SCAN_DEADLINE_REASON.into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the budget-stop arm failure files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the budget-stop failure is tracked");
+    assert!(!tracked.clean, "a budget stop is never clean");
+    assert!(!tracked.any_proves);
+    child.close();
+    engine.withdraw_exited_race_marks();
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "a budget stop keeps its mark"
+    );
+}
+
+/// Loader-arm gap helper, exited: the per-step failure withdraws.
+#[test]
+fn loader_arm_gap_for_an_exited_view_withdraws() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    let result = engine.loader_arm_gap(view, "the exact loader mapping could not be pinned");
+    assert!(matches!(result, Ok(false)));
+    let probe = Skipped {
+        subject: LOADER_ARM_SUBJECT.into(),
+        reason: "the exact loader mapping could not be pinned".into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the arm gap files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the arm gap is tracked");
+    assert!(tracked.complete && tracked.clean);
+    assert!(!tracked.any_proves);
+    child.close();
+    engine.withdraw_exited_race_marks();
+    assert!(
+        !engine.counters.object_skips.contains(&probe),
+        "the proven exit withdraws the arm gap: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// Loader-arm gap helper, budget stop: the capture's limit never
+/// withdraws.
+#[test]
+fn loader_arm_gap_naming_a_budget_stop_keeps_the_mark() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    let result = engine.loader_arm_gap(view, WORK_CEILING_REASON);
+    assert!(matches!(result, Ok(false)));
+    let probe = Skipped {
+        subject: LOADER_ARM_SUBJECT.into(),
+        reason: WORK_CEILING_REASON.into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the budget-stop gap files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the budget-stop gap is tracked");
+    assert!(!tracked.clean, "a budget stop is never clean");
+    assert!(!tracked.any_proves);
+    child.close();
+    engine.withdraw_exited_race_marks();
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "a budget stop keeps its mark"
+    );
+}
+
+/// Loader pin skip, per-process refusal: dynamic object-path
+/// subjects are shared with untracked pin and scan paths, so the
+/// record never withdraws even for a proven exit.
+#[test]
+fn loader_pin_skip_refusal_keeps_the_mark() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let reason = "cannot identify process mount namespace: withdrawal probe missing".to_string();
+    engine.inject_loader_pin_skip_for_test = Some(Skipped {
+        subject: "/lib/ld.so".into(),
+        reason: reason.clone(),
+    });
+    let armed = engine.arm_loader_or_partial(
+        0,
+        &mut ScriptedSession::default(),
+        &mut true,
+        &mut PendingViewRetirements::new(),
+    );
+    let _ = armed;
+    let probe = Skipped {
+        subject: "/lib/ld.so".into(),
+        reason: reason.clone(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the pin refusal files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the pin refusal is tracked");
+    assert!(
+        !tracked.complete,
+        "a shared-vocabulary skip never withdraws"
+    );
+    child.close();
+    engine.withdraw_exited_race_marks();
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the proven exit keeps the pin refusal: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// Loader pin skip, not a per-process refusal: an unnormalizable
+/// path never withdraws, whatever exits later.
+#[test]
+fn loader_pin_skip_other_text_keeps_the_mark() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let reason = "target path cannot be normalized; object was not pinned".to_string();
+    engine.inject_loader_pin_skip_for_test = Some(Skipped {
+        subject: "/lib/ld.so".into(),
+        reason: reason.clone(),
+    });
+    let armed = engine.arm_loader_or_partial(
+        0,
+        &mut ScriptedSession::default(),
+        &mut true,
+        &mut PendingViewRetirements::new(),
+    );
+    let _ = armed;
+    let probe = Skipped {
+        subject: "/lib/ld.so".into(),
+        reason: reason.clone(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the other pin skip files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the other pin skip is tracked");
+    assert!(
+        !tracked.complete,
+        "a shared-vocabulary skip never withdraws"
+    );
+    child.close();
+    engine.withdraw_exited_race_marks();
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "a non-refusal keeps its mark"
+    );
+}
+
+/// Generation-change helper, exited: the mark withdraws.
+#[test]
+fn generation_change_for_an_exited_view_withdraws() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    engine.mark_generation_change(view, "live loader arming", "withdrawal generation probe");
+    let probe = Skipped {
+        subject: "live loader arming".into(),
+        reason: "withdrawal generation probe".into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the generation change files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the generation change is tracked");
+    assert!(tracked.complete && tracked.clean);
+    assert!(!tracked.any_proves);
+    child.close();
+    engine.withdraw_exited_race_marks();
+    assert!(
+        !engine.counters.object_skips.contains(&probe),
+        "the proven exit withdraws the generation change: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// Generation-change helper, unknown view: without a retained pin
+/// there is no birth authority, so the mark stays.
+#[test]
+fn generation_change_for_an_unknown_view_keeps_the_mark() {
+    let mut engine = Engine::empty();
+    engine.mark_generation_change(
+        ProcessViewId(4242),
+        "live loader arming",
+        "withdrawal generation probe",
+    );
+    let probe = Skipped {
+        subject: "live loader arming".into(),
+        reason: "withdrawal generation probe".into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the generation change files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the generation change is tracked");
+    assert!(!tracked.complete, "a pinless filing is never complete");
+    engine.withdraw_exited_race_marks();
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "a pinless filing keeps its record"
+    );
+}
+
+/// Generation-change helper, live: the mark stays.
+#[test]
+fn generation_change_for_a_live_view_keeps_the_mark() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    engine.mark_generation_change(view, "live loader arming", "withdrawal generation probe");
+    let probe = Skipped {
+        subject: "live loader arming".into(),
+        reason: "withdrawal generation probe".into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the generation change files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the generation change is tracked");
+    assert!(tracked.complete && tracked.clean);
+    assert!(!tracked.any_proves);
+    engine.withdraw_exited_race_marks();
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "a live view keeps its generation change"
+    );
+    child.close();
+}
+
+/// Pins, not ids, decide: a reused view id withdraws only when every
+/// generation behind it proved its exit.
+#[test]
+fn exit_withdrawal_reused_id_needs_every_generation_proven() {
+    let (first, mut engine, id) = withdrawal_engine();
+    let second = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    wait_sleep_child_settled(second.pid());
+    let (subject, reason) = ("live discovery generation", "withdrawal reuse probe");
+    publish_exit_race_record(&mut engine, subject, reason);
+    let first_pin = engine.views[0].retained_pin_arc().clone();
+    engine.track_exit_withdrawal(
+        subject,
+        reason,
+        std::slice::from_ref(&first_pin),
+        true,
+        false,
+    );
+    let successor = ProcessView::open(id, second.pid()).unwrap();
+    let successor_pin = successor.retained_pin_arc().clone();
+    engine.track_exit_withdrawal(
+        subject,
+        reason,
+        std::slice::from_ref(&successor_pin),
+        true,
+        false,
+    );
+    first.close();
+    engine.withdraw_exited_race_marks();
+    assert!(
+        exit_race_record_published(&mut engine, subject, reason),
+        "the live successor keeps a reused id"
+    );
+    second.close();
+    engine.withdraw_exited_race_marks();
+    assert!(
+        !exit_race_record_published(&mut engine, subject, reason),
+        "every proven generation withdraws a reused id: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+const PREFLIGHT_SUBJECT: &str = "live inventory generation";
+const PREFLIGHT_REASON: &str =
+    "an exact retained or newly opened process generation changed during inventory preflight";
+const POST_RETIREMENT_REASON: &str =
+    "an exact retained or newly opened process generation changed during post-retirement preflight";
+
+/// Pair 2 through real refresh ticks: an admitted view lost inside
+/// the preflight files, and the proven exit withdraws the mark.
+#[test]
+fn preflight_loss_on_a_retained_view_withdraws_after_exit() {
+    let victim = spawn_execed_sleep();
+    let pid = victim.pid();
+    let extra = spawn_execed_sleep();
+    let fresh = extra.pid();
+    let (mut engine, dir) = engine_over_cgroup_naming(&[]);
+    engine.max_scan_pids = 8;
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    let mut session = ScriptedSession::default();
+    std::fs::write(dir.path().join("cgroup.procs"), format!("{pid}\n")).unwrap();
+    refresh_inventory_with(&mut engine, &mut session);
+    assert!(
+        engine.views.iter().any(|view| view.pid() == pid),
+        "tick 1 admits the newcomer"
+    );
+    // Tick 2 joins a live newcomer (so the tick takes the full path,
+    // not the unchanged fast path) and loses the admitted view.
+    std::fs::write(dir.path().join("cgroup.procs"), format!("{pid}\n{fresh}\n")).unwrap();
+    // Dead child, but exit unproven at the preflight (the production
+    // pidfd-not-ready window): the scripted probe fakes only the
+    // filing-time verdict, while withdrawal uses the real pin. An
+    // empty script falls through to the live pin, so the retirement
+    // below still proves the real exit.
+    engine
+        .pin_probe_script
+        .borrow_mut()
+        .extend([PinProbeAnswer::Exited(Ok(false))]);
+    session.lose_generations_at_preflight([Some(pid)]);
+    refresh_inventory_with(&mut engine, &mut session);
+    assert!(
+        engine.pin_probe_script.borrow().is_empty(),
+        "the preflight consumed its scripted exit probe"
+    );
+    let probe = Skipped {
+        subject: PREFLIGHT_SUBJECT.into(),
+        reason: PREFLIGHT_REASON.into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the retained loss files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the preflight loss is tracked");
+    assert!(tracked.complete && tracked.clean);
+    assert!(!tracked.any_proves);
+    assert_eq!(tracked.views.len(), 1);
+    engine.withdraw_exited_race_marks();
+    assert!(
+        !engine.counters.object_skips.contains(&probe),
+        "the proven exit withdraws the preflight loss: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// Pair 2, lost before admission: a newcomer killed inside the
+/// preflight was never retained, so no exit explains it and the mark
+/// stays.
+#[test]
+fn preflight_loss_before_admission_keeps_the_mark() {
+    let victim = spawn_execed_sleep();
+    let pid = victim.pid();
+    let (mut engine, dir) = engine_over_cgroup_naming(&[]);
+    engine.max_scan_pids = 8;
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    let mut session = ScriptedSession::default();
+    std::fs::write(dir.path().join("cgroup.procs"), format!("{pid}\n")).unwrap();
+    session.lose_generations_at_preflight([Some(pid)]);
+    refresh_inventory_with(&mut engine, &mut session);
+    let probe = Skipped {
+        subject: PREFLIGHT_SUBJECT.into(),
+        reason: PREFLIGHT_REASON.into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the newcomer loss files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the newcomer loss is tracked");
+    assert!(
+        !tracked.clean,
+        "a never-retained stale set is never clean: {:?}",
+        tracked.views.len()
+    );
+    assert!(
+        tracked.views.is_empty(),
+        "nothing retained, nothing tracked"
+    );
+    assert!(!tracked.any_proves);
+    engine.withdraw_exited_race_marks();
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "an unretained loss keeps its mark"
+    );
+}
+
+/// Pair 3 through real refresh ticks: an admitted view lost inside
+/// the post-retirement preflight files, and the proven exit
+/// withdraws the mark.
+#[test]
+fn post_retirement_loss_on_a_retained_view_withdraws_after_exit() {
+    let victim = spawn_execed_sleep();
+    let pid = victim.pid();
+    let newcomer = spawn_execed_sleep();
+    let fresh = newcomer.pid();
+    let (mut engine, dir) = engine_over_cgroup_naming(&[]);
+    engine.max_scan_pids = 8;
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    let mut session = ScriptedSession::default();
+    std::fs::write(dir.path().join("cgroup.procs"), format!("{pid}\n")).unwrap();
+    refresh_inventory_with(&mut engine, &mut session);
+    assert!(
+        engine.views.iter().any(|view| view.pid() == pid),
+        "tick 1 admits the victim"
+    );
+    std::fs::write(dir.path().join("cgroup.procs"), format!("{pid}\n{fresh}\n")).unwrap();
+    // Dead child, but exit unproven at the second preflight (the
+    // first preflight makes no exit probes: its stale set is empty).
+    engine
+        .pin_probe_script
+        .borrow_mut()
+        .extend([PinProbeAnswer::Exited(Ok(false))]);
+    session.lose_generations_at_preflight([None, Some(pid)]);
+    refresh_inventory_with(&mut engine, &mut session);
+    assert!(
+        engine.pin_probe_script.borrow().is_empty(),
+        "the post-retirement preflight consumed its scripted exit probe"
+    );
+    let probe = Skipped {
+        subject: PREFLIGHT_SUBJECT.into(),
+        reason: POST_RETIREMENT_REASON.into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the retained post-retirement loss files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the post-retirement loss is tracked");
+    assert!(tracked.complete && tracked.clean);
+    assert!(!tracked.any_proves);
+    engine.withdraw_exited_race_marks();
+    assert!(
+        !engine.counters.object_skips.contains(&probe),
+        "the proven exit withdraws the post-retirement loss: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// The shared retained-only check is ALL, not ANY: one unretained
+/// stale view poisons the set, and an empty stale set is vacuously
+/// clean.
+#[test]
+fn preflight_retained_check_needs_every_stale_view_retained() {
+    let retained = BTreeSet::from([ProcessViewId(1)]);
+    assert!(preflight_stale_fully_retained(
+        &BTreeSet::from([ProcessViewId(1)]),
+        &retained
+    ));
+    assert!(!preflight_stale_fully_retained(
+        &BTreeSet::from([ProcessViewId(1), ProcessViewId(2)]),
+        &retained
+    ));
+    assert!(!preflight_stale_fully_retained(
+        &BTreeSet::from([ProcessViewId(2)]),
+        &retained
+    ));
+    assert!(preflight_stale_fully_retained(
+        &BTreeSet::new(),
+        &BTreeSet::new()
+    ));
+}
+
+/// Pair 3, lost before admission: a newcomer killed inside the
+/// post-retirement preflight was never retained, so the mark stays.
+#[test]
+fn post_retirement_loss_before_admission_keeps_the_mark() {
+    let victim = spawn_execed_sleep();
+    let pid = victim.pid();
+    let (mut engine, dir) = engine_over_cgroup_naming(&[]);
+    engine.max_scan_pids = 8;
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    let mut session = ScriptedSession::default();
+    std::fs::write(dir.path().join("cgroup.procs"), format!("{pid}\n")).unwrap();
+    session.lose_generations_at_preflight([None, Some(pid)]);
+    refresh_inventory_with(&mut engine, &mut session);
+    let probe = Skipped {
+        subject: PREFLIGHT_SUBJECT.into(),
+        reason: POST_RETIREMENT_REASON.into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the newcomer post-retirement loss files: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the newcomer loss is tracked");
+    assert!(!tracked.clean, "a never-retained stale set is never clean");
+    assert!(
+        tracked.views.is_empty(),
+        "nothing retained, nothing tracked"
+    );
+    assert!(!tracked.any_proves);
+    engine.withdraw_exited_race_marks();
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "an unretained post-retirement loss keeps its mark"
+    );
+}
+
+/// The terminal hook: capture end withdraws a proven exit-race
+/// mark through the production settle path, not just the direct
+/// unit call.
+#[test]
+fn settle_terminal_drain_withdraws_a_proven_exit_race_mark() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    let mut pending = PendingViewRetirements::new();
+    engine.queue_retirement(view, RetirementCause::GenerationLost, &mut pending);
+    let probe = Skipped {
+        subject: STALE_DEFERRAL_SUBJECT.into(),
+        reason: STALE_DEFERRAL_REASON.into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the live stale report defers: {:?}",
+        engine.counters.object_skips
+    );
+    child.close();
+    engine.settle_terminal_drain();
+    assert!(
+        !engine.counters.object_skips.contains(&probe),
+        "capture end withdraws the proven exit: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        !engine.plan.skipped.contains(&probe),
+        "capture end scrubs the published plan copy too: {:?}",
+        engine.plan.skipped
+    );
+}
+
+/// Pair 4, view already gone: without a retained pin there is no
+/// birth authority, so the mark stays however the pids churn.
+#[test]
+fn stale_deferral_for_a_released_view_keeps_the_mark() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    engine.views.clear();
+    let mut pending = PendingViewRetirements::new();
+    engine.queue_retirement(view, RetirementCause::GenerationLost, &mut pending);
+    let probe = Skipped {
+        subject: STALE_DEFERRAL_SUBJECT.into(),
+        reason: STALE_DEFERRAL_REASON.into(),
+    };
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "the unprovable report defers: {:?}",
+        engine.counters.object_skips
+    );
+    let tracked = engine
+        .exit_withdrawals
+        .get(&(probe.subject.clone(), probe.reason.clone()))
+        .expect("the deferral is tracked");
+    assert!(!tracked.complete, "a pinless filing is never complete");
+    child.close();
+    engine.withdraw_exited_race_marks();
+    assert!(
+        engine.counters.object_skips.contains(&probe),
+        "a pinless filing keeps its record"
     );
 }

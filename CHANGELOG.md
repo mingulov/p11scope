@@ -230,6 +230,12 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- Captures no longer keep mid-flight, loader-arm and record-resolution
+  gap rows for processes that provably exited: a mark filed while its
+  view's exit was unproven is withdrawn at capture end when the view's
+  own pin proves the exit (pidfd or start-time identity, reuse-safe).
+  Marks for live or unprovable generations, dropped attach targets,
+  capture-wide budget stops, and never-decoded first scans all stay.
 - The observer caps glibc allocator arenas at startup, so long quiet
   runs no longer grow RSS through unbounded arena creation; the cap
   does nothing on the shipped musl build, which has no arenas.

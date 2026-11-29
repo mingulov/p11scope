@@ -398,13 +398,27 @@ def diff_snapshot(source):
                 "operations": None,
                 "semantic_labels": {},
             }
+        unbound = copy.deepcopy(row["unbound_use"])
+        if isinstance(unbound, dict):
+            # Snapshot projection, mirroring the producer (verified
+            # against live diff bytes and input.rs): the device pair
+            # re-encodes to one integer and identity arbitration rows
+            # are dropped. The exact kdev encoding is irrelevant here;
+            # the double keeps shape validity with the minor number.
+            for executable in unbound.get("executables", []):
+                dev = executable.get("dev", {})
+                executable["dev"] = (
+                    dev.get("minor") if isinstance(dev, dict) else dev
+                )
+                executable.pop("identity_ambiguous", None)
+                executable.pop("identity_candidates", None)
         modules.append({
             "paths": list(row["paths"]),
             "identity": copy.deepcopy(row["identity"]),
             "admission": copy.deepcopy(row["admission"]),
             "lifecycle": row["lifecycle"],
             "unloaded_observed": row["unloaded_observed"],
-            "unbound_use": copy.deepcopy(row["unbound_use"]),
+            "unbound_use": unbound,
             "departed_use": pool_departed,
         })
     edges = []
@@ -3687,6 +3701,12 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
             "in_flight", "observation",
         }
         allowlist_assigns = {"EXACT_ENTRIES_KEYS", "EXACT_COVERAGE_KEYS"}
+        # report_usage_totals is the ruling-ordered exception: raw
+        # per-report accounting (not measured comparison) must read
+        # entries/count outside child_usage. Narrow to exactly those
+        # two words; any other usage word there still fails.
+        totals_reader = "report_usage_totals"
+        totals_words = {"entries", "count"}
         offenders = []
 
         def is_allowlist_assign(node):
@@ -3710,6 +3730,10 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
                     and isinstance(child.value, str)
                     and child.value in forbidden
                     and func != "child_usage"
+                    and not (
+                        func == totals_reader
+                        and child.value in totals_words
+                    )
                 ):
                     offenders.append(
                         (func or "<module>", child.lineno, child.value))
@@ -4392,6 +4416,7 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
                 "inventory_reports_typed",
                 "ledgers_typed",
                 "admission_parity",
+                "usage_totals",
                 "cbom_reads_old",
                 "cbom_old_typed",
                 "diff_old_old_zero",
@@ -4430,9 +4455,17 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
         unexpected["modules"][0]["departed_use"]["semantics"]["labels"] = {
             "zzz_new": 1
         }
-        removed = self.harness.good_new_doc()
-        for row in removed["callers"]:
-            del row["app_hint"]
+        # b1_no_removed now fires only on schema-withdrawn paths and
+        # unknown reason labels (occurrence omission passes by ruling),
+        # so the control forges a label the schema leaves open: strict
+        # passes it, the unknown-leaf rule refuses it.
+        forged_old = self.harness.good_old_doc()
+        forged_unbound = self._unbound_use_section(entries=5)
+        forged_unbound["reasons"] = {"bogus_label_xyz": 1}
+        forged_old["modules"][0]["unbound_use"] = forged_unbound
+        forged_new = self.harness.good_new_doc()
+        for edge in forged_new["edges"]:
+            edge["entries"]["count"] = 49
         old_departed = self.harness.good_old_doc()
         old_departed["modules"][0]["departed_use"] = None
         # Known-bad control: v0.7.1 accounts all ten ledger children while
@@ -4477,7 +4510,8 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
             ("diff_typed", {"fault": "diff-new-sparse"}),
             ("diff_churn_lifecycle", {"fault": "diff-new-lifecycle"}),
             ("inventory_reports_typed", {"bad_schema_path": True}),
-            ("b1_no_removed", {"new_doc": removed}),
+            ("b1_no_removed", {"old_doc": forged_old,
+                                  "new_doc": forged_new}),
             ("b1_all_present", {"new_doc": missing_b1}),
             ("b1_exact", {"new_doc": unexpected}),
             ("b1_old_absent", {"old_doc": old_departed}),

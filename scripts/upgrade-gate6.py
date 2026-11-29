@@ -502,23 +502,35 @@ def evaluate_b1_delta(old_keys, new_keys, vocabularies, schema072,
                     schema071=None, *, new_values) -> dict:
     """Evaluate the typed B1 key delta in both directions.
 
-    Structural paths compare by occurrence; new-only structural keys
-    pass only from the shipped v0.7.2 schema (declared path and type,
-    no v0.7.1 type conflict), never from a pinned list; every value
-    at a new-only path must additionally match the declared type at
-    exact value-type level (branch exactness stays delegated to the
-    strict validator, which runs first). Reason leaves compare by
-    vocabulary membership. An old
-    leaf outside the v0.7.2 vocabulary is a removal when v0.7.1 has
-    it, else unknown (forged input or a derivation gap: fails
-    closed, never silently passes). A new leaf outside the v0.7.2
-    vocabulary is unexpected. Timing-only absence passes silently.
-    new_values must cover every consulted path (fail closed on a
-    programmer-skipped map, never silently uncompared).
+    Structural paths compare by occurrence, gated by the candidate
+    schema in both directions; new-only structural keys pass only
+    from the shipped v0.7.2 schema (declared path and type, no v0.7.1
+    type conflict), never from a pinned list; every value at a
+    new-only path must additionally match the declared type at exact
+    value-type level (branch exactness stays delegated to the strict
+    validator, which runs first). An old-only path the schema still
+    declares is occurrence absence, not removal. Reason leaves
+    compare by vocabulary membership. An old leaf outside the v0.7.2
+    vocabulary is a removal when v0.7.1 has it, else unknown (forged
+    input or a derivation gap: fails closed, never silently passes).
+    A new leaf outside the v0.7.2 vocabulary is unexpected.
+    Timing-only absence passes silently. new_values must cover every
+    consulted path (fail closed on a programmer-skipped map, never
+    silently uncompared).
     """
     old_struct, old_leaves = split_reason_keys(set(old_keys))
     new_struct, new_leaves = split_reason_keys(set(new_keys))
-    removed = set(old_struct - new_struct)
+    # Removed is a schema check: an old-only path counts only when the
+    # candidate schema no longer declares it. A path the schema still
+    # allows but this run omits (an occurrence-driven optional subtree)
+    # is not removal; loss itself is caught attribution-aware by the
+    # usage_totals check. The v0.7.1 schema leg stays vacuous (no tag
+    # file); only the candidate declaration decides here.
+    removed = set()
+    for path in sorted(old_struct - new_struct):
+        allowed, _ = schema_allows_new_key(path, schema072, None)
+        if not allowed:
+            removed.add(path)
     removed_unknown = set()
     old_vocab = vocabularies.get("v071", {})
     new_vocab = vocabularies.get("v072", {})
@@ -941,6 +953,51 @@ def _usage_desc(tier: str, measured: bool, count) -> str:
     if count is None:
         return f"{tier}-measured"
     return f"{tier}-measured({count})"
+
+
+def _usage_count(value) -> int:
+    """One observed-use count: genuine JSON integers only, else 0."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return 0
+
+
+def report_usage_totals(document: dict) -> dict:
+    """Observed-use accounting for one report: attributed row counts +
+    departed-counted aggregate + unbound entries (missing/non-integer
+    reads 0; the strict validator ahead of this already typed them).
+
+    Raw accounting on purpose, independent of measured-ness: rows the
+    observer could not attribute still carry their counts here, so a
+    shortfall against the other build means use vanished somewhere,
+    not merely unattributed.
+    """
+    attributed = 0
+    for edge in document.get("edges", []):
+        if not isinstance(edge, dict):
+            continue
+        entries = edge.get("entries", {})
+        if isinstance(entries, dict):
+            attributed += _usage_count(entries.get("count"))
+    departed = 0
+    unbound = 0
+    for module in document.get("modules", []):
+        if not isinstance(module, dict):
+            continue
+        departed_section = module.get("departed_use", {})
+        if isinstance(departed_section, dict):
+            entries = departed_section.get("entries", {})
+            if isinstance(entries, dict):
+                departed += _usage_count(entries.get("count"))
+        unbound_section = module.get("unbound_use", {})
+        if isinstance(unbound_section, dict):
+            unbound += _usage_count(unbound_section.get("entries"))
+    return {
+        "attributed": attributed,
+        "departed": departed,
+        "unbound": unbound,
+        "total": attributed + departed + unbound,
+    }
 
 
 def admission_parity(old: dict, new: dict, old_ledger: dict,
@@ -1529,6 +1586,27 @@ def run_gate(args, workdir: Path, result: dict) -> int:
         old, new, old_ledger, new_ledger, post_stop=True)
     result["notes"]["admission"] = parity_extra
     check(result, "admission_parity", parity_ok, parity_detail)
+
+    # 1c. Attribution-aware loss tripwire: both captures ran the same
+    # workload (ledgers above), so the new total observed use must
+    # cover the old total; use that merely moved facets (unbound to
+    # attributed or departed) still counts. A shortfall fails by name.
+    old_totals = report_usage_totals(old)
+    new_totals = report_usage_totals(new)
+    result["notes"]["usage_totals"] = {"old": old_totals, "new": new_totals}
+    check(
+        result,
+        "usage_totals",
+        new_totals["total"] >= old_totals["total"],
+        f"old_total={old_totals['total']} "
+        f"(attributed={old_totals['attributed']} "
+        f"departed={old_totals['departed']} "
+        f"unbound={old_totals['unbound']}) "
+        f"new_total={new_totals['total']} "
+        f"(attributed={new_totals['attributed']} "
+        f"departed={new_totals['departed']} "
+        f"unbound={new_totals['unbound']})",
+    )
 
     # 2. B1: departed_use delta is exactly B1 plus schema-declared
     # keys, nothing else, and every pinned B1 key is present in the new

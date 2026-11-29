@@ -126,20 +126,19 @@ pub(crate) struct LoaderContext {
     state: LoaderContextState,
     pub(crate) was_attached: bool,
     pub(crate) earliest_hit_ns: Option<u64>,
-    /// This incarnation's start (userspace monotonic clock, same
-    /// timebase as record hook clocks), set only when reusing a
-    /// retired slot: the hit boundary rejects records predating it,
-    /// so a retired incarnation's in-flight records can never
-    /// validate against (or corrupt the clock of) the slot's new
-    /// incarnation. First incarnations (`None`) predate no records
-    /// and take every timestamp the other checks admit. Two known
-    /// windows, both open: the stamp reads `CLOCK_MONOTONIC` while
-    /// records carry BPF kernel ktime, which diverge under a time
-    /// namespace with a nonzero monotonic offset (the exit/clock
-    /// comparability guard in `attach::clock_origins_comparable`
-    /// is not consulted here); and the stamp is taken at preflight
-    /// but installed at prepare, so a hook firing between the two
-    /// with matching identity validates against the new life.
+    /// This incarnation's start in the host timebase (the BPF
+    /// ktime the records carry: [`host_monotonic_ns`] translates
+    /// the observer's timens monotonic offset out of its
+    /// `CLOCK_MONOTONIC` reading, and reuse fails closed when the
+    /// offset is unknown), set only when reusing a retired slot:
+    /// the hit boundary rejects records predating it, so a retired
+    /// incarnation's in-flight records can never validate against
+    /// (or corrupt the clock of) the slot's new incarnation. First
+    /// incarnations (`None`) predate no records and take every
+    /// timestamp the other checks admit. One known window stays
+    /// open: the stamp is taken at preflight but installed at
+    /// prepare, so a hook firing between the two with matching
+    /// identity validates against the new life.
     pub(crate) incarnation_start_ns: Option<u64>,
 }
 
@@ -153,6 +152,80 @@ impl PreparedLoaderContext {
     pub(crate) fn cookie(&self) -> u64 {
         self.context.cookie
     }
+}
+
+/// The observer's monotonic reading translated into the host
+/// timebase the BPF hook timestamps (`bpf_ktime_get_ns`) carry:
+/// `CLOCK_MONOTONIC` inside a time namespace reads host time plus
+/// that namespace's monotonic offset, so the offset from
+/// `/proc/self/timens_offsets` subtracts back out. Unknown in
+/// every shape that cannot prove the offset: missing timens
+/// files, a process that has not entered its children's namespace
+/// (the offsets file then names the children's offset, not its
+/// own), a malformed or duplicated monotonic line, a failed clock
+/// read, or a translation outside the host clock's range. Callers
+/// fail closed on `None`.
+fn host_monotonic_ns_with(
+    active: Option<&std::path::PathBuf>,
+    children: Option<&std::path::PathBuf>,
+    offsets: Option<&str>,
+    clock_ns: Option<u64>,
+) -> Option<u64> {
+    let (Some(active), Some(children), Some(offsets), Some(clock_ns)) =
+        (active, children, offsets, clock_ns)
+    else {
+        return None;
+    };
+    if active != children {
+        return None;
+    }
+    let offset_ns = monotonic_timens_offset_ns(offsets)?;
+    u64::try_from(i128::from(clock_ns) - offset_ns).ok()
+}
+
+/// The one monotonic offset in a `timens_offsets` body, in
+/// nanoseconds: exactly one `monotonic <sec> <nsec>` line with no
+/// extra fields and a sub-second field inside one second (either
+/// sign, as the kernel prints it). Anything else is unknown.
+fn monotonic_timens_offset_ns(offsets: &str) -> Option<i128> {
+    let mut monotonic = None;
+    for line in offsets.lines() {
+        let mut fields = line.split_whitespace();
+        if fields.next() != Some("monotonic") {
+            continue;
+        }
+        if monotonic.is_some() {
+            return None;
+        }
+        let (Some(sec), Some(nsec)) = (fields.next(), fields.next()) else {
+            return None;
+        };
+        if fields.next().is_some() {
+            return None;
+        }
+        let (Ok(sec), Ok(nsec)) = (sec.parse::<i64>(), nsec.parse::<i64>()) else {
+            return None;
+        };
+        if !(-1_000_000_000..1_000_000_000).contains(&nsec) {
+            return None;
+        }
+        monotonic = Some(i128::from(sec) * 1_000_000_000 + i128::from(nsec));
+    }
+    monotonic
+}
+
+/// [`host_monotonic_ns_with`] over this process's own timens files
+/// and clock: the production reuse-stamp source.
+fn host_monotonic_ns() -> Option<u64> {
+    let active = std::fs::read_link("/proc/self/ns/time").ok();
+    let children = std::fs::read_link("/proc/self/ns/time_for_children").ok();
+    let offsets = std::fs::read_to_string("/proc/self/timens_offsets").ok();
+    host_monotonic_ns_with(
+        active.as_ref(),
+        children.as_ref(),
+        offsets.as_deref(),
+        monotonic_ns(),
+    )
 }
 
 pub(crate) struct LoaderRegistry {
@@ -169,6 +242,9 @@ pub(crate) struct LoaderRegistry {
     high_water: usize,
     discovery_truncated: u64,
     context_failures: u64,
+    /// The reuse-stamp source, in the host timebase. Production
+    /// is [`host_monotonic_ns`]; tests inject translated stamps.
+    host_stamp: fn() -> Option<u64>,
     #[cfg(test)]
     attempt_ledger: std::cell::RefCell<AttemptLedger>,
 }
@@ -187,6 +263,7 @@ impl Default for LoaderRegistry {
             high_water: 0,
             discovery_truncated: 0,
             context_failures: 0,
+            host_stamp: host_monotonic_ns,
             #[cfg(test)]
             attempt_ledger: std::cell::RefCell::new(AttemptLedger::default()),
         }
@@ -252,13 +329,17 @@ impl LoaderRegistry {
         // incarnations predate no records. Every slot below the
         // high-water mark is a prior life — removed (`None`) no less
         // than tombstoned — while fresh ids land exactly on it, so
-        // the mark itself is the reuse test. Without a readable clock
-        // a reuse cannot be stamped, so staleness would be unverifiable:
-        // fail closed instead of arming an unprovable slot.
+        // the mark itself is the reuse test. The stamp is read in
+        // the host timebase the records carry; without a provable
+        // host reading (a failed clock or an unknown timens offset)
+        // staleness would be unverifiable, so the reuse fails closed
+        // instead of arming an unprovable slot.
         let reusing_retired = index < self.high_water;
         let incarnation_start_ns = if reusing_retired {
-            Some(monotonic_ns().ok_or_else(|| {
-                "monotonic clock read failed; the loader incarnation cannot be stamped".to_string()
+            Some((self.host_stamp)().ok_or_else(|| {
+                "host monotonic clock unavailable (time-namespace offset unknown); \
+                 the loader incarnation cannot be stamped"
+                    .to_string()
             })?)
         } else {
             None
@@ -1184,6 +1265,189 @@ mod tests {
         registry.remove(ids[0]).unwrap();
         let reused = prepare(&mut registry, spec(None));
         assert_eq!(reused.get(), 1);
+    }
+
+    /// The reuse stamp is read in the host (BPF ktime) timebase:
+    /// a timens monotonic offset translates out of the userspace
+    /// clock, and every unknown-offset shape fails closed.
+    #[test]
+    fn loader_host_stamp_translates_the_timens_offset_and_fails_closed() {
+        let ns = std::path::PathBuf::from("time:[4026531840]");
+        let other = std::path::PathBuf::from("time:[4026532000]");
+        // Zero offset: the userspace clock already is the host clock.
+        assert_eq!(
+            host_monotonic_ns_with(
+                Some(&ns),
+                Some(&ns),
+                Some("monotonic 0 0\nboottime 0 0\n"),
+                Some(500),
+            ),
+            Some(500)
+        );
+        // Positive offset (container clock ahead of the host):
+        // 200 s of timens time is 100 s of host time.
+        assert_eq!(
+            host_monotonic_ns_with(
+                Some(&ns),
+                Some(&ns),
+                Some("monotonic 100 0\nboottime 0 0\n"),
+                Some(200_000_000_000),
+            ),
+            Some(100_000_000_000)
+        );
+        // Negative offset: 100 s of timens time is 150 s of host time.
+        assert_eq!(
+            host_monotonic_ns_with(
+                Some(&ns),
+                Some(&ns),
+                Some("monotonic -50 0\nboottime 0 0\n"),
+                Some(100_000_000_000),
+            ),
+            Some(150_000_000_000)
+        );
+        // Sub-second offsets translate exactly.
+        assert_eq!(
+            host_monotonic_ns_with(
+                Some(&ns),
+                Some(&ns),
+                Some("monotonic 1 500000000\n"),
+                Some(2_000_000_000),
+            ),
+            Some(500_000_000)
+        );
+        for (active, children, offsets, clock) in [
+            // No timens files at all: the offset is unknown.
+            (None, None, None, Some(500)),
+            // The process has not entered its children's namespace:
+            // the file names the children's offset, not its own.
+            (
+                Some(&ns),
+                Some(&other),
+                Some("monotonic 0 0\n"),
+                Some(500),
+            ),
+            // Unreadable or malformed offsets.
+            (Some(&ns), Some(&ns), None, Some(500)),
+            (Some(&ns), Some(&ns), Some("boottime 0 0\n"), Some(500)),
+            (
+                Some(&ns),
+                Some(&ns),
+                Some("monotonic 0 0\nmonotonic 0 0\n"),
+                Some(500),
+            ),
+            (
+                Some(&ns),
+                Some(&ns),
+                Some("monotonic 0 0 extra\n"),
+                Some(500),
+            ),
+            (
+                Some(&ns),
+                Some(&ns),
+                Some("monotonic x 0\n"),
+                Some(500),
+            ),
+            (
+                Some(&ns),
+                Some(&ns),
+                Some("monotonic 0 1000000000\n"),
+                Some(500),
+            ),
+            // The clock itself failed, or the translation leaves
+            // the host clock's range.
+            (Some(&ns), Some(&ns), Some("monotonic 0 0\n"), None),
+            (
+                Some(&ns),
+                Some(&ns),
+                Some("monotonic 100 0\n"),
+                Some(500),
+            ),
+        ] {
+            assert_eq!(
+                host_monotonic_ns_with(active, children, offsets, clock),
+                None,
+                "offsets {offsets:?} must fail closed"
+            );
+        }
+    }
+
+    /// With a nonzero timens offset the recycled incarnation stamps
+    /// host time, so the stale-record fence compares one timebase:
+    /// the old life's record (host time before the stamp) refuses
+    /// and the new life's record (at the stamp) validates. The
+    /// injected stamp is the translated host value for a +100 s
+    /// offset, far below any real monotonic reading, so equality
+    /// also proves the registry stamps through the host source.
+    #[test]
+    fn loader_reuse_stamp_uses_the_host_timebase_under_a_timens_offset() {
+        let mut registry = LoaderRegistry::default();
+        assert!(
+            std::ptr::fn_addr_eq(
+                registry.host_stamp,
+                host_monotonic_ns as fn() -> Option<u64>
+            ),
+            "production reuse stamps through the host-timebase source"
+        );
+        registry.host_stamp = || Some(100_000_000_000);
+        for _ in 0..MAX_LOADER_CONTEXTS {
+            let id = prepare(&mut registry, spec(None));
+            registry.mark_attached(id).unwrap();
+        }
+        let first = LoaderContextId(1);
+        registry.tombstone(first).unwrap();
+        let reused = prepare(&mut registry, spec(None));
+        assert_eq!(reused.get(), first.get());
+        assert_eq!(
+            registry.context(reused).unwrap().incarnation_start_ns,
+            Some(100_000_000_000)
+        );
+        registry.mark_attached(reused).unwrap();
+        assert!(
+            registry
+                .validate_hit(
+                    reused.case_id(),
+                    ProcessViewId(7),
+                    PinnedObjectId(9),
+                    &mapping(),
+                    0x4000_0100,
+                    100_000_000_000 - 1,
+                )
+                .is_err(),
+            "a record one host nanosecond before the stamp is stale"
+        );
+        registry
+            .validate_hit(
+                reused.case_id(),
+                ProcessViewId(7),
+                PinnedObjectId(9),
+                &mapping(),
+                0x4000_0100,
+                100_000_000_000,
+            )
+            .unwrap();
+    }
+
+    /// An unknown timens offset fails closed: slots never recycle,
+    /// while fresh arms (which need no stamp) still succeed.
+    #[test]
+    fn loader_reuse_refuses_when_the_host_stamp_is_unknown() {
+        let mut registry = LoaderRegistry::default();
+        registry.host_stamp = || None;
+        // Fresh arms never stamp, so the unknown offset costs nothing.
+        let first = prepare(&mut registry, spec(None));
+        registry.mark_attached(first).unwrap();
+        for _ in 1..MAX_LOADER_CONTEXTS {
+            let id = prepare(&mut registry, spec(None));
+            registry.mark_attached(id).unwrap();
+        }
+        registry.tombstone(first).unwrap();
+        let error = registry.preflight(spec(None)).unwrap_err();
+        assert!(error.contains("cannot be stamped"), "{error}");
+        assert_eq!(
+            registry.context(first).unwrap().state,
+            LoaderContextState::Tombstoned,
+            "the refused reuse leaves the retired slot untouched"
+        );
     }
 
     #[test]

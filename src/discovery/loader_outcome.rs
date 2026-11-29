@@ -346,6 +346,12 @@ pub(crate) enum AuthorityMismatch {
     /// non-resolution is a layout fact about the target, never an
     /// observer failure.
     MappingAmbiguous,
+    /// The post-scan re-proof succeeded but disagrees with the pre-scan
+    /// proof: two successful proofs against different target states, so
+    /// the binding provably moved mid-scan and the scan observed a
+    /// superseded generation. Silent like every mismatch; the scan's
+    /// evidence is dropped (it describes the wrong generation).
+    StaleAuthority,
 }
 
 #[cfg(test)]

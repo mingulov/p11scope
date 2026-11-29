@@ -1031,6 +1031,13 @@ impl ProcessView {
         self.pin.still_the_same()
     }
 
+    /// Tri-state generation sameness of this view's original process (see
+    /// [`PidPin::generation_sameness`]): authority re-proof's generation
+    /// check, where `Unknown` fails per-process instead of mismatching.
+    pub(crate) fn generation_sameness(&self) -> GenerationProof {
+        self.pin.generation_sameness()
+    }
+
     pub(crate) fn original_exited(&self) -> Result<bool, String> {
         self.pin.original_exited()
     }
@@ -1292,9 +1299,10 @@ pub(crate) fn start_time_pinned_process_view_for_test(
     Ok(view)
 }
 
-/// Test-only observer for live generation probes (`PidPin::still_the_same`:
-/// one pidfd poll, or one `/proc/<pid>/stat` read on the fallback pin), so
-/// twins can count the probes a code path issues.
+/// Test-only observer for live generation probes
+/// (`PidPin::generation_sameness`: one pidfd poll, or one
+/// `/proc/<pid>/stat` read on the fallback pin), so twins can count the
+/// probes a code path issues.
 #[cfg(test)]
 pub(crate) mod generation_probe_test {
     use std::cell::Cell;
@@ -1313,10 +1321,11 @@ pub(crate) mod generation_probe_test {
     }
 }
 
-/// A metered generation probe's verdict: the original process is still
-/// the same, it provably exited or its pid was reused, or the probe
-/// proved nothing (an error, an interrupted call, an unpinned start
-/// time). Unknown never creates resume state and never retires it.
+/// A generation probe's verdict, metered or direct: the original
+/// process is still the same, it provably exited or its pid was reused,
+/// or the probe proved nothing (an error, an interrupted call, an
+/// unpinned start time). Unknown never creates resume state and never
+/// retires it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GenerationProof {
     Current,
@@ -2008,13 +2017,27 @@ impl PidPin {
         self.start_time
     }
 
-    /// False when the process exited or the pid was reused since `open`.
+    /// False when the process exited, the pid was reused, or the
+    /// generation could not be proven since `open`.
     pub fn still_the_same(&self) -> bool {
+        matches!(self.generation_sameness(), GenerationProof::Current)
+    }
+
+    /// Tri-state generation sameness without a metered admission: one
+    /// pidfd poll, or one `/proc/<pid>/stat` start-time comparison on the
+    /// fallback pin. A failed read is [`GenerationProof::Unknown`], never
+    /// a change; [`still_the_same`](Self::still_the_same) is the bool
+    /// projection (`Current` only). Authority re-proof uses this so an
+    /// unproven generation fails per-process instead of mismatching the
+    /// loader pin. (The old bool compared `None == None` for a fallback
+    /// pin with no retained start time over a dead pid and answered
+    /// "same"; the tri-state answers `Unknown` there.)
+    pub(crate) fn generation_sameness(&self) -> GenerationProof {
         #[cfg(test)]
         generation_probe_test::probe();
         match &self.pidfd {
-            Some(fd) => pidfd_still_same_with(|| pidfd_ready(fd)),
-            None => process_start_time(self.pid).ok() == self.start_time,
+            Some(fd) => pidfd_generation_with(|| pidfd_ready(fd)),
+            None => proc_generation_with(self.start_time, process_start_time(self.pid)),
         }
     }
 
@@ -2114,8 +2137,26 @@ impl PidPin {
     }
 }
 
-fn pidfd_still_same_with(ready: impl FnOnce() -> io::Result<bool>) -> bool {
-    matches!(ready(), Ok(false))
+/// The pidfd arm of [`PidPin::generation_sameness`]: a readable pidfd
+/// proves the exit, an unreadable one proves nothing.
+fn pidfd_generation_with(ready: impl FnOnce() -> io::Result<bool>) -> GenerationProof {
+    match ready() {
+        Ok(false) => GenerationProof::Current,
+        Ok(true) => GenerationProof::Changed,
+        Err(_) => GenerationProof::Unknown,
+    }
+}
+
+/// The `/proc` fallback arm of [`PidPin::generation_sameness`]: the
+/// current start time compared with the retained one. An unreadable
+/// `/proc` entry is [`GenerationProof::Unknown`] even with no retained
+/// start time (never the old `None == None` "same").
+fn proc_generation_with(retained: Option<u64>, current: io::Result<u64>) -> GenerationProof {
+    match current {
+        Ok(now) if Some(now) == retained => GenerationProof::Current,
+        Ok(_) => GenerationProof::Changed,
+        Err(_) => GenerationProof::Unknown,
+    }
 }
 
 fn pidfd_exited_with(ready: impl FnOnce() -> io::Result<bool>) -> io::Result<bool> {
@@ -2808,11 +2849,67 @@ mod tests {
     /// would authorize a process generation whose identity could not be verified.
     #[test]
     fn a_pidfd_poll_error_is_never_generation_evidence() {
-        assert!(pidfd_still_same_with(|| Ok(false)));
-        assert!(!pidfd_still_same_with(|| Ok(true)));
-        assert!(!pidfd_still_same_with(|| {
-            Err(io::Error::from(io::ErrorKind::Interrupted))
-        }));
+        assert_eq!(
+            pidfd_generation_with(|| Ok(false)),
+            GenerationProof::Current
+        );
+        assert_eq!(pidfd_generation_with(|| Ok(true)), GenerationProof::Changed);
+        assert_eq!(
+            pidfd_generation_with(|| Err(io::Error::from(io::ErrorKind::Interrupted))),
+            GenerationProof::Unknown
+        );
+    }
+
+    /// The `/proc` fallback mapping: only an equal start time is
+    /// `Current`; an unreadable entry is `Unknown` even with no retained
+    /// start time (the old bool answered "same" there via `None == None`).
+    #[test]
+    fn proc_fallback_maps_unreadable_start_time_to_unknown() {
+        assert_eq!(
+            proc_generation_with(Some(7), Ok(7)),
+            GenerationProof::Current
+        );
+        assert_eq!(
+            proc_generation_with(Some(7), Ok(8)),
+            GenerationProof::Changed
+        );
+        assert_eq!(proc_generation_with(None, Ok(8)), GenerationProof::Changed);
+        let missing = || Err(io::Error::from(io::ErrorKind::NotFound));
+        assert_eq!(
+            proc_generation_with(Some(7), missing()),
+            GenerationProof::Unknown
+        );
+        assert_eq!(
+            proc_generation_with(None, missing()),
+            GenerationProof::Unknown
+        );
+    }
+
+    /// End to end over a real child: a pidfd pin reads `Current` while
+    /// the child lives and `Changed` once it is reaped. The fallback arm
+    /// reads `Current` for the live test process with its real start
+    /// time, `Changed` for a wrong one, and `Unknown` over a pid that can
+    /// never exist (an unreadable `/proc` entry proves no generation; the
+    /// reaped-pid shape stays with the pidfd-denial helper phases, which
+    /// control the lifecycle instead of racing pid reuse).
+    #[test]
+    fn generation_sameness_tracks_a_live_child_and_an_unreadable_proc_entry() {
+        let (pin, mut child) = live_pin_and_child();
+        assert_eq!(pin.generation_sameness(), GenerationProof::Current);
+        assert!(pin.still_the_same());
+        child.0.kill().expect("stop the child");
+        child.0.wait().expect("reap the child");
+        assert_eq!(pin.generation_sameness(), GenerationProof::Changed);
+        assert!(!pin.still_the_same());
+
+        let own = std::process::id();
+        let own_start = process_start_time(own).expect("the test process start time");
+        let current = PidPin::test_pidfd_fallback(own, Some(own_start));
+        assert_eq!(current.generation_sameness(), GenerationProof::Current);
+        let wrong_start = PidPin::test_pidfd_fallback(own, Some(u64::MAX));
+        assert_eq!(wrong_start.generation_sameness(), GenerationProof::Changed);
+        let unallocated = PidPin::test_pidfd_fallback(1_000_000_000, Some(1));
+        assert_eq!(unallocated.generation_sameness(), GenerationProof::Unknown);
     }
 
     #[test]
@@ -4101,6 +4198,7 @@ int main(int argc, char **argv) {
             );
             assert_eq!(view.pin.start_time, Some(start));
             assert!(view.still_the_same());
+            assert_eq!(view.generation_sameness(), GenerationProof::Current);
             assert_eq!(view.original_exited(), Ok(false));
             assert_eq!(
                 view.original_generation_state(),
@@ -4121,6 +4219,11 @@ int main(int argc, char **argv) {
             assert!(process_is_zombie(target), "the parent killed the target");
             assert_eq!(process_start_time(target).ok(), Some(start));
             assert!(view.still_the_same());
+            assert_eq!(
+                view.generation_sameness(),
+                GenerationProof::Current,
+                "the fallback cannot tell a zombie from its live generation"
+            );
             assert_eq!(view.original_exited(), Ok(false));
             assert_eq!(
                 view.original_generation_state(),
@@ -4142,16 +4245,28 @@ int main(int argc, char **argv) {
                         view.original_generation_state(),
                         Ok(OriginalGenerationState::Exited)
                     );
+                    assert_eq!(
+                        view.generation_sameness(),
+                        GenerationProof::Unknown,
+                        "an unreadable /proc entry proves no generation"
+                    );
                     assert!(
                         PidPin::open(target).is_err(),
                         "no pidfd and no /proc entry leaves nothing to pin"
                     );
                 }
                 // A new process took the PID between reap and this check.
-                Ok(current) if current != start => assert_eq!(
-                    view.original_generation_state(),
-                    Ok(OriginalGenerationState::Reused)
-                ),
+                Ok(current) if current != start => {
+                    assert_eq!(
+                        view.original_generation_state(),
+                        Ok(OriginalGenerationState::Reused)
+                    );
+                    assert_eq!(
+                        view.generation_sameness(),
+                        GenerationProof::Changed,
+                        "a reused pid is a proven generation change"
+                    );
+                }
                 other => panic!("the reaped target's /proc identity persisted: {other:?}"),
             }
             assert_fallback_has_no_signal_authority(&view.pin);

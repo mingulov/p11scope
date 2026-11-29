@@ -1228,14 +1228,20 @@ class SinkProof:
                 else:
                     state[("stack", pointer[1], int(match[1])//8)] = \
                         ("candidate", source[1], source[2], 32)
-        if self.effect_start and ("atomic" in text or "xchg" in text or text.startswith("lock ")):
-            match = ATOMIC_POINTER.search(text) or EXCHANGE_POINTER.search(text)
-            pointer = address(before, *match.groups()[1:]) if match else None
+        mem = _transfer_mem_write(text)
+        if self.effect_start and mem is not None and mem[0] in ("atomic", "unknown"):
+            if mem[0] == "atomic":
+                _kind, _width, base, sign, offset, _dst = mem
+                pointer = address(before, base, sign, offset)
+            else:
+                base, pointer = None, None
             # As for plain stores: a map helper's result is disjoint from the
             # BPF frame, so a non-fetch counter add through it (loss evidence)
             # cannot touch a saved sink. Fetch forms also write a register.
-            counter = (text.startswith("lock ") and match is not None and pointer is None
-                       and before.get("r" + match[2], (None,))[0] == "result")
+            # The lock-prefix check is a family predicate inside a
+            # classifier-gated branch, not write dispatch.
+            counter = (text.startswith("lock ") and pointer is None
+                       and base is not None and before.get("r" + base, (None,))[0] == "result")
             require(counter or (pointer and pointer[0] == "stack" and -512 <= pointer[1] < 0),
                     error("unsupported callee memory footprint"))
         if pc in self.dispatches:
@@ -1923,7 +1929,8 @@ class _ClosedEffectsProof(SinkProof):
         text, target = consumer.text[pc], consumer.calls.get(pc)
         error = lambda reason: consumer.label(pc) + ": closed callee " + reason
         require(pc not in consumer.maps, error("memory map relocation"))
-        require(not ("atomic" in text or "xchg" in text or text.startswith("lock ")),
+        mem = _transfer_mem_write(text)
+        require(mem is None or mem[0] not in ("atomic", "unknown"),
                 error("memory atomic footprint"))
         memory = LOAD.fullmatch(text) or STORE.fullmatch(text)
         if memory:

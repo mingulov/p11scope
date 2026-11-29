@@ -1034,6 +1034,33 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                     "r10": ("stack", 0),
                     ("retired",): True, ("settled",): True}, proof)
 
+    def test_sink_proof_atomic_gate_refuses_unproven(self):
+        # The SinkProof atomic gate routes through the
+        # classifier: an atomic through a base that is
+        # neither the frame nor a result refuses.
+        proof = CHECKER["SinkProof"](8, 0, True, ("owned", 7, 0))
+        proof.effect_start = ("owned", 7, 0)
+        made = store_consumer(
+            "Consumer", "lock *(u64 *)(r1 + 0x0) += r2")
+        before = {"r1": ("constant", 0), "r2": ("constant", 1)}
+        with self.assertRaisesRegex(
+                RuntimeError, "unsupported callee memory footprint"):
+            proof.transfer(made, 1, before, {})
+
+    def test_closed_effects_proof_refuses_atomics(self):
+        # Twins: the closed-effects gate refuses atomic
+        # spellings via the classifier and accepts a plain
+        # register move.
+        proof = CHECKER["_ClosedEffectsProof"]({}, frozenset())
+        made = store_consumer(
+            "Consumer", "lock *(u64 *)(r1 + 0x0) += r2")
+        with self.assertRaisesRegex(
+                RuntimeError, "memory atomic footprint"):
+            proof.transfer(made, 1, {"r1": ("stack", -8),
+                                     "r2": ("constant", 1)}, {})
+        made = store_consumer("Consumer", "r9 = 0x0")
+        proof.transfer(made, 1, {}, {})
+
     def test_proof_mode_flow_clears_after_facts(self):
         # The proof-mode flow table is live only during
         # facts(): it must be None afterwards. A bare

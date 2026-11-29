@@ -55263,7 +55263,11 @@ int main(void) {
     #[test]
     fn note_extend_receipt_names_the_info_lane_gap() {
         let mut scene = CaptureScene::new(2);
-        let before = scene.coordinator.registry.staged_scope_gaps_for_test().len();
+        let before = scene
+            .coordinator
+            .registry
+            .staged_scope_gaps_for_test()
+            .len();
         scene.coordinator.note_extend_receipt(
             &ExtendReceipt {
                 info_lane_unavailable: 2,
@@ -55280,12 +55284,15 @@ int main(void) {
         assert_eq!(subject, "provider info");
         assert!(reason.contains("p11_info_return"), "{reason}");
         assert!(reason.contains("2 info endpoint(s)"), "{reason}");
-        scene.coordinator.note_extend_receipt(
-            &ExtendReceipt::default(),
-            ReceiptKind::Pass,
-        );
+        scene
+            .coordinator
+            .note_extend_receipt(&ExtendReceipt::default(), ReceiptKind::Pass);
         assert_eq!(
-            scene.coordinator.registry.staged_scope_gaps_for_test().len(),
+            scene
+                .coordinator
+                .registry
+                .staged_scope_gaps_for_test()
+                .len(),
             before + 1,
             "an empty receipt stages no second gap"
         );

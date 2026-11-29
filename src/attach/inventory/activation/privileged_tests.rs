@@ -10500,7 +10500,8 @@ fn system_gate(ia32: bool) -> Result<()> {
         .map_err(anyhow::Error::msg)?;
     phase("targets", started);
     let started = Instant::now();
-    let prepared = PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles, true)?;
+    let prepared =
+        PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles, true)?;
     phase("prepare", started);
     let started = Instant::now();
     let mut ids = OwnedIds::prepared(&prepared)?;
@@ -11293,7 +11294,8 @@ fn privileged_inventory_retirement_controlled_churn() -> Result<()> {
         std::env::var("P11SCOPE_I3A_RETIREMENT_NONCE")?,
     )?;
     let fixture = OwnedFixture::build(false)?;
-    let prepared = PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles, true)?;
+    let prepared =
+        PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles, true)?;
     let mut ids = OwnedIds::prepared(&prepared)?;
     let mut active = prepared
         .activate(fixture.targets()?)
@@ -11399,7 +11401,8 @@ fn privileged_inventory_retirement_controlled_churn() -> Result<()> {
 #[ignore = "parent-owned BPF lane; bounded owned calls overlap producer stop, no quiescence claim"]
 fn privileged_inventory_activation_stop_with_owned_calls_in_progress() -> Result<()> {
     let fixture = OwnedFixture::build(false)?;
-    let prepared = PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles, true)?;
+    let prepared =
+        PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles, true)?;
     let mut ids = OwnedIds::prepared(&prepared)?;
     let mut active = prepared
         .activate(fixture.targets()?)
@@ -11496,7 +11499,8 @@ fn privileged_inventory_activation_cgroup_separates_owned_callers() -> Result<()
 fn privileged_inventory_activation_failure_preserves_usage_and_releases_resources() -> Result<()> {
     let fixture = OwnedFixture::build(false)?;
     let mut caller = fixture.spawn()?;
-    let prepared = PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles, true)?;
+    let prepared =
+        PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles, true)?;
     let mut ids = OwnedIds::prepared(&prepared)?;
     let mut ordinal = 0;
     let result = prepared.activate_inner(fixture.targets()?, |_| {
@@ -12233,7 +12237,8 @@ fn privileged_classic_pid_scope_forced_multi_names_the_target_or_refuses_lp64() 
 #[cfg(not(feature = "stub-object-attributes"))]
 #[ignore = "root-owned BPF lane; real INFO_START rows scrubbed on the loaded Inventory object"]
 fn info_stop_scrubs_real_info_start_and_leaves_the_map_empty() -> Result<()> {
-    let mut prepared = PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles, true)?;
+    let mut prepared =
+        PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles, true)?;
     {
         let mut table: HashMap<_, [u8; 16], [u8; 32]> =
             HashMap::try_from(prepared.ebpf.map_mut("INFO_START").context("INFO_START")?)?;

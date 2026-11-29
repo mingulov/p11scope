@@ -2465,9 +2465,7 @@ fn open_info_drain(state: &mut InventoryState) {
         match OwnedInfoDrain::for_session(&state.prepared.ebpf) {
             Ok(drain) => state.info = Some(drain),
             Err(error) => {
-                state.info_gap = Some(format!(
-                    "provider-info ring failed to open: {error:#}"
-                ));
+                state.info_gap = Some(format!("provider-info ring failed to open: {error:#}"));
             }
         }
     }

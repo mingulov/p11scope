@@ -24,7 +24,13 @@ fn prepare(scope: CaptureScope) -> Result<InventoryCapture> {
 }
 
 fn prepare_on(scope: CaptureScope, backend: AttachBackend) -> Result<InventoryCapture> {
-    InventoryCapture::prepare(scope, budget(N), caller_budget(budget(N), 64)?, backend, true)
+    InventoryCapture::prepare(
+        scope,
+        budget(N),
+        caller_budget(budget(N), 64)?,
+        backend,
+        true,
+    )
 }
 
 fn read_window() -> ReadWindow {

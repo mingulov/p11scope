@@ -3216,7 +3216,10 @@ fn the_multi_fd_preflight_needs_the_group_bound_not_n() {
         if n == 8192 {
             assert_eq!(
                 (singles, multi),
-                (8192 + overhead + FD_RESERVE, MULTI_LINK_BOUND + overhead + FD_RESERVE)
+                (
+                    8192 + overhead + FD_RESERVE,
+                    MULTI_LINK_BOUND + overhead + FD_RESERVE
+                )
             );
         }
     }

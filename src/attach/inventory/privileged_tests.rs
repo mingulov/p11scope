@@ -203,7 +203,8 @@ fn privileged_inventory_preparation_loads_runtime_capacity_and_zero_links() -> R
             crate::scope::cgroup(std::path::Path::new("/sys/fs/cgroup"))?,
         ];
         for scope in scopes {
-            let prepared = PreparedInventory::prepare(scope, budget(n), AttachBackend::Singles, true)?;
+            let prepared =
+                PreparedInventory::prepare(scope, budget(n), AttachBackend::Singles, true)?;
             let ids = inspect_prepared(&prepared)?;
             drop(prepared);
             ids.wait_for_release(None)?;
@@ -215,7 +216,8 @@ fn privileged_inventory_preparation_loads_runtime_capacity_and_zero_links() -> R
 #[test]
 #[ignore = "requires privileged BPF and a kernel supporting the selected multi load backend"]
 fn privileged_inventory_preparation_loads_multi_without_links() -> Result<()> {
-    let prepared = PreparedInventory::prepare(Scope::System, budget(576), AttachBackend::Multi, true)?;
+    let prepared =
+        PreparedInventory::prepare(Scope::System, budget(576), AttachBackend::Multi, true)?;
     let ids = inspect_prepared(&prepared)?;
     drop(prepared);
     ids.wait_for_release(None)
@@ -254,7 +256,9 @@ fn privileged_inventory_preparation_without_provider_info_loads_only_usage_progr
     // INFO reader (`info_produced` reads `None` exactly then),
     // while the lifecycle roots attach normally.
     let active = prepared
-        .activate_roots(super::activation::InventoryTargets::for_capture(budget(576)))
+        .activate_roots(super::activation::InventoryTargets::for_capture(budget(
+            576,
+        )))
         .map_err(|error| anyhow::anyhow!("{error}"))?;
     anyhow::ensure!(
         active.state().info_produced().is_none() && active.state().info_gap().is_none(),
@@ -300,7 +304,9 @@ fn privileged_inventory_preparation_info_load_failure_degrades_only_the_info_lan
     let mut ids = OwnedIds::default();
     ids.observe(&prepared.ebpf)?;
     let active = prepared
-        .activate_roots(super::activation::InventoryTargets::for_capture(budget(576)))
+        .activate_roots(super::activation::InventoryTargets::for_capture(budget(
+            576,
+        )))
         .map_err(|error| anyhow::anyhow!("{error}"))?;
     anyhow::ensure!(
         active.state().info_produced().is_none(),

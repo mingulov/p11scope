@@ -774,6 +774,18 @@ class TestCentralCallWriteEffects(unittest.TestCase):
         self.assertEqual(
             owned({"r1": ("map", "START")}, "call 0x3"), "unknown")
 
+    def test_join_drops_map_disagreement(self):
+        # The flow stash reads site r1 mid-run; soundness needs
+        # map disagreement (and map-vs-absent) to join toward
+        # dropped, never map to map, so manufacture stops and
+        # downstream readers re-queue against the final table.
+        join = CHECKER["join_fact"]
+        self.assertIsNone(join(("map", "EVIDENCE"), ("map", "START")))
+        self.assertIsNone(join(("map", "EVIDENCE"), None))
+        self.assertIsNone(join(None, ("map", "EVIDENCE")))
+        self.assertEqual(join(("map", "EVIDENCE"), ("map", "EVIDENCE")),
+                         ("map", "EVIDENCE"))
+
     def test_flow_stash_clears_after_facts(self):
         # The flow table is live only during facts(): a stale
         # table must never clean a later direct transfer.
@@ -939,7 +951,8 @@ class TestSingleCallEffectPath(unittest.TestCase):
             "_helper_write_effects", "_buffer_write_effects",
             "_may_hold_owned", "forget_owned", "forget_stack",
             "forget_event_slot", "escape_inventory",
-            "_slot_may_hold_value",
+            "_slot_may_hold_value", "_owned_write_effect",
+            "_flow_result_clean", "_before_result_clean",
         }
         watched = {"addr", "fact", "pointer", "row", "token", "base",
                    "word", "value", "ref", "left", "right", "key"}

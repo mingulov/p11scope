@@ -17030,12 +17030,14 @@ fn churned_workers_share_one_file_proof_and_count_calls_with_named_gaps() {
     assert_eq!(due.len(), 1, "only the exiting worker's scan is due");
     let mut additions_allowed = true;
     let mut pending_views = PendingViewRetirements::new();
-    engine.service_pending_loader_scans(
-        due,
-        &mut session,
-        &mut additions_allowed,
-        &mut pending_views,
-    );
+    engine
+        .service_pending_loader_scans(
+            due,
+            &mut session,
+            &mut additions_allowed,
+            &mut pending_views,
+        )
+        .unwrap();
     assert!(
         !engine
             .pending_loader_scans
@@ -31891,12 +31893,14 @@ fn exit_ended_loader_scan_counts_exit_only_on_fallback_after_exit() {
     let due: BTreeSet<PendingLoaderScanKey> = engine.pending_loader_scans.keys().copied().collect();
     let mut additions_allowed = true;
     let mut pending_views = PendingViewRetirements::new();
-    engine.service_pending_loader_scans(
-        due,
-        &mut session,
-        &mut additions_allowed,
-        &mut pending_views,
-    );
+    engine
+        .service_pending_loader_scans(
+            due,
+            &mut session,
+            &mut additions_allowed,
+            &mut pending_views,
+        )
+        .unwrap();
 
     assert!(engine.pending_loader_scans.is_empty());
     assert!(engine.retirement_intents.is_empty());
@@ -31913,6 +31917,37 @@ fn exit_ended_loader_scan_counts_exit_only_on_fallback_after_exit() {
         skip.subject == "live loader memory discovery"
             && skip.reason.contains("expected process exit")
     }));
+}
+
+/// Fallback fatal arm (fix2): an unmarked build failure inside the fallback
+/// service stays a typed fatal (never degrades to a gap). Mirrors the
+/// catch-up fatal test; the fallback `Err(Fatal) -> return Err` arm has no
+/// other behavioral pin.
+#[test]
+fn loader_fallback_internal_failure_stays_typed_fatal() {
+    let (_fixture, mut engine, _context, mut record, mut session) = armed_seed_route(1);
+    record.announced_count = 1;
+    apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
+    assert_eq!(engine.pending_loader_scans.len(), 1);
+    engine.fail_next_live_candidate_for_test = true;
+    engine.fail_next_live_candidate_reason_for_test =
+        Some("admission policy changed during capture");
+    let due: BTreeSet<PendingLoaderScanKey> = engine.pending_loader_scans.keys().copied().collect();
+    let mut additions_allowed = true;
+    let mut pending_views = PendingViewRetirements::new();
+    let error = engine
+        .service_pending_loader_scans(
+            due,
+            &mut session,
+            &mut additions_allowed,
+            &mut pending_views,
+        )
+        .map_err(anyhow::Error::from)
+        .expect_err("an internal fallback failure stays fatal");
+    assert!(
+        format!("{error:#}").contains("observer-fatal[classify_loader_step_error]"),
+        "the typed fatal names its site: {error:#}"
+    );
 }
 
 /// Route 1 (ruling 23:52): a fallback scan failure with exit unproven
@@ -32037,39 +32072,361 @@ fn fallback_scan_failure_without_exit_proof_stays_loss() {
     );
 }
 
-/// Mechanical choke pin (ruling 22:15): the deferred fallback service is
-/// infallible — its signature returns a plain outcome (no `Result`, so a
-/// `?` past it fails to compile), and its body contains no `return Err`
-/// (every scan failure degrades to a counted gap inside). A new fatal
-/// path past the choke fails this test (and, for `?`, the build).
+/// Mechanical boundary pin (fix2, design item 4): the per-process /
+/// observer-fatal split is closed by construction, and this test fails on
+/// any drift:
+/// (A) every named per-process root returns a typed error (`ObserverFatal`
+/// or `LoaderStepError`), never the general error type — a new `?` on an
+/// untyped error past a root fails the build;
+/// (B) `ObserverFatal` is constructed only at allowlisted sites (every
+/// `new`/`internal` call passes a literal site from the list; anything
+/// else — including a new call with a new literal — fails);
+/// (C) `into_inner` (fatal -> anyhow) occurs only in the three finish
+/// functions, so the batch channel never silently untypes a fatal;
+/// (D) named batch functions call no untyped per-process helper directly
+/// (a new direct `read_maps`/`apply_candidate`/… `?` in batch code would
+/// reach the loop mistagged — it fails here instead);
+/// (E) the capture loop exit (`finish_capture_loop`, `capture_tick_with`)
+/// accepts only the observer-fatal type.
+/// (F) the batch record arm (`dispatch_one_queued_record`) re-raises typed
+/// fatals (never a per-record gap) and settles everything else with its
+/// existing fail + generation check + counted gap.
 #[test]
-fn deferred_fallback_service_is_infallible() {
-    let source = include_str!("engine.rs");
-    let service = source
-        .split_once("    fn service_pending_loader_scans(")
-        .unwrap()
-        .1
-        .split_once("    /// Arms kernel file-open learning for system scope")
-        .unwrap()
-        .0;
-    let signature = service.split_once('{').unwrap().0;
+fn typed_per_process_boundary_is_mechanical() {
+    let engine = include_str!("engine.rs");
+    let run = include_str!("../run.rs");
+
+    // (A) per-process roots return typed errors only.
+    for name in [
+        "process_validated_loader_scan",
+        "service_pending_loader_scans",
+        "service_loader_arm_scans",
+        "process_loader_record",
+        "process_export_record",
+        "process_selection_lowering",
+        "apply_lowered_module",
+        "apply_unowned_publication",
+        "apply_pinned_lowered_module",
+    ] {
+        let start = engine
+            .find(&format!("    fn {name}("))
+            .unwrap_or_else(|| panic!("root {name} exists"));
+        let signature = engine[start..].split_once('{').unwrap().0;
+        assert!(
+            signature.contains("ObserverFatal") || signature.contains("LoaderStepError"),
+            "root {name} returns a typed error: {signature}"
+        );
+        assert!(
+            !signature.contains("anyhow"),
+            "root {name} never names the general error type: {signature}"
+        );
+    }
+    // (E) the loop exit accepts only the observer-fatal type.
+    let finish = run
+        .find("fn finish_capture_loop(")
+        .map(|start| run[start..].split_once('{').unwrap().0)
+        .unwrap();
     assert!(
-        !signature.contains("Result<"),
-        "the choke returns a plain outcome, never Result: {signature}"
+        finish.contains("Result<CaptureEnd, ObserverFatal>"),
+        "the loop exit takes only ObserverFatal: {finish}"
+    );
+    let tick = run
+        .find("fn capture_tick_with<")
+        .map(|start| run[start..].split_once('{').unwrap().0)
+        .unwrap();
+    assert!(
+        tick.matches("ObserverFatal").count() >= 6,
+        "every tick closure bound plus the return is typed: {tick}"
+    );
+
+    // (D) batch functions call no untyped per-process helper directly.
+    const UNTYPED_HELPERS: &[&str] = &[
+        "Self::read_maps(",
+        "index_maps_or_refuse(",
+        "pin_lowered_module(",
+        "live_candidate_with_events(",
+        "apply_candidate(",
+        "lower_export_record(",
+        "lower_heap_publication_record(",
+        "lower_publication_record(",
+        "pin_scanned_view_objects",
+    ];
+    for name in [
+        "dispatch_discovery_record",
+        "dispatch_one_queued_record",
+        "process_discovery_records",
+        "apply_discovery_batch_inner",
+        "apply_discovery_batch",
+        "apply_discovery_batch_with",
+        "drain_discovery_from",
+        "drain_discovery",
+        "collect_frame_discovery",
+        "refresh_inventory",
+        "retire_loader_contexts",
+        "continue_terminal_batch",
+        "publish_batch_tail",
+        "begin_discovery_batch",
+    ] {
+        let body = fn_body(
+            engine,
+            name,
+            &["    fn ", "    pub fn ", "    pub(crate) fn ", "\nfn "],
+        );
+        for helper in UNTYPED_HELPERS {
+            assert!(
+                !body.contains(helper),
+                "batch fn {name} calls no untyped helper {helper} directly"
+            );
+        }
+    }
+
+    // (B) the observer-fatal constructor allowlist over every source file.
+    const ALLOWLIST: &[&str] = &[
+        "classify_loader_step_error",
+        "process_validated_loader_scan",
+        "process_selection_lowering",
+        "loop:discovery-pass",
+        "loop:end-decision",
+        "loop:drain-events",
+        "loop:snapshot",
+        "loop:pin-check",
+        "loop:stdout",
+        "loop:drain-rounds",
+        "loop:trace-output",
+        "loop:trace-tick",
+        "loop:trace-loss",
+        "run:open-stdout",
+        "run:create-trace-output",
+        "run:load-mech-shapes",
+        "run:emit-trace-header",
+        "test",
+    ];
+    let mut lift_param_exempt = 0;
+    for (path, text) in rust_sources() {
+        // This test's own body names the markers as strings; cut it out so
+        // the scan never matches itself. The end anchor is assembled at
+        // runtime so this very search cannot self-match its own literal.
+        let text = if path.ends_with("src/discovery/engine_tests.rs") {
+            let start = text
+                .find("fn typed_per_process_boundary_is_mechanical(")
+                .unwrap();
+            let anchor: String = ["fn fn", "_body<"].concat();
+            let end = text.find(&anchor).unwrap();
+            format!("{}{}", &text[..start], &text[end..])
+        } else {
+            text
+        };
+        let text = text.as_str();
+        // `Self::` markers only resolve to `ObserverFatal` inside its own
+        // file; everywhere else `Self::new` builds other types.
+        let markers: &[&str] = if path.ends_with("src/observer_fatal.rs") {
+            &[
+                "ObserverFatal::new(",
+                "ObserverFatal::internal(",
+                "Self::new(",
+                "Self::internal(",
+            ]
+        } else {
+            &["ObserverFatal::new(", "ObserverFatal::internal("]
+        };
+        for marker in markers {
+            let mut rest = text;
+            while let Some(at) = rest.find(marker) {
+                let after = rest[at + marker.len()..].trim_start();
+                if let Some(arg) = after.strip_prefix('"') {
+                    let site = arg.split_once('"').expect("site literal ends").0;
+                    assert!(
+                        ALLOWLIST.contains(&site),
+                        "allowlisted fatal site only ({path}): {site}"
+                    );
+                    assert!(
+                        site != "test" || path.ends_with("src/observer_fatal.rs"),
+                        "the test site lives only in observer_fatal.rs ({path})"
+                    );
+                } else if after.starts_with("site, error)")
+                    && path.ends_with("src/observer_fatal.rs")
+                {
+                    // `lift_loop_error` forwards its (literal, allowlisted by
+                    // the caller scan below) site parameter.
+                    lift_param_exempt += 1;
+                } else {
+                    panic!("fatal construction takes a literal site ({path}): {marker}...");
+                }
+                rest = after;
+            }
+        }
+        // `lift_loop_error` callers pass literal allowlisted sites (skip the
+        // definition itself, whose parameter is named `site`).
+        let mut rest = text;
+        while let Some(at) = rest.find("lift_loop_error(") {
+            let after = &rest[at + "lift_loop_error(".len()..];
+            if after.starts_with("site: ") {
+                rest = after;
+                continue;
+            }
+            let site = after
+                .strip_prefix('"')
+                .and_then(|arg| arg.split_once('"').map(|(site, _)| site))
+                .unwrap_or_else(|| panic!("lift sites are literal ({path})"));
+            assert!(
+                ALLOWLIST.contains(&site),
+                "allowlisted lift site only ({path}): {site}"
+            );
+            rest = after;
+        }
+        // Test-only constructors occur only in test code: whole test files,
+        // or (for inline test modules) after the `mod tests` split. Each
+        // occurrence is positioned; a first-`#[cfg(test)]` split would miss
+        // production uses after an early gated item.
+        for marker in ["ObserverFatal::for_test(", "ObserverFatal::lift_test("] {
+            let in_test_file = path.contains("tests.rs") || path.contains("test.rs");
+            if in_test_file {
+                continue;
+            }
+            let tests_at = text.find("#[cfg(test)]\nmod tests");
+            let mut rest = text;
+            let mut base = 0;
+            while let Some(at) = rest.find(marker) {
+                let pos = base + at;
+                match tests_at {
+                    Some(split) => assert!(
+                        pos > split,
+                        "test-only constructor in production code ({path}): {marker}"
+                    ),
+                    None => panic!("test-only constructor outside test code ({path}): {marker}"),
+                }
+                rest = &rest[at + marker.len()..];
+                base = pos + marker.len();
+            }
+        }
+    }
+    assert_eq!(
+        lift_param_exempt, 1,
+        "exactly one parameterized lift (lift_loop_error)"
+    );
+
+    // (C) fatal unwraps live only in the three finish functions. Positive
+    // pins (exactly one `.into_inner()` per finish body) plus position
+    // checks: every run.rs production occurrence sits inside a finish span,
+    // and the per-process/batch files never unwrap a fatal-named receiver
+    // (a differently-named receiver still needs review).
+    let mut spans = Vec::new();
+    for name in [
+        "fn finish_capture_error(",
+        "fn finish_capture_with<",
+        "fn finish_quiesce_error<",
+    ] {
+        let start = run.find(name).unwrap_or_else(|| panic!("{name} exists"));
+        let rest = &run[start..];
+        let end = rest
+            .find("\nfn ")
+            .map(|end| start + end)
+            .unwrap_or(run.len());
+        assert_eq!(
+            run[start..end].matches(".into_inner()").count(),
+            1,
+            "{name} unwraps exactly once"
+        );
+        spans.push((start, end));
+    }
+    let run_production = run.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+    let mut rest = run_production;
+    let mut base = 0;
+    while let Some(at) = rest.find(".into_inner()") {
+        let pos = base + at;
+        assert!(
+            spans.iter().any(|(start, end)| pos >= *start && pos < *end),
+            "run.rs unwrap outside the finish spans at {pos}"
+        );
+        rest = &rest[at + 1..];
+        base = pos + 1;
+    }
+    for name in [
+        "error.into_inner()",
+        "loop_error.into_inner()",
+        "fatal.into_inner()",
+    ] {
+        assert!(
+            !engine.contains(name),
+            "no fatal unwrap in batch/per-process code: {name}"
+        );
+        assert!(
+            !include_str!("loader_outcome.rs").contains(name),
+            "no fatal unwrap in the classifier: {name}"
+        );
+    }
+
+    // (F) the batch record arm splits fatal from settleable: a typed fatal
+    // re-raises (batch aborts, capture ends); everything else takes the
+    // existing fail + generation check + counted gap below it.
+    let record_arm = fn_body(engine, "dispatch_one_queued_record", &["    fn "]);
+    let reraise = record_arm
+        .find("error.is::<ObserverFatal>()")
+        .expect("the record arm downcasts for typed fatals");
+    let settle = record_arm
+        .find("failed exact live resolution")
+        .expect("the record arm keeps its counted gap");
+    assert!(
+        reraise < settle,
+        "the fatal re-raise precedes the generic settle"
+    );
+    // The dispatcher lifts typed results without re-tagging: fatals ride as
+    // themselves, per-process failures as plain errors.
+    let lift = fn_body(engine, "lift_dispatch_outcome", &["    fn "]);
+    assert!(
+        lift.contains("anyhow::Error::from(fatal)"),
+        "fatals ride through the lift: {lift}"
     );
     assert!(
-        signature.contains("-> DiscoveryRecordOutcome"),
-        "the choke returns the outcome directly: {signature}"
+        lift.contains("anyhow::Error::msg(per_process)"),
+        "per-process failures become plain errors: {lift}"
     );
-    let body = service.split_once('{').unwrap().1;
-    assert!(
-        !body.contains("return Err"),
-        "no scan failure escapes the choke as Err"
-    );
-    assert!(
-        !body.contains(")?;") && !body.contains(")?,"),
-        "no `?` on fallible calls escapes the choke"
-    );
+}
+
+/// Method body extractor for the boundary test: from the named `fn` to the
+/// next same-indent `fn` (methods are flat; closures never match).
+fn fn_body<'a>(source: &'a str, name: &str, prefixes: &[&str]) -> &'a str {
+    let mut start = None;
+    for prefix in prefixes {
+        if let Some(at) = source.find(&format!("{prefix}{name}(")) {
+            start = Some(at);
+            break;
+        }
+    }
+    let start = start.unwrap_or_else(|| panic!("fn {name} exists"));
+    let rest = &source[start + 1..];
+    let mut end = source.len();
+    for prefix in prefixes {
+        if let Some(at) = rest.find(prefix) {
+            end = end.min(start + 1 + at);
+        }
+    }
+    &source[start..end]
+}
+
+/// Every `.rs` file under `src/` (production and tests): constructor uses
+/// in a file this list misses would escape the allowlist.
+fn rust_sources() -> Vec<(String, String)> {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(dir) = stack.pop() {
+        let entries = std::fs::read_dir(&dir)
+            .unwrap_or_else(|_| panic!("readable source dir: {}", dir.display()));
+        for entry in entries {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|_| panic!("readable source: {}", path.display()));
+                out.push((path.display().to_string(), text));
+            }
+        }
+    }
+    assert!(!out.is_empty(), "the source walk found files");
+    out
 }
 
 /// Deferred scan robustness (ruling 23:52): a deferred loader memory
@@ -32174,15 +32531,26 @@ fn rt_add_settle_consults_the_exit_predicate_in_order() {
         .split_once("    fn record_selection_occurrences(")
         .unwrap()
         .0;
-    let predicate = route
+    // Scope to the announced per-process arm (fix2 match shape): from its
+    // `Err(per_process @ ...` to its fatal arm. Budget settles in
+    // the Ok arms must not satisfy this pin.
+    let arm_start = route
+        .find("Err(per_process @ LoaderStepError::PerProcess { .. }) => {")
+        .expect("route 2 has a per-process arm");
+    let arm_end = route[arm_start..]
+        .find("Err(fatal @ LoaderStepError::Fatal(_)) => Err(fatal),")
+        .expect("route 2 has a fatal arm")
+        + arm_start;
+    let arm = &route[arm_start..arm_end];
+    let predicate = arm
         .find("let ended = self.original_exited(view_id)")
         .expect("route 2 checks the exit predicate");
-    let settle = route
+    let settle = arm
         .find("self.settle_pending_loader_scan(")
         .expect("route 2 settles the scan");
     assert!(predicate < settle, "the exit check precedes the settle");
-    // The first settle passes `ended`, not a literal: kills `ended = true`.
-    let call = &route[settle..];
+    // The settle passes `ended`, not a literal: kills `ended = true`.
+    let call = &arm[settle..];
     let end = call.find(");").expect("settle call end");
     let call = &call[..end];
     assert!(call.contains("ended"), "the settle passes the predicate");
@@ -32690,12 +33058,10 @@ fn zero_state_settlement_without_exit_proof_stays_loss() {
 /// R-1 zero-state predicate pin: the zero-state settlement checks
 /// `original_exited(view)` and settles exit-only on proof, loss
 /// otherwise. Anchored on the zero-state block itself — from
-/// `if resolving_pending && result.is_err() {` to
-/// `} else if resolving_pending` — so a mutant here cannot hide
-/// behind the missing-mapping route's same-text predicate above
-/// (a backwards search from the reason text would match that
-/// earlier site and stay green). Inside the block the order is
-/// pinned: the exit check, the exit arm, the else, the loss arm.
+/// `if resolving_pending {` (the consistent per-process arm) to the arm's
+/// fatal re-raise — so a mutant here cannot hide behind the announced
+/// arm's same-text predicate above. Inside the block the order is pinned:
+/// the exit check, the exit arm, the else, the loss arm.
 /// (Ruling 23:52 extension): the failed resolving scan with exit
 /// unproven also files its typed loss gap, keeps coverage partial, and
 /// a later live process is still attached and counted; the batch absorbs
@@ -32710,11 +33076,14 @@ fn zero_state_settlement_consults_the_exit_predicate() {
         .split_once("    fn record_selection_occurrences(")
         .unwrap()
         .0;
+    // Fix2 match shape: the zero-state settle lives in the consistent
+    // per-process arm under `if resolving_pending {`, ending at the arm's
+    // fatal re-raise. Scoped so the announced arm above cannot satisfy it.
     let start = route
-        .find("if resolving_pending && result.is_err() {")
+        .find("if resolving_pending {")
         .expect("the zero-state branch exists");
     let end = route[start..]
-        .find("} else if resolving_pending")
+        .find("Err(fatal @ LoaderStepError::Fatal(_)) => Err(fatal),")
         .expect("the zero-state branch ends")
         + start;
     let block = &route[start..end];
@@ -71806,13 +72175,15 @@ fn service_arm_catchup_only(
 ) -> DiscoveryRecordOutcome {
     engine
         .with_live_frame(|engine| {
-            engine.service_loader_arm_scans(
-                engine.pending_loader_arm_scans.clone(),
-                session,
-                &mut { additions },
-                &mut PendingViewRetirements::new(),
-                records_pending,
-            )
+            engine
+                .service_loader_arm_scans(
+                    engine.pending_loader_arm_scans.clone(),
+                    session,
+                    &mut { additions },
+                    &mut PendingViewRetirements::new(),
+                    records_pending,
+                )
+                .map_err(anyhow::Error::from)
         })
         .unwrap()
 }
@@ -71852,6 +72223,325 @@ fn automatic_exec_loader_arm_catchup_empty_scan_preserves_timing_and_never_churn
     service_arm_catchup_only(&mut engine, &mut session, true, false);
     assert_eq!(engine.loader_memory_scan_attempts, before + 1);
     assert_eq!(engine.capture_facts().loader_discovery.hits, 0);
+}
+
+/// Catch-up re-pin race (fix2, Devin #1): the member exits after the
+/// revalidation check passes (live) but before the re-pin runs. The pin
+/// fails with exit; the service degrades to the counted catch-up gap and
+/// returns Ok (never fatal); a later live catch-up still succeeds.
+#[test]
+fn loader_arm_catchup_repin_race_exit_between_revalidate_and_repin_is_gap_not_fatal() {
+    let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
+    let pid = engine
+        .views
+        .iter()
+        .find(|view| view.id() == key.view)
+        .expect("key view")
+        .pid();
+    // Kill lands after revalidation (which sees the live target) and
+    // before the re-pin (which meets the reaped pid).
+    engine.kill_pid_between_revalidate_and_repin_for_test = Some(pid);
+    let outcome = engine
+        .with_live_frame(|engine| {
+            engine
+                .service_loader_arm_scans(
+                    engine.pending_loader_arm_scans.clone(),
+                    &mut session,
+                    &mut true,
+                    &mut PendingViewRetirements::new(),
+                    false,
+                )
+                .map_err(anyhow::Error::from)
+        })
+        .expect("a re-pin race degrades to a gap, never fatal");
+    let _ = fixture.child.wait();
+    assert!(!outcome.required_complete());
+    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert_eq!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .filter(|skip| skip.reason == "the one-shot loader-arm catch-up scan did not complete")
+            .count(),
+        1,
+        "the typed catch-up gap record (exact equality)"
+    );
+    // Production retires the reaped victim before later work proceeds;
+    // drive that here so the peer arm meets a clean candidate.
+    engine.queue_retirement(
+        key.view,
+        RetirementCause::ExpectedRemoval,
+        &mut PendingViewRetirements::new(),
+    );
+    apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
+    // Later live catch-up still attaches and counts.
+    let (peer_pid, _) = fixture.spawn_peer("tabled-sibling");
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
+    let peer_position = engine
+        .views
+        .iter()
+        .position(|view| view.id() == ProcessViewId(1))
+        .expect("peer view index");
+    engine
+        .arm_loader_for_view(
+            peer_position,
+            &mut session,
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    let peer_context = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
+    let peer_key = PendingLoaderScanKey {
+        view: ProcessViewId(1),
+        context: peer_context,
+    };
+    engine.pending_loader_arm_scans.insert(peer_key);
+    let gaps_before = engine
+        .counters
+        .object_skips
+        .iter()
+        .filter(|skip| skip.reason == "the one-shot loader-arm catch-up scan did not complete")
+        .count();
+    let outcome = engine
+        .with_live_frame(|engine| {
+            engine
+                .service_loader_arm_scans(
+                    engine.pending_loader_arm_scans.clone(),
+                    &mut session,
+                    &mut true,
+                    &mut PendingViewRetirements::new(),
+                    false,
+                )
+                .map_err(anyhow::Error::from)
+        })
+        .unwrap();
+    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert_eq!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .filter(|skip| skip.reason == "the one-shot loader-arm catch-up scan did not complete")
+            .count(),
+        gaps_before,
+        "the later live catch-up files no gap"
+    );
+    assert!(outcome.required_complete());
+}
+
+/// Catch-up scan kill (fix2, item 5): the member exits after its arm
+/// validated but before the catch-up scan runs (kill hook at scan start).
+/// The scan meets the reaped pid and succeeds vacuously (empty); like the
+/// pre-scan exit check, a death before any scan work is the ordinary silent
+/// end — Ok, no gap, never fatal. A later live catch-up still succeeds.
+#[test]
+fn loader_arm_catchup_scan_kill_is_silent_not_fatal() {
+    let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
+    let pid = engine
+        .views
+        .iter()
+        .find(|view| view.id() == key.view)
+        .expect("key view")
+        .pid();
+    engine.kill_pid_before_loader_scan_for_test = Some(pid);
+    let outcome = engine
+        .with_live_frame(|engine| {
+            engine
+                .service_loader_arm_scans(
+                    engine.pending_loader_arm_scans.clone(),
+                    &mut session,
+                    &mut true,
+                    &mut PendingViewRetirements::new(),
+                    false,
+                )
+                .map_err(anyhow::Error::from)
+        })
+        .expect("a catch-up scan kill never fails the capture");
+    let _ = fixture.child.wait();
+    assert!(outcome.required_complete());
+    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert_eq!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .filter(|skip| skip.reason == "the one-shot loader-arm catch-up scan did not complete")
+            .count(),
+        0,
+        "a death before scan work stays silent (ordinary end)"
+    );
+    // Production retires the reaped victim before later work proceeds.
+    engine.queue_retirement(
+        key.view,
+        RetirementCause::ExpectedRemoval,
+        &mut PendingViewRetirements::new(),
+    );
+    apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
+    let (peer_pid, _) = fixture.spawn_peer("tabled-sibling");
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
+    let peer_position = engine
+        .views
+        .iter()
+        .position(|view| view.id() == ProcessViewId(1))
+        .expect("peer view index");
+    engine
+        .arm_loader_for_view(
+            peer_position,
+            &mut session,
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    let peer_context = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
+    let peer_key = PendingLoaderScanKey {
+        view: ProcessViewId(1),
+        context: peer_context,
+    };
+    engine.pending_loader_arm_scans.insert(peer_key);
+    let gaps_before = engine
+        .counters
+        .object_skips
+        .iter()
+        .filter(|skip| skip.reason == "the one-shot loader-arm catch-up scan did not complete")
+        .count();
+    let outcome = engine
+        .with_live_frame(|engine| {
+            engine
+                .service_loader_arm_scans(
+                    engine.pending_loader_arm_scans.clone(),
+                    &mut session,
+                    &mut true,
+                    &mut PendingViewRetirements::new(),
+                    false,
+                )
+                .map_err(anyhow::Error::from)
+        })
+        .unwrap();
+    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert_eq!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .filter(|skip| skip.reason == "the one-shot loader-arm catch-up scan did not complete")
+            .count(),
+        gaps_before,
+        "the later live catch-up files no gap"
+    );
+    assert!(outcome.required_complete());
+}
+
+/// Catch-up apply refusal (fix2): the apply stage refuses a live target
+/// (forced preflight failure). The service degrades to the counted
+/// catch-up gap and returns Ok (never fatal); a later live catch-up
+/// still succeeds.
+#[test]
+fn loader_arm_catchup_apply_refused_is_gap_not_fatal() {
+    let (mut fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
+    engine.fail_next_apply_for_test = true;
+    let outcome = engine
+        .with_live_frame(|engine| {
+            engine
+                .service_loader_arm_scans(
+                    engine.pending_loader_arm_scans.clone(),
+                    &mut session,
+                    &mut true,
+                    &mut PendingViewRetirements::new(),
+                    false,
+                )
+                .map_err(anyhow::Error::from)
+        })
+        .expect("an apply refusal degrades to a gap, never fatal");
+    assert!(!outcome.required_complete());
+    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert_eq!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .filter(|skip| skip.reason == "the one-shot loader-arm catch-up scan did not complete")
+            .count(),
+        1,
+        "the typed catch-up gap record (exact equality)"
+    );
+    // Later live catch-up still succeeds (force consumed).
+    let (peer_pid, _) = fixture.spawn_peer("tabled-sibling");
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
+    let peer_position = engine
+        .views
+        .iter()
+        .position(|view| view.id() == ProcessViewId(1))
+        .expect("peer view index");
+    engine
+        .arm_loader_for_view(
+            peer_position,
+            &mut session,
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    let peer_context = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
+    let peer_key = PendingLoaderScanKey {
+        view: ProcessViewId(1),
+        context: peer_context,
+    };
+    engine.pending_loader_arm_scans.insert(peer_key);
+    let outcome = engine
+        .with_live_frame(|engine| {
+            engine
+                .service_loader_arm_scans(
+                    engine.pending_loader_arm_scans.clone(),
+                    &mut session,
+                    &mut true,
+                    &mut PendingViewRetirements::new(),
+                    false,
+                )
+                .map_err(anyhow::Error::from)
+        })
+        .unwrap();
+    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert!(outcome.required_complete());
+}
+
+/// Observer-wide injection (fix2): an internal candidate-construction
+/// failure inside per-process work stays typed fatal (never degrades to
+/// a gap). The site travels in the typed error for triage. Uses an
+/// unmarked build error (fail-closed default); marked target failures gap
+/// (see the classifier unit tests and the apply-refused test).
+#[test]
+fn loader_candidate_internal_failure_stays_typed_fatal_with_site() {
+    let (_fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
+    engine.fail_next_live_candidate_for_test = true;
+    engine.fail_next_live_candidate_reason_for_test =
+        Some("admission policy changed during capture");
+    let error = engine
+        .with_live_frame(|engine| {
+            engine
+                .service_loader_arm_scans(
+                    engine.pending_loader_arm_scans.clone(),
+                    &mut session,
+                    &mut true,
+                    &mut PendingViewRetirements::new(),
+                    false,
+                )
+                .map_err(anyhow::Error::from)
+        })
+        .expect_err("an internal candidate failure stays fatal");
+    assert!(
+        format!("{error:#}").contains("observer-fatal[classify_loader_step_error]"),
+        "the typed fatal names its site: {error:#}"
+    );
+    assert!(
+        format!("{error:#}").contains("CandidateBuild"),
+        "the typed fatal names its helper: {error:#}"
+    );
 }
 
 #[test]
@@ -97180,15 +97870,17 @@ fn handle_table_loader_scan_catchup_reparks_with_stamps_on_budget_wait() {
     let due: BTreeSet<PendingLoaderScanKey> = engine.pending_loader_scans.keys().copied().collect();
     let mut additions_allowed = true;
     let mut pending_views = PendingViewRetirements::new();
-    let outcome = engine.service_pending_loader_scans(
-        due,
-        &mut session,
-        &mut additions_allowed,
-        &mut pending_views,
-    );
+    let outcome = engine
+        .service_pending_loader_scans(
+            due,
+            &mut session,
+            &mut additions_allowed,
+            &mut pending_views,
+        )
+        .unwrap();
     assert!(
         matches!(
-            outcome,
+            &outcome,
             DiscoveryRecordOutcome::Applied {
                 required_complete: false,
                 ..
@@ -101825,7 +102517,7 @@ const CUSTODY_RECEIVING_CTORS: [(&str, &str, usize, &str); 2] = [
     (
         "SystemScopeChildGuard::new",
         "src/discovery/engine_tests.rs",
-        53783,
+        54152,
         "fn new(child: std::process::Child)",
     ),
     (
@@ -102127,7 +102819,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            45524,
+            45893,
             17,
             "std::process::Command::new(sleep)",
             "parked_sleep_has_a_stable_full_census",
@@ -102135,7 +102827,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            108608,
+            109300,
             22,
             "std::process::Command::new(sh)",
             "owned_tree_watch_exec_restarts_the_backoff_streak",
@@ -102159,7 +102851,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            20875,
+            20877,
             21,
             "std::process::Command::new(&runner)",
             "spawn_peer",
@@ -102167,7 +102859,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            21166,
+            21168,
             17,
             "std::process::Command::new(&runner)",
             "loaded_seed_provider_with_seed_table",
@@ -102175,7 +102867,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            31331,
+            31333,
             17,
             "std::process::Command::new(&runner)",
             "exit_loader_subject",
@@ -102183,7 +102875,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            27116,
+            27118,
             21,
             "std::process::Command::new(self.dir.path().join(\"tabled-runner\"))",
             "spawn_peer_library",
@@ -102191,7 +102883,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            27188,
+            27190,
             17,
             "std::process::Command::new(&runner)",
             "loaded_tabled_provider",
@@ -102295,7 +102987,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17187,
+            17189,
             17,
             "std::process::Command::new(sleep)",
             "reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor",
@@ -102303,7 +102995,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17577,
+            17579,
             17,
             "std::process::Command::new(sleep)",
             "reconcile_waiter_outside_slice_settles_within_one_sweep",
@@ -102311,7 +103003,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17689,
+            17691,
             17,
             "std::process::Command::new(sleep)",
             "reconcile_quantum_zero_defers_the_whole_slice",
@@ -102319,7 +103011,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17822,
+            17824,
             17,
             "std::process::Command::new(sleep)",
             "refresh_newcomer_zombie_is_silent_like_a_reaped_exit",
@@ -102327,7 +103019,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17916,
+            17918,
             17,
             "std::process::Command::new(sleep)",
             "refresh_requests_survive_allocation_exhaustion",
@@ -102335,7 +103027,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            66660,
+            67029,
             9,
             "std::process::Command::new(sleep)",
             "peer_census_alignment_respawns_a_mismatched_peer",
@@ -102343,7 +103035,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            32840,
+            33209,
             17,
             "std::process::Command::new(sleep)",
             "newcomer_dead_and_live_arrive_together_dead_silent_live_admitted",
@@ -102358,7 +103050,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const TRANSFER: [(&str, usize, usize, &str, &str, &str); 7] = [
         (
             "src/discovery/engine_tests.rs",
-            23877,
+            23879,
             19,
             "forget:self",
             "into_inner",
@@ -102366,7 +103058,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            35059,
+            35428,
             19,
             "forget:child",
             "fd_inheritor_dies_with_spawning_thread",
@@ -102374,7 +103066,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            39883,
+            40252,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_keeping_a_grouped_slot_deactivates_it",
@@ -102382,7 +103074,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            39988,
+            40357,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_closes_over_the_disturbed_group_only",
@@ -102390,7 +103082,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40077,
+            40446,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_retiring_nothing_keeps_every_grouped_slot",
@@ -102398,7 +103090,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            46627,
+            46996,
             19,
             "swap:&mut survivor",
             "a_foreign_exit_during_arming_requests_the_newcomer_it_left_unarmed",
@@ -102406,7 +103098,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            57123,
+            57492,
             23,
             "manuallydrop:first",
             "review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan",
@@ -102498,35 +103190,35 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     assert_eq!(
         received,
         [
-            ("src/discovery/engine_tests.rs".to_string(), 24020),
-            ("src/discovery/engine_tests.rs".to_string(), 34471),
-            ("src/discovery/engine_tests.rs".to_string(), 34489),
-            ("src/discovery/engine_tests.rs".to_string(), 76956),
-            ("src/discovery/engine_tests.rs".to_string(), 77429),
-            ("src/discovery/engine_tests.rs".to_string(), 77520),
-            ("src/discovery/engine_tests.rs".to_string(), 77700),
-            ("src/discovery/engine_tests.rs".to_string(), 78023),
-            ("src/discovery/engine_tests.rs".to_string(), 78057),
-            ("src/discovery/engine_tests.rs".to_string(), 78412),
-            ("src/discovery/engine_tests.rs".to_string(), 78724),
-            ("src/discovery/engine_tests.rs".to_string(), 78810),
-            ("src/discovery/engine_tests.rs".to_string(), 78884),
-            ("src/discovery/engine_tests.rs".to_string(), 78918),
-            ("src/discovery/engine_tests.rs".to_string(), 79049),
-            ("src/discovery/engine_tests.rs".to_string(), 79743),
-            ("src/discovery/engine_tests.rs".to_string(), 80097),
-            ("src/discovery/engine_tests.rs".to_string(), 80636),
-            ("src/discovery/engine_tests.rs".to_string(), 80892),
-            ("src/discovery/engine_tests.rs".to_string(), 81444),
-            ("src/discovery/engine_tests.rs".to_string(), 82135),
-            ("src/discovery/engine_tests.rs".to_string(), 83289),
+            ("src/discovery/engine_tests.rs".to_string(), 24022),
+            ("src/discovery/engine_tests.rs".to_string(), 34840),
+            ("src/discovery/engine_tests.rs".to_string(), 34858),
+            ("src/discovery/engine_tests.rs".to_string(), 77646),
+            ("src/discovery/engine_tests.rs".to_string(), 78119),
+            ("src/discovery/engine_tests.rs".to_string(), 78210),
+            ("src/discovery/engine_tests.rs".to_string(), 78390),
+            ("src/discovery/engine_tests.rs".to_string(), 78713),
+            ("src/discovery/engine_tests.rs".to_string(), 78747),
+            ("src/discovery/engine_tests.rs".to_string(), 79102),
+            ("src/discovery/engine_tests.rs".to_string(), 79414),
+            ("src/discovery/engine_tests.rs".to_string(), 79500),
+            ("src/discovery/engine_tests.rs".to_string(), 79574),
+            ("src/discovery/engine_tests.rs".to_string(), 79608),
+            ("src/discovery/engine_tests.rs".to_string(), 79739),
+            ("src/discovery/engine_tests.rs".to_string(), 80433),
+            ("src/discovery/engine_tests.rs".to_string(), 80787),
+            ("src/discovery/engine_tests.rs".to_string(), 81326),
+            ("src/discovery/engine_tests.rs".to_string(), 81582),
+            ("src/discovery/engine_tests.rs".to_string(), 82134),
+            ("src/discovery/engine_tests.rs".to_string(), 82825),
+            ("src/discovery/engine_tests.rs".to_string(), 83979),
         ],
         "unexpected received-transfer set: {received:?}"
     );
     // Exactly one release definition exists, at its pinned site.
     assert_eq!(
         transfer_defs,
-        [("src/discovery/engine_tests.rs".to_string(), 23872)],
+        [("src/discovery/engine_tests.rs".to_string(), 23874)],
         "unexpected release-definition set: {transfer_defs:?}"
     );
     // Each allowlisted constructor is defined where its entry says.
@@ -102550,9 +103242,9 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     assert_eq!(
         splits,
         [
-            ("src/discovery/engine_tests.rs".to_string(), 23491),
-            ("src/discovery/engine_tests.rs".to_string(), 23502),
-            ("src/discovery/engine_tests.rs".to_string(), 23852),
+            ("src/discovery/engine_tests.rs".to_string(), 23493),
+            ("src/discovery/engine_tests.rs".to_string(), 23504),
+            ("src/discovery/engine_tests.rs".to_string(), 23854),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 104),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 378),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 878),
@@ -102575,14 +103267,14 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const SPLIT_GUARDS: [(&str, usize, &str, usize, &[&str]); 5] = [
         (
             "src/discovery/engine_tests.rs",
-            23502,
+            23504,
             "child: Some(child),",
             12,
             &[],
         ),
         (
             "src/discovery/engine_tests.rs",
-            23852,
+            23854,
             "child: Some(child),",
             6,
             &[],

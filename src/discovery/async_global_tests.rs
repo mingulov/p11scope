@@ -1034,12 +1034,15 @@ fn async_global_fix_round_fallback_first_scan_parks_other_held_view() {
     case.engine.pending_loader_scans.insert(first, (22, 1));
     case.engine.pending_loader_scans.insert(second, (11, 1));
     let scans = case.engine.deep_scans;
-    let outcome = case.engine.service_pending_loader_scans(
-        BTreeSet::from([first, second]),
-        &mut case.session,
-        &mut true,
-        &mut PendingViewRetirements::new(),
-    );
+    let outcome = case
+        .engine
+        .service_pending_loader_scans(
+            BTreeSet::from([first, second]),
+            &mut case.session,
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
     assert!(
         case.engine.pending_global_retirement.is_some(),
         "the first real scan handed off its original owned static pair"
@@ -1140,12 +1143,15 @@ fn churn_ledger_evicts_dead_scan_and_serves_live_freshest_first() {
     // Service serves the live view's freshest scan first: it hands off and
     // parks the stale one behind the handoff.
     let scans = case.engine.deep_scans;
-    let outcome = case.engine.service_pending_loader_scans(
-        BTreeSet::from([stale, fresh]),
-        &mut case.session,
-        &mut true,
-        &mut PendingViewRetirements::new(),
-    );
+    let outcome = case
+        .engine
+        .service_pending_loader_scans(
+            BTreeSet::from([stale, fresh]),
+            &mut case.session,
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
     assert!(
         case.engine.pending_global_retirement.is_some(),
         "the first real scan handed off its original owned static pair"

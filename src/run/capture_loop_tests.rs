@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 use super::*;
 use crate::events::{EventDrain, LIVE_POLL_QUANTUM, ScriptedRecords};
+use crate::observer_fatal::ObserverFatal;
 use p11scope_ebpf_common::{Event, capture, event_type};
 
 #[test]
@@ -399,7 +400,9 @@ fn finish_capture_preserves_settlement_detach_and_terminal_attempt_boundaries() 
         let mut phases = Vec::new();
         let mut observed = None;
         let loop_result = match case {
-            Case::LoopError | Case::LoopErrorSettleFails => Err(anyhow::anyhow!("loop failure")),
+            Case::LoopError | Case::LoopErrorSettleFails => {
+                Err(ObserverFatal::for_test("loop failure".to_string()))
+            }
             Case::ErrorEnd => Ok(CaptureEnd::Error),
             Case::SignalEnd => Ok(CaptureEnd::Signal),
             _ => Ok(CaptureEnd::DurationExpired),
@@ -616,7 +619,7 @@ fn quiesce_error_after_loop_failure_keeps_both_errors_and_settles_as_error() {
     let mut settled_end = None;
     let error = finish_quiesce_error(
         anyhow::anyhow!("quiesce failure"),
-        Err(anyhow::anyhow!("loop failure")),
+        Err(ObserverFatal::for_test("loop failure".to_string())),
         &mut phases,
         |phases| phases.push("gap"),
         |phases, end| {
@@ -1259,7 +1262,7 @@ fn capture_tick_syncs_new_and_downgraded_slots_before_reduction() {
                 |context: &mut TickContext, _| Ok((true, true, &context.plan)),
                 |_| Ok(None),
                 |context, consumers| {
-                    drain_tick(context, consumers)?;
+                    drain_tick(context, consumers).map_err(ObserverFatal::lift_test)?;
                     Ok(None)
                 },
                 |_, consumers| Ok(consumers.state.sessions().opened),
@@ -1297,7 +1300,7 @@ fn capture_tick_syncs_new_and_downgraded_slots_before_reduction() {
                 |context: &mut TickContext, _| Ok((true, true, &context.plan)),
                 |_| Ok(None),
                 |context, consumers| {
-                    drain_tick(context, consumers)?;
+                    drain_tick(context, consumers).map_err(ObserverFatal::lift_test)?;
                     Ok(None)
                 },
                 |_, consumers| Ok(consumers.state.sessions().opened),
@@ -1360,7 +1363,7 @@ fn capture_tick_limit_skips_live_snapshot_and_check_but_terminal_reduces_remaind
             |context: &mut TickContext, _| Ok((false, false, &context.plan)),
             |_| Ok(None),
             |context, consumers| {
-                drain_tick(context, consumers)?;
+                drain_tick(context, consumers).map_err(ObserverFatal::lift_test)?;
                 Ok((context.remaining == Some(0)).then_some(CaptureEnd::LimitReached))
             },
             |_, _| {
@@ -1460,20 +1463,27 @@ fn capture_tick_snapshots_reduced_state_before_retained_check_failure() {
             |context: &mut TickContext, _| Ok((false, false, &context.plan)),
             |_| Ok(None),
             |context, consumers| {
-                drain_tick(context, consumers)?;
+                drain_tick(context, consumers).map_err(ObserverFatal::lift_test)?;
                 Ok(None)
             },
             |_, consumers| {
                 observed_opened.set(consumers.state.sessions().opened);
                 Ok(())
             },
-            |_| Err(anyhow::anyhow!("distinct retained check failure")),
+            |_| {
+                Err(ObserverFatal::for_test(
+                    "distinct retained check failure".to_string(),
+                ))
+            },
         )
         .unwrap_err()
     };
 
     assert_eq!(observed_opened.get(), 1);
-    assert_eq!(error.to_string(), "distinct retained check failure");
+    assert_eq!(
+        error.to_string(),
+        "observer-fatal[test]: internal invariant breach: distinct retained check failure"
+    );
 }
 
 #[test]
@@ -1509,7 +1519,7 @@ fn capture_tick_short_circuits_end_and_errors_after_required_sync() {
                 |context: &mut TickContext, _| {
                     phases.borrow_mut().push("discovery");
                     if failure == "discovery" {
-                        Err(anyhow::anyhow!("discovery failure"))
+                        Err(ObserverFatal::for_test("discovery failure".to_string()))
                     } else {
                         Ok((true, false, &context.plan))
                     }
@@ -1517,14 +1527,14 @@ fn capture_tick_short_circuits_end_and_errors_after_required_sync() {
                 |_| {
                     phases.borrow_mut().push("end");
                     if failure == "end" {
-                        Err(anyhow::anyhow!("end failure"))
+                        Err(ObserverFatal::for_test("end failure".to_string()))
                     } else {
                         Ok(None)
                     }
                 },
                 |_, _| {
                     phases.borrow_mut().push("drain");
-                    Err(anyhow::anyhow!("drain failure"))
+                    Err(ObserverFatal::for_test("drain failure".to_string()))
                 },
                 |_, _| {
                     phases.borrow_mut().push("snapshot");
@@ -1670,7 +1680,7 @@ fn stop_requests_the_gate_before_any_detach() {
         |phases| phases.push("gap"),
         |phases, result| {
             phases.push("settle");
-            result
+            result.map_err(anyhow::Error::from)
         },
         |phases| {
             phases.push("detach");
@@ -2280,7 +2290,7 @@ fn instance_entry_ip_and_stamps_never_reach_trace_rendering() {
             |context: &mut TickContext, _| Ok((true, true, &context.plan)),
             |_| Ok(None),
             |context, consumers| {
-                drain_tick(context, consumers)?;
+                drain_tick(context, consumers).map_err(ObserverFatal::lift_test)?;
                 Ok(None)
             },
             |_, consumers| Ok(consumers.state.sessions().opened),
@@ -2638,7 +2648,7 @@ fn drive_trace_capture(record: &[u8]) -> TraceDrive {
             |context: &mut TickContext, _| Ok((true, true, &context.plan)),
             |_| Ok(None),
             |context, consumers| {
-                drain_tick(context, consumers)?;
+                drain_tick(context, consumers).map_err(ObserverFatal::lift_test)?;
                 Ok(None)
             },
             |_, consumers| Ok(consumers.state.sessions().opened),
@@ -2687,7 +2697,7 @@ fn drive_profile_capture(record: &[u8]) -> ProfileDrive {
             |context: &mut TickContext, _| Ok((true, true, &context.plan)),
             |_| Ok(None),
             |context, consumers| {
-                drain_tick(context, consumers)?;
+                drain_tick(context, consumers).map_err(ObserverFatal::lift_test)?;
                 Ok(None)
             },
             |_, consumers| Ok(consumers.state.sessions().opened),
@@ -3335,12 +3345,14 @@ fn failed_capture_loop_still_seals_the_report_in_order() {
     let mut phases = Vec::new();
     let result = finish_capture_with(
         &mut phases,
-        Err(anyhow::anyhow!("pause: pause coordination cancelled")),
+        Err(ObserverFatal::for_test(
+            "pause: pause coordination cancelled".to_string(),
+        )),
         |phases| phases.push("gap"),
         |phases, result| {
             phases.push("finish");
             assert_eq!(result.as_ref().ok(), Some(&CaptureEnd::Error));
-            result
+            result.map_err(anyhow::Error::from)
         },
         |phases| {
             phases.push("detach");
@@ -3380,7 +3392,7 @@ fn settlement_success_still_seals_the_report() {
         |phases| phases.push("gap"),
         |phases, result| {
             phases.push("finish");
-            result
+            result.map_err(anyhow::Error::from)
         },
         |phases| {
             phases.push("detach");
@@ -3405,8 +3417,8 @@ fn settlement_failure_still_seals_the_report_with_unknown_child() {
     for loop_failed in [false, true] {
         let mut phases = Vec::new();
         let mut observed = None;
-        let loop_result: Result<CaptureEnd> = if loop_failed {
-            Err(anyhow::anyhow!("loop failure"))
+        let loop_result: Result<CaptureEnd, ObserverFatal> = if loop_failed {
+            Err(ObserverFatal::for_test("loop failure".to_string()))
         } else {
             Ok(CaptureEnd::DurationExpired)
         };

@@ -101394,6 +101394,95 @@ fn export_attach_with_deferred_rearm_mark_retries_then_attaches_without_a_gap() 
     );
 }
 
+/// Capture-end settlement: a no-context row filed for a view whose
+/// loader context later attaches (and whose exports then attach under
+/// it) announced a retry that landed, so the row is withdrawn at
+/// capture end — the late attach still shows in the causal timing gap.
+/// A view that never attaches keeps its row.
+#[test]
+fn no_context_row_withdraws_at_capture_end_once_the_view_attaches() {
+    use p11scope_manifest::elf::SymbolFact;
+
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
+    assert_eq!(outcome, (false, false, false, false));
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"
+        }),
+        "precondition: the transient filed its row: {:?}",
+        engine.counters.object_skips
+    );
+    // The arm lands on a later pass: one attached context, exports attach.
+    let spec = LoaderContextSpec {
+        view,
+        loader: PinnedObjectId(9),
+        mapping: Some(MapEntry {
+            start: 0x4000,
+            end: 0x5000,
+            file_offset: 0x2000,
+            permissions: *b"r-xp",
+            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            inode: 7,
+            raw_path: Some(b"/lib/ld.so".to_vec()),
+        }),
+        hook: SymbolFact {
+            virtual_address: 0x2100,
+            file_offset: 0x2100,
+        },
+        state_address: None,
+    };
+    let prepared = engine.loader_registry.preflight(spec).unwrap();
+    let context = engine.loader_registry.prepare(prepared).unwrap();
+    engine.loader_registry.mark_attached(context).unwrap();
+    // The landed context takes the unique-context branch (the fake
+    // fixture pins may still refuse the export work itself, which is
+    // a different, separately filed refusal).
+    let _ = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
+    engine.settle_terminal_drain();
+    child.close();
+    assert!(
+        !engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"
+        }),
+        "the landed retry withdraws its row at capture end: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        !engine.plan.skipped.iter().any(|skip| {
+            skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"
+        }),
+        "the plan row withdraws with the counter row: {:?}",
+        engine.plan.skipped
+    );
+}
+
+/// Settlement guard twin: a view that never gains a context keeps its
+/// filed row at capture end.
+#[test]
+fn no_context_row_stays_at_capture_end_when_the_view_never_attaches() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
+    assert_eq!(outcome, (false, false, false, false));
+    engine.settle_terminal_drain();
+    child.close();
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"
+        }),
+        "an unlanded arm keeps its row: {:?}",
+        engine.counters.object_skips
+    );
+}
+
 /// Mark lifecycle through real arms: a handles-wait deferral stamps the
 /// typed re-arm mark on the queued entry, and the next arm attempt
 /// consumes it (re-arming only on a fresh deferral). Without the stamp

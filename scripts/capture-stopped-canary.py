@@ -11,6 +11,7 @@ No Python result alone qualifies a live kernel, BPF build or target ABI.
 """
 import argparse
 import ctypes
+import enum
 import errno
 import hashlib
 import json
@@ -588,7 +589,7 @@ class LiveMaps:
                 fetched.append((map_id, listing[map_id]))
         else:
             fetched = []
-        rows, _member_stop = partition_member_stop_maps(
+        rows, member_stop = partition_member_stop_maps(
             [row for _, row in fetched], self.config.workload_origin)
         kept, _ = partition_identity_maps(rows, self.config.workload_origin)
         held = {id(row) for row in kept}
@@ -597,7 +598,7 @@ class LiveMaps:
         validate_inventory(maps, self.config.variant, self.config.privacy,
                            self.config.workload_origin)
         group.snapshot(deadline)
-        return sorted(maps, key=lambda item: item['name'])
+        return sorted(maps, key=lambda item: item['name']), member_stop
 
     def pin(self, maps, deadline):
         libc = ctypes.CDLL(None, use_errno=True)
@@ -697,23 +698,70 @@ class LiveMaps:
 # crates/ebpf/native/vma_identity.c; flags are bpftool-observed (the
 # kernel does not echo BPF_F_WRONLY, so the C ABI value 16 stays
 # accepted wherever the object sets it).
-IDENTITY_MAP_SHAPES = {
-    'anchors': ('hash', 8, 16, 1024, (0, 16)),
-    'anchor_slots': ('array', 4, 8, 1024, (0, 16)),
-    'anchor_observed': ('array', 4, 8, 1024, (0, 16)),
-    'config': ('array', 4, 40, 1, (0,)),
-    'scope_bitmap': ('array', 4, 8, 65536, (1024,)),
-}
-#: The run-tree first-map stop hook maps (crates/ebpf/native/member_stop.c):
-#: auxiliary, never capture state. Shapes mirror the object (pinned by the
-#: canary suite); flags are bpftool-observed live (MS_CFG keeps RDONLY_PROG).
-MEMBER_STOP_MAP_SHAPES = {
-    'MS_CFG': ('array', 4, 8, 1, (128,)),
-    'MS_CGROUP': ('cgroup_array', 4, 4, 1, (0,)),
-    'MS_STOPS': ('hash', 4, 40, 1024, (0,)),
-    'MS_CLEARED': ('lru_hash', 16, 1, 16384, (0,)),
-    'MS_COUNTS': ('percpu_array', 4, 8, 4, (0,)),
-}
+class IdentityMap(enum.Enum):
+    """The five witness identity maps: auxiliary, never capture state."""
+    ANCHORS = ('anchors', 'hash', 8, 16, 1024, (0, 16))
+    ANCHOR_SLOTS = ('anchor_slots', 'array', 4, 8, 1024, (0, 16))
+    ANCHOR_OBSERVED = ('anchor_observed', 'array', 4, 8, 1024, (0, 16))
+    CONFIG = ('config', 'array', 4, 40, 1, (0,))
+    SCOPE_BITMAP = ('scope_bitmap', 'array', 4, 8, 65536, (1024,))
+
+    @property
+    def map_name(self):
+        return self.value[0]
+
+    @property
+    def shape(self):
+        return self.value[1:]
+
+
+IDENTITY_BY_NAME = {member.map_name: member for member in IdentityMap}
+#: Name-keyed view of the identity enum (shape tuples); the enum is canonical.
+IDENTITY_MAP_SHAPES = {member.map_name: member.shape for member in IdentityMap}
+
+
+class MemberStopMap(enum.Enum):
+    """The run-tree first-map stop hook maps (crates/ebpf/native/member_stop.c):
+    auxiliary, never capture state. Shapes mirror the object (pinned by the
+    canary suite); flags are bpftool-observed live (MS_CFG keeps RDONLY_PROG)."""
+    CFG = ('MS_CFG', 'array', 4, 8, 1, (128,))
+    CGROUP = ('MS_CGROUP', 'cgroup_array', 4, 4, 1, (0,))
+    STOPS = ('MS_STOPS', 'hash', 4, 40, 1024, (0,))
+    CLEARED = ('MS_CLEARED', 'lru_hash', 16, 1, 16384, (0,))
+    COUNTS = ('MS_COUNTS', 'percpu_array', 4, 8, 4, (0,))
+
+    @property
+    def map_name(self):
+        return self.value[0]
+
+    @property
+    def shape(self):
+        return self.value[1:]
+
+
+MEMBER_STOP_BY_NAME = {member.map_name: member for member in MemberStopMap}
+#: Name-keyed view of the hook enum (shape tuples); the enum is canonical.
+MEMBER_STOP_MAP_SHAPES = {member.map_name: member.shape for member in MemberStopMap}
+
+
+def _exact_aux_shape_match(row, shape):
+    """Whether one raw bpftool row exactly matches an auxiliary shape.
+
+    Integer fields require type(x) is int: == alone would accept bool
+    (True == 1) and float (1.0 == 1) payloads as exact shapes. A row
+    carrying both flag spellings with different values never matches.
+    """
+    kind, key, value, entries, accepted = shape
+    if row.get('type') != kind:
+        return False
+    for field, want in (('bytes_key', key), ('bytes_value', value), ('max_entries', entries)):
+        actual = row.get(field)
+        if type(actual) is not int or actual != want:
+            return False
+    if 'flags' in row and 'map_flags' in row and row['flags'] != row['map_flags']:
+        return False
+    flags = row.get('flags', row.get('map_flags'))
+    return type(flags) is int and flags in accepted
 
 
 def partition_identity_maps(rows, origin):
@@ -728,20 +776,16 @@ def partition_identity_maps(rows, origin):
     require(origin in ('owned', 'external'), f'unknown workload origin {origin!r}')
     matched, capture = {}, []
     for row in rows:
-        shape = IDENTITY_MAP_SHAPES.get(row.get('name'))
-        if shape is not None and row['name'] in matched:
-            shape = None
-        if shape is not None:
-            if 'flags' in row and 'map_flags' in row and row['flags'] != row['map_flags']:
-                shape = None
-            elif not (row.get('type') == shape[0] and row.get('bytes_key') == shape[1]
-                      and row.get('bytes_value') == shape[2] and row.get('max_entries') == shape[3]
-                      and row.get('flags', row.get('map_flags')) in shape[4]):
-                shape = None
-        if shape is None:
+        name = row.get('name')
+        member = IDENTITY_BY_NAME.get(name) if type(name) is str else None
+        if member is not None and member.map_name in matched:
+            member = None
+        if member is not None and not _exact_aux_shape_match(row, member.shape):
+            member = None
+        if member is None:
             capture.append(row)
         else:
-            matched[row['name']] = row
+            matched[member.map_name] = row
     identity = [matched[name] for name in IDENTITY_MAP_SHAPES if name in matched]
     if origin == 'owned':
         require(set(matched) == set(IDENTITY_MAP_SHAPES),
@@ -765,20 +809,16 @@ def partition_member_stop_maps(rows, origin):
     require(origin in ('owned', 'external'), f'unknown workload origin {origin!r}')
     matched, rest = {}, []
     for row in rows:
-        shape = MEMBER_STOP_MAP_SHAPES.get(row.get('name'))
-        if shape is not None and row['name'] in matched:
-            shape = None
-        if shape is not None:
-            if 'flags' in row and 'map_flags' in row and row['flags'] != row['map_flags']:
-                shape = None
-            elif not (row.get('type') == shape[0] and row.get('bytes_key') == shape[1]
-                      and row.get('bytes_value') == shape[2] and row.get('max_entries') == shape[3]
-                      and row.get('flags', row.get('map_flags')) in shape[4]):
-                shape = None
-        if shape is None:
+        name = row.get('name')
+        member = MEMBER_STOP_BY_NAME.get(name) if type(name) is str else None
+        if member is not None and member.map_name in matched:
+            member = None
+        if member is not None and not _exact_aux_shape_match(row, member.shape):
+            member = None
+        if member is None:
             rest.append(row)
         else:
-            matched[row['name']] = row
+            matched[member.map_name] = row
     member_stop = [matched[name] for name in MEMBER_STOP_MAP_SHAPES if name in matched]
     if origin == 'owned':
         require(not matched or set(matched) == set(MEMBER_STOP_MAP_SHAPES),
@@ -1108,7 +1148,7 @@ class Coordinator:
             time.sleep(min(.01, remaining(deadline)))
 
     def owned_lineage(self, observer, workload, tasks, deadline):
-        observer.group.children(deadline, allowed=custody.owned_observer_allowed_children(
+        observer.group.children(deadline, allowed=self.owner.allow_owned_observer_children(
             observer.group.pid, workload.pid, workload.generation, deadline))
         workload.children(deadline, allowed={})
         expected = {row['tid']: row['generation'] for row in tasks}
@@ -1121,6 +1161,29 @@ class Coordinator:
         require(all(row[2] == observer.group.pid for row in (*before.values(), *after.values())),
                 'owned workload parent changed')
         remaining(deadline)
+
+    def require_owned_watchdog_map_coherence(self, observer, workload, member_stop, deadline):
+        """The owned child state and hook-map state must correspond.
+
+        Exactly two coherent states exist: a retained watchdog with exactly
+        the five hook maps (healthy hooks), or no watchdog with zero maps
+        (refused hook start); any mix, or a partial map set that escaped
+        the partition, refuses with a typed reason. Revalidates the
+        retained watchdog first, so a loss or drift can never hide behind
+        coherent-looking maps.
+        """
+        self.check('watchdog-coherence', deadline)
+        self.owner.allow_owned_observer_children(
+            observer.group.pid, workload.pid, workload.generation, deadline)
+        if len(member_stop) not in (0, len(MEMBER_STOP_MAP_SHAPES)):
+            raise CaptureError('owned lane carries a partial member-stop map set')
+        watchdog_present = self.owner.owned_watchdog is not None
+        maps_present = len(member_stop) == len(MEMBER_STOP_MAP_SHAPES)
+        if watchdog_present == maps_present:
+            return
+        if maps_present:
+            raise CaptureError('owned member-stop maps without watchdog')
+        raise CaptureError('owned watchdog without member-stop maps')
 
     def owned_readiness(self, observer, deadline):
         tasks = None
@@ -1140,7 +1203,7 @@ class Coordinator:
         cfg, source, deadline = self.config, self.source, self.stopped_deadline
         owned = cfg.workload_origin == 'owned'
         if owned:
-            allowed_children = custody.owned_observer_allowed_children(
+            allowed_children = self.owner.allow_owned_observer_children(
                 observer.group.pid, workload.pid, workload.generation, deadline)
         else:
             allowed_children = {}
@@ -1156,7 +1219,7 @@ class Coordinator:
         if cfg.workload_mode in ('matrix', 'object'):
             wait_done(cfg, workload, deadline, self.check)
         else:
-            maps = source.inventory(observer.group, deadline)
+            maps, _member_stop = source.inventory(observer.group, deadline)
             source.pin(maps, deadline)
             start = next(item for item in maps if item['name'] == 'START')
             while True:
@@ -1172,7 +1235,9 @@ class Coordinator:
         self.check('workload-stopped', deadline)
         before = stopped_rows(workload, deadline, expected_members)
         observer_before = stopped_rows(observer.group, deadline, observer_members)
-        inventory = source.inventory(observer.group, deadline)
+        inventory, member_stop = source.inventory(observer.group, deadline)
+        if owned:
+            self.require_owned_watchdog_map_coherence(observer, workload, member_stop, deadline)
         if maps is None:
             maps = inventory
             source.pin(maps, deadline)
@@ -1231,7 +1296,10 @@ class Coordinator:
         observer.group.children(deadline, allowed=allowed_children)
         if owned:
             self.owned_lineage(observer, workload, tasks, deadline)
-        require(maps == source.inventory(observer.group, deadline), 'map inventory changed during acquisition')
+        inventory_now, member_stop_now = source.inventory(observer.group, deadline)
+        require(maps == inventory_now, 'map inventory changed during acquisition')
+        if owned:
+            require(member_stop == member_stop_now, 'member-stop map inventory changed during acquisition')
         require(positions == source.positions(), 'retained ring positions changed')
         self.check('retained-semantics', deadline)
         controls = {}

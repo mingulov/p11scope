@@ -957,13 +957,25 @@ def _rust_watchdog_marker():
 
 
 #: A watchdog-shaped child: argv[1] carries the member-stop marker and the
-#: process pauses until signalled. Compiled per probe; mirrors the stub in
+#: process pauses until signalled. When P11SCOPE_WATCHDOG_EXEC_GATE names
+#: an existing file, it execs /bin/sleep instead (the post-scan exec twin).
+#: Compiled per probe; byte-identical to the stub in
 #: test_stopped_canary_capture.py (each suite stays standalone).
 WATCHDOG_STUB_C = r'''
+#define _DEFAULT_SOURCE
+#include <stdlib.h>
 #include <unistd.h>
 int main(int argc, char **argv) {
     (void)argc;
     (void)argv;
+    const char *gate = getenv("P11SCOPE_WATCHDOG_EXEC_GATE");
+    if (gate != NULL) {
+        while (access(gate, F_OK) != 0) {
+            usleep(5000);
+        }
+        execl("/bin/sleep", "sleep", "30", (char *)0);
+        _exit(99);
+    }
     for (;;) {
         pause();
     }
@@ -985,23 +997,39 @@ def _compile_watchdog_stub(directory):
 def retained_child_watchdog(kind, outside):
     """Owned retention beside a marker-carrying observer child.
 
-    watchdog_ok keeps the one stub whose argv[1] is the product marker;
-    watchdog_wrong_position refuses the marker anywhere else; and
-    watchdog_duplicate refuses a second marker child. The observer reaps
-    every child before exiting, like the product's orderly watchdog end.
+    watchdog_ok keeps the one stub with the exact product argv shape
+    (`/proc/self/exe`, marker, absolute paths, workload exempt PID) and
+    retains it by pidfd; every other shape collapses to the workload-only
+    set so the strict census refuses with exactly 'unexpected observer
+    children'. The observer reaps every child before exiting, like the
+    product's orderly watchdog end.
     """
-    del outside
     with tempfile.TemporaryDirectory() as directory:
         ready, release, wait_gate, waited = [Path(directory) / name for name in ('ready', 'release', 'wait', 'waited')]
         stub = _compile_watchdog_stub(directory)
         marker = _rust_watchdog_marker()
+        healthy = (['/proc/self/exe', marker, '/sys/fs/cgroup', '/run-test', '{w}'], str(stub))
         if kind == 'watchdog_ok':
-            stub_argvs = [[str(stub), marker, 'root', 'run', '0']]
+            specs = [healthy]
         elif kind == 'watchdog_wrong_position':
-            stub_argvs = [[sys.executable, '-c', 'import time; time.sleep(30)', marker]]
+            specs = [([sys.executable, '-c', 'import time; time.sleep(30)', marker], None)]
         elif kind == 'watchdog_duplicate':
-            stub_argvs = [[str(stub), marker, 'root', 'run', '0'],
-                          [str(stub), marker, 'root', 'run', '1']]
+            specs = [healthy, healthy]
+        elif kind == 'watchdog_wrong_argv0':
+            specs = [([str(stub), marker, '/sys/fs/cgroup', '/run-test', '{w}'], None)]
+        elif kind == 'watchdog_short_argv':
+            specs = [(['/proc/self/exe', marker, '/sys/fs/cgroup'], str(stub))]
+        elif kind == 'watchdog_long_argv':
+            specs = [(['/proc/self/exe', marker, '/sys/fs/cgroup', '/run-test', '{w}', 'EXTRA'],
+                      str(stub))]
+        elif kind == 'watchdog_relative_paths':
+            specs = [(['/proc/self/exe', marker, 'root', 'run', '{w}'], str(stub))]
+        elif kind == 'watchdog_wrong_exempt':
+            specs = [(['/proc/self/exe', marker, '/sys/fs/cgroup', '/run-test', str(outside)], str(stub))]
+        elif kind == 'watchdog_wrong_marker':
+            specs = [(['/proc/self/exe', 'WRONG', '/sys/fs/cgroup', '/run-test', '{w}'], str(stub))]
+        elif kind == 'watchdog_stale_workload':
+            specs = [healthy]
         else:
             raise AssertionError(kind)
         code = f"""
@@ -1013,8 +1041,11 @@ if pid == 0:
         time.sleep(.005)
     os._exit(7)
 pids.append(pid)
-stubs = [subprocess.Popen(argv) for argv in {stub_argvs!r}]
-pids.extend(proc.pid for proc in stubs)
+stubs = []
+for argv, exe in {specs!r}:
+    argv = [part.replace('{{w}}', str(pids[0])) for part in argv]
+    stubs.append(subprocess.Popen(argv, executable=exe))
+    pids.append(stubs[-1].pid)
 open({str(ready)!r}, 'w').write(' '.join(map(str, pids)))
 while not os.path.exists({str(wait_gate)!r}):
     time.sleep(.005)
@@ -1035,16 +1066,378 @@ os._exit(0 if statuses[0] == 7 and all(status == -15 for status in statuses[1:])
             test_handles.extend(os.pidfd_open(pid) for pid in pids)
             pid, gen = pids[0], identity(pids[0])
             deadline = time.monotonic() + 2
+            retained_fd = None
             if kind == 'watchdog_ok':
                 group = owner.retain_observer_child(parent, pid, gen, deadline)
                 assert group.pid == pid and group.wait_owner == 'observer'
                 assert group.origin == 'observer-child'
+                retained = owner.owned_watchdog
+                assert retained['pid'] == pids[1] and retained['generation'] == identity(pids[1])
+                retained_fd = retained['fd']
+            elif kind == 'watchdog_stale_workload':
+                error = raises(c.CustodyError,
+                               lambda: owner.retain_observer_child(parent, pid, gen + 1, deadline))
+                assert str(error) == 'unexpected observer children', str(error)
+                assert owner.owned_watchdog is None
             else:
-                raises(c.CustodyError, lambda: owner.retain_observer_child(parent, pid, gen, deadline))
+                error = raises(c.CustodyError,
+                               lambda: owner.retain_observer_child(parent, pid, gen, deadline))
+                assert str(error) == 'unexpected observer children', str(error)
+                assert owner.owned_watchdog is None
             release.touch()
             wait_gate.touch()
             assert parent.wait(time.monotonic() + 5) == 0
-            assert waited.read_text() == str([7] + [-15] * len(stub_argvs))
+            assert waited.read_text() == str([7] + [-15] * len(specs))
+            owner.close()
+            assert not owner.reaped_orphans
+            assert all(group.closed for group in owner.groups)
+            if retained_fd is not None:
+                assert owner.owned_watchdog is None
+                try:
+                    os.fstat(retained_fd)
+                except OSError:
+                    pass
+                else:
+                    raise AssertionError('retained watchdog pidfd was not closed')
+            for fd in test_handles:
+                gone(fd)
+        finally:
+            for fd in test_handles:
+                try:
+                    signal.pidfd_send_signal(fd, signal.SIGCONT)
+                except ProcessLookupError:
+                    pass
+            release.touch()
+            wait_gate.touch()
+            if parent is not None and not parent.settled:
+                parent.wait(time.monotonic() + 2)
+            if owner.active:
+                try:
+                    owner.close()
+                except c.CleanupError:
+                    raise
+            for fd in test_handles:
+                os.close(fd)
+
+
+def retained_child_watchdog_lifecycle(kind, outside):
+    """A retained watchdog is revalidated at every later census.
+
+    lost reaps the stub after retention and demands 'owned watchdog
+    lost'; exited leaves it a zombie and demands 'owned watchdog
+    exited'; exec re-images it into sleep and demands 'owned watchdog
+    identity changed'; late spawns a well-formed watchdog after a clean
+    retention, which must never be adopted (the strict census refuses
+    with exactly 'unexpected observer children').
+    """
+    del outside
+    with tempfile.TemporaryDirectory() as directory:
+        names = ('ready', 'action', 'done', 'release', 'wait', 'waited', 'late', 'exec-gate')
+        ready, action, done, release, wait_gate, waited, late_pid, exec_gate = (
+            Path(directory) / name for name in names)
+        stub = _compile_watchdog_stub(directory)
+        marker = _rust_watchdog_marker()
+        healthy = (['/proc/self/exe', marker, '/sys/fs/cgroup', '/run-test', '{w}'], str(stub), None)
+        if kind == 'watchdog_lifecycle_lost':
+            specs = [healthy]
+        elif kind == 'watchdog_lifecycle_exited':
+            specs = [healthy]
+        elif kind == 'watchdog_lifecycle_exec':
+            specs = [(['/proc/self/exe', marker, '/sys/fs/cgroup', '/run-test', '{w}'], str(stub),
+                      {'P11SCOPE_WATCHDOG_EXEC_GATE': str(exec_gate)})]
+        elif kind == 'watchdog_lifecycle_late':
+            specs = []
+            late_spec = healthy
+        else:
+            raise AssertionError(kind)
+        code = f"""
+import subprocess
+pids = []
+pid = os.fork()
+if pid == 0:
+    while not os.path.exists({str(release)!r}):
+        time.sleep(.005)
+    os._exit(7)
+pids.append(pid)
+stubs = []
+for argv, exe, env in {specs!r}:
+    argv = [part.replace('{{w}}', str(pids[0])) for part in argv]
+    full_env = None
+    if env is not None:
+        full_env = dict(os.environ)
+        full_env.update(env)
+    stubs.append(subprocess.Popen(argv, executable=exe, env=full_env))
+    pids.append(stubs[-1].pid)
+open({str(ready)!r}, 'w').write(' '.join(map(str, pids)))
+while not os.path.exists({str(action)!r}):
+    time.sleep(.005)
+order = open({str(action)!r}).read()
+if order == 'kill':
+    stubs[0].terminate()
+    if {str(kind)!r} == 'watchdog_lifecycle_lost':
+        stubs[0].wait(timeout=5)
+elif order == 'spawn-late':
+    late_argv, late_exe, _ = {(late_spec if kind == 'watchdog_lifecycle_late' else (None, None, None))!r}
+    late_argv = [part.replace('{{w}}', str(pids[0])) for part in late_argv]
+    late = subprocess.Popen(late_argv, executable=late_exe)
+    open({str(late_pid)!r}, 'w').write(str(late.pid))
+    stubs.append(late)
+open({str(done)!r}, 'w').write('did:' + order)
+while not os.path.exists({str(wait_gate)!r}):
+    time.sleep(.005)
+statuses = [os.waitstatus_to_exitcode(os.waitpid(pids[0], 0)[1])]
+for proc in stubs:
+    if proc.returncode is None:
+        proc.terminate()
+    statuses.append(proc.wait(timeout=5))
+open({str(waited)!r}, 'w').write(str(statuses))
+os._exit(0)
+"""
+        owner, parent, test_handles = c.Custody(), None, []
+        owner.__enter__()
+        try:
+            parent = launch(owner, '\n' + code)
+            test_handles.append(os.dup(parent.group.fd))
+            until(lambda: ready.exists() and ready.read_text())
+            pids = list(map(int, ready.read_text().split()))
+            test_handles.extend(os.pidfd_open(pid) for pid in pids)
+            pid, gen = pids[0], identity(pids[0])
+            deadline = time.monotonic() + 2
+            group = owner.retain_observer_child(parent, pid, gen, deadline)
+            assert group.pid == pid
+            if kind == 'watchdog_lifecycle_lost':
+                stub_pid = pids[1]
+                action.write_text('kill')
+                until(lambda: done.exists())
+                until(lambda: not Path(f'/proc/{stub_pid}').exists())
+                error = raises(c.CustodyError,
+                               lambda: owner.allow_owned_observer_children(
+                                   parent.group.pid, pid, gen, time.monotonic() + 2))
+                assert str(error) == 'owned watchdog lost', str(error)
+            elif kind == 'watchdog_lifecycle_exited':
+                stub_pid = pids[1]
+                action.write_text('kill')
+                until(lambda: done.exists())
+                until(lambda: state(stub_pid) == 'Z')
+                error = raises(c.CustodyError,
+                               lambda: owner.allow_owned_observer_children(
+                                   parent.group.pid, pid, gen, time.monotonic() + 2))
+                assert str(error) == 'owned watchdog exited', str(error)
+            elif kind == 'watchdog_lifecycle_exec':
+                stub_pid = pids[1]
+                action.write_text('none')
+                until(lambda: done.exists())
+                exec_gate.touch()
+                until(lambda: marker.encode() not in Path(f'/proc/{stub_pid}/cmdline').read_bytes())
+                assert b'sleep' in Path(f'/proc/{stub_pid}/cmdline').read_bytes()
+                error = raises(c.CustodyError,
+                               lambda: owner.allow_owned_observer_children(
+                                   parent.group.pid, pid, gen, time.monotonic() + 2))
+                assert str(error) == 'owned watchdog identity changed', str(error)
+            else:
+                action.write_text('spawn-late')
+                until(lambda: done.exists())
+                until(lambda: late_pid.exists() and late_pid.read_text())
+                late = int(late_pid.read_text())
+                test_handles.append(os.pidfd_open(late))
+                until(lambda: marker.encode() in Path(f'/proc/{late}/cmdline').read_bytes())
+                allowed = owner.allow_owned_observer_children(
+                    parent.group.pid, pid, gen, time.monotonic() + 2)
+                assert allowed == {pid: gen}, allowed
+                error = raises(c.CustodyError,
+                               lambda: parent.group.children(time.monotonic() + 2, allowed=allowed))
+                assert str(error) == 'unexpected observer children', str(error)
+            release.touch()
+            wait_gate.touch()
+            assert parent.wait(time.monotonic() + 5) == 0
+            assert waited.read_text() == '[7, -15]'
+            owner.close()
+            assert not owner.reaped_orphans
+            assert all(group.closed for group in owner.groups)
+            for fd in test_handles:
+                gone(fd)
+        finally:
+            for fd in test_handles:
+                try:
+                    signal.pidfd_send_signal(fd, signal.SIGCONT)
+                except ProcessLookupError:
+                    pass
+            release.touch()
+            wait_gate.touch()
+            if parent is not None and not parent.settled:
+                parent.wait(time.monotonic() + 2)
+            if owner.active:
+                try:
+                    owner.close()
+                except c.CleanupError:
+                    raise
+            for fd in test_handles:
+                os.close(fd)
+
+
+class OwnedWatchdogIdentityTests(unittest.TestCase):
+    """Stateless watchdog-shape verification, without a custody scope.
+
+    Only the clauses no probe can reach live here: a parent mismatch, an
+    unreadable record, and an expired deadline. Every argv-shape clause is
+    covered by the retained_child_watchdog probes above.
+    """
+
+    def test_parent_mismatch_refuses_and_match_accepts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stub = _compile_watchdog_stub(directory)
+            marker = _rust_watchdog_marker()
+            child = subprocess.Popen(
+                ['/proc/self/exe', marker, '/sys/fs/cgroup', '/run-test', '424242'],
+                executable=str(stub), stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                until(lambda: marker.encode() in Path(f'/proc/{child.pid}/cmdline').read_bytes())
+                deadline = time.monotonic() + 5
+                self.assertFalse(c.is_owned_watchdog_child(1, child.pid, 424242, deadline))
+                self.assertTrue(c.is_owned_watchdog_child(
+                    os.getpid(), child.pid, 424242, deadline))
+            finally:
+                child.terminate()
+                child.wait(timeout=5)
+
+    def test_unreadable_record_propagates_oserror(self):
+        pid = os.fork()
+        if pid == 0:
+            os._exit(7)
+        os.waitpid(pid, 0)
+        with self.assertRaises(OSError):
+            c.is_owned_watchdog_child(os.getpid(), pid, 424242, time.monotonic() + 5)
+
+    def test_expired_deadline_propagates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stub = _compile_watchdog_stub(directory)
+            marker = _rust_watchdog_marker()
+            child = subprocess.Popen(
+                ['/proc/self/exe', marker, '/sys/fs/cgroup', '/run-test', '424242'],
+                executable=str(stub), stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                until(lambda: marker.encode() in Path(f'/proc/{child.pid}/cmdline').read_bytes())
+                with self.assertRaises(c.DeadlineExpired):
+                    c.is_owned_watchdog_child(os.getpid(), child.pid, 424242, time.monotonic() - 1)
+            finally:
+                child.terminate()
+                child.wait(timeout=5)
+
+    def test_retention_refuses_a_zombie_without_leaking_its_pidfd(self):
+        pid = os.fork()
+        if pid == 0:
+            os._exit(7)
+        try:
+            until(lambda: state(pid) == 'Z')
+            before = os.listdir('/proc/self/fd')
+            owner = c.Custody()
+            with self.assertRaisesRegex(c.CustodyError, '^owned watchdog exited$'):
+                owner._retain_owned_watchdog(pid, identity(pid), time.monotonic() + 5)
+            self.assertIsNone(owner.owned_watchdog)
+            self.assertEqual(os.listdir('/proc/self/fd'), before)
+        finally:
+            os.waitpid(pid, 0)
+
+    def test_retention_refuses_a_generation_mismatch_without_leaking_its_pidfd(self):
+        pid = os.fork()
+        if pid == 0:
+            time.sleep(30)
+        try:
+            until(lambda: Path(f'/proc/{pid}/cmdline').exists())
+            before = os.listdir('/proc/self/fd')
+            owner = c.Custody()
+            with self.assertRaisesRegex(c.CustodyError, '^owned watchdog identity changed$'):
+                owner._retain_owned_watchdog(pid, identity(pid) + 1, time.monotonic() + 5)
+            self.assertIsNone(owner.owned_watchdog)
+            self.assertEqual(os.listdir('/proc/self/fd'), before)
+        finally:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+
+    def test_retention_binds_a_live_pid_to_a_pidfd(self):
+        pid = os.fork()
+        if pid == 0:
+            time.sleep(30)
+        try:
+            until(lambda: Path(f'/proc/{pid}/cmdline').exists())
+            owner = c.Custody()
+            owner._retain_owned_watchdog(pid, identity(pid), time.monotonic() + 5)
+            retained = owner.owned_watchdog
+            self.assertEqual((retained['pid'], retained['generation']), (pid, identity(pid)))
+            self.assertFalse(select.select([retained['fd']], [], [], 0)[0])
+            os.close(retained['fd'])
+        finally:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+
+
+def retained_child_watchdog_recensus(kind, outside):
+    """The second strict census inside retention revalidates the watchdog.
+
+    watchdog_second_census kills the stub between the two censuses (via a
+    _pin wrapper, deterministically rather than by timing): the recompute
+    must refuse with exactly 'owned watchdog exited' instead of reusing a
+    stale allowed set that would still match the zombie.
+    """
+    assert kind == 'watchdog_second_census', kind
+    del outside
+    with tempfile.TemporaryDirectory() as directory:
+        ready, release, wait_gate, waited = [Path(directory) / name for name in ('ready', 'release', 'wait', 'waited')]
+        stub = _compile_watchdog_stub(directory)
+        marker = _rust_watchdog_marker()
+        healthy = (['/proc/self/exe', marker, '/sys/fs/cgroup', '/run-test', '{w}'], str(stub))
+        code = f"""
+import subprocess
+pids = []
+pid = os.fork()
+if pid == 0:
+    while not os.path.exists({str(release)!r}):
+        time.sleep(.005)
+    os._exit(7)
+pids.append(pid)
+stubs = []
+for argv, exe in {[healthy]!r}:
+    argv = [part.replace('{{w}}', str(pids[0])) for part in argv]
+    stubs.append(subprocess.Popen(argv, executable=exe))
+    pids.append(stubs[-1].pid)
+open({str(ready)!r}, 'w').write(' '.join(map(str, pids)))
+while not os.path.exists({str(wait_gate)!r}):
+    time.sleep(.005)
+statuses = [os.waitstatus_to_exitcode(os.waitpid(pids[0], 0)[1])]
+for proc in stubs:
+    if proc.returncode is None:
+        proc.terminate()
+    statuses.append(proc.wait(timeout=5))
+open({str(waited)!r}, 'w').write(str(statuses))
+os._exit(0)
+"""
+        owner, parent, test_handles = c.Custody(), None, []
+        owner.__enter__()
+        try:
+            parent = launch(owner, '\n' + code)
+            test_handles.append(os.dup(parent.group.fd))
+            until(lambda: ready.exists() and ready.read_text())
+            pids = list(map(int, ready.read_text().split()))
+            test_handles.extend(os.pidfd_open(pid) for pid in pids)
+            pid, gen = pids[0], identity(pids[0])
+            real_pin = owner._pin
+
+            def killing_pin(*args, **kwargs):
+                signal.pidfd_send_signal(test_handles[2], signal.SIGTERM)
+                until(lambda: state(pids[1]) == 'Z')
+                return real_pin(*args, **kwargs)
+
+            with patch.object(owner, '_pin', side_effect=killing_pin):
+                error = raises(c.CustodyError,
+                               lambda: owner.retain_observer_child(
+                                   parent, pid, gen, time.monotonic() + 2))
+            assert str(error) == 'owned watchdog exited', str(error)
+            release.touch()
+            wait_gate.touch()
+            assert parent.wait(time.monotonic() + 5) == 0
+            assert waited.read_text() == '[7, -15]'
             owner.close()
             assert not owner.reaped_orphans
             assert all(group.closed for group in owner.groups)
@@ -1231,10 +1624,34 @@ for kind in ('outside', 'stale', 'extra', 'unavailable', 'duplicate', 'dead',
     setattr(ProcessCustodyTests, 'test_' + name, test)
 
 
-for kind in ('watchdog_ok', 'watchdog_wrong_position', 'watchdog_duplicate'):
+for kind in ('watchdog_ok', 'watchdog_wrong_position', 'watchdog_duplicate',
+             'watchdog_wrong_argv0', 'watchdog_short_argv', 'watchdog_long_argv',
+             'watchdog_relative_paths', 'watchdog_wrong_exempt', 'watchdog_wrong_marker',
+             'watchdog_stale_workload'):
     name = 'retained_child_' + kind
     def probe_case(observer, workload, kind=kind):
         retained_child_watchdog(kind, workload)
+    globals()[name] = probe_case
+    def test(self, name=name):
+        self.probe(name)
+    setattr(ProcessCustodyTests, 'test_' + name, test)
+
+
+for kind in ('watchdog_lifecycle_lost', 'watchdog_lifecycle_exited',
+             'watchdog_lifecycle_exec', 'watchdog_lifecycle_late'):
+    name = 'retained_child_' + kind
+    def probe_case(observer, workload, kind=kind):
+        retained_child_watchdog_lifecycle(kind, workload)
+    globals()[name] = probe_case
+    def test(self, name=name):
+        self.probe(name)
+    setattr(ProcessCustodyTests, 'test_' + name, test)
+
+
+for kind in ('watchdog_second_census',):
+    name = 'retained_child_' + kind
+    def probe_case(observer, workload, kind=kind):
+        retained_child_watchdog_recensus(kind, workload)
     globals()[name] = probe_case
     def test(self, name=name):
         self.probe(name)

@@ -2710,7 +2710,8 @@ class EntryObjectTests(unittest.TestCase):
     def test_atomic_memory_effects_and_result_registers(self):
         # The immutable objects contain atomic_fetch_or and cmpxchg_64.
         # Exercise their LLVM 32/64-bit and exchange spellings, including
-        # unknown spellings which must conservatively lose memory facts.
+        # unknown spellings, which refuse the program with the typed
+        # reason (cont19 contract change; was: lose memory facts).
         syntaxes = [
             ("r9 = atomic_fetch_or((u64 *)(r0 + 0x68), r9)", "r9"),
             ("w9 = atomic_fetch_add((u32 *)(r0 + 0x68), w9)", "r9"),
@@ -2732,12 +2733,19 @@ class EntryObjectTests(unittest.TestCase):
                     state = {"r0": (kind, address_offset), "r6": (kind, address_offset),
                              "r9": ("constant", 0x400), memory_key: ("low", identity),
                              ("stack", -32, 8): ("constant", 0)}
+                    if "unknown" in text:
+                        with self.assertRaises(RuntimeError) as refused:
+                            consumer.step(1414, state)
+                        message = str(refused.exception)
+                        self.assertIn("unknown_mem_write", message)
+                        self.assertIn(":1414:", message)
+                        self.assertIn(text, message)
+                        continue
                     result = consumer.step(1414, state)
                     self.assertNotIn(memory_key, result)
                     if result_register:
                         self.assertNotIn(result_register, result)
-                    if "unknown" not in text:
-                        self.assertEqual(result[("stack", -32, 8)], ("constant", 0))
+                    self.assertEqual(result[("stack", -32, 8)], ("constant", 0))
         consumer.text[1414] = "r9 = atomic_fetch_or((u64 *)(r0 + 0x70), r9)"
         state = {"r0": ("event", 0), "r9": ("constant", 1), ("event_slot",): ("low", identity)}
         self.assertEqual(consumer.step(1414, state)[("event_slot",)], ("low", identity))

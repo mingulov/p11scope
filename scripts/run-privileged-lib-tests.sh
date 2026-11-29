@@ -1295,13 +1295,36 @@ binary_ignored_list() {
     binary_ignored_list_raw "$1" | LC_ALL=C sort -u
 }
 
-# True when the binary's ignored set contains the exact full path.
-# No `-q`: under pipefail an early-exiting grep SIGPIPEs the upstream
-# sort, returning 141 ("not present") at random and silently dropping
-# the cell. Without -q grep consumes the whole list; matches go to
-# /dev/null and only the exit status (0/1) is used.
+# Typed membership probe over the binary's ignored set: 0 when the
+# exact full path is present, 1 when proven absent, 2 when the listing
+# itself failed. Callers must refuse 2 loudly: a failed probe is not
+# evidence of absence. The listing goes through a temp file (never a
+# pipe into grep) so a producer failure cannot collapse into grep's
+# ordinary not-found status; grep reads a regular file here, so -q
+# cannot SIGPIPE a producer the way the old pipeline form could.
 binary_has_ignored() {
-    binary_ignored_list "$1" | grep -xF -- "$2" >/dev/null
+    local probe_list probe_detail probe_rc
+    probe_list=$(mktemp) || {
+        echo "$PROG: membership probe failed for $2: cannot create temp file" >&2
+        return 2
+    }
+    if ! binary_ignored_list "$1" >"$probe_list" 2>"$probe_list.err"; then
+        probe_detail=$(cat "$probe_list.err" 2>/dev/null)
+        echo "$PROG: membership probe failed for $2: cannot list ignored tests${probe_detail:+: $probe_detail}" >&2
+        rm -f "$probe_list" "$probe_list.err"
+        return 2
+    fi
+    rm -f "$probe_list.err"
+    if grep -qxF -- "$2" "$probe_list"; then
+        probe_rc=0
+    elif [ "$?" -eq 1 ]; then
+        probe_rc=1
+    else
+        echo "$PROG: membership probe failed for $2: cannot search the listing" >&2
+        probe_rc=2
+    fi
+    rm -f "$probe_list"
+    return "$probe_rc"
 }
 
 # Branch recording: a dual-outcome cell prints one
@@ -1377,6 +1400,34 @@ print_array_or_nothing() {
     fi
 }
 
+# Refuse an explicitly empty element in the named curated array. An
+# empty member is malformed curation: it would sort as an empty line
+# and vanish from the set comparison instead of drifting.
+refuse_empty_members_in() {
+    local -n _names=$1
+    local _member
+    if [ "${#_names[@]}" -eq 0 ]; then
+        return 0
+    fi
+    for _member in "${_names[@]}"; do
+        if [ -z "$_member" ]; then
+            echo "$PROG: curation refused: empty member in $1" >&2
+            return 1
+        fi
+    done
+}
+
+# Refuse an explicitly empty element in any curated array, checked
+# before any comparison input is built so malformed curation can never
+# read as an exact cover.
+refuse_empty_curated_members() {
+    local _array
+    for _array in DEFAULT_TESTS ALTERNATIVE_TESTS LONG_TESTS BTRFS_TESTS \
+        OVERLAY_TESTS EXPECTED_FAILURE_TESTS KNOWN_FAILING_TYPED_TESTS SKIP_TESTS; do
+        refuse_empty_members_in "$_array" || return 1
+    done
+}
+
 # Compare curation against the binary. Prints drift details to stderr and
 # returns 1 on any mismatch, so new tests cannot be silently dropped.
 # Exactly these private cells are cfg'd out together in an ordinary libtest.
@@ -1396,6 +1447,7 @@ private_image_proof_name() {
 
 check_curation() {
     check_skip_alignment || return 1
+    refuse_empty_curated_members || return 1
     # $2 selects the binary profile: empty for the default (wide) exact
     # cover, "full512" for a FULL-512 binary (the wide-only members must
     # be absent instead of present; everything else stays exact).
@@ -1572,7 +1624,7 @@ check_wide_curation() {
 
 # --list mode: curated lists plus a verification footer. Unprivileged-safe.
 list_mode() {
-    local bin name i wide=0 full512=0
+    local bin name i wide=0 full512=0 probe_rc=0
     if [ "${1:-}" = "--wide-detailed-2112" ]; then
         echo "$PROG: note: wide-detailed-2112 is the default profile since v0.7.0; the flag is ignored" >&2
         shift
@@ -1610,7 +1662,13 @@ list_mode() {
         default_all+=("$name")
     done
     for name in "${ALTERNATIVE_TESTS[@]}"; do
-        if binary_has_ignored "$bin" "$name"; then
+        probe_rc=0
+        binary_has_ignored "$bin" "$name" || probe_rc=$?
+        if [ "$probe_rc" -eq 2 ]; then
+            echo "$PROG: --list refused: membership probe failed for $name" >&2
+            return 1
+        fi
+        if [ "$probe_rc" -eq 0 ]; then
             default_all+=("$name")
         fi
     done
@@ -1787,7 +1845,7 @@ record_typed_verdict() {
 main() {
     local bin outdir include_long=0 include_btrfs=0 include_overlay=0 include_xfail=0 wide=0 full512=0
     local selected_runnable=() selected_skipped=()
-    local arg name i pass=0 fail=0 skipped=0 xfail=0 xpass=0 seq=0
+    local arg name i pass=0 fail=0 skipped=0 xfail=0 xpass=0 seq=0 probe_rc=0
     local tmpdir logdir eviddir results log evdir short start end seconds rc
     local result_line verdict branch_suffix sig_line matrix_note verdict_rc
     local -a joint_verdict=() print_rc=()
@@ -1896,7 +1954,13 @@ main() {
         done
         # Feature-alternative load gate: run whichever member this binary has.
         for name in "${ALTERNATIVE_TESTS[@]}"; do
-            if binary_has_ignored "$bin" "$name" && selected "$name"; then
+            probe_rc=0
+            binary_has_ignored "$bin" "$name" || probe_rc=$?
+            if [ "$probe_rc" -eq 2 ]; then
+                echo "$PROG: selection refused: membership probe failed for $name" >&2
+                return 1
+            fi
+            if [ "$probe_rc" -eq 0 ] && selected "$name"; then
                 selected_runnable+=("$name")
             fi
         done

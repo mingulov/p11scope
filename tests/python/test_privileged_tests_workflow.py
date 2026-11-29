@@ -256,6 +256,8 @@ def privileged_runner_mirror(temp, runner_source, omit=(), ledger_rows=None, ext
     inputs_spec.loader.exec_module(inputs_module)
     for relative in (inputs_module.SELF,) + inputs_module.required(
             "scripts/run-privileged-lib-tests.sh", "run"):
+        if relative in omit:
+            continue
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes((ROOT / relative).read_bytes())

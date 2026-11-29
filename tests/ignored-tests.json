@@ -1374,6 +1374,12 @@
     },
     {
       "file": "src/inventory/privileged_tests.rs",
+      "path": "inventory::privileged_tests::privileged_joint_gated_guard_expiry_expires_and_publishes",
+      "reason": "privileged: gated guard expiry expires waiters and publishes",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/inventory/privileged_tests.rs",
       "path": "inventory::privileged_tests::privileged_joint_init_latches_producer_linkage",
       "reason": "privileged: joint init latches producer linkage before traffic (serial; plain build asserts the linked refusal)",
       "cell": "privileged"

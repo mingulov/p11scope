@@ -537,7 +537,12 @@ def build_deb(staging: Path, observer: bytes, helper: bytes, docs,
              "usr/bin/p11scope-discover": (helper, 0o755)}
     for name, (data, mode) in docs.items():
         files[f"usr/share/doc/p11scope/{name}"] = (data, mode)
-    installed_kib = (sum(len(data) for data, _ in files.values()) + 1023) // 1024
+    # Installed-Size counts the installed payload only: control metadata
+    # under DEBIAN/ ships in the control archive, not the payload.
+    installed_kib = (
+        sum(len(data) for name, (data, _) in files.items() if not name.startswith("DEBIAN/"))
+        + 1023
+    ) // 1024
     control = (f"Package: p11scope\nVersion: {version}\nSection: utils\n"
                f"Priority: optional\nArchitecture: amd64\n"
                f"Depends: libc6 (>= 2.34)\nInstalled-Size: {installed_kib}\n"

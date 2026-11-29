@@ -527,6 +527,47 @@ class SwitchProofModelTests(unittest.TestCase):
                         consumer, facts, 1, "*(u32 *)(r0 + 0x100) = w2", 99),
                     ("reject-unresolved",))
 
+    def test_gated_store_unlisted_map_result_refuses(self):
+        """A non-allowlisted map result refuses on every offset shape.
+
+        Only allowlisted maps clear by map identity: a named map
+        outside the clean allowlist (even though it is not START)
+        refuses on overlap, on a dynamic offset and on an
+        out-of-range resolved total. Reverting any of the three
+        arm rules to the legacy not-START test lets it skip.
+        """
+        consumer = consumer_of(
+            "r1 = r10",
+            "r2 = 0x0",
+            "exit",
+        )
+        other = {0: {"r1": ("map", "FUTURE_ROWS")},
+                 1: {"r0": ("result", 0)}}
+        with self.subTest(shape="overlap"):
+            self.assertEqual(
+                CHECKER["_gated_store_class"](
+                    consumer, other, 1, "*(u32 *)(r0 + 0x100) = w2", 99),
+                ("reject-unresolved",))
+        with self.subTest(shape="out-of-range"):
+            self.assertEqual(
+                CHECKER["_gated_store_class"](
+                    consumer, other, 1, "*(u32 *)(r0 + 0x300) = w2", 99),
+                ("reject-unresolved",))
+        dynamic = consumer_of(
+            "85 00 00 00 01 00 00 00 call 0x1",
+            "r0 += r1",
+            "r1 = 0x0",
+            "exit",
+        )
+        dyn_facts = {0: {"r1": ("map", "FUTURE_ROWS")},
+                     1: {"r0": ("result", 0)},
+                     2: {"r0": ("result", "map")}}
+        with self.subTest(shape="dynamic"):
+            self.assertEqual(
+                CHECKER["_gated_store_class"](
+                    dynamic, dyn_facts, 2, "*(u32 *)(r0 + 0xe0) = w1", 99),
+                ("reject-unresolved",))
+
     def test_gated_store_absent_aliased_base_refuses(self):
         """An unresolvable base aliasing another row refuses.
 

@@ -377,8 +377,9 @@ def run_privileged_runner_with_fake_binary(temp, runner_source, selector, mode, 
     })
     if extra_env:
         env.update(extra_env)
+    selectors = [selector] if isinstance(selector, str) else list(selector)
     result = subprocess.run(
-        ["bash", str(script), str(libtest), str(outdir), "--exact-selectors", selector],
+        ["bash", str(script), str(libtest), str(outdir), "--exact-selectors", *selectors],
         cwd=root, env=env, capture_output=True, text=True, timeout=60)
     verdicts = outdir / "known-failing-verdicts.tsv"
     selection = outdir / "known-failing-selection.txt"
@@ -389,6 +390,19 @@ def run_privileged_runner_with_fake_binary(temp, runner_source, selector, mode, 
         "verdicts": verdicts.read_bytes() if verdicts.exists() else b"",
         "selection": selection.read_text(encoding="utf-8") if selection.exists() else "",
     }
+
+
+def run_list_with_fake_binary(temp, runner_source, fake_tools=None):
+    root, script, fakebin = privileged_runner_mirror(temp, runner_source)
+    libtest = temp / "libtest-fake"
+    write_fake_privileged_libtest(libtest, runner_source)
+    for tool, fail_on in dict(fake_tools or {}).items():
+        write_failing_tool_fake(fakebin, tool, fail_on)
+    env = dict(os.environ)
+    env["PATH"] = str(fakebin) + os.pathsep + env.get("PATH", "")
+    result = subprocess.run(["bash", str(script), "--list", str(libtest)],
+                            cwd=root, env=env, capture_output=True, text=True, timeout=60)
+    return {"run": result}
 
 
 def matrix_substitute(value, matrix):
@@ -1883,6 +1897,66 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertEqual(outcome["run"].returncode, 0,
                              outcome["run"].stdout + outcome["run"].stderr)
             self.assertIn("pre-registry empty-list window", outcome["run"].stdout)
+    def test_list_refuses_a_failing_membership_probe(self):
+        alts = shell_array(self.source, "ALTERNATIVE_TESTS")
+        self.assertTrue(alts)
+        with tempfile.TemporaryDirectory() as temporary:
+            healthy = run_list_with_fake_binary(Path(temporary), self.source)
+            self.assertEqual(healthy["run"].returncode, 0, healthy["run"].stderr)
+            for alt in alts:
+                self.assertIn(alt, healthy["run"].stdout)
+        # In --list mode the alternative probes run before the curation
+        # footer, so the first sort call is the first membership probe.
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_list_with_fake_binary(
+                Path(temporary), self.source, fake_tools={"sort": 1})
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("membership probe failed", outcome["run"].stderr)
+            self.assertIn(alts[0], outcome["run"].stderr)
+            self.assertNotIn("verify: curation matches", outcome["run"].stdout)
+    def test_run_refuses_a_failing_membership_probe(self):
+        alts = shell_array(self.source, "ALTERNATIVE_TESTS")
+        self.assertTrue(alts)
+        anchor = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            healthy = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, [alts[0], anchor], "pass")
+            self.assertEqual(healthy["run"].returncode, 0,
+                             healthy["run"].stdout + healthy["run"].stderr)
+            self.assertIn(alts[0], healthy["selection"])
+            self.assertIn(anchor, healthy["selection"])
+        # Curation sorts first (invocations 1-2), so the third sort call
+        # is the first membership probe; the surviving ordinary cell must
+        # not mask the dropped alternative.
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, [alts[0], anchor], "pass",
+                fake_tools={"sort": 3})
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("membership probe failed", outcome["run"].stderr)
+            self.assertIn(alts[0], outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_curation_refuses_an_empty_curated_member(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        injected = self.source.replace("DEFAULT_TESTS=(\n", "DEFAULT_TESTS=(\n\"\"\n", 1)
+        self.assertNotEqual(injected, self.source)
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), injected, selector, "pass", binary_missing=('""',))
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("curation refused", outcome["run"].stderr)
+            self.assertIn("DEFAULT_TESTS", outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_mirror_omit_applies_to_declared_runner_inputs(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                omit=("scripts/runner_inputs.py",))
+            self.assertEqual(64, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("required input missing", outcome["run"].stderr)
+            self.assertIn("scripts/runner_inputs.py", outcome["run"].stderr)
     def test_pipeline_refuses_a_missing_row_target_path(self):
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
         listed = json.loads((ROOT / "tests/known-failing.json").read_text(encoding="utf-8"))

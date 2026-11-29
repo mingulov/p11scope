@@ -82,7 +82,7 @@ use crate::discovery::loader::{
 };
 use crate::discovery::scheduler::MAX_PENDING_REFRESH;
 use crate::fixture_guard::DieWithParent as _;
-use crate::process::ProcessView;
+use crate::process::{ProcessView, ProcessViewId};
 use p11scope_ebpf_common::DISCOVERY_POINTERS;
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -1576,198 +1576,774 @@ fn freed_slot_wait_phase_classifies_typed_retirement_state() {
     }
 }
 
-/// Typed per-tick suffix census for one service tick (owner 3c): the
-/// live minted count and the arm count before and after, the widest
-/// per-view context load, and how many live contexts sit on non-owned
-/// views. Read side-effect-free from the engine; never from log text.
+/// Tick-start snapshot for the ledger-witnessed suffix census: the
+/// resident `(view id, pid)` set, each view's live loader ids, and the
+/// loader attempt ledger length. The per-tick reader diffs this
+/// against the tick-end engine state plus the ledger slice since the
+/// boundary.
+#[derive(Debug, Clone)]
+struct SuffixTickStart {
+    views: BTreeSet<(ProcessViewId, u32)>,
+    per_view: BTreeMap<ProcessViewId, BTreeSet<u16>>,
+    ledger_len: usize,
+}
+
+/// Snapshot the suffix census start state, read side-effect-free from
+/// typed engine state; never from log text.
+fn suffix_tick_snapshot(engine: &Engine) -> SuffixTickStart {
+    let mut views = BTreeSet::new();
+    let mut per_view = BTreeMap::new();
+    for view in &engine.views {
+        views.insert((view.id(), view.pid()));
+        per_view.insert(
+            view.id(),
+            engine
+                .loader_registry
+                .ids_for_view(view.id())
+                .iter()
+                .map(|id| id.get())
+                .collect(),
+        );
+    }
+    SuffixTickStart {
+        views,
+        per_view,
+        ledger_len: engine.loader_registry.attempts().len(),
+    }
+}
+
+/// Typed per-tick suffix census for one service tick, witnessed from
+/// the loader attempt ledger (recycled slots:
+/// `loader_registry_reuses_freed_slots_and_retires_contexts`,
+/// `loader_257th_arm_succeeds_after_one_retirement`): live minted
+/// counts before/after, whether the resident view set is unchanged,
+/// failed rearm attempts in the tick's ledger slice, successful
+/// prepares split into foreign/occupied/valid, successful removes,
+/// whether every view's ids balance against the slice, and the widest
+/// per-view load. Read side-effect-free from the engine by
+/// [`suffix_tick_census`]; never from log text.
 #[derive(Debug, Clone, Copy)]
 struct SuffixTickCensus {
     minted_before: usize,
     minted_after: usize,
-    arms_before: u64,
-    arms_after: u64,
+    views_stable: bool,
+    failed_attempts: usize,
+    foreign_prepares: usize,
+    occupied_prepares: usize,
+    prepares_ok: usize,
+    removes_ok: usize,
+    views_balanced: bool,
     max_contexts_per_view: usize,
-    foreign_contexts: usize,
 }
 
-/// What one suffix tick did. Owner 3c recycled rearm is ordinary
-/// service, not a stall: the serviced prefix retires first, and once
-/// the 256-request rotation completes, further ticks rearm retired
-/// owned views through recycled loader slots. Whether rearm lands
-/// inside the fixed tick window depends on the host-speed-dependent
+/// What one suffix tick did. Recycled-slot rearm is ordinary service,
+/// not a stall: the serviced prefix retires first, and once the
+/// 256-request rotation completes, further ticks rearm retired owned
+/// views through recycled loader slots. Whether rearm lands inside
+/// the fixed tick window depends on the host-speed-dependent
 /// per-tick prefix (wall-quantum-bound), so the verdict pins the
-/// causal shape, never a monotonic minted curve.
+/// causal shape, never a monotonic minted curve. `Rearmed` names net
+/// growth, but every net-new context is proven by a validated
+/// successful ledger `Prepare` (conservation plus per-prepare
+/// validation), never by the attempt counter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SuffixTickVerdict {
     /// The live set shrank: retirements outran any rearm.
     Retired,
     /// The live set held: an idle tick, or churn that netted flat.
     Steady,
-    /// The live set grew through owned-only arming: every new live
-    /// context rode an arm attempt into a recycled slot.
+    /// The live set grew through ledger-proven rearm.
     Rearmed,
 }
 
-/// Classify one suffix tick from its typed census (owner 3c):
-/// foreign contexts and double-armed views fail at once (rearm is
-/// owned-only and single per view, like the checkpoint); minted
-/// growth without arming fails (contexts are never conjured — every
-/// new live context rode an arm attempt); anything else is ordinary
-/// FIFO service. Arm attempts without growth are allowed: attempts
-/// may fail, and only growth needs its causal witness.
+/// Read one suffix tick's census from typed engine state against its
+/// start snapshot. The attempt ledger is append-only, so the length
+/// boundary slices exactly the tick's entries; a shrunk ledger would
+/// panic here rather than mis-slice. Ownership resolves through the
+/// live views (the live path records without pid/owner stamping); a
+/// prepare for a gone view counts foreign, fail-safe. Successful
+/// removes need no ownership check: the registry only removes live
+/// entries. Entries the reader cannot attribute (a successful
+/// remove/prepare without view/id, unreachable through the registry)
+/// are skipped from the per-view maps, which unbalances the equation
+/// below instead of passing silently.
+fn suffix_tick_census(
+    engine: &Engine,
+    owned: &BTreeSet<u32>,
+    start: &SuffixTickStart,
+) -> SuffixTickCensus {
+    let end = suffix_tick_snapshot(engine);
+    let entries = engine.loader_registry.attempts();
+    let slice = &entries[start.ledger_len..];
+    let mut failed_attempts = 0usize;
+    let mut prepares_ok = 0usize;
+    let mut removes_ok = 0usize;
+    let mut foreign_prepares = 0usize;
+    let mut occupied_prepares = 0usize;
+    let mut removed: BTreeMap<ProcessViewId, BTreeSet<u16>> = BTreeMap::new();
+    let mut prepared: BTreeMap<ProcessViewId, BTreeSet<u16>> = BTreeMap::new();
+    // First pass: refusals and removes. Remove refusals stay silent:
+    // several retire paths probe removal as control flow, and a failed
+    // remove changes nothing, so conservation is unaffected.
+    for entry in slice {
+        match entry.kind {
+            LoaderAttemptKind::Preflight | LoaderAttemptKind::Prepare
+                if entry.refusal.is_some() =>
+            {
+                failed_attempts += 1;
+            }
+            LoaderAttemptKind::Remove if entry.refusal.is_none() => {
+                removes_ok += 1;
+                if let (Some(view), Some(id)) = (entry.view, entry.context_id) {
+                    removed.entry(view).or_default().insert(id.get());
+                }
+            }
+            _ => {}
+        }
+    }
+    let live_pids: BTreeMap<ProcessViewId, u32> =
+        end.views.iter().map(|(id, pid)| (*id, *pid)).collect();
+    // Second pass: successful prepares, each validated. Eligible
+    // means a retired slot: vacant at tick start, or every start id
+    // removed in this slice (within-tick retire-then-rearm). A view
+    // outside the start set trips the view-set check first; it counts
+    // here as occupied, deterministically.
+    for entry in slice {
+        if entry.kind != LoaderAttemptKind::Prepare || entry.refusal.is_some() {
+            continue;
+        }
+        prepares_ok += 1;
+        let (Some(view), Some(id)) = (entry.view, entry.context_id) else {
+            continue;
+        };
+        prepared.entry(view).or_default().insert(id.get());
+        match live_pids.get(&view) {
+            Some(pid) if owned.contains(pid) => {
+                let vacated = start.per_view.get(&view).is_some_and(|start_ids| {
+                    start_ids.is_empty()
+                        || start_ids
+                            .iter()
+                            .all(|id| removed.get(&view).is_some_and(|r| r.contains(id)))
+                });
+                if !vacated {
+                    occupied_prepares += 1;
+                }
+            }
+            _ => foreign_prepares += 1,
+        }
+    }
+    // Per-view conservation: each start view's end ids must equal its
+    // retained ids plus its slice prepares, with no double-hold
+    // formed; views outside the start set must hold nothing. This
+    // catches cross-view compensation the global equation misses
+    // (conjure on one view, extra remove on another).
+    let mut views_balanced = true;
+    for (view, start_ids) in &start.per_view {
+        let end_ids = end.per_view.get(view).cloned().unwrap_or_default();
+        let removed_ids = removed.get(view).cloned().unwrap_or_default();
+        let prepared_ids = prepared.get(view).cloned().unwrap_or_default();
+        let retained: BTreeSet<u16> = start_ids.difference(&removed_ids).copied().collect();
+        if !prepared_ids.is_disjoint(&retained)
+            || end_ids != retained.union(&prepared_ids).copied().collect()
+        {
+            views_balanced = false;
+            break;
+        }
+    }
+    if views_balanced {
+        for (view, end_ids) in &end.per_view {
+            if !start.per_view.contains_key(view) && !end_ids.is_empty() {
+                views_balanced = false;
+                break;
+            }
+        }
+    }
+    let minted_before: usize = start.per_view.values().map(BTreeSet::len).sum();
+    let minted_after: usize = end.per_view.values().map(BTreeSet::len).sum();
+    SuffixTickCensus {
+        minted_before,
+        minted_after,
+        views_stable: end.views == start.views,
+        failed_attempts,
+        foreign_prepares,
+        occupied_prepares,
+        prepares_ok,
+        removes_ok,
+        views_balanced,
+        max_contexts_per_view: end.per_view.values().map(BTreeSet::len).max().unwrap_or(0),
+    }
+}
+
+/// Classify one suffix tick from its typed census: an unstable view
+/// set fails first (a lost view is not a retirement); failed rearm
+/// attempts fail (no silent loss); foreign and occupied prepares fail
+/// (rearm is owned-only onto retired slots); the global conservation
+/// equation must hold exactly (every net-new context proven by a
+/// successful prepare); then per-view balance (no cross-view
+/// compensation) and the single-per-view tripwire. Anything else is
+/// ordinary FIFO service, named by net delta. The global equation is
+/// implied by per-view balance; it stays as defense in depth (and
+/// carries Devin's count-expressible counterexample rows), with one
+/// table row pinning that it is evaluated.
 fn suffix_tick_verdict(census: SuffixTickCensus) -> Result<SuffixTickVerdict, &'static str> {
-    if census.foreign_contexts > 0 {
-        return Err("live loader contexts sit on non-owned views");
+    if !census.views_stable {
+        return Err("the resident view set changed during the suffix");
+    }
+    if census.failed_attempts > 0 {
+        return Err("a loader rearm attempt failed");
+    }
+    if census.foreign_prepares > 0 {
+        return Err("a rearm prepared a non-owned view");
+    }
+    if census.occupied_prepares > 0 {
+        return Err("a rearm targeted an occupied view");
+    }
+    if census.minted_after.saturating_add(census.removes_ok)
+        != census.minted_before.saturating_add(census.prepares_ok)
+    {
+        return Err("loader contexts changed without ledger cause");
+    }
+    if !census.views_balanced {
+        return Err("per-view loader contexts do not balance");
     }
     if census.max_contexts_per_view > 1 {
         return Err("a view holds two loader contexts");
     }
     match census.minted_after.cmp(&census.minted_before) {
-        std::cmp::Ordering::Greater if census.arms_after > census.arms_before => {
-            Ok(SuffixTickVerdict::Rearmed)
-        }
-        std::cmp::Ordering::Greater => Err("minted contexts grew without arming"),
+        std::cmp::Ordering::Greater => Ok(SuffixTickVerdict::Rearmed),
         std::cmp::Ordering::Less => Ok(SuffixTickVerdict::Retired),
         std::cmp::Ordering::Equal => Ok(SuffixTickVerdict::Steady),
     }
 }
 
-/// Verdict-helper truth table on scripted censuses (owner 3c):
-/// retire and steady ticks pass with or without failed arm attempts;
-/// minted growth passes only with arming (the hosted Shape B rearm
-/// trace classifies Rearmed: the old monotonic pin failed it);
-/// foreign contexts, double-armed views and growth without arming
-/// fail, with check order pinned (foreign before double-arm before
-/// conjured growth).
+/// Verdict-helper truth table on scripted censuses: retire, steady
+/// and churn ticks pass; minted growth passes only with exact ledger
+/// cover (the hosted Shape B rearm trace classifies Rearmed: the old
+/// monotonic pin failed it); Devin's cardinality counterexample
+/// (growth of 21 with 1 successful prepare) fails conservation, as
+/// does conjured growth with none; failed attempts fail even when
+/// growth is accounted; foreign and occupied prepares, view-set
+/// change, per-view imbalance and double-holds fail, with check order
+/// pinned (views, failed, foreign, occupied, conservation, balance,
+/// double-hold).
 #[test]
 fn suffix_tick_verdict_classifies_typed_suffix_census() {
     use SuffixTickVerdict::{Rearmed, Retired, Steady};
-    // (minted before/after, arms before/after, max per view, foreign, verdict)
+    // (minted before/after, views stable, failed, foreign, occupied,
+    // prepares ok, removes ok, balanced, max per view, verdict)
     type CensusRow = (
         usize,
         usize,
-        u64,
-        u64,
+        bool,
         usize,
+        usize,
+        usize,
+        usize,
+        usize,
+        bool,
         usize,
         Result<SuffixTickVerdict, &'static str>,
     );
     let rows: &[CensusRow] = &[
         // Hosted retire tick (Shape B tick 0, c7/triage2).
-        (256, 194, 256, 256, 1, 0, Ok(Retired)),
-        // Hosted rearm tick (Shape B tick 4: minted 3->24 with arming).
-        (3, 24, 256, 277, 1, 0, Ok(Rearmed)),
-        // Steady ticks, with and without failed arm attempts.
-        (61, 61, 267, 267, 1, 0, Ok(Steady)),
-        (256, 256, 256, 260, 1, 0, Ok(Steady)),
-        // Retirements plus failed arm attempts.
-        (10, 5, 300, 305, 1, 0, Ok(Retired)),
+        (256, 194, true, 0, 0, 0, 0, 62, true, 1, Ok(Retired)),
+        // Hosted rearm tick (Shape B tick 4: minted 3->24, 21 prepares).
+        (3, 24, true, 0, 0, 0, 21, 0, true, 1, Ok(Rearmed)),
+        // Steady ticks: idle and churn.
+        (61, 61, true, 0, 0, 0, 0, 0, true, 1, Ok(Steady)),
+        (100, 100, true, 0, 0, 0, 3, 3, true, 1, Ok(Steady)),
+        // Retirements plus churn.
+        (10, 7, true, 0, 0, 0, 2, 5, true, 1, Ok(Retired)),
         // Minimal owned rearm.
-        (100, 101, 400, 401, 1, 0, Ok(Rearmed)),
-        // Conjured growth: minted grew, arms flat.
+        (100, 101, true, 0, 0, 0, 1, 0, true, 1, Ok(Rearmed)),
+        // Devin's cardinality counterexample: growth of 21 with 1
+        // successful prepare fails conservation (consistent shape).
+        (
+            3,
+            24,
+            true,
+            0,
+            0,
+            0,
+            1,
+            0,
+            false,
+            1,
+            Err("loader contexts changed without ledger cause"),
+        ),
+        // Defense in depth: the global equation is evaluated even when
+        // per-view balance claims to hold (kills a dropped equation).
+        (
+            3,
+            24,
+            true,
+            0,
+            0,
+            0,
+            1,
+            0,
+            true,
+            1,
+            Err("loader contexts changed without ledger cause"),
+        ),
+        // Conjured growth with no prepares at all.
         (
             24,
             30,
-            277,
-            277,
-            1,
+            true,
             0,
-            Err("minted contexts grew without arming"),
+            0,
+            0,
+            0,
+            0,
+            false,
+            1,
+            Err("loader contexts changed without ledger cause"),
         ),
         (
             0,
             5,
-            300,
-            300,
+            true,
+            0,
+            0,
+            0,
+            0,
+            0,
+            false,
+            1,
+            Err("loader contexts changed without ledger cause"),
+        ),
+        // Failed attempts fail, even when growth is accounted.
+        (
+            100,
+            100,
+            true,
             1,
             0,
-            Err("minted contexts grew without arming"),
-        ),
-        // Double-armed views fail even with arming, on growth and retire.
-        (
-            200,
-            210,
-            256,
-            260,
-            2,
             0,
-            Err("a view holds two loader contexts"),
-        ),
-        (
-            200,
-            190,
-            260,
-            260,
-            2,
             0,
-            Err("a view holds two loader contexts"),
-        ),
-        // Foreign contexts fail, single or many.
-        (
-            200,
-            210,
-            256,
-            260,
+            0,
+            true,
             1,
-            3,
-            Err("live loader contexts sit on non-owned views"),
+            Err("a loader rearm attempt failed"),
+        ),
+        (
+            100,
+            105,
+            true,
+            1,
+            0,
+            0,
+            5,
+            0,
+            true,
+            1,
+            Err("a loader rearm attempt failed"),
+        ),
+        // Foreign prepares fail, many or single.
+        (
+            200,
+            205,
+            true,
+            0,
+            2,
+            0,
+            5,
+            0,
+            true,
+            1,
+            Err("a rearm prepared a non-owned view"),
         ),
         (
             100,
             101,
-            400,
-            401,
+            true,
+            0,
             1,
+            0,
             1,
-            Err("live loader contexts sit on non-owned views"),
+            0,
+            true,
+            1,
+            Err("a rearm prepared a non-owned view"),
         ),
-        // Check order: foreign wins over conjured growth, double-arm
-        // over conjured growth, and foreign over double-arm.
+        // Occupied prepares fail (the double they form trips max next).
         (
-            24,
-            30,
-            277,
-            277,
+            200,
+            205,
+            true,
+            0,
+            0,
             1,
+            5,
+            0,
+            true,
             2,
-            Err("live loader contexts sit on non-owned views"),
+            Err("a rearm targeted an occupied view"),
         ),
+        // Two eligible prepares on one vacant view: conservation and
+        // balance hold, the single-per-view tripwire fires.
         (
-            24,
-            30,
-            277,
-            277,
+            200,
+            202,
+            true,
+            0,
+            0,
+            0,
             2,
             0,
+            true,
+            2,
             Err("a view holds two loader contexts"),
         ),
+        // Cross-view compensation: counts hold but per-view balance fails.
         (
+            100,
+            100,
+            true,
+            0,
+            0,
+            0,
+            1,
+            1,
+            false,
+            1,
+            Err("per-view loader contexts do not balance"),
+        ),
+        // View loss with proper removal: conservation holds, identity fails.
+        (
+            200,
+            190,
+            false,
+            0,
+            0,
+            0,
+            0,
+            10,
+            true,
+            1,
+            Err("the resident view set changed during the suffix"),
+        ),
+        // View loss in a rearm shape still reports the view set first.
+        (
+            3,
             24,
-            30,
-            277,
-            277,
+            false,
+            0,
+            0,
+            0,
+            21,
+            0,
+            true,
+            1,
+            Err("the resident view set changed during the suffix"),
+        ),
+        // Check order: failed over foreign, foreign over occupied,
+        // occupied over conservation, balance over double-hold, views
+        // over everything.
+        (
+            100,
+            105,
+            true,
+            1,
             2,
+            0,
+            5,
+            0,
+            true,
+            1,
+            Err("a loader rearm attempt failed"),
+        ),
+        (
+            200,
+            205,
+            true,
+            0,
             2,
-            Err("live loader contexts sit on non-owned views"),
+            1,
+            5,
+            0,
+            true,
+            2,
+            Err("a rearm prepared a non-owned view"),
+        ),
+        (
+            3,
+            24,
+            true,
+            0,
+            0,
+            1,
+            1,
+            0,
+            false,
+            2,
+            Err("a rearm targeted an occupied view"),
+        ),
+        (
+            100,
+            100,
+            true,
+            0,
+            0,
+            0,
+            1,
+            1,
+            false,
+            2,
+            Err("per-view loader contexts do not balance"),
+        ),
+        (
+            3,
+            24,
+            false,
+            1,
+            1,
+            1,
+            1,
+            0,
+            false,
+            2,
+            Err("the resident view set changed during the suffix"),
         ),
     ];
-    for (minted_before, minted_after, arms_before, arms_after, max_per_view, foreign, verdict) in
-        rows.iter().copied()
+    for (
+        minted_before,
+        minted_after,
+        views_stable,
+        failed_attempts,
+        foreign_prepares,
+        occupied_prepares,
+        prepares_ok,
+        removes_ok,
+        views_balanced,
+        max_per_view,
+        verdict,
+    ) in rows.iter().copied()
     {
         assert_eq!(
             suffix_tick_verdict(SuffixTickCensus {
                 minted_before,
                 minted_after,
-                arms_before,
-                arms_after,
+                views_stable,
+                failed_attempts,
+                foreign_prepares,
+                occupied_prepares,
+                prepares_ok,
+                removes_ok,
+                views_balanced,
                 max_contexts_per_view: max_per_view,
-                foreign_contexts: foreign,
             }),
             verdict,
-            "minted={minted_before}->{minted_after} arms={arms_before}->{arms_after} \
-             max_per_view={max_per_view} foreign={foreign}"
+            "minted={minted_before}->{minted_after} stable={views_stable} failed={failed_attempts} \
+             foreign={foreign_prepares} occupied={occupied_prepares} p={prepares_ok} r={removes_ok} \
+             balanced={views_balanced} max_per_view={max_per_view}"
         );
     }
+}
+
+/// Census-reader integration on a scripted engine: drives the real
+/// registry seam (preflight/prepare/tombstone/remove with real ledger
+/// entries) through retire, recycled-slot rearm, dangling preflight,
+/// refusal, foreign prepare, occupied prepare and view-drop phases,
+/// asserting the exact census facts plus the classifier verdict at
+/// each phase. The rearm phase proves the `Rearmed` branch end to end
+/// (census to verdict) with a genuinely recycled slot id and a
+/// stamped incarnation.
+#[test]
+fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
+    const WHAT: &str = "suffix-census-scripted";
+    struct Sleeper {
+        child: Child,
+    }
+    impl Drop for Sleeper {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+    fn sleeper() -> Sleeper {
+        Sleeper {
+            child: Command::new("sleep")
+                .arg("120")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("a sleeper peer"),
+        }
+    }
+    fn spec(view: ProcessViewId) -> LoaderContextSpec {
+        LoaderContextSpec {
+            view,
+            loader: PinnedObjectId(9),
+            mapping: None,
+            hook: p11scope_manifest::elf::SymbolFact {
+                virtual_address: 0x2100,
+                file_offset: 0x2100,
+            },
+            state_address: None,
+        }
+    }
+    let owned_peer = sleeper();
+    let foreign_peer = sleeper();
+    let owned_pid = owned_peer.child.id();
+    let foreign_pid = foreign_peer.child.id();
+    let owned: BTreeSet<u32> = BTreeSet::from([owned_pid]);
+    let mut engine = Engine::empty();
+    let view_a = ProcessViewId(0);
+    let view_b = ProcessViewId(1);
+    engine
+        .views
+        .push(ProcessView::open(view_a, owned_pid).expect("owned view"));
+    engine
+        .views
+        .push(ProcessView::open(view_b, foreign_pid).expect("foreign view"));
+    engine.next_view_id = 2;
+    // Fill to capacity on filler views over the owned pid (254 more
+    // views, one context each): later rearms must recycle, never take
+    // fresh ids.
+    for _ in 0..(MAX_LOADER_CONTEXTS - 2) {
+        let view = ProcessViewId(engine.next_view_id);
+        engine.next_view_id += 1;
+        engine
+            .views
+            .push(ProcessView::open(view, owned_pid).expect("filler view"));
+    }
+    let prepare_on = |engine: &mut Engine, view: ProcessViewId| {
+        let prepared = engine
+            .loader_registry
+            .preflight(spec(view))
+            .expect("scripted preflight");
+        engine
+            .loader_registry
+            .prepare(prepared)
+            .expect("scripted prepare")
+    };
+    let id_a = prepare_on(&mut engine, view_a);
+    assert_eq!(id_a.get(), 1, "{WHAT}: first id");
+    let id_b = prepare_on(&mut engine, view_b);
+    assert_eq!(id_b.get(), 2, "{WHAT}: second id");
+    for view in engine
+        .views
+        .iter()
+        .skip(2)
+        .map(ProcessView::id)
+        .collect::<Vec<_>>()
+    {
+        prepare_on(&mut engine, view);
+    }
+    assert_eq!(engine.loader_registry.successful_prepare_count(), 256);
+    engine.loader_registry.mark_attached(id_a).unwrap();
+
+    // Retire: the owned context leaves through tombstone+remove.
+    let start = suffix_tick_snapshot(&engine);
+    assert_eq!(minted_ids(&engine).len(), 256);
+    engine.loader_registry.tombstone(id_a).unwrap();
+    engine.loader_registry.remove(id_a).unwrap();
+    let census = suffix_tick_census(&engine, &owned, &start);
+    assert_eq!((census.minted_before, census.minted_after), (256, 255));
+    assert_eq!((census.prepares_ok, census.removes_ok), (0, 1));
+    assert_eq!(census.failed_attempts, 0);
+    assert!(census.views_stable);
+    assert!(census.views_balanced);
+    assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Retired));
+
+    // Rearm: the owned view takes back its own freed slot (lowest
+    // free), with a stamped incarnation on the reused slot.
+    let start = suffix_tick_snapshot(&engine);
+    let rearmed = prepare_on(&mut engine, view_a);
+    assert_eq!(rearmed.get(), 1, "{WHAT}: the freed slot recycles");
+    assert!(
+        engine
+            .loader_registry
+            .context(rearmed)
+            .unwrap()
+            .incarnation_start_ns
+            .is_some(),
+        "{WHAT}: the reused slot stamps its incarnation"
+    );
+    let census = suffix_tick_census(&engine, &owned, &start);
+    assert_eq!((census.minted_before, census.minted_after), (255, 256));
+    assert_eq!((census.prepares_ok, census.removes_ok), (1, 0));
+    assert_eq!(census.failed_attempts, 0);
+    assert_eq!(census.foreign_prepares, 0);
+    assert_eq!(census.occupied_prepares, 0);
+    assert!(census.views_balanced);
+    assert_eq!(census.max_contexts_per_view, 1);
+    assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Rearmed));
+
+    // Refusal at capacity: no free slot, so the preflight fails with
+    // the named capacity reason and the tick fails on it.
+    let start = suffix_tick_snapshot(&engine);
+    let refusal = engine.loader_registry.preflight(spec(view_a)).unwrap_err();
+    assert_eq!(
+        refusal,
+        crate::discovery::loader::LOADER_CAPACITY_EXHAUSTED_REASON
+    );
+    let census = suffix_tick_census(&engine, &owned, &start);
+    assert_eq!(census.failed_attempts, 1);
+    assert_eq!(
+        suffix_tick_verdict(census),
+        Err("a loader rearm attempt failed")
+    );
+
+    // Dangling preflight: free one filler slot, then preflight
+    // without preparing (the Deferred shape). No allocation, no
+    // failure: an ordinary retire tick.
+    let filler_three = crate::discovery::loader::LoaderContextId::from_case_id(2);
+    engine
+        .loader_registry
+        .cancel_prepared(filler_three)
+        .unwrap();
+    let start = suffix_tick_snapshot(&engine);
+    engine.loader_registry.remove(filler_three).unwrap();
+    let _dangling = engine
+        .loader_registry
+        .preflight(spec(view_a))
+        .expect("a freed slot preflights");
+    let census = suffix_tick_census(&engine, &owned, &start);
+    assert_eq!((census.prepares_ok, census.removes_ok), (0, 1));
+    assert_eq!(census.failed_attempts, 0);
+    assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Retired));
+
+    // Foreign prepare: the freed slot goes to the foreign view.
+    let start = suffix_tick_snapshot(&engine);
+    let foreign_id = prepare_on(&mut engine, view_b);
+    assert_eq!(foreign_id.get(), 3, "{WHAT}: the freed slot recycles");
+    let census = suffix_tick_census(&engine, &owned, &start);
+    assert_eq!(census.foreign_prepares, 1);
+    assert_eq!(census.max_contexts_per_view, 2);
+    assert_eq!(
+        suffix_tick_verdict(census),
+        Err("a rearm prepared a non-owned view")
+    );
+
+    // Occupied prepare: the owned view already holds a context.
+    let filler_four = crate::discovery::loader::LoaderContextId::from_case_id(3);
+    engine.loader_registry.cancel_prepared(filler_four).unwrap();
+    let start = suffix_tick_snapshot(&engine);
+    engine.loader_registry.remove(filler_four).unwrap();
+    let _second_on_a = prepare_on(&mut engine, view_a);
+    let census = suffix_tick_census(&engine, &owned, &start);
+    assert_eq!(census.occupied_prepares, 1);
+    assert_eq!(census.max_contexts_per_view, 2);
+    assert_eq!(
+        suffix_tick_verdict(census),
+        Err("a rearm targeted an occupied view")
+    );
+
+    // View drop: the owned view leaves with its contexts still
+    // registered. Conservation breaks too, but the view set reports
+    // first: a lost view is not a retirement.
+    let start = suffix_tick_snapshot(&engine);
+    engine.views.retain(|view| view.id() != view_a);
+    let census = suffix_tick_census(&engine, &owned, &start);
+    assert!(!census.views_stable);
+    assert_eq!(
+        suffix_tick_verdict(census),
+        Err("the resident view set changed during the suffix")
+    );
 }
 
 /// Zero episode loss: no queue refusal, no dropped newcomer, and no
@@ -4334,14 +4910,19 @@ fn pressure_all_blocked_fail_control_selects_eligible() {
 /// consumes it scan-until-expiry over the 256 refreshed views, and
 /// retirement detaches add wall-time, so every refilled request is
 /// retained while its contexts retire). Rearm is ordinary service, not
-/// a stall: once the rotation completes, further ticks rearm retired
-/// owned views through recycled loader slots (owner 3c — slots recycle
-/// under pressure with fresh incarnations; phase 1 spent the fresh IDs,
-/// never the slots). Whether rearm lands inside the fixed window
-/// depends on the host-speed-dependent per-tick prefix, so each suffix
-/// tick carries a typed verdict — retire, steady, or owned-only rearm
-/// (no foreign contexts, no double-armed view, growth only with
-/// arming) — instead of a monotonic minted shape. Only progress, the
+/// a stall: once the rotation nears completion, later ticks may rearm
+/// retired owned views through recycled loader slots (slots recycle
+/// under pressure with fresh incarnations, per
+/// `loader_registry_reuses_freed_slots_and_retires_contexts` and
+/// `loader_257th_arm_succeeds_after_one_retirement`; phase 1 spent the
+/// fresh IDs, never the slots; hosted traces rearm after near-empty
+/// ticks and idle after fully drained ones). Whether rearm lands
+/// inside the fixed
+/// window depends on the host-speed-dependent per-tick prefix, so each
+/// suffix tick carries a typed verdict — retire, steady, or
+/// ledger-proven rearm (stable views, no failed attempts, no foreign
+/// or occupied prepares, exact conservation) — instead of a monotonic
+/// minted shape. Only progress, the
 /// sticky unfinished row and the head's eventual admission are pinned:
 /// the deferral leaves PARTIAL evidence, never loss. Admission needs a
 /// free view slot — at 256 resident views none
@@ -4771,14 +5352,18 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // tick quantum scan-until-expiry over the 256 refreshed views, and
     // retirement detaches add wall-time, so refilled requests are
     // retained while their contexts retire). Once the 256-request
-    // rotation completes, further ticks rearm retired owned views
-    // through recycled loader slots (owner 3c: slots recycle under
-    // pressure with fresh incarnations, never fresh IDs past 256).
-    // Whether rearm lands inside the fixed 8-tick window depends on
-    // the host-speed-dependent per-tick prefix, so minted growth is
-    // ordinary service here, never a stall: each tick carries a typed
-    // verdict (retire, steady, or owned-only rearm) instead of a
-    // monotonic minted shape. The deterministic unit twin drains
+    // rotation nears completion, later ticks may rearm retired owned
+    // views through recycled loader slots (slots recycle under
+    // pressure with fresh incarnations, per
+    // `loader_registry_reuses_freed_slots_and_retires_contexts`; never
+    // fresh IDs past 256; hosted traces rearm after near-empty ticks
+    // and idle after fully drained ones). Whether rearm lands inside
+    // the fixed 8-tick
+    // window depends on the host-speed-dependent per-tick prefix, so
+    // minted growth is ordinary service here, never a stall: each tick
+    // carries a typed verdict (retire, steady, or ledger-proven rearm)
+    // instead of a monotonic minted shape. The deterministic unit twin
+    // drains
     // because its harness never expires the quantum; requiring
     // convergence here pinned an unachievable state (0 of 256 refilled
     // requests completed in 137s of ambient settling while 170
@@ -4796,9 +5381,27 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     );
     let probation_before_suffix = engine.probationary_completions;
     let scans_before_suffix = engine.deep_scans;
+    // At-capacity identity: the exact resident view set enters the
+    // suffix here. A lost view is not a retirement: the per-tick
+    // census fails on any membership change, so drops can never hide
+    // as minted shrinkage.
+    let views_before_suffix = suffix_tick_snapshot(&engine);
+    assert_eq!(
+        views_before_suffix.views.len(),
+        256,
+        "{WHAT}: the suffix starts with all 256 owned views resident"
+    );
+    // Lossy arming failures file "live loader arming" skips; the
+    // suffix must file none (deferred and unarmable outcomes file
+    // nothing and stay allowed).
+    let arming_skips_before_suffix = engine
+        .counters
+        .object_skips
+        .iter()
+        .filter(|skip| skip.subject == "live loader arming")
+        .count();
     let mut minted_floor = minted_before_suffix;
-    let mut minted_prev = minted_before_suffix;
-    let mut arms_prev = engine.loader_arms;
+    let mut tick_start = views_before_suffix.clone();
     for tick in 0..8u32 {
         engine
             .drain_discovery_shallow(&mut session, true)
@@ -4806,42 +5409,39 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         engine
             .service_backlog_quantum(&mut session)
             .unwrap_or_else(|error| panic!("{WHAT}: suffix service {tick} failed: {error:#}"));
-        let minted_now = minted_ids(&engine).len();
-        let arms_now = engine.loader_arms;
-        // Per-tick census, read side-effect-free from typed engine
-        // state: the widest per-view context load and the live
-        // contexts on non-owned views. The head holds no view, so
-        // only the 256 owned providers may hold contexts.
-        let mut max_contexts_per_view = 0usize;
-        let mut foreign_contexts = 0usize;
-        for view in &engine.views {
-            let held = engine.loader_registry.ids_for_view(view.id()).len();
-            max_contexts_per_view = max_contexts_per_view.max(held);
-            if held > 0 && !owned.contains(&view.pid()) {
-                foreign_contexts += held;
-            }
-        }
-        let verdict = suffix_tick_verdict(SuffixTickCensus {
-            minted_before: minted_prev,
-            minted_after: minted_now,
-            arms_before: arms_prev,
-            arms_after: arms_now,
-            max_contexts_per_view,
-            foreign_contexts,
-        })
-        .unwrap_or_else(|reason| {
+        // Per-tick census from typed engine state plus the tick's
+        // ledger slice: every minted delta must balance against
+        // successful prepares/removes, every prepare must target an
+        // owned retired slot, and the view set must be identical. The
+        // head holds no view, so only the 256 owned providers may
+        // hold contexts.
+        let census = suffix_tick_census(&engine, &owned, &tick_start);
+        let verdict = suffix_tick_verdict(census).unwrap_or_else(|reason| {
             panic!(
                 "{WHAT}: suffix tick {tick}: {reason} \
-                 (minted {minted_prev}->{minted_now} arms {arms_prev}->{arms_now} \
-                 max_per_view={max_contexts_per_view} foreign={foreign_contexts})"
+                 (minted {}->{} prepares={} removes={} failed={} foreign={} occupied={} \
+                 stable={} balanced={} max_per_view={})",
+                census.minted_before,
+                census.minted_after,
+                census.prepares_ok,
+                census.removes_ok,
+                census.failed_attempts,
+                census.foreign_prepares,
+                census.occupied_prepares,
+                census.views_stable,
+                census.views_balanced,
+                census.max_contexts_per_view,
             )
         });
-        minted_floor = minted_floor.min(minted_now);
-        minted_prev = minted_now;
-        arms_prev = arms_now;
+        minted_floor = minted_floor.min(census.minted_after);
+        tick_start = suffix_tick_snapshot(&engine);
         println!(
-            "t8: {WHAT}: suffix tick {tick}: map={} minted={minted_now} arms={arms_now} verdict={verdict:?} scans={} truncated={} dropped={}",
+            "t8: {WHAT}: suffix tick {tick}: map={} minted={} arms={} verdict={verdict:?} prepares={} removes={} scans={} truncated={} dropped={}",
             engine.refresh_queue.len(),
+            census.minted_after,
+            engine.loader_arms,
+            census.prepares_ok,
+            census.removes_ok,
             engine.deep_scans,
             engine.discovery_truncated,
             engine.newcomer_ages.dropped_unknown
@@ -4849,7 +5449,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     }
     assert!(
         minted_floor < minted_before_suffix,
-        "{WHAT}: the suffix retired obligations through ordinary service (FIFO progress)"
+        "{WHAT}: the suffix reached a live floor below the checkpoint (FIFO progress)"
     );
     assert!(
         engine.deep_scans > scans_before_suffix,
@@ -4881,6 +5481,16 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         1,
         "{WHAT}: the one unfinished row persists across service"
     );
+    assert_eq!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .filter(|skip| skip.subject == "live loader arming")
+            .count(),
+        arming_skips_before_suffix,
+        "{WHAT}: the suffix files no loader arming loss"
+    );
     // At-capacity wait (negative control, part 2): all 256 views stay
     // resident (every owned child lives), so no slot frees during the
     // suffix. The deferred head holds no queued request, hence the P3
@@ -4888,9 +5498,16 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // view, no ticket, no loss, still the live newcomer every tick. The
     // kill-one leg below frees a slot and proves the wait ends. No
     // arm-count pin here: suffix arming is owned-only rearm through
-    // recycled slots (owner 3c), pinned per tick by the verdicts above
-    // (every rearmed context owned, single per view, riding an arm
-    // attempt), so the cumulative count legitimately grows past 256.
+    // recycled slots (see
+    // `loader_registry_reuses_freed_slots_and_retires_contexts`), pinned
+    // per tick by the ledger verdicts above (every rearmed context
+    // proven by a successful prepare onto a retired owned slot), so the
+    // cumulative count legitimately grows past 256.
+    assert_eq!(
+        suffix_tick_snapshot(&engine).views,
+        views_before_suffix.views,
+        "{WHAT}: the exact 256 resident views survive the suffix"
+    );
     assert!(
         engine.views.iter().all(|view| view.pid() != head_pid),
         "{WHAT}: the deferred head still holds no view at capacity"
@@ -5122,6 +5739,16 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
             .count(),
         1,
         "{WHAT}: the one unfinished row persists across the kill leg"
+    );
+    assert_eq!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .filter(|skip| skip.subject == "live loader arming")
+            .count(),
+        arming_skips_before_suffix,
+        "{WHAT}: the kill leg files no loader arming loss"
     );
     assert_no_ambient_arms(&engine, &owned2, WHAT);
     let serial_delta = engine

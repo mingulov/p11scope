@@ -1430,8 +1430,10 @@ mod tests {
     /// while fresh arms (which need no stamp) still succeed.
     #[test]
     fn loader_reuse_refuses_when_the_host_stamp_is_unknown() {
-        let mut registry = LoaderRegistry::default();
-        registry.host_stamp = || None;
+        let mut registry = LoaderRegistry {
+            host_stamp: || None,
+            ..LoaderRegistry::default()
+        };
         // Fresh arms never stamp, so the unknown offset costs nothing.
         let first = prepare(&mut registry, spec(None));
         registry.mark_attached(first).unwrap();

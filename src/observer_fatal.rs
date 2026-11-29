@@ -43,7 +43,10 @@ impl ObserverFatal {
     /// `ObserverFatal` -> `anyhow::Error` conversion in the tree; per-process
     /// paths can never produce this type, so nothing is mislabelled here.
     pub(crate) fn into_inner(self) -> anyhow::Error {
-        self.error
+        // The site label survives unwrapping (hy4f F1 / Devin #3): the
+        // settlement boundary reports WHERE the fatal was raised, not just
+        // its cause chain.
+        self.error.context(format!("observer-fatal[{}]", self.site))
     }
 
     /// Lift a batch-channel error at an allowlisted loop site: a typed fatal
@@ -140,5 +143,14 @@ mod tests {
         let fatal = ObserverFatal::for_test("boom".to_string());
         let error = fatal.into_inner();
         assert!(format!("{error:#}").contains("boom"), "{error:#}");
+    }
+
+    #[test]
+    fn into_inner_keeps_the_site_label() {
+        let fatal = ObserverFatal::new("loop:stdout", anyhow::anyhow!("eof"));
+        let error = fatal.into_inner();
+        let text = format!("{error:#}");
+        assert!(text.contains("observer-fatal[loop:stdout]"), "{text}");
+        assert!(text.contains("eof"), "{text}");
     }
 }

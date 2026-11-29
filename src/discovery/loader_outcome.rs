@@ -57,17 +57,51 @@ impl PerProcessGapReason {
 /// rows keep their existing fixed vocabulary). `Fatal` carries a typed
 /// observer-fatal (internal/caller-bug only). There is intentionally no
 /// `From` impl in either direction: every site matches explicitly.
+/// A classified per-process gap: the failed step, the helper that failed
+/// (site attribution, kept for triage per hy4f F1), and the original
+/// message (for `-v` diagnostics; sealed rows keep their existing fixed
+/// vocabulary). Fields are private to this module: the ONLY constructor is
+/// [`classify_loader_step_error`], so a new site that wants to produce a
+/// gap must route through the classifier — a direct construction does not
+/// compile (pinned by the mechanical constructor audit + a compile-fail
+/// mutation in the sweep). Callers match the discriminant and read via the
+/// accessors below.
+#[derive(Debug, Clone)]
+pub(crate) struct PerProcessGap {
+    step: LoaderStep,
+    helper: LoaderHelper,
+    detail: String,
+}
+
+impl PerProcessGap {
+    pub(crate) fn step(&self) -> LoaderStep {
+        self.step
+    }
+
+    pub(crate) fn helper(&self) -> LoaderHelper {
+        self.helper
+    }
+
+    pub(crate) fn detail(&self) -> &str {
+        &self.detail
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum LoaderStepError {
-    PerProcess { step: LoaderStep, detail: String },
+    PerProcess(PerProcessGap),
     Fatal(ObserverFatal),
 }
 
 impl std::fmt::Display for LoaderStepError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::PerProcess { step, detail } => {
-                write!(f, "per-process loader {step:?} failure: {detail}")
+            Self::PerProcess(gap) => {
+                write!(
+                    f,
+                    "per-process loader {:?}/{:?} failure: {}",
+                    gap.step, gap.helper, gap.detail
+                )
             }
             Self::Fatal(fatal) => write!(f, "{fatal}"),
         }
@@ -231,13 +265,21 @@ pub(crate) fn classify_loader_step_error(
         LoaderHelper::TargetRead
         | LoaderHelper::TargetParse
         | LoaderHelper::PinRevalidate
-        | LoaderHelper::BudgetCharge => LoaderStepError::PerProcess { step, detail },
+        | LoaderHelper::BudgetCharge => LoaderStepError::PerProcess(PerProcessGap {
+            step,
+            helper,
+            detail,
+        }),
         LoaderHelper::CandidateBuild | LoaderHelper::CandidateApply => {
             let known = BUILD_APPLY_GAP_MARKERS
                 .iter()
                 .any(|marker| detail.contains(marker));
             if known {
-                LoaderStepError::PerProcess { step, detail }
+                LoaderStepError::PerProcess(PerProcessGap {
+                    step,
+                    helper,
+                    detail,
+                })
             } else {
                 LoaderStepError::Fatal(ObserverFatal::internal(
                     "classify_loader_step_error",
@@ -349,8 +391,8 @@ mod tests {
             ),
         ] {
             match classify_loader_step_error(step, helper, message.to_string()) {
-                LoaderStepError::PerProcess { step: routed, .. } => {
-                    assert_eq!(routed, step);
+                LoaderStepError::PerProcess(gap) => {
+                    assert_eq!(gap.step(), step);
                 }
                 LoaderStepError::Fatal(fatal) => {
                     panic!("target failure must gap, never fatal: {message} -> {fatal}")
@@ -399,8 +441,8 @@ mod tests {
             ),
         ] {
             match classify_loader_step_error(step, helper, message.to_string()) {
-                LoaderStepError::PerProcess { step: routed, .. } => {
-                    assert_eq!(routed, step);
+                LoaderStepError::PerProcess(gap) => {
+                    assert_eq!(gap.step(), step);
                 }
                 LoaderStepError::Fatal(fatal) => {
                     panic!("known build/apply failure must gap: {message} -> {fatal}")

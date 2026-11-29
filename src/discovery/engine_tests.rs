@@ -41028,6 +41028,123 @@ fn manifest_getter_attach_with_deferred_rearm_mark_retries_then_attaches_without
     );
 }
 
+/// Getter-path settlement: a no-context row the manifest getter attach
+/// filed for a view whose loader context later attaches is withdrawn at
+/// capture end, like the refreshed-export row.
+#[test]
+fn manifest_getter_no_context_row_withdraws_at_capture_end_once_the_view_attaches() {
+    use p11scope_manifest::elf::SymbolFact;
+
+    let sleeps = e06_spawn_sleeps(1);
+    let pids: Vec<u32> = sleeps.iter().map(|sleep| sleep.pid()).collect();
+    let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    refresh_inventory_once(&mut engine);
+    let view = engine.views[0].id();
+    let pid = engine.views[0].pid();
+    let (path, offset) = executable_file_mapping(pid);
+    let (manifest, pins) = manifest_and_pins_for(&path);
+    let mut manifest = with_getters(manifest, &[("C_GetFunctionList", 0, offset + 0x10)]);
+    manifest.surfaces.clear();
+    assert!(crate::manifest_input::is_getter_only(&manifest));
+    let _ = engine.pinned.absorb(pins);
+    engine.manifests = vec![manifest];
+    engine.manifest_ordinals = vec![0];
+    engine.getter_loader_views.insert(view);
+    let mut session = ScriptedSession::with_records([], 0);
+    session.dynamic_attach_reports_added = true;
+    let mut additions_allowed = true;
+    let outcome = engine.attach_manifest_getters(view, &mut session, &mut additions_allowed);
+    assert_eq!(outcome, (false, false, false, false));
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live manifest getter hook"
+                && skip.reason
+                    == "a manifest getter's process had no unique attached loader context"
+        }),
+        "precondition: the transient filed its row: {:?}",
+        engine.counters.object_skips
+    );
+    // The arm lands on a later pass: one attached context, getters attach.
+    let spec = LoaderContextSpec {
+        view,
+        loader: PinnedObjectId(9),
+        mapping: Some(MapEntry {
+            start: 0x4000,
+            end: 0x5000,
+            file_offset: 0x2000,
+            permissions: *b"r-xp",
+            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            inode: 7,
+            raw_path: Some(b"/lib/ld.so".to_vec()),
+        }),
+        hook: SymbolFact {
+            virtual_address: 0x2100,
+            file_offset: 0x2100,
+        },
+        state_address: None,
+    };
+    let prepared = engine.loader_registry.preflight(spec).unwrap();
+    let context = engine.loader_registry.prepare(prepared).unwrap();
+    engine.loader_registry.mark_attached(context).unwrap();
+    let _ = engine.attach_manifest_getters(view, &mut session, &mut additions_allowed);
+    engine.settle_terminal_drain();
+    assert!(
+        !engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live manifest getter hook"
+                && skip.reason
+                    == "a manifest getter's process had no unique attached loader context"
+        }),
+        "the landed retry withdraws its getter row at capture end: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        !engine.plan.skipped.iter().any(|skip| {
+            skip.subject == "live manifest getter hook"
+                && skip.reason
+                    == "a manifest getter's process had no unique attached loader context"
+        }),
+        "the plan getter row withdraws with the counter row: {:?}",
+        engine.plan.skipped
+    );
+}
+
+/// Getter-path guard twin: a view that never gains a context keeps its
+/// filed getter row at capture end.
+#[test]
+fn manifest_getter_no_context_row_stays_at_capture_end_when_the_view_never_attaches() {
+    let sleeps = e06_spawn_sleeps(1);
+    let pids: Vec<u32> = sleeps.iter().map(|sleep| sleep.pid()).collect();
+    let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    refresh_inventory_once(&mut engine);
+    let view = engine.views[0].id();
+    let pid = engine.views[0].pid();
+    let (path, offset) = executable_file_mapping(pid);
+    let (manifest, pins) = manifest_and_pins_for(&path);
+    let mut manifest = with_getters(manifest, &[("C_GetFunctionList", 0, offset + 0x10)]);
+    manifest.surfaces.clear();
+    assert!(crate::manifest_input::is_getter_only(&manifest));
+    let _ = engine.pinned.absorb(pins);
+    engine.manifests = vec![manifest];
+    engine.manifest_ordinals = vec![0];
+    engine.getter_loader_views.insert(view);
+    let mut session = ScriptedSession::default();
+    let mut additions_allowed = true;
+    let outcome = engine.attach_manifest_getters(view, &mut session, &mut additions_allowed);
+    assert_eq!(outcome, (false, false, false, false));
+    engine.settle_terminal_drain();
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live manifest getter hook"
+                && skip.reason
+                    == "a manifest getter's process had no unique attached loader context"
+        }),
+        "an unlanded getter arm keeps its row: {:?}",
+        engine.counters.object_skips
+    );
+}
+
 /// A view whose manifest getter work a closed or spent pass skipped is
 /// requested again even with no loader context (a static program's owner
 /// is view-owned); a settled view is not.

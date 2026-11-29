@@ -3,6 +3,7 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 """Validate canary capture evidence without import-time side effects."""
 
+import ast
 import ctypes
 import hashlib
 import json
@@ -102,7 +103,7 @@ def fixture_sentinels():
         for value in found:
             family = value.split(b"_", 2)[1].decode()
             prior = by_family.setdefault(family, value)
-            assert prior == value, f"conflicting {family} canaries: {prior!r}, {value!r}"
+            assert prior == value, f"conflicting {family} canaries: {red(prior)}, {red(value)}"
     assert set(by_family) == EXPECTED_SENTINEL_FAMILIES, (
         set(by_family), EXPECTED_SENTINEL_FAMILIES
     )
@@ -241,6 +242,146 @@ def red(value):
     return f"<{type(value).__name__}>"
 
 
+# --- Allowlisted diagnostics -------------------------------------------------
+# Mirrors check-capture-evidence.py: field names render literally only on
+# the fixed schema vocabulary, every other key/path renders as a marker,
+# and the CLI installs allowlist streams so no token outside this file's
+# own vocabulary (plus plain counts) can reach stdout/stderr at all.
+
+_FIELD_ALLOWLIST = None
+_DIAG_VOCABULARY = None
+_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
+
+
+def _own_source_paths():
+    # capture-stopped-canary.py installs these streams for its own CLI, so
+    # its literal vocabulary (e.g. CANARY_READY_BOUND_DECLARED) is part of
+    # the same fixed allowlist.
+    sibling = Path(__file__).with_name("capture-stopped-canary.py")
+    paths = [Path(__file__)]
+    if sibling.exists():
+        paths.append(sibling)
+    return paths
+
+
+def _own_source_tree(path):
+    try:
+        return ast.parse(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def _field_allowlist():
+    global _FIELD_ALLOWLIST
+    if _FIELD_ALLOWLIST is None:
+        fields = set()
+        for name, value in list(globals().items()):
+            if name.endswith(("_KEYS", "_FIELDS", "_REQUIRED")) and isinstance(
+                    value, (set, frozenset, tuple, list)):
+                fields.update(item for item in value if isinstance(item, str))
+        for path in _own_source_paths():
+            tree = _own_source_tree(path)
+            if tree is not None:
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Constant) and isinstance(node.value, str) \
+                            and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", node.value):
+                        fields.add(node.value)
+        _FIELD_ALLOWLIST = frozenset(fields)
+    return _FIELD_ALLOWLIST
+
+
+def field_name(name):
+    """An untrusted JSON key, literal only when on the fixed field list."""
+    if isinstance(name, str) and name in _field_allowlist():
+        return name
+    return "<redacted-field>"
+
+
+def key_names(keys):
+    """A key set rendered through the field allowlist, count-capped."""
+    names = [field_name(key) for key in sorted(keys, key=lambda key: str(key))]
+    if len(names) > 16:
+        names = names[:16] + [f"+{len(names) - 16} more"]
+    return "[" + ", ".join(names) + "]"
+
+
+def _diag_vocabulary():
+    global _DIAG_VOCABULARY
+    if _DIAG_VOCABULARY is None:
+        vocab = {"redacted", "unlisted", "more"}
+        for path in _own_source_paths():
+            tree = _own_source_tree(path)
+            if tree is None:
+                continue
+            docstrings = set()
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef,
+                                     ast.AsyncFunctionDef)) and node.body \
+                        and isinstance(node.body[0], ast.Expr) \
+                        and isinstance(node.body[0].value, ast.Constant):
+                    docstrings.add(id(node.body[0].value))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and id(node) not in docstrings:
+                    if isinstance(node.value, str):
+                        vocab.update(_TOKEN_RE.findall(node.value))
+                    elif isinstance(node.value, bytes):
+                        vocab.update(_TOKEN_RE.findall(
+                            node.value.decode("utf-8", "ignore")))
+                elif isinstance(node, ast.Name):
+                    vocab.add(node.id)
+                elif isinstance(node, ast.Attribute):
+                    vocab.add(node.attr)
+                elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    vocab.add(node.name)
+                elif isinstance(node, ast.arg):
+                    vocab.add(node.arg)
+        _DIAG_VOCABULARY = frozenset(vocab)
+    return _DIAG_VOCABULARY
+
+
+def allowlisted_text(text):
+    """Final emit boundary: only vocabulary tokens and counts survive."""
+    vocab = _diag_vocabulary()
+
+    def keep(match):
+        token = match.group(0)
+        if token.isdigit() or (len(token) <= 64 and token in vocab):
+            return token
+        return "<redacted>"
+
+    return _TOKEN_RE.sub(keep, text)
+
+
+class _AllowlistStream:
+    """Line-buffering stream wrapper applying allowlisted_text to all output."""
+
+    def __init__(self, wrapped):
+        self._wrapped = wrapped
+        self._pending = ""
+
+    def write(self, text):
+        self._pending += text
+        while "\n" in self._pending:
+            line, self._pending = self._pending.split("\n", 1)
+            self._wrapped.write(allowlisted_text(line) + "\n")
+        return len(text)
+
+    def flush(self):
+        if self._pending:
+            self._wrapped.write(allowlisted_text(self._pending))
+            self._pending = ""
+        return self._wrapped.flush()
+
+    def __getattr__(self, name):
+        return getattr(self._wrapped, name)
+
+
+def install_allowlisted_streams():
+    """The single write path for everything this process prints or uploads."""
+    sys.stdout = _AllowlistStream(sys.stdout)
+    sys.stderr = _AllowlistStream(sys.stderr)
+
+
 def identity_patterns(values):
     patterns = []
     for value in values:
@@ -273,7 +414,7 @@ def assert_no_loader_pause_identity(label, data, values=None):
                 name = _IDENTITY_NAME_BY_VALUE.get(value, "unlisted")
                 raise AssertionError(
                     f"{label} published loader/pause identity {name} "
-                    f"at offset {offset} (value redacted)"
+                    f"at offset {red(offset)} (value redacted)"
                 )
 
 
@@ -344,8 +485,9 @@ def assert_json_identity_structure(label, value, path="$"):
                 or not (key.startswith(IDENTITY_PREFIXES)
                         or key.endswith(IDENTITY_SUFFIXES))
             )
-            assert published, f"{label} publishes loader/pause identity {path}.{key}"
-            assert_json_identity_structure(label, item, f"{path}.{key}")
+            assert published, \
+                f"{label} publishes loader/pause identity {path}.{field_name(key)}"
+            assert_json_identity_structure(label, item, f"{path}.{field_name(key)}")
     elif isinstance(value, list):
         for index, item in enumerate(value):
             assert_json_identity_structure(label, item, f"{path}[{index}]")
@@ -730,7 +872,7 @@ def assert_scan_only_hostile_output(doc, text, hostile):
         offset = rendered.find(sentinel)
         assert offset < 0, (
             f"scan-only output leaked hostile value {index} "
-            f"at offset {offset} (value redacted)"
+            f"at offset {red(offset)} (value redacted)"
         )
     assert text.startswith("CAPTURE privacy=allowlisted\n"), red(text[:200])
     terminal = trace_terminal(text, "allowlisted")
@@ -1322,7 +1464,7 @@ def ring_raw_records(manifest, lane):
         assert len(raw) - offset >= 8, f"{lane}: raw surface ends mid-header"
         length, flags = struct.unpack_from("<II", raw, offset)
         assert flags == 0, f"{lane}: raw surface carries flags"
-        assert length in RING_RECORD_LENGTHS["EVENTS"], f"{lane}: size {length}"
+        assert length in RING_RECORD_LENGTHS["EVENTS"], f"{lane}: size {red(length)}"
         assert len(raw) - offset - 8 >= length, f"{lane}: raw surface ends mid-record"
         records.append(bytes(raw[offset + 8:offset + 8 + length]))
         offset += 8 + length
@@ -1418,7 +1560,7 @@ class RetainedRingReader:
         if self.fd < 0:
             self.fd = None
             error = ctypes.get_errno()
-            raise OSError(error, f"BPF_MAP_GET_FD_BY_ID for {red(item['name'])} id {map_id}")
+            raise OSError(error, f"BPF_MAP_GET_FD_BY_ID for {red(item['name'])} id {red(map_id)}")
         page = mmap.PAGESIZE
         try:
             self.consumer = mmap.mmap(self.fd, page, flags=mmap.MAP_SHARED,
@@ -1817,7 +1959,7 @@ def assert_stopped_snapshot(manifest, prefix):
                     length, flags = struct.unpack_from("<II", raw, offset)
                     require(flags == 0, "ring surface carries a busy/discarded record")
                     require(length in RING_RECORD_LENGTHS[name],
-                            f"ring surface record size {length}")
+                            f"ring surface record size {red(length)}")
                     require(len(raw) - offset - 8 >= length, "ring surface ends mid-record")
                     ring_records.append(bytes(raw[offset + 8:offset + 8 + length]))
                     offset += 8 + length
@@ -1898,10 +2040,10 @@ def owned_map_surfaces(label, manifest, expected, prefix):
     if any("snapshot" in item for item in manifest):
         assert_stopped_snapshot(manifest, prefix)
     names = {item["name"] for item in manifest}
-    assert names == expected, f"{label}: map inventory {names} != {expected}"
+    assert names == expected, f"{label}: map inventory {red(names)} != {expected}"
     ids = [item['id'] for item in manifest]
-    assert all(isinstance(map_id, int) and map_id > 0 for map_id in ids), ids
-    assert len(ids) == len(set(ids)), f"{label}: duplicate observer-owned map ids {ids}"
+    assert all(isinstance(map_id, int) and map_id > 0 for map_id in ids), red(ids)
+    assert len(ids) == len(set(ids)), f"{label}: duplicate observer-owned map ids {red(ids)}"
     surfaces = []
     for item in manifest:
         if item["type"] == "ringbuf":
@@ -2264,6 +2406,7 @@ def extract_object_attributes(argv):
 
 
 def main(argv=None):
+    install_allowlisted_streams()
     argv = sys.argv[1:] if argv is None else list(argv)
     if not argv:
         print("usage: check-canary-evidence.py [--object-attributes=MODE] MODE ... BITS",
@@ -2996,7 +3139,7 @@ def main(argv=None):
             control = positive_control_content(sentinel)
             assert sentinel_hits(control) == set()
             assert sentinel_hits(control, reconstruct(control)) == {family}
-            print(f"scanner sentinel OK: {sentinel.decode()}")
+            print(f"scanner sentinel OK: {family}")
         alias = ALIASES["pss_hash"]
         assert alias_hits(str(alias).encode()) == {"pss_hash"}
         assert alias_hits(struct.pack("<Q", alias)) == {"pss_hash"}
@@ -3498,10 +3641,10 @@ def main(argv=None):
             write_surfaces(manifest)
             surfaces = owned_map_surfaces("lane", manifest, SAFE_MAPS, prefix)
             assert len(surfaces) == len(SAFE_MAPS)
-            assert all(path.is_file() for path in surfaces), surfaces
+            assert all(path.is_file() for path in surfaces), red(surfaces)
             assert {path.name for path in surfaces} >= {
                 f"default-safe-profile.{name}.raw" for name in RING_RECORD_SIZES
-            }, surfaces
+            }, red(surfaces)
             print("owned map inventory routes every map by type: OK")
 
             for label, mutate in (

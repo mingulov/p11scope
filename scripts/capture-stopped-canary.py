@@ -773,7 +773,7 @@ def partition_identity_maps(rows, origin):
     carry all five (the preload is mandatory there), external lanes
     must carry none (a witness load mid-capture fails loudly).
     """
-    require(origin in ('owned', 'external'), f'unknown workload origin {origin!r}')
+    require(origin in ('owned', 'external'), 'unknown workload origin')
     matched, capture = {}, []
     for row in rows:
         name = row.get('name')
@@ -806,7 +806,7 @@ def partition_member_stop_maps(rows, origin):
     set is impossible); external lanes carry none (the hooks never start
     outside `run`).
     """
-    require(origin in ('owned', 'external'), f'unknown workload origin {origin!r}')
+    require(origin in ('owned', 'external'), 'unknown workload origin')
     matched, rest = {}, []
     for row in rows:
         name = row.get('name')
@@ -844,11 +844,11 @@ def live_expected_maps(variant):
         return definitions.UNSAFE_MAPS
     if variant == 'wide-diagnostic':
         return definitions.WIDE_UNSAFE_MAPS
-    raise CaptureError(f'unknown live object variant {variant!r}')
+    raise CaptureError('unknown live object variant')
 
 
 def validate_inventory(maps, variant, privacy='allowlisted', workload_origin='external'):
-    require(workload_origin in ('owned', 'external'), f'unknown workload origin {workload_origin!r}')
+    require(workload_origin in ('owned', 'external'), 'unknown workload origin')
     expected = live_expected_maps(variant)
     require(isinstance(maps, list) and len(maps) == len(expected)
             and {item['name'] for item in maps} == set(expected)
@@ -1582,6 +1582,7 @@ def parse_args(argv):
 
 
 def main(argv=None):
+    evidence.install_allowlisted_streams()
     try:
         result = capture(parse_args(sys.argv[1:] if argv is None else argv))
     except CaptureError as error:

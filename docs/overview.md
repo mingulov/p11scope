@@ -59,7 +59,8 @@ available and never calls `C_Initialize`; live observation remains passive.
 
 After installing, check host readiness, then start with a whole-machine
 inventory and inspect a process you found there. Below is real output
-from the v0.7.1 release binary on Ubuntu 26.04 (kernel 7.0.0-43,
+from the v0.7.2 release candidate binary (integration c12 577fda009)
+staged at /tmp/p11scope on Ubuntu 26.04 (kernel 7.0.0-44-generic,
 `perf_event_paranoid=4`, lockdown `integrity`); the `--system` window
 is shortened to 15 s here and the `--pid` target is a long-lived
 SoftHSM caller:
@@ -70,57 +71,45 @@ sudo p11scope doctor
 
 ```
 Doctor: requested-lane checks passed.
+Binary: /tmp/p11scope (p11scope 0.7.2).
 verdict: capture available
 Next: choose --pid <PID> or --cgroup <PATH> to assess a target scope.
 run with -v for details
 ```
-
-Since v0.7.2, `doctor` prints a second line naming the answering
-binary (`Binary: <path> (p11scope <version>).`).
 
 ```sh
 sudo p11scope inventory --system --duration 15s
 ```
 
 ```
-inventory system (2 passes, 539 callers, 9 provider files, 52 edges)
-coverage: partial - 11 gaps
+inventory system (2 passes, 428 callers, 6 provider files, 28 edges)
+coverage: partial - 4 gaps
 key operations: not reported (per-key tracking is off)
-/snap/firefox/9057/usr/lib/firefox/libsoftokn3.so: mapped by 10 applications (firefox (from firefox), firefox (from xfce4-panel)); no use in the covered interval; 10 of 10 mappings predate the watch, earlier calls are not counted
-/snap/snapd-desktop-integration/391/gnome-platform/usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.5: mapped by 1 application (snapd-desktop-integration (from user-session-helper)); activity unknown
-/usr/lib/x86_64-linux-gnu/libnssckbi.so: mapped by 1 application (chrome (from xfce4-panel)); no use in the covered interval; mapped at least 6.85s before the watch started, earlier calls are not counted
-/usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.8 [dev 0:35 ino 38051]: mapped by 34 applications (NetworkManager (from NetworkManager.service), chrome, chrome (from chrome), ...); no use in the covered interval; 34 of 34 mappings predate the watch, earlier calls are not counted
+/snap/snapd-desktop-integration/391/gnome-platform/usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.5: mapped by 1 application (snapd-desktop-integration (from user-session-helper)); no use in the covered interval; mapped at least 6.04s before the watch started, earlier calls are not counted
+/usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.8 [dev 0:35 ino 38051]: mapped by 22 applications (NetworkManager (from NetworkManager.service), chronyd (from chronyd), chronyd (from dash), ...); no use in the covered interval; 22 of 22 mappings predate the watch, earlier calls are not counted
 /usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.8 [dev 7:6 ino 4521]: mapped by 2 applications (cups-proxyd (from dash), cupsd (from dash)); no use in the covered interval; 2 of 2 mappings predate the watch, earlier calls are not counted
-/usr/lib/x86_64-linux-gnu/libsoftokn3.so: mapped by 1 application (chrome (from xfce4-panel)); no use in the covered interval; mapped at least 6.85s before the watch started, earlier calls are not counted
-/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so: mapped by 1 application (gsd-smartcard (from org.gnome.SettingsDaemon.Smartcard.service)); no use in the covered interval; mapped at least 6.85s before the watch started, earlier calls are not counted
-/usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-trust.so: mapped by 1 application (gsd-smartcard (from org.gnome.SettingsDaemon.Smartcard.service)); no use in the covered interval; mapped at least 6.85s before the watch started, earlier calls are not counted
-/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so: mapped by 1 application (gsd-smartcard (from org.gnome.SettingsDaemon.Smartcard.service)); no use in the covered interval; mapped at least 6.85s before the watch started, earlier calls are not counted
-limits: 539 callers, 9 provider files, 52 edges (0 refused); 20167 functions watched of 32768 (0 refused). Full budget detail: -v or --json.
-gaps: 11
-  2 x kernel threads - 508 process examinations found kernel threads with no user memory to scan
-  1 x discovery coverage ended before stop - 61 process(es) started after the last completed...
+/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so: mapped by 1 application (gsd-smartcard (from org.gnome.SettingsDaemon.Smartcard.service)); no use in the covered interval; mapped at least 5.99s before the watch started, earlier calls are not counted
+/usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-trust.so: mapped by 1 application (gsd-smartcard (from org.gnome.SettingsDaemon.Smartcard.service)); no use in the covered interval; mapped at least 5.99s before the watch started, earlier calls are not counted
+/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so: mapped by 1 application (gsd-smartcard (from org.gnome.SettingsDaemon.Smartcard.service)); no use in the covered interval; mapped at least 5.99s before the watch started, earlier calls are not counted
+limits: 428 callers, 6 provider files, 28 edges (0 refused); 19675 functions watched of 32768 (0 refused). Full budget detail: -v or --json.
+gaps: 4
+  1 x caller admission failed - 2 pids could not be admitted this pass; first: pid 2673663:...
+  1 x discovery coverage ended before stop - 108 process(es) started after the last completed...
+  1 x kernel threads - 432 process examinations found kernel threads with no user memory to scan
   1 x process identity checked from /proc (PID... - some processes were identified from /proc only
-  3 x native endpoint attach deferred - attach unfinished at stop: 5966 endpoint(s) deferred...
-  2 x native endpoint attach deferred - attach finished late: 6009 endpoint(s) deferred over 1...
-  1 x caller admission failed - cannot pin caller pid 1065660: no live process with that pid (it...
-  1 x leader exit status unresolved at stop - 1 pending leader exit(s) remain unknown; first...
-note: 3783 endpoints still deferred at stop; counted uses are lower bounds.
 run with -v for details
 ```
 
 ```sh
-sudo p11scope inventory --pid 7237 --duration 15s
+sudo p11scope inventory --pid 2721165 --duration 15s
 ```
 
 ```
-inventory pid:7237 (14 passes, 1 caller, 4 provider files, 4 edges)
+inventory pid:2721165 (15 passes, 1 caller, 1 provider file, 1 edge)
 coverage: partial - 1 gap
 key operations: not reported (per-key tracking is off)
-/usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.8: mapped by 1 application (gsd-smartcard (from org.gnome.SettingsDaemon.Smartcard.service)); no use in the covered interval; mapped at least 333.9ms before the watch started, earlier calls are not counted
-/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so: mapped by 1 application (gsd-smartcard (from org.gnome.SettingsDaemon.Smartcard.service)); no use in the covered interval; mapped at least 336.8ms before the watch started, earlier calls are not counted
-/usr/lib/x86_64-linux-gnu/pkcs11/p11-kit-trust.so: mapped by 1 application (gsd-smartcard (from org.gnome.SettingsDaemon.Smartcard.service)); no use in the covered interval; mapped at least 335.2ms before the watch started, earlier calls are not counted
-/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so: mapped by 1 application (gsd-smartcard (from org.gnome.SettingsDaemon.Smartcard.service)); no use in the covered interval; mapped at least 337.7ms before the watch started, earlier calls are not counted
-limits: 1 caller, 4 provider files, 4 edges (0 refused); 6975 functions watched of 32768 (0 refused). Full budget detail: -v or --json.
+/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so: mapped by 1 application (wload-loop); 30 entries observed
+limits: 1 caller, 1 provider file, 1 edge (0 refused); 68 functions watched of 32768 (0 refused). Full budget detail: -v or --json.
 gaps: 1
   1 x process identity checked from /proc (PID... - some processes were identified from /proc only
 run with -v for details

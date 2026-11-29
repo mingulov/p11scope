@@ -232,8 +232,7 @@ versioned separately and are opaque, exact dispatch keys.
   exact beside the line `per-key tracking lost some calls; exact rows continue`;
   only a counts-only section reads `per-key tracking stopped`.
 - A key-operations view whose only evidence is per-key loss now
-  degrades to partial instead of voiding to unavailable: an audit-history
-  gap counts one named `outcome_lost` loss per pending key.
+  degrades to partial instead of voiding to unavailable.
 - Some calls are slightly slower in rare cases than in v0.7.1;
   optimization is planned.
 - Concise coverage text now carries a `discovery retries: ...` row when
@@ -295,14 +294,16 @@ versioned separately and are opaque, exact dispatch keys.
   PARTIAL; an activation that never recovers stays a loss row.
 - Per-key tracking now resumes after an audit void: a voided feed reseeds
   onto a fresh birth with one `joint_reentry_completed` row per recovered
-  feed, while the voided window stays counted. Feeds with no fresh proof,
-  and stuck-degraded feeds until the next void, do not resume.
+  feed, while the voided window stays counted. Feeds with no fresh proof do
+  not resume; stuck-degraded feeds resume once their cooldown is served and
+  the session is healthy, without waiting for another void.
 - Run-learned provider tables are stricter: heap-resident tables without a
   file offset no longer persist as run authority (loud refusal through the
   unbound row), a rejected entry dependency no longer discards its whole
-  module, cross-object entries need export agreement, and learning work is
-  charged to the capture work budget; cap, bind and ABI losses file named
-  gaps.
+  module, cross-object getter forwards need verified export agreement
+  (strict uncorroborated entries otherwise also accept a proven function
+  start), and learning work is charged to the capture work budget; cap, bind
+  and ABI losses file named gaps.
 - The provider helper runs under a tighter isolated profile: direct
   cross-process memory access and fd theft are denied, as are
   mount-configuration, namespace-creation and non-route-netlink syscalls;
@@ -323,11 +324,6 @@ versioned separately and are opaque, exact dispatch keys.
   or malformed input rows: they count in unknowns tallies (nonzero-only JSON
   metadata plus the concise coverage line), and profile mechanism names are
   kept in CBOM output.
-- Unambiguous short-lived callers bind and count on the edge instead of
-  staying unbound; post-admission exits read `caller_exited_before_match`.
-- A run whose short-lived target exits before its deferred loader scan no
-  longer loses the whole capture: the capture continues, with the loader-scan
-  loss recorded, instead of exiting 1 with no report.
 - Inventory runs preserve an inherited SIGHUP ignore, so captures started
   under `nohup` keep going after logout.
 - Key-operation entries still open at stop dispose as counted stop-loss in

@@ -92,19 +92,17 @@ named miss — wrap such tools in `sudo p11scope run --user $USER --
 <tool>` (or pass `--prearm-module PATH`) when first-run coverage
 matters.
 
-`doctor` reports host readiness (real captured output; rows vary by host):
+`doctor` reports host readiness (real captured output from the v0.7.2 candidate binary; rows and paths vary by host):
 
 ```
 Doctor: requested-lane checks passed.
+Binary: /tmp/p11scope (p11scope 0.7.2).
 verdict: capture available
 Next: choose --pid <PID> or --cgroup <PATH> to assess a target scope.
 run with -v for details
 ```
 
 Rows vary by host; `run with -v for details` lists every check.
-
-Since v0.7.2 the second line names the answering binary
-(`Binary: <path> (p11scope <version>).`).
 
 `<PID>` is the program you picked. Add `-o report.json` to also save the full machine-readable report next to the terminal summary. If a command refuses instead of capturing, see [troubleshooting](docs/troubleshooting.md).
 Text is concise by default; `-v` shows full detail. Complete output: `--json` on inspect/inventory (incl. inventory diff, cbom); `-o FILE` on profile/run/inventory; trace streams text to `-o FILE` or `-o -`; inventory streams `--event-log`; doctor is text-only.

@@ -32529,12 +32529,29 @@ fn typed_per_process_boundary_is_mechanical() {
         engine.contains("Self::lift_dispatch_outcome(self.process_selection_record_with_session("),
         "the selection dispatch lifts its typed outcome"
     );
-    // (G) the authority probe match routes Unknown to Failed (never a
-    // mismatch): an undecided probe proves nothing. The hook test pins
-    // the consequence; this pins the match shape itself — splits are
-    // unproducible on the test filesystems, so no behavioral test can
-    // reach these arms.
+    // (G) the authority probe consult and match shape: the detailed
+    // probe is consulted only behind the split-key gate, and Unknown
+    // routes to Failed (never a mismatch) — an undecided probe proves
+    // nothing. Splits are unproducible on the test filesystems, so no
+    // behavioral test can reach the consult; this pin (plus the pure
+    // mapping unit test) is the guard, and the call-removal mutants in
+    // the sweep kill against it.
     let authority = fn_body(engine, "loader_arm_scan_authority", &["    fn "]);
+    let gate = authority
+        .find("if pin_key != locator.authority.loader_key {")
+        .expect("the probe consult is gated on split keys");
+    let consult = authority
+        .find("self_mapped_fallback_detailed(")
+        .expect("the authority consults the detailed probe");
+    assert!(
+        gate < consult,
+        "the gate precedes the consult (equal keys never probe)"
+    );
+    assert_eq!(
+        authority.matches("self_mapped_fallback_detailed(").count(),
+        1,
+        "exactly one detailed-probe consult in authority"
+    );
     let matched = authority
         .find("ProbeSplit::Match =>")
         .expect("the probe match names Match");
@@ -32567,6 +32584,25 @@ fn typed_per_process_boundary_is_mechanical() {
             .contains("Mismatch"),
         "the Unknown arm never mismatches: {unknown_window}"
     );
+    // (G) one exit-proof decider: every loader scan/record failure
+    // settlement consults `exit_proven`, never the bare predicate, so
+    // the proven-exit consequence cannot diverge between arms.
+    for name in [
+        "service_loader_arm_scans",
+        "service_pending_loader_scans",
+        "process_validated_loader_scan",
+        "process_loader_record",
+    ] {
+        let body = fn_body(engine, name, &["    fn "]);
+        assert!(
+            body.contains("self.exit_proven("),
+            "{name} settles through the one decider"
+        );
+        assert!(
+            !body.contains("self.original_exited("),
+            "{name} never consults the bare exit predicate directly"
+        );
+    }
 }
 
 /// Method body extractor for the boundary test: from the named `fn` to the
@@ -32666,7 +32702,7 @@ fn deferred_loader_scan_failed_for_live_target_is_loss_not_fatal() {
 }
 
 /// Site 2 (`process_loader_record` RT_ADD settle after exit): the
-/// settle passes `ended = original_exited(view)`. A live exit race
+/// settle passes `ended = exit_proven(view)` (the one decider). A live exit race
 /// is the only production trigger (the child exits mid-scan: maps
 /// validation passes on the live process, the scan then fails), and
 /// no deterministic seam fails a metadata scan on a live process
@@ -32705,7 +32741,7 @@ fn exit_ended_loader_scan_counts_exit_only_on_rt_add_settle_after_exit() {
 
 /// Route 2 predicate pin (T-1): `process_loader_record` settles a
 /// failed RT_ADD/RT_DELETE export-hook scan with
-/// `ended = original_exited(view)`. Only the settle helper is
+/// `ended = exit_proven(view)`. Only the settle helper is
 /// behavior-tested, so replacing the predicate with `true` would
 /// stay green. Pin the predicate and its order: the exit check
 /// precedes the settle, and the first settle passes `ended`.
@@ -32735,7 +32771,7 @@ fn rt_add_settle_consults_the_exit_predicate_in_order() {
         + arm_start;
     let arm = &route[arm_start..arm_end];
     let predicate = arm
-        .find("let ended = self.original_exited(view_id)")
+        .find("let ended = self.exit_proven(view_id)")
         .expect("route 2 checks the exit predicate");
     let settle = arm
         .find("self.settle_pending_loader_scan(")
@@ -33269,7 +33305,7 @@ fn zero_state_settlement_without_exit_proof_stays_loss() {
 }
 
 /// R-1 zero-state predicate pin: the zero-state settlement checks
-/// `original_exited(view)` and settles exit-only on proof, loss
+/// `exit_proven(view)` and settles exit-only on proof, loss
 /// otherwise. Anchored on the zero-state block itself — from
 /// `if resolving_pending {` (the consistent per-process arm) to the arm's
 /// fatal re-raise — so a mutant here cannot hide behind the announced
@@ -33301,7 +33337,7 @@ fn zero_state_settlement_consults_the_exit_predicate() {
         + start;
     let block = &route[start..end];
     let predicate = block
-        .find("if self.original_exited(view_id) {")
+        .find("if self.exit_proven(view_id) {")
         .expect("the zero-state checks the exit predicate");
     let exit_arm = block
         .find("record_pending_loader_scan_end_with_live_loss(")
@@ -73328,19 +73364,43 @@ fn lift_dispatch_outcome_preserves_typed_fatal_as_outer() {
     );
 }
 
-/// Authority unproven generation (fix5, hg #1): a generation the pin
-/// cannot prove fails per-process (Pin/PinRevalidate, thin helper gaps)
-/// — never a `GenerationChanged` mismatch. The hook forces `Unknown`;
-/// the bool erasure would have mismatched silently here.
+/// Authority generation through production pins (fix6, hg #4): a
+/// reaped pidfd-pinned target reads `Changed` through the REAL
+/// `generation_sameness` call — the named mismatch, never a failure.
+/// Removing the production call (or defaulting it) fails here.
 #[test]
-fn loader_authority_unproven_generation_fails_per_process() {
-    let (_fixture, mut engine, _session, key) = loader_arm_catchup_route();
+fn loader_authority_changed_generation_mismatches_via_production_pin() {
+    let (mut fixture, mut engine, _session, key) = loader_arm_catchup_route();
     let position = engine
         .views
         .iter()
         .position(|view| view.id() == key.view)
         .expect("key view index");
-    engine.fail_authority_generation_for_test = true;
+    fixture.child.kill().unwrap();
+    let _ = fixture.child.wait();
+    match engine.loader_arm_scan_authority(position, key) {
+        AuthorityOutcome::Mismatch(AuthorityMismatch::GenerationChanged) => {}
+        other => panic!("a reaped pidfd generation must mismatch as changed, got {other:?}"),
+    }
+}
+
+/// Authority unproven generation (fix5, hg #1; fix6 production seam): a
+/// /proc-fallback-pinned target reaped before the proof reads `Unknown`
+/// through the REAL `generation_sameness` call (the start-time read
+/// fails) — per-process failure, never a `GenerationChanged` mismatch.
+#[test]
+fn loader_authority_unproven_generation_fails_per_process() {
+    let (mut fixture, mut engine, _session, key) = loader_arm_catchup_route();
+    let position = engine
+        .views
+        .iter()
+        .position(|view| view.id() == key.view)
+        .expect("key view index");
+    let pid = engine.views[position].pid();
+    engine.views[position] = crate::process::start_time_pinned_process_view_for_test(key.view, pid)
+        .expect("fallback view over the live child");
+    fixture.child.kill().unwrap();
+    let _ = fixture.child.wait();
     match engine.loader_arm_scan_authority(position, key) {
         AuthorityOutcome::Failed(LoaderStepError::PerProcess(gap)) => {
             assert_eq!(gap.step(), LoaderStep::Pin);
@@ -73388,32 +73448,16 @@ fn loader_authority_missing_loader_pin_fails_per_process() {
     }
 }
 
-/// Authority inconclusive probe (fix5, hg #1/hy4f F4): a probe that
-/// cannot decide (failed reads or spent budget) fails per-process —
-/// never a `PinMismatch`. The hook forces the consequence; split-key
-/// gating is unreachable on the test filesystems.
-#[test]
-fn loader_authority_inconclusive_probe_fails_per_process() {
-    let (_fixture, mut engine, _session, key) = loader_arm_catchup_route();
-    let position = engine
-        .views
-        .iter()
-        .position(|view| view.id() == key.view)
-        .expect("key view index");
-    engine.fail_authority_probe_for_test = true;
-    match engine.loader_arm_scan_authority(position, key) {
-        AuthorityOutcome::Failed(LoaderStepError::PerProcess(gap)) => {
-            assert_eq!(gap.step(), LoaderStep::Pin);
-            assert_eq!(gap.helper(), LoaderHelper::PinRevalidate);
-            assert!(
-                gap.detail().contains("probe inconclusive"),
-                "the detail names the undecided probe: {}",
-                gap.detail()
-            );
-        }
-        other => panic!("an inconclusive probe must fail per-process, got {other:?}"),
-    }
-}
+// Authority inconclusive probe (fix5, hg #1/hy4f F4; fix6 hg #4): a
+// probe that cannot decide (failed reads or spent budget) fails
+// per-process — never a `PinMismatch`. Split-key divergence is
+// unproducible on the test filesystems (equal keys never consult the
+// probe), so no behavioral test can reach the consult: the mapping is
+// unit-tested (`resolve_probe_split_…`) and the consult + routing are
+// pinned mechanically in `typed_per_process_boundary_is_mechanical`
+// (gate order, detailed call, Unknown→Failed windows). The previous
+// consequence-hook test was removed: it forced the outcome without
+// the production consult ever running (a false green).
 
 /// Authority ignores unrelated pinned-object changes (fix5, hg #2): a
 /// provider rewrite in the set cancels NEITHER sibling's live loader
@@ -73700,6 +73744,37 @@ fn loader_scan_resource_failure_seals_counters_and_stays_fatal() {
         "sealed rows keep the partial scan exactly once: {:?}",
         engine.counters.object_skips
     );
+}
+
+/// Sibling-change control (fix6, Devin #1): pin one unrelated temp file
+/// into the capture-wide set, prove the whole set clean, then change
+/// the file (append: size+ctime trip, deterministic) so the whole-set
+/// verdict WOULD fail. Scoped per-process authority must be unaffected.
+/// Returns the temp dir (keep alive for the test's duration).
+fn change_unrelated_pinned_object(engine: &mut Engine) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unrelated.so");
+    std::fs::write(&path, b"unrelated pinned bytes").unwrap();
+    let extra = overlay_real_scan_pin(&path, None, 1, OVERLAY_SHA);
+    let skips = engine.pinned.absorb(extra);
+    assert!(skips.is_empty(), "the unrelated pin absorbs: {skips:?}");
+    assert_eq!(
+        engine.pinned.check_unchanged(),
+        Ok(true),
+        "clean start: nothing changed yet"
+    );
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(b"changed")
+        .unwrap();
+    assert_eq!(
+        engine.pinned.check_unchanged(),
+        Ok(false),
+        "the whole-set verdict would fail here"
+    );
+    dir
 }
 
 /// Selection-record route that reaches candidate construction (fix5,
@@ -73997,7 +74072,9 @@ fn terminal_scan_fatal_seals_and_reraises_typed() {
         .begin_terminal_drain(context, Vec::new(), || Ok::<(), anyhow::Error>(()))
         .unwrap()
         .unwrap();
-    engine.retain_terminal_batch([record], true, 0).unwrap();
+    engine
+        .retain_terminal_batch([record, record], true, 0)
+        .unwrap();
     let mut collect = Engine::collect_discovery_records;
     let error = engine
         .apply_discovery_batch_with(&mut session, Vec::new(), 0, true, true, &mut collect, None)
@@ -74029,6 +74106,11 @@ fn terminal_scan_fatal_seals_and_reraises_typed() {
         }),
         "no terminal record gap for a fatal: {:?}",
         engine.counters.object_skips
+    );
+    assert_eq!(
+        engine.terminal_batch.as_ref().map(|batch| batch.len()),
+        Some(1),
+        "the undispatched suffix is restored, never silently dropped"
     );
 }
 
@@ -74107,6 +74189,349 @@ fn loader_metadata_repin_failure_files_absorbed_rows() {
         1,
         "sealed rows keep the partial scan exactly once: {:?}",
         engine.counters.object_skips
+    );
+}
+
+/// Selection authority ignores unrelated changes (fix6, Devin #1): the
+/// assessment, mapping bracket, and table decode brackets are scoped to
+/// the binding's provider. With an unrelated pinned object changed
+/// (whole-set verdict would fail), the record still authorizes.
+#[test]
+fn selection_record_ignores_unrelated_pinned_object_change() {
+    let (_fixture, mut engine, mut session, queued) = selection_candidate_route();
+    let _changed = change_unrelated_pinned_object(&mut engine);
+    let mut additions = true;
+    let mut pending_views = PendingViewRetirements::new();
+    let session_ref: &mut dyn EngineSession = &mut session;
+    let outcome = engine
+        .process_selection_record_inner(
+            &queued,
+            Some((session_ref, &mut additions, &mut pending_views)),
+        )
+        .expect("an unrelated change must not fail this selection");
+    assert_eq!(
+        outcome,
+        DiscoveryRecordOutcome::applied(true, true),
+        "the claim still authorizes"
+    );
+    assert!(
+        engine
+            .capture_facts
+            .history
+            .selections
+            .iter()
+            .any(|tuple| tuple.authority == SelectionAuthority::SelectionCountOnly)
+    );
+}
+
+/// Selection heap-publication ownership ignores unrelated changes
+/// (fix6, Devin #1): the Unowned-table ownership filter is scoped to
+/// the binding owner. A heap record (table_ptr=1: no exact table)
+/// still admits its publication module with an unrelated object
+/// changed.
+#[test]
+fn selection_heap_publication_ignores_unrelated_pinned_object_change() {
+    let (_fixture, mut engine, mut session, mut queued) = selection_candidate_route();
+    queued.record.table_ptr = 1;
+    let _changed = change_unrelated_pinned_object(&mut engine);
+    let outcome = Engine::lift_dispatch_outcome(engine.process_selection_lowering(
+        &queued.record,
+        &mut session,
+        &mut true,
+        &mut PendingViewRetirements::new(),
+    ))
+    .expect("heap lowering succeeds");
+    assert_eq!(outcome, DiscoveryRecordOutcome::applied(true, true));
+    assert!(
+        engine
+            .modules
+            .iter()
+            .flat_map(|module| &module.scanned.tables)
+            .any(|table| table.address == 1 && table.live_return),
+        "the heap publication module is admitted"
+    );
+}
+
+/// Loader-record dispatch ignores unrelated changes (fix6, Devin #1):
+/// record validation is scoped to the record's loader. With an
+/// unrelated pinned object changed, the announced record is accepted
+/// (no pinned-identity reject) and its deferred scan is owed.
+#[test]
+fn loader_record_ignores_unrelated_pinned_object_change() {
+    let (_fixture, mut engine, _context, mut record, mut session) = armed_seed_route(2);
+    record.announced_count = 1;
+    let _changed = change_unrelated_pinned_object(&mut engine);
+    apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
+    assert_eq!(engine.loader_records_accepted, 1, "the record is accepted");
+    assert_eq!(
+        engine.pending_loader_scans.len(),
+        1,
+        "its deferred scan is owed"
+    );
+}
+
+/// Scan fatal settles before exit silence (fix6, hg #2): domain before
+/// consequence. Phase 1: a resource-fatal scan error with the target
+/// reaped mid-scan seals its counters and propagates typed — never
+/// the silent ordinary end. Phase 2 (twin): a per-process scan error
+/// in the same window stays silent.
+#[test]
+fn loader_scan_fatal_after_proven_exit_seals_and_propagates() {
+    let (mut fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
+    let pid = engine.views[0].pid();
+    let ms_before = engine.counters.scan_ms;
+    engine.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
+        scan_ms: 19,
+        object_skips: vec![Skipped {
+            subject: "live loader memory discovery".into(),
+            reason: "fatal exit race marker row".into(),
+        }],
+        ..DiscoveryCounters::default()
+    });
+    engine.fail_loader_scan_result_for_test = true;
+    engine.fail_loader_scan_result_reason_for_test =
+        Some("scan failed: Too many open files (os error 24)");
+    engine.kill_pid_before_loader_scan_for_test = Some(pid);
+    let error = engine
+        .with_live_frame(|engine| {
+            engine
+                .service_loader_arm_scans(
+                    engine.pending_loader_arm_scans.clone(),
+                    &mut session,
+                    &mut true,
+                    &mut PendingViewRetirements::new(),
+                    false,
+                )
+                .map_err(anyhow::Error::from)
+        })
+        .expect_err("a fatal scan error propagates even on proven exit");
+    let _ = fixture.child.wait();
+    assert!(
+        format!("{error:#}").contains("observer-fatal[classify_loader_step_error]"),
+        "the typed fatal names its site: {error:#}"
+    );
+    assert_eq!(
+        engine.counters.scan_ms,
+        ms_before.saturating_add(19),
+        "sealed telemetry keeps the partial scan"
+    );
+    assert_eq!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .filter(|skip| { skip.reason == "fatal exit race marker row" })
+            .count(),
+        1,
+        "sealed rows keep the partial scan exactly once"
+    );
+
+    // Twin: per-process scan error, same kill window — silent.
+    let (mut fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
+    let pid = engine.views[0].pid();
+    let ms_before = engine.counters.scan_ms;
+    engine.fail_loader_scan_result_for_test = true;
+    engine.kill_pid_before_loader_scan_for_test = Some(pid);
+    let outcome = engine
+        .with_live_frame(|engine| {
+            engine
+                .service_loader_arm_scans(
+                    engine.pending_loader_arm_scans.clone(),
+                    &mut session,
+                    &mut true,
+                    &mut PendingViewRetirements::new(),
+                    false,
+                )
+                .map_err(anyhow::Error::from)
+        })
+        .expect("a per-process scan error on proven exit stays silent");
+    let _ = fixture.child.wait();
+    assert!(outcome.required_complete());
+    assert_eq!(engine.counters.scan_ms, ms_before, "nothing seals");
+    assert_eq!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .filter(|skip| {
+                skip.reason == "the one-shot loader-arm catch-up scan did not complete"
+            })
+            .count(),
+        0,
+        "no live-loss gap for a proven exit"
+    );
+}
+
+/// Proven stale settles before deferral (fix6, hg #3): the frame is
+/// spent INSIDE the re-proof (entry side effect), so the pre-proof
+/// incomplete check passes and only the Proven arm's ordering decides.
+/// The stale discard stays silent — no deferral gap, no sealed
+/// counters.
+#[test]
+fn loader_arm_post_scan_stale_beats_spent_frame_deferral() {
+    let (_fixture, mut engine, mut session, key) = loader_arm_catchup_route();
+    let position = engine
+        .views
+        .iter()
+        .position(|view| view.id() == key.view)
+        .expect("key view index");
+    let proven = match engine.loader_arm_scan_authority(position, key) {
+        AuthorityOutcome::Proven(authority) => authority,
+        other => panic!("the live fixture proves: {other:?}"),
+    };
+    let mut fabricated = proven.clone();
+    fabricated.loader_key.inode ^= 1;
+    engine.authority_entered_for_test = Some(Box::new(|engine: &mut Engine| {
+        engine.frame_deadline_ns = Some(0);
+    }));
+    engine.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
+        scan_ms: 23,
+        object_skips: vec![Skipped {
+            subject: "live loader memory discovery".into(),
+            reason: "stale deferral marker row".into(),
+        }],
+        ..DiscoveryCounters::default()
+    });
+    let ms_before = engine.counters.scan_ms;
+    let mut additions = true;
+    let mut pending_views = PendingViewRetirements::new();
+    let outcome = engine
+        .with_live_frame(|engine| {
+            engine
+                .process_validated_loader_scan(
+                    position,
+                    key.context,
+                    None,
+                    Some(fabricated),
+                    None,
+                    &[],
+                    LoaderScanMode::Memory,
+                    &mut session,
+                    &mut additions,
+                    &mut pending_views,
+                    None,
+                )
+                .map_err(anyhow::Error::msg)
+        })
+        .expect("a stale proof discards silently even with a spent frame");
+    assert_eq!(
+        outcome,
+        DiscoveryRecordOutcome::applied(false, true),
+        "silent ordinary end, not a deferral"
+    );
+    assert_eq!(engine.counters.scan_ms, ms_before, "nothing seals");
+    assert_eq!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .filter(|skip| {
+                skip.reason == "stale deferral marker row"
+                    || skip.reason == "the one-shot loader-arm catch-up scan did not complete"
+            })
+            .count(),
+        0,
+        "no deferral gap and no sealed rows for a proven stale proof: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// Loader arming ignores unrelated changes (fix6, Devin #1): the
+/// attach mutation guard is scoped to this view's loader (the locator
+/// re-proof covers exe/interpreter identity). A peer arms with an
+/// unrelated pinned object changed.
+#[test]
+fn loader_arm_ignores_unrelated_pinned_object_change() {
+    let (mut fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
+    let (peer_pid, _) = fixture.spawn_peer("tabled-sibling");
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
+    let peer_position = engine
+        .views
+        .iter()
+        .position(|view| view.id() == ProcessViewId(1))
+        .expect("peer view index");
+    let _changed = change_unrelated_pinned_object(&mut engine);
+    engine
+        .arm_loader_for_view(
+            peer_position,
+            &mut session,
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    let peer_context = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
+    assert!(
+        engine
+            .loader_registry
+            .context(peer_context)
+            .is_some_and(|context| context.was_attached),
+        "the peer loader armed and attached"
+    );
+}
+
+/// Owned prearm ignores unrelated changes (fix6, Devin #1): the
+/// prearm mutation guard is scoped to this child's loader (the
+/// executable keeps its own unchanged check).
+#[test]
+fn owned_prearm_ignores_unrelated_pinned_object_change() {
+    let (fixture, _, _, _) = loaded_seed_provider();
+    let child = OwnedChild::spawn(
+        fixture._dir.path().join("seed-runner").into_os_string(),
+        vec![
+            fixture
+                ._dir
+                .path()
+                .join("seed-provider.so")
+                .into_os_string(),
+        ],
+    )
+    .unwrap();
+    let mut engine = Engine::empty();
+    engine.scope = Scope::Pid(child.pid());
+    engine.next_view_id = 1;
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(0), child.pid()).unwrap());
+    let mut session = ScriptedSession::default();
+    session.dynamic_loader_reports_added = true;
+    let _changed = change_unrelated_pinned_object(&mut engine);
+    assert!(matches!(
+        engine
+            .arm_owned_loader_before_release(
+                &child,
+                &mut session,
+                &mut true,
+                &mut PendingViewRetirements::new()
+            )
+            .unwrap(),
+        OwnedLoaderPrearmOutcome::Armed
+    ));
+}
+
+/// Owned initial-exec ack ignores unrelated changes (fix6, Devin #1):
+/// the ack's pin condition is scoped to the prearm loader (the
+/// capture-pristine counters stay capture-wide by design). Preview
+/// and consume agree.
+#[test]
+fn owned_initial_ack_ignores_unrelated_pinned_object_change() {
+    // Real prearm route: the loader is genuinely pinned (the synthetic
+    // retiring-context fixture never pins its loader id, which the old
+    // whole-set check passed only vacuously).
+    let (_fixture, _child, mut engine, _context, _exec, _session) = owned_prearmed_seed_route(true);
+    assert!(
+        engine.owned_initial_exec.is_some(),
+        "the revalidated prearm left an initial exec to acknowledge"
+    );
+    let _changed = change_unrelated_pinned_object(&mut engine);
+    assert!(
+        engine.owned_initial_exec_would_acknowledge(ProcessViewId(0)),
+        "the preview acknowledges"
+    );
+    assert!(
+        engine.acknowledge_owned_initial_exec(ProcessViewId(0)),
+        "the acknowledgment consumes"
     );
 }
 
@@ -104058,7 +104483,7 @@ const CUSTODY_RECEIVING_CTORS: [(&str, &str, usize, &str); 2] = [
     (
         "SystemScopeChildGuard::new",
         "src/discovery/engine_tests.rs",
-        54371,
+        54407,
         "fn new(child: std::process::Child)",
     ),
     (
@@ -104360,7 +104785,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            46112,
+            46148,
             17,
             "std::process::Command::new(sleep)",
             "parked_sleep_has_a_stable_full_census",
@@ -104368,7 +104793,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            110946,
+            111371,
             22,
             "std::process::Command::new(sh)",
             "owned_tree_watch_exec_restarts_the_backoff_streak",
@@ -104568,7 +104993,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            67248,
+            67284,
             9,
             "std::process::Command::new(sleep)",
             "peer_census_alignment_respawns_a_mismatched_peer",
@@ -104576,7 +105001,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            33428,
+            33464,
             17,
             "std::process::Command::new(sleep)",
             "newcomer_dead_and_live_arrive_together_dead_silent_live_admitted",
@@ -104599,7 +105024,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            35647,
+            35683,
             19,
             "forget:child",
             "fd_inheritor_dies_with_spawning_thread",
@@ -104607,7 +105032,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40471,
+            40507,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_keeping_a_grouped_slot_deactivates_it",
@@ -104615,7 +105040,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40576,
+            40612,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_closes_over_the_disturbed_group_only",
@@ -104623,7 +105048,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40665,
+            40701,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_retiring_nothing_keeps_every_grouped_slot",
@@ -104631,7 +105056,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            47215,
+            47251,
             19,
             "swap:&mut survivor",
             "a_foreign_exit_during_arming_requests_the_newcomer_it_left_unarmed",
@@ -104639,7 +105064,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            57711,
+            57747,
             23,
             "manuallydrop:first",
             "review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan",
@@ -104732,27 +105157,27 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         received,
         [
             ("src/discovery/engine_tests.rs".to_string(), 24028),
-            ("src/discovery/engine_tests.rs".to_string(), 35059),
-            ("src/discovery/engine_tests.rs".to_string(), 35077),
-            ("src/discovery/engine_tests.rs".to_string(), 79292),
-            ("src/discovery/engine_tests.rs".to_string(), 79765),
-            ("src/discovery/engine_tests.rs".to_string(), 79856),
-            ("src/discovery/engine_tests.rs".to_string(), 80036),
-            ("src/discovery/engine_tests.rs".to_string(), 80359),
-            ("src/discovery/engine_tests.rs".to_string(), 80393),
-            ("src/discovery/engine_tests.rs".to_string(), 80748),
-            ("src/discovery/engine_tests.rs".to_string(), 81060),
-            ("src/discovery/engine_tests.rs".to_string(), 81146),
-            ("src/discovery/engine_tests.rs".to_string(), 81220),
-            ("src/discovery/engine_tests.rs".to_string(), 81254),
-            ("src/discovery/engine_tests.rs".to_string(), 81385),
-            ("src/discovery/engine_tests.rs".to_string(), 82079),
-            ("src/discovery/engine_tests.rs".to_string(), 82433),
-            ("src/discovery/engine_tests.rs".to_string(), 82972),
-            ("src/discovery/engine_tests.rs".to_string(), 83228),
-            ("src/discovery/engine_tests.rs".to_string(), 83780),
-            ("src/discovery/engine_tests.rs".to_string(), 84471),
-            ("src/discovery/engine_tests.rs".to_string(), 85625),
+            ("src/discovery/engine_tests.rs".to_string(), 35095),
+            ("src/discovery/engine_tests.rs".to_string(), 35113),
+            ("src/discovery/engine_tests.rs".to_string(), 79717),
+            ("src/discovery/engine_tests.rs".to_string(), 80190),
+            ("src/discovery/engine_tests.rs".to_string(), 80281),
+            ("src/discovery/engine_tests.rs".to_string(), 80461),
+            ("src/discovery/engine_tests.rs".to_string(), 80784),
+            ("src/discovery/engine_tests.rs".to_string(), 80818),
+            ("src/discovery/engine_tests.rs".to_string(), 81173),
+            ("src/discovery/engine_tests.rs".to_string(), 81485),
+            ("src/discovery/engine_tests.rs".to_string(), 81571),
+            ("src/discovery/engine_tests.rs".to_string(), 81645),
+            ("src/discovery/engine_tests.rs".to_string(), 81679),
+            ("src/discovery/engine_tests.rs".to_string(), 81810),
+            ("src/discovery/engine_tests.rs".to_string(), 82504),
+            ("src/discovery/engine_tests.rs".to_string(), 82858),
+            ("src/discovery/engine_tests.rs".to_string(), 83397),
+            ("src/discovery/engine_tests.rs".to_string(), 83653),
+            ("src/discovery/engine_tests.rs".to_string(), 84205),
+            ("src/discovery/engine_tests.rs".to_string(), 84896),
+            ("src/discovery/engine_tests.rs".to_string(), 86050),
         ],
         "unexpected received-transfer set: {received:?}"
     );

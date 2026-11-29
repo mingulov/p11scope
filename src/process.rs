@@ -2152,10 +2152,12 @@ fn pidfd_generation_with(ready: impl FnOnce() -> io::Result<bool>) -> Generation
 /// `/proc` entry is [`GenerationProof::Unknown`] even with no retained
 /// start time (never the old `None == None` "same").
 fn proc_generation_with(retained: Option<u64>, current: io::Result<u64>) -> GenerationProof {
-    match current {
-        Ok(now) if Some(now) == retained => GenerationProof::Current,
-        Ok(_) => GenerationProof::Changed,
-        Err(_) => GenerationProof::Unknown,
+    match (retained, current) {
+        (Some(kept), Ok(now)) if now == kept => GenerationProof::Current,
+        (Some(_), Ok(_)) => GenerationProof::Changed,
+        // No retained baseline (or an unreadable current value) proves
+        // nothing: a readable start time alone cannot prove reuse.
+        _ => GenerationProof::Unknown,
     }
 }
 
@@ -2862,7 +2864,9 @@ mod tests {
 
     /// The `/proc` fallback mapping: only an equal start time is
     /// `Current`; an unreadable entry is `Unknown` even with no retained
-    /// start time (the old bool answered "same" there via `None == None`).
+    /// start time (the old bool answered "same" there via `None == None`),
+    /// and a missing baseline never proves `Changed` (no retained value
+    /// for the readable current one to differ from).
     #[test]
     fn proc_fallback_maps_unreadable_start_time_to_unknown() {
         assert_eq!(
@@ -2873,7 +2877,7 @@ mod tests {
             proc_generation_with(Some(7), Ok(8)),
             GenerationProof::Changed
         );
-        assert_eq!(proc_generation_with(None, Ok(8)), GenerationProof::Changed);
+        assert_eq!(proc_generation_with(None, Ok(8)), GenerationProof::Unknown);
         let missing = || Err(io::Error::from(io::ErrorKind::NotFound));
         assert_eq!(
             proc_generation_with(Some(7), missing()),

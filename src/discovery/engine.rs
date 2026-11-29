@@ -443,6 +443,10 @@ struct CarriedDropCache {
     views_len: usize,
 }
 
+/// Test-only one-shot side effect run at authority re-proof entry.
+#[cfg(test)]
+type AuthorityEnteredEffect = Box<dyn FnOnce(&mut Engine)>;
+
 pub struct Engine {
     return_probe_admission: Option<crate::uretprobe_hazard::ReturnProbeAdmission>,
     plan: plan::AttachPlan,
@@ -1556,17 +1560,12 @@ pub struct Engine {
     /// stating the held file (covers the validation-error arm).
     #[cfg(test)]
     fail_authority_snapshot_for_test: bool,
-    /// Test-only: force the authority generation check to `Unknown`
-    /// instead of probing the pin (covers the unproven-generation arm;
-    /// a live poll failure is not otherwise producible).
+    /// Test-only: one-shot side effect at authority re-proof entry
+    /// (production observations still run after it). Drives mid-proof
+    /// state flips a live fixture cannot schedule deterministically,
+    /// e.g. spending the frame inside the re-proof window.
     #[cfg(test)]
-    fail_authority_generation_for_test: bool,
-    /// Test-only: force the authority probe consequence to `Unknown`
-    /// instead of consulting the self-mapping probe (covers the
-    /// inconclusive-probe arm; splits are unproducible on the test
-    /// filesystems, and equal keys never consult the probe).
-    #[cfg(test)]
-    fail_authority_probe_for_test: bool,
+    authority_entered_for_test: Option<AuthorityEnteredEffect>,
     /// Scripted pin-probe answers, consumed in order by the next matching
     /// probe. Test-only: live pins re-observe the kernel on every call, so
     /// a race between two reads (exit proof, then observation failure)
@@ -15642,9 +15641,7 @@ impl Engine {
             #[cfg(test)]
             fail_authority_snapshot_for_test: false,
             #[cfg(test)]
-            fail_authority_generation_for_test: false,
-            #[cfg(test)]
-            fail_authority_probe_for_test: false,
+            authority_entered_for_test: None,
             #[cfg(test)]
             pin_probe_script: RefCell::new(VecDeque::new()),
             #[cfg(test)]
@@ -23971,7 +23968,7 @@ impl Engine {
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
     ) -> Result<DiscoveryRecordOutcome, LoaderStepError> {
-        let (binding_view, hook_name, binding_owner) = self
+        let (binding_view, hook_name, binding_object, binding_owner) = self
             .selection_bindings
             .get(&record.binding_id)
             .and_then(|binding| {
@@ -23982,6 +23979,7 @@ impl Engine {
                         (
                             binding.view,
                             name.to_string(),
+                            binding.object,
                             self.pinned
                                 .summary(binding.object)
                                 .map(|owner| (owner.key, owner.path.to_string())),
@@ -24067,10 +24065,13 @@ impl Engine {
                                 Ok(SelectionPrep::Ready(module, header_available))
                             }
                             Ok(HeapLowerOutcome::Unowned(table, header_available)) => {
-                                if let Some((key, path)) = binding_owner
-                                    .clone()
-                                    .filter(|_| self.pinned.check_unchanged().unwrap_or(false))
-                                {
+                                // Owner-scoped: only the binding owner's
+                                // stability proves heap-table attribution.
+                                if let Some((key, path)) = binding_owner.clone().filter(|_| {
+                                    self.pinned
+                                        .check_object_unchanged(binding_object)
+                                        .unwrap_or(false)
+                                }) {
                                     Ok(SelectionPrep::Ready(
                                         publication_module(
                                             view, record, &hook_name, key, path, table,
@@ -24143,13 +24144,16 @@ impl Engine {
         subset.check_unchanged().unwrap_or(false)
     }
 
-    /// Exit proof wins over a catch-up per-process failure: once an exit
-    /// is proven for this key's view, the failure settles as the silent
-    /// ordinary end (the scheduling hint evaporated with its process),
-    /// never as a live-loss gap. The ONE decider for every catch-up
-    /// settle arm; the predicate stays bare and honest (only `Ok(true)`
-    /// proves), only the consequence is decided here.
-    fn scan_failed_after_exit(&self, view: ProcessViewId) -> bool {
+    /// The ONE exit-proof decider for loader-work consequences: every
+    /// loader scan/record failure settlement (catch-up arms, deferred
+    /// fallback, announced/zero-state records, missing-mapping reject,
+    /// unreadable-view precheck) and every silent discard consults this
+    /// function, never the bare predicate directly, so the proven-exit
+    /// consequence can never diverge between arms. The predicate stays
+    /// bare and honest (only `Ok(true)` proves); only the consequence
+    /// is decided here. Non-loader lifecycle/retirement readers keep
+    /// the bare predicate (different question, tabled in the report).
+    fn exit_proven(&self, view: ProcessViewId) -> bool {
         self.original_exited(view)
     }
 
@@ -24208,7 +24212,7 @@ impl Engine {
             if !self.views[position].still_the_same() {
                 // A provable exit is the ordinary end of a process and stays
                 // silent; an unreadable live view is loss with a named gap.
-                if !self.original_exited(key.view) {
+                if !self.exit_proven(key.view) {
                     self.mark_partial(
                         "post-arm provider discovery",
                         "the one-shot loader-arm catch-up scan was skipped: the retained view was unreadable",
@@ -24240,7 +24244,7 @@ impl Engine {
                 // named gap and only observer-wide failures end the
                 // capture.
                 AuthorityOutcome::Failed(LoaderStepError::PerProcess(gap)) => {
-                    if self.scan_failed_after_exit(key.view) {
+                    if self.exit_proven(key.view) {
                         if crate::run::capture_diagnostics_on() {
                             eprintln!(
                                 "p11scope: loader catch-up authority failed after proven exit; scan skipped"
@@ -24294,7 +24298,7 @@ impl Engine {
                     // absorbed inside with the same gap): exit proof wins
                     // (silent ordinary end); otherwise the counted catch-up
                     // gap, never fatal. The site rides on diagnostics.
-                    if self.scan_failed_after_exit(key.view) {
+                    if self.exit_proven(key.view) {
                         if crate::run::capture_diagnostics_on() {
                             eprintln!(
                                 "p11scope: loader catch-up {:?}/{:?} failed after proven exit (silent): {}",
@@ -24345,6 +24349,14 @@ impl Engine {
         position: usize,
         key: PendingLoaderScanKey,
     ) -> AuthorityOutcome<LoaderAuthority> {
+        // Entry side effect for tests that must flip engine state
+        // during the proof itself (e.g. spend the frame inside the
+        // re-proof window). Production observations run after it,
+        // never instead of it.
+        #[cfg(test)]
+        if let Some(effect) = self.authority_entered_for_test.take() {
+            effect(self);
+        }
         #[cfg(test)]
         if std::mem::take(&mut self.fail_next_loader_arm_authority) {
             let reason = self
@@ -24372,13 +24384,6 @@ impl Engine {
         // Tri-state generation: a proven change mismatches (the binding
         // moved on); an UNPROVEN generation fails per-process (a poll or
         // /proc read error is not evidence the loader moved).
-        #[cfg(test)]
-        let sameness = if std::mem::take(&mut self.fail_authority_generation_for_test) {
-            GenerationProof::Unknown
-        } else {
-            self.views[position].generation_sameness()
-        };
-        #[cfg(not(test))]
         let sameness = self.views[position].generation_sameness();
         match sameness {
             GenerationProof::Current => {}
@@ -24464,14 +24469,6 @@ impl Engine {
         // split accepts only when the kernel renders this exact held fd
         // at the pin key; an inconclusive probe (failed reads or spent
         // budget) fails per-process — it proves no mismatch.
-        #[cfg(test)]
-        if std::mem::take(&mut self.fail_authority_probe_for_test) {
-            return AuthorityOutcome::Failed(classify_loader_step_error(
-                LoaderStep::Pin,
-                LoaderHelper::PinRevalidate,
-                "test-forced self-mapping probe inconclusive".to_string(),
-            ));
-        }
         if pin_key != locator.authority.loader_key {
             match resolve_probe_split(
                 pin_key,
@@ -24780,10 +24777,29 @@ impl Engine {
         #[cfg(test)]
         let record_path_scan = catchup_authority.is_none();
         if let Some(expected) = catchup_authority {
+            // Domain before consequence: a scan error that classifies
+            // observer-fatal seals its counters and propagates even when
+            // the target provably exited (observer failure is independent
+            // of the exit). Only a typed per-process error may take the
+            // proven-exit silent path below. The peek is pure
+            // classification; `settle_scan_error` re-classifies on the
+            // fatal path.
+            if let Err(error) = &scan_result
+                && matches!(
+                    classify_loader_step_error(
+                        LoaderStep::Scan,
+                        LoaderHelper::ScanChannel,
+                        format!("{error:#}"),
+                    ),
+                    LoaderStepError::Fatal(_)
+                )
+            {
+                return Err(self.settle_scan_error(error, scan_counters));
+            }
             // Proven exit before scan settlement stays the silent ordinary
             // end (no counters kept: retirement owns exit accounting, and
             // filing discoveries for a gone process would misattribute).
-            if self.original_exited(self.views[position].id()) {
+            if self.exit_proven(self.views[position].id()) {
                 return Ok(DiscoveryRecordOutcome::applied(false, true));
             }
             // A hard scan error classifies before settlement (Devin fix2
@@ -24858,10 +24874,29 @@ impl Engine {
                     return Ok(DiscoveryRecordOutcome::applied(false, true));
                 }
                 AuthorityOutcome::Proven(current) => {
-                    if self.original_exited(self.views[position].id()) {
+                    if self.exit_proven(self.views[position].id()) {
                         // Proven exit after a proven re-proof stays the
                         // silent ordinary end (no counters kept: retirement
                         // owns exit accounting).
+                        return Ok(DiscoveryRecordOutcome::applied(false, true));
+                    }
+                    // Proven stale settles before deferral (like the
+                    // mismatch arm above): a superseded binding proven by
+                    // the re-proof must never file a deferral gap or seal
+                    // its counters just because the frame crossed its
+                    // deadline during the re-proof itself.
+                    if current != expected {
+                        // Stale proof (re-proof moved past the expected
+                        // authority): superseded, silent as a mismatch. The
+                        // scan observed the superseded generation, so its
+                        // counters drop with it (filing would misattribute
+                        // to the new binding).
+                        if crate::run::capture_diagnostics_on() {
+                            eprintln!(
+                                "p11scope: loader catch-up post-scan authority mismatch ({:?}); scan discarded",
+                                AuthorityMismatch::StaleAuthority
+                            );
+                        }
                         return Ok(DiscoveryRecordOutcome::applied(false, true));
                     }
                     if self.budget.stopped_now().is_some() || self.frame_work_exhausted() {
@@ -24876,20 +24911,6 @@ impl Engine {
                             "the one-shot loader-arm catch-up scan did not complete",
                         );
                         return Ok(DiscoveryRecordOutcome::applied(false, false));
-                    }
-                    if current != expected {
-                        // Stale proof (re-proof moved past the expected
-                        // authority): superseded, silent as a mismatch. The
-                        // scan observed the superseded generation, so its
-                        // counters drop with it (filing would misattribute
-                        // to the new binding).
-                        if crate::run::capture_diagnostics_on() {
-                            eprintln!(
-                                "p11scope: loader catch-up post-scan authority mismatch ({:?}); scan discarded",
-                                AuthorityMismatch::StaleAuthority
-                            );
-                        }
-                        return Ok(DiscoveryRecordOutcome::applied(false, true));
                     }
                 }
             }
@@ -25548,7 +25569,7 @@ impl Engine {
                     // predicate stays bare and honest (no exit claim without
                     // proof); only the consequence changed. The typed reason
                     // and step detail ride on diagnostics for triage.
-                    let reason = if self.original_exited(key.view) {
+                    let reason = if self.exit_proven(key.view) {
                         PerProcessGapReason::Exited
                     } else {
                         PerProcessGapReason::for_unproven(gap.step())
@@ -28156,7 +28177,7 @@ impl Engine {
             if self.exec_replaced_the_armed_image(&context.spec, view_id, pid, &maps, pending_views)
             {
                 self.invalidate_causal_timing();
-            } else if self.original_exited(view_id) {
+            } else if self.exit_proven(view_id) {
                 // The hook's process provably ended: the unmapped address
                 // is exit fallout, counted exit-only with the live loss
                 // kept.
@@ -28198,7 +28219,9 @@ impl Engine {
                 RecordRejection::LoaderMismatchedMapping,
             ));
         }
-        if !self.pinned.check_unchanged().unwrap_or(false)
+        // Loader-scoped: this record validates its own loader identity;
+        // an unrelated pinned object changing elsewhere does not reject it.
+        if !self.pinned.check_object_unchanged(loader).unwrap_or(false)
             || self
                 .pinned
                 .summary(loader)
@@ -28284,7 +28307,7 @@ impl Engine {
                     // exit, loss otherwise); the record itself propagates
                     // typed to the batch record arm, which owns the
                     // per-record settle exactly as before.
-                    let ended = self.original_exited(view_id);
+                    let ended = self.exit_proven(view_id);
                     self.settle_pending_loader_scan(
                         key,
                         "a deferred loader memory scan failed during export-hook preparation",
@@ -28353,7 +28376,7 @@ impl Engine {
                         // provably ended counts exit-only, but the
                         // RT_CONSISTENT code may have run, so the live loss
                         // is kept. Anything else is a counted loss gap.
-                        if self.original_exited(view_id) {
+                        if self.exit_proven(view_id) {
                             self.record_pending_loader_scan_end_with_live_loss(
                                 "a zero-state opportunity did not complete its deferred loader memory scan",
                             );
@@ -28766,7 +28789,13 @@ impl Engine {
                     .pinned
                     .summary(binding.object)
                     .map(|summary| summary.key);
-                if !self.pinned.check_unchanged().unwrap_or(false) {
+                // Provider-scoped: an unrelated pinned object changing in
+                // another process does not invalidate this assessment.
+                if !self
+                    .pinned
+                    .check_object_unchanged(binding.object)
+                    .unwrap_or(false)
+                {
                     return Err(());
                 }
                 let view = &self.views[position];
@@ -28779,7 +28808,11 @@ impl Engine {
                         Ok(maps)
                     },
                     || view.still_the_same(),
-                    || self.pinned.check_unchanged().unwrap_or(false),
+                    || {
+                        self.pinned
+                            .check_object_unchanged(binding.object)
+                            .unwrap_or(false)
+                    },
                 )?;
                 let mut matches = if let Resolved::File {
                     device,
@@ -28871,7 +28904,14 @@ impl Engine {
                 .find(|view| view.id() == binding.view && view.pid() == pid)
                 .ok_or(())
                 .and_then(|view| {
-                    if !self.pinned.check_unchanged().unwrap_or(false) {
+                    // Provider-scoped decode brackets (before and after
+                    // the read): only this binding's provider stability
+                    // proves the decoded table's attribution.
+                    if !self
+                        .pinned
+                        .check_object_unchanged(binding.object)
+                        .unwrap_or(false)
+                    {
                         return Err(());
                     }
                     let layout = self
@@ -28894,7 +28934,11 @@ impl Engine {
                             &mut self.budget,
                         )?
                     };
-                    if !self.pinned.check_unchanged().unwrap_or(false) {
+                    if !self
+                        .pinned
+                        .check_object_unchanged(binding.object)
+                        .unwrap_or(false)
+                    {
                         return Err(());
                     }
                     let provider = self.pinned.summary(binding.object).ok_or(())?.key;
@@ -30569,7 +30613,10 @@ impl Engine {
                 if !self.views[position].still_the_same() {
                     return false;
                 }
-                match self.pinned.check_unchanged() {
+                // Loader-scoped: the locator re-proof below re-proves the
+                // executable/interpreter identity; only this loader's pin
+                // gates its own attach.
+                match self.pinned.check_object_unchanged(loader) {
                     Ok(true) => {}
                     Ok(false) => return false,
                     Err(error) => {
@@ -30865,10 +30912,12 @@ impl Engine {
         let attach_owned_prearm_start = crate::attach::monotonic_ns();
         let attach = generation_checked_mutation(
             || {
+                // Loader-scoped (the executable has its own unchanged
+                // check above): only this loader's pin gates its prearm.
                 self.views[position].still_the_same()
                     && child.pin().still_the_same()
                     && prepared_executable.unchanged().unwrap_or(false)
-                    && self.pinned.check_unchanged().unwrap_or(false)
+                    && self.pinned.check_object_unchanged(loader).unwrap_or(false)
             },
             || {
                 session.attach_dynamic_loader(
@@ -31896,11 +31945,18 @@ impl Engine {
                     }
                 }
                 // A typed observer-fatal is never a terminal record gap:
-                // re-raise it so the drain aborts and the capture ends
-                // loudly (the fatal arm already sealed its evidence at
-                // the site). Every other dispatch error settles below
-                // exactly as before.
-                Err(error) if error.is::<ObserverFatal>() => return Err(error),
+                // re-raise it (the fatal arm already sealed its evidence
+                // at the site). The undispatched suffix restores exactly
+                // (the predispatch-retry shape) so no terminal record is
+                // silently dropped; the terminal pipeline seals from
+                // partial state and returns the fatal after publication.
+                // Every other dispatch error settles below exactly as
+                // before.
+                Err(error) if error.is::<ObserverFatal>() => {
+                    batch.dispatch = Some(dispatch);
+                    self.terminal_batch = Some(batch);
+                    return Err(error);
+                }
                 Err(_) => {
                     closure.fail();
                     if self.record_generation_ended(origin) {
@@ -33176,12 +33232,22 @@ impl Engine {
                 .loader_registry
                 .context(initial.context)
                 .is_some_and(|context| {
+                    // Loader-scoped pin condition: the ack relies on the
+                    // prearm loader's identity, not on capture-wide pin
+                    // stability (the capture-pristine counters above stay
+                    // capture-wide by design). A loader no longer in the
+                    // set keeps the old vacuous pass (custody was ended
+                    // by a proven retirement elsewhere).
                     context.spec.view == view
                         && context.spec.mapping.is_none()
                         && context.was_attached
                         && !self.loader_registry.is_tombstoned(initial.context)
+                        && (self.pinned.summary(context.spec.loader).is_none()
+                            || self
+                                .pinned
+                                .check_object_unchanged(context.spec.loader)
+                                .unwrap_or(false))
                 })
-            && self.pinned.check_unchanged().unwrap_or(false)
     }
 
     /// Whether dispatching this queued record would consume a refresh-request
@@ -33505,12 +33571,22 @@ impl Engine {
                 .loader_registry
                 .context(initial.context)
                 .is_some_and(|context| {
+                    // Loader-scoped pin condition: the ack relies on the
+                    // prearm loader's identity, not on capture-wide pin
+                    // stability (the capture-pristine counters above stay
+                    // capture-wide by design). A loader no longer in the
+                    // set keeps the old vacuous pass (custody was ended
+                    // by a proven retirement elsewhere).
                     context.spec.view == view
                         && context.spec.mapping.is_none()
                         && context.was_attached
                         && !self.loader_registry.is_tombstoned(initial.context)
+                        && (self.pinned.summary(context.spec.loader).is_none()
+                            || self
+                                .pinned
+                                .check_object_unchanged(context.spec.loader)
+                                .unwrap_or(false))
                 })
-            && self.pinned.check_unchanged().unwrap_or(false)
     }
 
     /// The lifecycle generation a record resolves against, after the scope
@@ -43677,6 +43753,18 @@ impl Engine {
         self.mark_live_loss(
             "terminal discovery drain",
             "the terminal discovery batch could not be published; terminal work is unfinished",
+        );
+    }
+
+    /// Name a deferred terminal observer-fatal in the report: the fatal's
+    /// identity rides a live-loss row so the sealed partial report names
+    /// what ended the run nonzero. The failure itself is counted once by
+    /// the accompanying terminal-discovery-failure row; this adds naming,
+    /// not a second count.
+    pub(crate) fn note_terminal_observer_fatal(&mut self, error: &anyhow::Error) {
+        self.mark_live_loss(
+            "terminal discovery drain",
+            &format!("terminal observer fatal, report sealed from partial state: {error:#}"),
         );
     }
 

@@ -5438,17 +5438,33 @@ fn seal_owned_handoff_partial(context: &mut HandoffReportContext) -> Result<()> 
 /// and quiescence unproven.
 fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> Result<()> {
     let mut terminal_gap_due = false;
-    let _plan_changed = seal_terminal_discovery_or_gap(
+    // A typed terminal fatal defers like the ordinary terminal pipeline:
+    // the partial report below still seals (with the gap filed by the
+    // seal site), and the fatal returns after publication.
+    let mut deferred_fatal: Option<anyhow::Error> = None;
+    let _plan_changed = match seal_terminal_discovery_or_gap(
         || terminal_gap_due = true,
         || {
             context
                 .engine
                 .drain_discovery_terminal(&mut *context.session)
         },
-    )?;
-    if terminal_gap_due {
-        context.engine.note_terminal_discovery_failure();
-    }
+    ) {
+        Ok(changed) => {
+            if terminal_gap_due {
+                context.engine.note_terminal_discovery_failure();
+            }
+            changed
+        }
+        Err(error) => {
+            deferred_fatal = Some(terminal_discovery_fatal_after_gap(
+                context.engine,
+                terminal_gap_due,
+                error,
+            ));
+            true
+        }
+    };
     let profile = context.policy.uses_events();
     let mode = if profile { "profile" } else { "metrics" };
     let domain = context.session.events_domain();
@@ -5784,7 +5800,7 @@ fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> Result<()> 
         // materialized, moved (never cloned) into the single envelope
         // builder. The early site applies the two snapshot transforms
         // only when a snapshot exists, never with a ledger.
-        if profile {
+        let written = if profile {
             let envelope = render::evidence_envelope(
                 render::VersionedEvidence::wrap(&ev).into_value(),
                 snapshot_opt.as_ref(),
@@ -5793,7 +5809,7 @@ fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> Result<()> 
             let streamed = render::StreamedProfileReport::new(
                 &reports, &ev, &envelope, &state, &capture, None, false,
             );
-            write_json_report(out_file.file(), &streamed)?;
+            write_json_report(out_file.file(), &streamed)
         } else {
             let envelope = render::evidence_envelope(
                 render::metrics_evidence_base_value(&ev),
@@ -5802,15 +5818,25 @@ fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> Result<()> 
             );
             let streamed =
                 render::StreamedMetricsReport::new(&reports, &ev, &envelope, &capture, None, false);
-            write_json_report(out_file.file(), &streamed)?;
-        }
-        out_file.commit().map_err(anyhow::Error::msg)?;
+            write_json_report(out_file.file(), &streamed)
+        };
+        let commit = written.and_then(|()| out_file.commit().map_err(anyhow::Error::msg));
         // The file is the report; a display-only stdout failure never
         // fails a sealed file.
-        return Ok(());
+        return match (commit, deferred_fatal) {
+            (Ok(()), None) => Ok(()),
+            (Ok(()), Some(fatal)) => Err(fatal),
+            (Err(error), None) => Err(error),
+            (Err(error), Some(fatal)) => Err(also_failed(fatal, error, "handoff report commit")),
+        };
     }
     // Without `-o` the frame is the report.
-    stdout_result
+    match (stdout_result, deferred_fatal) {
+        (Ok(()), None) => Ok(()),
+        (Ok(()), Some(fatal)) => Err(fatal),
+        (Err(error), None) => Err(error),
+        (Err(error), Some(fatal)) => Err(also_failed(fatal, error, "handoff stdout report")),
+    }
 }
 
 /// Seals a trace-kind handoff report: the `-o` stream begins (or the
@@ -6285,14 +6311,17 @@ fn seal_terminal_discovery_or_gap(
     match apply() {
         Ok(changed) => Ok(changed),
         Err(error) => {
-            // A typed observer-fatal is never a terminal gap: name it,
-            // then propagate (its evidence was sealed at the site). No
-            // gap row: the propagated error owns this outcome, and the
-            // capture ends loudly instead of completing from partial
-            // state. Every other error degrades below exactly as before.
+            // A typed observer-fatal files the same named gap (named and
+            // counted in the report), then propagates to the deferring
+            // caller: terminal draining and publication still run from
+            // partial state, and the fatal returns after publication so
+            // the run exits nonzero. It is never degraded to a silent
+            // gap-only outcome. Every other error degrades below exactly
+            // as before.
             if error.is::<ObserverFatal>() {
+                note_gap();
                 emit_capture_diagnostic(&format!(
-                    "p11scope: terminal discovery hit an observer-wide failure; ending the capture: {}",
+                    "p11scope: terminal discovery hit an observer-wide failure; sealing the report from partial state: {}",
                     crate::render::escape_controls(&format!("{error:#}")),
                 ));
                 return Err(error);
@@ -6309,6 +6338,26 @@ fn seal_terminal_discovery_or_gap(
             Ok(true)
         }
     }
+}
+
+/// Consume a terminal seal error after the gap flag: file the named
+/// terminal-discovery-failure row when due (counted once), name a typed
+/// fatal in the report, and hand the fatal back so the caller returns
+/// it after publication. All three production seal sites (owned
+/// handoff, profile drain, trace drain) route fatal propagation
+/// through here, so none can skip the naming.
+fn terminal_discovery_fatal_after_gap(
+    engine: &mut Engine,
+    gap_due: bool,
+    error: anyhow::Error,
+) -> anyhow::Error {
+    if gap_due {
+        engine.note_terminal_discovery_failure();
+    }
+    if error.is::<ObserverFatal>() {
+        engine.note_terminal_observer_fatal(&error);
+    }
+    error
 }
 
 /// Seals a terminal read from the last good value when the final read
@@ -9698,14 +9747,26 @@ fn drain_capture_terminal_with<'state, C, T>(
     drain_gap: impl FnOnce(&mut C),
     snapshot_and_publish: impl FnOnce(&mut C, &mut CaptureConsumers<'state>) -> Result<T>,
 ) -> Result<T> {
-    {
-        let (plan_changed, plan) = discovery(context, consumers, quiesced)?;
-        if plan_changed {
-            consumers.state.sync_plan(plan);
-            if let Some(tracer) = consumers.tracer.as_deref_mut() {
-                tracer.sync_plan(plan);
+    // A TYPED observer-fatal from terminal discovery still seals:
+    // root/event draining and publication run from partial state, and
+    // the fatal returns after publication so the run exits nonzero.
+    // The seal site already filed and named the gap. Generic discovery
+    // failures keep stopping the terminal (owner ruling 2026-11-09:
+    // only discovery stops; root/drain seal).
+    let mut discovery_error = None;
+    match discovery(context, consumers, quiesced) {
+        Ok((plan_changed, plan)) => {
+            if plan_changed {
+                consumers.state.sync_plan(plan);
+                if let Some(tracer) = consumers.tracer.as_deref_mut() {
+                    tracer.sync_plan(plan);
+                }
             }
         }
+        Err(error) if error.is::<ObserverFatal>() => {
+            discovery_error = Some(error);
+        }
+        Err(error) => return Err(error),
     }
     let (root_result, mut root_write_error) = root(context, consumers);
     let root_result = root_result
@@ -9756,10 +9817,17 @@ fn drain_capture_terminal_with<'state, C, T>(
             }
         }
     });
-    match (sealed, root_error) {
+    let sealed = match (sealed, root_error) {
         (result, None) => result,
         (Ok(_), Some(error)) => Err(error),
         (Err(sealed_error), Some(root)) => Err(also_failed(root, sealed_error, "terminal seal")),
+    };
+    match (sealed, discovery_error) {
+        (result, None) => result,
+        (Ok(_), Some(error)) => Err(error),
+        (Err(sealed_error), Some(discovery)) => {
+            Err(also_failed(discovery, sealed_error, "terminal seal"))
+        }
     }
 }
 
@@ -10808,7 +10876,7 @@ fn capture_profile(
                     let phase_start = Instant::now();
                     let mut post_q_discovery = false;
                     let mut terminal_gap_due = false;
-                    let plan_changed = match quiesced {
+                    let plan_changed = match match quiesced {
                         Some(q) if k0_terminal_active => seal_terminal_discovery_or_gap(
                             || terminal_gap_due = true,
                             || {
@@ -10825,7 +10893,7 @@ fn capture_profile(
                                     },
                                 )
                             },
-                        )?,
+                        ),
                         Some(q) => seal_terminal_discovery_or_gap(
                             || terminal_gap_due = true,
                             || {
@@ -10835,15 +10903,29 @@ fn capture_profile(
                                     &mut post_q_discovery,
                                 )
                             },
-                        )?,
+                        ),
                         None => seal_terminal_discovery_or_gap(
                             || terminal_gap_due = true,
                             || context.0.drain_discovery_terminal(context.1),
-                        )?,
+                        ),
+                    } {
+                        Ok(changed) => {
+                            if terminal_gap_due {
+                                context.0.note_terminal_discovery_failure();
+                            }
+                            changed
+                        }
+                        // A typed fatal still files its gap and name, then
+                        // propagates: the drain wrapper defers it past
+                        // root/event draining and publication.
+                        Err(error) => {
+                            return Err(terminal_discovery_fatal_after_gap(
+                                context.0,
+                                terminal_gap_due,
+                                error,
+                            ));
+                        }
                     };
-                    if terminal_gap_due {
-                        context.0.note_terminal_discovery_failure();
-                    }
                     note_post_q_record(
                         &mut consumers.stop_quiescence.post_q_discovery,
                         "DISCOVERY",
@@ -12535,7 +12617,7 @@ fn capture_trace(
                     let phase_start = Instant::now();
                     let mut post_q_discovery = false;
                     let mut terminal_gap_due = false;
-                    let plan_changed = match quiesced {
+                    let plan_changed = match match quiesced {
                         Some(q) => seal_terminal_discovery_or_gap(
                             || terminal_gap_due = true,
                             || {
@@ -12545,15 +12627,29 @@ fn capture_trace(
                                     &mut post_q_discovery,
                                 )
                             },
-                        )?,
+                        ),
                         None => seal_terminal_discovery_or_gap(
                             || terminal_gap_due = true,
                             || context.0.drain_discovery_terminal(context.1),
-                        )?,
+                        ),
+                    } {
+                        Ok(changed) => {
+                            if terminal_gap_due {
+                                context.0.note_terminal_discovery_failure();
+                            }
+                            changed
+                        }
+                        // A typed fatal still files its gap and name, then
+                        // propagates: the drain wrapper defers it past
+                        // root/event draining and publication.
+                        Err(error) => {
+                            return Err(terminal_discovery_fatal_after_gap(
+                                context.0,
+                                terminal_gap_due,
+                                error,
+                            ));
+                        }
                     };
-                    if terminal_gap_due {
-                        context.0.note_terminal_discovery_failure();
-                    }
                     note_post_q_record(
                         &mut consumers.stop_quiescence.post_q_discovery,
                         "DISCOVERY",
@@ -21498,11 +21594,13 @@ int main(int argc, char **argv) {
         assert!(changed.unwrap(), "the seal syncs to the committed plan");
     }
 
-    /// Twin: a TYPED observer-fatal in terminal discovery is never a
-    /// gap — it propagates (its evidence was sealed at the site) so the
-    /// capture ends loudly instead of completing from partial state.
+    /// Twin: a TYPED observer-fatal in terminal discovery files the
+    /// named gap (named and counted in the report), then propagates to
+    /// the deferring caller — terminal draining and publication still
+    /// run, and the fatal returns after publication. It is never
+    /// degraded to a silent gap-only outcome.
     #[test]
-    fn terminal_discovery_fatal_reraises_instead_of_gapping() {
+    fn terminal_discovery_fatal_gaps_then_reraises_for_deferral() {
         let gap = std::cell::Cell::new(false);
         let result: Result<bool> = seal_terminal_discovery_or_gap(
             || gap.set(true),
@@ -21518,8 +21616,119 @@ int main(int argc, char **argv) {
             "the outer error stays typed: {error:#}"
         );
         assert!(
-            !gap.get(),
-            "no gap row for a fatal: the propagated error owns the outcome"
+            gap.get(),
+            "the fatal is named and counted in the report before it propagates"
+        );
+    }
+
+    /// Fatal-naming twin (fix6): the shared terminal-fatal consumer
+    /// files the named gap row plus the fatal's identity and hands the
+    /// typed fatal back. All three production seal sites route through
+    /// it, so none can skip the naming.
+    #[test]
+    fn terminal_discovery_fatal_after_gap_names_and_counts_once() {
+        let mut engine = crate::discovery::engine::Engine::empty_for_test();
+        let error = terminal_discovery_fatal_after_gap(
+            &mut engine,
+            true,
+            anyhow::Error::from(ObserverFatal::for_test("naming probe".to_string())),
+        );
+        assert!(
+            error.is::<ObserverFatal>(),
+            "the handed-back error stays typed: {error:#}"
+        );
+        let skips = engine.object_skips_for_test();
+        assert_eq!(skips.len(), 2, "gap row plus fatal row: {skips:?}");
+        assert!(
+            skips.iter().any(|skip| skip.reason
+                == "the terminal discovery batch could not be published; terminal work is unfinished"),
+            "the named gap row is filed: {skips:?}"
+        );
+        assert!(
+            skips
+                .iter()
+                .any(|skip| skip.reason.contains("naming probe")),
+            "the fatal's identity rides the report: {skips:?}"
+        );
+    }
+
+    /// Terminal pipeline twin (fix6): an injected terminal fatal after
+    /// N captured calls still drains and publishes the report with
+    /// those N calls, then returns the fatal (nonzero exit unchanged).
+    /// Root drain, event drain, and publication all run after the
+    /// failed discovery phase.
+    #[test]
+    fn terminal_fatal_drains_publishes_then_returns_fatal() {
+        struct Ctx {
+            calls: u64,
+            order: Vec<&'static str>,
+            published_calls: Option<u64>,
+        }
+        let plan = crate::plan::AttachPlan::from_slots(vec![]);
+        let domain = crate::events::EventsDomain::test_standin(1);
+        let mut state =
+            semantics::State::for_capture(&plan, CapturePolicy::Allowlisted, domain.clone());
+        let mut tracker = process::Tracker::for_producer(domain, process::PRODUCER_HISTORY_LIMIT);
+        let mut malformed_records: u64 = 0;
+        let mut scheduling = SchedulingAccumulator::default();
+        let mut consumers = CaptureConsumers {
+            state: &mut state,
+            tracker: &mut tracker,
+            tracer: None,
+            malformed_records: &mut malformed_records,
+            scheduling: &mut scheduling,
+            stop_quiescence: render::StopQuiescence::default(),
+        };
+        let mut ctx = Ctx {
+            calls: 7,
+            order: Vec::new(),
+            published_calls: None,
+        };
+        let mut diagnostics: Vec<u8> = Vec::new();
+        let result: Result<&'static str> = drain_capture_terminal_with(
+            &mut ctx,
+            &mut consumers,
+            None,
+            &mut diagnostics,
+            |ctx, _consumers, _quiesced| {
+                ctx.order.push("discovery");
+                Err(anyhow::Error::from(ObserverFatal::for_test(
+                    "injected terminal fatal".to_string(),
+                )))
+            },
+            |ctx, _consumers| {
+                ctx.order.push("root");
+                (Ok(OriginalRootDrain::Absent), None)
+            },
+            |_| panic!("no root gap on a clean root drain"),
+            |ctx, _consumers| {
+                ctx.order.push("drain");
+                Ok(())
+            },
+            |_| panic!("no drain gap on a clean event drain"),
+            |ctx, _consumers| {
+                ctx.order.push("publish");
+                ctx.published_calls = Some(ctx.calls);
+                Ok("report")
+            },
+        );
+        let error = match result {
+            Ok(_) => panic!("the fatal returns after publication"),
+            Err(error) => error,
+        };
+        assert!(
+            error.is::<ObserverFatal>(),
+            "the fatal exit status is preserved: {error:#}"
+        );
+        assert_eq!(
+            ctx.order,
+            ["discovery", "root", "drain", "publish"],
+            "every terminal phase ran despite the fatal"
+        );
+        assert_eq!(
+            ctx.published_calls,
+            Some(7),
+            "the report publishes with the N captured calls"
         );
     }
 
@@ -30723,13 +30932,13 @@ int main(int argc, char **argv) {
             );
             let terminal = &tail[terminal..];
             let discovery = terminal
-                .find("let plan_changed = match quiesced {")
+                .find("let plan_changed = match match quiesced {")
                 .expect("quiescence-aware terminal discovery");
             let plan = terminal
                 .find("Ok((plan_changed, context.0.plan()))")
                 .expect("actual engine plan handoff");
             let discovery = &terminal[discovery..plan];
-            let (_, after_match) = discovery.split_once("match quiesced {").unwrap();
+            let (_, after_match) = discovery.split_once("match match quiesced {").unwrap();
             let (proven, after_none) = after_match.split_once("None =>").unwrap();
             assert!(proven.contains("Some(q) =>"));
             assert!(proven.contains("drain_discovery_terminal_to_position("));
@@ -30767,6 +30976,16 @@ int main(int argc, char **argv) {
             assert!(
                 discovery.contains("note_terminal_discovery_failure()"),
                 "{function}: the gap files unfinished terminal work"
+            );
+            // A typed fatal takes the same gap path and is named before
+            // it propagates: no arm may `?` past the shared consumer.
+            assert!(
+                discovery.contains("terminal_discovery_fatal_after_gap("),
+                "{function}: the fatal arm routes through the shared naming consumer"
+            );
+            assert!(
+                !discovery.contains(")?,"),
+                "{function}: no arm propagates past the gap consumer"
             );
             // A failed loop behind a quiesce failure also seals, so it
             // must file the same named gap before its publication.

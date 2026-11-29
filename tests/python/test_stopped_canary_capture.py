@@ -1959,7 +1959,7 @@ class MemberStopPartitionTests(unittest.TestCase):
 
     def test_rejects_unknown_origin(self):
         assert_refusal(
-            "unknown workload origin 'matrix'",
+            "unknown workload origin",
             lambda: capture.partition_member_stop_maps([], 'matrix'))
 
     def test_duplicate_shape_stays_in_capture(self):

@@ -59956,6 +59956,41 @@ fn same_batch_stale_inline_exit_for_weak_zombie_owner_still_defers_unfinished() 
     );
 }
 
+/// hy4f F6: under collected finish the queue consumes no waiter proof
+/// (`RefreshQueue::request` returns before relief) and the refusal arm
+/// short-circuits to loss, so computing the proof spends its liveness
+/// reads for nothing. The gate must skip it: zero generation probes, and
+/// the loss verdict is unchanged.
+#[test]
+fn collected_finish_refusal_computes_no_waiter_proof() {
+    let (mut engine, _proc) = r2_full_queue_engine(Scope::System);
+    let child = spawn_execed_sleep();
+    let pid = child.pid();
+    let view = ProcessViewId(6_041);
+    engine.views.push(ProcessView::open(view, pid).expect("live view"));
+    engine.next_view_id = 6_042;
+    engine.collected_finish_actions = Some(1);
+    let before = crate::process::generation_probe_test::count();
+    let accepted = engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
+    assert!(!accepted, "the full queue refuses");
+    assert_eq!(
+        crate::process::generation_probe_test::count() - before,
+        0,
+        "no waiter proof is computed when nothing consumes it"
+    );
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
 /// hg#2 fixture: a full refresh queue the batch cannot drain before the
 /// head refuses. The preloaded entries name live pids (their /proc dirs
 /// exist in the hermetic root), so relief finds no departed victim; the

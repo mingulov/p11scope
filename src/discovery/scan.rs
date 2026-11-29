@@ -10075,7 +10075,7 @@ fn scan_view_examined_mode(
     // is taken exactly once, on every path (even the refusals below).
     // A held view is frozen mid-loader: its empty decode proves no absence.
     let view_held = budget.take_scan_view_held();
-    if crate::run::capture_diagnostics_on() {
+    if crate::run::capture_diagnostics_env_on() {
         let _ = crate::sink::try_stderr_line(&format!(
             "p11scope: decode-scan pid={} held={}",
             request.pid, view_held
@@ -11443,7 +11443,7 @@ fn scan_view_examined_mode(
                     reason: undecoded_file_reason(budget),
                 });
             }
-            if crate::run::capture_diagnostics_on() {
+            if crate::run::capture_diagnostics_env_on() {
                 let _ = crate::sink::try_stderr_line(&format!(
                     "p11scope: decode-staged module={:?} tables={} finished={} complete=false withheld={} row_suppressed={} stopped=true",
                     module.path,
@@ -11643,7 +11643,7 @@ fn scan_view_examined_mode(
         // withholds finished-ness there, so the cursor completes and the
         // view holds no scan in progress. The bracket below decides
         // whether this staging records.
-        if crate::run::capture_diagnostics_on() {
+        if crate::run::capture_diagnostics_env_on() {
             let _ = crate::sink::try_stderr_line(&format!(
                 "p11scope: decode-staged module={:?} tables={} finished={} complete={} withheld={} row_suppressed={}",
                 module.path,
@@ -29531,6 +29531,242 @@ int main(int argc, char **argv) {
             "{} unbounded trace site(s):\n{}",
             violations.len(),
             violations.join("\n")
+        );
+    }
+
+    /// fd-2 capture for the decode-line gate twins (mirrors the
+    /// learned-pin capture in engine_tests). Held under the
+    /// crate-wide verbosity guard, which serializes every fd capture
+    /// in the test process.
+    struct DecodeGateStderrCapture {
+        saved: std::os::fd::OwnedFd,
+    }
+
+    impl DecodeGateStderrCapture {
+        fn start(path: &std::path::Path) -> (Self, std::fs::File) {
+            use std::os::unix::io::{AsRawFd as _, FromRawFd as _};
+            let file = std::fs::File::create(path).expect("stderr capture file");
+            // SAFETY: dup of the stderr fd; checked return.
+            let saved_raw = unsafe { libc::dup(2) };
+            assert!(saved_raw >= 0, "dup stderr");
+            // SAFETY: owned dup from the checked call above.
+            let saved = unsafe { std::os::fd::OwnedFd::from_raw_fd(saved_raw) };
+            // SAFETY: flush C streams before swapping the fd.
+            unsafe {
+                libc::fflush(std::ptr::null_mut());
+            }
+            // SAFETY: stderr (fd 2) redirected to the capture file; checked.
+            let redirected = unsafe { libc::dup2(file.as_raw_fd(), 2) };
+            assert_eq!(redirected, 2, "redirect stderr");
+            (Self { saved }, file)
+        }
+    }
+
+    impl Drop for DecodeGateStderrCapture {
+        fn drop(&mut self) {
+            use std::os::unix::io::AsRawFd as _;
+            // SAFETY: restore stderr from the saved dup; best effort.
+            unsafe {
+                libc::fflush(std::ptr::null_mut());
+                libc::dup2(self.saved.as_raw_fd(), 2);
+            }
+        }
+    }
+
+    /// Restores `P11SCOPE_CAPTURE_DIAGNOSTICS` on drop. Held under the
+    /// crate-wide verbosity guard, which serializes every writer and
+    /// reader of this gate's inputs for the test process.
+    struct DecodeGateDiagnosticsEnv {
+        previous: Option<std::ffi::OsString>,
+    }
+
+    impl DecodeGateDiagnosticsEnv {
+        fn set(value: &str) -> Self {
+            let previous = std::env::var_os("P11SCOPE_CAPTURE_DIAGNOSTICS");
+            // SAFETY: confinement per the struct doc; restored on drop.
+            unsafe {
+                std::env::set_var("P11SCOPE_CAPTURE_DIAGNOSTICS", value);
+            }
+            Self { previous }
+        }
+
+        fn cleared() -> Self {
+            let previous = std::env::var_os("P11SCOPE_CAPTURE_DIAGNOSTICS");
+            // SAFETY: confinement per the struct doc; restored on drop.
+            unsafe {
+                std::env::remove_var("P11SCOPE_CAPTURE_DIAGNOSTICS");
+            }
+            Self { previous }
+        }
+    }
+
+    impl Drop for DecodeGateDiagnosticsEnv {
+        fn drop(&mut self) {
+            // SAFETY: confinement per the struct doc.
+            unsafe {
+                match &self.previous {
+                    Some(value) => std::env::set_var("P11SCOPE_CAPTURE_DIAGNOSTICS", value),
+                    None => std::env::remove_var("P11SCOPE_CAPTURE_DIAGNOSTICS"),
+                }
+            }
+        }
+    }
+
+    /// A pid no test scans: the decode-scan gate twin drives a scan
+    /// request for it, so the captured line is this test's own even
+    /// when other scan tests run concurrently.
+    const DECODE_GATE_MAGIC_PID: u32 = 424_242;
+
+    /// Drives one scan request for [`DECODE_GATE_MAGIC_PID`] at
+    /// `verbosity` (plus the diagnostics env var when `with_env`),
+    /// capturing stderr. The pid never matches the view, so the scan
+    /// refuses after printing its decode-scan line (the line prints
+    /// before the pid check); returns the captured text. Asserts the
+    /// refusal, so an absence assertion on the returned text is
+    /// non-vacuous.
+    fn drive_decode_scan_line(
+        verbosity: crate::cli::TextVerbosity,
+        stderr_path: &std::path::Path,
+        with_env: bool,
+    ) -> String {
+        assert_ne!(
+            DECODE_GATE_MAGIC_PID,
+            std::process::id(),
+            "the magic pid must not be this test process"
+        );
+        let _guard = crate::cli::VerbosityTestGuard::set(verbosity);
+        let _env = if with_env {
+            DecodeGateDiagnosticsEnv::set("1")
+        } else {
+            // Silent phases must not depend on the ambient shell.
+            DecodeGateDiagnosticsEnv::cleared()
+        };
+        let mut fixture = BracketFixture::new(8, false);
+        let _mounts = pin_compact_mountinfo(&[&fixture.path]);
+        let view = ProcessView::open(ProcessViewId(71), std::process::id()).unwrap();
+        let hooks = HookRegistry::builtin();
+        let mut budget = CaptureWorkBudget::new(ScanLimits {
+            per_object_bytes: u64::MAX,
+            total_bytes: u64::MAX,
+        });
+        let (capture, _file) = DecodeGateStderrCapture::start(stderr_path);
+        let outcome = scan_process_view_with_io(
+            &ScanRequest {
+                pid: DECODE_GATE_MAGIC_PID,
+                hints: &[],
+                hooks: &hooks,
+            },
+            &view,
+            &mut budget,
+            &mut fixture,
+        );
+        drop(capture);
+        assert!(
+            outcome.is_err(),
+            "the mismatched pid refuses at {verbosity:?}"
+        );
+        std::fs::read_to_string(stderr_path).expect("read captured stderr")
+    }
+
+    /// The per-scan decode line prints only under the diagnostics env
+    /// var: plain `-v` stays silent while the scan still runs.
+    #[test]
+    fn decode_scan_line_prints_only_under_the_diagnostics_env() {
+        let dir = tempfile::tempdir().expect("stderr dir");
+        let silent = dir.path().join("v.stderr");
+        let stderr = drive_decode_scan_line(crate::cli::TextVerbosity::Verbose, &silent, false);
+        assert!(
+            !stderr.contains(&format!("decode-scan pid={DECODE_GATE_MAGIC_PID}")),
+            "plain -v prints no decode-scan line: {stderr:?}"
+        );
+        let loud = dir.path().join("env.stderr");
+        let stderr = drive_decode_scan_line(crate::cli::TextVerbosity::Concise, &loud, true);
+        assert!(
+            stderr.contains(&format!("decode-scan pid={DECODE_GATE_MAGIC_PID}")),
+            "the diagnostics env var prints the decode-scan line: {stderr:?}"
+        );
+    }
+
+    /// Drives one roomy scan (its module completes: the plain
+    /// decode-staged site) and one work-starved scan (it stops
+    /// mid-tables: the stopped decode-staged site) at `verbosity`
+    /// (plus the diagnostics env var when `with_env`), capturing
+    /// stderr. The tight ceiling is a quarter of the roomy run's
+    /// measured work, which lands inside the tables sweep (a ceiling
+    /// profile pins this: lower stops pre-module, higher reaches the
+    /// plain site). A work-starved bracket clears the tight run's
+    /// modules, so only its stop proves it ran. Returns the captured
+    /// text with the fixture path, the roomy module count and whether
+    /// the tight scan stopped, so absence assertions are non-vacuous.
+    fn drive_decode_staged_lines(
+        verbosity: crate::cli::TextVerbosity,
+        stderr_path: &std::path::Path,
+        with_env: bool,
+    ) -> (String, String, usize, bool) {
+        let _guard = crate::cli::VerbosityTestGuard::set(verbosity);
+        let _env = if with_env {
+            DecodeGateDiagnosticsEnv::set("1")
+        } else {
+            // Silent phases must not depend on the ambient shell.
+            DecodeGateDiagnosticsEnv::cleared()
+        };
+        let mut fixture = BracketFixture::new(8, false);
+        let _mounts = pin_compact_mountinfo(&[&fixture.path]);
+        let (capture, _file) = DecodeGateStderrCapture::start(stderr_path);
+        let mut roomy_budget = CaptureWorkBudget::new(ScanLimits {
+            per_object_bytes: u64::MAX,
+            total_bytes: u64::MAX,
+        });
+        let roomy = fixture.run(&mut roomy_budget).unwrap();
+        let healthy = roomy_budget.work_units_count();
+        let mut tight_budget = CaptureWorkBudget::with_work_ceiling(healthy / 4);
+        let _tight = fixture.run(&mut tight_budget).unwrap();
+        let tight_stopped = tight_budget.stopped_reason().is_some();
+        drop(capture);
+        let stderr = std::fs::read_to_string(stderr_path).expect("read captured stderr");
+        let path = fixture.path.display().to_string();
+        (stderr, path, roomy.modules().len(), tight_stopped)
+    }
+
+    /// Both per-module decode-staged lines print only under the
+    /// diagnostics env var: plain `-v` stays silent while both scans
+    /// still run (one completes its module, one stops mid-tables).
+    #[test]
+    fn decode_staged_lines_print_only_under_the_diagnostics_env() {
+        let dir = tempfile::tempdir().expect("stderr dir");
+        let silent = dir.path().join("v.stderr");
+        let (stderr, path, roomy_modules, tight_stopped) =
+            drive_decode_staged_lines(crate::cli::TextVerbosity::Verbose, &silent, false);
+        assert_eq!(roomy_modules, 1, "the roomy scan staged its module");
+        assert!(tight_stopped, "the starved scan stopped");
+        assert!(
+            !stderr.contains(&path),
+            "plain -v prints no decode-staged line: {stderr:?}"
+        );
+        let loud = dir.path().join("env.stderr");
+        let (stderr, path, roomy_modules, tight_stopped) =
+            drive_decode_staged_lines(crate::cli::TextVerbosity::Concise, &loud, true);
+        assert_eq!(
+            (roomy_modules, tight_stopped),
+            (1, true),
+            "both scans reached their sites"
+        );
+        let staged: Vec<&str> = stderr
+            .lines()
+            .filter(|line| line.contains("decode-staged") && line.contains(&path))
+            .collect();
+        assert_eq!(
+            staged.len(),
+            2,
+            "the diagnostics env var prints both decode-staged lines: {stderr:?}"
+        );
+        assert!(
+            staged.iter().any(|line| line.contains("stopped=true")),
+            "one line is the stopped site: {staged:?}"
+        );
+        assert!(
+            staged.iter().any(|line| !line.contains("stopped=")),
+            "one line is the plain site: {staged:?}"
         );
     }
 

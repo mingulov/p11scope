@@ -200,8 +200,10 @@ After an audit void, per-key tracking now resumes on fresh proof, with one
 `joint_reentry_completed` row per recovered feed. Calls made during the void
 window stay lost and counted. A feed with no fresh proof does not resume; a
 stuck-degraded feed resumes once its cooldown is served and its session is
-healthy, without waiting for another void. Call counts stay exact throughout.
-Rerun the capture or narrow the scope with `--pid` when coverage matters.
+healthy, without waiting for another void. A reseeded feed that stuck-degrades
+first loses its unsettled staged work under a `joint_reentry_stuck_degraded`
+gap. Call counts stay exact throughout. Rerun the capture or narrow the scope
+with `--pid` when coverage matters.
 
 Since: improved in 0.7.2; v0.7.1 never resumed after a void. Planned fix:
 further coverage work in 0.8.x.
@@ -1369,15 +1371,15 @@ capture usually lands a clean run.
 ### `run` with many short-lived children (fixed in 0.7.2)
 
 Fixed in 0.7.2: `run`, `inventory --cgroup` and `inventory --system`
-captures no longer drop attached providers when processes turn over;
-loss in that turnover case is disclosed with a gap row. Other loss
-shapes keep their own entries: a mid-load plan rebuild still loses
-first calls in its replace window without disclosure (see above), and
-KI-21, KI-22 and KI-36 name further uncounted shapes. The fixed shape was
-verified repeatedly on Linux 6.6, 6.12 and 7.4-rc2; 7.3.1 was not
-re-run. Before 0.7.2, on several kernels, a `p11scope run` capture
-with many short-lived child processes could rarely miss a few seconds
-of calls without recording a gap row for the interval.
+captures no longer drop attached providers when processes turn over; the
+turnover shape was not reproduced in 100 of 100 runs on 6.6 and 20 of 20
+on 6.12 and 7.4-rc2 (7.3.1 was not re-run), and loss in that turnover case
+is disclosed with a gap row. Other loss shapes keep their own entries: a
+mid-load plan rebuild still loses first calls in its replace window without
+disclosure (see above), and KI-21, KI-22 and KI-36 name further uncounted
+shapes. Before 0.7.2, on several kernels, a `p11scope run` capture with
+many short-lived child processes could rarely miss a few seconds of calls
+without recording a gap row for the interval.
 
 ### Stub-pool provider manifests cover one getter-call order
 

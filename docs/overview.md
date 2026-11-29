@@ -100,6 +100,9 @@ gaps: 4
 run with -v for details
 ```
 
+The `--pid` example targets a purpose-built steady SoftHSM caller rather
+than a process from the system block; use a PID from your own inventory:
+
 ```sh
 sudo p11scope inventory --pid 2721165 --duration 15s
 ```

@@ -232,7 +232,8 @@ versioned separately and are opaque, exact dispatch keys.
   exact beside the line `per-key tracking lost some calls; exact rows continue`;
   only a counts-only section reads `per-key tracking stopped`.
 - A key-operations view whose only evidence is per-key loss now
-  degrades to partial instead of voiding to unavailable.
+  degrades to partial instead of voiding to unavailable: pending-key H3
+  loss counts one named `outcome_lost` loss per pending key.
 - Some calls are slightly slower in rare cases than in v0.7.1;
   optimization is planned.
 - Concise coverage text now carries a `discovery retries: ...` row when
@@ -285,9 +286,10 @@ versioned separately and are opaque, exact dispatch keys.
   fires only as the last resort, after the recovery save failed. The
   saved-fallback line names the actual owner (`mode 0600, readable only by <user>`; `root-only` only for root-owned files).
 - `run`, `inventory --cgroup` and `inventory --system` captures no
-  longer drop an attached provider when processes turn over; loss in
-  that turnover case is disclosed with a gap row (verified on 6.6.157,
-  6.12.111 and 7.4-rc2; 7.3.1 was not re-run).
+  longer drop an attached provider when processes turn over: the turnover
+  shape was not reproduced in 100 of 100 runs on 6.6 and 20 of 20 on 6.12
+  and 7.4-rc2 (7.3.1 was not re-run), and loss in that turnover case is
+  disclosed with a gap row.
 - A scoped native-owner activation that was deferred or refused for an
   unsettled expected image resolves to a typed `notes[]` row once the same
   caller incarnation commits its owner, instead of leaving the cgroup capture

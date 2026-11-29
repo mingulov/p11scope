@@ -10830,9 +10830,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 19,
         parts: &[
-            "- A key-operations view whose only evidence is per-key loss now degrades to partial instead of voiding to unavailable.",
+            "- A key-operations view whose only evidence is per-key loss now degrades to partial instead of voiding to unavailable: pending-key H3 loss counts one named `outcome_lost` loss per pending key.",
         ],
-        evidence: "528619e35 partial instead of voiding (fix2; outcome_lost clause dropped as pre-v0.7.1)",
+        evidence: "528619e35 partial instead of voiding + fb3bed61e/30fd5f408 per-key H3 outcome_lost (fix3 restore)",
     },
     // CHANGELOG.md:236-237 [bullet]
     KeyopsUnitRow {
@@ -10984,7 +10984,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "151320dfc renames + 13-string profile/metrics reason enum (set-diffed v0.7.1..c12)",
     },
-    // CHANGELOG.md:248-248 [head]
+    // CHANGELOG.md:249-249 [head]
     KeyopsUnitRow {
         id: "cl-fixed#u00",
         class: "A",
@@ -10997,7 +10997,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["### Fixed"],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:250-252 [bullet]
+    // CHANGELOG.md:251-253 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u01",
         class: "A",
@@ -11012,7 +11012,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:253-259 [bullet]
+    // CHANGELOG.md:254-260 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u02",
         class: "A",
@@ -11027,7 +11027,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:260-267 [bullet]
+    // CHANGELOG.md:261-268 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u03",
         class: "A",
@@ -11042,7 +11042,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:268-273 [bullet]
+    // CHANGELOG.md:269-274 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u04",
         class: "A",
@@ -11057,7 +11057,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:274-278 [bullet]
+    // CHANGELOG.md:275-279 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u05",
         class: "A",
@@ -11072,7 +11072,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:279-282 [bullet]
+    // CHANGELOG.md:280-283 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u06",
         class: "A",
@@ -11087,7 +11087,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:283-286 [bullet]
+    // CHANGELOG.md:284-288 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u07",
         class: "A",
@@ -11098,11 +11098,11 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 7,
         parts: &[
-            "- `run`, `inventory --cgroup` and `inventory --system` captures no longer drop an attached provider when processes turn over; loss in that turnover case is disclosed with a gap row (verified on 6.6.157, 6.12.111 and 7.4-rc2; 7.3.1 was not re-run).",
+            "- `run`, `inventory --cgroup` and `inventory --system` captures no longer drop an attached provider when processes turn over: the turnover shape was not reproduced in 100 of 100 runs on 6.6 and 20 of 20 on 6.12 and 7.4-rc2 (7.3.1 was not re-run), and loss in that turnover case is disclosed with a gap row.",
         ],
-        evidence: "0.7.2 Fixed incl turnover",
+        evidence: "a6e83fe6c carry + c2053dd7f pause-never + 54d91d958 verification (fix3 measured wording)",
     },
-    // CHANGELOG.md:327-335 [bullet]
+    // CHANGELOG.md:329-337 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u18",
         class: "A",
@@ -11117,7 +11117,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "26b6cfe6e + 32b6cb182 folded-instance join keys (fix1 update)",
     },
-    // CHANGELOG.md:336-340 [bullet]
+    // CHANGELOG.md:338-342 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u19",
         class: "A",
@@ -11132,7 +11132,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:341-345 [bullet]
+    // CHANGELOG.md:343-347 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u20",
         class: "A",
@@ -11147,7 +11147,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:346-349 [bullet]
+    // CHANGELOG.md:348-351 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u21",
         class: "A",
@@ -11162,7 +11162,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:350-352 [bullet]
+    // CHANGELOG.md:352-354 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u22",
         class: "A",
@@ -11177,7 +11177,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:353-356 [bullet]
+    // CHANGELOG.md:355-358 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u23",
         class: "A",
@@ -11192,7 +11192,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:357-361 [bullet]
+    // CHANGELOG.md:359-363 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u24",
         class: "A",
@@ -11207,7 +11207,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:362-366 [bullet]
+    // CHANGELOG.md:364-368 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u25",
         class: "A",
@@ -11222,7 +11222,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:367-368 [bullet]
+    // CHANGELOG.md:369-370 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u26",
         class: "A",
@@ -11237,7 +11237,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:369-373 [bullet]
+    // CHANGELOG.md:371-375 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u27",
         class: "A",
@@ -11252,7 +11252,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:374-378 [bullet]
+    // CHANGELOG.md:376-380 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u28",
         class: "A",
@@ -11267,7 +11267,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:379-381 [bullet]
+    // CHANGELOG.md:381-383 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u29",
         class: "A",
@@ -11282,7 +11282,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:382-386 [bullet]
+    // CHANGELOG.md:384-388 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u30",
         class: "A",
@@ -11297,7 +11297,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:387-390 [bullet]
+    // CHANGELOG.md:389-392 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u31",
         class: "A",
@@ -11312,7 +11312,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:391-397 [bullet]
+    // CHANGELOG.md:393-399 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u32",
         class: "A",
@@ -11327,7 +11327,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:398-401 [bullet]
+    // CHANGELOG.md:400-403 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u33",
         class: "A",
@@ -11342,7 +11342,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:402-404 [bullet]
+    // CHANGELOG.md:404-406 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u34",
         class: "A",
@@ -11357,7 +11357,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:405-409 [bullet]
+    // CHANGELOG.md:407-411 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u35",
         class: "A",
@@ -11372,7 +11372,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:410-419 [bullet]
+    // CHANGELOG.md:412-421 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u36",
         class: "A",
@@ -11387,7 +11387,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:420-425 [bullet]
+    // CHANGELOG.md:422-427 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u37",
         class: "A",
@@ -11402,7 +11402,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:426-428 [bullet]
+    // CHANGELOG.md:428-430 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u38",
         class: "A",
@@ -11417,7 +11417,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:429-432 [bullet]
+    // CHANGELOG.md:431-434 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u39",
         class: "A",
@@ -11432,7 +11432,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:433-434 [bullet]
+    // CHANGELOG.md:435-436 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u40",
         class: "A",
@@ -11447,7 +11447,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:435-437 [bullet]
+    // CHANGELOG.md:437-439 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u41",
         class: "A",
@@ -11462,7 +11462,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:438-447 [bullet]
+    // CHANGELOG.md:440-449 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u42",
         class: "A",
@@ -11477,7 +11477,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:448-456 [bullet]
+    // CHANGELOG.md:450-458 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u43",
         class: "A",
@@ -11492,7 +11492,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:457-463 [bullet]
+    // CHANGELOG.md:459-465 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u44",
         class: "A",
@@ -11507,7 +11507,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:287-290 [bullet]
+    // CHANGELOG.md:289-292 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u08",
         class: "A",
@@ -11522,7 +11522,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "5700130bb cgroup verdict resolves recovered activations to typed notes",
     },
-    // CHANGELOG.md:291-295 [bullet]
+    // CHANGELOG.md:293-297 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u09",
         class: "A",
@@ -11535,9 +11535,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &[
             "- Per-key tracking now resumes after an audit void: a voided feed reseeds onto a fresh birth with one `joint_reentry_completed` row per recovered feed, while the voided window stays counted. Feeds with no fresh proof do not resume; stuck-degraded feeds resume once their cooldown is served and the session is healthy, without waiting for another void.",
         ],
-        evidence: "cc91597b9 re-entry (fix2 carve-out: cooldown+health lift, no void needed)",
+        evidence: "cc91597b9 re-entry + 11f1a6e85 stuck-bar lift + 1fb555926 reseed retry (fix3 citations)",
     },
-    // CHANGELOG.md:296-302 [bullet]
+    // CHANGELOG.md:298-304 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u10",
         class: "A",
@@ -11550,9 +11550,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &[
             "- Run-learned provider tables are stricter: heap-resident tables without a file offset no longer persist as run authority (loud refusal through the unbound row), a rejected entry dependency no longer discards its whole module, cross-object getter forwards need verified export agreement (strict uncorroborated entries otherwise also accept a proven function start), and learning work is charged to the capture work budget; cap, bind and ABI losses file named gaps.",
         ],
-        evidence: "fe0fe211c strictness (fix2: getter-forward vs strict-entry proof qualified)",
+        evidence: "fe0fe211c strictness + 19675ba59 proven-function-start exception (fix3 citations)",
     },
-    // CHANGELOG.md:303-309 [bullet]
+    // CHANGELOG.md:305-311 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u11",
         class: "A",
@@ -11567,7 +11567,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "982517530 + ca857158b + f5b694c56 + ca554bc1d discover sandbox hardening",
     },
-    // CHANGELOG.md:310-311 [bullet]
+    // CHANGELOG.md:312-313 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u12",
         class: "A",
@@ -11582,7 +11582,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "07bca12be rebind marker + ELF entry sizes",
     },
-    // CHANGELOG.md:312-314 [bullet]
+    // CHANGELOG.md:314-316 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u13",
         class: "A",
@@ -11597,7 +11597,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "49d0ad672 + 2b1761d8d fold waits for disposal drain",
     },
-    // CHANGELOG.md:315-318 [bullet]
+    // CHANGELOG.md:317-320 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u14",
         class: "A",
@@ -11612,7 +11612,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "5cb7091c6 + a865d9b90 pause-arm release + named gaps",
     },
-    // CHANGELOG.md:319-322 [bullet]
+    // CHANGELOG.md:321-324 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u15",
         class: "A",
@@ -11627,7 +11627,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "2be129b1b + c45ec49b2 + c2872c584 unknowns tallies + names kept",
     },
-    // CHANGELOG.md:323-324 [bullet]
+    // CHANGELOG.md:325-326 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u16",
         class: "A",
@@ -11642,7 +11642,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "b4df3093e SIGHUP ignore preserved",
     },
-    // CHANGELOG.md:325-326 [bullet]
+    // CHANGELOG.md:327-328 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u17",
         class: "A",
@@ -12453,9 +12453,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 4,
         parts: &[
-            "- Standard ML-KEM and ML-DSA mechanisms infer their family; ML-KEM parameter sets can be inferred from ciphertext lengths when `--key-sizes` is enabled.",
+            "- Standard ML-KEM and ML-DSA mechanisms infer their family on `--key-operations` rows; ML-KEM parameter sets can be inferred from ciphertext lengths when `--key-sizes` is enabled.",
         ],
-        evidence: "What's-new claim bullets",
+        evidence: "4ed3758bf family inference + key-sizes lengths (fix3: flag condition added)",
     },
     // docs/releases/v0.7.2.md:19-19 [bullet]
     KeyopsUnitRow {
@@ -12627,23 +12627,6 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "What's-new claim bullets",
     },
-    // docs/releases/v0.7.2.md:29-29 [bullet]
-    KeyopsUnitRow {
-        id: "notes-new#u15",
-        class: "A",
-        file: "docs/releases/v0.7.2.md",
-        after: None,
-        start: "What's new:",
-        end: Some(
-            "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
-        ),
-        shape_is_table: false,
-        index: 15,
-        parts: &[
-            "- A `run` capture with many short-lived children no longer misses seconds of calls without a gap row (verified on 6.6, 6.12 and 7.4-rc2; 7.3.1 was not re-run).",
-        ],
-        evidence: "What's-new claim bullets",
-    },
     // docs/releases/v0.7.2.md:30-30 [bullet]
     KeyopsUnitRow {
         id: "notes-new#u16",
@@ -12674,9 +12657,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 17,
         parts: &[
-            "- Key-operations recovery is more precise: scoped interruptions count the calls they discard, and per-key loss can degrade the section to partial instead of removing it.",
+            "- Key-operations recovery is more precise: scoped interruptions count the calls they discard, per-key loss can degrade the section to partial instead of removing it, and pending-key H3 loss records one `outcome_lost` loss per pending key.",
         ],
-        evidence: "c5c833a3e stuck-session scoping + 528619e35 partial (fix2; outcome_lost clause dropped as pre-v0.7.1)",
+        evidence: "c5c833a3e scoping + 528619e35 partial + fb3bed61e/30fd5f408 per-key H3 outcome_lost (fix3 restore)",
     },
     // docs/releases/v0.7.2.md:32-32 [bullet]
     KeyopsUnitRow {
@@ -12848,6 +12831,23 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
             "- Run-learned provider tables no longer persist without file anchoring, and a rejected entry no longer drops its whole module.",
         ],
         evidence: "fe0fe211c run-learned tables strictness",
+    },
+    // docs/releases/v0.7.2.md:29-29 [bullet]
+    KeyopsUnitRow {
+        id: "notes-new#u15",
+        class: "A",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "What's new:",
+        end: Some(
+            "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        ),
+        shape_is_table: false,
+        index: 15,
+        parts: &[
+            "- The run-tree turnover shape (a `run` capture with many short-lived children missing seconds of calls without a gap row) was not reproduced in 100 of 100 runs on 6.6 and 20 of 20 on 6.12 and 7.4-rc2 (7.3.1 was not re-run); loss in that turnover case is disclosed with a gap row.",
+        ],
+        evidence: "a6e83fe6c carry + c2053dd7f pause-never + 54d91d958 verification (fix3 measured wording)",
     },
     // docs/releases/v0.7.2.md:33-33 [para]
     KeyopsUnitRow {
@@ -13565,7 +13565,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &[
             "- Member stop holds on a provider whose identity is rejected resume after a short hold — staging to rejection plus one resolve tick — not instantly.",
         ],
-        evidence: "softened per tier-1 review: no 0.5s constant found",
+        evidence: "787bc9e29 hold refusal on rejected staged key + 4ccd12e15 refusal from rejection sets (fix3; hold length descriptive)",
     },
     // docs/releases/v0.7.2.md:102-102 [bullet]
     KeyopsUnitRow {
@@ -13580,7 +13580,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &[
             "- Under constant provider-file churn, this release attaches to a changing provider more often than v0.7.1, but the target's stop pauses are longer (see KI-31 for the replace-while-attaching shape).",
         ],
-        evidence: "dc3afed8d churn line; KI-31 pointer added fix2",
+        evidence: "df2401d80 file-changed pin retry; aggregate attach rate per live A/B measurement 31/60 vs 16/60 (fix3; 9b3a31a6e not on c12)",
     },
     // docs/releases/v0.7.2.md:93-93 [bullet]
     KeyopsUnitRow {
@@ -14287,7 +14287,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["Since: reported against the 0.7.2 candidate. Planned fix: 0.8.0."],
         evidence: "KI-34 exit settlement truncation",
     },
-    // docs/known-limitations.md:1323-1323 [head]
+    // docs/known-limitations.md:1371-1371 [head]
     KeyopsUnitRow {
         id: "kl-fixed#u00",
         class: "A",
@@ -14300,7 +14300,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["### `run` with many short-lived children (fixed in 0.7.2)"],
         evidence: "fixed-in-0.7.2 turnover entry",
     },
-    // docs/known-limitations.md:1325-1334 [para]
+    // docs/known-limitations.md:1373-1382 [para]
     KeyopsUnitRow {
         id: "kl-fixed#u01",
         class: "A",
@@ -14311,9 +14311,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "Fixed in 0.7.2: `run`, `inventory --cgroup` and `inventory --system` captures no longer drop attached providers when processes turn over; loss in that turnover case is disclosed with a gap row. Other loss shapes keep their own entries: a mid-load plan rebuild still loses first calls in its replace window without disclosure (see above), and KI-21, KI-22 and KI-36 name further uncounted shapes. The fixed shape was verified repeatedly on Linux 6.6, 6.12 and 7.4-rc2; 7.3.1 was not re-run. Before 0.7.2, on several kernels, a `p11scope run` capture with many short-lived child processes could rarely miss a few seconds of calls without recording a gap row for the interval.",
+            "Fixed in 0.7.2: `run`, `inventory --cgroup` and `inventory --system` captures no longer drop attached providers when processes turn over; the turnover shape was not reproduced in 100 of 100 runs on 6.6 and 20 of 20 on 6.12 and 7.4-rc2 (7.3.1 was not re-run), and loss in that turnover case is disclosed with a gap row. Other loss shapes keep their own entries: a mid-load plan rebuild still loses first calls in its replace window without disclosure (see above), and KI-21, KI-22 and KI-36 name further uncounted shapes. Before 0.7.2, on several kernels, a `p11scope run` capture with many short-lived child processes could rarely miss a few seconds of calls without recording a gap row for the interval.",
         ],
-        evidence: "fixed-in-0.7.2 turnover entry",
+        evidence: "a6e83fe6c carry + c2053dd7f pause-never + 54d91d958 verification (fix3 measured wording)",
     },
     // docs/known-limitations.md:584-598 [para]
     KeyopsUnitRow {

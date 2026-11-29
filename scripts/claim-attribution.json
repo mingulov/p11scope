@@ -1,0 +1,2160 @@
+{
+ "version": 1,
+ "base": "v0.7.1",
+ "rows": [
+  {
+   "id": "KI-15",
+   "site": "docs/known-limitations.md:199",
+   "claim": "post-void coverage remainder",
+   "commits": [
+    {
+     "sha": "cc91597b9",
+     "symbols": [
+      "queue_reseed_for_ended_feeds"
+     ]
+    },
+    {
+     "sha": "11f1a6e85",
+     "symbols": [
+      "lift_settled_stuck_bar"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "waived:no-new-scopes ruling (unregistered KI body)"
+  },
+  {
+   "id": "KI-27",
+   "site": "docs/known-limitations.md:330",
+   "claim": "past-bound joins",
+   "commits": [
+    {
+     "sha": "32b6cb182",
+     "symbols": [
+      "folded_instances",
+      "folded_instances_dropped"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "waived:no-new-scopes ruling (unregistered KI body)"
+  },
+  {
+   "id": "WN-15",
+   "site": "docs/releases/v0.7.2.md:15",
+   "claim": "inferred key families on key-ops rows",
+   "commits": [
+    {
+     "sha": "4ed3758bf",
+     "symbols": [
+      "InferredStatus::Inferred",
+      "family_value"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u01"
+  },
+  {
+   "id": "WN-16",
+   "site": "docs/releases/v0.7.2.md:16",
+   "claim": "opt-in --key-sizes",
+   "commits": [
+    {
+     "sha": "2cdc2ace5",
+     "symbols": [
+      "--key-sizes",
+      "pub key_sizes: bool"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u02"
+  },
+  {
+   "id": "WN-17",
+   "site": "docs/releases/v0.7.2.md:17",
+   "claim": "creation-template metadata v6",
+   "commits": [
+    {
+     "sha": "d41144916",
+     "symbols": [
+      "OBJECT_DERIVE_HKDF_DERIVE",
+      "HkdfDerive"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u03"
+  },
+  {
+   "id": "WN-18",
+   "site": "docs/releases/v0.7.2.md:18",
+   "claim": "PQ family + ML-KEM sets",
+   "commits": [
+    {
+     "sha": "4ed3758bf",
+     "symbols": [
+      "InferredStatus::Inferred"
+     ]
+    },
+    {
+     "sha": "2cdc2ace5",
+     "symbols": [
+      "--key-sizes"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u04"
+  },
+  {
+   "id": "WN-19",
+   "site": "docs/releases/v0.7.2.md:19",
+   "claim": "vendor ids reach tracking",
+   "commits": [
+    {
+     "sha": "85fe72381",
+     "symbols": [
+      "VENDOR_MECHANISMS",
+      "publishes them by number instead of withholding them"
+     ]
+    },
+    {
+     "sha": "b6e81cbe2",
+     "symbols": [
+      "ML_KEM_IDS",
+      "NSS_ML_KEM_ID"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u05"
+  },
+  {
+   "id": "WN-20",
+   "site": "docs/releases/v0.7.2.md:20",
+   "claim": "provider-info projection",
+   "commits": [
+    {
+     "sha": "0c1840352",
+     "symbols": [
+      "provider_observations",
+      "modules[].provider_info"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u06"
+  },
+  {
+   "id": "WN-21",
+   "site": "docs/releases/v0.7.2.md:21",
+   "claim": "partial instead of unavailable",
+   "commits": [
+    {
+     "sha": "528619e35",
+     "symbols": [
+      "live_joint_feed_absent"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u07"
+  },
+  {
+   "id": "WN-22",
+   "site": "docs/releases/v0.7.2.md:22",
+   "claim": "unknown-key by-number counts",
+   "commits": [
+    {
+     "sha": "2ce70cbfb",
+     "symbols": [
+      "By-number terminal counts"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u08"
+  },
+  {
+   "id": "WN-23",
+   "site": "docs/releases/v0.7.2.md:23",
+   "claim": "departed fold contract",
+   "commits": [
+    {
+     "sha": "df1c6bd5d",
+     "symbols": [
+      "modules[].departed_use",
+      "budgets.callers.retired_with_calls"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u09"
+  },
+  {
+   "id": "WN-24",
+   "site": "docs/releases/v0.7.2.md:24",
+   "claim": "coverage retirements disclosed",
+   "commits": [
+    {
+     "sha": "deed7762c",
+     "symbols": [
+      "coverage_retire_windows",
+      "coverage_retired"
+     ]
+    },
+    {
+     "sha": "103f08fb4",
+     "symbols": [
+      "attributes to the committed owner",
+      "attribute to the retired owner"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u10"
+  },
+  {
+   "id": "WN-25",
+   "site": "docs/releases/v0.7.2.md:25",
+   "claim": "run gaps fold into counted rows",
+   "commits": [
+    {
+     "sha": "151320dfc",
+     "symbols": [
+      "no longer hides its multiplicity",
+      "pid_descendant_gaps_admitted"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u11"
+  },
+  {
+   "id": "WN-26",
+   "site": "docs/releases/v0.7.2.md:26",
+   "claim": "-o recovery dir",
+   "commits": [
+    {
+     "sha": "357e05b13",
+     "symbols": [
+      "fail_write_with_recovery"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u12"
+  },
+  {
+   "id": "WN-27",
+   "site": "docs/releases/v0.7.2.md:27",
+   "claim": "per-item RV loss",
+   "commits": [
+    {
+     "sha": "664ee9af8",
+     "symbols": [
+      "BANK_EVIDENCE_UNMATCHED_RETURNS"
+     ]
+    },
+    {
+     "sha": "42b7d6927",
+     "symbols": [
+      "BANK_EVIDENCE_RV_UPDATE_FAILURES"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u13"
+  },
+  {
+   "id": "WN-28",
+   "site": "docs/releases/v0.7.2.md:28",
+   "claim": "flood keeps counting",
+   "commits": [
+    {
+     "sha": "dff35d87a",
+     "symbols": [
+      "decoded modules",
+      "starved of discovery work"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u14"
+  },
+  {
+   "id": "WN-29",
+   "site": "docs/releases/v0.7.2.md:29",
+   "claim": "turnover measured negative",
+   "commits": [
+    {
+     "sha": "a6e83fe6c",
+     "symbols": [
+      "loader_work_pending"
+     ]
+    },
+    {
+     "sha": "c2053dd7f",
+     "symbols": [
+      "whatever the pause policy"
+     ]
+    }
+   ],
+   "measurement": "release plan e.1 (100/100 6.6; 20/20 6.12, 7.4-rc2; 7.3.1 not re-run)",
+   "guard": "notes-new#u15"
+  },
+  {
+   "id": "WN-30",
+   "site": "docs/releases/v0.7.2.md:30",
+   "claim": "nested binding",
+   "commits": [
+    {
+     "sha": "918d50101",
+     "symbols": [
+      "same_thread_nested"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u16"
+  },
+  {
+   "id": "WN-31",
+   "site": "docs/releases/v0.7.2.md:31",
+   "claim": "scoped recovery + partial + H3",
+   "commits": [
+    {
+     "sha": "c5c833a3e",
+     "symbols": [
+      "park_stuck_consumers"
+     ]
+    },
+    {
+     "sha": "528619e35",
+     "symbols": [
+      "live_joint_feed_absent"
+     ]
+    },
+    {
+     "sha": "fb3bed61e",
+     "symbols": [
+      "!model.gaps.is_empty()"
+     ]
+    },
+    {
+     "sha": "30fd5f408",
+     "symbols": [
+      "count_unregistered_loss"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u17"
+  },
+  {
+   "id": "WN-cgroup",
+   "site": "docs/releases/v0.7.2.md:32",
+   "claim": "typed notes[] rows",
+   "commits": [
+    {
+     "sha": "5700130bb",
+     "symbols": [
+      "## Notes (additive within v1)",
+      "notes_suppressed"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u18"
+  },
+  {
+   "id": "WN-reentry",
+   "site": "docs/releases/v0.7.2.md:33",
+   "claim": "Joint re-entry",
+   "commits": [
+    {
+     "sha": "cc91597b9",
+     "symbols": [
+      "queue_reseed_for_ended_feeds"
+     ]
+    },
+    {
+     "sha": "11f1a6e85",
+     "symbols": [
+      "lift_settled_stuck_bar"
+     ]
+    },
+    {
+     "sha": "1fb555926",
+     "symbols": [
+      "queue_reseed_for_awaiting_feeds"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u19"
+  },
+  {
+   "id": "WN-learned",
+   "site": "docs/releases/v0.7.2.md:34",
+   "claim": "learned strictness",
+   "commits": [
+    {
+     "sha": "fe0fe211c",
+     "symbols": [
+      "run_learned_alias_refused",
+      "never drop the whole module"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u20"
+  },
+  {
+   "id": "UP-compat",
+   "site": "docs/releases/v0.7.2.md:86",
+   "claim": "JSON compat warning",
+   "commits": [
+    {
+     "sha": "df1c6bd5d",
+     "symbols": [
+      "modules[].departed_use"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-upgrade#u01"
+  },
+  {
+   "id": "UP-keysizes",
+   "site": "docs/releases/v0.7.2.md:87",
+   "claim": "sizes flag conditions",
+   "commits": [
+    {
+     "sha": "2cdc2ace5",
+     "symbols": [
+      "--key-sizes"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-upgrade#u02"
+  },
+  {
+   "id": "UP-fold",
+   "site": "docs/releases/v0.7.2.md:88",
+   "claim": "fold consumer action",
+   "commits": [
+    {
+     "sha": "df1c6bd5d",
+     "symbols": [
+      "modules[].departed_use"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-upgrade#u03"
+  },
+  {
+   "id": "UP-notes",
+   "site": "docs/releases/v0.7.2.md:89",
+   "claim": "notes[] surface",
+   "commits": [
+    {
+     "sha": "5700130bb",
+     "symbols": [
+      "## Notes (additive within v1)"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-upgrade#u04"
+  },
+  {
+   "id": "UP-versions",
+   "site": "docs/releases/v0.7.2.md:90",
+   "claim": "v6/v7/v9 sections",
+   "commits": [
+    {
+     "sha": "d41144916",
+     "symbols": [
+      "OBJECT_DERIVE_HKDF_DERIVE"
+     ]
+    },
+    {
+     "sha": "4ed3758bf",
+     "symbols": [
+      "InferredStatus::Inferred"
+     ]
+    },
+    {
+     "sha": "85fe72381",
+     "symbols": [
+      "VENDOR_MECHANISMS"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-upgrade#u05"
+  },
+  {
+   "id": "UP-opcounts",
+   "site": "docs/releases/v0.7.2.md:91",
+   "claim": "length-query convention",
+   "commits": [
+    {
+     "sha": "a7ee2e5dd",
+     "symbols": [
+      "length query (no S1 operation"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-upgrade#u06"
+  },
+  {
+   "id": "UP-v1v5",
+   "site": "docs/releases/v0.7.2.md:92",
+   "claim": "new status reason",
+   "commits": [
+    {
+     "sha": "528619e35",
+     "symbols": [
+      "live_joint_feed_absent"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-upgrade#u07"
+  },
+  {
+   "id": "UP-B3",
+   "site": "docs/releases/v0.7.2.md:93",
+   "claim": "optional evidence fields",
+   "commits": [
+    {
+     "sha": "47853f9b0",
+     "symbols": [
+      "stay optional here so v0.7.1 documents validate"
+     ]
+    },
+    {
+     "sha": "eeac96b81",
+     "symbols": [
+      "dependentRequired"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-upgrade#u08"
+  },
+  {
+   "id": "UP-mixed",
+   "site": "docs/releases/v0.7.2.md:94",
+   "claim": "mixed-version caveat",
+   "commits": [
+    {
+     "sha": "df1c6bd5d",
+     "symbols": [
+      "modules[].departed_use"
+     ]
+    },
+    {
+     "sha": "79edf1178",
+     "symbols": [
+      "pre_fold_input"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-upgrade#u09"
+  },
+  {
+   "id": "UP-prefold",
+   "site": "docs/releases/v0.7.2.md:95",
+   "claim": "sided pre-fold names",
+   "commits": [
+    {
+     "sha": "79edf1178",
+     "symbols": [
+      "pre_fold_input",
+      "Mixed-version comparison"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-upgrade#u10"
+  },
+  {
+   "id": "UP-textrows",
+   "site": "docs/releases/v0.7.2.md:96",
+   "claim": "text surface additions",
+   "commits": [
+    {
+     "sha": "df1c6bd5d",
+     "symbols": [
+      "modules[].departed_use"
+     ]
+    },
+    {
+     "sha": "0c1840352",
+     "symbols": [
+      "provider_observations"
+     ]
+    },
+    {
+     "sha": "deed7762c",
+     "symbols": [
+      "coverage_retire_windows"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-upgrade#u11"
+  },
+  {
+   "id": "UP-reasons",
+   "site": "docs/releases/v0.7.2.md:97",
+   "claim": "reason vocabulary change",
+   "commits": [
+    {
+     "sha": "151320dfc",
+     "symbols": [
+      "process exited mid-flight"
+     ]
+    },
+    {
+     "sha": "29a625f05",
+     "symbols": [
+      "table learning reached its 32-module"
+     ]
+    },
+    {
+     "sha": "1032c81df",
+     "symbols": [
+      "capture discovery work ceiling reached"
+     ]
+    },
+    {
+     "sha": "a865d9b90",
+     "symbols": [
+      "owned pause",
+      "Run first-map stop gaps"
+     ]
+    },
+    {
+     "sha": "d990371e0",
+     "symbols": [
+      "never joined a planned row"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-upgrade#u12"
+  },
+  {
+   "id": "UP-v7",
+   "site": "docs/releases/v0.7.2.md:98",
+   "claim": "v7 is the norm",
+   "commits": [
+    {
+     "sha": "4ed3758bf",
+     "symbols": [
+      "InferredStatus::Inferred"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-upgrade#u13"
+  },
+  {
+   "id": "UP-slower",
+   "site": "docs/releases/v0.7.2.md:99",
+   "claim": "perf observation",
+   "commits": [
+    {
+     "sha": "c2053dd7f",
+     "symbols": [
+      "whatever the pause policy"
+     ]
+    }
+   ],
+   "measurement": "directional observation consistent with first-map-stop work; no single measurement",
+   "guard": "notes-upgrade#u14"
+  },
+  {
+   "id": "UP-pausenever",
+   "site": "docs/releases/v0.7.2.md:100",
+   "claim": "pause-never stops",
+   "commits": [
+    {
+     "sha": "c2053dd7f",
+     "symbols": [
+      "whatever the pause policy",
+      "first-map stop"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-upgrade#u15"
+  },
+  {
+   "id": "UP-stophold",
+   "site": "docs/releases/v0.7.2.md:101",
+   "claim": "rejected-identity resume",
+   "commits": [
+    {
+     "sha": "787bc9e29",
+     "symbols": [
+      "note_stop_staged_key"
+     ]
+    },
+    {
+     "sha": "4ccd12e15",
+     "symbols": [
+      "pinned.rejects(module.key)"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-upgrade#u16"
+  },
+  {
+   "id": "UP-churn",
+   "site": "docs/releases/v0.7.2.md:102",
+   "claim": "churn attach rate",
+   "commits": [
+    {
+     "sha": "cb3d18eca",
+     "symbols": [
+      "src/discovery/identity.rs:rotate_same_file_generation",
+      "src/discovery/member_stop.rs:stop_staged_key_superseded"
+     ]
+    }
+   ],
+   "measurement": "controller-answers 11-27 04:14 (N=60 A/B 31/60 vs 16/60 on 9b3a31a6e); owner kept line 11-27 04:16",
+   "guard": "notes-upgrade#u17"
+  },
+  {
+   "id": "CL-A-orecovery",
+   "site": "CHANGELOG.md:13",
+   "claim": "-o recovery",
+   "commits": [
+    {
+     "sha": "357e05b13",
+     "symbols": [
+      "fail_write_with_recovery"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-added#u01"
+  },
+  {
+   "id": "CL-A-v6",
+   "site": "CHANGELOG.md:32",
+   "claim": "v6 creation metadata",
+   "commits": [
+    {
+     "sha": "d41144916",
+     "symbols": [
+      "OBJECT_DERIVE_HKDF_DERIVE"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-added#u02"
+  },
+  {
+   "id": "CL-A-v7",
+   "site": "CHANGELOG.md:43",
+   "claim": "v7 families/sizes",
+   "commits": [
+    {
+     "sha": "4ed3758bf",
+     "symbols": [
+      "InferredStatus::Inferred"
+     ]
+    },
+    {
+     "sha": "2cdc2ace5",
+     "symbols": [
+      "--key-sizes"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-added#u03"
+  },
+  {
+   "id": "CL-A-provinfo",
+   "site": "CHANGELOG.md:56",
+   "claim": "provider-info v8",
+   "commits": [
+    {
+     "sha": "0c1840352",
+     "symbols": [
+      "provider_observations"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-added#u04"
+  },
+  {
+   "id": "CL-A-pq",
+   "site": "CHANGELOG.md:71",
+   "claim": "PQ inference",
+   "commits": [
+    {
+     "sha": "4ed3758bf",
+     "symbols": [
+      "InferredStatus::Inferred"
+     ]
+    },
+    {
+     "sha": "2cdc2ace5",
+     "symbols": [
+      "--key-sizes"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-added#u05"
+  },
+  {
+   "id": "CL-A-vendor",
+   "site": "CHANGELOG.md:79",
+   "claim": "vendor journal publication",
+   "commits": [
+    {
+     "sha": "85fe72381",
+     "symbols": [
+      "VENDOR_MECHANISMS"
+     ]
+    },
+    {
+     "sha": "b6e81cbe2",
+     "symbols": [
+      "ML_KEM_IDS"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-added#u06"
+  },
+  {
+   "id": "CL-A-kmatrix",
+   "site": "CHANGELOG.md:94",
+   "claim": "7.4-rc3 matrix",
+   "commits": [
+    {
+     "sha": "b0db95d7b",
+     "symbols": [
+      "v7.4-rc3"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-added#u07"
+  },
+  {
+   "id": "CL-C-fold",
+   "site": "CHANGELOG.md:98",
+   "claim": "departed fold",
+   "commits": [
+    {
+     "sha": "df1c6bd5d",
+     "symbols": [
+      "modules[].departed_use"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u01"
+  },
+  {
+   "id": "CL-C-mixeddiff",
+   "site": "CHANGELOG.md:126",
+   "claim": "pre-fold diff caveat",
+   "commits": [
+    {
+     "sha": "79edf1178",
+     "symbols": [
+      "pre_fold_input"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u02"
+  },
+  {
+   "id": "CL-C-downgrade",
+   "site": "CHANGELOG.md:133",
+   "claim": "0.7.1 misreads",
+   "commits": [
+    {
+     "sha": "df1c6bd5d",
+     "symbols": [
+      "modules[].departed_use"
+     ]
+    }
+   ],
+   "measurement": "behavioral consequence of the fold; downgrade test coverage via v0.7.1 reader suites",
+   "guard": "cl-changed#u03"
+  },
+  {
+   "id": "CL-C-cbomfewer",
+   "site": "CHANGELOG.md:137",
+   "claim": "withheld CBOM links",
+   "commits": [
+    {
+     "sha": "cec6297a1",
+     "symbols": [
+      "departed_links_withheld",
+      "pairs are withheld, never guessed"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u04"
+  },
+  {
+   "id": "CL-C-B3",
+   "site": "CHANGELOG.md:141",
+   "claim": "optional evidence fields",
+   "commits": [
+    {
+     "sha": "47853f9b0",
+     "symbols": [
+      "stay optional here so v0.7.1 documents validate"
+     ]
+    },
+    {
+     "sha": "eeac96b81",
+     "symbols": [
+      "dependentRequired"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u05"
+  },
+  {
+   "id": "CL-C-coverage",
+   "site": "CHANGELOG.md:149",
+   "claim": "retirement disclosure",
+   "commits": [
+    {
+     "sha": "deed7762c",
+     "symbols": [
+      "coverage_retire_windows"
+     ]
+    },
+    {
+     "sha": "103f08fb4",
+     "symbols": [
+      "attributes to the committed owner"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u06"
+  },
+  {
+   "id": "CL-C-notes",
+   "site": "CHANGELOG.md:161",
+   "claim": "typed notes[]",
+   "commits": [
+    {
+     "sha": "5700130bb",
+     "symbols": [
+      "## Notes (additive within v1)"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u07"
+  },
+  {
+   "id": "CL-C-native",
+   "site": "CHANGELOG.md:165",
+   "claim": "native_departed accounting",
+   "commits": [
+    {
+     "sha": "cd302989f",
+     "symbols": [
+      "pair_prune_overflow",
+      "pair_fold_memory_overflow"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u08"
+  },
+  {
+   "id": "CL-C-eventout",
+   "site": "CHANGELOG.md:169",
+   "claim": "event-log outcome",
+   "commits": [
+    {
+     "sha": "c9af173f6",
+     "symbols": [
+      "event_output",
+      "Event-log outcome"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u09"
+  },
+  {
+   "id": "CL-C-doctor",
+   "site": "CHANGELOG.md:173",
+   "claim": "Binary line",
+   "commits": [
+    {
+     "sha": "95cc8ae30",
+     "symbols": [
+      "binary_line"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u10"
+  },
+  {
+   "id": "CL-C-opcounts",
+   "site": "CHANGELOG.md:175",
+   "claim": "length-query convention",
+   "commits": [
+    {
+     "sha": "a7ee2e5dd",
+     "symbols": [
+      "length query (no S1 operation"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u11"
+  },
+  {
+   "id": "CL-C-skipped",
+   "site": "CHANGELOG.md:179",
+   "claim": "reason vocabulary",
+   "commits": [
+    {
+     "sha": "151320dfc",
+     "symbols": [
+      "process exited mid-flight"
+     ]
+    },
+    {
+     "sha": "29a625f05",
+     "symbols": [
+      "table learning reached its 32-module"
+     ]
+    },
+    {
+     "sha": "1032c81df",
+     "symbols": [
+      "capture discovery work ceiling reached"
+     ]
+    },
+    {
+     "sha": "a865d9b90",
+     "symbols": [
+      "owned pause"
+     ]
+    },
+    {
+     "sha": "d990371e0",
+     "symbols": [
+      "never joined a planned row"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u12"
+  },
+  {
+   "id": "CL-C-pidsplit",
+   "site": "CHANGELOG.md:188",
+   "claim": "gap split text",
+   "commits": [
+    {
+     "sha": "151320dfc",
+     "symbols": [
+      "pid_descendant_gaps_admitted"
+     ]
+    },
+    {
+     "sha": "b770daf39",
+     "symbols": [
+      "seen after start"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u13"
+  },
+  {
+   "id": "CL-C-inspect",
+   "site": "CHANGELOG.md:192",
+   "claim": "inspect strict proof",
+   "commits": [
+    {
+     "sha": "19675ba59",
+     "symbols": [
+      "STT_FUNC",
+      "proven function entries"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u14"
+  },
+  {
+   "id": "CL-C-strictproof",
+   "site": "CHANGELOG.md:195",
+   "claim": "entry proof",
+   "commits": [
+    {
+     "sha": "19675ba59",
+     "symbols": [
+      "STT_FUNC"
+     ]
+    },
+    {
+     "sha": "d2a91437c",
+     "symbols": [
+      "clocks_incomparable"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u15"
+  },
+  {
+   "id": "CL-C-diffflags",
+   "site": "CHANGELOG.md:206",
+   "claim": "diff facet flagging",
+   "commits": [
+    {
+     "sha": "df1c6bd5d",
+     "symbols": [
+      "departed_use"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u16"
+  },
+  {
+   "id": "CL-C-cbompreinfo",
+   "site": "CHANGELOG.md:210",
+   "claim": "unrecorded-source counting",
+   "commits": [
+    {
+     "sha": "446b7dfbf",
+     "symbols": [
+      "established_source_{query,creation_success,unrecorded}"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u17"
+  },
+  {
+   "id": "CL-C-watchdog",
+   "site": "CHANGELOG.md:218",
+   "claim": "scoped recovery",
+   "commits": [
+    {
+     "sha": "c5c833a3e",
+     "symbols": [
+      "park_stuck_consumers",
+      "joint stuck consumer"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u18"
+  },
+  {
+   "id": "CL-C-keyopspartial",
+   "site": "CHANGELOG.md:234",
+   "claim": "partial + H3 outcome",
+   "commits": [
+    {
+     "sha": "528619e35",
+     "symbols": [
+      "live_joint_feed_absent"
+     ]
+    },
+    {
+     "sha": "fb3bed61e",
+     "symbols": [
+      "!model.gaps.is_empty()"
+     ]
+    },
+    {
+     "sha": "30fd5f408",
+     "symbols": [
+      "count_unregistered_loss"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u19"
+  },
+  {
+   "id": "CL-C-slower",
+   "site": "CHANGELOG.md:237",
+   "claim": "perf observation",
+   "commits": [
+    {
+     "sha": "c2053dd7f",
+     "symbols": [
+      "whatever the pause policy"
+     ]
+    }
+   ],
+   "measurement": "directional observation consistent with first-map-stop work; no single measurement",
+   "guard": "cl-changed#u20"
+  },
+  {
+   "id": "CL-C-discretries",
+   "site": "CHANGELOG.md:239",
+   "claim": "retry row",
+   "commits": [
+    {
+     "sha": "ac464e96a",
+     "symbols": [
+      "discovery retries:"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u21"
+  },
+  {
+   "id": "CL-C-arenas",
+   "site": "CHANGELOG.md:241",
+   "claim": "emergency arenas",
+   "commits": [
+    {
+     "sha": "74a78ac21",
+     "symbols": [
+      "Glibc malloc arena cap"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u22"
+  },
+  {
+   "id": "CL-C-cbommac",
+   "site": "CHANGELOG.md:244",
+   "claim": "MAC classification",
+   "commits": [
+    {
+     "sha": "c36924bf1",
+     "symbols": [
+      "_MAC"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u23"
+  },
+  {
+   "id": "CL-C-pausenever",
+   "site": "CHANGELOG.md:246",
+   "claim": "pause-never stops",
+   "commits": [
+    {
+     "sha": "c2053dd7f",
+     "symbols": [
+      "whatever the pause policy"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-changed#u24"
+  },
+  {
+   "id": "CL-F-arenas",
+   "site": "CHANGELOG.md:251",
+   "claim": "arena broadcast",
+   "commits": [
+    {
+     "sha": "74a78ac21",
+     "symbols": [
+      "Glibc malloc arena cap"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u01"
+  },
+  {
+   "id": "CL-F-flood",
+   "site": "CHANGELOG.md:254",
+   "claim": "flood fix",
+   "commits": [
+    {
+     "sha": "dff35d87a",
+     "symbols": [
+      "decoded modules",
+      "starved of discovery work"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u02"
+  },
+  {
+   "id": "CL-F-handover",
+   "site": "CHANGELOG.md:261",
+   "claim": "commit handover",
+   "commits": [
+    {
+     "sha": "0b264cee5",
+     "symbols": [
+      "handover: Option<(u32, u32)>",
+      "creator-owned",
+      "0600"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u03"
+  },
+  {
+   "id": "CL-F-disctemps",
+   "site": "CHANGELOG.md:269",
+   "claim": "randomized temps",
+   "commits": [
+    {
+     "sha": "02dbfe9bd",
+     "symbols": [
+      "random_name",
+      "Fresh randomness per attempt"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u04"
+  },
+  {
+   "id": "CL-F-rv",
+   "site": "CHANGELOG.md:275",
+   "claim": "RV per-item",
+   "commits": [
+    {
+     "sha": "664ee9af8",
+     "symbols": [
+      "BANK_EVIDENCE_UNMATCHED_RETURNS"
+     ]
+    },
+    {
+     "sha": "42b7d6927",
+     "symbols": [
+      "BANK_EVIDENCE_RV_UPDATE_FAILURES"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u05"
+  },
+  {
+   "id": "CL-F-ostdout",
+   "site": "CHANGELOG.md:280",
+   "claim": "stdout rescue",
+   "commits": [
+    {
+     "sha": "224094702",
+     "symbols": [
+      "CommitFailureKind",
+      "SavedToRecovery"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u06"
+  },
+  {
+   "id": "CL-F-turnover",
+   "site": "CHANGELOG.md:284",
+   "claim": "turnover fix",
+   "commits": [
+    {
+     "sha": "a6e83fe6c",
+     "symbols": [
+      "loader_work_pending"
+     ]
+    },
+    {
+     "sha": "c2053dd7f",
+     "symbols": [
+      "whatever the pause policy"
+     ]
+    }
+   ],
+   "measurement": "release plan e.1 (100/100 6.6; 20/20 6.12, 7.4-rc2; 7.3.1 not re-run)",
+   "guard": "cl-fixed#u07"
+  },
+  {
+   "id": "CL-F-cgroupverdict",
+   "site": "CHANGELOG.md:289",
+   "claim": "cgroup verdict notes",
+   "commits": [
+    {
+     "sha": "5700130bb",
+     "symbols": [
+      "## Notes (additive within v1)"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u08"
+  },
+  {
+   "id": "CL-F-reentry",
+   "site": "CHANGELOG.md:293",
+   "claim": "void re-entry",
+   "commits": [
+    {
+     "sha": "cc91597b9",
+     "symbols": [
+      "queue_reseed_for_ended_feeds"
+     ]
+    },
+    {
+     "sha": "11f1a6e85",
+     "symbols": [
+      "lift_settled_stuck_bar"
+     ]
+    },
+    {
+     "sha": "1fb555926",
+     "symbols": [
+      "queue_reseed_for_awaiting_feeds"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u09"
+  },
+  {
+   "id": "CL-F-learned",
+   "site": "CHANGELOG.md:298",
+   "claim": "learned strictness",
+   "commits": [
+    {
+     "sha": "fe0fe211c",
+     "symbols": [
+      "run_learned_alias_refused"
+     ]
+    },
+    {
+     "sha": "19675ba59",
+     "symbols": [
+      "STT_FUNC"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u10"
+  },
+  {
+   "id": "CL-F-sandbox",
+   "site": "CHANGELOG.md:305",
+   "claim": "helper sandbox",
+   "commits": [
+    {
+     "sha": "982517530",
+     "symbols": [
+      "SYS_PIDFD_GETFD",
+      "SYS_PROCESS_VM_READV"
+     ]
+    },
+    {
+     "sha": "ca857158b",
+     "symbols": [
+      "SYS_PROCESS_MADVISE",
+      "SYS_KCMP"
+     ]
+    },
+    {
+     "sha": "f5b694c56",
+     "symbols": [
+      "SYS_FSCONFIG",
+      "SYS_FSPICK"
+     ]
+    },
+    {
+     "sha": "ca554bc1d",
+     "symbols": [
+      "CLONE_NEW"
+     ]
+    },
+    {
+     "sha": "322aa232c",
+     "symbols": [
+      "SUDO_UID"
+     ]
+    },
+    {
+     "sha": "4c7b85f36",
+     "symbols": [
+      "publish_manifest"
+     ]
+    },
+    {
+     "sha": "ba6e6a00d",
+     "symbols": [
+      "refusing to write a manifest the observer would reject"
+     ]
+    },
+    {
+     "sha": "603354d04",
+     "symbols": [
+      "name pointer outside the provider mappings"
+     ]
+    },
+    {
+     "sha": "6e630a83e",
+     "symbols": [
+      "manifest keeps fixed text"
+     ]
+    },
+    {
+     "sha": "c471e3c7c",
+     "symbols": [
+      "diagnostic keeps only fixed text"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u11"
+  },
+  {
+   "id": "CL-F-rebind",
+   "site": "CHANGELOG.md:312",
+   "claim": "rebind marker + ELF",
+   "commits": [
+    {
+     "sha": "07bca12be",
+     "symbols": [
+      "zeroes that table's count",
+      "phentsize"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u12"
+  },
+  {
+   "id": "CL-F-voidfold",
+   "site": "CHANGELOG.md:314",
+   "claim": "disposal-drain fold",
+   "commits": [
+    {
+     "sha": "49d0ad672",
+     "symbols": [
+      "FOLD_DEFERRED_DISPOSAL_SUBJECT"
+     ]
+    },
+    {
+     "sha": "2b1761d8d",
+     "symbols": [
+      "STAGED_DISPOSAL_ABANDONED_SUBJECT",
+      "staged disposal abandoned for exit"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u13"
+  },
+  {
+   "id": "CL-F-pausearm",
+   "site": "CHANGELOG.md:317",
+   "claim": "pause-arm release",
+   "commits": [
+    {
+     "sha": "5cb7091c6",
+     "symbols": [
+      "note_arm_failed"
+     ]
+    },
+    {
+     "sha": "a865d9b90",
+     "symbols": [
+      "owned pause",
+      "Run first-map stop gaps"
+     ]
+    },
+    {
+     "sha": "e16c6efbd",
+     "symbols": [
+      "backstop-unavailable gap"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u14"
+  },
+  {
+   "id": "CL-F-cbomrobust",
+   "site": "CHANGELOG.md:321",
+   "claim": "unknowns tallies",
+   "commits": [
+    {
+     "sha": "c45ec49b2",
+     "symbols": [
+      "mechanisms_skipped_invalid_id"
+     ]
+    },
+    {
+     "sha": "c2872c584",
+     "symbols": [
+      "tokens_skipped"
+     ]
+    },
+    {
+     "sha": "2be129b1b",
+     "symbols": [
+      "ProfileMechAccum"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u15"
+  },
+  {
+   "id": "CL-F-sighup",
+   "site": "CHANGELOG.md:325",
+   "claim": "SIGHUP preserve",
+   "commits": [
+    {
+     "sha": "b4df3093e",
+     "symbols": [
+      "inherited SIGHUP ignore",
+      "should_install_hangup_handler"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u16"
+  },
+  {
+   "id": "CL-F-stoploss",
+   "site": "CHANGELOG.md:327",
+   "claim": "stop-loss counting",
+   "commits": [
+    {
+     "sha": "99eecc392",
+     "symbols": [
+      "stop_loss_dispose",
+      "take_stop_loss_dispose"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u17"
+  },
+  {
+   "id": "CL-F-jointfeed",
+   "site": "CHANGELOG.md:329",
+   "claim": "folded feed counters",
+   "commits": [
+    {
+     "sha": "26b6cfe6e",
+     "symbols": [
+      "FoldedJointEvidence"
+     ]
+    },
+    {
+     "sha": "32b6cb182",
+     "symbols": [
+      "folded_instances"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u18"
+  },
+  {
+   "id": "CL-F-foldcustody",
+   "site": "CHANGELOG.md:338",
+   "claim": "fold custody release",
+   "commits": [
+    {
+     "sha": "e7f7d15bb",
+     "symbols": [
+      "release_folded_caller"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u19"
+  },
+  {
+   "id": "CL-F-streamwait",
+   "site": "CHANGELOG.md:343",
+   "claim": "exact terminal payloads",
+   "commits": [
+    {
+     "sha": "6e0b9576a",
+     "symbols": [
+      "exact terminal payload",
+      "keeps its row until the FIFO"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u20"
+  },
+  {
+   "id": "CL-F-foldcallback",
+   "site": "CHANGELOG.md:348",
+   "claim": "batched fold scans",
+   "commits": [
+    {
+     "sha": "664a93ffc",
+     "symbols": [
+      "FOLD_CALLERS_PER_PUBLICATION"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u21"
+  },
+  {
+   "id": "CL-F-foldgate",
+   "site": "CHANGELOG.md:352",
+   "claim": "binder clearing gate",
+   "commits": [
+    {
+     "sha": "9410ad94b",
+     "symbols": [
+      "rendered_callers",
+      "stopped || credits == 0"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u22"
+  },
+  {
+   "id": "CL-F-concise",
+   "site": "CHANGELOG.md:355",
+   "claim": "concise departed rows",
+   "commits": [
+    {
+     "sha": "d9df688a8",
+     "symbols": [
+      "render_concise_departed"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u23"
+  },
+  {
+   "id": "CL-F-diffjoin",
+   "site": "CHANGELOG.md:359",
+   "claim": "diff grouping",
+   "commits": [
+    {
+     "sha": "e0a3a0293",
+     "symbols": [
+      "names folded-use differences"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u24"
+  },
+  {
+   "id": "CL-F-diffread",
+   "site": "CHANGELOG.md:364",
+   "claim": "folded gap links",
+   "commits": [
+    {
+     "sha": "ee9baf553",
+     "symbols": [
+      "resolve_gap_link",
+      "dangling gap id"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u25"
+  },
+  {
+   "id": "CL-F-cbomcount",
+   "site": "CHANGELOG.md:369",
+   "claim": "pathless counting",
+   "commits": [
+    {
+     "sha": "63f8d35e0",
+     "symbols": [
+      "seen_pathless_departed_callers",
+      "callers_unknown_exe"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u26"
+  },
+  {
+   "id": "CL-F-recertify",
+   "site": "CHANGELOG.md:371",
+   "claim": "FIFO revision keep",
+   "commits": [
+    {
+     "sha": "6e0b9576a",
+     "symbols": [
+      "keeps its row until the FIFO",
+      "stale count"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u27"
+  },
+  {
+   "id": "CL-F-ticket",
+   "site": "CHANGELOG.md:376",
+   "claim": "folded tickets",
+   "commits": [
+    {
+     "sha": "21b69d982",
+     "symbols": [
+      "Negative-only tombstones"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u28"
+  },
+  {
+   "id": "CL-F-rowbudget",
+   "site": "CHANGELOG.md:381",
+   "claim": "row-budget partial",
+   "commits": [
+    {
+     "sha": "1992df385",
+     "symbols": [
+      "refused rows after the last feed folds"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u29"
+  },
+  {
+   "id": "CL-F-planpaces",
+   "site": "CHANGELOG.md:384",
+   "claim": "paced planning",
+   "commits": [
+    {
+     "sha": "34f32cd99",
+     "symbols": [
+      "paces its planning strides",
+      "FOLD_PLAN_STRIDE"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u30"
+  },
+  {
+   "id": "CL-F-ticketindex",
+   "site": "CHANGELOG.md:389",
+   "claim": "per-domain fail-closed",
+   "commits": [
+    {
+     "sha": "67976b3f0",
+     "symbols": [
+      "folded_saturated_domains",
+      "fail closed"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u31"
+  },
+  {
+   "id": "CL-F-foldadmit",
+   "site": "CHANGELOG.md:393",
+   "claim": "admission charging",
+   "commits": [
+    {
+     "sha": "d6dc016f5",
+     "symbols": [
+      "Charge the member work before running it"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u32"
+  },
+  {
+   "id": "CL-F-pidfd",
+   "site": "CHANGELOG.md:400",
+   "claim": "close drain",
+   "commits": [
+    {
+     "sha": "ff2aa90b7",
+     "symbols": [
+      "drain_pending_closes_for_exit",
+      "Terminal drain for the deferred close queue"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u33"
+  },
+  {
+   "id": "CL-F-plansizes",
+   "site": "CHANGELOG.md:404",
+   "claim": "per-pass sizing",
+   "commits": [
+    {
+     "sha": "4114039fb",
+     "symbols": [
+      "staged_fold",
+      "Per-caller member sizes"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u34"
+  },
+  {
+   "id": "CL-F-termcert",
+   "site": "CHANGELOG.md:407",
+   "claim": "paced certification",
+   "commits": [
+    {
+     "sha": "131096b4b",
+     "symbols": [
+      "FOLD_PLAN_STRIDE",
+      "terminal certification"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u35"
+  },
+  {
+   "id": "CL-F-oversized",
+   "site": "CHANGELOG.md:412",
+   "claim": "oversized deferral",
+   "commits": [
+    {
+     "sha": "4c0adca6e",
+     "symbols": [
+      "FOLD_DEFERRED_OVERSIZED_SUBJECT"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u36"
+  },
+  {
+   "id": "CL-F-partialret",
+   "site": "CHANGELOG.md:422",
+   "claim": "retained partial",
+   "commits": [
+    {
+     "sha": "528619e35",
+     "symbols": [
+      "live_joint_feed_absent"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u37"
+  },
+  {
+   "id": "CL-F-highrate",
+   "site": "CHANGELOG.md:428",
+   "claim": "indexed staging",
+   "commits": [
+    {
+     "sha": "c2a4955b8",
+     "symbols": [
+      "MAX_INDEXED",
+      "stays indexed"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u38"
+  },
+  {
+   "id": "CL-F-unidentified",
+   "site": "CHANGELOG.md:431",
+   "claim": "unbound retention",
+   "commits": [
+    {
+     "sha": "8c37e46b0",
+     "symbols": [
+      "UNBOUND_RETAINED_MAX",
+      "exact per-exe aggregates"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u39"
+  },
+  {
+   "id": "CL-F-departedtasks",
+   "site": "CHANGELOG.md:435",
+   "claim": "task eviction",
+   "commits": [
+    {
+     "sha": "f7364b059",
+     "symbols": [
+      "Tombstones past the keep window",
+      "evicts tasks"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u40"
+  },
+  {
+   "id": "CL-F-gaprepeats",
+   "site": "CHANGELOG.md:437",
+   "claim": "gap folding",
+   "commits": [
+    {
+     "sha": "151320dfc",
+     "symbols": [
+      "no longer hides its multiplicity"
+     ]
+    },
+    {
+     "sha": "5469a198f",
+     "symbols": [
+      "repeated scan work-ceiling stops"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u41"
+  },
+  {
+   "id": "CL-F-nested",
+   "site": "CHANGELOG.md:440",
+   "claim": "nested binding",
+   "commits": [
+    {
+     "sha": "918d50101",
+     "symbols": [
+      "same_thread_nested"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u42"
+  },
+  {
+   "id": "CL-F-newcomer",
+   "site": "CHANGELOG.md:450",
+   "claim": "newcomer counting",
+   "commits": [
+    {
+     "sha": "8b5387c62",
+     "symbols": [
+      "DemotedPlacedAggregate",
+      "demoted-placement marker"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u43"
+  },
+  {
+   "id": "CL-F-stopsignals",
+   "site": "CHANGELOG.md:459",
+   "claim": "stop ownership",
+   "commits": [
+    {
+     "sha": "9ac7611ab",
+     "symbols": [
+      "install_stop_flag",
+      "stop flag after the host probe"
+     ]
+    },
+    {
+     "sha": "b3d1b7f92",
+     "symbols": [
+      "install_stop_flag"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u44"
+  },
+  {
+   "id": "KI-30",
+   "site": "docs/known-limitations.md:355",
+   "claim": "retire PARTIAL remainder",
+   "commits": [
+    {
+     "sha": "a04c2aa40",
+     "symbols": [
+      "system_proven_exit_with_zero_mappers_opens_no_coverage_window"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "kl-ki30#u02"
+  },
+  {
+   "id": "KI-36",
+   "site": "docs/known-limitations.md:419",
+   "claim": "stop drops remainder",
+   "commits": [
+    {
+     "sha": "99eecc392",
+     "symbols": [
+      "stop_loss_dispose"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "kl-ki36#u02"
+  },
+  {
+   "id": "KI-FIXED",
+   "site": "docs/known-limitations.md:1374",
+   "claim": "turnover measured fix",
+   "commits": [
+    {
+     "sha": "a6e83fe6c",
+     "symbols": [
+      "loader_work_pending"
+     ]
+    },
+    {
+     "sha": "c2053dd7f",
+     "symbols": [
+      "whatever the pause policy"
+     ]
+    }
+   ],
+   "measurement": "release plan e.1 (100/100 6.6; 20/20 6.12, 7.4-rc2; 7.3.1 not re-run)",
+   "guard": "kl-fixed#u01"
+  }
+ ]
+}

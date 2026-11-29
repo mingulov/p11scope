@@ -896,7 +896,7 @@ impl<T> TimeNsRead<T> {
         }
     }
 
-    fn as_ref(&self) -> TimeNsRead<&T> {
+    pub(crate) fn as_ref(&self) -> TimeNsRead<&T> {
         match self {
             TimeNsRead::Absent => TimeNsRead::Absent,
             TimeNsRead::Unreadable => TimeNsRead::Unreadable,
@@ -906,7 +906,7 @@ impl<T> TimeNsRead<T> {
 }
 
 impl TimeNsRead<String> {
-    fn as_deref(&self) -> TimeNsRead<&str> {
+    pub(crate) fn as_deref(&self) -> TimeNsRead<&str> {
         match self {
             TimeNsRead::Absent => TimeNsRead::Absent,
             TimeNsRead::Unreadable => TimeNsRead::Unreadable,
@@ -915,7 +915,11 @@ impl TimeNsRead<String> {
     }
 }
 
-fn read_ns_link(path: &str) -> TimeNsRead<std::path::PathBuf> {
+/// Shared time-namespace read: exactly `ENOENT` reads absent (a kernel
+/// without that file), any other failure reads unreadable. The live
+/// clock oracle in the inventory coordinator reads through these so the
+/// test and production can never disagree on what was read.
+pub(crate) fn read_ns_link(path: &str) -> TimeNsRead<std::path::PathBuf> {
     match std::fs::read_link(path) {
         Ok(target) => TimeNsRead::Present(target),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => TimeNsRead::Absent,
@@ -923,7 +927,7 @@ fn read_ns_link(path: &str) -> TimeNsRead<std::path::PathBuf> {
     }
 }
 
-fn read_ns_offsets(path: &str) -> TimeNsRead<String> {
+pub(crate) fn read_ns_offsets(path: &str) -> TimeNsRead<String> {
     match std::fs::read_to_string(path) {
         Ok(text) => TimeNsRead::Present(text),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => TimeNsRead::Absent,

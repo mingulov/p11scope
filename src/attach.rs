@@ -88,7 +88,9 @@ pub(crate) use pid_continuity::{
     clock_origins_incomparable_reason,
 };
 #[cfg(test)]
-pub(crate) use pid_continuity::{TimeNsRead, clock_origins_comparable_with};
+pub(crate) use pid_continuity::{
+    TimeNsRead, clock_origins_comparable_with, read_ns_link, read_ns_offsets,
+};
 
 // I3 will consume this preparation capability; I2b installs no callers or links.
 #[allow(dead_code)]

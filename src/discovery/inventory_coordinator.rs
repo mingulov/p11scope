@@ -42959,16 +42959,38 @@ exit 0
 
     /// The live clock test's oracle as a helper: identical namespaces
     /// plus a zero monotonic offset read comparable, anything else
-    /// (or anything unreadable) reads unvalidated.
+    /// (or anything unreadable) reads unvalidated. Fully absent files
+    /// compare: no time namespaces, one origin (a `CONFIG_TIME_NS=n`
+    /// kernel exposes none of them).
+    ///
+    /// The oracle keeps its own verdict (including its lenient offsets
+    /// scan) so it stays an independent cross-check of production's
+    /// strict parse; it shares only the read classification
+    /// ([`TimeNsRead`](crate::attach::TimeNsRead): exactly `ENOENT`
+    /// reads absent).
     fn oracle_clock_verdict(
         active: crate::attach::TimeNsRead<&std::path::PathBuf>,
         children: crate::attach::TimeNsRead<&std::path::PathBuf>,
         offsets: crate::attach::TimeNsRead<&str>,
     ) -> bool {
-        use crate::attach::TimeNsRead::Present;
+        use crate::attach::TimeNsRead::{Absent, Present, Unreadable};
+        if matches!((&active, &children, &offsets), (Absent, Absent, Absent)) {
+            return true;
+        }
+        if matches!(
+            (&active, &children, &offsets),
+            (Unreadable, _, _)
+                | (_, Unreadable, _)
+                | (_, _, Unreadable)
+                | (Absent, _, _)
+                | (_, Absent, _)
+                | (_, _, Absent)
+        ) {
+            return false;
+        }
         let (Present(active), Present(children), Present(offsets)) = (active, children, offsets)
         else {
-            return false;
+            unreachable!("every non-present shape returned above");
         };
         if active != children {
             return false;
@@ -42986,37 +43008,64 @@ exit 0
             .unwrap_or(false)
     }
 
-    /// H6 stale attribution, clock comparability: the detector agrees
-    /// with this process's ACTIVE time namespace — identical
-    /// active/children namespaces plus a zero monotonic offset read
-    /// comparable, anything else (or anything unreadable) reads
-    /// unvalidated.
+    /// The oracle's inputs under a `/proc/self`-shaped root, read through
+    /// the shared readers (exactly `ENOENT` reads absent). The live test
+    /// passes `/proc/self`; the wiring test passes an empty dir, which
+    /// reads exactly like a `CONFIG_TIME_NS=n` kernel.
+    fn oracle_clock_inputs_under(
+        root: &std::path::Path,
+    ) -> (
+        crate::attach::TimeNsRead<std::path::PathBuf>,
+        crate::attach::TimeNsRead<std::path::PathBuf>,
+        crate::attach::TimeNsRead<String>,
+    ) {
+        let path = |leaf: &str| {
+            root.join(leaf)
+                .to_str()
+                .expect("test proc roots are UTF-8")
+                .to_string()
+        };
+        (
+            crate::attach::read_ns_link(&path("ns/time")),
+            crate::attach::read_ns_link(&path("ns/time_for_children")),
+            crate::attach::read_ns_offsets(&path("timens_offsets")),
+        )
+    }
+
     #[test]
     fn exit_clock_comparability_matches_this_process_offsets() {
-        let namespaces_match = match (
-            std::fs::read_link("/proc/self/ns/time"),
-            std::fs::read_link("/proc/self/ns/time_for_children"),
-        ) {
-            (Ok(active), Ok(children)) => active == children,
-            _ => false,
-        };
-        let offsets_zero = std::fs::read_to_string("/proc/self/timens_offsets")
-            .ok()
-            .and_then(|offsets| {
-                offsets.lines().find_map(|line| {
-                    let mut fields = line.split_whitespace();
-                    if fields.next()? != "monotonic" {
-                        return None;
-                    }
-                    let (sec, nsec) = (fields.next()?, fields.next()?);
-                    Some(sec.parse::<i64>().ok()? == 0 && nsec.parse::<i64>().ok()? == 0)
-                })
-            })
-            .unwrap_or(false);
+        let (active, children, offsets) =
+            oracle_clock_inputs_under(std::path::Path::new("/proc/self"));
         assert_eq!(
             super::exit_clocks_comparable(),
-            namespaces_match && offsets_zero,
+            oracle_clock_verdict(active.as_ref(), children.as_ref(), offsets.as_deref()),
             "the detector reads this process's active time namespace"
+        );
+    }
+
+    /// hg#3 wiring: an empty root reads all-absent through the shared
+    /// readers — exactly the `CONFIG_TIME_NS=n` shape — and the oracle
+    /// compares it, agreeing with production. The live test takes this
+    /// same path on that kernel; it is never skipped.
+    #[test]
+    fn clock_oracle_compares_an_empty_root_like_no_time_namespaces() {
+        use crate::attach::TimeNsRead::Absent;
+        let root = tempfile::tempdir().expect("empty proc root");
+        let (active, children, offsets) = oracle_clock_inputs_under(root.path());
+        assert!(
+            matches!(
+                (&active, &children, &offsets),
+                (Absent, Absent, Absent)
+            ),
+            "an empty root reads all-absent: {active:?} {children:?} {offsets:?}"
+        );
+        assert!(
+            oracle_clock_verdict(active.as_ref(), children.as_ref(), offsets.as_deref()),
+            "the oracle compares the all-absent shape"
+        );
+        assert!(
+            super::exit_clocks_comparable_with(Absent, Absent, Absent),
+            "production compares the all-absent shape"
         );
     }
 

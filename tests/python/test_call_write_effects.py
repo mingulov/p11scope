@@ -46,6 +46,18 @@ def consumer(cls, call_text, calls=None, helper=True):
     return made
 
 
+def store_consumer(cls, mem_text):
+    """Three-instruction fixture with a memory op at pc 1."""
+    lines = [
+        "       0:\tb7 00 00 00 00 00 00 00\tr0 = 0x0",
+        f"       1:\tb7 00 00 00 00 00 00 00\t{mem_text}",
+        "       2:\t95 00 00 00 00 00 00 00\texit",
+    ]
+    made = CHECKER[cls]("uprobe", "synth", lines, {})
+    assert made.text[1] == mem_text, made.text
+    return made
+
+
 class TestCentralCallWriteEffects(unittest.TestCase):
     """One call-effect model; absent args and bad sizes kill."""
 
@@ -565,6 +577,213 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                              "scalar-arg call kept stack facts")
 
 
+    def test_store_through_lookup_result_kills_unless_proven_clean(self):
+        # F1: a store through a lookup result aliases every
+        # reachable owned row unless the result's map is proven
+        # clean in the flow table. START, diluted, unlisted and
+        # flow-free results kill all words; a proven-clean flow
+        # keeps them.
+        text = "*(u32 *)(r0 + 0x100) = w1"
+        words = {("owned_word", 77, 0x100, 4): ("scalar", 6, 32),
+                 ("owned_word", 77, 0, 8): ("scalar", 6, 64)}
+        kills = (
+            ("start", ("result", 0), {0: {"r1": ("map", "START")}}),
+            ("noflow", ("result", 0), None),
+            ("diluted", ("result", "map"),
+             {0: {"r1": ("map", "START")}}),
+            ("unlisted-map", ("result", 0),
+             {0: {"r1": ("map", "FUTURE_ROWS")}}),
+            ("dot-maps", ("result", 0),
+             {0: {"r1": ("map", ".maps")}}),
+            ("proof-disagree", ("result", 0),
+             {(0, 0): {"a": {"r1": ("map", "EVIDENCE")}},
+              (0, 1): {"a": {"r1": ("map", "START")}}}),
+        )
+        for label, base, flow in kills:
+            with self.subTest(base=label):
+                made = store_consumer("_OwnedCaller", text)
+                if flow is not None:
+                    made._flow = flow
+                state = dict(words)
+                state.update({"r0": base, "r1": ("constant", 5),
+                              "r10": ("stack", 0)})
+                after = made.step(1, state)
+                for word in words:
+                    self.assertNotIn(word, after, f"{label} kept {word}")
+        keeps = (
+            ("clean-map", ("result", 0),
+             {0: {"r1": ("map", "EVIDENCE")}}),
+            ("clean-proof", ("result", 0),
+             {(0, 0): {"a": {"r1": ("map", "EVIDENCE")}}}),
+        )
+        for label, base, flow in keeps:
+            with self.subTest(base=label):
+                made = store_consumer("_OwnedCaller", text)
+                made._flow = flow
+                state = dict(words)
+                state.update({"r0": base, "r1": ("constant", 5),
+                              "r10": ("stack", 0)})
+                after = made.step(1, state)
+                for word in words:
+                    self.assertIn(word, after, f"{label} killed {word}")
+
+    def test_atomic_through_lookup_result_kills_unless_proven_clean(self):
+        # F1 atomics: both RMW spellings kill through START and
+        # flow-free results and keep through proven-clean flows.
+        words = {("owned_word", 77, 0x100, 8): ("scalar", 6, 64),
+                 ("owned_word", 77, 0, 8): ("scalar", 6, 64)}
+        for label, text in (
+                ("lock", "lock *(u64 *)(r0 + 0x100) += r1"),
+                ("cmpxchg", "r2 = cmpxchg_64(r0 + 0x100, r0, r1)")):
+            with self.subTest(spelling=label, base="start"):
+                made = store_consumer("_OwnedCaller", text)
+                made._flow = {0: {"r1": ("map", "START")}}
+                state = dict(words)
+                state.update({"r0": ("result", 0),
+                              "r1": ("constant", 5),
+                              "r10": ("stack", 0)})
+                after = made.step(1, state)
+                for word in words:
+                    self.assertNotIn(word, after,
+                                     f"{label} START kept {word}")
+            with self.subTest(spelling=label, base="noflow"):
+                made = store_consumer("_OwnedCaller", text)
+                state = dict(words)
+                state.update({"r0": ("result", 0),
+                              "r1": ("constant", 5),
+                              "r10": ("stack", 0)})
+                after = made.step(1, state)
+                for word in words:
+                    self.assertNotIn(word, after,
+                                     f"{label} flow-free kept {word}")
+            with self.subTest(spelling=label, base="clean"):
+                made = store_consumer("_OwnedCaller", text)
+                made._flow = {0: {"r1": ("map", "EVIDENCE")}}
+                state = dict(words)
+                state.update({"r0": ("result", 0),
+                              "r1": ("constant", 5),
+                              "r10": ("stack", 0)})
+                after = made.step(1, state)
+                for word in words:
+                    self.assertIn(word, after,
+                                  f"{label} clean killed {word}")
+
+    def test_result_write_keeps_frame_and_seed_state(self):
+        # Pins the kept frame/seed exemptions: map rows are
+        # disjoint from the BPF frame whatever the map, so a
+        # store through a START result keeps stack cells while
+        # killing owned rows.
+        made = store_consumer("_OwnedCaller", "*(u64 *)(r0 + 0x0) = r1")
+        made._flow = {0: {"r1": ("map", "START")}}
+        state = {("stack", -8, 8): ("constant", 1),
+                 ("owned_word", 77, 0, 8): ("scalar", 6, 64),
+                 "r0": ("result", 0), "r1": ("constant", 5),
+                 "r10": ("stack", 0)}
+        after = made.step(1, state)
+        self.assertIn(("stack", -8, 8), after,
+                      "result store killed the frame")
+        self.assertNotIn(("owned_word", 77, 0, 8), after,
+                         "START result kept owned rows")
+
+    def test_atomic_memory_result_base_keeps_frame(self):
+        # Pins forget_atomic_memory: a result-base atomic keeps
+        # stack and event (map rows disjoint from frame/event);
+        # an unresolvable non-result base kills both.
+        keep = {("stack", -8, 8): ("constant", 1),
+                ("event_slot",): ("low", ("uprobe", "synth")),
+                "r0": ("result", 0)}
+        after = dict(keep)
+        CHECKER["forget_atomic_memory"](
+            after, "lock *(u64 *)(r0 + 0x0) += r1")
+        self.assertIn(("stack", -8, 8), after,
+                      "result atomic killed the frame")
+        self.assertIn(("event_slot",), after,
+                      "result atomic killed the event")
+        kill = {("stack", -8, 8): ("constant", 1),
+                ("event_slot",): ("low", ("uprobe", "synth"))}
+        after = dict(kill)
+        CHECKER["forget_atomic_memory"](
+            after, "lock *(u64 *)(r0 + 0x0) += r1")
+        self.assertNotIn(("stack", -8, 8), after,
+                         "unresolved atomic kept the frame")
+        self.assertNotIn(("event_slot",), after,
+                         "unresolved atomic kept the event")
+
+    def test_sink_proof_result_footprint_pins(self):
+        # Pins the SinkProof footprint exemptions: a result-base
+        # store keeps saved stack cells and a counter add
+        # through a result is a known footprint.
+        proof = CHECKER["SinkProof"](8, 0, True, ("owned", 7, 0))
+        made = store_consumer("Consumer", "*(u64 *)(r0 + 0x0) = r1")
+        before = {"r0": ("result", 0)}
+        state = {("stack", -8, 8): ("constant", 1)}
+        proof.transfer(made, 1, before, state)
+        self.assertIn(("stack", -8, 8), state,
+                      "sink proof killed frame on result store")
+        proof.effect_start = ("owned", 7, 0)
+        atomic = store_consumer(
+            "Consumer", "lock *(u64 *)(r0 + 0x0) += r1")
+        proof.transfer(atomic, 1, before, {})
+
+    def test_owned_sink_proof_accepts_result_footprint(self):
+        # Pins the kept _OwnedSinkProof exemptions: a result base
+        # is a known (map-row) footprint for stores and atomics.
+        # Soundness rests on the transfer kill (owned words die
+        # in memory transfer before this proof reads them).
+        proof = CHECKER["_OwnedSinkProof"](8, 0, True, ("owned", 7, 0))
+        made = store_consumer("Consumer", "*(u64 *)(r0 + 0x0) = r1")
+        before = {"r0": ("result", 0)}
+        proof.transfer(made, 1, before, {})
+        atomic = store_consumer(
+            "Consumer", "lock *(u64 *)(r0 + 0x0) += r1")
+        proof.transfer(atomic, 1, before, {})
+
+    def test_return_proof_rejects_unproven_result_write(self):
+        # _ReturnProof keeps START immutable: a store/atomic
+        # through a lookup result is accepted only for a
+        # proven-clean map.
+        proof = CHECKER["_ReturnProof"](0, True, 7, "object", {})
+        store = store_consumer("Consumer", "*(u32 *)(r0 + 0x100) = w1")
+        before = {"r0": ("result", 0)}
+        with self.assertRaisesRegex(RuntimeError, "immutable START"):
+            proof.transfer(store, 1, before, {})
+        atomic = store_consumer(
+            "Consumer", "lock *(u32 *)(r0 + 0x100) += w1")
+        with self.assertRaisesRegex(RuntimeError, "immutable or unknown atomic"):
+            proof.transfer(atomic, 1, before, {})
+        store._flow = {0: {"r1": ("map", "EVIDENCE")}}
+        proof.transfer(store, 1, before, {})
+        atomic._flow = {0: {"r1": ("map", "EVIDENCE")}}
+        proof.transfer(atomic, 1, before, {})
+
+    def test_map_write_owned_verdicts_pinned(self):
+        # Pins _map_write_owned: only START (without NOEXIST),
+        # .maps and unknown targets kill owned rows.
+        owned = CHECKER["_map_write_owned"]
+        self.assertEqual(
+            owned({"r1": ("map", "DESCRIPTORS")}, "call 0x2"), "clean")
+        self.assertEqual(
+            owned({"r1": ("map", "START"), "r4": ("constant", 0)},
+                  "call 0x2"), "unknown")
+        self.assertEqual(
+            owned({"r1": ("map", "START"), "r4": ("constant", 1)},
+                  "call 0x2"), "clean")
+        self.assertEqual(
+            owned({"r1": ("map", ".maps")}, "call 0x2"), "unknown")
+        self.assertEqual(owned({}, "call 0x2"), "unknown")
+        self.assertEqual(
+            owned({"r1": ("map", "START")}, "call 0x3"), "unknown")
+
+    def test_flow_stash_clears_after_facts(self):
+        # The flow table is live only during facts(): a stale
+        # table must never clean a later direct transfer.
+        made = store_consumer("_OwnedCaller", "*(u64 *)(r7 + 0x100) = r1")
+        made.facts({"r7": ("owned", 7, 0), "r1": ("constant", 1),
+                    "r10": ("stack", 0)})
+        self.assertIsNone(getattr(made, "_flow", None),
+                          "flow stash leaked past facts()")
+
+
 MEMORY_KEY_LITERALS = frozenset(
     {"seed_marker", "event_slot", "event_user_type", "owned_word"})
 FORGET_CALLS = frozenset(
@@ -800,6 +1019,112 @@ class TestSingleCallEffectPath(unittest.TestCase):
                 and isinstance(sub.func, ast.Name)
                 and sub.func.id == "_call_write_effects"]
         self.assertTrue(uses, "Consumer.transfer lost the central model")
+
+
+class TestSingleOwnedWritePath(unittest.TestCase):
+    """ONE owned-row write choke point; every writer routes through it.
+
+    Every memory-writing instruction (stores, atomics/RMW, call
+    verdicts) in the owned-managing transfers routes owned-row
+    invalidation through `_owned_write_effect`. `retire_owner`
+    is the only other forgetter (row lifetime, not a write).
+    The owned-managing set is found mechanically: any 3-arg
+    transfer naming owned_word joins it. Consumer is pinned in
+    scope (it applies call verdicts for every subclass); the
+    seed/return/switch transfers manage disjoint domains and
+    inherit owned routing through the base dispatch. A new
+    write path that forgets directly fails the first test; a
+    new unrouted dispatch branch fails the second.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tree = ast.parse(CHECKER_PATH.read_text())
+
+    def _transfer(self, cls_name):
+        cls = next(node for node in ast.walk(self.tree)
+                   if isinstance(node, ast.ClassDef)
+                   and node.name == cls_name)
+        return next(node for node in cls.body
+                    if isinstance(node, ast.FunctionDef)
+                    and node.name == "transfer")
+
+    def _routes(self, node):
+        return any(isinstance(sub, ast.Call)
+                   and isinstance(sub.func, ast.Name)
+                   and sub.func.id == "_owned_write_effect"
+                   for sub in ast.walk(node))
+
+    def test_all_owned_forgetting_routes_through_one_function(self):
+        allowed = {"_owned_write_effect", "SinkProof.retire_owner"}
+        found = {}
+        for node in self.tree.body:
+            if isinstance(node, ast.FunctionDef):
+                scopes = [(node.name, node)]
+            elif isinstance(node, ast.ClassDef):
+                scopes = [(f"{node.name}.{item.name}", item)
+                          for item in node.body
+                          if isinstance(item, ast.FunctionDef)]
+            else:
+                continue
+            for label, func in scopes:
+                for sub in ast.walk(func):
+                    if (isinstance(sub, ast.Call)
+                            and isinstance(sub.func, ast.Name)
+                            and sub.func.id == "forget_owned"):
+                        found.setdefault(label, []).append(sub.lineno)
+        self.assertIn("_owned_write_effect", found,
+                      "choke point never forgets")
+        bad = {label: lines for label, lines in found.items()
+               if label not in allowed}
+        self.assertEqual(bad, {}, f"second forget path: {bad}")
+
+    def test_every_write_branch_routes_through_one_function(self):
+        scoped = set()
+        for node in ast.walk(self.tree):
+            if not isinstance(node, ast.ClassDef):
+                continue
+            for item in node.body:
+                if (isinstance(item, ast.FunctionDef)
+                        and item.name == "transfer"
+                        and [arg.arg for arg in item.args.args]
+                        == ["self", "pc", "incoming"]
+                        and any(isinstance(sub, ast.Constant)
+                                and sub.value == "owned_word"
+                                for sub in ast.walk(item))):
+                    scoped.add(node.name)
+        self.assertEqual(scoped, {"_OwnedCaller"},
+                         f"owned-managing transfer set drift: {scoped}")
+        for cls_name in ("Consumer", "_OwnedCaller"):
+            transfer = self._transfer(cls_name)
+            for node in ast.walk(transfer):
+                if not isinstance(node, ast.If):
+                    continue
+                names = {sub.id for sub in ast.walk(node.test)
+                         if isinstance(sub, ast.Name)}
+                consts = {sub.value for sub in ast.walk(node.test)
+                          if isinstance(sub, ast.Constant)}
+                body_matchers = {"ATOMIC_POINTER", "EXCHANGE_POINTER"} & {
+                    sub.id for sub in ast.walk(node)
+                    if isinstance(sub, ast.Name)}
+                store_branch = "STORE" in names
+                atomic_branch = (bool({"atomic", "xchg", "lock "}
+                                       & consts)
+                                 and bool(body_matchers))
+                if store_branch or atomic_branch:
+                    self.assertTrue(
+                        self._routes(node),
+                        f"{cls_name}.transfer:{node.lineno} write branch "
+                        f"bypasses the choke point")
+            for body in _call_handling_bodies(self.tree, cls_name):
+                mentions_owned = any(
+                    isinstance(sub, ast.Name) and sub.id == "owned"
+                    for sub in ast.walk(body))
+                if mentions_owned:
+                    self.assertTrue(
+                        self._routes(body),
+                        f"{cls_name}.transfer:{body.lineno} call branch "
+                        f"bypasses the choke point")
 
 
 if __name__ == "__main__":

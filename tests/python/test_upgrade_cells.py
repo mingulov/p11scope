@@ -1353,6 +1353,11 @@ class UpgradeGate6Harness:
             index = text_command.index("diff")
             if text_command[index + 1] != text_command[index + 2]:
                 document["application_changes"][0]["changes"].append("lifecycle")
+        elif fault == "diff-new-lifecycle-prefold" and "diff" in text_command:
+            index = text_command.index("diff")
+            if text_command[index + 1] != text_command[index + 2]:
+                document["application_changes"][0]["changes"].append("lifecycle")
+                document["limitations"].append("pre_fold_before")
         elif fault == "b2-wrong-render" and cbom_source == "injected-live-joint.json":
             for prop in document["metadata"]["properties"]:
                 if prop["name"] == "p11scope:object_observations":
@@ -2185,6 +2190,32 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
         document["before"]["gap_links_dropped"] = 0
         document["after"]["gap_links_dropped"] = 1
         self.assertEqual(self.validation.diff_errors(document, before, after), [])
+
+    def test_diff_limitations_enum_matches_documented_vocabulary(self):
+        # The delivered diff schema enumerates every limitation code
+        # the renderer can emit (8 always + 3 input-dependent + 2
+        # sided pre_fold, per the versioned doc); the lifecycle gate
+        # pins its accepted names from this enum.
+        schema = json.loads(
+            (ROOT / "docs/schema/inventory-diff-v1.schema.json").read_text())
+        enum = schema["properties"]["limitations"]["items"]["enum"]
+        self.assertEqual(
+            set(enum),
+            {
+                "absence_is_not_removal",
+                "application_groups_use_recorded_paths",
+                "counts_are_independent_windows",
+                "host_boot_continuity_unknown",
+                "physical_continuity_unknown",
+                "process_continuity_unknown",
+                "scope_completeness_unknown",
+                "semantic_details_not_compared",
+                "unknown_clock_basis",
+                "unknown_clock_unit",
+                "unknown_start_time_unit",
+                "pre_fold_before",
+                "pre_fold_after",
+            })
 
     def test_diff_validator_requires_ten_field_typed_document_and_consistency(self):
         before = substantive_inventory()
@@ -4385,6 +4416,114 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
         self.assertIn(
             "schema",
             result["checks"]["inventory_reports_typed"]["detail"])
+
+    def test_b3_accepted_optional_coupled_passes(self):
+        # Ruling: the optional+dependentRequired profile contract is
+        # accepted. Reshape the new double to it (four out of required,
+        # exact 4-way coupling in) and the full gate passes.
+        def accept_shape(old, new):
+            four = [
+                "coverage_retired_slots",
+                "pid_descendant_gaps_admitted",
+                "member_stop_attached",
+                "member_stop_unattached",
+            ]
+            for required in (
+                new["properties"]["evidence"]["required"],
+                new["allOf"][0]["then"]["properties"]["evidence"]["required"],
+            ):
+                for field in four:
+                    if field in required:
+                        required.remove(field)
+            new["allOf"][0]["then"]["properties"]["evidence"][
+                "dependentRequired"
+            ] = {
+                field: [other for other in four if other != field]
+                for field in four
+            }
+            return old, new
+
+        code, result = self.harness.execute(
+            profile_schema_mutator=accept_shape)
+        self.assertEqual(code, 0, result["fail_reason"])
+        self.assertEqual(result["status"], "pass")
+
+    def test_b3_required_again_schema_fails(self):
+        # Killing test: a candidate schema that makes B3 required again
+        # must fail the accepted-shape checks.
+        def required_again(old, new):
+            # One field back into then.required: a no-op while the
+            # doubles mirror the required shape (gate passes, assert
+            # fails), a delta violation once they mirror the accepted
+            # shape (gate fails as ordered).
+            required = new["allOf"][0]["then"]["properties"]["evidence"][
+                "required"]
+            if "member_stop_attached" not in required:
+                required.append("member_stop_attached")
+            return old, new
+
+        self.assert_gate_failure(
+            "b3_then_exact", profile_schema_mutator=required_again)
+
+    def test_b3_coupling_dropped_fails(self):
+        # Optional but uncoupled is not the accepted shape: without the
+        # dependentRequired rule the coupling leg must fail.
+        def coupling_dropped(old, new):
+            four = [
+                "coverage_retired_slots",
+                "pid_descendant_gaps_admitted",
+                "member_stop_attached",
+                "member_stop_unattached",
+            ]
+            for required in (
+                new["properties"]["evidence"]["required"],
+                new["allOf"][0]["then"]["properties"]["evidence"]["required"],
+            ):
+                for field in four:
+                    if field in required:
+                        required.remove(field)
+            new["allOf"][0]["then"]["properties"]["evidence"].pop(
+                "dependentRequired", None)
+            return old, new
+
+        self.assert_gate_failure(
+            "b3_coupling_enforced",
+            profile_schema_mutator=coupling_dropped)
+
+    def test_b3_gate_names_the_four_fields(self):
+        # The gate names the four coupled fields explicitly.
+        self.assertEqual(
+            set(self.gate6.B3_COUPLED_FIELDS),
+            {
+                "coverage_retired_slots",
+                "pid_descendant_gaps_admitted",
+                "member_stop_attached",
+                "member_stop_unattached",
+            })
+        self.assertTrue(
+            set(self.gate6.B3_FIELDS) < set(self.gate6.B3_COUPLED_FIELDS))
+
+    def test_lifecycle_accepts_sided_name_from_schema(self):
+        # Lifecycle rows with a sided pre_fold limitation pass: the
+        # accepted names come from the delivered diff schema, never
+        # from a literal in the gate.
+        code, result = self.harness.execute(
+            fault="diff-new-lifecycle-prefold")
+        self.assertEqual(code, 0, result["fail_reason"])
+
+    def test_lifecycle_missing_sided_name_fails(self):
+        # Killing test: a delivered diff schema with a sided name
+        # removed refuses a diff that carries it.
+        schema = json.loads(
+            (ROOT / "docs/schema/inventory-diff-v1.schema.json").read_text())
+        enum = schema["properties"]["limitations"]["items"]["enum"]
+        enum.remove("pre_fold_before")
+        with tempfile.TemporaryDirectory() as tmp:
+            narrowed = Path(tmp) / "narrow-diff.json"
+            narrowed.write_text(json.dumps(schema))
+            self.assert_gate_failure(
+                "diff_typed", fault="diff-new-lifecycle-prefold",
+                new_diff_schema=narrowed)
 
     def test_run_gate_reads_schema_dirs_unmocked(self):
         # End-to-end wiring: with the schema-loader mocks off, run_gate

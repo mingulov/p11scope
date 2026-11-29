@@ -1083,6 +1083,18 @@ class CoordinatorSignals:
             issues.extend(files.remove())
 
 
+# The product's typed hook-start refusal row (src/render.rs): the only disclosure
+# that admits a zero-watchdog/zero-map owned acquisition, always beside a
+# PARTIAL verdict. Literals are pinned against the Rust source by
+# test_member_stop_gap_row_tracks_rust_render.
+MEMBER_STOP_SKIP_SUBJECT = "run first-map stop"
+MEMBER_STOP_UNAVAILABLE_REASON = (
+    "the run first-map stop was unavailable; "
+    "descendants ran without first-map protection"
+)
+MEMBER_STOP_PARTIAL_VERDICT = "PARTIAL"
+
+
 class Coordinator:
     def __init__(self, config, source):
         self.config, self.source = config, source
@@ -1090,6 +1102,7 @@ class Coordinator:
         self.files = AcquisitionFiles(config)
         self.phase = 'configuration'
         self.stopped_deadline = None
+        self.owned_member_stop_state = None
         self.owned_observer_deadline = None
         self.go_created = False
 
@@ -1137,6 +1150,17 @@ class Coordinator:
         require(type(pid) is int and pid == workload.pid, 'owned observer handed back another child')
         require(facts['scheduling']['phase_mono_ns']['loop_end_reason'] == 'expiry',
                 'owned observer did not finish by duration expiry')
+        watchdog_present, ms_count = self.owned_member_stop_state
+        gap = [row for row in facts.get("skipped", []) if isinstance(row, dict)
+               and row.get("name") == MEMBER_STOP_SKIP_SUBJECT
+               and row.get("reason") == MEMBER_STOP_UNAVAILABLE_REASON]
+        if not watchdog_present and ms_count == 0:
+            require(len(gap) == 1,
+                    'owned zero member-stop state without a reported hook-start refusal')
+            require(facts.get("completeness") == MEMBER_STOP_PARTIAL_VERDICT,
+                    'owned zero member-stop state without PARTIAL loss disclosure')
+        else:
+            require(not gap, 'owned member-stop refusal row beside healthy hook state')
         self.owner.adopt_observer_child(observer, workload, deadline)
 
     def readiness(self, observer, deadline):
@@ -1179,6 +1203,7 @@ class Coordinator:
             raise CaptureError('owned lane carries a partial member-stop map set')
         watchdog_present = self.owner.owned_watchdog is not None
         maps_present = len(member_stop) == len(MEMBER_STOP_MAP_SHAPES)
+        self.owned_member_stop_state = (watchdog_present, len(member_stop))
         if watchdog_present == maps_present:
             return
         if maps_present:

@@ -339,12 +339,19 @@ fn run_recovery_case(name: &str, args: &[String], mode: &str, injector: &Path) {
 }
 
 /// The text variant for trace `-o` (human lines, not JSON): same
-/// failure contract, but the recovered prefix must equal stdout
-/// byte-for-byte. Every line reaches stdout before its file attempt;
-/// the injector fails writes before any byte lands (no torn kernel
-/// write), and the quiet sleep target keeps the first tick under the
-/// buffer, so the first failure is the explicit tick-end flush with
-/// every emitted line still buffered: truncated or partial recovery
+/// failure contract, but the oracle is the sound direction only: the
+/// recovery file must be a prefix of what reached stdout (every
+/// saved byte was really emitted), never exact-equality with final
+/// stdout — stdout keeps growing after the file failure, so the
+/// suffix is explicitly not compared. Byte-exactness against the
+/// handed sequence (durable prefix + tail + in-flight) is proven by
+/// the library write/flush x N table, whose seam observes handed
+/// bytes no subprocess can see. COUNT=0 boundary: the injector
+/// fails the first syscall before any byte lands (no torn kernel
+/// write), and the quiet sleep target keeps the first tick under
+/// the buffer, so the first failure is the explicit tick-end flush
+/// with every emitted line still buffered: the recovery must cover
+/// the complete first stdout line, so a truncated or empty save
 /// fails here.
 fn run_recovery_case_text_prefix(name: &str, args: &[String], mode: &str, injector: &Path) {
     let inject_dir = PathBuf::from(args.last().unwrap())
@@ -367,9 +374,19 @@ fn run_recovery_case_text_prefix(name: &str, args: &[String], mode: &str, inject
     assert_eq!(recovered.len(), 1, "{name} leaves one recovery file");
     let bytes = std::fs::read(&recovered[0]).unwrap();
     assert!(!bytes.is_empty(), "{name} recovery holds the prefix");
-    assert_eq!(
-        bytes, output.stdout,
-        "{name} recovery must equal the emitted trace text byte-for-byte"
+    assert!(
+        output.stdout.starts_with(&bytes),
+        "{name} recovery must be a prefix of the emitted trace text"
+    );
+    let first_line_len = output
+        .stdout
+        .iter()
+        .position(|b| *b == b'\n')
+        .map(|pos| pos + 1)
+        .unwrap_or(output.stdout.len());
+    assert!(
+        bytes.len() >= first_line_len,
+        "{name} COUNT=0 recovery must cover the complete first stdout line"
     );
     let (output, _guard) = run_injected(args, &inject_dir, injector, mode, true);
     assert_eq!(

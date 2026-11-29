@@ -702,14 +702,17 @@ fn commit_failure_for_recovery_save(
 
 /// Saves a live report file's prefix to the recovery dir after its
 /// `-o` write failed, for writers without an `AtomicFile` sink (the
-/// trace line stream re-saves its partial prefix this way). Streams
-/// from the file with `pread`-style reads (the shared offset never
-/// moves) plus the caller's unflushed tail, re-read per chain root,
-/// so arbitrarily large partials stay bounded. Same typed failure as
+/// trace line stream re-saves its partial prefix this way): the
+/// on-disk prefix streamed with `pread`-style reads (the shared
+/// offset never moves), plus the caller's unflushed tail, plus the
+/// in-flight input when the failure was found during a write (empty
+/// on flush failures). Re-read per chain root, so arbitrarily large
+/// partials stay bounded. Same typed failure as
 /// [`AtomicFile::fail_write_with_recovery`].
 pub(crate) fn save_report_file_to_recovery(
     source: &std::fs::File,
     buffered: &[u8],
+    in_flight: &[u8],
     dest: &Path,
     write_error: String,
 ) -> CommitFailure {
@@ -741,7 +744,7 @@ pub(crate) fn save_report_file_to_recovery(
             file: source,
             offset: 0,
         };
-        let mut src = reader.chain(buffered);
+        let mut src = reader.chain(buffered).chain(in_flight);
         save_stream_at(&mut src, dest, candidate)
     });
     commit_failure_for_recovery_save(dest, &base, write_error, saved)

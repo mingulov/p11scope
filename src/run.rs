@@ -11253,6 +11253,7 @@ mod fault_seam {
     impl Drop for Guard {
         fn drop(&mut self) {
             ARMED_N.with(|armed| armed.set(None));
+            TRACE_ARMED.with(|armed| armed.set(None));
         }
     }
 
@@ -11276,6 +11277,65 @@ mod fault_seam {
 
     pub(crate) fn record_landed(n: usize) {
         LANDED.with(|landed| landed.set(n));
+    }
+
+    /// Which trace sink operation trips: the `n`-th (0-based)
+    /// handed write call, or any flush once armed.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum TraceFault {
+        WriteN(usize),
+        Flush,
+    }
+
+    thread_local! {
+        static TRACE_ARMED: Cell<Option<TraceFault>> = const { Cell::new(None) };
+        static TRACE_HANDED: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+        static TRACE_CALLS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Arms the trace sink fault; disarms on drop.
+    pub(crate) fn arm_trace(fault: TraceFault) -> Guard {
+        TRACE_ARMED.with(|armed| armed.set(Some(fault)));
+        TRACE_HANDED.with(|handed| handed.replace(Vec::new()));
+        TRACE_CALLS.with(|calls| calls.set(0));
+        Guard
+    }
+
+    /// Records handed bytes; true when this write must fail: the
+    /// fault trips on write call number N (0-based), so N in
+    /// {0, 1, mid, len-1} faults a distinct line write each and N=0
+    /// means no byte has ever landed. Under the flush arm writes
+    /// only record (the flush trips instead). Unarmed writes pass
+    /// through untouched.
+    pub(crate) fn trace_note_write(bytes: &[u8]) -> bool {
+        TRACE_ARMED.with(|armed| match armed.get() {
+            Some(TraceFault::WriteN(n)) => {
+                let call = TRACE_CALLS.with(|calls| {
+                    let call = calls.get();
+                    calls.set(call + 1);
+                    call
+                });
+                TRACE_HANDED.with(|log| log.borrow_mut().extend_from_slice(bytes));
+                call == n
+            }
+            Some(TraceFault::Flush) => {
+                TRACE_HANDED.with(|log| log.borrow_mut().extend_from_slice(bytes));
+                false
+            }
+            None => false,
+        })
+    }
+
+    /// True when this flush must fail (trace flush arm); unarmed and
+    /// write-armed flushes pass through untouched.
+    pub(crate) fn trace_note_flush() -> bool {
+        TRACE_ARMED.with(|armed| armed.get() == Some(TraceFault::Flush))
+    }
+
+    /// Every byte handed to the trace sink, including the in-flight
+    /// input of the faulting write: the exact oracle for recovery.
+    pub(crate) fn trace_handed() -> Vec<u8> {
+        TRACE_HANDED.with(|log| log.borrow().clone())
     }
 }
 
@@ -13032,8 +13092,10 @@ impl TraceFileWriter {
     /// same kind carrying the typed line; later failures return their
     /// own cause unchanged. The stage label stays with the caller's
     /// context (generic writers need it too), so the saved cause is
-    /// the raw I/O error text.
-    fn noted_error(&mut self, cause: std::io::Error) -> std::io::Error {
+    /// the raw I/O error text. `in_flight` is the rejected input on a
+    /// write failure (empty on flush): without it the in-flight line
+    /// would be lost although it was handed to the sink.
+    fn noted_error(&mut self, in_flight: &[u8], cause: std::io::Error) -> std::io::Error {
         if self.saved {
             return cause;
         }
@@ -13041,6 +13103,7 @@ impl TraceFileWriter {
         let failure = crate::output::save_report_file_to_recovery(
             self.inner.get_ref(),
             self.inner.buffer(),
+            in_flight,
             &self.dest,
             cause.to_string(),
         );
@@ -13050,16 +13113,30 @@ impl TraceFileWriter {
 
 impl std::io::Write for TraceFileWriter {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        #[cfg(test)]
+        if fault_seam::trace_note_write(bytes) {
+            // The seam records every handed byte (the exact oracle)
+            // and fails this write before anything lands: nothing
+            // reaches the buffer, so the save below must carry the
+            // rejected in-flight input itself.
+            let error = std::io::Error::new(std::io::ErrorKind::StorageFull, "trace seam write");
+            return Err(self.noted_error(bytes, error));
+        }
         match self.inner.write(bytes) {
             Ok(n) => Ok(n),
-            Err(error) => Err(self.noted_error(error)),
+            Err(error) => Err(self.noted_error(bytes, error)),
         }
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
+        #[cfg(test)]
+        if fault_seam::trace_note_flush() {
+            let error = std::io::Error::new(std::io::ErrorKind::StorageFull, "trace seam flush");
+            return Err(self.noted_error(b"", error));
+        }
         match self.inner.flush() {
             Ok(()) => Ok(()),
-            Err(error) => Err(self.noted_error(error)),
+            Err(error) => Err(self.noted_error(b"", error)),
         }
     }
 }
@@ -33881,6 +33958,150 @@ int main(int argc, char **argv) {
                 "N={n}: the failed temp is unlinked, no litter"
             );
         }
+    }
+
+    /// The trace fault-point table: for N in {0, 1, mid, len-1}
+    /// the seam fails the Nth handed line write (and, separately,
+    /// the flush), and the recovery file equals EXACTLY the byte
+    /// sequence handed to the sink up to the failure — the durable
+    /// on-disk prefix plus every accepted-but-not-durable line
+    /// including the in-flight one — byte for byte, with the typed
+    /// note. The oracle is the seam's own handed log, never stdout
+    /// (stdout keeps growing after the file failure). A successful
+    /// flush after the first line seeds a durable prefix for N>=1,
+    /// so N=0 covers the nothing-durable corner and the rest cover
+    /// prefix+tail+in-flight.
+    #[test]
+    fn trace_sink_recovers_handed_bytes_at_every_fault_point() {
+        use std::io::Write as _;
+        const LINES: usize = 9;
+        let lines: Vec<Vec<u8>> = (0..LINES)
+            .map(|i| format!("trace line {i:02} with payload padding\n").into_bytes())
+            .collect();
+        let middle = LINES / 2;
+        for n in [0usize, 1, middle, LINES - 1] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+            let out_path = dir.path().join("trace.jsonl");
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(&out_path)
+                .unwrap();
+            let recovered_parent = tempfile::tempdir().unwrap();
+            let recovered_base = recovered_parent.path().join("p11scope-recovered");
+            let _override = crate::output::hold_recovered_override(&recovered_base);
+            let mut writer = TraceFileWriter::new(std::io::BufWriter::new(file), out_path.clone());
+            let _arm = fault_seam::arm_trace(fault_seam::TraceFault::WriteN(n));
+            for (i, line) in lines.iter().enumerate().take(n + 1) {
+                if i == n {
+                    let error = writer
+                        .write_all(line)
+                        .expect_err("write-N: the armed seam must fail this write");
+                    let message = error.to_string();
+                    assert!(message.contains("capture saved to"), "N={n}: {message}");
+                    assert!(message.contains("trace.jsonl"), "N={n}: {message}");
+                } else {
+                    writer.write_all(line).expect("earlier lines buffer");
+                    if i == 0 {
+                        writer.flush().expect("the seed flush lands a prefix");
+                    }
+                }
+            }
+            let handed = fault_seam::trace_handed();
+            let expected: Vec<u8> = lines.iter().take(n + 1).flatten().copied().collect();
+            assert_eq!(
+                handed, expected,
+                "N={n}: the seam logged every handed byte including the in-flight line"
+            );
+            let saved: Vec<std::path::PathBuf> = std::fs::read_dir(&recovered_base)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .collect();
+            assert_eq!(saved.len(), 1, "N={n}: one fallback file holds the save");
+            assert_eq!(
+                std::fs::read(&saved[0]).unwrap(),
+                handed,
+                "N={n}: durable prefix + tail + in-flight, byte-exact"
+            );
+        }
+        // The flush row: every line accepted, the flush itself fails.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let out_path = dir.path().join("trace.jsonl");
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&out_path)
+            .unwrap();
+        let recovered_parent = tempfile::tempdir().unwrap();
+        let recovered_base = recovered_parent.path().join("p11scope-recovered");
+        let _override = crate::output::hold_recovered_override(&recovered_base);
+        let mut writer = TraceFileWriter::new(std::io::BufWriter::new(file), out_path.clone());
+        let _arm = fault_seam::arm_trace(fault_seam::TraceFault::Flush);
+        for line in &lines {
+            writer.write_all(line).expect("flush-row lines buffer");
+        }
+        let error = writer
+            .flush()
+            .expect_err("the armed seam must fail the flush");
+        let message = error.to_string();
+        assert!(message.contains("capture saved to"), "flush: {message}");
+        let handed = fault_seam::trace_handed();
+        let expected: Vec<u8> = lines.iter().flatten().copied().collect();
+        assert_eq!(handed, expected, "flush: the seam logged every line");
+        let saved: Vec<std::path::PathBuf> = std::fs::read_dir(&recovered_base)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(saved.len(), 1, "flush: one fallback file holds the save");
+        assert_eq!(
+            std::fs::read(&saved[0]).unwrap(),
+            handed,
+            "flush: every accepted line lands, byte-exact"
+        );
+    }
+
+    /// A real (non-seam) write failure also saves the rejected
+    /// in-flight input: a single write larger than the buffer
+    /// bypasses it, so the syscall fails with the whole input in
+    /// flight. A read-only handle fails deterministically and
+    /// unprivileged.
+    #[test]
+    fn trace_file_writer_saves_in_flight_input_on_a_real_write_failure() {
+        use std::io::Write as _;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let out_path = dir.path().join("trace.jsonl");
+        std::fs::write(&out_path, b"line1\n").unwrap();
+        let recovered_parent = tempfile::tempdir().unwrap();
+        let recovered_base = recovered_parent.path().join("p11scope-recovered");
+        let _override = crate::output::hold_recovered_override(&recovered_base);
+        let file = std::fs::File::open(&out_path).unwrap();
+        let mut writer = TraceFileWriter::new(std::io::BufWriter::new(file), out_path.clone());
+        let big = vec![b'x'; 9000];
+        let error = writer
+            .write_all(&big)
+            .expect_err("the read-only file fails the bypass write");
+        let message = error.to_string();
+        assert!(message.contains("capture saved to"), "{message}");
+        assert!(message.contains("trace.jsonl"), "{message}");
+        let saved: Vec<std::path::PathBuf> = std::fs::read_dir(&recovered_base)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(saved.len(), 1, "one fallback file holds the save");
+        let mut expected = b"line1\n".to_vec();
+        expected.extend_from_slice(&big);
+        assert_eq!(
+            std::fs::read(&saved[0]).unwrap(),
+            expected,
+            "on-disk prefix plus the rejected in-flight input"
+        );
     }
 
     /// A failing trace file saves its partial prefix with the typed

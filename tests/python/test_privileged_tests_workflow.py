@@ -1853,6 +1853,46 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertNotEqual(outcome["run"].returncode, 0)
             self.assertIn("curation drift", outcome["run"].stderr)
             self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_locale_requirement_fails_closed_without_a_non_c_locale(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            fakebin = Path(temporary) / "fakebin"
+            fakebin.mkdir()
+            locale_fake = fakebin / "locale"
+            locale_fake.write_text("#!/bin/sh\nprintf 'C\\nPOSIX\\n'\n", encoding="utf-8")
+            locale_fake.chmod(0o755)
+            real_path = os.environ.get("PATH", "")
+            os.environ["PATH"] = str(fakebin) + os.pathsep + real_path
+            try:
+                self.assertIsNone(non_c_utf8_locale())
+                with self.assertRaises(AssertionError) as raised:
+                    require_non_c_utf8_locale()
+                self.assertIn("locale -a", str(raised.exception))
+            finally:
+                os.environ["PATH"] = real_path
+    def test_empty_ledger_without_registry_uses_the_pre_registry_window(self):
+        # Characterization of the checker's documented pre-registry
+        # window: with no rows, no registry AND no final v0.7.2 document,
+        # the empty list is valid. Staging the release document closes
+        # the window (see the missing-registry-with-empty-ledger twin).
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                omit=("docs/known-limitations.md", "docs/releases/v0.7.2.md"),
+                ledger_rows=[])
+            self.assertEqual(outcome["run"].returncode, 0,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("pre-registry empty-list window", outcome["run"].stdout)
+    def test_pipeline_refuses_a_missing_row_target_path(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        listed = json.loads((ROOT / "tests/known-failing.json").read_text(encoding="utf-8"))
+        self.assertTrue(listed["rows"], "the negative twin needs a real row path to drop")
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                omit=(listed["rows"][0]["path"],))
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("path does not exist", outcome["run"].stderr)
     def test_pipeline_refuses_a_missing_typed_registry(self):
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
         with tempfile.TemporaryDirectory() as temporary:

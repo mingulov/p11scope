@@ -1923,7 +1923,7 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
              "routed", "wide-only check refuses rc 2"),
             ("file_count_exact_lines() {", "routed",
              "typed count-or-refusal probe over a listing"),
-            ('if count=$(grep -cxF -- "$2" "$1"); then', "routed",
+            ('count=$(grep -cxF -- "$2" "$1") || grep_rc=$?', "routed",
              "probe interior; rc mapped to count-or-2 below"),
             ("file_count_exact_lines <(printf '%s\\n' \"$bin_list\") \"$path\"",
              "routed", "integration count refuses rc 2, compares the count"),
@@ -1935,6 +1935,8 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
              "probe temp creation refused loudly"),
             ("workdir=$(mktemp -d) || {", "routed",
              "curation workdir refused loudly"),
+            ("int_tmp=$(mktemp -d) || {", "routed",
+             "integration temp dir refused loudly"),
             ("| LC_ALL=C sort -u", "routed",
              "sort producers, each under an explicit status check"),
             ("LC_ALL=C comm -13", "routed",
@@ -1962,8 +1964,16 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
              "regex is one conjunct of the strict success check"),
             ("command grep -F -m 1 --", "excepted",
              "evidence excerpt after the verdict is already decided"),
-            ('-name "$stem-*" ! -name "*.*" -print | sort)', "excepted",
-             "candidate discovery; empty yields a failed entry, never a pass"),
+            ('find "$depsdir" -maxdepth 1', "routed",
+             "candidate discovery; explicit status, typed refusal + cleanup"),
+            ("LC_ALL=C sort -z -o", "routed",
+             "candidate sort; explicit status, typed refusal + cleanup"),
+            ("mapfile -d '' -t candidates", "routed",
+             "candidate read; explicit status, typed refusal + cleanup"),
+            ("mapfile -t joint_verdict", "routed",
+             "validator output; failure falls back to FAIL verdict"),
+            ("mapfile -t names", "excepted",
+             "herestring input cannot fail; shell-memory assignment"),
             ('grep -cxF -- "$name" || true', "excepted",
              "unreachable wide path (wide is never 1); expires below"),
         )
@@ -1979,7 +1989,8 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
                 continue
             if not re.search(r"\bgrep\b|binary_has_ignored |file_has_exact_line |"
                              r"file_count_exact_lines |\|\| true|ledger_ok|"
-                             r"--results |\|\s*(LC_ALL=C\s+)?sort\b|mktemp\b",
+                             r"--results |\|\s*(LC_ALL=C\s+)?sort\b|mktemp\b|"
+                             r"\bfind\b|\bmapfile\b",
                              line):
                 continue
             if not any(anchor in line for anchor, _kind, _note in sites):

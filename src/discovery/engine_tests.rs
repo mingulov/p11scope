@@ -60643,6 +60643,166 @@ fn mixed_missing_owner_falls_back_to_pid_proof() {
     }
 }
 
+/// Killing twin: a fallback-pinned (start-time-only) owner that is
+/// an unreaped zombie still matches its weak pin, but its recorded
+/// exit always wins — relief skips it (the victim stays queued) and
+/// the refusal files the R2 loss instead of attributing dead work to
+/// a live generation.
+#[test]
+fn mixed_weak_owned_zombie_with_exit_files_loss() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let view = ProcessViewId(6_021);
+    let weak =
+        crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view");
+    assert!(
+        !weak.retained_pin().has_pidfd(),
+        "fixture precondition: the owner pin is a weak fallback"
+    );
+    engine.views.push(weak);
+    child
+        .inner_mut()
+        .kill()
+        .expect("kill the owner without reaping it");
+    wait_sleep_child_zombie(pid);
+    assert!(
+        engine.views[0].still_the_same(),
+        "fixture precondition: the weak pin still matches the zombie"
+    );
+    let victim = FAKE_PID_FLOOR;
+    engine.all_leader_exit_events.insert((pid, 6_000));
+    let accepted =
+        engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&victim),
+        "relief skipped the weak dead owner: the victim stays queued"
+    );
+}
+
+/// Killing twin, victimless: same weak-zombie owner without relief
+/// victims — the refusal files the R2 loss instead of deferring.
+#[test]
+fn mixed_weak_owned_zombie_without_victim_files_loss() {
+    let (mut engine, _proc) = r2_full_queue_engine(Scope::System);
+    let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let view = ProcessViewId(6_021);
+    engine
+        .views
+        .push(crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view"));
+    child
+        .inner_mut()
+        .kill()
+        .expect("kill the owner without reaping it");
+    wait_sleep_child_zombie(pid);
+    engine.all_leader_exit_events.insert((pid, 6_000));
+    let accepted =
+        engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// Healthy twin: a weak-pinned LIVE owner with no ordering exit still
+/// relieves — the strength gate only yields to a recorded exit, it
+/// never demotes live weak work by itself.
+#[test]
+fn mixed_weak_live_owner_without_exit_still_admits() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let view = ProcessViewId(6_021);
+    engine
+        .views
+        .push(crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view"));
+    assert!(
+        !engine.views[0].retained_pin().has_pidfd(),
+        "fixture precondition: the owner pin is a weak fallback"
+    );
+    let victim = FAKE_PID_FLOOR;
+    let accepted =
+        engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
+    child.close();
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: true,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![],
+        }
+    );
+    assert!(
+        !engine.refresh_queue.contains_key(&victim),
+        "relief admitted the live weak owner's refresh"
+    );
+}
+
+/// A mismatched owner id (naming a view of another pid) is not the
+/// waiter's generation: the proof degrades to the pid-wide verdict
+/// instead of borrowing a foreign pin.
+#[test]
+fn mismatched_owner_id_falls_back_to_pid_proof() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(6_022), pid).unwrap());
+    // A gone pid validated against another pid's live view: without
+    // the pid check the foreign pin would wrongly prove it live.
+    let gone = FAKE_PID_FLOOR + 30_000;
+    let victim = FAKE_PID_FLOOR;
+    let accepted = engine.request_refresh_consumed_for_matched(
+        gone,
+        Some(4_000_000),
+        ProcessViewId(6_022),
+        5_000,
+    );
+    child.close();
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&victim),
+        "relief skipped the mismatched owner: the victim stays queued"
+    );
+}
+
 /// Pid-wide proof with all dead views and a live pid: no live
 /// sibling exists to satisfy the work, so the dead views read dead
 /// and the refusal files the R2 loss.

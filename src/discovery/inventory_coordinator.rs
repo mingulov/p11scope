@@ -43080,13 +43080,14 @@ exit 0
         let zero = "monotonic           0         0\nboottime            0         0\n";
         let offset = "monotonic           5         0\nboottime            0         0\n";
         let no_monotonic = "boottime            0         0\n";
-        let rows: Vec<(
-            &str,
-            crate::attach::TimeNsRead<&std::path::PathBuf>,
-            crate::attach::TimeNsRead<&std::path::PathBuf>,
-            crate::attach::TimeNsRead<&str>,
+        type Row<'a> = (
+            &'a str,
+            crate::attach::TimeNsRead<&'a std::path::PathBuf>,
+            crate::attach::TimeNsRead<&'a std::path::PathBuf>,
+            crate::attach::TimeNsRead<&'a str>,
             bool,
-        )> = vec![
+        );
+        let rows: Vec<Row<'_>> = vec![
             ("all absent compare", Absent, Absent, Absent, true),
             (
                 "unreadable active never compares",

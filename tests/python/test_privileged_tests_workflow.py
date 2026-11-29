@@ -1916,6 +1916,23 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertIn("membership probe failed", outcome["run"].stderr)
             self.assertIn(alts[0], outcome["run"].stderr)
             self.assertNotIn("verify: curation matches", outcome["run"].stdout)
+    def test_list_omits_a_proven_absent_alternative(self):
+        alts = shell_array(self.source, "ALTERNATIVE_TESTS")
+        self.assertTrue(len(alts) >= 2)
+        with tempfile.TemporaryDirectory() as temporary:
+            root, script, fakebin = privileged_runner_mirror(
+                Path(temporary), self.source)
+            libtest = Path(temporary) / "libtest-fake"
+            write_fake_privileged_libtest(libtest, self.source, missing=(alts[1],))
+            env = dict(os.environ)
+            env["PATH"] = str(fakebin) + os.pathsep + env.get("PATH", "")
+            result = subprocess.run(["bash", str(script), "--list", str(libtest)],
+                                    cwd=root, env=env, capture_output=True,
+                                    text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(alts[0], result.stdout)
+            self.assertNotIn(alts[1], result.stdout)
+            self.assertIn("verify: curation matches", result.stdout)
     def test_run_refuses_a_failing_membership_probe(self):
         alts = shell_array(self.source, "ALTERNATIVE_TESTS")
         self.assertTrue(alts)

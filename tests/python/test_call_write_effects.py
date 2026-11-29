@@ -786,6 +786,26 @@ class TestCentralCallWriteEffects(unittest.TestCase):
         self.assertEqual(join(("map", "EVIDENCE"), ("map", "EVIDENCE")),
                          ("map", "EVIDENCE"))
 
+    def test_flow_stash_resolves_clean_map_end_to_end(self):
+        # The stash is live during facts(): a store through a
+        # clean-map lookup result keeps owned words through a
+        # full worklist run. Removing the stash assignments kills
+        # them (mutant flow-stash-removed).
+        lines = [
+            "       0:\t85 00 00 00 01 00 00 00\tcall 0x1",
+            "       1:\tb7 00 00 00 00 00 00 00\t*(u64 *)(r0 + 0x0) = r1",
+            "       2:\t95 00 00 00 00 00 00 00\texit",
+        ]
+        made = CHECKER["_OwnedCaller"]("uprobe", "synth", lines, {})
+        assert 0 in made.helper, "fixture lookup not recognized"
+        facts = made.facts({"r1": ("map", "EVIDENCE"),
+                            "r10": ("stack", 0),
+                            ("owned_word", 77, 0, 8): ("scalar", 6, 64)})
+        self.assertEqual(facts[1]["r0"], ("result", 0),
+                         "lookup did not manufacture a result")
+        self.assertIn(("owned_word", 77, 0, 8), facts[2],
+                      "clean result store killed owned words")
+
     def test_flow_stash_clears_after_facts(self):
         # The flow table is live only during facts(): a stale
         # table must never clean a later direct transfer.

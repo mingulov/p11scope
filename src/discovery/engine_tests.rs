@@ -59678,6 +59678,303 @@ fn refresh_queue_full_consumed_exec_dispatch_files_live_loss() {
     );
 }
 
+/// hg#2: a same-batch record-then-exit refusal. The batch defers the exit
+/// (the pid has no retained view) so the exec's refresh refusal is judged
+/// before the exit is recorded: the pid is /proc-live (reused), no exit is
+/// on the order ledger yet, the refusal defers as unfinished — and the exit
+/// that arrives later in the same batch never reconciles it, so the
+/// original refresh loss is uncounted. The batch's own exits are order
+/// facts whether or not they have dispatched yet, so the refusal must see
+/// them: the exit at or after the record hook proves the generation ended
+/// and the refusal files the loss, never the unfinished row.
+#[test]
+fn same_batch_record_then_exit_refusal_counts_the_original_loss() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    let pid = FAKE_PID_FLOOR + 40_000;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let mut exec = exec_record_for(pid);
+    exec.hook_ts_ns = 2_000_000;
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 3_000_000;
+    apply_ordinary_batch(&mut engine, &mut ScriptedSession::default(), vec![
+        exec, exit,
+    ])
+    .unwrap();
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// hg#2 kind-7 twin: a `LEADER_EXIT_MAPPINGS` record seeds the order
+/// ledger exactly like kind 6 (both defer; both tap). A seed that only
+/// matched kind 6 would leave this refusal deferred.
+#[test]
+fn same_batch_mappings_exit_refusal_counts_the_original_loss() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    let pid = FAKE_PID_FLOOR + 40_002;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let mut exec = exec_record_for(pid);
+    exec.hook_ts_ns = 2_000_000;
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT_MAPPINGS;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 3_000_000;
+    apply_ordinary_batch(&mut engine, &mut ScriptedSession::default(), vec![
+        exec, exit,
+    ])
+    .unwrap();
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// hg#2 healthy twin: a same-batch exit BEFORE the record hook is a stale
+/// exit (an older generation died before this record's clock), so it proves
+/// nothing about the record's generation and the refusal still defers.
+#[test]
+fn same_batch_stale_exit_before_record_hook_still_defers_unfinished() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    let pid = FAKE_PID_FLOOR + 40_001;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let mut exec = exec_record_for(pid);
+    exec.hook_ts_ns = 3_000_000;
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 2_000_000;
+    apply_ordinary_batch(&mut engine, &mut ScriptedSession::default(), vec![
+        exec, exit,
+    ])
+    .unwrap();
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![R2_UNFINISHED.to_string()],
+        }
+    );
+}
+
+/// hg#2 backlog-quantum twin: the quantum extracts deferred exits from
+/// its pulled records exactly like an ordinary batch, so it seeds the
+/// order ledger from the records in hand before it extracts. Without the
+/// quantum-site seed this refusal defers as unfinished and the loss is
+/// uncounted; only the quantum-site seed makes it file the loss.
+#[test]
+fn backlog_quantum_record_then_exit_refusal_counts_the_original_loss() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    let pid = FAKE_PID_FLOOR + 40_003;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let mut exec = exec_record_for(pid);
+    exec.hook_ts_ns = 2_000_000;
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 3_000_000;
+    for record in [exec, exit] {
+        engine.pending_discovery_records.push(QueuedDiscoveryRecord {
+            record,
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        });
+    }
+    engine
+        .service_backlog_quantum(&mut ScriptedSession::default())
+        .unwrap();
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// hg#2 backlog-quantum healthy twin: a stale exit (before the record
+/// hook) proves nothing, so the quantum-path refusal still defers.
+#[test]
+fn backlog_quantum_stale_exit_before_record_hook_still_defers_unfinished() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    let pid = FAKE_PID_FLOOR + 40_004;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let mut exec = exec_record_for(pid);
+    exec.hook_ts_ns = 3_000_000;
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 2_000_000;
+    for record in [exec, exit] {
+        engine.pending_discovery_records.push(QueuedDiscoveryRecord {
+            record,
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        });
+    }
+    engine
+        .service_backlog_quantum(&mut ScriptedSession::default())
+        .unwrap();
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![R2_UNFINISHED.to_string()],
+        }
+    );
+}
+
+/// hg#2 retained-pid twin: the exit is NOT deferred (its pid is retained),
+/// so it dispatches inline after the exec. The seed covers the full
+/// in-hand vec, not just the extracted subset: a seed of the extracted
+/// exits only would leave this matched refusal deferred. The owner is a
+/// weak-pinned zombie (Tier-1 fixture): weak-live, so it yields to the
+/// recorded exit and files the loss.
+#[test]
+fn same_batch_inline_exit_for_weak_zombie_owner_counts_the_original_loss() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    let mut child =
+        ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let view = ProcessViewId(6_031);
+    let weak =
+        crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view");
+    let admitted = weak.admitted_ns();
+    engine.views.push(weak);
+    engine.next_view_id = 6_032;
+    child
+        .inner_mut()
+        .kill()
+        .expect("kill the owner without reaping it");
+    wait_sleep_child_zombie(pid);
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let mut exec = exec_record_for(pid);
+    exec.hook_ts_ns = admitted + 1_000_000;
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = admitted + 2_000_000;
+    apply_ordinary_batch(&mut engine, &mut ScriptedSession::default(), vec![
+        exec, exit,
+    ])
+    .unwrap();
+    // The matched exec also issues its (hookless, non-counting) retry
+    // signal, refused alongside: the established R9 dropped-plus-retry
+    // pair. Only the consumed refusal counts the loss.
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![
+                super::REFRESH_QUEUE_DROPPED_REASON.to_string(),
+                R2_RETRY_UNFINISHED.to_string(),
+            ],
+        }
+    );
+}
+
+/// hg#2 retained-pid healthy twin: a stale inline exit (before the record
+/// hook) proves nothing about the weak owner's generation, so the matched
+/// refusal still defers.
+#[test]
+fn same_batch_stale_inline_exit_for_weak_zombie_owner_still_defers_unfinished() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    let mut child =
+        ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let view = ProcessViewId(6_033);
+    let weak =
+        crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view");
+    let admitted = weak.admitted_ns();
+    engine.views.push(weak);
+    engine.next_view_id = 6_034;
+    child
+        .inner_mut()
+        .kill()
+        .expect("kill the owner without reaping it");
+    wait_sleep_child_zombie(pid);
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let mut exec = exec_record_for(pid);
+    exec.hook_ts_ns = admitted + 2_000_000;
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = admitted + 1_000_000;
+    apply_ordinary_batch(&mut engine, &mut ScriptedSession::default(), vec![
+        exec, exit,
+    ])
+    .unwrap();
+    // The matched exec also issues its (hookless, non-counting) retry
+    // signal, refused alongside: consumed and retry both defer.
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![
+                R2_UNFINISHED.to_string(),
+                R2_RETRY_UNFINISHED.to_string(),
+            ],
+        }
+    );
+}
+
+/// hg#2 fixture: a full refresh queue the batch cannot drain before the
+/// head refuses. The preloaded entries name live pids (their /proc dirs
+/// exist in the hermetic root), so relief finds no departed victim; the
+/// batch runs with pressure episodes held off (`in_refresh_tick`, whose
+/// only reader is the pressure gate), so no service pass frees a slot
+/// before the head dispatches. The exit deferral, the refusal arm, the
+/// order ledger and the end-of-batch tick all run unmodified.
+fn hg2_full_queue_engine() -> (Engine, tempfile::TempDir) {
+    let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
+    for offset in 0..MAX_PENDING_REFRESH as u32 {
+        let dir = proc_root.path().join((FAKE_PID_FLOOR + offset).to_string());
+        if !dir.exists() {
+            std::fs::create_dir(dir).unwrap();
+        }
+    }
+    engine.in_refresh_tick = true;
+    (engine, proc_root)
+}
+
 #[test]
 fn refresh_queue_full_consumed_live_member_defers_unfinished() {
     // The healthy twin: a refused consumed request whose member a later

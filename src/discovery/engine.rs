@@ -27096,7 +27096,7 @@ impl Engine {
         {
             self.owned_incomplete_scans.remove(&view);
             self.owned_table_gap_scans.remove(&view);
-            if crate::run::capture_diagnostics_on() {
+            if crate::run::capture_diagnostics_env_on() {
                 let _ = crate::sink::try_stderr_line(&format!(
                     "p11scope: owe-incomplete view={} complete={} found={} gap={} owed=false",
                     view.0, complete, found_modules, table_gap,
@@ -27142,7 +27142,7 @@ impl Engine {
         // The inventory tick runs on the frame cadence; only an expedited
         // frame lands the rescan inside a short-lived worker's life.
         self.learned_frame_owed |= owed;
-        if crate::run::capture_diagnostics_on() {
+        if crate::run::capture_diagnostics_env_on() {
             let _ = crate::sink::try_stderr_line(&format!(
                 "p11scope: owe-incomplete view={} complete={} found={} gap={} retry={} gap_retry={} owed={}",
                 view.0, complete, found_modules, table_gap, retries.0, retries.1, owed,

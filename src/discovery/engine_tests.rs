@@ -96686,6 +96686,61 @@ fn learned_pin_line_helper_prints_only_under_diagnostics() {
     );
 }
 
+/// Drives both owe-incomplete arms for one unmistakable view at
+/// `verbosity` (plus the diagnostics env var when `with_env`),
+/// capturing stderr. Returns the captured text with both verdicts,
+/// so an absence assertion on the text is non-vacuous.
+fn drive_owe_incomplete_lines(
+    verbosity: crate::cli::TextVerbosity,
+    stderr_path: &std::path::Path,
+    with_env: bool,
+) -> (String, bool, bool) {
+    let _guard = crate::cli::VerbosityTestGuard::set(verbosity);
+    let _env = if with_env {
+        RestoreCaptureDiagnosticsEnv::set("1")
+    } else {
+        // Silent phases must not depend on the ambient shell.
+        RestoreCaptureDiagnosticsEnv::cleared()
+    };
+    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+    let (capture, _file) = LearnedPinStderrCapture::start(stderr_path);
+    let view = ProcessViewId(424_242);
+    let owed = engine.owe_incomplete_owned_rescan(view, true, true, true);
+    let clean = engine.owe_incomplete_owned_rescan(view, true, true, false);
+    drop(capture);
+    let stderr = std::fs::read_to_string(stderr_path).expect("read captured stderr");
+    (stderr, owed, clean)
+}
+
+/// Both owe-incomplete decision lines print only under the
+/// diagnostics env var: plain `-v` stays silent while the decisions
+/// themselves are unchanged.
+#[test]
+fn owe_incomplete_lines_print_only_under_the_diagnostics_env() {
+    // No outer lock: each phase re-acquires the crate-wide guard
+    // inside `drive_owe_incomplete_lines` (a second take here would
+    // deadlock the non-reentrant mutex).
+    let dir = tempfile::tempdir().expect("stderr dir");
+    let silent = dir.path().join("v.stderr");
+    let (stderr, owed, clean) =
+        drive_owe_incomplete_lines(crate::cli::TextVerbosity::Verbose, &silent, false);
+    assert!(owed, "the gap scan owes its rescan");
+    assert!(!clean, "the clean scan owes nothing");
+    assert!(
+        !stderr.contains("owe-incomplete view=424242"),
+        "plain -v prints no owe-incomplete line: {stderr:?}"
+    );
+    let loud = dir.path().join("env.stderr");
+    let (stderr, owed, clean) =
+        drive_owe_incomplete_lines(crate::cli::TextVerbosity::Concise, &loud, true);
+    assert!(owed && !clean, "the decisions are unchanged");
+    assert_eq!(
+        stderr.matches("owe-incomplete view=424242").count(),
+        2,
+        "the diagnostics env var prints both owe-incomplete lines: {stderr:?}"
+    );
+}
+
 /// The end-of-capture flush files a file-changed learned pin
 /// immediately instead of requeueing: past the boundary there is no
 /// later tick, so a retry would vanish silently.

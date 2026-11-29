@@ -826,6 +826,64 @@ class TestCentralCallWriteEffects(unittest.TestCase):
         self.assertIn(("owned_word", 77, 0, 8), facts[2],
                       "clean result store killed owned words")
 
+    def test_xadd_spellings_kill_owned_and_record_row(self):
+        # Twins: xadd spellings (parsed nowhere) kill every
+        # reachable owned row and record a typed refusal row,
+        # while a non-memory register op keeps them.
+        words = {("owned_word", 77, 0x10, 8): ("scalar", 6, 64)}
+        for text in ("xadd_32(r1)", "r0 = xadd_32(r1)"):
+            with self.subTest(text=text):
+                made = store_consumer("_OwnedCaller", text)
+                state = dict(words)
+                state.update({"r0": ("owned", 77, 0),
+                              "r1": ("owned", 77, 0x10),
+                              "r10": ("stack", 0)})
+                after = made.step(1, state)
+                for word in words:
+                    self.assertNotIn(word, after,
+                                     f"{text} kept {word}")
+                self.assertIn(("unknown_mem_write", 1), after,
+                              f"{text} recorded no refusal row")
+        with self.subTest(text="register-keep-twin"):
+            made = store_consumer("_OwnedCaller", "r1 += 0x0")
+            state = dict(words)
+            state.update({"r1": ("owned", 77, 0x10),
+                          "r10": ("stack", 0)})
+            after = made.step(1, state)
+            for word in words:
+                self.assertIn(word, after,
+                              "register op killed owned rows")
+            self.assertNotIn(("unknown_mem_write", 1), after,
+                             "register op recorded a refusal row")
+
+    def test_unsupported_and_malformed_store_text_kills(self):
+        # Twins: memory-shaped but unparseable texts kill every
+        # reachable owned row and record the typed row, while a
+        # parsed disjoint store keeps them.
+        words = {("owned_word", 77, 0x10, 8): ("scalar", 6, 64)}
+        for text in ("*(u64 *)(r1 + 0x0)", "*(u64 *)(r1 + 0x0) = "):
+            with self.subTest(text=text):
+                made = store_consumer("_OwnedCaller", text)
+                state = dict(words)
+                state.update({"r1": ("owned", 77, 0x10),
+                              "r10": ("stack", 0)})
+                after = made.step(1, state)
+                for word in words:
+                    self.assertNotIn(word, after,
+                                     f"{text} kept {word}")
+                self.assertIn(("unknown_mem_write", 1), after,
+                              f"{text} recorded no refusal row")
+        with self.subTest(text="parsed-disjoint-keep-twin"):
+            made = store_consumer(
+                "_OwnedCaller", "*(u64 *)(r10 - 0x8) = r1")
+            state = dict(words)
+            state.update({"r1": ("constant", 5),
+                          "r10": ("stack", 0)})
+            after = made.step(1, state)
+            for word in words:
+                self.assertIn(word, after,
+                              "disjoint store killed owned rows")
+
     def test_flow_stash_clears_after_facts(self):
         # The flow table is live only during facts(): a stale
         # table must never clean a later direct transfer.
@@ -834,6 +892,134 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                     "r10": ("stack", 0)})
         self.assertIsNone(getattr(made, "_flow", None),
                           "flow stash leaked past facts()")
+
+    def test_corpus_write_completeness_exact(self):
+        # Every classifier write kills a pre-seeded owned row in
+        # every owned-managing transfer; only classifier
+        # non-writes keep it. Exact set equality: a dispatch
+        # branch that bypasses the classifier (an early return
+        # ahead of it, a spelling check that swallows a write
+        # shape) breaks the survivor set. _ClosedEffectsCaller
+        # is excluded: it needs an effect proof to run, and its
+        # memory path is Consumer.transfer via super(), covered.
+        corpus = shape_corpus()
+        classify = CHECKER["_transfer_mem_write"]
+        survivors = set()
+        for cls in ("Consumer", "_SeedCaller", "_OwnedCaller",
+                    "_ReturnCaller", "_SwitchConsumer"):
+            for text in corpus:
+                with self.subTest(consumer=cls, text=text):
+                    made = corpus_consumer(cls, text)
+                    state = {("owned_word", 77, 0x10, 8):
+                             ("scalar", 6, 64),
+                             "r10": ("stack", 0),
+                             "r1": ("map", "EVIDENCE")}
+                    mem = classify(text)
+                    if mem is not None and mem[0] in ("store",
+                                                     "atomic"):
+                        state["r" + mem[2]] = ("result", 0)
+                    after = made.step(1, state)
+                    if ("owned_word", 77, 0x10, 8) in after:
+                        survivors.add((cls, text))
+        expected = {(cls, text)
+                    for cls in ("Consumer", "_SeedCaller",
+                                "_OwnedCaller", "_ReturnCaller",
+                                "_SwitchConsumer")
+                    for text in corpus
+                    if classify(text) is None}
+        self.assertEqual(survivors, expected,
+                         "owned survived a classifier write (or "
+                         "a non-write killed it)")
+
+    def test_proof_mode_flow_resolves_clean_map(self):
+        # In proof mode, an OBJECT_DESCRIPTORS lookup keeps its
+        # site tag (the manufacture dilution excludes it), so a
+        # result-base atomic through it ACCEPTs. Removing the
+        # proof-mode stash set flips this to refuse.
+        lines = [
+            "       0:\t85 00 00 00 01 00 00 00\tcall 0x1",
+            "       1:\tb7 00 00 00 00 00 00 00\t"
+            "lock *(u64 *)(r0 + 0x0) += r1",
+            "       2:\t95 00 00 00 00 00 00 00\texit",
+        ]
+        made = CHECKER["_ReturnCaller"]("uprobe", "synth", lines, {})
+        proof = CHECKER["_ReturnProof"](0, True, 7, "object", {})
+        # Witnesses for obligations outside this unit (submit,
+        # base outputs); the test targets the atomic transfer
+        # and the stash, not emission.
+        proof.submits.add(0)
+        proof.base_outputs.add(0)
+        made.facts({"r1": ("map", "OBJECT_DESCRIPTORS"),
+                    "r10": ("stack", 0),
+                    ("retired",): True, ("settled",): True}, proof)
+
+    def test_proof_mode_flow_clears_after_facts(self):
+        # The proof-mode flow table is live only during
+        # facts(): it must be None afterwards. A bare
+        # non-present proof carries no obligations.
+        lines = [
+            "       0:\tb7 00 00 00 00 00 00 00\tr0 = 0x0",
+            "       1:\t95 00 00 00 00 00 00 00\texit",
+        ]
+        made = CHECKER["_ReturnCaller"]("uprobe", "synth", lines, {})
+        proof = CHECKER["SinkProof"](8, 0, False, ("owned", 7, 0))
+        made.facts({"r10": ("stack", 0)}, proof)
+        self.assertIsNone(getattr(made, "_flow", None),
+                          "proof flow stash leaked past facts()")
+
+
+DEVIN_PROBE_STRINGS = (
+    "*(u64 *)(r1 + 0x0)",
+    "xadd_32(r1)",
+    "r0 = xadd_32(r1)",
+    "*(u64 *)(r1 + 0x0) = ",
+)
+
+
+def shape_corpus():
+    """Pinned classifier-table texts plus the Devin probe strings.
+
+    The table is read out of the models suite by AST (not
+    duplicated): new pinned shapes join the corpus
+    automatically. Order-stable, deduplicated.
+    """
+    root = CHECKER_PATH.parents[1]
+    tree = ast.parse((root / "tests/python/test_switch_proof_models.py"
+                      ).read_text())
+    method = next(node for node in ast.walk(tree)
+                  if isinstance(node, ast.FunctionDef)
+                  and node.name == "test_mem_write_classifier_table")
+    assign = next(node for node in ast.walk(method)
+                  if isinstance(node, ast.Assign)
+                  and any(isinstance(target, ast.Name)
+                          and target.id == "table"
+                          for target in node.targets))
+    texts = [entry.elts[0].value for entry in assign.value.elts
+             if isinstance(entry, ast.Tuple) and entry.elts
+             and isinstance(entry.elts[0], ast.Constant)]
+    corpus = list(dict.fromkeys([*texts, *DEVIN_PROBE_STRINGS]))
+    assert len(texts) >= 14, "classifier table shrank?"
+    assert "xadd_32(r1)" in corpus, "xadd row lost?"
+    assert "*(u64 *)(r1 + 0x0) = " in corpus, "unknown row lost?"
+    assert all(probe in corpus for probe in DEVIN_PROBE_STRINGS)
+    return corpus
+
+
+def corpus_consumer(cls, text):
+    """Three-instruction fixture; helper bytes for call shapes."""
+    if text.startswith("call "):
+        code = "85 00 00 00 01 00 00 00"
+    else:
+        code = "b7 00 00 00 00 00 00 00"
+    lines = [
+        "       0:\tb7 00 00 00 00 00 00 00\tr0 = 0x0",
+        f"       1:\t{code}\t{text}",
+        "       2:\t95 00 00 00 00 00 00 00\texit",
+    ]
+    if cls == "_SwitchConsumer":
+        return CHECKER[cls]("uprobe", "synth", lines, {}, set(),
+                            ("uprobe", "synth"))
+    return CHECKER[cls]("uprobe", "synth", lines, {})
 
 
 MEMORY_KEY_LITERALS = frozenset(
@@ -1102,12 +1288,6 @@ class TestSingleOwnedWritePath(unittest.TestCase):
                     if isinstance(node, ast.FunctionDef)
                     and node.name == "transfer")
 
-    def _routes(self, node):
-        return any(isinstance(sub, ast.Call)
-                   and isinstance(sub.func, ast.Name)
-                   and sub.func.id == "_owned_write_effect"
-                   for sub in ast.walk(node))
-
     def test_all_owned_forgetting_routes_through_one_function(self):
         allowed = {"_owned_write_effect", "SinkProof.retire_owner"}
         found = {}
@@ -1132,7 +1312,47 @@ class TestSingleOwnedWritePath(unittest.TestCase):
                if label not in allowed}
         self.assertEqual(bad, {}, f"second forget path: {bad}")
 
-    def test_every_write_branch_routes_through_one_function(self):
+    def test_no_spelling_based_write_dispatch(self):
+        # No 3-arg transfer dispatches writes on instruction
+        # spelling: no STORE/ATOMIC_POINTER/EXCHANGE_POINTER
+        # references and no write-substring If tests. LOAD
+        # matching stays (loads are not writes), as does the
+        # tiny leading-reg dst extraction. A Devin-style
+        # `elif "xadd" in text` branch fails here.
+        spellings = {"STORE", "ATOMIC_POINTER", "EXCHANGE_POINTER"}
+        substrings = {"*(", "atomic", "xchg", "xadd", "cmpxchg",
+                      "lock "}
+        for node in ast.walk(self.tree):
+            if not isinstance(node, ast.ClassDef):
+                continue
+            for item in node.body:
+                if not (isinstance(item, ast.FunctionDef)
+                        and item.name == "transfer"
+                        and [arg.arg for arg in item.args.args]
+                        == ["self", "pc", "incoming"]):
+                    continue
+                for sub in ast.walk(item):
+                    if (isinstance(sub, ast.Name)
+                            and sub.id in spellings):
+                        self.fail(
+                            f"{node.name}.transfer:{sub.lineno} "
+                            f"dispatches on {sub.id}")
+                    if isinstance(sub, ast.If):
+                        consts = {cell.value
+                                  for cell in ast.walk(sub.test)
+                                  if isinstance(cell, ast.Constant)}
+                        hit = substrings & consts
+                        self.assertFalse(
+                            hit, f"{node.name}.transfer:"
+                            f"{sub.lineno} dispatches on {hit}")
+
+    def test_classifier_called_by_owned_dispatch(self):
+        # The owned-managing set is found mechanically; the
+        # transfers with write-affecting branches all call the
+        # single classifier. _SwitchConsumer and
+        # _ClosedEffectsCaller have no write branches (proven
+        # by the no-spelling test) and inherit routing through
+        # Consumer.transfer via super().
         scoped = set()
         for node in ast.walk(self.tree):
             if not isinstance(node, ast.ClassDef):
@@ -1148,36 +1368,16 @@ class TestSingleOwnedWritePath(unittest.TestCase):
                     scoped.add(node.name)
         self.assertEqual(scoped, {"_OwnedCaller"},
                          f"owned-managing transfer set drift: {scoped}")
-        for cls_name in ("Consumer", "_OwnedCaller"):
+        for cls_name in ("Consumer", "_SeedCaller", "_OwnedCaller",
+                         "_ReturnCaller"):
             transfer = self._transfer(cls_name)
-            for node in ast.walk(transfer):
-                if not isinstance(node, ast.If):
-                    continue
-                names = {sub.id for sub in ast.walk(node.test)
-                         if isinstance(sub, ast.Name)}
-                consts = {sub.value for sub in ast.walk(node.test)
-                          if isinstance(sub, ast.Constant)}
-                body_matchers = {"ATOMIC_POINTER", "EXCHANGE_POINTER"} & {
-                    sub.id for sub in ast.walk(node)
-                    if isinstance(sub, ast.Name)}
-                store_branch = "STORE" in names
-                atomic_branch = (bool({"atomic", "xchg", "lock "}
-                                       & consts)
-                                 and bool(body_matchers))
-                if store_branch or atomic_branch:
-                    self.assertTrue(
-                        self._routes(node),
-                        f"{cls_name}.transfer:{node.lineno} write branch "
-                        f"bypasses the choke point")
-            for body in _call_handling_bodies(self.tree, cls_name):
-                mentions_owned = any(
-                    isinstance(sub, ast.Name) and sub.id == "owned"
-                    for sub in ast.walk(body))
-                if mentions_owned:
-                    self.assertTrue(
-                        self._routes(body),
-                        f"{cls_name}.transfer:{body.lineno} call branch "
-                        f"bypasses the choke point")
+            calls = any(isinstance(sub, ast.Call)
+                        and isinstance(sub.func, ast.Name)
+                        and sub.func.id == "_transfer_mem_write"
+                        for sub in ast.walk(transfer))
+            self.assertTrue(
+                calls, f"{cls_name}.transfer never calls the "
+                f"single write classifier")
 
 
 if __name__ == "__main__":

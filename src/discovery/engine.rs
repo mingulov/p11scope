@@ -1505,6 +1505,19 @@ pub struct Engine {
     /// Consumed on use. Drives view-to-scan race coverage deterministically.
     #[cfg(test)]
     kill_pid_before_loader_scan_for_test: Option<u32>,
+    /// Test-only: replace the next validated scan's counters with these
+    /// (models partial evidence collected before a hard mid-scan failure).
+    /// Consumed on use; pairs with `fail_loader_scan_result_for_test`.
+    #[cfg(test)]
+    inject_loader_scan_counters_for_test: Option<DiscoveryCounters>,
+    /// Test-only: fail the next validated scan's result after it ran
+    /// (models a hard mid-scan failure with partial evidence already
+    /// collected). Consumed on use.
+    #[cfg(test)]
+    fail_loader_scan_result_for_test: bool,
+    /// Replaces the injected scan-result failure's text when set.
+    #[cfg(test)]
+    fail_loader_scan_result_reason_for_test: Option<&'static str>,
     /// Test-only one-shot: SIGKILL this pid and reap it immediately
     /// before the next loader re-pin runs (after revalidation), modelling
     /// a member that exits between the revalidation check and the re-pin.
@@ -1524,6 +1537,10 @@ pub struct Engine {
     /// re-proof fails, driving the `Err` skip-recording branch past it.
     #[cfg(test)]
     fail_next_loader_arm_authority: bool,
+    /// Replaces the injected authority failure's text when set (fail-closed
+    /// coverage for resource/internal authority errors).
+    #[cfg(test)]
+    fail_next_loader_arm_authority_reason_for_test: Option<&'static str>,
     /// Scripted pin-probe answers, consumed in order by the next matching
     /// probe. Test-only: live pins re-observe the kernel on every call, so
     /// a race between two reads (exit proof, then observation failure)
@@ -15552,6 +15569,12 @@ impl Engine {
             #[cfg(test)]
             kill_pid_before_loader_scan_for_test: None,
             #[cfg(test)]
+            inject_loader_scan_counters_for_test: None,
+            #[cfg(test)]
+            fail_loader_scan_result_for_test: false,
+            #[cfg(test)]
+            fail_loader_scan_result_reason_for_test: None,
+            #[cfg(test)]
             kill_pid_between_revalidate_and_repin_for_test: None,
             #[cfg(test)]
             loader_record_scan_teardown_remaining_for_test: None,
@@ -15559,6 +15582,8 @@ impl Engine {
             loader_force_record_scan_incomplete: false,
             #[cfg(test)]
             fail_next_loader_arm_authority: false,
+            #[cfg(test)]
+            fail_next_loader_arm_authority_reason_for_test: None,
             #[cfg(test)]
             pin_probe_script: RefCell::new(VecDeque::new()),
             #[cfg(test)]
@@ -24134,16 +24159,22 @@ impl Engine {
                     continue;
                 }
                 // Re-proof failed (notably a transient interpreter open that
-                // exhausted its bounded retries): a named gap, never silence.
-                Err(error) => {
+                // exhausted its bounded retries): classified at the helper,
+                // so per-process failures file the named gap and only
+                // observer-wide failures end the capture.
+                Err(LoaderStepError::PerProcess(gap)) => {
                     self.mark_partial(
                         "post-arm provider discovery",
                         &format!(
-                            "the one-shot loader-arm catch-up scan was skipped during authority re-proof: {error:#}"
+                            "the one-shot loader-arm catch-up scan was skipped during authority re-proof: {}",
+                            gap.detail()
                         ),
                     );
                     self.pending_loader_arm_scans.remove(&key);
                     continue;
+                }
+                Err(LoaderStepError::Fatal(fatal)) => {
+                    return Err(fatal);
                 }
             };
             self.pending_loader_arm_scans.remove(&key);
@@ -24162,13 +24193,16 @@ impl Engine {
                 None,
             ) {
                 Ok(outcome) => outcome,
-                Err(LoaderStepError::PerProcess { step, detail }) => {
+                Err(LoaderStepError::PerProcess(gap)) => {
                     // Post-scan step failure (pin/apply; scan failures are
                     // absorbed inside with the same gap): counted catch-up
-                    // gap, never fatal. The step rides on diagnostics.
+                    // gap, never fatal. The site rides on diagnostics.
                     if crate::run::capture_diagnostics_on() {
                         eprintln!(
-                            "p11scope: loader catch-up {step:?} failed (counted gap): {detail}"
+                            "p11scope: loader catch-up {:?}/{:?} failed (counted gap): {}",
+                            gap.step(),
+                            gap.helper(),
+                            gap.detail()
                         );
                     }
                     self.mark_partial(
@@ -24202,10 +24236,18 @@ impl Engine {
         &mut self,
         position: usize,
         key: PendingLoaderScanKey,
-    ) -> Result<Option<LoaderAuthority>> {
+    ) -> Result<Option<LoaderAuthority>, LoaderStepError> {
         #[cfg(test)]
         if std::mem::take(&mut self.fail_next_loader_arm_authority) {
-            return Err(anyhow!("test-forced loader arm authority failure"));
+            let reason = self
+                .fail_next_loader_arm_authority_reason_for_test
+                .take()
+                .unwrap_or("test-forced loader arm authority failure");
+            return Err(classify_loader_step_error(
+                LoaderStep::Pin,
+                LoaderHelper::PinRevalidate,
+                reason.to_string(),
+            ));
         }
         let Some(context) = self.loader_registry.context(key.context) else {
             return Ok(None);
@@ -24223,7 +24265,15 @@ impl Engine {
         let Some(mapping) = spec.mapping.as_ref() else {
             return Ok(None);
         };
-        let Some(locator) = Self::loader_locator(&self.views[position], &mut self.budget)? else {
+        let locator =
+            Self::loader_locator(&self.views[position], &mut self.budget).map_err(|error| {
+                classify_loader_step_error(
+                    LoaderStep::Pin,
+                    LoaderHelper::PinRevalidate,
+                    format!("{error:#}"),
+                )
+            })?;
+        let Some(locator) = locator else {
             return Ok(None);
         };
         let pin_key = self.pinned.summary(spec.loader).map(|loader| loader.key);
@@ -24366,6 +24416,32 @@ impl Engine {
         }
     }
 
+    /// Test-only scan fault injection (fix3): replaces the just-run scan's
+    /// counters and/or result with scripted values, modelling a hard
+    /// mid-scan failure after partial evidence was collected. Consumed on
+    /// use; inactive unless a test arms it.
+    #[cfg(test)]
+    fn inject_scan_fault_for_test(
+        &mut self,
+        mut scan_result: Result<(Vec<ScannedModule>, PinnedObjects, bool)>,
+        mut scan_counters: DiscoveryCounters,
+    ) -> (
+        Result<(Vec<ScannedModule>, PinnedObjects, bool)>,
+        DiscoveryCounters,
+    ) {
+        if let Some(counters) = self.inject_loader_scan_counters_for_test.take() {
+            scan_counters = counters;
+        }
+        if std::mem::take(&mut self.fail_loader_scan_result_for_test) {
+            let reason = self
+                .fail_loader_scan_result_reason_for_test
+                .take()
+                .unwrap_or("test-forced loader scan-result failure");
+            scan_result = Err(anyhow!("{reason}"));
+        }
+        (scan_result, scan_counters)
+    }
+
     /// Loader transaction choke (fix2): every fallible step routes through
     /// [`classify_loader_step_error`]. Per-process failures return
     /// `Err(LoaderStepError::PerProcess)` for the caller to file as that
@@ -24430,6 +24506,9 @@ impl Engine {
                 Filing::Acquire(&mut self.handle_table, DeferredReason::Live),
             ),
         };
+        #[cfg(test)]
+        let (scan_result, scan_counters) =
+            self.inject_scan_fault_for_test(scan_result, scan_counters);
         // 6.14 Option B: learn the scanned generation's executable path.
         elf_needed::learn_view_exe(&mut self.extensive, &self.views[position]);
         self.deep_scans = self.deep_scans.saturating_add(1);
@@ -24448,16 +24527,41 @@ impl Engine {
         #[cfg(test)]
         let record_path_scan = catchup_authority.is_none();
         if let Some(expected) = catchup_authority {
+            // Proven exit before scan settlement stays the silent ordinary
+            // end (no counters kept: retirement owns exit accounting, and
+            // filing discoveries for a gone process would misattribute).
             if self.original_exited(self.views[position].id()) {
                 return Ok(DiscoveryRecordOutcome::applied(false, true));
             }
-            if scan_result.is_err()
-                || scan_result.as_ref().is_ok_and(|(_, _, complete)| !complete)
+            // A hard scan error classifies before settlement (Devin fix2
+            // #1): per-process failures gap via the service exactly as
+            // before, observer/internal failures propagate typed. Counters
+            // absorb FIRST: partial evidence already collected is kept and
+            // recorded; the gap covers only the rest.
+            if let Err(error) = &scan_result {
+                let skipped = self.absorb_scan_counters(scan_counters);
+                for skip in skipped {
+                    self.mark_partial(&skip.subject, &skip.reason);
+                }
+                return Err(classify_loader_step_error(
+                    LoaderStep::Scan,
+                    LoaderHelper::TargetRead,
+                    format!("{error:#}"),
+                ));
+            }
+            if scan_result.as_ref().is_ok_and(|(_, _, complete)| !complete)
                 || self.budget.stopped_now().is_some()
                 || self.frame_work_exhausted()
                 || self.cancellation_requested()
                 || session.mutation_stopped()
             {
+                // Incomplete/deferred scan: the scan ran, so its counters
+                // settle first (kept evidence); the gap covers only the
+                // unfinished rest.
+                let skipped = self.absorb_scan_counters(scan_counters);
+                for skip in skipped {
+                    self.mark_partial(&skip.subject, &skip.reason);
+                }
                 self.mark_partial(
                     "post-arm provider discovery",
                     "the one-shot loader-arm catch-up scan did not complete",
@@ -24473,14 +24577,37 @@ impl Engine {
                 return Ok(DiscoveryRecordOutcome::applied(false, true));
             }
             if self.budget.stopped_now().is_some() || self.frame_work_exhausted() {
+                // Same absorb-first rule: the scan ran, so its counters
+                // settle before the deferral gap.
+                let skipped = self.absorb_scan_counters(scan_counters);
+                for skip in skipped {
+                    self.mark_partial(&skip.subject, &skip.reason);
+                }
                 self.mark_partial(
                     "post-arm provider discovery",
                     "the one-shot loader-arm catch-up scan did not complete",
                 );
                 return Ok(DiscoveryRecordOutcome::applied(false, false));
             }
-            if !current.is_ok_and(|current| current.as_ref() == Some(&expected)) {
-                return Ok(DiscoveryRecordOutcome::applied(false, true));
+            match current {
+                Ok(current) if current.as_ref() == Some(&expected) => {}
+                // Authority mismatch stays silent: superseded work is
+                // discarded by design (the superseding pass redoes it).
+                Ok(_) => {
+                    return Ok(DiscoveryRecordOutcome::applied(false, true));
+                }
+                Err(per_process @ LoaderStepError::PerProcess(_)) => {
+                    // Post-scan re-proof failed for one process: the scan
+                    // ran, so its counters settle first (kept evidence);
+                    // the unconfirmed scan propagates typed to the service
+                    // gap, never silent loss.
+                    let skipped = self.absorb_scan_counters(scan_counters);
+                    for skip in skipped {
+                        self.mark_partial(&skip.subject, &skip.reason);
+                    }
+                    return Err(per_process);
+                }
+                Err(fatal @ LoaderStepError::Fatal(_)) => return Err(fatal),
             }
         }
         let mut skipped = self.absorb_scan_counters(scan_counters);
@@ -25116,7 +25243,7 @@ impl Engine {
                     changed |= outcome.changed();
                     required_complete &= outcome.required_complete();
                 }
-                Err(LoaderStepError::PerProcess { step, detail }) => {
+                Err(LoaderStepError::PerProcess(gap)) => {
                     // A fallback that failed after its process provably
                     // exited: the exit ended the loader observation the scan
                     // belonged to, so the unresolved scan is a counted
@@ -25131,7 +25258,7 @@ impl Engine {
                     let reason = if self.original_exited(key.view) {
                         PerProcessGapReason::Exited
                     } else {
-                        PerProcessGapReason::for_unproven(step)
+                        PerProcessGapReason::for_unproven(gap.step())
                     };
                     match reason {
                         PerProcessGapReason::Exited => {
@@ -25142,7 +25269,10 @@ impl Engine {
                         _ => {
                             if crate::run::capture_diagnostics_on() {
                                 eprintln!(
-                                    "p11scope: deferred loader scan failed (counted loss, {reason:?}): {detail}"
+                                    "p11scope: deferred loader scan failed (counted loss, {reason:?}, {:?}/{:?}): {}",
+                                    gap.step(),
+                                    gap.helper(),
+                                    gap.detail()
                                 );
                             }
                             self.record_pending_loader_scan_loss(
@@ -27856,7 +27986,7 @@ impl Engine {
                     }
                     Ok(outcome)
                 }
-                Err(per_process @ LoaderStepError::PerProcess { .. }) => {
+                Err(per_process @ LoaderStepError::PerProcess(_)) => {
                     // The deferred key settles here (exit-only on proven
                     // exit, loss otherwise); the record itself propagates
                     // typed to the batch record arm, which owns the
@@ -27924,7 +28054,7 @@ impl Engine {
                     }
                     Ok(outcome)
                 }
-                Err(per_process @ LoaderStepError::PerProcess { .. }) => {
+                Err(per_process @ LoaderStepError::PerProcess(_)) => {
                     if resolving_pending {
                         // A zero-state scan that failed after its process
                         // provably ended counts exit-only, but the

@@ -38,7 +38,8 @@ use crate::discovery::identity::{
 };
 use crate::discovery::loader::{LoaderContextId, LoaderContextSpec, LoaderRegistry};
 use crate::discovery::loader_outcome::{
-    LoaderHelper, LoaderStep, LoaderStepError, PerProcessGapReason, classify_loader_step_error,
+    AuthorityMismatch, AuthorityOutcome, LoaderHelper, LoaderStep, LoaderStepError,
+    PerProcessGapReason, classify_loader_step_error,
 };
 use crate::discovery::noise::DiscoveryNoiseAggregator;
 use crate::discovery::refresh_queue::{
@@ -474,6 +475,14 @@ pub struct Engine {
     manifests: Vec<Manifest>,
     manifest_ordinals: Vec<u32>,
     counters: DiscoveryCounters,
+    /// Unsealed scan evidence: the just-run validated scan's counters,
+    /// stashed until absorbed. Success paths absorb (which clears this);
+    /// silent-discard paths clear it explicitly; fatal paths leave it for
+    /// the one seal point (`seal_inflight_scan_counters`, called only from
+    /// the capture-failure settlement). Single-threaded and never nested:
+    /// only `process_validated_loader_scan` stores, and it never overlaps
+    /// another scan.
+    inflight_scan_counters: Option<DiscoveryCounters>,
     identity_mismatches: usize,
     scan_inputs: BTreeMap<ProcessViewId, ScanInput>,
     manifest_inputs: Vec<ManifestInput>,
@@ -1542,6 +1551,14 @@ pub struct Engine {
     /// coverage for resource/internal authority errors).
     #[cfg(test)]
     fail_next_loader_arm_authority_reason_for_test: Option<&'static str>,
+    /// Test-only: fail the authority pin-revalidation check with an fstat
+    /// error instead of reading pins (covers the validation-error arm).
+    #[cfg(test)]
+    fail_authority_pins_for_test: bool,
+    /// Test-only: fail the authority interpreter-snapshot read instead of
+    /// stating the held file (covers the validation-error arm).
+    #[cfg(test)]
+    fail_authority_snapshot_for_test: bool,
     /// Scripted pin-probe answers, consumed in order by the next matching
     /// probe. Test-only: live pins re-observe the kernel on every call, so
     /// a race between two reads (exit proof, then observation failure)
@@ -15291,6 +15308,7 @@ impl Engine {
             manifests: Vec::new(),
             manifest_ordinals: Vec::new(),
             counters: DiscoveryCounters::default(),
+            inflight_scan_counters: None,
             identity_mismatches: 0,
             scan_inputs: BTreeMap::new(),
             manifest_inputs: Vec::new(),
@@ -15599,6 +15617,10 @@ impl Engine {
             fail_next_loader_arm_authority: false,
             #[cfg(test)]
             fail_next_loader_arm_authority_reason_for_test: None,
+            #[cfg(test)]
+            fail_authority_pins_for_test: false,
+            #[cfg(test)]
+            fail_authority_snapshot_for_test: false,
             #[cfg(test)]
             pin_probe_script: RefCell::new(VecDeque::new()),
             #[cfg(test)]
@@ -19720,6 +19742,9 @@ impl Engine {
     }
 
     fn absorb_scan_counters(&mut self, counters: DiscoveryCounters) -> Vec<Skipped> {
+        // Absorbing settles the in-flight stash with it: every success path
+        // funnels through here, so a later fatal can never seal stale rows.
+        self.inflight_scan_counters = None;
         self.counters.scan_unavailable =
             self.counters.scan_unavailable.or(counters.scan_unavailable);
         self.counters.scan_ms = self.counters.scan_ms.saturating_add(counters.scan_ms);
@@ -19736,6 +19761,22 @@ impl Engine {
             }
         }
         counters.object_skips
+    }
+
+    /// Seal unsealed scan evidence into the sealed stores (fix4 item 2):
+    /// the ONE place fatal paths seal through. Drains the in-flight stash
+    /// (telemetry merged, skip rows filed) and is idempotent: a second
+    /// call, or a call with nothing pending, is a no-op. Called only from
+    /// the capture-failure settlement (pinned by the mechanical test); no
+    /// per-process site seals a fatal on its own.
+    pub(crate) fn seal_inflight_scan_counters(&mut self) {
+        let Some(counters) = self.inflight_scan_counters.take() else {
+            return;
+        };
+        let skipped = self.absorb_scan_counters(counters);
+        for skip in skipped {
+            self.mark_partial(&skip.subject, &skip.reason);
+        }
     }
 
     /// Merges a watch scan's counters without dirtying publication:
@@ -24187,30 +24228,28 @@ impl Engine {
                 self.pending_loader_arm_scans.remove(&key);
                 continue;
             }
-            let authority = self.loader_arm_scan_authority(position, key);
-            // No memory scan started: keep the exact key when preparation
-            // alone spent this opportunity, without renewing its budget.
-            if self.frame_work_exhausted()
-                || self.budget.stopped_now().is_some()
-                || self.cancellation_requested()
-                || session.mutation_stopped()
-            {
-                complete = false;
-                break;
-            }
-            let authority = match authority {
-                Ok(Some(authority)) => authority,
-                // Obsolete identity (absent, tombstoned, mismatched,
-                // remapped): nothing to scan, silent as before.
-                Ok(None) => {
+            // The proof settles before any deferral check: a failed proof is
+            // decided here (never dropped by a later break), and a fatal
+            // proof ends the capture even when the frame is spent.
+            let authority = match self.loader_arm_scan_authority(position, key) {
+                AuthorityOutcome::Proven(authority) => authority,
+                // Named mismatch (absent, tombstoned, changed, unproven
+                // binding): nothing to scan, silent as before; the proof
+                // rides on diagnostics for triage.
+                AuthorityOutcome::Mismatch(proof) => {
+                    if crate::run::capture_diagnostics_on() {
+                        eprintln!(
+                            "p11scope: loader catch-up authority mismatch ({proof:?}); scan skipped"
+                        );
+                    }
                     self.pending_loader_arm_scans.remove(&key);
                     continue;
                 }
                 // Re-proof failed (notably a transient interpreter open that
-                // exhausted its bounded retries): classified at the helper,
-                // so per-process failures file the named gap and only
-                // observer-wide failures end the capture.
-                Err(LoaderStepError::PerProcess(gap)) => {
+                // exhausted its bounded retries): per-process failures file
+                // the named gap and only observer-wide failures end the
+                // capture.
+                AuthorityOutcome::Failed(LoaderStepError::PerProcess(gap)) => {
                     self.mark_partial(
                         "post-arm provider discovery",
                         &format!(
@@ -24221,10 +24260,20 @@ impl Engine {
                     self.pending_loader_arm_scans.remove(&key);
                     continue;
                 }
-                Err(LoaderStepError::Fatal(fatal)) => {
+                AuthorityOutcome::Failed(LoaderStepError::Fatal(fatal)) => {
                     return Err(fatal);
                 }
             };
+            // No memory scan started: keep the exact key when preparation
+            // alone spent this opportunity, without renewing its budget.
+            if self.frame_work_exhausted()
+                || self.budget.stopped_now().is_some()
+                || self.cancellation_requested()
+                || session.mutation_stopped()
+            {
+                complete = false;
+                break;
+            }
             self.pending_loader_arm_scans.remove(&key);
             self.unpaused_loader_views.insert(key.view);
             let outcome = match self.process_validated_loader_scan(
@@ -24284,45 +24333,73 @@ impl Engine {
         &mut self,
         position: usize,
         key: PendingLoaderScanKey,
-    ) -> Result<Option<LoaderAuthority>, LoaderStepError> {
+    ) -> AuthorityOutcome<LoaderAuthority> {
         #[cfg(test)]
         if std::mem::take(&mut self.fail_next_loader_arm_authority) {
             let reason = self
                 .fail_next_loader_arm_authority_reason_for_test
                 .take()
                 .unwrap_or("test-forced loader arm authority failure");
-            return Err(classify_loader_step_error(
+            return AuthorityOutcome::Failed(classify_loader_step_error(
                 LoaderStep::Pin,
                 LoaderHelper::PinRevalidate,
                 reason.to_string(),
             ));
         }
         let Some(context) = self.loader_registry.context(key.context) else {
-            return Ok(None);
+            return AuthorityOutcome::Mismatch(AuthorityMismatch::NoContext);
         };
-        if context.spec.view != key.view
-            || self.views[position].id() != key.view
-            || !context.was_attached
-            || self.loader_registry.is_tombstoned(key.context)
-            || !self.views[position].still_the_same()
-            || !self.pinned.check_unchanged().unwrap_or(false)
-        {
-            return Ok(None);
+        if context.spec.view != key.view || self.views[position].id() != key.view {
+            return AuthorityOutcome::Mismatch(AuthorityMismatch::ViewChanged);
+        }
+        if !context.was_attached {
+            return AuthorityOutcome::Mismatch(AuthorityMismatch::NotAttached);
+        }
+        if self.loader_registry.is_tombstoned(key.context) {
+            return AuthorityOutcome::Mismatch(AuthorityMismatch::Tombstoned);
+        }
+        if !self.views[position].still_the_same() {
+            return AuthorityOutcome::Mismatch(AuthorityMismatch::GenerationChanged);
+        }
+        #[cfg(test)]
+        let pins_unchanged = if std::mem::take(&mut self.fail_authority_pins_for_test) {
+            Err("injected fstat failure on held pin".to_string())
+        } else {
+            self.pinned.check_unchanged()
+        };
+        #[cfg(not(test))]
+        let pins_unchanged = self.pinned.check_unchanged();
+        match pins_unchanged {
+            Ok(true) => {}
+            Ok(false) => {
+                return AuthorityOutcome::Mismatch(AuthorityMismatch::PinsChanged);
+            }
+            Err(error) => {
+                // fstat on a HELD pin cannot fail from target behavior: the
+                // descriptor is open, so only observer-side failure explains
+                // it. Explicit observer-fatal, never a mismatch.
+                return AuthorityOutcome::Failed(LoaderStepError::Fatal(ObserverFatal::internal(
+                    "loader_arm_scan_authority",
+                    format!("fstat failed on held pin: {error}"),
+                )));
+            }
         }
         let spec = context.spec.clone();
         let Some(mapping) = spec.mapping.as_ref() else {
-            return Ok(None);
+            return AuthorityOutcome::Mismatch(AuthorityMismatch::NoMapping);
         };
-        let locator =
-            Self::loader_locator(&self.views[position], &mut self.budget).map_err(|error| {
-                classify_loader_step_error(
+        let locator = match Self::loader_locator(&self.views[position], &mut self.budget) {
+            Ok(Some(locator)) => locator,
+            Ok(None) => {
+                return AuthorityOutcome::Mismatch(AuthorityMismatch::NoInterpreter);
+            }
+            Err(error) => {
+                return AuthorityOutcome::Failed(classify_loader_step_error(
                     LoaderStep::Pin,
                     LoaderHelper::PinRevalidate,
                     format!("{error:#}"),
-                )
-            })?;
-        let Some(locator) = locator else {
-            return Ok(None);
+                ));
+            }
         };
         let pin_key = self.pinned.summary(spec.loader).map(|loader| loader.key);
         let loader_file = self.pinned.file_for(spec.loader);
@@ -24339,13 +24416,41 @@ impl Engine {
             }
             _ => false,
         };
-        let valid = keys_agree
-            && loader_file.is_some_and(|file| {
-                FileSnapshot::read(file).ok().as_ref() == Some(&locator.authority.interpreter_file)
-            })
-            && unique_mapping_for_offset(&locator.authority.loader_maps, spec.hook.file_offset)
-                .is_ok_and(|current| current == *mapping);
-        Ok(valid.then_some(locator.authority))
+        if !keys_agree {
+            return AuthorityOutcome::Mismatch(AuthorityMismatch::PinMismatch);
+        }
+        let Some(file) = loader_file else {
+            return AuthorityOutcome::Mismatch(AuthorityMismatch::PinMismatch);
+        };
+        #[cfg(test)]
+        let snapshot = if std::mem::take(&mut self.fail_authority_snapshot_for_test) {
+            Err("injected snapshot read failure on held file".to_string())
+        } else {
+            FileSnapshot::read(file)
+        };
+        #[cfg(not(test))]
+        let snapshot = FileSnapshot::read(file);
+        match snapshot {
+            Ok(snapshot) if snapshot == locator.authority.interpreter_file => {}
+            Ok(_) => {
+                return AuthorityOutcome::Mismatch(AuthorityMismatch::SnapshotMismatch);
+            }
+            Err(error) => {
+                // Same held-descriptor rule as the pin check above: only
+                // observer-side failure explains it.
+                return AuthorityOutcome::Failed(LoaderStepError::Fatal(ObserverFatal::internal(
+                    "loader_arm_scan_authority",
+                    format!("snapshot read failed on held file: {error}"),
+                )));
+            }
+        }
+        match unique_mapping_for_offset(&locator.authority.loader_maps, spec.hook.file_offset) {
+            Ok(current) if current == *mapping => {}
+            _ => {
+                return AuthorityOutcome::Mismatch(AuthorityMismatch::MappingAmbiguous);
+            }
+        }
+        AuthorityOutcome::Proven(locator.authority)
     }
 
     /// Classify one accepted loader record's scan for benign-hit
@@ -24513,6 +24618,32 @@ impl Engine {
         (scan_result, scan_counters)
     }
 
+    /// Settle one failed validated scan (shared by the catch-up and record
+    /// arms): classify first; per-process failures absorb-then-file the
+    /// already-collected counters (kept evidence) and return the gap, while
+    /// fatal failures propagate bare (the stash holds the counters for the
+    /// one seal point at the capture-failure settlement).
+    fn settle_scan_error(
+        &mut self,
+        error: &anyhow::Error,
+        scan_counters: DiscoveryCounters,
+    ) -> LoaderStepError {
+        match classify_loader_step_error(
+            LoaderStep::Scan,
+            LoaderHelper::ScanChannel,
+            format!("{error:#}"),
+        ) {
+            per_process @ LoaderStepError::PerProcess(_) => {
+                let skipped = self.absorb_scan_counters(scan_counters);
+                for skip in skipped {
+                    self.mark_partial(&skip.subject, &skip.reason);
+                }
+                per_process
+            }
+            fatal @ LoaderStepError::Fatal(_) => fatal,
+        }
+    }
+
     /// Loader transaction choke (fix2): every fallible step routes through
     /// [`classify_loader_step_error`]. Per-process failures return
     /// `Err(LoaderStepError::PerProcess)` for the caller to file as that
@@ -24540,7 +24671,7 @@ impl Engine {
             if std::mem::take(&mut self.fail_next_loader_memory_scan) {
                 return Err(classify_loader_step_error(
                     LoaderStep::Scan,
-                    LoaderHelper::TargetRead,
+                    LoaderHelper::ScanChannel,
                     "test-forced loader memory scan failure".to_string(),
                 ));
             }
@@ -24584,6 +24715,9 @@ impl Engine {
         #[cfg(test)]
         let (scan_result, scan_counters) =
             self.inject_scan_fault_for_test(scan_result, scan_counters);
+        // Stash for the fatal seal point (overwrites any older stash; every
+        // non-fatal exit below absorbs or clears it).
+        self.inflight_scan_counters = Some(scan_counters.clone());
         // 6.14 Option B: learn the scanned generation's executable path.
         elf_needed::learn_view_exe(&mut self.extensive, &self.views[position]);
         self.deep_scans = self.deep_scans.saturating_add(1);
@@ -24606,6 +24740,7 @@ impl Engine {
             // end (no counters kept: retirement owns exit accounting, and
             // filing discoveries for a gone process would misattribute).
             if self.original_exited(self.views[position].id()) {
+                self.inflight_scan_counters = None;
                 return Ok(DiscoveryRecordOutcome::applied(false, true));
             }
             // A hard scan error classifies before settlement (Devin fix2
@@ -24614,15 +24749,7 @@ impl Engine {
             // absorb FIRST: partial evidence already collected is kept and
             // recorded; the gap covers only the rest.
             if let Err(error) = &scan_result {
-                let skipped = self.absorb_scan_counters(scan_counters);
-                for skip in skipped {
-                    self.mark_partial(&skip.subject, &skip.reason);
-                }
-                return Err(classify_loader_step_error(
-                    LoaderStep::Scan,
-                    LoaderHelper::TargetRead,
-                    format!("{error:#}"),
-                ));
+                return Err(self.settle_scan_error(error, scan_counters));
             }
             if scan_result.as_ref().is_ok_and(|(_, _, complete)| !complete)
                 || self.budget.stopped_now().is_some()
@@ -24647,31 +24774,15 @@ impl Engine {
                 view: self.views[position].id(),
                 context: context_id,
             };
-            let current = self.loader_arm_scan_authority(position, key);
-            if self.original_exited(self.views[position].id()) {
-                return Ok(DiscoveryRecordOutcome::applied(false, true));
-            }
-            if self.budget.stopped_now().is_some() || self.frame_work_exhausted() {
-                // Same absorb-first rule: the scan ran, so its counters
-                // settle before the deferral gap.
-                let skipped = self.absorb_scan_counters(scan_counters);
-                for skip in skipped {
-                    self.mark_partial(&skip.subject, &skip.reason);
+            // The re-proof settles before the exit/budget checks: a fatal
+            // proof propagates even when the target exited or the frame is
+            // spent (observer failure is independent of both), and a failed
+            // proof is never dropped by an earlier return.
+            match self.loader_arm_scan_authority(position, key) {
+                AuthorityOutcome::Failed(fatal @ LoaderStepError::Fatal(_)) => {
+                    return Err(fatal);
                 }
-                self.mark_partial(
-                    "post-arm provider discovery",
-                    "the one-shot loader-arm catch-up scan did not complete",
-                );
-                return Ok(DiscoveryRecordOutcome::applied(false, false));
-            }
-            match current {
-                Ok(current) if current.as_ref() == Some(&expected) => {}
-                // Authority mismatch stays silent: superseded work is
-                // discarded by design (the superseding pass redoes it).
-                Ok(_) => {
-                    return Ok(DiscoveryRecordOutcome::applied(false, true));
-                }
-                Err(per_process @ LoaderStepError::PerProcess(_)) => {
+                AuthorityOutcome::Failed(per_process @ LoaderStepError::PerProcess(_)) => {
                     // Post-scan re-proof failed for one process: the scan
                     // ran, so its counters settle first (kept evidence);
                     // the unconfirmed scan propagates typed to the service
@@ -24682,23 +24793,60 @@ impl Engine {
                     }
                     return Err(per_process);
                 }
-                Err(fatal @ LoaderStepError::Fatal(_)) => return Err(fatal),
+                AuthorityOutcome::Mismatch(proof) => {
+                    // Superseded work is discarded by design (the
+                    // superseding pass redoes it); the proof rides on
+                    // diagnostics for triage.
+                    self.inflight_scan_counters = None;
+                    if crate::run::capture_diagnostics_on() {
+                        eprintln!(
+                            "p11scope: loader catch-up post-scan authority mismatch ({proof:?}); scan discarded"
+                        );
+                    }
+                    return Ok(DiscoveryRecordOutcome::applied(false, true));
+                }
+                AuthorityOutcome::Proven(current) => {
+                    if self.original_exited(self.views[position].id()) {
+                        // Proven exit after a proven re-proof stays the
+                        // silent ordinary end (no counters kept: retirement
+                        // owns exit accounting).
+                        self.inflight_scan_counters = None;
+                        return Ok(DiscoveryRecordOutcome::applied(false, true));
+                    }
+                    if self.budget.stopped_now().is_some() || self.frame_work_exhausted() {
+                        // Same absorb-first rule: the scan ran, so its
+                        // counters settle before the deferral gap.
+                        let skipped = self.absorb_scan_counters(scan_counters);
+                        for skip in skipped {
+                            self.mark_partial(&skip.subject, &skip.reason);
+                        }
+                        self.mark_partial(
+                            "post-arm provider discovery",
+                            "the one-shot loader-arm catch-up scan did not complete",
+                        );
+                        return Ok(DiscoveryRecordOutcome::applied(false, false));
+                    }
+                    if current != expected {
+                        // Stale proof (re-proof moved past the expected
+                        // authority): superseded, silent as a mismatch.
+                        self.inflight_scan_counters = None;
+                        if crate::run::capture_diagnostics_on() {
+                            eprintln!(
+                                "p11scope: loader catch-up post-scan authority stale; scan discarded"
+                            );
+                        }
+                        return Ok(DiscoveryRecordOutcome::applied(false, true));
+                    }
+                }
             }
         }
-        let mut skipped = self.absorb_scan_counters(scan_counters);
         let (mut found, fresh_pins, found_complete) = match scan_result {
             Ok(value) => value,
             Err(error) => {
-                for skip in skipped {
-                    self.mark_partial(&skip.subject, &skip.reason);
-                }
-                return Err(classify_loader_step_error(
-                    LoaderStep::Scan,
-                    LoaderHelper::TargetRead,
-                    format!("{error:#}"),
-                ));
+                return Err(self.settle_scan_error(&error, scan_counters));
             }
         };
+        let mut skipped = self.absorb_scan_counters(scan_counters);
         // Test-only: a one-shot incomplete verdict on the record path
         // (the catch-up path already fails closed above), so the
         // dispatch twin pins the live `found_complete` plumbing.

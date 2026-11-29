@@ -166,6 +166,11 @@ pub(crate) enum LoaderHelper {
     CandidateApply,
     /// Pin revalidation against the live target (re-open, identity compare).
     PinRevalidate,
+    /// The mixed scan_and_pin error channel: read, parse, pin and budget
+    /// failures arrive here untyped, so helper attribution is by marker
+    /// only and this honest catch-name rides on diagnostics instead of a
+    /// guessed mechanism.
+    ScanChannel,
 }
 
 /// Per-process failure vocabulary for the two complex helpers
@@ -228,7 +233,7 @@ const BUILD_APPLY_GAP_MARKERS: &[&str] = &[
 /// helper flows through here. Layer 1 (fatal): observer-resource
 /// exhaustion from any helper. Layer 2 (fatal): caller-bug mismatches.
 /// Layer 3: thin target-only helpers (`TargetRead`, `TargetParse`,
-/// `PinRevalidate`, `BudgetCharge`) gap by helper identity — they touch
+/// `PinRevalidate`, `BudgetCharge`, `ScanChannel`) gap by helper identity — they touch
 /// only target bytes, pure computation over them, or the per-process
 /// budget, so their failures are target interaction by construction. The
 /// two complex helpers (`CandidateBuild`, `CandidateApply`) gap only on
@@ -265,7 +270,8 @@ pub(crate) fn classify_loader_step_error(
         LoaderHelper::TargetRead
         | LoaderHelper::TargetParse
         | LoaderHelper::PinRevalidate
-        | LoaderHelper::BudgetCharge => LoaderStepError::PerProcess(PerProcessGap {
+        | LoaderHelper::BudgetCharge
+        | LoaderHelper::ScanChannel => LoaderStepError::PerProcess(PerProcessGap {
             step,
             helper,
             detail,
@@ -288,6 +294,58 @@ pub(crate) fn classify_loader_step_error(
             }
         }
     }
+}
+
+/// The one typed outcome of authority re-proof: either the armed loader
+/// was proven against the current target, the proof established a named
+/// mismatch (silence is deliberate there), or validation itself failed
+/// with a classified error. A validation error is NEVER a mismatch: each
+/// fallible check matches explicitly, so `unwrap_or(false)`/`.ok()`
+/// erasure cannot compile into this proof. Callers match all three arms
+/// (pinned by the mechanical test); no other match shape is allowed.
+#[derive(Debug)]
+pub(crate) enum AuthorityOutcome<T> {
+    /// Re-proof established the armed loader against the live target.
+    Proven(T),
+    /// Re-proof established that the binding moved on, with the evidence.
+    Mismatch(AuthorityMismatch),
+    /// Re-proof itself failed; settle (per-process) or end (fatal).
+    Failed(LoaderStepError),
+}
+
+/// Proof of an authority mismatch: WHY re-proof did not establish
+/// sameness. Every silent discard names one of these (it rides on `-v`
+/// diagnostics); none of them represents a validation failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AuthorityMismatch {
+    /// No registry context for the key: nothing to prove against.
+    NoContext,
+    /// Spec/view identity moved (exec, remap, or wrong view).
+    ViewChanged,
+    /// The context never attached: nothing armed.
+    NotAttached,
+    /// The context retired: proof belongs to a past generation.
+    Tombstoned,
+    /// The live view changed generation under the proof.
+    GenerationChanged,
+    /// Pins provably changed (`check_unchanged` returned `Ok(false)`).
+    PinsChanged,
+    /// The expected mapping is absent from the proof inputs.
+    NoMapping,
+    /// No interpreter to prove against (statically linked target).
+    NoInterpreter,
+    /// Pin/key/file/probe evidence disagrees or is absent. The probe
+    /// refusal is fail-closed by shared design (an undecided probe also
+    /// refuses); distinguishing refusal from probe failure needs
+    /// cross-crate proof typing and is escalated, not freelanced here.
+    PinMismatch,
+    /// The interpreter snapshot bytes differ from the proof.
+    SnapshotMismatch,
+    /// The offset resolves zero or multiple times in current maps: a pure
+    /// function of just-read target bytes (no I/O can fail inside it), so
+    /// non-resolution is a layout fact about the target, never an
+    /// observer failure.
+    MappingAmbiguous,
 }
 
 #[cfg(test)]
@@ -389,10 +447,17 @@ mod tests {
                 LoaderHelper::TargetParse,
                 "malformed discovery record reached export lowering",
             ),
+            (
+                LoaderStep::Scan,
+                LoaderHelper::ScanChannel,
+                "scan_and_pin failed mid-scan: No such file or directory (os error 2)",
+            ),
         ] {
             match classify_loader_step_error(step, helper, message.to_string()) {
                 LoaderStepError::PerProcess(gap) => {
                     assert_eq!(gap.step(), step);
+                    assert_eq!(gap.helper(), helper);
+                    assert_eq!(gap.detail(), message);
                 }
                 LoaderStepError::Fatal(fatal) => {
                     panic!("target failure must gap, never fatal: {message} -> {fatal}")

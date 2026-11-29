@@ -5190,11 +5190,8 @@ fn finish_capture_error(
     owned: Option<&mut Owned>,
     signals: &SignalState,
 ) -> anyhow::Error {
-    // Seal-then-propagate (fix4 item 2): a failed capture seals the evidence
-    // already collected for the pass (in-flight scan counters included)
-    // before the fatal propagates. Idempotent; setup-error callers have
-    // nothing pending.
-    engine.seal_inflight_scan_counters();
+    // Seal-at-site: per-process fatal arms file their already-collected
+    // evidence before propagating, so no settlement seal is needed here.
     let finish = match owned {
         Some(owned) => {
             let finish = owned.finish(engine, session, CaptureEnd::Error, signals);
@@ -6288,6 +6285,18 @@ fn seal_terminal_discovery_or_gap(
     match apply() {
         Ok(changed) => Ok(changed),
         Err(error) => {
+            // A typed observer-fatal is never a terminal gap: name it,
+            // then propagate (its evidence was sealed at the site). No
+            // gap row: the propagated error owns this outcome, and the
+            // capture ends loudly instead of completing from partial
+            // state. Every other error degrades below exactly as before.
+            if error.is::<ObserverFatal>() {
+                emit_capture_diagnostic(&format!(
+                    "p11scope: terminal discovery hit an observer-wide failure; ending the capture: {}",
+                    crate::render::escape_controls(&format!("{error:#}")),
+                ));
+                return Err(error);
+            }
             note_gap();
             emit_capture_diagnostic(&format!(
                 "p11scope: terminal discovery failed; sealing the report from partial state: {}",
@@ -10643,9 +10652,6 @@ fn capture_profile(
         Ok(outcome) => outcome,
         Err(error) => {
             poll_terminal_cancellation();
-            if loop_result.is_err() {
-                engine.seal_inflight_scan_counters();
-            }
             let mut settle_context = (&mut *engine, &mut *session, &mut owned);
             return Err(finish_quiesce_error(
                 error,
@@ -10745,9 +10751,6 @@ fn capture_profile(
     };
     let (quiesced, stop_quiescence) = quiesce_outcome;
     let k0_terminal_active = k0_window.is_some();
-    if loop_result.is_err() {
-        engine.seal_inflight_scan_counters();
-    }
     let mut finish_context = (&mut *engine, &mut *session, &mut owned);
     let outcome = finish_capture_with(
         &mut finish_context,
@@ -12435,9 +12438,6 @@ fn capture_trace(
         Ok(outcome) => outcome,
         Err(error) => {
             poll_terminal_cancellation();
-            if loop_result.is_err() {
-                engine.seal_inflight_scan_counters();
-            }
             let mut settle_context = (&mut *engine, &mut *session, &mut owned);
             return Err(finish_quiesce_error(
                 error,
@@ -12475,9 +12475,6 @@ fn capture_trace(
         }
     };
     let (quiesced, stop_quiescence) = quiesce_outcome;
-    if loop_result.is_err() {
-        engine.seal_inflight_scan_counters();
-    }
     let mut finish_context = (&mut *engine, &mut *session, &mut owned);
     let trace_outcome = finish_capture_with(
         &mut finish_context,
@@ -21499,6 +21496,31 @@ int main(int argc, char **argv) {
         );
         assert!(gap.get(), "the failure must file its named gap");
         assert!(changed.unwrap(), "the seal syncs to the committed plan");
+    }
+
+    /// Twin: a TYPED observer-fatal in terminal discovery is never a
+    /// gap — it propagates (its evidence was sealed at the site) so the
+    /// capture ends loudly instead of completing from partial state.
+    #[test]
+    fn terminal_discovery_fatal_reraises_instead_of_gapping() {
+        let gap = std::cell::Cell::new(false);
+        let result: Result<bool> = seal_terminal_discovery_or_gap(
+            || gap.set(true),
+            || {
+                Err(anyhow::Error::from(ObserverFatal::for_test(
+                    "terminal probe".to_string(),
+                )))
+            },
+        );
+        let error = result.expect_err("a typed fatal propagates");
+        assert!(
+            error.is::<ObserverFatal>(),
+            "the outer error stays typed: {error:#}"
+        );
+        assert!(
+            !gap.get(),
+            "no gap row for a fatal: the propagated error owns the outcome"
+        );
     }
 
     /// An exec failure names the errno in words, so a script the

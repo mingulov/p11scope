@@ -34,7 +34,7 @@ use crate::discovery::identity::{
     pin_manifest_objects_deferred_in_views_with_prior_and_filing, pin_of,
     pin_prearm_objects_in_views_with_budget_and_filing, pin_scanned_view_objects_with_filing,
     pin_scanned_view_objects_with_table, preexec_object_key, retained_object_key_cached,
-    self_mapped_fallback_key, target_paths_equal,
+    self_mapped_fallback_detailed, self_mapped_fallback_key, target_paths_equal,
 };
 use crate::discovery::loader::{LoaderContextId, LoaderContextSpec, LoaderRegistry};
 use crate::discovery::loader_outcome::{
@@ -63,7 +63,8 @@ use crate::discovery::sweep_shards;
 use crate::manifest_input::{read_manifest, selection_surface_usable, validate_structure};
 use crate::observer_fatal::ObserverFatal;
 use crate::process::{
-    self, OriginalGenerationState, PidPin, ProcessView, ProcessViewId, ViewAdmission,
+    self, GenerationProof, OriginalGenerationState, PidPin, ProcessView, ProcessViewId,
+    ViewAdmission,
 };
 use crate::run::OwnedChild;
 use crate::semantics_edge::resources::{
@@ -85,6 +86,7 @@ use p11scope_ebpf_common::{
     valid_discovery_record,
 };
 use p11scope_manifest::elf::{ElfAbi, ElfSnapshot};
+use p11scope_manifest::identity::SelfMappedFallback;
 #[cfg(test)]
 use p11scope_manifest::manifest::WalkOutcome;
 use p11scope_manifest::manifest::{
@@ -474,14 +476,6 @@ pub struct Engine {
     manifests: Vec<Manifest>,
     manifest_ordinals: Vec<u32>,
     counters: DiscoveryCounters,
-    /// Unsealed scan evidence: the just-run validated scan's counters,
-    /// stashed until absorbed. Success paths absorb (which clears this);
-    /// silent-discard paths clear it explicitly; fatal paths leave it for
-    /// the one seal point (`seal_inflight_scan_counters`, called only from
-    /// the capture-failure settlement). Single-threaded and never nested:
-    /// only `process_validated_loader_scan` stores, and it never overlaps
-    /// another scan.
-    inflight_scan_counters: Option<DiscoveryCounters>,
     identity_mismatches: usize,
     scan_inputs: BTreeMap<ProcessViewId, ScanInput>,
     manifest_inputs: Vec<ManifestInput>,
@@ -1434,6 +1428,10 @@ pub struct Engine {
     /// link mutation, driving the pass-containment path past it.
     #[cfg(test)]
     fail_next_apply_for_test: bool,
+    /// Replaces the injected apply failure's text when set (fail-closed
+    /// coverage for unmarked apply errors).
+    #[cfg(test)]
+    fail_next_apply_reason_for_test: Option<&'static str>,
     /// Test-only arm: every `apply_candidate` entry clones its candidate
     /// into `captured_candidates_for_test` before the currency check or
     /// any mutation, so tests observe discarded (refused) candidates.
@@ -1558,6 +1556,17 @@ pub struct Engine {
     /// stating the held file (covers the validation-error arm).
     #[cfg(test)]
     fail_authority_snapshot_for_test: bool,
+    /// Test-only: force the authority generation check to `Unknown`
+    /// instead of probing the pin (covers the unproven-generation arm;
+    /// a live poll failure is not otherwise producible).
+    #[cfg(test)]
+    fail_authority_generation_for_test: bool,
+    /// Test-only: force the authority probe consequence to `Unknown`
+    /// instead of consulting the self-mapping probe (covers the
+    /// inconclusive-probe arm; splits are unproducible on the test
+    /// filesystems, and equal keys never consult the probe).
+    #[cfg(test)]
+    fail_authority_probe_for_test: bool,
     /// Scripted pin-probe answers, consumed in order by the next matching
     /// probe. Test-only: live pins re-observe the kernel on every call, so
     /// a race between two reads (exit proof, then observation failure)
@@ -14307,6 +14316,31 @@ fn loader_pin_matches_locator(
     opened_file_matches_maps(file, locator_key, pin_key, budget, probe)
 }
 
+/// The authority re-proof's reading of one self-mapping probe answer: the
+/// probed rendering matches the retained pin, it provably does not, or the
+/// probe could not decide. Pure mapping (unit-tested), so the
+/// `pin_key`/`loader_key` roles cannot drift from the shared bool API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProbeSplit {
+    Match,
+    Mismatch,
+    Unknown,
+}
+
+/// Map one detailed probe answer against the retained pin key. A split
+/// rendering matches only the pin key itself (the bool API's
+/// `probed == maps_key`); an agreeing rendering mismatches here because
+/// the caller only consults the probe when the keys already differ (the
+/// bool API's `false`); an inconclusive probe is unknown, never a
+/// mismatch.
+fn resolve_probe_split(pin_key: ObjectKey, fallback: SelfMappedFallback) -> ProbeSplit {
+    match fallback {
+        SelfMappedFallback::Split(probed) if probed == pin_key => ProbeSplit::Match,
+        SelfMappedFallback::Split(_) | SelfMappedFallback::Agrees => ProbeSplit::Mismatch,
+        SelfMappedFallback::Inconclusive => ProbeSplit::Unknown,
+    }
+}
+
 fn unique_mapping_for_offset(
     mappings: &[MapEntry],
     offset: u64,
@@ -15293,7 +15327,6 @@ impl Engine {
             manifests: Vec::new(),
             manifest_ordinals: Vec::new(),
             counters: DiscoveryCounters::default(),
-            inflight_scan_counters: None,
             identity_mismatches: 0,
             scan_inputs: BTreeMap::new(),
             manifest_inputs: Vec::new(),
@@ -15555,6 +15588,8 @@ impl Engine {
             #[cfg(test)]
             fail_next_apply_for_test: false,
             #[cfg(test)]
+            fail_next_apply_reason_for_test: None,
+            #[cfg(test)]
             capture_candidates_for_test: false,
             #[cfg(test)]
             captured_candidates_for_test: Vec::new(),
@@ -15606,6 +15641,10 @@ impl Engine {
             fail_authority_pins_for_test: false,
             #[cfg(test)]
             fail_authority_snapshot_for_test: false,
+            #[cfg(test)]
+            fail_authority_generation_for_test: false,
+            #[cfg(test)]
+            fail_authority_probe_for_test: false,
             #[cfg(test)]
             pin_probe_script: RefCell::new(VecDeque::new()),
             #[cfg(test)]
@@ -19695,9 +19734,6 @@ impl Engine {
     }
 
     fn absorb_scan_counters(&mut self, counters: DiscoveryCounters) -> Vec<Skipped> {
-        // Absorbing settles the in-flight stash with it: every success path
-        // funnels through here, so a later fatal can never seal stale rows.
-        self.inflight_scan_counters = None;
         self.counters.scan_unavailable =
             self.counters.scan_unavailable.or(counters.scan_unavailable);
         self.counters.scan_ms = self.counters.scan_ms.saturating_add(counters.scan_ms);
@@ -19714,22 +19750,6 @@ impl Engine {
             }
         }
         counters.object_skips
-    }
-
-    /// Seal unsealed scan evidence into the sealed stores (fix4 item 2):
-    /// the ONE place fatal paths seal through. Drains the in-flight stash
-    /// (telemetry merged, skip rows filed) and is idempotent: a second
-    /// call, or a call with nothing pending, is a no-op. Called only from
-    /// the capture-failure settlement (pinned by the mechanical test); no
-    /// per-process site seals a fatal on its own.
-    pub(crate) fn seal_inflight_scan_counters(&mut self) {
-        let Some(counters) = self.inflight_scan_counters.take() else {
-            return;
-        };
-        let skipped = self.absorb_scan_counters(counters);
-        for skip in skipped {
-            self.mark_partial(&skip.subject, &skip.reason);
-        }
     }
 
     /// Merges a watch scan's counters without dirtying publication:
@@ -20072,14 +20092,6 @@ impl Engine {
         retired: &BTreeSet<ProcessViewId>,
         pre_carriers: Option<&BTreeSet<PinnedObjectId>>,
     ) -> Result<LiveCandidate> {
-        #[cfg(test)]
-        if std::mem::take(&mut self.fail_next_live_candidate_for_test) {
-            let reason = self
-                .fail_next_live_candidate_reason_for_test
-                .take()
-                .unwrap_or("test-forced live candidate failure");
-            bail!("{reason}");
-        }
         self.live_candidate_with_pending(
             pinned,
             raw_modules,
@@ -20104,6 +20116,17 @@ impl Engine {
         retired: &BTreeSet<ProcessViewId>,
         pre_carriers: Option<&BTreeSet<PinnedObjectId>>,
     ) -> Result<LiveCandidate> {
+        // The one-shot candidate-failure hook lives at this shared choke
+        // (before any work, so a forced failure files nothing), covering
+        // the events, selection, and test-shorthand entries alike.
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_next_live_candidate_for_test) {
+            let reason = self
+                .fail_next_live_candidate_reason_for_test
+                .take()
+                .unwrap_or("test-forced live candidate failure");
+            bail!("{reason}");
+        }
         self.loader_plan_cache = None;
         // Carrier objects with rows at rebuild entry, before the
         // row-loss arms below (rejection, binding) run. Assemblies
@@ -21050,7 +21073,11 @@ impl Engine {
     ) -> Result<ApplyOutcome> {
         #[cfg(test)]
         if std::mem::take(&mut self.fail_next_apply_for_test) {
-            bail!("test-forced apply failure");
+            let reason = self
+                .fail_next_apply_reason_for_test
+                .take()
+                .unwrap_or("test-forced apply failure");
+            bail!("{reason}");
         }
         #[cfg(test)]
         if self.capture_candidates_for_test {
@@ -24116,6 +24143,16 @@ impl Engine {
         subset.check_unchanged().unwrap_or(false)
     }
 
+    /// Exit proof wins over a catch-up per-process failure: once an exit
+    /// is proven for this key's view, the failure settles as the silent
+    /// ordinary end (the scheduling hint evaporated with its process),
+    /// never as a live-loss gap. The ONE decider for every catch-up
+    /// settle arm; the predicate stays bare and honest (only `Ok(true)`
+    /// proves), only the consequence is decided here.
+    fn scan_failed_after_exit(&self, view: ProcessViewId) -> bool {
+        self.original_exited(view)
+    }
+
     #[allow(clippy::too_many_arguments)]
     /// Loader catch-up service (fix2): per-process step failures degrade
     /// to the counted catch-up gap; only observer-wide/internal failures
@@ -24198,10 +24235,20 @@ impl Engine {
                     continue;
                 }
                 // Re-proof failed (notably a transient interpreter open that
-                // exhausted its bounded retries): per-process failures file
-                // the named gap and only observer-wide failures end the
+                // exhausted its bounded retries): exit proof wins (silent
+                // ordinary end); otherwise per-process failures file the
+                // named gap and only observer-wide failures end the
                 // capture.
                 AuthorityOutcome::Failed(LoaderStepError::PerProcess(gap)) => {
+                    if self.scan_failed_after_exit(key.view) {
+                        if crate::run::capture_diagnostics_on() {
+                            eprintln!(
+                                "p11scope: loader catch-up authority failed after proven exit; scan skipped"
+                            );
+                        }
+                        self.pending_loader_arm_scans.remove(&key);
+                        continue;
+                    }
                     self.mark_partial(
                         "post-arm provider discovery",
                         &format!(
@@ -24244,8 +24291,20 @@ impl Engine {
                 Ok(outcome) => outcome,
                 Err(LoaderStepError::PerProcess(gap)) => {
                     // Post-scan step failure (pin/apply; scan failures are
-                    // absorbed inside with the same gap): counted catch-up
+                    // absorbed inside with the same gap): exit proof wins
+                    // (silent ordinary end); otherwise the counted catch-up
                     // gap, never fatal. The site rides on diagnostics.
+                    if self.scan_failed_after_exit(key.view) {
+                        if crate::run::capture_diagnostics_on() {
+                            eprintln!(
+                                "p11scope: loader catch-up {:?}/{:?} failed after proven exit (silent): {}",
+                                gap.step(),
+                                gap.helper(),
+                                gap.detail()
+                            );
+                        }
+                        continue;
+                    }
                     if crate::run::capture_diagnostics_on() {
                         eprintln!(
                             "p11scope: loader catch-up {:?}/{:?} failed (counted gap): {}",
@@ -24310,33 +24369,77 @@ impl Engine {
         if self.loader_registry.is_tombstoned(key.context) {
             return AuthorityOutcome::Mismatch(AuthorityMismatch::Tombstoned);
         }
-        if !self.views[position].still_the_same() {
-            return AuthorityOutcome::Mismatch(AuthorityMismatch::GenerationChanged);
+        // Tri-state generation: a proven change mismatches (the binding
+        // moved on); an UNPROVEN generation fails per-process (a poll or
+        // /proc read error is not evidence the loader moved).
+        #[cfg(test)]
+        let sameness = if std::mem::take(&mut self.fail_authority_generation_for_test) {
+            GenerationProof::Unknown
+        } else {
+            self.views[position].generation_sameness()
+        };
+        #[cfg(not(test))]
+        let sameness = self.views[position].generation_sameness();
+        match sameness {
+            GenerationProof::Current => {}
+            GenerationProof::Changed => {
+                return AuthorityOutcome::Mismatch(AuthorityMismatch::GenerationChanged);
+            }
+            GenerationProof::Unknown => {
+                return AuthorityOutcome::Failed(classify_loader_step_error(
+                    LoaderStep::Pin,
+                    LoaderHelper::PinRevalidate,
+                    format!(
+                        "generation proof unavailable for pid {} during authority re-proof",
+                        self.views[position].pid()
+                    ),
+                ));
+            }
         }
+        let spec = context.spec.clone();
+        // A loader pin the set no longer holds fails per-process: pins
+        // legitimately prune and retire between arm and proof, so absence
+        // proves no mismatch and names no observer bug.
+        let (Some(pin_key), Some(loader_file)) = (
+            self.pinned.summary(spec.loader).map(|loader| loader.key),
+            self.pinned.file_for(spec.loader),
+        ) else {
+            return AuthorityOutcome::Failed(classify_loader_step_error(
+                LoaderStep::Pin,
+                LoaderHelper::PinRevalidate,
+                format!(
+                    "loader object {:?} is not pinned during authority re-proof",
+                    spec.loader
+                ),
+            ));
+        };
+        // Loader-scoped pin check (this process's loader only): a provider
+        // rewrite in a sibling process must not cancel this process's
+        // catch-up. Latching is per-entry, so the scope change keeps it.
         #[cfg(test)]
         let pins_unchanged = if std::mem::take(&mut self.fail_authority_pins_for_test) {
             Err("injected fstat failure on held pin".to_string())
         } else {
-            self.pinned.check_unchanged()
+            self.pinned.check_object_unchanged(spec.loader)
         };
         #[cfg(not(test))]
-        let pins_unchanged = self.pinned.check_unchanged();
+        let pins_unchanged = self.pinned.check_object_unchanged(spec.loader);
         match pins_unchanged {
             Ok(true) => {}
             Ok(false) => {
                 return AuthorityOutcome::Mismatch(AuthorityMismatch::PinsChanged);
             }
             Err(error) => {
-                // fstat on a HELD pin cannot fail from target behavior: the
-                // descriptor is open, so only observer-side failure explains
-                // it. Explicit observer-fatal, never a mismatch.
-                return AuthorityOutcome::Failed(LoaderStepError::Fatal(ObserverFatal::internal(
+                // Single-threaded: the entry existed above, so only an
+                // fstat failure on the HELD descriptor explains this (the
+                // descriptor is open, so the target cannot fail it).
+                // Explicit operational observer-fatal, never a mismatch.
+                return AuthorityOutcome::Failed(LoaderStepError::Fatal(ObserverFatal::new(
                     "loader_arm_scan_authority",
-                    format!("fstat failed on held pin: {error}"),
+                    anyhow!("fstat failed on held pin: {error}"),
                 )));
             }
         }
-        let spec = context.spec.clone();
         let Some(mapping) = spec.mapping.as_ref() else {
             return AuthorityOutcome::Mismatch(AuthorityMismatch::NoMapping);
         };
@@ -24353,35 +24456,56 @@ impl Engine {
                 ));
             }
         };
-        let pin_key = self.pinned.summary(spec.loader).map(|loader| loader.key);
-        let loader_file = self.pinned.file_for(spec.loader);
-        let keys_agree = match (pin_key, loader_file) {
-            (Some(pin_key), Some(file)) => {
-                pin_key == ObjectKey::of(mapping)
-                    && loader_pin_matches_locator(
-                        pin_key,
-                        locator.authority.loader_key,
-                        file,
-                        &mut self.budget,
-                        &KernelSelfMappingProbe,
-                    )
-            }
-            _ => false,
-        };
-        if !keys_agree {
+        if pin_key != ObjectKey::of(mapping) {
             return AuthorityOutcome::Mismatch(AuthorityMismatch::PinMismatch);
         }
-        let Some(file) = loader_file else {
-            return AuthorityOutcome::Mismatch(AuthorityMismatch::PinMismatch);
-        };
+        // Equal keys accept without consulting the probe (no budget
+        // spent): the retained pin still names the current loader. A
+        // split accepts only when the kernel renders this exact held fd
+        // at the pin key; an inconclusive probe (failed reads or spent
+        // budget) fails per-process — it proves no mismatch.
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_authority_probe_for_test) {
+            return AuthorityOutcome::Failed(classify_loader_step_error(
+                LoaderStep::Pin,
+                LoaderHelper::PinRevalidate,
+                "test-forced self-mapping probe inconclusive".to_string(),
+            ));
+        }
+        if pin_key != locator.authority.loader_key {
+            match resolve_probe_split(
+                pin_key,
+                self_mapped_fallback_detailed(
+                    loader_file,
+                    locator.authority.loader_key,
+                    &mut self.budget,
+                    &KernelSelfMappingProbe,
+                ),
+            ) {
+                ProbeSplit::Match => {}
+                ProbeSplit::Mismatch => {
+                    return AuthorityOutcome::Mismatch(AuthorityMismatch::PinMismatch);
+                }
+                ProbeSplit::Unknown => {
+                    return AuthorityOutcome::Failed(classify_loader_step_error(
+                        LoaderStep::Pin,
+                        LoaderHelper::PinRevalidate,
+                        format!(
+                            "self-mapping probe inconclusive for loader object {:?} during authority re-proof",
+                            spec.loader
+                        ),
+                    ));
+                }
+            }
+        }
         #[cfg(test)]
         let snapshot = if std::mem::take(&mut self.fail_authority_snapshot_for_test) {
             Err("injected snapshot read failure on held file".to_string())
         } else {
-            FileSnapshot::read(file)
+            FileSnapshot::read(loader_file)
         };
         #[cfg(not(test))]
-        let snapshot = FileSnapshot::read(file);
+        let snapshot = FileSnapshot::read(loader_file);
         match snapshot {
             Ok(snapshot) if snapshot == locator.authority.interpreter_file => {}
             Ok(_) => {
@@ -24389,10 +24513,11 @@ impl Engine {
             }
             Err(error) => {
                 // Same held-descriptor rule as the pin check above: only
-                // observer-side failure explains it.
-                return AuthorityOutcome::Failed(LoaderStepError::Fatal(ObserverFatal::internal(
+                // observer-side failure explains it. Explicit operational
+                // observer-fatal, never a mismatch.
+                return AuthorityOutcome::Failed(LoaderStepError::Fatal(ObserverFatal::new(
                     "loader_arm_scan_authority",
-                    format!("snapshot read failed on held file: {error}"),
+                    anyhow!("snapshot read failed on held file: {error}"),
                 )));
             }
         }
@@ -24548,29 +24673,26 @@ impl Engine {
     }
 
     /// Settle one failed validated scan (shared by the catch-up and record
-    /// arms): classify first; per-process failures absorb-then-file the
-    /// already-collected counters (kept evidence) and return the gap, while
-    /// fatal failures propagate bare (the stash holds the counters for the
-    /// one seal point at the capture-failure settlement).
+    /// arms): classify first, then seal the already-collected counters at
+    /// the site (kept evidence) on EVERY arm — per-process failures return
+    /// the gap, fatal failures propagate bare. No deferred stash: sealing
+    /// before propagation means no later scan, quiesce pass, or terminal
+    /// drain can overwrite or strand this scan's evidence.
     fn settle_scan_error(
         &mut self,
         error: &anyhow::Error,
         scan_counters: DiscoveryCounters,
     ) -> LoaderStepError {
-        match classify_loader_step_error(
+        let settled = classify_loader_step_error(
             LoaderStep::Scan,
             LoaderHelper::ScanChannel,
             format!("{error:#}"),
-        ) {
-            per_process @ LoaderStepError::PerProcess(_) => {
-                let skipped = self.absorb_scan_counters(scan_counters);
-                for skip in skipped {
-                    self.mark_partial(&skip.subject, &skip.reason);
-                }
-                per_process
-            }
-            fatal @ LoaderStepError::Fatal(_) => fatal,
+        );
+        let skipped = self.absorb_scan_counters(scan_counters);
+        for skip in skipped {
+            self.mark_partial(&skip.subject, &skip.reason);
         }
+        settled
     }
 
     /// Loader transaction choke (fix2): every fallible step routes through
@@ -24640,9 +24762,6 @@ impl Engine {
         #[cfg(test)]
         let (scan_result, scan_counters) =
             self.inject_scan_fault_for_test(scan_result, scan_counters);
-        // Stash for the fatal seal point (overwrites any older stash; every
-        // non-fatal exit below absorbs or clears it).
-        self.inflight_scan_counters = Some(scan_counters.clone());
         // 6.14 Option B: learn the scanned generation's executable path.
         elf_needed::learn_view_exe(&mut self.extensive, &self.views[position]);
         self.deep_scans = self.deep_scans.saturating_add(1);
@@ -24665,7 +24784,6 @@ impl Engine {
             // end (no counters kept: retirement owns exit accounting, and
             // filing discoveries for a gone process would misattribute).
             if self.original_exited(self.views[position].id()) {
-                self.inflight_scan_counters = None;
                 return Ok(DiscoveryRecordOutcome::applied(false, true));
             }
             // A hard scan error classifies before settlement (Devin fix2
@@ -24707,6 +24825,14 @@ impl Engine {
                 // Same arm shapes as the service pre-check (pinned):
                 // rewrapping moves the classified values, no new gap.
                 AuthorityOutcome::Failed(LoaderStepError::Fatal(fatal)) => {
+                    // The scan ran, so its counters seal at the site (kept
+                    // evidence) before the fatal propagates bare: no later
+                    // scan, quiesce pass, or terminal drain can overwrite or
+                    // strand them.
+                    let skipped = self.absorb_scan_counters(scan_counters);
+                    for skip in skipped {
+                        self.mark_partial(&skip.subject, &skip.reason);
+                    }
                     return Err(LoaderStepError::Fatal(fatal));
                 }
                 AuthorityOutcome::Failed(LoaderStepError::PerProcess(gap)) => {
@@ -24724,7 +24850,6 @@ impl Engine {
                     // Superseded work is discarded by design (the
                     // superseding pass redoes it); the proof rides on
                     // diagnostics for triage.
-                    self.inflight_scan_counters = None;
                     if crate::run::capture_diagnostics_on() {
                         eprintln!(
                             "p11scope: loader catch-up post-scan authority mismatch ({proof:?}); scan discarded"
@@ -24737,7 +24862,6 @@ impl Engine {
                         // Proven exit after a proven re-proof stays the
                         // silent ordinary end (no counters kept: retirement
                         // owns exit accounting).
-                        self.inflight_scan_counters = None;
                         return Ok(DiscoveryRecordOutcome::applied(false, true));
                     }
                     if self.budget.stopped_now().is_some() || self.frame_work_exhausted() {
@@ -24755,11 +24879,14 @@ impl Engine {
                     }
                     if current != expected {
                         // Stale proof (re-proof moved past the expected
-                        // authority): superseded, silent as a mismatch.
-                        self.inflight_scan_counters = None;
+                        // authority): superseded, silent as a mismatch. The
+                        // scan observed the superseded generation, so its
+                        // counters drop with it (filing would misattribute
+                        // to the new binding).
                         if crate::run::capture_diagnostics_on() {
                             eprintln!(
-                                "p11scope: loader catch-up post-scan authority stale; scan discarded"
+                                "p11scope: loader catch-up post-scan authority mismatch ({:?}); scan discarded",
+                                AuthorityMismatch::StaleAuthority
                             );
                         }
                         return Ok(DiscoveryRecordOutcome::applied(false, true));
@@ -24868,8 +24995,12 @@ impl Engine {
         else {
             // Single-threaded re-lookup after validation: disappearance is an
             // internal invariant breach (no retirement interleaves here).
-            // Direct fatal (no helper failed): allowlisted internal-breach
+            // The absorbed rows still file first (kept evidence); then the
+            // direct fatal (no helper failed): allowlisted internal-breach
             // construction site, named for triage.
+            for skip in skipped {
+                self.mark_partial(&skip.subject, &skip.reason);
+            }
             return Err(LoaderStepError::Fatal(ObserverFatal::internal(
                 "process_validated_loader_scan",
                 "loader context disappeared after record validation".to_string(),
@@ -25008,6 +25139,12 @@ impl Engine {
             let (new_pins, pin_skips) = match pinned {
                 Ok(value) => value,
                 Err(error) => {
+                    // The absorbed rows still file first (kept evidence):
+                    // the re-pin failure ends the transaction, so no later
+                    // step files them.
+                    for skip in skipped {
+                        self.mark_partial(&skip.subject, &skip.reason);
+                    }
                     return Err(classify_loader_step_error(
                         LoaderStep::Pin,
                         LoaderHelper::PinRevalidate,
@@ -25114,6 +25251,12 @@ impl Engine {
             let (new_pins, pin_skips) = match pinned {
                 Ok(value) => value,
                 Err(error) => {
+                    // The absorbed rows still file first (kept evidence):
+                    // the re-pin failure ends the transaction, so no later
+                    // step files them.
+                    for skip in skipped {
+                        self.mark_partial(&skip.subject, &skip.reason);
+                    }
                     return Err(classify_loader_step_error(
                         LoaderStep::Pin,
                         LoaderHelper::PinRevalidate,
@@ -28473,13 +28616,19 @@ impl Engine {
         session: &mut dyn EngineSession,
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
-    ) -> Result<DiscoveryRecordOutcome> {
+    ) -> std::result::Result<DiscoveryRecordOutcome, LoaderStepError> {
         self.process_selection_record_inner(
             queued,
             Some((session, additions_allowed, pending_views)),
         )
     }
 
+    /// The selection-record transaction: candidate construction and apply
+    /// are loader steps with typed reasons (`Candidate`/`CandidateBuild`,
+    /// `Apply`/`CandidateApply`), classified at the site. The dispatch
+    /// lifts this through [`Self::lift_dispatch_outcome`]: a fatal rides
+    /// as the outer `ObserverFatal` (re-raised, never a record gap) and a
+    /// per-process failure settles as the counted record gap.
     fn process_selection_record_inner(
         &mut self,
         queued: &QueuedDiscoveryRecord,
@@ -28488,7 +28637,7 @@ impl Engine {
             &mut bool,
             &mut PendingViewRetirements,
         )>,
-    ) -> Result<DiscoveryRecordOutcome> {
+    ) -> std::result::Result<DiscoveryRecordOutcome, LoaderStepError> {
         self.note_getter_return((queued.record.pid_tgid >> 32) as u32);
         let transactional = transaction.is_some();
         let can_attach = transaction
@@ -28813,7 +28962,7 @@ impl Engine {
                 .collect();
             // No tick events here: committed carried views ride through
             // this rebuild and the choke denies them (spec §3).
-            let candidate = self.live_candidate_with_selection(
+            let candidate = match self.live_candidate_with_selection(
                 self.pinned.clone(),
                 raw_modules,
                 claims,
@@ -28821,10 +28970,28 @@ impl Engine {
                 pending,
                 &BTreeSet::new(),
                 &BTreeSet::new(),
-            )?;
+            ) {
+                Ok(candidate) => candidate,
+                Err(error) => {
+                    return Err(classify_loader_step_error(
+                        LoaderStep::Candidate,
+                        LoaderHelper::CandidateBuild,
+                        format!("{error:#}"),
+                    ));
+                }
+            };
             if let Some((session, additions_allowed, pending_views)) = transaction {
                 let outcome =
-                    self.apply_candidate(session, candidate, additions_allowed, false, &[])?;
+                    match self.apply_candidate(session, candidate, additions_allowed, false, &[]) {
+                        Ok(outcome) => outcome,
+                        Err(error) => {
+                            return Err(classify_loader_step_error(
+                                LoaderStep::Apply,
+                                LoaderHelper::CandidateApply,
+                                format!("{error:#}"),
+                            ));
+                        }
+                    };
                 self.record_apply_timing(&outcome);
                 self.queue_apply_outcome(&outcome, pending_views);
                 claim_authorized = outcome.selection_authorized;
@@ -31728,6 +31895,12 @@ impl Engine {
                         closure.fail();
                     }
                 }
+                // A typed observer-fatal is never a terminal record gap:
+                // re-raise it so the drain aborts and the capture ends
+                // loudly (the fatal arm already sealed its evidence at
+                // the site). Every other dispatch error settles below
+                // exactly as before.
+                Err(error) if error.is::<ObserverFatal>() => return Err(error),
                 Err(_) => {
                     closure.fail();
                     if self.record_generation_ended(origin) {
@@ -34041,12 +34214,13 @@ impl Engine {
                 ))
             }
             DISCOVERY_KIND_INTERFACE_RETURN => {
-                let outcome = self.process_selection_record_with_session(
-                    &queued,
-                    session,
-                    additions_allowed,
-                    pending_views,
-                )?;
+                let outcome =
+                    Self::lift_dispatch_outcome(self.process_selection_record_with_session(
+                        &queued,
+                        session,
+                        additions_allowed,
+                        pending_views,
+                    ))?;
                 // Package F: an attributed live result also lowers through
                 // the shared publication path, so equivalent factory forms
                 // admit the same endpoint set. Selection runs first and
@@ -34174,8 +34348,16 @@ impl Engine {
                 // so the batch aborts and the capture ends loudly. Every other
                 // dispatch error settles below exactly as before.
                 Err(error) if error.is::<ObserverFatal>() => return Err(error),
-                Err(_) => {
+                Err(error) => {
                     closure.fail();
+                    // The lifted per-process step rides on diagnostics (step,
+                    // helper, detail); the sealed row keeps the fixed record
+                    // vocabulary.
+                    if crate::run::capture_diagnostics_on() {
+                        eprintln!(
+                            "p11scope: discovery record failed exact live resolution: {error:#}"
+                        );
+                    }
                     if self.record_generation_ended(origin) {
                         if record_could_publish_callable_code(&record) {
                             self.invalidate_causal_timing();

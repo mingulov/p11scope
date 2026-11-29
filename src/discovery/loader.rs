@@ -185,8 +185,11 @@ fn host_monotonic_ns_with(
 
 /// The one monotonic offset in a `timens_offsets` body, in
 /// nanoseconds: exactly one `monotonic <sec> <nsec>` line with no
-/// extra fields and a sub-second field inside one second (either
-/// sign, as the kernel prints it). Anything else is unknown.
+/// extra fields, in the kernel's canonical normalized-timespec
+/// form (any signed `sec`, `0 <= nsec < 1e9`; negative offsets
+/// carry into `sec`, e.g. `-1 500000000` is -0.5 s). A
+/// non-canonical sub-second field is an unknown offset and fails
+/// closed, like every other malformed shape.
 fn monotonic_timens_offset_ns(offsets: &str) -> Option<i128> {
     let mut monotonic = None;
     for line in offsets.lines() {
@@ -206,7 +209,7 @@ fn monotonic_timens_offset_ns(offsets: &str) -> Option<i128> {
         let (Ok(sec), Ok(nsec)) = (sec.parse::<i64>(), nsec.parse::<i64>()) else {
             return None;
         };
-        if !(-1_000_000_000..1_000_000_000).contains(&nsec) {
+        if !(0..1_000_000_000).contains(&nsec) {
             return None;
         }
         monotonic = Some(i128::from(sec) * 1_000_000_000 + i128::from(nsec));
@@ -1314,6 +1317,18 @@ mod tests {
                 Some(2_000_000_000),
             ),
             Some(500_000_000)
+        );
+        // Canonical negative sub-second offsets carry into sec:
+        // -1 s + 0.5 s is a -0.5 s offset, so 1 s of timens time
+        // is 1.5 s of host time.
+        assert_eq!(
+            host_monotonic_ns_with(
+                Some(&ns),
+                Some(&ns),
+                Some("monotonic -1 500000000\n"),
+                Some(1_000_000_000),
+            ),
+            Some(1_500_000_000)
         );
         for (active, children, offsets, clock) in [
             // No timens files at all: the offset is unknown.

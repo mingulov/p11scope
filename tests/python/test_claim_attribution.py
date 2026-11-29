@@ -52,17 +52,37 @@ class ClaimAttribution(unittest.TestCase):
             self.assertIn(reason, proc.stdout, msg=proc.stdout[-2000:])
         return proc
 
-    def test_table_passes(self):
+    def test_table_matches_ordered_state(self):
+        # Ordered integration staging: rows tagged with a lane (work not
+        # yet in the candidate) may fail ONLY with anticipatory reasons
+        # (not-yet-extracted unit, off-line SHA). Everything else must
+        # pass, the tagged set is pinned exactly, and the gap must stay
+        # visible (an empty failure set means the exception was weakened
+        # away, not resolved). Green pre- and post-integration at the
+        # pinned c12 tip; the integrator additionally runs --tip=<cand>.
         proc = run_checker("--tip", TIP)
-        self.assertEqual(
-            proc.returncode,
-            0,
-            msg=(proc.stdout[-4000:] + "\n" + proc.stderr[-1000:]),
-        )
         verdict = json.loads(proc.stdout)
-        self.assertEqual(verdict["verdict"], "pass")
+        table = load_table()
+        tagged = {r["unit"] for r in table["rows"] if "lane" in r}
+        self.assertEqual(tagged, {"CHANGELOG:Changed:24"})
         self.assertEqual(verdict["units"]["missing"], [])
-        self.assertEqual(verdict["units"]["extra"], [])
+        for unit in verdict["units"]["extra"]:
+            self.assertIn(unit, tagged, msg=f"untagged extra unit {unit}")
+        failed = [r for r in verdict["rows"] if r["verdict"] != "pass"]
+        self.assertNotEqual(failed, [], msg="ordered gap must stay visible")
+        for row in failed:
+            self.assertIn(row["unit"], tagged, msg=f"untagged row failed: {row['id']}")
+            for reason in row["reasons"]:
+                self.assertIn(
+                    "is not an extracted claim unit", reason, msg=f"non-anticipatory: {reason}"
+                )
+            for cite in row["commits"]:
+                if cite.get("verdict") == "fail":
+                    self.assertIn(
+                        "not an ancestor of tip",
+                        cite.get("reason", ""),
+                        msg=f"non-anticipatory: {cite}",
+                    )
 
     def test_deleted_row_fails(self):
         data = self._mutated_table(lambda rows: rows.pop(0))
@@ -178,7 +198,11 @@ class ClaimAttribution(unittest.TestCase):
         kilimits = (ROOT / "docs" / "known-limitations.md").read_text(encoding="utf-8")
         units, errors = checker.extract_units_from_texts(changelog, notes, kilimits)
         self.assertEqual(errors, [])
-        self.assertEqual(len(units), 147)
+        for anchor in ("CHANGELOG:Added:0", "CHANGELOG:Changed:0", "CHANGELOG:Fixed:0",
+                       "notes:whatsnew:0", "notes:upgrade:0", "KI-20", "X-1"):
+            self.assertIn(anchor, units)
+        table_units = {r["unit"] for r in load_table()["rows"]}
+        self.assertEqual(set(units) - table_units, set(), msg="extractor/table drift")
         broken = [
             ("no-0.7.2-section", ("# empty\n", notes, kilimits)),
             ("no-whatsnew-marker", (changelog, notes.replace("What's new:", "News:"), kilimits)),
@@ -190,6 +214,17 @@ class ClaimAttribution(unittest.TestCase):
             with self.subTest(name):
                 _, errs = checker.extract_units_from_texts(*texts)
                 self.assertNotEqual(errs, [], msg=name)
+        with self.subTest("inserted-bullet"):
+            probe = changelog.replace(
+                "### Known limitations",
+                "- Synthetic probe bullet.\n\n### Known limitations",
+                1,
+            )
+            punits, perrs = checker.extract_units_from_texts(probe, notes, kilimits)
+            self.assertEqual(perrs, [])
+            self.assertIn("CHANGELOG:Fixed:44", punits)
+            self.assertEqual(len(punits), len(units) + 1)
+            self.assertNotIn("CHANGELOG:Fixed:44", table_units)
 
     def test_schema_clauses(self):
         cases = [

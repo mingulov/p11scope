@@ -248,14 +248,13 @@ Getter-only manifests stay PARTIAL. On a small host an extra
 Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 
 <a id="ki-20"></a>
-### KI-20: Long system-wide captures can credit a late record to the wrong process
+### KI-20: A late record can be credited to the wrong process after pid reuse
 
 Found in code review, not reproduced live. Export records match their
 process by pid only, so after pid reuse a late record can be credited
 to the wrong generation. Refusal marks no longer carry over: since
 0.7.2 a retiring view prunes its refusal marks, so a reused numeric id
-cannot contradict its successor's filings. Shorter captures and `run`
-are not affected.
+cannot contradict its successor's filings.
 
 Since: the pid-only match behaves the same in v0.7.1; refusal-mark
 pruning is new in 0.7.2. Planned fix: 0.8.0 for the attribution half.

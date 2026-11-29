@@ -10922,7 +10922,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &[
             "- The `--version` first line names the build flavour in parentheses (`p11scope <semver> (full)`, or what a limited build cannot do), so the operator can tell which build they have; scripts must parse only the `p11scope <semver>` prefix.",
         ],
-        evidence: "8d3eee680 --version flavour bullet (packaging lane; green once both lanes are integrated)",
+        evidence: "lane:packaging-port; 8d3eee680 --version flavour bullet (green once both lanes are integrated)",
     },
     // CHANGELOG.md:161-164 [bullet]
     KeyopsUnitRow {
@@ -11981,7 +11981,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 20,
         parts: &[
-            "- [KI-20](docs/known-limitations.md#ki-20): a late record can be credited to the wrong process in long system captures.",
+            "- [KI-20](docs/known-limitations.md#ki-20): a late record can be credited to the wrong process after pid reuse.",
         ],
         evidence: "0.7.2 KI index",
     },
@@ -13160,7 +13160,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 19,
         parts: &[
-            "- [KI-20](../known-limitations.md#ki-20): a late record can be credited to the wrong process in long system captures.",
+            "- [KI-20](../known-limitations.md#ki-20): a late record can be credited to the wrong process after pid reuse.",
         ],
         evidence: "release-notes KI index",
     },

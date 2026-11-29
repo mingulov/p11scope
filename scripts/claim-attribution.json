@@ -2885,6 +2885,25 @@
    "limits": [],
    "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
    "measurement": "CTRL 17:04 fix6; reuse new in 0.7.2"
+  },
+  {
+   "id": "CL-C-versionflavour",
+   "unit": "CHANGELOG:Changed:24",
+   "site": "CHANGELOG.md:230 (c13 bullet; absent pre-integration)",
+   "claim": "--version names build flavour",
+   "commits": [
+    {
+     "sha": "8d3eee680",
+     "symbols": [
+      "build_flavor",
+      "p11scope <semver> (<flavor>)"
+     ]
+    }
+   ],
+   "limits": [],
+   "guard": "cl-changed#u25",
+   "lane": "packaging-port",
+   "measurement": "packaging-port lane bullet; keep only if that lane is in the candidate"
   }
  ]
 }

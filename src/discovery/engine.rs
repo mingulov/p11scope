@@ -19084,6 +19084,10 @@ impl Engine {
     /// The lifecycle matcher already identified this record's retained
     /// owner. Keep that identity when an original pin now proves exit:
     /// the late record still belongs to the ended group, not a replacement.
+    /// Test-only hookless form of
+    /// [`Self::request_refresh_consumed_for_matched`]: production
+    /// matched intake always passes the record hook.
+    #[cfg(test)]
     fn request_refresh_consumed_for_view(
         &mut self,
         pid: u32,

@@ -1277,6 +1277,21 @@ binary_ignored_list() {
     binary_ignored_list_raw "$1" | LC_ALL=C sort -u
 }
 
+# Typed exact-line probe over an already validated listing file: 0
+# when the exact line is present, 1 when proven absent, 2 when the
+# search itself failed. Callers must refuse 2 loudly: a failed search
+# is not evidence of absence. (grep reads a regular file here, so -q
+# is safe.)
+file_has_exact_line() {
+    if grep -qxF -- "$2" "$1"; then
+        return 0
+    elif [ "$?" -eq 1 ]; then
+        return 1
+    else
+        return 2
+    fi
+}
+
 # Typed membership probe over the binary's ignored set: 0 when the
 # exact full path is present, 1 when proven absent, 2 when the listing
 # itself failed. Callers must refuse 2 loudly: a failed probe is not
@@ -1497,15 +1512,16 @@ check_curation() {
     # is empty. With both members present neither lands in missing_bin,
     # so gating this on a nonempty diff would verify the inconsistent
     # pair. The curated-but-absent tolerance below reuses this count.
-    local alt_present=0 aname
+    local alt_present=0 aname search_rc=0
     for aname in "${ALTERNATIVE_TESTS[@]}"; do
-        if grep -qxF "$aname" "$bin_list"; then
-            alt_present=$((alt_present+1))
-        elif [ "$?" -ne 1 ]; then
+        search_rc=0
+        file_has_exact_line "$bin_list" "$aname" || search_rc=$?
+        if [ "$search_rc" -eq 2 ]; then
             echo "$PROG: curation refused: cannot count feature alternatives in $bin" >&2
             rm -rf "$workdir"
             return 1
         fi
+        [ "$search_rc" -eq 0 ] && alt_present=$((alt_present+1))
     done
     if [ "$alt_present" -ne 1 ]; then
         echo "$PROG: curation refused: $alt_present of ${#ALTERNATIVE_TESTS[@]} feature alternatives present in $bin (need exactly 1)" >&2
@@ -1543,10 +1559,17 @@ $aname"; fi
     # A FULL-512 binary must lack every wide-only member: a present one
     # means the flavor flag is grading the wrong binary (or a gate
     # silently flipped), never a quieter pass.
-    local present_wide=
+    local present_wide= search_rc=0
     if [ "$flavor" = full512 ]; then
         for name in "${WIDE_ONLY_TESTS[@]}"; do
-            if grep -qxF "$name" "$bin_list"; then
+            search_rc=0
+            file_has_exact_line "$bin_list" "$name" || search_rc=$?
+            if [ "$search_rc" -eq 2 ]; then
+                echo "$PROG: curation refused: cannot verify wide-only absence for $name in $bin" >&2
+                rm -rf "$workdir"
+                return 1
+            fi
+            if [ "$search_rc" -eq 0 ]; then
                 if [ -z "$present_wide" ]; then present_wide=$name; else present_wide="$present_wide
 $name"; fi
             fi

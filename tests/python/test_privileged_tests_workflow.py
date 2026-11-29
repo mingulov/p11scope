@@ -367,8 +367,30 @@ def write_failing_tool_fake(fakebin, tool, fail_on):
     script.chmod(0o755)
 
 
+def write_match_failing_tool_fake(fakebin, tool, pattern):
+    """A PATH-shadow `tool` that fails with rc 2 when argv contains `pattern`.
+
+    All other invocations pass through to the real tool, so one twin
+    can fail exactly the membership search for one member however many
+    other searches run. Exit code 2 is the true grep-error shape.
+    """
+    real = shutil.which(tool)
+    if real is None:
+        raise AssertionError(f"no real {tool} on PATH to pass through to")
+    script = fakebin / tool
+    script.write_text(
+        "#!/bin/sh\n"
+        f'case "$*" in *{shlex.quote(pattern)}*)\n'
+        f'    echo "fake {tool}: injected failure matching {shlex.quote(pattern)}" >&2\n'
+        "    exit 2;;\n"
+        "esac\n"
+        f"exec {shlex.quote(real)} \"$@\"\n", encoding="utf-8")
+    script.chmod(0o755)
+
+
 def run_privileged_runner_with_fake_binary(temp, runner_source, selector, mode, extra_env=None,
-                                           fake_tools=None, omit=(), ledger_rows=None,
+                                           fake_tools=None, match_fake_tools=None,
+                                           omit=(), ledger_rows=None,
                                            extra_files=None, binary_extra=(), binary_missing=()):
     root, script, fakebin = privileged_runner_mirror(
         temp, runner_source, omit=omit, ledger_rows=ledger_rows, extra_files=extra_files)
@@ -376,6 +398,8 @@ def run_privileged_runner_with_fake_binary(temp, runner_source, selector, mode, 
     write_fake_privileged_libtest(libtest, runner_source, extra=binary_extra, missing=binary_missing)
     for tool, fail_on in dict(fake_tools or {}).items():
         write_failing_tool_fake(fakebin, tool, fail_on)
+    for tool, pattern in dict(match_fake_tools or {}).items():
+        write_match_failing_tool_fake(fakebin, tool, pattern)
     outdir = temp / "runner-out"
     typed_output = temp / "typed-results.json"
     env = dict(os.environ)
@@ -403,6 +427,7 @@ def run_privileged_runner_with_fake_binary(temp, runner_source, selector, mode, 
 
 
 def run_list_with_fake_binary(temp, runner_source, fake_tools=None,
+                              match_fake_tools=None, list_args=(),
                               binary_extra=(), binary_missing=()):
     root, script, fakebin = privileged_runner_mirror(temp, runner_source)
     libtest = temp / "libtest-fake"
@@ -410,9 +435,11 @@ def run_list_with_fake_binary(temp, runner_source, fake_tools=None,
                                   missing=binary_missing)
     for tool, fail_on in dict(fake_tools or {}).items():
         write_failing_tool_fake(fakebin, tool, fail_on)
+    for tool, pattern in dict(match_fake_tools or {}).items():
+        write_match_failing_tool_fake(fakebin, tool, pattern)
     env = dict(os.environ)
     env["PATH"] = str(fakebin) + os.pathsep + env.get("PATH", "")
-    result = subprocess.run(["bash", str(script), "--list", str(libtest)],
+    result = subprocess.run(["bash", str(script), "--list", *list_args, str(libtest)],
                             cwd=root, env=env, capture_output=True, text=True, timeout=60)
     return {"run": result}
 
@@ -1747,6 +1774,8 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             expected_tsv = selector.encode() + b"\tFAIL\t" + str(
                 outcome["outdir"] / "evidence/0-anchor_maps_validate_real_handles/typed-failure.json").encode() + b"\n"
             self.assertEqual(expected_tsv, outcome["verdicts"])
+            self.assertIn("check-known-failing: failing test not listed",
+                          outcome["run"].stderr)
             self.assertTrue(outcome["typed_output"].is_file(),
                             outcome["run"].stdout + outcome["run"].stderr)
             document = json.loads(outcome["typed_output"].read_text(encoding="utf-8"))
@@ -1759,6 +1788,7 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
                 Path(temporary), self.source, selector, "pass")
             self.assertEqual(outcome["run"].returncode, 0,
                              outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("check-known-failing: results ok", outcome["run"].stdout)
             document = json.loads(outcome["typed_output"].read_text(encoding="utf-8"))
             self.assertEqual(document["results"][0]["state"], "passed")
             self.assertIsNone(document["results"][0]["signature"])
@@ -2002,6 +2032,65 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertIn(f"0 of {len(alts)} feature alternatives present",
                           outcome["run"].stderr)
             self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_run_refuses_a_failing_alternative_count_grep(self):
+        alts = shell_array(self.source, "ALTERNATIVE_TESTS")
+        self.assertTrue(len(alts) >= 2)
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                match_fake_tools={"grep": alts[0]})
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("cannot count feature alternatives", outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_list_refuses_a_failing_wide_membership_grep(self):
+        wide = shell_array(self.source, "WIDE_ONLY_TESTS")
+        self.assertTrue(wide)
+        keep = wide[0]
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_list_with_fake_binary(
+                Path(temporary), self.source,
+                match_fake_tools={"grep": keep}, list_args=("--full-512",),
+                binary_missing=tuple(wide), binary_extra=(keep,))
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("cannot verify wide-only absence", outcome["run"].stderr)
+            self.assertIn(keep, outcome["run"].stderr)
+            self.assertNotIn("verify:", outcome["run"].stdout)
+    def test_run_refuses_a_failing_proof_membership_grep(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        prefix = "attach::image_bank_proof::tests::privileged_image_bank_"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                match_fake_tools={"grep": prefix})
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("cannot inspect private proof membership", outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_run_selects_the_stub_only_alternative(self):
+        alts = shell_array(self.source, "ALTERNATIVE_TESTS")
+        self.assertTrue(len(alts) >= 2)
+        anchor = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, [alts[1], anchor], "pass",
+                binary_missing=(alts[0],), binary_extra=(alts[1],))
+            self.assertEqual(outcome["run"].returncode, 0,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn(alts[1], outcome["selection"])
+            self.assertNotIn(alts[0], outcome["selection"])
+            self.assertIn(anchor, outcome["selection"])
+    def test_list_lists_the_stub_only_alternative(self):
+        alts = shell_array(self.source, "ALTERNATIVE_TESTS")
+        self.assertTrue(len(alts) >= 2)
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_list_with_fake_binary(
+                Path(temporary), self.source,
+                binary_missing=(alts[0],), binary_extra=(alts[1],))
+            self.assertEqual(outcome["run"].returncode, 0,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn(alts[1], outcome["run"].stdout)
+            self.assertNotIn(alts[0], outcome["run"].stdout)
+            self.assertIn("verify: curation matches", outcome["run"].stdout)
     def test_run_omits_a_proven_absent_alternative(self):
         alts = shell_array(self.source, "ALTERNATIVE_TESTS")
         self.assertTrue(len(alts) >= 2)

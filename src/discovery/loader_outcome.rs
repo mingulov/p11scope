@@ -89,7 +89,13 @@ impl std::fmt::Display for LoaderStepError {
 const INTERNAL_MISMATCH_MARKERS: &[&str] = &[
     "does not match its process view",     // scan.rs request/view check
     "belongs to a different process view", // identity.rs pin target check
-    "reached export lowering", // export routing guards (wrong record kind routed in: caller bug)
+    // Export routing guards (wrong record kind routed in: caller bug).
+    // Deliberately NOT "malformed discovery record reached export
+    // lowering": malformed ring data is per-record input (terminal_drain
+    // tests pin graceful handling), so it gaps via the target helpers.
+    "selection record reached export lowering",
+    "non-export discovery record reached export lowering",
+    "reached export lowering with a selection hook",
 ];
 
 /// Observer-resource exhaustion markers: fd, memory, or disk exhaustion
@@ -153,6 +159,10 @@ const BUILD_APPLY_GAP_MARKERS: &[&str] = &[
     "were not read",
     "were not scanned",
     "were not decoded",
+    // Preflight refusals (resolve_merge_inputs/bind failure modes are
+    // expected per-candidate refusals, never assertions: the merge
+    // equivalence tests pin them as clean link-mutation refusals).
+    "source ordinals",
     // Pin/identity races (pins no longer match: the target moved).
     "pinned identity",
     "exact pin",
@@ -332,6 +342,11 @@ mod tests {
                 LoaderHelper::BudgetCharge,
                 "capture attempted-I/O ceiling reached; remaining provider bytes were not read",
             ),
+            (
+                LoaderStep::Scan,
+                LoaderHelper::TargetParse,
+                "malformed discovery record reached export lowering",
+            ),
         ] {
             match classify_loader_step_error(step, helper, message.to_string()) {
                 LoaderStepError::PerProcess { step: routed, .. } => {
@@ -376,6 +391,11 @@ mod tests {
                 LoaderHelper::CandidateApply,
                 LoaderStep::Apply,
                 "rebuilt attach plan refused: capacity",
+            ),
+            (
+                LoaderHelper::CandidateApply,
+                LoaderStep::Apply,
+                "accepted manifest history lost its source ordinals",
             ),
         ] {
             match classify_loader_step_error(step, helper, message.to_string()) {

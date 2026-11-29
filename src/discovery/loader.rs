@@ -1320,12 +1320,7 @@ mod tests {
             (None, None, None, Some(500)),
             // The process has not entered its children's namespace:
             // the file names the children's offset, not its own.
-            (
-                Some(&ns),
-                Some(&other),
-                Some("monotonic 0 0\n"),
-                Some(500),
-            ),
+            (Some(&ns), Some(&other), Some("monotonic 0 0\n"), Some(500)),
             // Unreadable or malformed offsets.
             (Some(&ns), Some(&ns), None, Some(500)),
             (Some(&ns), Some(&ns), Some("boottime 0 0\n"), Some(500)),
@@ -1341,12 +1336,7 @@ mod tests {
                 Some("monotonic 0 0 extra\n"),
                 Some(500),
             ),
-            (
-                Some(&ns),
-                Some(&ns),
-                Some("monotonic x 0\n"),
-                Some(500),
-            ),
+            (Some(&ns), Some(&ns), Some("monotonic x 0\n"), Some(500)),
             (
                 Some(&ns),
                 Some(&ns),
@@ -1370,12 +1360,7 @@ mod tests {
             // The clock itself failed, or the translation leaves
             // the host clock's range.
             (Some(&ns), Some(&ns), Some("monotonic 0 0\n"), None),
-            (
-                Some(&ns),
-                Some(&ns),
-                Some("monotonic 100 0\n"),
-                Some(500),
-            ),
+            (Some(&ns), Some(&ns), Some("monotonic 100 0\n"), Some(500)),
         ] {
             assert_eq!(
                 host_monotonic_ns_with(active, children, offsets, clock),

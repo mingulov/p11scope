@@ -2584,8 +2584,7 @@ fn extend_entries_with<I: InventoryLinkIo>(
         }
         for endpoint in &mut delta.endpoints {
             if endpoint.info_kind.take().is_some() {
-                receipt.info_lane_unavailable =
-                    receipt.info_lane_unavailable.saturating_add(1);
+                receipt.info_lane_unavailable = receipt.info_lane_unavailable.saturating_add(1);
             }
         }
     }
@@ -3636,8 +3635,7 @@ impl InventoryCapture {
                     // lane at activation: the book downgrades under
                     // the same named cause from this extend on.
                     if self.book.info_lane_gap.is_none() {
-                        self.book.info_lane_gap =
-                            active.state().info_gap().map(str::to_owned);
+                        self.book.info_lane_gap = active.state().info_gap().map(str::to_owned);
                     }
                     self.state = CaptureState::Active(Box::new(active));
                     receipt.activated_roots = true;

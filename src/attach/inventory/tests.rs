@@ -585,10 +585,7 @@ fn inventory_owner_readback_checks_all_seven_words_without_a_start_limit() {
     }
 }
 
-fn preparation_steps(
-    backend: AttachBackend,
-    provider_info: bool,
-) -> Vec<InventoryPreparation> {
+fn preparation_steps(backend: AttachBackend, provider_info: bool) -> Vec<InventoryPreparation> {
     use InventoryPreparation::*;
     use InventoryProgramLoad::{RawTracePoint, UProbe, UProbeMulti};
     let usage = if backend == AttachBackend::Multi {
@@ -777,9 +774,7 @@ fn inventory_preparation_info_load_failure_degrades_only_the_info_lane() {
                 .iter()
                 .copied()
                 .filter(|step| match step {
-                    InventoryPreparation::LoadProgram(name, _)
-                        if INFO_PROGRAMS.contains(name) =>
-                    {
+                    InventoryPreparation::LoadProgram(name, _) if INFO_PROGRAMS.contains(name) => {
                         if failed_seen {
                             false
                         } else {

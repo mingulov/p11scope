@@ -832,7 +832,11 @@ const INVENTORY_PROGRAMS: [(&str, InventoryProgramKind); 15] = {
 /// (verifies) them only with `--provider-info`, like the journal
 /// length pair under `--key-sizes`.
 #[cfg(not(feature = "stub-object-attributes"))]
-const INFO_PROGRAMS: [&str; 3] = ["p11_info_entry_ia32", "p11_info_entry_lp64", "p11_info_return"];
+const INFO_PROGRAMS: [&str; 3] = [
+    "p11_info_entry_ia32",
+    "p11_info_entry_lp64",
+    "p11_info_return",
+];
 #[cfg(feature = "stub-object-attributes")]
 const INFO_PROGRAMS: [&str; 0] = [];
 

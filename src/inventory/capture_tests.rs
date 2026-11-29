@@ -3364,6 +3364,14 @@ fn tick_receipt_forwards_only_on_forwardable_progress() {
             ..ExtendReceipt::default()
         },
         ExtendReceipt {
+            info_lane_unavailable: 1,
+            ..ExtendReceipt::default()
+        },
+        ExtendReceipt {
+            info_lane_reason: Some("lane cause".into()),
+            ..ExtendReceipt::default()
+        },
+        ExtendReceipt {
             activated_roots: true,
             ..ExtendReceipt::default()
         },

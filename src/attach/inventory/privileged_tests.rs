@@ -250,7 +250,18 @@ fn privileged_inventory_preparation_without_provider_info_loads_only_usage_progr
         ids.programs.len()
     );
     ids.assert_no_links()?;
-    drop(prepared);
+    // Activation opens no INFO ring either: the session has no
+    // INFO reader (`info_produced` reads `None` exactly then),
+    // while the lifecycle roots attach normally.
+    let active = prepared
+        .activate_roots(super::activation::InventoryTargets::for_capture(budget(576)))
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    anyhow::ensure!(
+        active.state().info_produced().is_none() && active.state().info_gap().is_none(),
+        "default activation opened the INFO ring"
+    );
+    anyhow::ensure!(active.state().live_links() == 2, "roots attach");
+    drop(active);
     ids.wait_for_release(None)
 }
 

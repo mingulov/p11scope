@@ -115,14 +115,19 @@ B1_KEYS = frozenset(
     ]
 )
 
-# B1 additive allowance comes from the shipped inventory schema, never
-# from a list copied out of a run. v0.7.1 shipped no machine-readable
-# inventory schema (only prose .md; pinned by
-# test_tag_v071_has_no_inventory_schema), so the v071 side of the
-# schema comparison is vacuous and only the v0.7.2 declaration rule
+# B1 additive allowance comes from the delivered candidate-era inventory
+# schema (--new-inventory-schema), never from a list copied out of a run
+# and never from a snapshot path in this script: each candidate run binds
+# the schema file that qualifies it, and the run records its path+sha256.
+# v0.7.1 shipped no machine-readable inventory schema (only prose .md;
+# pinned by test_tag_v071_has_no_inventory_schema), so the v071 side of
+# the schema comparison is vacuous and only the v0.7.2 declaration rule
 # is live; the type-change guard stands tested for schema pairs
-# that both exist.
-INVENTORY_SCHEMA_PATH = ROOT / "docs/schema/inventory-v1.schema.json"
+# that both exist. The old report still validates against the same
+# run-input schema (absence-tolerant by construction, pinned by the
+# substantive-fixture acceptance test), exactly as it did against the
+# tree file before; the v0.7.1 pinning below (B2/B3) covers the legs
+# where v0.7.1 schemas exist.
 
 
 def _schema_branches(node):
@@ -1153,20 +1158,6 @@ def then_required(schema):
     return set()
 
 
-def git_show(rev: str, path: str) -> bytes:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
-    out = subprocess.run(
-        ["git", "show", f"{rev}:{path}"],
-        cwd=ROOT,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=True,
-    )
-    return out.stdout
-
-
 def load_json_file(path: Path):
     try:
         return json.loads(path.read_text())
@@ -1204,21 +1195,40 @@ def object_observation_schema_names() -> list[str]:
     ]
 
 
-def load_object_observation_schemas() -> tuple[dict, dict]:
+def load_object_observation_schemas(old_dir, new_dir) -> tuple[dict, dict]:
+    """Era schema sets from delivered dirs (works on git-less hosts).
+
+    Each dir carries the fixed layout (see extract-era-schema-dir.sh);
+    results stay keyed by repo-relative name for stable messages.
+    Missing/unreadable files and bad JSON propagate to the caller's
+    typed check failure (fail closed).
+    """
     names = object_observation_schema_names()
     old_schemas = {
-        name: json.loads(git_show("v0.7.1", name).decode()) for name in names
+        name: json.loads((Path(old_dir) / Path(name).name).read_text())
+        for name in names
     }
-    new_schemas = {name: json.loads((ROOT / name).read_text()) for name in names}
+    new_schemas = {
+        name: json.loads((Path(new_dir) / Path(name).name).read_text())
+        for name in names
+    }
     return old_schemas, new_schemas
 
 
-def load_profile_schemas() -> tuple[dict, dict]:
+def load_profile_schemas(old_dir, new_dir) -> tuple[dict, dict]:
+    """Old/new profile schemas from delivered era dirs (no git)."""
     old_prof = json.loads(
-        git_show("v0.7.1", "docs/schema/observed-profile-v3.schema.json").decode()
+        (Path(old_dir) / "observed-profile-v3.schema.json").read_text()
     )
-    new_prof = json.loads((ROOT / "docs/schema/observed-profile-v3.schema.json").read_text())
+    new_prof = json.loads(
+        (Path(new_dir) / "observed-profile-v3.schema.json").read_text()
+    )
     return old_prof, new_prof
+
+
+def sha256_of(path) -> str:
+    """Hex digest of a delivered run input, for result auditability."""
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def generate_manifest(helper: Path, module: str, output: Path) -> str:
@@ -1360,6 +1370,41 @@ def generate_scan_report(binary: Path, output: Path, module: str) -> str:
 
 
 def run_gate(args, workdir: Path, result: dict) -> int:
+    # Allowed output vocabulary is the delivered candidate-era schema,
+    # bound before anything validates (missing/unreadable input refuses
+    # at first use, never passes). The run records every schema input
+    # with its digest, so the result shows what qualified it.
+    artifact_validation.set_inventory_schema_input(args.new_inventory_schema)
+
+    def _digest(path):
+        try:
+            return sha256_of(path)
+        except OSError as exc:
+            return f"unreadable: {exc}"
+
+    def _dir_digests(path):
+        try:
+            return {
+                entry.name: sha256_of(entry)
+                for entry in sorted(Path(path).iterdir())
+            }
+        except OSError as exc:
+            return f"unreadable: {exc}"
+
+    result["notes"]["schema_inputs"] = {
+        "new_inventory_schema": {
+            "path": str(args.new_inventory_schema),
+            "sha256": _digest(args.new_inventory_schema),
+        },
+        "old_schema_dir": {
+            "path": str(args.old_schema_dir),
+            "files": _dir_digests(args.old_schema_dir),
+        },
+        "new_schema_dir": {
+            "path": str(args.new_schema_dir),
+            "files": _dir_digests(args.new_schema_dir),
+        },
+    }
     pin_errors = [
         verify_artifact_pin("v071-observer-binary", args.old_binary),
         verify_artifact_pin("v071-profile-fixture", PROFILE_FIXTURE),
@@ -1443,10 +1488,16 @@ def run_gate(args, workdir: Path, result: dict) -> int:
     # typed report. Reason leaves compare by vocabulary, never by
     # occurrence.
     try:
-        inventory_schema = json.loads(INVENTORY_SCHEMA_PATH.read_text())
+        inventory_schema = json.loads(Path(args.new_inventory_schema).read_text())
     except (OSError, ValueError) as exc:
         check(result, "b1_schemas", False, f"schema load: {exc}")
-    check(result, "b1_schemas", True, f"schema={INVENTORY_SCHEMA_PATH}")
+    check(
+        result,
+        "b1_schemas",
+        True,
+        f"schema={args.new_inventory_schema} "
+        f"sha256={result['notes']['schema_inputs']['new_inventory_schema']['sha256']}",
+    )
     vocabularies, vocab_error = load_reason_vocabularies()
     check(
         result,
@@ -1468,7 +1519,7 @@ def run_gate(args, workdir: Path, result: dict) -> int:
     new_keys = set(flatten_keys(new))
     new_values = flatten_values(new)
     # v0.7.1 shipped no inventory schema file, so the v071 side is
-    # vacuous (see INVENTORY_SCHEMA_PATH comment); only the v0.7.2
+    # vacuous (see the run-input comment above); only the v0.7.2
     # declaration rule is live.
     delta = evaluate_b1_delta(old_keys, new_keys, vocabularies,
                               inventory_schema, None,
@@ -1505,8 +1556,10 @@ def run_gate(args, workdir: Path, result: dict) -> int:
     # 3. B2: live_joint_feed_absent in the v1-v5 reason enums, and the new
     # reader renders it through rather than merely exiting zero.
     try:
-        old_schemas, new_schemas = load_object_observation_schemas()
-    except (subprocess.CalledProcessError, OSError, json.JSONDecodeError) as exc:
+        old_schemas, new_schemas = load_object_observation_schemas(
+            args.old_schema_dir, args.new_schema_dir
+        )
+    except (OSError, json.JSONDecodeError) as exc:
         check(result, "b2_schemas", False, f"schema load: {exc}")
     old_carrying = [
         name
@@ -1583,8 +1636,10 @@ def run_gate(args, workdir: Path, result: dict) -> int:
     # in the profile-lane then.required and exactly those plus
     # coverage_retired_slots in the full evidence-required delta.
     try:
-        old_prof, new_prof = load_profile_schemas()
-    except (subprocess.CalledProcessError, OSError, json.JSONDecodeError) as exc:
+        old_prof, new_prof = load_profile_schemas(
+            args.old_schema_dir, args.new_schema_dir
+        )
+    except (OSError, json.JSONDecodeError) as exc:
         check(result, "b3_schemas", False, f"schema load: {exc}")
 
     old_req = required_evidence(old_prof)
@@ -1636,12 +1691,16 @@ def run_gate(args, workdir: Path, result: dict) -> int:
     # schema file shipped at tag v0.7.1.  Until lane v072-compat-071 lands,
     # validating that same artifact against HEAD is a named expected failure,
     # never a compatibility pass.
-    # The tag schema is read from the tree's own history and validated from
-    # memory; it is never copied to a file. The logical path only anchors
-    # relative $ref resolution (this schema has no external references, so a
-    # future one would fail loudly instead of resolving somewhere stale).
-    old_schema_path = Path("v0.7.1:docs/schema/observed-profile-v3.schema.json")
-    new_schema_path = ROOT / "docs/schema/observed-profile-v3.schema.json"
+    # Both era schemas come from delivered files (see extract-era-schema-dir.sh),
+    # so the matrix runs on git-less hosts; the real paths anchor relative
+    # $ref resolution (this schema has no external references, so a future
+    # one would fail loudly instead of resolving somewhere stale).
+    old_schema_path = (
+        Path(args.old_schema_dir) / "observed-profile-v3.schema.json"
+    )
+    new_schema_path = (
+        Path(args.new_schema_dir) / "observed-profile-v3.schema.json"
+    )
     # Both profile schemas are legacy loose contracts (partial subschemas
     # plus lane-gated conditionals): strict would refuse the product's own
     # output and break if-matching, so the matrix stays non-strict. Strict
@@ -1823,6 +1882,9 @@ def main() -> int:
     parser.add_argument("--new-binary", required=True, type=Path)
     parser.add_argument("--helper-binary", type=Path)
     parser.add_argument("--workdir", required=True, type=Path)
+    parser.add_argument("--new-inventory-schema", required=True, type=Path)
+    parser.add_argument("--old-schema-dir", required=True, type=Path)
+    parser.add_argument("--new-schema-dir", required=True, type=Path)
     args = parser.parse_args()
     workdir = args.workdir
     result = initial_result()

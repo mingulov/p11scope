@@ -1568,11 +1568,20 @@ class UpgradeGate5ContractTests(unittest.TestCase):
         self.assertIn("--format", r.stderr)
 
     def test_gate5_missing_option_values_are_usage_errors(self):
-        for option in ("--format", "--old", "--new", "--workdir", "--self-test"):
+        for option in ("--format", "--old", "--new", "--workdir"):
             with self.subTest(option=option):
                 r = self.run_gate5(option)
                 self.assertEqual(r.returncode, 2)
                 self.assertIn(f"{option} requires a value", r.stderr)
+
+    def test_gate5_bare_self_test_defaults_to_a_temp_dir(self):
+        # --self-test takes an optional dir (wiring contract pins the
+        # bare form); bare runs green, valued still wins.
+        r = self.run_gate5("--self-test")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            r = self.run_gate5("--self-test", tmp)
+            self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_gate5_self_test_cannot_combine_with_gate_arguments(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -5045,7 +5054,9 @@ class UpgradeSchemaDeltaTests(unittest.TestCase):
                 self.assertNotIn("live_joint_feed_absent", old_enum)
                 self.assertIn("live_joint_feed_absent", new_enum)
 
-    def test_b3_then_required_adds_exactly_four(self):
+    def test_b3_then_required_adds_nothing(self):
+        # Plain-required delta is empty: the four v0.7.2 fields live in
+        # then_coupling (all-or-none), pinned by the coupling tests.
         old = json.loads(
             self.git_show("v0.7.1", "docs/schema/observed-profile-v3.schema.json")
         )
@@ -5053,17 +5064,11 @@ class UpgradeSchemaDeltaTests(unittest.TestCase):
             (ROOT / "docs/schema/observed-profile-v3.schema.json").read_text()
         )
         added = self.gate6.then_required(new) - self.gate6.then_required(old)
-        self.assertEqual(
-            added,
-            {
-                "pid_descendant_gaps_admitted",
-                "member_stop_attached",
-                "member_stop_unattached",
-                "coverage_retired_slots",
-            },
-        )
+        self.assertEqual(added, set())
 
-    def test_b3_full_required_adds_exactly_four(self):
+    def test_b3_full_required_adds_nothing(self):
+        # Plain-required delta is empty: the four v0.7.2 fields live in
+        # then_coupling (all-or-none), pinned by the coupling tests.
         old = json.loads(
             self.git_show("v0.7.1", "docs/schema/observed-profile-v3.schema.json")
         )
@@ -5072,15 +5077,7 @@ class UpgradeSchemaDeltaTests(unittest.TestCase):
         )
         added = self.gate6.required_evidence(new) - self.gate6.required_evidence(old)
         removed = self.gate6.required_evidence(old) - self.gate6.required_evidence(new)
-        self.assertEqual(
-            added,
-            {
-                "pid_descendant_gaps_admitted",
-                "member_stop_attached",
-                "member_stop_unattached",
-                "coverage_retired_slots",
-            },
-        )
+        self.assertEqual(added, set())
         self.assertEqual(removed, set())
 
     def test_extract_era_schema_dir_matches_tag(self):

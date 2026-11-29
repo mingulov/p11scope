@@ -1197,20 +1197,15 @@ def required_evidence(schema):
     req = set()
     evidence = schema.get("properties", {}).get("evidence", {})
     req.update(evidence.get("required", []))
-    req.update(evidence.get("dependentRequired", {}))
     for clause in schema.get("allOf", []):
         # allOf entries nest required under then.properties.evidence
-        # (profile lane) or properties.evidence. All-or-none groups
-        # (dependentRequired) count as required evidence: a document
-        # carrying one member must carry them all.
+        # (profile lane) or properties.evidence.
         for container in (clause, clause.get("then", {})):
             props = container.get("properties", {}).get("evidence", {})
             req.update(props.get("required", []))
-            req.update(props.get("dependentRequired", {}))
         for sub in clause.get("allOf", []):
             sub_props = sub.get("properties", {}).get("evidence", {})
             req.update(sub_props.get("required", []))
-            req.update(sub_props.get("dependentRequired", {}))
     return req
 
 

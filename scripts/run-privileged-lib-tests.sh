@@ -1310,6 +1310,21 @@ file_has_exact_line() {
     fi
 }
 
+# Typed exact-count probe over a listing: prints the decimal count of
+# exact-line matches; rc 0 with a count, rc 2 when the search itself
+# failed. Callers must refuse 2 loudly and compare the count: a failed
+# search proves no count, and an empty count must never read as a pass.
+file_count_exact_lines() {
+    local count
+    if count=$(grep -cxF -- "$2" "$1"); then
+        printf '%s\n' "$count"
+    elif [ "$?" -eq 1 ]; then
+        printf '%s\n' "$count"
+    else
+        return 2
+    fi
+}
+
 # Typed membership probe over the binary's ignored set: 0 when the
 # exact full path is present, 1 when proven absent, 2 when the listing
 # itself failed. Callers must refuse 2 loudly: a failed probe is not
@@ -1638,7 +1653,7 @@ check_wide_curation() {
         return 1
     fi
     for name in "${WIDE_DETAILED_2112_TESTS[@]}"; do
-        count=$(printf '%s\n' "$bin_list" | grep -cxF "$name" || true)
+        count=$(printf '%s\n' "$bin_list" | grep -cxF -- "$name" || true)
         if [ "$count" -eq 0 ]; then
             missing+=("$name")
         elif [ "$count" -ne 1 ]; then
@@ -1773,7 +1788,7 @@ list_mode() {
 # stem) and select exactly one ignored test there; anything else is
 # refused. Unprivileged-safe; verifies only, never executes.
 list_integration_mode() {
-    local depsdir entry file path stem bin bin_list count candidates failed=()
+    local depsdir entry file path stem bin bin_list count count_status=0 candidates failed=()
     [ $# -eq 1 ] || { usage >&2; return 2; }
     depsdir=$1
     [ -d "$depsdir" ] || { echo "$PROG: not a directory: $depsdir" >&2; return 1; }
@@ -1798,7 +1813,12 @@ list_integration_mode() {
             failed+=("$entry :: cannot list ignored tests in $bin")
             continue
         fi
-        count=$(printf '%s\n' "$bin_list" | grep -cxF "$path" || true)
+        count_status=0
+        count=$(file_count_exact_lines <(printf '%s\n' "$bin_list") "$path") || count_status=$?
+        if [ "$count_status" -eq 2 ]; then
+            failed+=("$entry :: count probe failed for $path in $bin (tool error, not zero)")
+            continue
+        fi
         if [ "$count" -ne 1 ]; then
             failed+=("$entry :: selects $count tests in $bin (expected exactly 1)")
         fi

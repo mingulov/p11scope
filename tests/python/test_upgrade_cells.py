@@ -5007,6 +5007,22 @@ class UpgradeTestPackageTests(unittest.TestCase):
         description = package.system_package_description("full", "0.7.2", test_build=True)
         self.assertIn(variant, description)
 
+    def test_built_test_deb_control_never_claims_official(self):
+        package = load_package_release()
+        with tempfile.TemporaryDirectory() as staging:
+            deb_bytes = package.build_deb(
+                Path(staging), b"observer", b"helper", {},
+                "0.7.2", "full", 0, test_build=True)
+            deb_path = Path(staging) / "test-build.deb"
+            deb_path.write_bytes(deb_bytes)
+            description = subprocess.run(
+                ["dpkg-deb", "-f", str(deb_path), "Description"],
+                check=True, capture_output=True, text=True,
+                timeout=30,
+            ).stdout
+        self.assertIn("TEST build", description)
+        self.assertNotIn("official build", description)
+
 
 class UpgradeSchemaDeltaTests(unittest.TestCase):
     @classmethod

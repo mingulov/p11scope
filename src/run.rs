@@ -11643,25 +11643,25 @@ fn write_streamed_report_with_recovery(
     Ok(out_file)
 }
 
-/// Saves a streamed report whose temp write failed: re-renders the
-/// complete in-memory document in the `-o` (pretty) shape and saves
-/// it to the recovery dir with the write cause, unmarked (it stands
-/// in for the `-o` file, not for a rescue). Called only from
-/// `write_streamed_report_with_recovery`. Saved captures travel
-/// typed (the rescue is suppressed, the caller prints the line once);
-/// double failures stay plain (the rescue remains the last resort).
-/// A render failure returns the original write error plain (a serde
-/// failure re-renders nowhere).
+/// Saves a streamed report whose temp write failed: serializes the
+/// complete in-memory document in the `-o` (pretty) shape directly
+/// into a fresh recovery staging per chain root (bounded writer, no
+/// whole-document `Vec`) and saves it with the write cause,
+/// unmarked (it stands in for the `-o` file, not for a rescue).
+/// Called only from `write_streamed_report_with_recovery`. Saved
+/// captures travel typed (the rescue is suppressed, the caller
+/// prints the line once); double failures stay plain (the rescue
+/// remains the last resort).
 fn recover_failed_streamed_write(
     out_file: crate::output::AtomicFile,
     streamed: &impl serde::Serialize,
     error: anyhow::Error,
 ) -> anyhow::Error {
-    let bytes = match serde_json::to_vec_pretty(streamed) {
-        Ok(bytes) => bytes,
-        Err(_) => return error,
-    };
-    let failure = out_file.fail_write_with_recovery(&bytes, format!("{error:#}"));
+    let dest = out_file.path().to_path_buf();
+    let saved = crate::output::save_serialized_report(&dest, streamed);
+    drop(out_file);
+    let failure =
+        crate::output::commit_failure_for_recovery_save(&dest, format!("{error:#}"), saved);
     if failure.saved_to_recovery().is_some() {
         anyhow::Error::new(failure)
     } else {

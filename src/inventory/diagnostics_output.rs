@@ -432,37 +432,37 @@ impl LazyRecoveryWriter<'_, '_> {
         }
     }
 
-    /// Moves the failed staging's confirmed prefix plus the
-    /// in-flight record across the chain: re-reads the journaled
-    /// bytes (never the torn tail past the watermark) and continues
-    /// the export on the first root that accepts them. Records the
-    /// cause and aborts with the primary error when no root does.
+    /// Moves the failed staging's confirmed journal plus the
+    /// in-flight record across the chain: streams the watermarked
+    /// prefix from the old journal in bounded passes (never
+    /// materialized, never the torn tail past the watermark) and
+    /// continues the export on the first root that accepts them.
+    /// Records the cause and aborts with the primary error when no
+    /// root does.
     fn migrate_staging(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        let mut prefix = Vec::new();
-        if let Some(mut old) = self.staging.take() {
-            let replayed = old.read_journal_prefix(self.staged_confirmed);
-            drop(old);
-            match replayed {
-                Ok(journal) if journal.len() as u64 == self.staged_confirmed => {
-                    prefix = journal;
-                }
-                _ => {
-                    self.staging_error = Some(
-                        "reading staged export for recovery failed: journal short read".to_string(),
-                    );
-                    return Err(self.primary_io_error());
-                }
-            }
-        }
+        let Some(mut journal) = self.staging.take() else {
+            self.staging_error = Some("recovery journal is gone".to_string());
+            return Err(self.primary_io_error());
+        };
         let chain = crate::output::recovery_base_chain(&self.base);
         let cancel = self.cancel;
         let cancelled = || (*cancel.borrow_mut())();
         let dest = self.dest.clone();
-        match crate::output::migrate_staging_over_chain(&chain, &dest, &cancelled, &prefix, bytes) {
+        let watermark = self.staged_confirmed;
+        let migrated = crate::output::migrate_staging_over_chain(
+            &chain,
+            &dest,
+            &cancelled,
+            &mut journal,
+            watermark,
+            bytes,
+        );
+        drop(journal);
+        match migrated {
             Ok(Some(staging)) => {
                 self.attempted_dir = staging.actual().to_path_buf();
                 self.staging = Some(staging);
-                self.staged_confirmed = prefix.len() as u64 + bytes.len() as u64;
+                self.staged_confirmed = watermark + bytes.len() as u64;
                 Ok(bytes.len())
             }
             Ok(None) => Err(self.primary_io_error()),

@@ -9643,6 +9643,7 @@ pub(crate) mod tests {
                 key,
                 path: "/opt/p11.so".into(),
                 tables_scan_finished: false,
+                tables_decode_finished: false,
                 decoder_abi: Some(p11scope_manifest::elf::ElfAbi::Lp64),
                 exports: vec!["C_GetFunctionList".into()],
                 tables: vec![
@@ -9760,6 +9761,7 @@ pub(crate) mod tests {
                 key,
                 path: "/opt/p11.so".into(),
                 tables_scan_finished: false,
+                tables_decode_finished: false,
                 decoder_abi: Some(p11scope_manifest::elf::ElfAbi::Lp64),
                 exports: vec!["C_GetFunctionList".into()],
                 tables: vec![ScannedTable {
@@ -16670,6 +16672,7 @@ pub(crate) mod tests {
             pre_copy_up: None,
             path: "/lib/provider.so".into(),
             tables_scan_finished: false,
+            tables_decode_finished: false,
             decoder_abi: Some(ElfAbi::Lp64),
             exports: hook_exports,
             tables: vec![table],
@@ -17161,6 +17164,7 @@ pub(crate) mod tests {
             pre_copy_up: None,
             path: "/lib/provider.so".into(),
             tables_scan_finished: false,
+            tables_decode_finished: false,
             decoder_abi: Some(ElfAbi::Lp64),
             exports: vec!["C_GetFunctionList".into()],
             tables: vec![table],

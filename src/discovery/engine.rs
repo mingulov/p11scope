@@ -5908,6 +5908,7 @@ impl ScannedModuleCopy {
                     pre_copy_up: source.pre_copy_up,
                     path: exact_owned_string(&source.path),
                     tables_scan_finished: false,
+                    tables_decode_finished: false,
                     decoder_abi: source.decoder_abi,
                     exports: Vec::with_capacity(source.exports.len()),
                     tables: Vec::with_capacity(source.tables.len()),
@@ -13192,6 +13193,7 @@ fn publication_module(
         key,
         path,
         tables_scan_finished: false,
+        tables_decode_finished: false,
         decoder_abi: None,
         exports: vec![hook_name.to_string()],
         tables: vec![table],
@@ -13522,6 +13524,10 @@ fn merge_scanned_module(
     // never a union.
     let finished_before = existing.tables_scan_finished;
     let incoming_finished = incoming.tables_scan_finished;
+    // The decode gate unions like finished-ness: both scans must have
+    // cleared it, modulo live-only observations and union growth.
+    let decode_before = existing.tables_decode_finished;
+    let incoming_decode = incoming.tables_decode_finished;
     let incoming_has_tables = !incoming.tables.is_empty();
     let incoming_has_static = incoming.tables.iter().any(|table| !table.live_return);
     // A purely live incoming (observations, no scan findings) never
@@ -13682,6 +13688,8 @@ fn merge_scanned_module(
     }
     existing.tables_scan_finished =
         finished_before && (incoming_finished || incoming_pure_live) && !appended_static;
+    existing.tables_decode_finished =
+        decode_before && (incoming_decode || incoming_pure_live) && !appended_static;
     for mut interface in incoming.interfaces.drain(..) {
         // A dropped table has no merged index: the interface keeps its
         // row with no table link, like an out-of-range incoming index. A
@@ -15200,6 +15208,7 @@ fn mapped_object(view: &ProcessView, mapping: &MapEntry, path: &Path) -> Scanned
         key: ObjectKey::of(mapping),
         path: path.display().to_string(),
         tables_scan_finished: false,
+        tables_decode_finished: false,
         decoder_abi: None,
         exports: Vec::new(),
         tables: Vec::new(),
@@ -16717,8 +16726,11 @@ impl Engine {
     /// which carries no verified-absence row, is owed the scan's own
     /// no-table row at render. A module that was never decoded (initial
     /// exports, loader synthesis, projections) is owed nothing: a gap
-    /// for it would be a wrong result. Pure function of live state (no
-    /// mutation), so repeated evidence builds cannot duplicate it.
+    /// for it would be a wrong result. The scan's own exclusions apply:
+    /// a module whose decode stopped, exhausted its I/O, read short or
+    /// met a refusal keeps its stop row only — a stop proves no absence.
+    /// Pure function of live state (no mutation), so repeated evidence
+    /// builds cannot duplicate it.
     pub(crate) fn table_gap_backstop_skips(&self) -> Vec<Skipped> {
         self.modules
             .iter()
@@ -16726,6 +16738,7 @@ impl Engine {
                 module.scanned.table_decode_attempted
                     && module.scanned.tables.is_empty()
                     && !module.scanned.exports.is_empty()
+                    && module.scanned.tables_decode_finished
             })
             .filter(|module| {
                 !self.plan.skipped.iter().any(|skip| {
@@ -23501,6 +23514,7 @@ impl Engine {
                 key,
                 path,
                 tables_scan_finished: false,
+                tables_decode_finished: false,
                 decoder_abi: None,
                 exports: Vec::new(),
                 tables: vec![observed],
@@ -30102,6 +30116,7 @@ impl Engine {
             key: loader_identity,
             path: prepared_executable.interpreter().display().to_string(),
             tables_scan_finished: false,
+            tables_decode_finished: false,
             decoder_abi: None,
             exports: Vec::new(),
             tables: Vec::new(),

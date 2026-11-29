@@ -38,7 +38,8 @@
 //! - `pressure_live256_all_blocked_twin_refuses_once` (privileged): the
 //!   separately declared all-blocked/N+1 twin: exactly one head deferral
 //!   (no truncation, no dropped age, one unfinished row), FIFO progress,
-//!   and eventual head admission once a kill-one leg frees a view slot.
+//!   and eventual head-service admission (first request) once a kill-one
+//!   leg frees a map slot.
 //!   No capacity reset. (Keeps its historical name; the refusal body was
 //!   re-cut to defer-not-drop per the r5 controller ruling on r3 PARTIAL
 //!   62dd42525, which accepts approved design section 5.2 over the
@@ -1676,6 +1677,49 @@ fn head_loader_ids(engine: &Engine, head_pid: u32) -> Vec<u16> {
         .collect()
 }
 
+/// Whether a pid holds no view at all. Only pinned at dispatch (no
+/// service has run yet); later a tracking view is legitimate and the
+/// head is governed by [`head_service_state`] instead.
+fn head_viewless(engine: &Engine, head_pid: u32) -> bool {
+    head_view_ids(engine, head_pid).is_empty()
+}
+
+/// Typed head-service state at a live boundary: loader tickets held
+/// on the head's views, a queued request for the head pid,
+/// arm-outcome records attributing the head pid since a trace floor,
+/// and whether every live head view is arming-gated. Gated views
+/// record nothing, so any attributed record proves an ungated attempt
+/// ran, whatever its outcome kind. All four read clean while the
+/// head is deferred (the kill-leg latch is the request field turning).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HeadServiceState {
+    contexts: usize,
+    requested: bool,
+    arm_attempts: usize,
+    all_gated: bool,
+}
+
+/// Read one head-service state from typed engine state against an
+/// arm-outcome trace floor. The log is append-only, so the floor
+/// slices exactly; live boundaries pass 0 (the head cannot be
+/// attempted before it exists, so any head record pre-admission
+/// violates). Read side-effect-free; never from log text.
+fn head_service_state(engine: &Engine, head_pid: u32, trace_floor: usize) -> HeadServiceState {
+    let views = head_view_ids(engine, head_pid);
+    HeadServiceState {
+        contexts: views
+            .iter()
+            .flat_map(|id| engine.loader_registry.ids_for_view(*id))
+            .count(),
+        requested: engine.refresh_queue.contains_key(&head_pid),
+        arm_attempts: engine.arm_outcomes()[trace_floor..]
+            .iter()
+            .filter(|record| record.pid == Some(head_pid))
+            .count(),
+        all_gated: views.iter().all(|id| engine.loader_arming_gated(*id)),
+    }
+}
+
 /// Typed per-tick suffix census for one service tick, witnessed from
 /// the loader attempt ledger (recycled slots:
 /// `loader_registry_reuses_freed_slots_and_retires_contexts`,
@@ -1690,10 +1734,11 @@ fn head_loader_ids(engine: &Engine, head_pid: u32) -> Vec<u16> {
 /// split into foreign/occupied/valid, successful removes, implicit
 /// retirements (tombstoned slots overwritten in place), whether every
 /// view's ids balance against the slice, the widest per-view load,
-/// and the head service state (loader contexts held, request queued).
-/// Identity, minted counts and per-view maps exclude the head's views
-/// (tracking is legitimate); the head is governed solely by its two
-/// service fields. Read side-effect-free from the engine by
+/// and the head service state (loader contexts held, request queued,
+/// arm attempts recorded). Identity, minted counts and per-view maps
+/// exclude the head's views (tracking is legitimate); the head is
+/// governed solely by its three service fields. Read side-effect-free
+/// from the engine by
 /// [`suffix_tick_census`]; never from log text.
 #[derive(Debug, Clone, Copy)]
 struct SuffixTickCensus {
@@ -1711,6 +1756,7 @@ struct SuffixTickCensus {
     max_contexts_per_view: usize,
     head_contexts: usize,
     head_requested: bool,
+    head_arm_attempts: usize,
 }
 
 /// What one suffix tick did. Recycled-slot rearm is ordinary service,
@@ -1808,9 +1854,20 @@ fn suffix_tick_census(
             _ => {}
         }
     }
+    // Arm attempts on the deferred head are prohibited service no
+    // matter how they end: gated views record nothing, so any typed
+    // record attributing the head pid proves an ungated attempt ran,
+    // even when it left no ticket behind (`Changed` without a bound
+    // context, `Deferred`, `NotArmable`). Failing kinds count here
+    // and in the global failure bucket; the verdict orders failed
+    // attempts first.
+    let mut head_arm_attempts = 0usize;
     for record in &engine.arm_outcomes()[start.trace_len..] {
         if arm_outcome_failed(record.kind) {
             failed_attempts += 1;
+        }
+        if head_pid.is_some_and(|pid| record.pid == Some(pid)) {
+            head_arm_attempts += 1;
         }
     }
     // Unfiltered on purpose: head views resolve here so the match
@@ -1927,6 +1984,7 @@ fn suffix_tick_census(
         max_contexts_per_view: end.per_view.values().map(BTreeSet::len).max().unwrap_or(0),
         head_contexts,
         head_requested,
+        head_arm_attempts,
     }
 }
 
@@ -1935,9 +1993,9 @@ fn suffix_tick_census(
 /// first (no resident churn is expected; transient pairs on
 /// never-resident ids are benign and uncounted); then an unstable
 /// resident set (a lost view is not a retirement); failed rearm
-/// attempts fail (no silent loss); the deferred head must hold no
-/// loader contexts and no queued request (tracking views are
-/// legitimate; service is deferred);
+/// attempts fail (no silent loss); the deferred head must suffer no
+/// arm attempt and must hold no loader contexts and no queued request
+/// (tracking views are legitimate; service is deferred);
 /// foreign and occupied prepares fail (rearm is owned-only onto
 /// retired slots); the global conservation equation must hold exactly
 /// (every net-new context proven by a successful prepare, counting
@@ -1957,6 +2015,9 @@ fn suffix_tick_verdict(census: SuffixTickCensus) -> Result<SuffixTickVerdict, &'
     }
     if census.failed_attempts > 0 {
         return Err("a loader rearm attempt failed");
+    }
+    if census.head_arm_attempts > 0 {
+        return Err("an arm attempt targeted the deferred head");
     }
     if census.head_contexts > 0 {
         return Err("the deferred head holds loader contexts");
@@ -2674,11 +2735,84 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
                 max_contexts_per_view: max_per_view,
                 head_contexts,
                 head_requested,
+                head_arm_attempts: 0,
             }),
             verdict,
             "minted={minted_before}->{minted_after} events={resident_view_events} stable={views_stable} failed={failed_attempts} \
              head_ctx={head_contexts} head_req={head_requested} foreign={foreign_prepares} occupied={occupied_prepares} \
              p={prepares_ok} r={removes_ok} i={implicit_retires} balanced={views_balanced} max_per_view={max_per_view}"
+        );
+    }
+    // Head arm attempts: (attempts, failed, contexts, requested,
+    // verdict). Everything else reads clean. The arm pin owns its
+    // reason except against the global failure bucket, which orders
+    // first; it orders before the end-state head pins.
+    let clean = SuffixTickCensus {
+        minted_before: 100,
+        minted_after: 100,
+        resident_view_events: 0,
+        views_stable: true,
+        failed_attempts: 0,
+        foreign_prepares: 0,
+        occupied_prepares: 0,
+        prepares_ok: 0,
+        removes_ok: 0,
+        implicit_retires: 0,
+        views_balanced: true,
+        max_contexts_per_view: 1,
+        head_contexts: 0,
+        head_requested: false,
+        head_arm_attempts: 0,
+    };
+    for (attempts, failed, contexts, requested, verdict) in [
+        (
+            1,
+            0,
+            0,
+            false,
+            Err("an arm attempt targeted the deferred head"),
+        ),
+        (
+            2,
+            0,
+            0,
+            false,
+            Err("an arm attempt targeted the deferred head"),
+        ),
+        (1, 1, 0, false, Err("a loader rearm attempt failed")),
+        (
+            1,
+            0,
+            1,
+            false,
+            Err("an arm attempt targeted the deferred head"),
+        ),
+        (
+            1,
+            0,
+            0,
+            true,
+            Err("an arm attempt targeted the deferred head"),
+        ),
+    ]
+        as [(
+            usize,
+            usize,
+            usize,
+            bool,
+            Result<SuffixTickVerdict, &'static str>,
+        ); 5]
+    {
+        assert_eq!(
+            suffix_tick_verdict(SuffixTickCensus {
+                failed_attempts: failed,
+                head_contexts: contexts,
+                head_requested: requested,
+                head_arm_attempts: attempts,
+                ..clean
+            }),
+            verdict,
+            "attempts={attempts} failed={failed} ctx={contexts} req={requested}"
         );
     }
 }
@@ -3267,6 +3401,220 @@ fn suffix_head_view_pins_service_without_tracking() {
         suffix_tick_verdict(census),
         Err("the deferred head holds loader contexts")
     );
+}
+
+/// Killing negative twin for the head arm-attempt witness: an
+/// injected early arm attempt makes the census fail with its exact
+/// reason, whatever the outcome kind. Gated views record nothing, so
+/// each injected record stands for an ungated attempt the product
+/// ran; kinds that leave no ticket (`Changed` without a bound
+/// context, `Deferred`, `NotArmable`) are still service. Failing
+/// kinds surface the global failure reason first (verdict order).
+#[test]
+fn suffix_head_arm_attempts_fail_regardless_of_kind() {
+    use ArmOutcomeKind::{
+        Changed, Deferred, GenerationLost, Invariant, NotArmable, OrdinaryFailure,
+    };
+    struct Sleeper {
+        child: Child,
+    }
+    impl Drop for Sleeper {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+    let owned_peer = Sleeper {
+        child: Command::new("sleep")
+            .arg("120")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("an owned sleeper"),
+    };
+    let head_peer = Sleeper {
+        child: Command::new("sleep")
+            .arg("120")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("a head sleeper"),
+    };
+    let owned_pid = owned_peer.child.id();
+    let head_pid = head_peer.child.id();
+    let owned: BTreeSet<u32> = BTreeSet::from([owned_pid]);
+    let mut engine = Engine::empty();
+    let view_owned = ProcessViewId(0);
+    engine
+        .views
+        .push(ProcessView::open(view_owned, owned_pid).expect("owned view"));
+    engine.next_view_id = 1;
+    let prepared = engine
+        .loader_registry
+        .preflight(LoaderContextSpec {
+            view: view_owned,
+            loader: PinnedObjectId(9),
+            mapping: None,
+            hook: p11scope_manifest::elf::SymbolFact {
+                virtual_address: 0x2100,
+                file_offset: 0x2100,
+            },
+            state_address: None,
+        })
+        .expect("scripted preflight");
+    engine
+        .loader_registry
+        .prepare(prepared)
+        .expect("scripted prepare");
+    let view_head = ProcessViewId(1);
+    engine
+        .views
+        .push(ProcessView::open(view_head, head_pid).expect("head view"));
+
+    // Clean slice: the tolerated tracking view with no service.
+    let start = suffix_tick_snapshot(&engine, Some(head_pid));
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start);
+    assert_eq!(census.head_arm_attempts, 0);
+    assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Steady));
+
+    // Every outcome kind counts as an attempt; none mints a ticket
+    // here, so the head stays context-free while the attempt pin
+    // fires (non-failing kinds) or the global failure bucket fires
+    // (failing kinds).
+    for (kind, verdict) in [
+        (Changed, Err("an arm attempt targeted the deferred head")),
+        (Deferred, Err("an arm attempt targeted the deferred head")),
+        (NotArmable, Err("an arm attempt targeted the deferred head")),
+        (OrdinaryFailure, Err("a loader rearm attempt failed")),
+        (GenerationLost, Err("a loader rearm attempt failed")),
+        (Invariant, Err("a loader rearm attempt failed")),
+    ] as [(ArmOutcomeKind, Result<SuffixTickVerdict, &'static str>); 6]
+    {
+        let start = suffix_tick_snapshot(&engine, Some(head_pid));
+        engine.record_arm_outcome(view_head, Some(head_pid), kind);
+        let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start);
+        assert_eq!(census.head_arm_attempts, 1, "{kind:?}");
+        assert_eq!(census.head_contexts, 0, "{kind:?}");
+        assert_eq!(suffix_tick_verdict(census), verdict, "{kind:?}");
+    }
+
+    // Attribution is exact: records for other pids and unattributed
+    // records never count as head attempts.
+    let start = suffix_tick_snapshot(&engine, Some(head_pid));
+    engine.record_arm_outcome(view_owned, Some(owned_pid), Changed);
+    engine.record_arm_outcome(view_owned, None, OrdinaryFailure);
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start);
+    assert_eq!(census.head_arm_attempts, 0);
+    assert_eq!(census.failed_attempts, 1);
+
+    // Slicing is exact: a pre-snapshot head record stays out.
+    engine.record_arm_outcome(view_head, Some(head_pid), Deferred);
+    let start = suffix_tick_snapshot(&engine, Some(head_pid));
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start);
+    assert_eq!(census.head_arm_attempts, 0);
+    assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Steady));
+
+    // No head, no attribution: the same record reads zero.
+    let start = suffix_tick_snapshot(&engine, None);
+    engine.record_arm_outcome(view_head, Some(head_pid), NotArmable);
+    let census = suffix_tick_census(&engine, &owned, None, &start);
+    assert_eq!(census.head_arm_attempts, 0);
+}
+
+/// The live-boundary head-service helper reads all four fields and
+/// the dispatch viewless predicate both ways: each violation is
+/// visible, each clean state reads clean.
+#[test]
+fn head_service_state_pins_all_four_fields() {
+    use ArmOutcomeKind::{Deferred, NotArmable};
+    const WHAT: &str = "head-service-helper";
+    struct Sleeper {
+        child: Child,
+    }
+    impl Drop for Sleeper {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+    let head_peer = Sleeper {
+        child: Command::new("sleep")
+            .arg("120")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("a head sleeper"),
+    };
+    let head_pid = head_peer.child.id();
+    let mut engine = Engine::empty();
+    // Viewless both ways: absent before the view joins, present after.
+    assert!(head_viewless(&engine, head_pid));
+    let view_head = ProcessViewId(0);
+    engine
+        .views
+        .push(ProcessView::open(view_head, head_pid).expect("head view"));
+    engine.next_view_id = 1;
+    assert!(!head_viewless(&engine, head_pid));
+
+    // Clean under a generations scope: no ticket, no request, no
+    // attempt, and the provider-free view stays gated.
+    engine.scope = Scope::System;
+    assert_eq!(
+        head_service_state(&engine, head_pid, 0),
+        HeadServiceState {
+            contexts: 0,
+            requested: false,
+            arm_attempts: 0,
+            all_gated: true,
+        }
+    );
+    // A loader context on the head view reads as service.
+    let prepared = engine
+        .loader_registry
+        .preflight(LoaderContextSpec {
+            view: view_head,
+            loader: PinnedObjectId(9),
+            mapping: None,
+            hook: p11scope_manifest::elf::SymbolFact {
+                virtual_address: 0x2100,
+                file_offset: 0x2100,
+            },
+            state_address: None,
+        })
+        .expect("head preflight succeeds while slots are free");
+    engine
+        .loader_registry
+        .prepare(prepared)
+        .expect("head prepare succeeds");
+    assert_eq!(head_service_state(&engine, head_pid, 0).contexts, 1);
+
+    // A queued head request reads as service.
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    engine
+        .views
+        .push(ProcessView::open(view_head, head_pid).expect("head view"));
+    assert!(
+        engine.request_refresh_consumed(head_pid, Some(1_000)),
+        "{WHAT}: the head request queues"
+    );
+    let state = head_service_state(&engine, head_pid, 0);
+    assert!(state.requested);
+    assert_eq!(state.contexts, 0);
+
+    // An attributed arm record reads as an attempt, sliced by floor.
+    engine.record_arm_outcome(view_head, Some(head_pid), NotArmable);
+    let floor = engine.arm_outcomes().len();
+    engine.record_arm_outcome(view_head, Some(head_pid), Deferred);
+    assert_eq!(head_service_state(&engine, head_pid, 0).arm_attempts, 2);
+    assert_eq!(head_service_state(&engine, head_pid, floor).arm_attempts, 1);
+
+    // Ungated scope reads every view ungated.
+    engine.scope = Scope::Pid(head_pid);
+    assert!(!head_service_state(&engine, head_pid, 0).all_gated);
 }
 
 /// Zero episode loss: no queue refusal, no dropped newcomer, and no
@@ -6184,7 +6532,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         "{WHAT}: the all-blocked head defers into one unfinished row"
     );
     assert!(
-        !engine.refresh_queue.contains_key(&head_pid),
+        !head_service_state(&engine, head_pid, 0).requested,
         "{WHAT}: a deferred head leaves no request behind"
     );
     assert_eq!(
@@ -6208,7 +6556,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // legitimately admit a tracking view for the head; what stays
     // deferred is its service: no request, no arming, no ticket.)
     assert!(
-        engine.views.iter().all(|view| view.pid() != head_pid),
+        head_viewless(&engine, head_pid),
         "{WHAT}: the deferred head holds no view before service"
     );
     assert_eq!(
@@ -6376,7 +6724,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
             panic!(
                 "{WHAT}: suffix tick {tick}: {reason} \
                  (minted {}->{} prepares={} removes={} implicit={} failed={} foreign={} occupied={} \
-                 resident_events={} stable={} balanced={} max_per_view={} \
+                 resident_events={} stable={} balanced={} max_per_view={} head_arms={} \
                  missing={missing:?} extra={extra:?} vlog_tail={vtail:?})",
                 census.minted_before,
                 census.minted_after,
@@ -6390,12 +6738,13 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
                 census.views_stable,
                 census.views_balanced,
                 census.max_contexts_per_view,
+                census.head_arm_attempts,
             )
         });
         minted_floor = minted_floor.min(census.minted_after);
         tick_start = suffix_tick_snapshot(&engine, Some(head_pid));
         println!(
-            "t8: {WHAT}: suffix tick {tick}: map={} views={} minted={} arms={} verdict={verdict:?} prepares={} removes={} implicit={} resident_events={} failed={} scans={} truncated={} dropped={} head_pid={head_pid}",
+            "t8: {WHAT}: suffix tick {tick}: map={} views={} minted={} arms={} verdict={verdict:?} prepares={} removes={} implicit={} resident_events={} failed={} head_arms={} scans={} truncated={} dropped={} head_pid={head_pid}",
             engine.refresh_queue.len(),
             engine.views.len(),
             census.minted_after,
@@ -6405,6 +6754,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
             census.implicit_retires,
             census.resident_view_events,
             census.failed_attempts,
+            census.head_arm_attempts,
             engine.deep_scans,
             engine.discovery_truncated,
             engine.newcomer_ages.dropped_unknown
@@ -6474,14 +6824,24 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     );
     // The deferred head may hold a tracking view (ruling: tracking
     // is legitimate observer behaviour), but no service: unarmed,
-    // requestless and ticketless, with no loader delta.
-    assert!(
-        head_loader_ids(&engine, head_pid).is_empty(),
+    // requestless and ticketless, with no loader delta and no arm
+    // attempt; every head view stays arming-gated.
+    let head_service = head_service_state(&engine, head_pid, 0);
+    assert_eq!(
+        head_service.contexts, 0,
         "{WHAT}: the deferred head holds no loader context at capacity"
     );
     assert!(
-        !engine.refresh_queue.contains_key(&head_pid),
+        !head_service.requested,
         "{WHAT}: the deferred head holds no queued request at capacity"
+    );
+    assert_eq!(
+        head_service.arm_attempts, 0,
+        "{WHAT}: no arm attempt targeted the deferred head at capacity"
+    );
+    assert!(
+        head_service.all_gated,
+        "{WHAT}: every head view stays arming-gated at capacity"
     );
     assert_eq!(
         engine.probationary_completions, probation_before_suffix,
@@ -6582,7 +6942,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // post-suffix pins plus the post drain cover the gap); anything
     // latched later was admitted by the freed slot.
     assert!(
-        !engine.refresh_queue.contains_key(&head_pid),
+        !head_service_state(&engine, head_pid, 0).requested,
         "{WHAT}: the deferred head holds no queued request at kill start"
     );
     let mut admitted_tick = None;
@@ -6602,10 +6962,20 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
             .unwrap_or_else(|error| panic!("{WHAT}: admission service {tick} failed: {error:#}"));
         // The provider-free head never arms (gated views attempt
         // nothing): any loader context on it, on any tick, is a
-        // ticket spent where none is owed.
-        assert!(
-            head_loader_ids(&engine, head_pid).is_empty(),
+        // ticket spent where none is owed; any attributed arm record
+        // is an ungated attempt, whatever its outcome kind.
+        let head_service = head_service_state(&engine, head_pid, 0);
+        assert_eq!(
+            head_service.contexts, 0,
             "{WHAT}: the head holds no loader context at tick {tick}"
+        );
+        assert_eq!(
+            head_service.arm_attempts, 0,
+            "{WHAT}: no arm attempt targeted the head at tick {tick}"
+        );
+        assert!(
+            head_service.all_gated,
+            "{WHAT}: every head view stays arming-gated at tick {tick}"
         );
         head_request_seen |= engine.refresh_queue.contains_key(&head_pid);
         let ticket = engine.pending_global_retirement.as_ref();
@@ -6697,15 +7067,25 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         admitted_tick.is_some(),
         "{WHAT}: the deferred head's request admits once a slot frees"
     );
-    assert!(
-        head_loader_ids(&engine, head_pid).is_empty(),
+    let head_service = head_service_state(&engine, head_pid, 0);
+    assert_eq!(
+        head_service.contexts, 0,
         "{WHAT}: the admitted head holds no loader context"
     );
-    // No arm-count pin here: servicing the retained refilled requests
-    // may rearm retired owned views through recycled slots (3c), so the
-    // cumulative arm count legitimately grows past 256. The ticketless
-    // head view above plus the no-ambient-arms check below prove the
-    // head itself consumed no ticket.
+    assert_eq!(
+        head_service.arm_attempts, 0,
+        "{WHAT}: no arm attempt targeted the admitted head"
+    );
+    assert!(
+        head_service.all_gated,
+        "{WHAT}: every admitted head view stays arming-gated"
+    );
+    // No cumulative arm-count pin here: servicing the retained
+    // refilled requests may rearm retired owned views through recycled
+    // slots (3c), so the cumulative arm count legitimately grows past
+    // 256. The head-service pins above (no ticket, no attributed arm
+    // record, every view gated) prove the head itself consumed no
+    // service; the no-ambient-arms check below proves no one else did.
     assert_eq!(
         engine.newcomer_ages.dropped_unknown, 0,
         "{WHAT}: the kill leg drops no age"

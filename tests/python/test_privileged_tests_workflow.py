@@ -1907,7 +1907,7 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
              "evidence excerpt after the verdict is already decided"),
             ('-name "$stem-*" ! -name "*.*" -print | sort)', "excepted",
              "candidate discovery; empty yields a failed entry, never a pass"),
-            ('grep -cxF "$name" || true', "excepted",
+            ('grep -cxF -- "$name" || true', "excepted",
              "unreachable wide path (wide is never 1); expires below"),
         )
         text = PRIVILEGED_RUNNER.read_text(encoding="utf-8")
@@ -1933,13 +1933,20 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
         self.assertTrue(
             not pending,
             f"unclassified probe/verdict sites (add table rows):\n{shown}")
-        for lineno, line in enumerate(text.splitlines(), 1):
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-            if re.search(r"\bgrep\b", line) and "$" in line:
-                self.assertTrue("--" in line,
-                                f"variable-pattern grep without -- at line {lineno}")
+        # Every variable-pattern probe grep ends its options with -- so
+        # a member name can never parse as a flag. Log-parsing greps use
+        # fixed non-dash patterns and are exempt by the table above.
+        for name in ("file_has_exact_line", "file_count_exact_lines",
+                     "binary_has_ignored"):
+            body = shell_function(self.source, name)
+            for lineno, line in enumerate(body.splitlines(), 1):
+                if re.search(r"\bgrep\b", line):
+                    self.assertTrue("--" in line,
+                                    f"{name}:{lineno} variable-pattern grep without --")
+        wide = [line for line in text.splitlines()
+                if 'grep -cxF "$name"' in line]
+        self.assertEqual(1, len(wide))
+        self.assertTrue("--" in wide[0], "wide count grep without --")
         self.assertIsNone(
             re.search(r"(?m)^\s*wide=1\b", text),
             "wide mode reconnected: re-classify check_wide_curation")

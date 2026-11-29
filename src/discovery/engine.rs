@@ -408,6 +408,36 @@ pub(crate) struct ViewLogEntry {
     pub(crate) armed: ViewLogArmed,
 }
 
+/// Test-only per-arm-attempt outcome kind. Unlike `object_skips`
+/// (deduped by subject+reason), every occurrence is recorded, so
+/// repeated identical failures stay visible to test witnesses. Never
+/// in release bytes.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArmOutcomeKind {
+    Changed,
+    Deferred,
+    NotArmable,
+    OrdinaryFailure,
+    GenerationLost,
+    Invariant,
+}
+
+/// Test-only loader-arm attempt record: one per
+/// `arm_loader_or_partial` attempt (gated views return before
+/// attempting and record nothing), plus one per lossy gap or
+/// canonical-identity failure (which return `Ok`, so the outcome
+/// alone would look benign). An attempt may therefore leave two
+/// entries; failure counts count failure records, not distinct arms.
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ArmOutcomeRecord {
+    pub(crate) ordinal: usize,
+    pub(crate) view: ProcessViewId,
+    pub(crate) pid: Option<u32>,
+    pub(crate) kind: ArmOutcomeKind,
+}
+
 /// One finalized witness proof input (WU-13 P-C phase 2, §6.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct WitnessProof {
@@ -1619,6 +1649,10 @@ pub struct Engine {
     /// without a matching allocation.
     #[cfg(test)]
     view_log: Vec<ViewLogEntry>,
+    /// Test-only loader-arm attempt outcomes, in attempt order (see
+    /// [`ArmOutcomeRecord`]). Never in release bytes.
+    #[cfg(test)]
+    arm_outcomes: Vec<ArmOutcomeRecord>,
     /// Test-only: force the post-ready initial-arming window to this many
     /// milliseconds. `None` measures the real clock. Scripted completions
     /// arm in microseconds, so the window twin pins a nonzero window
@@ -1798,6 +1832,33 @@ impl Engine {
             owner,
             armed,
         });
+    }
+
+    pub(crate) fn arm_outcomes(&self) -> &[ArmOutcomeRecord] {
+        &self.arm_outcomes
+    }
+
+    fn record_arm_outcome(&mut self, view: ProcessViewId, pid: Option<u32>, kind: ArmOutcomeKind) {
+        let ordinal = self.arm_outcomes.len() + 1;
+        self.arm_outcomes.push(ArmOutcomeRecord {
+            ordinal,
+            view,
+            pid,
+            kind,
+        });
+    }
+
+    /// Maps a decided arm outcome to its trace kind. Exhaustive: a new
+    /// outcome variant fails compilation here until it is classified.
+    fn arm_outcome_kind(outcome: &LoaderArmOutcome) -> ArmOutcomeKind {
+        match outcome {
+            LoaderArmOutcome::Changed(_) => ArmOutcomeKind::Changed,
+            LoaderArmOutcome::Deferred { .. } => ArmOutcomeKind::Deferred,
+            LoaderArmOutcome::NotArmable => ArmOutcomeKind::NotArmable,
+            LoaderArmOutcome::OrdinaryFailure(_) => ArmOutcomeKind::OrdinaryFailure,
+            LoaderArmOutcome::GenerationLost { .. } => ArmOutcomeKind::GenerationLost,
+            LoaderArmOutcome::Invariant(_) => ArmOutcomeKind::Invariant,
+        }
     }
 }
 
@@ -15685,6 +15746,8 @@ impl Engine {
             names_inspected: Cell::new(0),
             #[cfg(test)]
             view_log: Vec::new(),
+            #[cfg(test)]
+            arm_outcomes: Vec::new(),
             #[cfg(test)]
             initial_arming_window_ms_for_test: None,
             exit_taps: VecDeque::new(),
@@ -30667,6 +30730,11 @@ impl Engine {
                 "live loader arming",
                 "the loader lost canonical identity during reconciliation",
             );
+            // Test-only: this loss returns `Ok` below, so the
+            // per-attempt outcome trace alone would call it benign.
+            // Record the failure kind here (see `loader_arm_gap`).
+            #[cfg(test)]
+            self.record_arm_outcome(view_id, Some(pid), ArmOutcomeKind::OrdinaryFailure);
             let outcome = self
                 .apply_candidate(session, candidate, additions_allowed, false, &[])
                 .map_err(LoaderArmFailure::invariant)?;
@@ -31437,6 +31505,8 @@ impl Engine {
             }
             outcome => outcome,
         };
+        #[cfg(test)]
+        self.record_arm_outcome(view_id, Some(pid), Self::arm_outcome_kind(&outcome));
         // NotArmable views stay out of the loader aggregate entirely: no
         // record, so they never inflate the `unavailable` count. So does a
         // generation lost to an expected exit when no context bound: the
@@ -32870,6 +32940,19 @@ impl Engine {
             return Err(LoaderArmFailure::NotArmable);
         }
         self.mark_partial("live loader arming", reason);
+        // Test-only: this loss returns `Ok`, so the per-attempt outcome
+        // trace alone would call it benign. Record the failure kind
+        // here; unlike the skip row, the trace does not dedupe, so
+        // repeated identical gaps stay visible.
+        #[cfg(test)]
+        {
+            let pid = self
+                .views
+                .iter()
+                .find(|live| live.id() == view)
+                .map(|live| live.pid());
+            self.record_arm_outcome(view, pid, ArmOutcomeKind::OrdinaryFailure);
+        }
         Ok(false)
     }
 

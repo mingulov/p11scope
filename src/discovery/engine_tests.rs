@@ -98297,6 +98297,30 @@ fn no_context_row_stays_at_capture_end_when_the_view_never_attaches() {
     );
 }
 
+/// Settlement guard twin: a filed view that leaves before its context
+/// attaches can never settle, so its row stands at capture end (the
+/// exit itself is accounted by the retirement machinery, not here).
+#[test]
+fn no_context_row_stays_at_capture_end_when_the_filed_view_leaves() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
+    assert_eq!(outcome, (false, false, false, false));
+    // The filed view leaves before any context attaches for it.
+    engine.views.retain(|candidate| candidate.id() != view);
+    engine.settle_terminal_drain();
+    child.close();
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"
+        }),
+        "a filed view that left keeps its row: {:?}",
+        engine.counters.object_skips
+    );
+}
+
 /// Mark lifecycle through real arms: a handles-wait deferral stamps the
 /// typed re-arm mark on the queued entry, and the next arm attempt
 /// consumes it (re-arming only on a fresh deferral). Without the stamp

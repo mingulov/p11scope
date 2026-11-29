@@ -34,7 +34,6 @@ PROFILE_INPUT_NOTE = (
 )
 
 SCHEMA_ROOT = Path(__file__).resolve().parent.parent / "docs" / "schema"
-DIFF_SCHEMA_FILE = SCHEMA_ROOT / "inventory-diff-v1.schema.json"
 CBOM_SCHEMA_FILE = SCHEMA_ROOT / "bom-1.6.schema.json"
 
 # Allowed inventory output vocabulary: a RUN INPUT, never a snapshot.
@@ -55,6 +54,20 @@ def set_inventory_schema_input(path) -> None:
 def inventory_schema_input() -> Path | None:
     """The bound run-input schema, or None when unconfigured."""
     return _INVENTORY_SCHEMA_INPUT
+
+
+_DIFF_SCHEMA_INPUT: Path | None = None
+
+
+def set_diff_schema_input(path) -> None:
+    """Bind the candidate-era diff schema for this run."""
+    global _DIFF_SCHEMA_INPUT
+    _DIFF_SCHEMA_INPUT = Path(path)
+
+
+def diff_schema_input() -> Path | None:
+    """The bound run-input diff schema, or None when unconfigured."""
+    return _DIFF_SCHEMA_INPUT
 
 CBOM_NUMERIC_PROPERTIES = (
     "p11scope:established_source_query",
@@ -595,11 +608,13 @@ def diff_errors(document, before_source=None, after_source=None) -> list[str]:
     """Source consistency plus product-schema shape and the positive payload rule."""
     if not isinstance(document, dict):
         return [f"diff root is {type_name(document)}, expected object"]
+    if _DIFF_SCHEMA_INPUT is None:
+        return ["diff schema input not configured: pass --new-diff-schema"]
     errors: list[str] = []
     diff_source_consistency(document.get("before"), before_source, "before", errors)
     diff_source_consistency(document.get("after"), after_source, "after", errors)
     if not errors:
-        errors.extend(product_schema_errors(document, DIFF_SCHEMA_FILE, "diff"))
+        errors.extend(product_schema_errors(document, _DIFF_SCHEMA_INPUT, "diff"))
     if not errors:
         errors.extend(diff_reference_errors(document))
         errors.extend(diff_ordering_errors(document))

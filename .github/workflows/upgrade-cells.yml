@@ -233,6 +233,7 @@ jobs:
             --helper-binary "$RUNNER_TEMP/new-bin/p11scope-discover" \
             --workdir "$RUNNER_TEMP/gate6" \
             --new-inventory-schema docs/schema/inventory-v1.schema.json \
+            --new-diff-schema docs/schema/inventory-diff-v1.schema.json \
             --old-schema-dir "$RUNNER_TEMP/v071-schema" \
             --new-schema-dir docs/schema
       - name: Show Gate 6 result

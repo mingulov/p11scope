@@ -182,7 +182,22 @@
       "type": "array",
       "items": {
         "type": "string",
-        "minLength": 1
+        "minLength": 1,
+        "enum": [
+          "absence_is_not_removal",
+          "application_groups_use_recorded_paths",
+          "counts_are_independent_windows",
+          "host_boot_continuity_unknown",
+          "physical_continuity_unknown",
+          "pre_fold_after",
+          "pre_fold_before",
+          "process_continuity_unknown",
+          "scope_completeness_unknown",
+          "semantic_details_not_compared",
+          "unknown_clock_basis",
+          "unknown_clock_unit",
+          "unknown_start_time_unit"
+        ]
       },
       "uniqueItems": true
     },

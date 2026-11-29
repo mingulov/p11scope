@@ -693,6 +693,13 @@ pub struct Engine {
     /// prompt rescan (`OWNED_INCOMPLETE_SCAN_RETRIES`). A complete scan
     /// forgets the view; each tick prunes views no longer retained.
     owned_incomplete_scans: BTreeMap<ProcessViewId, (u32, u64)>,
+    /// Table-gap scans per owned run member view, for the bounded gap
+    /// rescan (the same `OWNED_INCOMPLETE_SCAN_RETRIES` bound, its own
+    /// counter). A scan without a gap forgets the view; each tick
+    /// prunes views no longer retained. Separate from the incomplete
+    /// budget above: gap retries must never spend it, and incomplete
+    /// retries must never spend this one.
+    owned_table_gap_scans: BTreeMap<ProcessViewId, (u32, u64)>,
     /// Inventory refresh ticks so far: one bounded incomplete-scan retry
     /// is spent per tick, however many rescans the tick runs.
     pub(crate) inventory_tick_serial: u64,
@@ -16006,6 +16013,7 @@ impl Engine {
             learned_frame_owed: false,
             owned_watch_unproven: BTreeMap::new(),
             owned_incomplete_scans: BTreeMap::new(),
+            owned_table_gap_scans: BTreeMap::new(),
             inventory_tick_serial: 0,
             owned_watch_seen: BTreeMap::new(),
             owned_watch_last_ns: None,
@@ -18722,6 +18730,7 @@ impl Engine {
         // mid-tick must not pass its spent budget to a newcomer admitted
         // under the reused ID in the same tick.
         self.owned_incomplete_scans.remove(&id);
+        self.owned_table_gap_scans.remove(&id);
         if let Some(seed) = self.trace_by_view.get(&id).copied() {
             if let Some(proof) = &self.trace_owner
                 && let Some(candidate) = self.trace_seeds.get(&seed)
@@ -27067,8 +27076,11 @@ impl Engine {
     /// hook-bearing module with zero decoded tables (see
     /// [`table_gap_rescan_owed`]): a first decode proves no absence, so
     /// the view rescans on a later pass instead of keeping its
-    /// getters-only plan forever. It shares the same bounded retries;
-    /// the bound itself never rises for it.
+    /// getters-only plan forever. It retries under the same bound but
+    /// its own counter (`owned_table_gap_scans`): gap retries never
+    /// spend the incomplete budget, so a racing newcomer's incomplete
+    /// scan still owes its prompt retry after any number of gap ticks,
+    /// and the reverse. The bound itself never rises for either.
     fn owe_incomplete_owned_rescan(
         &mut self,
         view: ProcessViewId,
@@ -27076,13 +27088,14 @@ impl Engine {
         found_modules: bool,
         table_gap: bool,
     ) -> bool {
-        let retryable = (!complete && !found_modules) || table_gap;
-        if !retryable
+        let incomplete_retryable = !complete && !found_modules;
+        if (!incomplete_retryable && !table_gap)
             || self.owned_run_pid.is_none()
             || !matches!(self.scope, Scope::Cgroup { .. })
             || self.budget.stopped_now().is_some()
         {
             self.owned_incomplete_scans.remove(&view);
+            self.owned_table_gap_scans.remove(&view);
             if crate::run::capture_diagnostics_on() {
                 let _ = crate::sink::try_stderr_line(&format!(
                     "p11scope: owe-incomplete view={} complete={} found={} gap={} owed=false",
@@ -27091,25 +27104,48 @@ impl Engine {
             }
             return false;
         }
-        // One retry per inventory tick: the tick's post-retirement rescan
-        // of the same view keeps the request without spending another.
+        // One retry per inventory tick per ground: the tick's
+        // post-retirement rescan of the same view keeps the request
+        // without spending another. A ground this scan does not meet
+        // forgets its count, so each ground retries its own bound.
         let tick = self.inventory_tick_serial;
-        let entry = self
-            .owned_incomplete_scans
-            .entry(view)
-            .or_insert((0, u64::MAX));
-        if entry.1 != tick {
-            entry.0 = entry.0.saturating_add(1);
-            entry.1 = tick;
+        let mut owed = false;
+        let mut retries = (0u32, 0u32);
+        if incomplete_retryable {
+            let entry = self
+                .owned_incomplete_scans
+                .entry(view)
+                .or_insert((0, u64::MAX));
+            if entry.1 != tick {
+                entry.0 = entry.0.saturating_add(1);
+                entry.1 = tick;
+            }
+            owed |= entry.0 <= OWNED_INCOMPLETE_SCAN_RETRIES;
+            retries.0 = entry.0;
+        } else {
+            self.owned_incomplete_scans.remove(&view);
         }
-        let owed = entry.0 <= OWNED_INCOMPLETE_SCAN_RETRIES;
+        if table_gap {
+            let entry = self
+                .owned_table_gap_scans
+                .entry(view)
+                .or_insert((0, u64::MAX));
+            if entry.1 != tick {
+                entry.0 = entry.0.saturating_add(1);
+                entry.1 = tick;
+            }
+            owed |= entry.0 <= OWNED_INCOMPLETE_SCAN_RETRIES;
+            retries.1 = entry.0;
+        } else {
+            self.owned_table_gap_scans.remove(&view);
+        }
         // The inventory tick runs on the frame cadence; only an expedited
         // frame lands the rescan inside a short-lived worker's life.
         self.learned_frame_owed |= owed;
         if crate::run::capture_diagnostics_on() {
             let _ = crate::sink::try_stderr_line(&format!(
-                "p11scope: owe-incomplete view={} complete={} found={} gap={} retry={} owed={}",
-                view.0, complete, found_modules, table_gap, entry.0, owed,
+                "p11scope: owe-incomplete view={} complete={} found={} gap={} retry={} gap_retry={} owed={}",
+                view.0, complete, found_modules, table_gap, retries.0, retries.1, owed,
             ));
         }
         owed
@@ -39049,10 +39085,12 @@ impl Engine {
         tick_now: &mut TickClock<'_>,
     ) -> Result<bool> {
         self.inventory_tick_serial = self.inventory_tick_serial.wrapping_add(1);
-        if !self.owned_incomplete_scans.is_empty() {
+        if !self.owned_incomplete_scans.is_empty() || !self.owned_table_gap_scans.is_empty() {
             let retained: BTreeSet<ProcessViewId> =
                 self.views.iter().map(ProcessView::id).collect();
             self.owned_incomplete_scans
+                .retain(|view, _| retained.contains(view));
+            self.owned_table_gap_scans
                 .retain(|view, _| retained.contains(view));
         }
         if self.poll_global_retirement_barrier(session).is_some() {

@@ -1599,8 +1599,11 @@ struct SuffixTickStart {
 }
 
 /// Snapshot the suffix census start state, read side-effect-free from
-/// typed engine state; never from log text.
-fn suffix_tick_snapshot(engine: &Engine) -> SuffixTickStart {
+/// typed engine state; never from log text. Views owned by `head_pid`
+/// are excluded (a tracking view for the deferred head is legitimate;
+/// the head is pinned separately as unarmed and requestless); pass
+/// `None` when the engine has no head.
+fn suffix_tick_snapshot(engine: &Engine, head_pid: Option<u32>) -> SuffixTickStart {
     let mut alloc_ord: BTreeMap<ProcessViewId, usize> = BTreeMap::new();
     for entry in engine.view_log() {
         if entry.kind == super::ViewLogKind::Allocated {
@@ -1611,6 +1614,9 @@ fn suffix_tick_snapshot(engine: &Engine) -> SuffixTickStart {
     let mut per_view = BTreeMap::new();
     let mut tombstoned = BTreeMap::new();
     for view in &engine.views {
+        if Some(view.pid()) == head_pid {
+            continue;
+        }
         views.insert((
             view.id(),
             view.pid(),
@@ -1649,6 +1655,27 @@ fn arm_outcome_failed(kind: ArmOutcomeKind) -> bool {
     )
 }
 
+/// Views owned by one pid, any liveness: tracking views count
+/// (ruling: tracking is legitimate observer behaviour; service is
+/// what deferral defers).
+fn head_view_ids(engine: &Engine, head_pid: u32) -> Vec<ProcessViewId> {
+    engine
+        .views
+        .iter()
+        .filter(|view| view.pid() == head_pid)
+        .map(|view| view.id())
+        .collect()
+}
+
+/// Loader contexts (tickets) held on one pid's views, in view order.
+fn head_loader_ids(engine: &Engine, head_pid: u32) -> Vec<u16> {
+    head_view_ids(engine, head_pid)
+        .iter()
+        .flat_map(|id| engine.loader_registry.ids_for_view(*id))
+        .map(|id| id.get())
+        .collect()
+}
+
 /// Typed per-tick suffix census for one service tick, witnessed from
 /// the loader attempt ledger (recycled slots:
 /// `loader_registry_reuses_freed_slots_and_retires_contexts`,
@@ -1662,9 +1689,12 @@ fn arm_outcome_failed(kind: ArmOutcomeKind) -> bool {
 /// rolled-back prepares and failed arm outcomes), successful prepares
 /// split into foreign/occupied/valid, successful removes, implicit
 /// retirements (tombstoned slots overwritten in place), whether every
-/// view's ids balance against the slice, and the widest per-view load.
-/// Read side-effect-free from the engine by [`suffix_tick_census`];
-/// never from log text.
+/// view's ids balance against the slice, the widest per-view load,
+/// and the head service state (loader contexts held, request queued).
+/// Identity, minted counts and per-view maps exclude the head's views
+/// (tracking is legitimate); the head is governed solely by its two
+/// service fields. Read side-effect-free from the engine by
+/// [`suffix_tick_census`]; never from log text.
 #[derive(Debug, Clone, Copy)]
 struct SuffixTickCensus {
     minted_before: usize,
@@ -1679,6 +1709,8 @@ struct SuffixTickCensus {
     implicit_retires: usize,
     views_balanced: bool,
     max_contexts_per_view: usize,
+    head_contexts: usize,
+    head_requested: bool,
 }
 
 /// What one suffix tick did. Recycled-slot rearm is ordinary service,
@@ -1720,9 +1752,10 @@ enum SuffixTickVerdict {
 fn suffix_tick_census(
     engine: &Engine,
     owned: &BTreeSet<u32>,
+    head_pid: Option<u32>,
     start: &SuffixTickStart,
 ) -> SuffixTickCensus {
-    let end = suffix_tick_snapshot(engine);
+    let end = suffix_tick_snapshot(engine, head_pid);
     let entries = engine.loader_registry.attempts();
     let slice = &entries[start.ledger_len..];
     let mut failed_attempts = 0usize;
@@ -1780,8 +1813,13 @@ fn suffix_tick_census(
             failed_attempts += 1;
         }
     }
-    let live_pids: BTreeMap<ProcessViewId, u32> =
-        end.views.iter().map(|(id, pid, _)| (*id, *pid)).collect();
+    // Unfiltered on purpose: head views resolve here so the match
+    // below can route them to the head pins instead of foreign.
+    let live_pids: BTreeMap<ProcessViewId, u32> = engine
+        .views
+        .iter()
+        .map(|view| (view.id(), view.pid()))
+        .collect();
     // Second pass: net successful prepares, each validated. Eligible
     // means a vacated view: every start id removed or overwritten
     // in this slice (retire-then-rearm may take a different slot than
@@ -1812,6 +1850,9 @@ fn suffix_tick_census(
         });
         for _id in ids {
             match live_pids.get(view) {
+                Some(pid) if Some(*pid) == head_pid => {
+                    // Head-governed: the head service pins own it.
+                }
                 Some(pid) if owned.contains(pid) => {
                     if !(start.per_view.contains_key(view) && vacated) {
                         occupied_prepares += 1;
@@ -1850,6 +1891,13 @@ fn suffix_tick_census(
     }
     let minted_before: usize = start.per_view.values().map(BTreeSet::len).sum();
     let minted_after: usize = end.per_view.values().map(BTreeSet::len).sum();
+    let (head_contexts, head_requested) = match head_pid {
+        Some(pid) => (
+            head_loader_ids(engine, pid).len(),
+            engine.refresh_queue.contains_key(&pid),
+        ),
+        None => (0, false),
+    };
     // Resident departures: releases or evictions naming a tick-start
     // resident id. Allocations are not counted (admissions surface in
     // the identity check instead), and transient pairs on
@@ -1877,6 +1925,8 @@ fn suffix_tick_census(
         implicit_retires,
         views_balanced,
         max_contexts_per_view: end.per_view.values().map(BTreeSet::len).max().unwrap_or(0),
+        head_contexts,
+        head_requested,
     }
 }
 
@@ -1885,7 +1935,9 @@ fn suffix_tick_census(
 /// first (no resident churn is expected; transient pairs on
 /// never-resident ids are benign and uncounted); then an unstable
 /// resident set (a lost view is not a retirement); failed rearm
-/// attempts fail (no silent loss);
+/// attempts fail (no silent loss); the deferred head must hold no
+/// loader contexts and no queued request (tracking views are
+/// legitimate; service is deferred);
 /// foreign and occupied prepares fail (rearm is owned-only onto
 /// retired slots); the global conservation equation must hold exactly
 /// (every net-new context proven by a successful prepare, counting
@@ -1905,6 +1957,12 @@ fn suffix_tick_verdict(census: SuffixTickCensus) -> Result<SuffixTickVerdict, &'
     }
     if census.failed_attempts > 0 {
         return Err("a loader rearm attempt failed");
+    }
+    if census.head_contexts > 0 {
+        return Err("the deferred head holds loader contexts");
+    }
+    if census.head_requested {
+        return Err("the deferred head holds a queued request");
     }
     if census.foreign_prepares > 0 {
         return Err("a rearm prepared a non-owned view");
@@ -1941,22 +1999,25 @@ fn suffix_tick_verdict(census: SuffixTickCensus) -> Result<SuffixTickVerdict, &'
 /// does conjured growth with none; tombstone overwrites pass with
 /// implicit retirements counted; view-log events fail before identity;
 /// failed attempts (refusals, rollbacks, failed arm outcomes) fail
-/// even when growth is accounted; foreign and occupied prepares,
-/// view-set change, per-view imbalance and double-holds fail, with
-/// check order pinned (events, views, failed, foreign, occupied,
-/// conservation, balance, double-hold).
+/// even when growth is accounted; head contexts and head requests
+/// fail (service, not tracking, is deferred); foreign and occupied
+/// prepares, view-set change, per-view imbalance and double-holds
+/// fail, with check order pinned (events, views, failed, head
+/// service, foreign, occupied, conservation, balance, double-hold).
 #[test]
 fn suffix_tick_verdict_classifies_typed_suffix_census() {
     use SuffixTickVerdict::{Rearmed, Retired, Steady};
     // (minted before/after, view events, views stable, failed,
-    // foreign, occupied, prepares ok, removes ok, implicit retires,
-    // balanced, max per view, verdict)
+    // head contexts, head requested, foreign, occupied, prepares ok,
+    // removes ok, implicit retires, balanced, max per view, verdict)
     type CensusRow = (
         usize,
         usize,
         usize,
         bool,
         usize,
+        usize,
+        bool,
         usize,
         usize,
         usize,
@@ -1968,21 +2029,149 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
     );
     let rows: &[CensusRow] = &[
         // Hosted retire tick (Shape B tick 0, c7/triage2).
-        (256, 194, 0, true, 0, 0, 0, 0, 62, 0, true, 1, Ok(Retired)),
+        (
+            256,
+            194,
+            0,
+            true,
+            0,
+            0,
+            false,
+            0,
+            0,
+            0,
+            62,
+            0,
+            true,
+            1,
+            Ok(Retired),
+        ),
         // Hosted rearm tick (Shape B tick 4: minted 3->24, 21 prepares).
-        (3, 24, 0, true, 0, 0, 0, 21, 0, 0, true, 1, Ok(Rearmed)),
+        (
+            3,
+            24,
+            0,
+            true,
+            0,
+            0,
+            false,
+            0,
+            0,
+            21,
+            0,
+            0,
+            true,
+            1,
+            Ok(Rearmed),
+        ),
         // Steady ticks: idle and churn.
-        (61, 61, 0, true, 0, 0, 0, 0, 0, 0, true, 1, Ok(Steady)),
-        (100, 100, 0, true, 0, 0, 0, 3, 3, 0, true, 1, Ok(Steady)),
+        (
+            61,
+            61,
+            0,
+            true,
+            0,
+            0,
+            false,
+            0,
+            0,
+            0,
+            0,
+            0,
+            true,
+            1,
+            Ok(Steady),
+        ),
+        (
+            100,
+            100,
+            0,
+            true,
+            0,
+            0,
+            false,
+            0,
+            0,
+            3,
+            3,
+            0,
+            true,
+            1,
+            Ok(Steady),
+        ),
         // Retirements plus churn.
-        (10, 7, 0, true, 0, 0, 0, 2, 5, 0, true, 1, Ok(Retired)),
+        (
+            10,
+            7,
+            0,
+            true,
+            0,
+            0,
+            false,
+            0,
+            0,
+            2,
+            5,
+            0,
+            true,
+            1,
+            Ok(Retired),
+        ),
         // Minimal owned rearm.
-        (100, 101, 0, true, 0, 0, 0, 1, 0, 0, true, 1, Ok(Rearmed)),
+        (
+            100,
+            101,
+            0,
+            true,
+            0,
+            0,
+            false,
+            0,
+            0,
+            1,
+            0,
+            0,
+            true,
+            1,
+            Ok(Rearmed),
+        ),
         // Tombstone-overwrite accept: one prepare reuses a start-
         // tombstoned slot, counted as an implicit retirement.
-        (100, 100, 0, true, 0, 0, 0, 1, 0, 1, true, 1, Ok(Steady)),
+        (
+            100,
+            100,
+            0,
+            true,
+            0,
+            0,
+            false,
+            0,
+            0,
+            1,
+            0,
+            1,
+            true,
+            1,
+            Ok(Steady),
+        ),
         // Overwrite plus vacant rearm: growth with exact cover.
-        (100, 101, 0, true, 0, 0, 0, 2, 0, 1, true, 1, Ok(Rearmed)),
+        (
+            100,
+            101,
+            0,
+            true,
+            0,
+            0,
+            false,
+            0,
+            0,
+            2,
+            0,
+            1,
+            true,
+            1,
+            Ok(Rearmed),
+        ),
         // Devin's cardinality counterexample: growth of 21 with 1
         // successful prepare fails conservation (consistent shape).
         (
@@ -1991,6 +2180,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             0,
             true,
             0,
+            0,
+            false,
             0,
             0,
             1,
@@ -2009,6 +2200,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             true,
             0,
             0,
+            false,
+            0,
             0,
             1,
             0,
@@ -2025,6 +2218,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             true,
             0,
             0,
+            false,
+            0,
             0,
             0,
             0,
@@ -2039,6 +2234,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             0,
             true,
             0,
+            0,
+            false,
             0,
             0,
             0,
@@ -2056,6 +2253,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             true,
             1,
             0,
+            false,
+            0,
             0,
             0,
             0,
@@ -2070,6 +2269,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             0,
             true,
             1,
+            0,
+            false,
             0,
             0,
             5,
@@ -2088,6 +2289,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             true,
             1,
             0,
+            false,
+            0,
             0,
             1,
             1,
@@ -2103,6 +2306,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             0,
             true,
             0,
+            0,
+            false,
             2,
             0,
             5,
@@ -2118,6 +2323,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             0,
             true,
             0,
+            0,
+            false,
             1,
             0,
             1,
@@ -2134,6 +2341,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             0,
             true,
             0,
+            0,
+            false,
             0,
             1,
             5,
@@ -2152,6 +2361,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             true,
             0,
             0,
+            false,
+            0,
             0,
             2,
             0,
@@ -2167,6 +2378,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             0,
             true,
             0,
+            0,
+            false,
             0,
             0,
             1,
@@ -2184,6 +2397,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             false,
             0,
             0,
+            false,
+            0,
             0,
             0,
             10,
@@ -2199,6 +2414,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             0,
             false,
             0,
+            0,
+            false,
             0,
             0,
             21,
@@ -2218,6 +2435,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             true,
             0,
             0,
+            false,
+            0,
             0,
             0,
             0,
@@ -2233,6 +2452,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             false,
             0,
             0,
+            false,
+            0,
             0,
             0,
             10,
@@ -2242,14 +2463,17 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             Err("a resident view was released or evicted during the suffix"),
         ),
         // Check order: events over views, views over failed, failed
-        // over foreign, foreign over occupied, occupied over
-        // conservation, balanced over double-hold.
+        // over head service, head service over foreign, foreign over
+        // occupied, occupied over conservation, balanced over
+        // double-hold.
         (
             3,
             24,
             2,
             false,
             1,
+            1,
+            true,
             1,
             1,
             1,
@@ -2265,6 +2489,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             0,
             false,
             1,
+            0,
+            false,
             0,
             0,
             0,
@@ -2280,6 +2506,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             0,
             true,
             1,
+            0,
+            false,
             2,
             0,
             5,
@@ -2295,6 +2523,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             0,
             true,
             0,
+            0,
+            false,
             2,
             1,
             5,
@@ -2311,6 +2541,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             true,
             0,
             0,
+            false,
+            0,
             1,
             1,
             0,
@@ -2326,6 +2558,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             true,
             0,
             0,
+            false,
+            0,
             0,
             1,
             1,
@@ -2334,6 +2568,77 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             2,
             Err("per-view loader contexts do not balance"),
         ),
+        // The deferred head holds contexts: armed, ticketed service.
+        (
+            100,
+            100,
+            0,
+            true,
+            0,
+            1,
+            false,
+            0,
+            0,
+            0,
+            0,
+            0,
+            true,
+            1,
+            Err("the deferred head holds loader contexts"),
+        ),
+        // The deferred head holds a queued request: service admitted.
+        (
+            100,
+            100,
+            0,
+            true,
+            0,
+            0,
+            true,
+            0,
+            0,
+            0,
+            0,
+            0,
+            true,
+            1,
+            Err("the deferred head holds a queued request"),
+        ),
+        // Order: head contexts over head request over foreign.
+        (
+            100,
+            101,
+            0,
+            true,
+            0,
+            1,
+            true,
+            1,
+            0,
+            1,
+            0,
+            0,
+            true,
+            1,
+            Err("the deferred head holds loader contexts"),
+        ),
+        (
+            100,
+            101,
+            0,
+            true,
+            0,
+            0,
+            true,
+            1,
+            0,
+            1,
+            0,
+            0,
+            true,
+            1,
+            Err("the deferred head holds a queued request"),
+        ),
     ];
     for (
         minted_before,
@@ -2341,6 +2646,8 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
         resident_view_events,
         views_stable,
         failed_attempts,
+        head_contexts,
+        head_requested,
         foreign_prepares,
         occupied_prepares,
         prepares_ok,
@@ -2365,11 +2672,13 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
                 implicit_retires,
                 views_balanced,
                 max_contexts_per_view: max_per_view,
+                head_contexts,
+                head_requested,
             }),
             verdict,
             "minted={minted_before}->{minted_after} events={resident_view_events} stable={views_stable} failed={failed_attempts} \
-             foreign={foreign_prepares} occupied={occupied_prepares} p={prepares_ok} r={removes_ok} i={implicit_retires} \
-             balanced={views_balanced} max_per_view={max_per_view}"
+             head_ctx={head_contexts} head_req={head_requested} foreign={foreign_prepares} occupied={occupied_prepares} \
+             p={prepares_ok} r={removes_ok} i={implicit_retires} balanced={views_balanced} max_per_view={max_per_view}"
         );
     }
 }
@@ -2489,11 +2798,11 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
     engine.loader_registry.mark_attached(id_a).unwrap();
 
     // Retire: the owned context leaves through tombstone+remove.
-    let start = suffix_tick_snapshot(&engine);
+    let start = suffix_tick_snapshot(&engine, None);
     assert_eq!(minted_ids(&engine).len(), 256);
     engine.loader_registry.tombstone(id_a).unwrap();
     engine.loader_registry.remove(id_a).unwrap();
-    let census = suffix_tick_census(&engine, &owned, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start);
     assert_eq!((census.minted_before, census.minted_after), (256, 255));
     assert_eq!((census.prepares_ok, census.removes_ok), (0, 1));
     assert_eq!(census.failed_attempts, 0);
@@ -2503,7 +2812,7 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
 
     // Rearm: the owned view takes back its own freed slot (lowest
     // free), with a stamped incarnation on the reused slot.
-    let start = suffix_tick_snapshot(&engine);
+    let start = suffix_tick_snapshot(&engine, None);
     let rearmed = prepare_on(&mut engine, view_a);
     assert_eq!(rearmed.get(), 1, "{WHAT}: the freed slot recycles");
     assert!(
@@ -2515,7 +2824,7 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
             .is_some(),
         "{WHAT}: the reused slot stamps its incarnation"
     );
-    let census = suffix_tick_census(&engine, &owned, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start);
     assert_eq!((census.minted_before, census.minted_after), (255, 256));
     assert_eq!((census.prepares_ok, census.removes_ok), (1, 0));
     assert_eq!(census.failed_attempts, 0);
@@ -2527,13 +2836,13 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
 
     // Refusal at capacity: no free slot, so the preflight fails with
     // the named capacity reason and the tick fails on it.
-    let start = suffix_tick_snapshot(&engine);
+    let start = suffix_tick_snapshot(&engine, None);
     let refusal = engine.loader_registry.preflight(spec(view_a)).unwrap_err();
     assert_eq!(
         refusal,
         crate::discovery::loader::LOADER_CAPACITY_EXHAUSTED_REASON
     );
-    let census = suffix_tick_census(&engine, &owned, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start);
     assert_eq!(census.failed_attempts, 1);
     assert_eq!(
         suffix_tick_verdict(census),
@@ -2548,22 +2857,22 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
         .loader_registry
         .cancel_prepared(filler_three)
         .unwrap();
-    let start = suffix_tick_snapshot(&engine);
+    let start = suffix_tick_snapshot(&engine, None);
     engine.loader_registry.remove(filler_three).unwrap();
     let _dangling = engine
         .loader_registry
         .preflight(spec(view_a))
         .expect("a freed slot preflights");
-    let census = suffix_tick_census(&engine, &owned, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start);
     assert_eq!((census.prepares_ok, census.removes_ok), (0, 1));
     assert_eq!(census.failed_attempts, 0);
     assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Retired));
 
     // Foreign prepare: the freed slot goes to the foreign view.
-    let start = suffix_tick_snapshot(&engine);
+    let start = suffix_tick_snapshot(&engine, None);
     let foreign_id = prepare_on(&mut engine, view_b);
     assert_eq!(foreign_id.get(), 3, "{WHAT}: the freed slot recycles");
-    let census = suffix_tick_census(&engine, &owned, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start);
     assert_eq!(census.foreign_prepares, 1);
     assert_eq!(census.max_contexts_per_view, 2);
     assert_eq!(
@@ -2574,10 +2883,10 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
     // Occupied prepare: the owned view already holds a context.
     let filler_four = crate::discovery::loader::LoaderContextId::from_case_id(3);
     engine.loader_registry.cancel_prepared(filler_four).unwrap();
-    let start = suffix_tick_snapshot(&engine);
+    let start = suffix_tick_snapshot(&engine, None);
     engine.loader_registry.remove(filler_four).unwrap();
     let _second_on_a = prepare_on(&mut engine, view_a);
-    let census = suffix_tick_census(&engine, &owned, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start);
     assert_eq!(census.occupied_prepares, 1);
     assert_eq!(census.max_contexts_per_view, 2);
     assert_eq!(
@@ -2588,9 +2897,9 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
     // View drop: the owned view leaves with its contexts still
     // registered. Conservation breaks too, but the view set reports
     // first: a lost view is not a retirement.
-    let start = suffix_tick_snapshot(&engine);
+    let start = suffix_tick_snapshot(&engine, None);
     engine.views.retain(|view| view.id() != view_a);
-    let census = suffix_tick_census(&engine, &owned, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start);
     assert!(!census.views_stable);
     assert_eq!(
         suffix_tick_verdict(census),
@@ -2682,7 +2991,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
     // `Remove` entry (the `free_slot` contract), then a cross-view
     // prepare takes it. Accepted: one implicit retirement, balanced.
     engine.loader_registry.tombstone(id_c).unwrap();
-    let start = suffix_tick_snapshot(&engine);
+    let start = suffix_tick_snapshot(&engine, None);
     let overwrite = prepare_on(&mut engine, view_d);
     assert_eq!(overwrite.get(), 256, "{WHAT}: the tombstoned slot recycles");
     assert!(
@@ -2694,7 +3003,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
             .is_some(),
         "{WHAT}: the reused slot stamps its incarnation"
     );
-    let census = suffix_tick_census(&engine, &owned, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start);
     assert_eq!((census.minted_before, census.minted_after), (2, 2));
     assert_eq!((census.prepares_ok, census.removes_ok), (1, 0));
     assert_eq!(census.implicit_retires, 1);
@@ -2715,12 +3024,12 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
     engine
         .views
         .push(ProcessView::open(view_e, owned_pid).expect("owned view"));
-    let start = suffix_tick_snapshot(&engine);
+    let start = suffix_tick_snapshot(&engine, None);
     let rolled = prepare_on(&mut engine, view_e);
     assert_eq!(rolled.get(), 7, "{WHAT}: the freed slot recycles");
     engine.loader_registry.cancel_prepared(rolled).unwrap();
     engine.loader_registry.remove(rolled).unwrap();
-    let census = suffix_tick_census(&engine, &owned, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start);
     assert_eq!((census.prepares_ok, census.removes_ok), (1, 1));
     assert_eq!(census.failed_attempts, 1);
     assert!(census.views_balanced);
@@ -2740,7 +3049,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
     engine
         .views
         .push(ProcessView::open(view_f, owned_pid).expect("owned view"));
-    let start = suffix_tick_snapshot(&engine);
+    let start = suffix_tick_snapshot(&engine, None);
     engine.views.retain(|view| view.id() != view_f);
     engine.release_view_id(view_f);
     let reused = engine.allocate_view_id().unwrap();
@@ -2751,7 +3060,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
         "{WHAT}: the pin cannot tell the generations apart"
     );
     engine.views.push(replacement);
-    let census = suffix_tick_census(&engine, &owned, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start);
     assert_eq!(census.resident_view_events, 1);
     assert!(!census.views_stable);
     assert_eq!(
@@ -2763,7 +3072,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
     // without ever pushing a view (the scheduling-noise shape
     // ordinary service produces). Both entries are visible in the
     // slice, but neither names a resident, so the tick proceeds.
-    let start = suffix_tick_snapshot(&engine);
+    let start = suffix_tick_snapshot(&engine, None);
     let transient = engine.allocate_view_id().unwrap();
     engine.release_view_id(transient);
     assert_eq!(
@@ -2771,7 +3080,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
         2,
         "{WHAT}: both transient entries are visible in the slice"
     );
-    let census = suffix_tick_census(&engine, &owned, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start);
     assert_eq!(census.resident_view_events, 0);
     assert!(census.views_stable);
     assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Steady));
@@ -2779,7 +3088,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
     // Doubled identical gap failure: two `loader_arm_gap` losses with
     // the same constant reason file one deduped skip row but two
     // traced failures, so the tick still fails.
-    let start = suffix_tick_snapshot(&engine);
+    let start = suffix_tick_snapshot(&engine, None);
     let skips_before = engine
         .counters
         .object_skips
@@ -2799,7 +3108,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
         skips_before + 1,
         "{WHAT}: the identical reason dedupes to one skip row"
     );
-    let census = suffix_tick_census(&engine, &owned, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start);
     assert_eq!(census.failed_attempts, 2);
     assert_eq!(
         suffix_tick_verdict(census),
@@ -2836,6 +3145,128 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
     assert_eq!(trace[0].view, view_a);
     assert_eq!(trace[0].pid, Some(owned_pid));
     assert_eq!(trace[0].kind, ArmOutcomeKind::Changed);
+}
+
+/// Head-service pins on a scripted engine: a tracking view for the
+/// head is tolerated (identity excludes it), while a loader context
+/// or a queued request on the head fails with the head-specific
+/// verdicts (before the foreign bucket, which would otherwise claim
+/// head prepares).
+#[test]
+fn suffix_head_view_pins_service_without_tracking() {
+    const WHAT: &str = "suffix-head-pins";
+    struct Sleeper {
+        child: Child,
+    }
+    impl Drop for Sleeper {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+    let owned_peer = Sleeper {
+        child: Command::new("sleep")
+            .arg("120")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("an owned sleeper"),
+    };
+    let head_peer = Sleeper {
+        child: Command::new("sleep")
+            .arg("120")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("a head sleeper"),
+    };
+    let owned_pid = owned_peer.child.id();
+    let head_pid = head_peer.child.id();
+    let owned: BTreeSet<u32> = BTreeSet::from([owned_pid]);
+    let mut engine = Engine::empty();
+    assert!(head_view_ids(&engine, head_pid).is_empty());
+    assert!(head_loader_ids(&engine, head_pid).is_empty());
+    let view_owned = ProcessViewId(0);
+    engine
+        .views
+        .push(ProcessView::open(view_owned, owned_pid).expect("owned view"));
+    engine.next_view_id = 1;
+    let prepared = engine
+        .loader_registry
+        .preflight(LoaderContextSpec {
+            view: view_owned,
+            loader: PinnedObjectId(9),
+            mapping: None,
+            hook: p11scope_manifest::elf::SymbolFact {
+                virtual_address: 0x2100,
+                file_offset: 0x2100,
+            },
+            state_address: None,
+        })
+        .expect("scripted preflight");
+    engine
+        .loader_registry
+        .prepare(prepared)
+        .expect("scripted prepare");
+
+    // Appearance tolerated: the head view joins mid-slice and the
+    // owned identity is unchanged, so the tick proceeds.
+    let start = suffix_tick_snapshot(&engine, Some(head_pid));
+    assert_eq!(start.views.len(), 1);
+    let view_head = ProcessViewId(1);
+    engine
+        .views
+        .push(ProcessView::open(view_head, head_pid).expect("head view"));
+    assert_eq!(head_view_ids(&engine, head_pid), vec![view_head]);
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start);
+    assert!(census.views_stable);
+    assert_eq!(census.head_contexts, 0);
+    assert!(!census.head_requested);
+    assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Steady));
+
+    // Queued request on the head fails as head service (before foreign).
+    let start = suffix_tick_snapshot(&engine, Some(head_pid));
+    assert!(
+        engine.request_refresh_consumed(head_pid, Some(1_000)),
+        "{WHAT}: the head request queues"
+    );
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start);
+    assert!(census.head_requested);
+    assert_eq!(census.foreign_prepares, 0);
+    assert_eq!(
+        suffix_tick_verdict(census),
+        Err("the deferred head holds a queued request")
+    );
+
+    // Armed head fails as head service with the contexts message
+    // first (the request is still queued from above).
+    let start = suffix_tick_snapshot(&engine, Some(head_pid));
+    let prepared = engine
+        .loader_registry
+        .preflight(LoaderContextSpec {
+            view: view_head,
+            loader: PinnedObjectId(9),
+            mapping: None,
+            hook: p11scope_manifest::elf::SymbolFact {
+                virtual_address: 0x2100,
+                file_offset: 0x2100,
+            },
+            state_address: None,
+        })
+        .expect("head preflight succeeds while slots are free");
+    engine
+        .loader_registry
+        .prepare(prepared)
+        .expect("head prepare succeeds");
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start);
+    assert_eq!(census.head_contexts, 1);
+    assert_eq!(census.foreign_prepares, 0);
+    assert_eq!(
+        suffix_tick_verdict(census),
+        Err("the deferred head holds loader contexts")
+    );
 }
 
 /// Zero episode loss: no queue refusal, no dropped newcomer, and no
@@ -5412,18 +5843,20 @@ fn pressure_all_blocked_fail_control_selects_eligible() {
 /// inside the fixed
 /// window depends on the host-speed-dependent per-tick prefix, so each
 /// suffix tick carries a typed verdict — retire, steady, or
-/// ledger-proven rearm (no view churn, generation-stable views, no
-/// failed attempts, no foreign or occupied prepares, exact
-/// conservation) — instead of a monotonic minted shape. Only
-/// progress, the
+/// ledger-proven rearm (no owned churn, generation-stable owned views,
+/// no failed attempts, no foreign or occupied prepares, exact
+/// conservation, head unarmed and requestless) — instead of a monotonic
+/// minted shape. Only progress, the
 /// sticky unfinished row and the head's eventual admission are pinned:
-/// the deferral leaves PARTIAL evidence, never loss. Admission needs a
-/// free view slot — at 256 resident views none
-/// frees on its own, and the requestless head is P3-ineligible (the
-/// probe gates on a queued request) — so a kill-one leg sacrifices an
-/// owned child after the ledgers and the head admits through the
-/// ordinary newcomer window. Own episode, own capture, fresh ticket
-/// budget.
+/// the deferral leaves PARTIAL evidence, never loss. Deferral defers
+/// SERVICE, not identity tracking: views cap at 1024, so the deferred
+/// head may legitimately hold a tracking view once service idles
+/// post-rotation — what must wait for the freed map slot is its first
+/// request (arming, tickets and loader slots stay untouched, and the
+/// requestless head is P3-ineligible since the probe gates on a queued
+/// request). So a kill-one leg sacrifices an owned child after the
+/// ledgers and the head's request admits through the ordinary newcomer
+/// window. Own episode, own capture, fresh ticket budget.
 ///
 /// Cgroup-scoped by determinism, not by product need (the 257 cell's
 /// pattern): under System scope ambient EXECs share the burst batches,
@@ -5769,8 +6202,11 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         engine.counters.object_skips
     );
     // Negative control: deferral is neither silent admission nor silent
-    // loss. The head holds no view and no loader ticket changed hands —
-    // the work is pending, visible only in the one unfinished row above.
+    // loss. At dispatch (no service has run yet) the head holds no view
+    // and no loader ticket changed hands — the work is pending, visible
+    // only in the one unfinished row above. (Service ticks later may
+    // legitimately admit a tracking view for the head; what stays
+    // deferred is its service: no request, no arming, no ticket.)
     assert!(
         engine.views.iter().all(|view| view.pid() != head_pid),
         "{WHAT}: the deferred head holds no view before service"
@@ -5880,7 +6316,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // as minted shrinkage. Identity carries each view's allocation
     // generation from the view log (numeric IDs recycle), so a
     // same-id replacement fails even with the pid unchanged.
-    let views_before_suffix = suffix_tick_snapshot(&engine);
+    let views_before_suffix = suffix_tick_snapshot(&engine, Some(head_pid));
     assert_eq!(
         views_before_suffix.views.len(),
         256,
@@ -5892,6 +6328,13 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
             .iter()
             .all(|(_, _, generation)| *generation > 0),
         "{WHAT}: every suffix view was allocated through the view log"
+    );
+    assert!(
+        views_before_suffix
+            .views
+            .iter()
+            .all(|(_, pid, _)| owned.contains(pid)),
+        "{WHAT}: every suffix view is an owned provider"
     );
     // Lossy arming failures file "live loader arming" skips; the
     // suffix must file none (deferred and unarmable outcomes file
@@ -5914,14 +6357,15 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         // Per-tick census from typed engine state plus the tick's
         // ledger slice: every minted delta must balance against
         // successful prepares/removes, every prepare must target an
-        // owned retired slot, and the view set must be identical. The
-        // head holds no view, so only the 256 owned providers may
-        // hold contexts.
-        let census = suffix_tick_census(&engine, &owned, &tick_start);
+        // owned retired slot, and the owned view set must be
+        // identical. The head may hold a tracking view (ruling), so
+        // identity excludes it; the head pins below govern its
+        // service instead (unarmed, requestless).
+        let census = suffix_tick_census(&engine, &owned, Some(head_pid), &tick_start);
         let verdict = suffix_tick_verdict(census).unwrap_or_else(|reason| {
             // Failure-path-only blame: which resident views left or
             // joined, and the tick's view-log slice (bounded).
-            let end_views = suffix_tick_snapshot(&engine).views;
+            let end_views = suffix_tick_snapshot(&engine, Some(head_pid)).views;
             let missing: Vec<_> =
                 tick_start.views.difference(&end_views).take(8).collect();
             let extra: Vec<_> =
@@ -5949,7 +6393,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
             )
         });
         minted_floor = minted_floor.min(census.minted_after);
-        tick_start = suffix_tick_snapshot(&engine);
+        tick_start = suffix_tick_snapshot(&engine, Some(head_pid));
         println!(
             "t8: {WHAT}: suffix tick {tick}: map={} views={} minted={} arms={} verdict={verdict:?} prepares={} removes={} implicit={} resident_events={} failed={} scans={} truncated={} dropped={} head_pid={head_pid}",
             engine.refresh_queue.len(),
@@ -6010,26 +6454,34 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         arming_skips_before_suffix,
         "{WHAT}: the suffix files no loader arming loss"
     );
-    // At-capacity wait (negative control, part 2): all 256 views stay
-    // resident (every owned child lives), so no slot frees during the
-    // suffix. The deferred head holds no queued request, hence the P3
-    // probationary probe — which gates on one — never runs for it: no
-    // view, no ticket, no loss, still the live newcomer every tick. The
-    // kill-one leg below frees a slot and proves the wait ends. No
-    // arm-count pin here: suffix arming is owned-only rearm through
-    // recycled slots (see
+    // At-capacity wait (negative control, part 2): all 256 owned
+    // views stay resident (every owned child lives), so no map slot
+    // frees during the suffix. The deferred head holds no queued
+    // request, hence the P3 probationary probe — which gates on one —
+    // never runs for it: no request, no ticket, no loss, still the
+    // live newcomer every tick (a tracking view is legitimate and
+    // pinned unarmed below). The kill-one leg below frees a slot and
+    // proves the wait ends. No arm-count pin here: suffix arming is
+    // owned-only rearm through recycled slots (see
     // `loader_registry_reuses_freed_slots_and_retires_contexts`), pinned
     // per tick by the ledger verdicts above (every rearmed context
     // proven by a successful prepare onto a retired owned slot), so the
     // cumulative count legitimately grows past 256.
     assert_eq!(
-        suffix_tick_snapshot(&engine).views,
+        suffix_tick_snapshot(&engine, Some(head_pid)).views,
         views_before_suffix.views,
         "{WHAT}: the exact 256 resident views survive the suffix"
     );
+    // The deferred head may hold a tracking view (ruling: tracking
+    // is legitimate observer behaviour), but no service: unarmed,
+    // requestless and ticketless, with no loader delta.
     assert!(
-        engine.views.iter().all(|view| view.pid() != head_pid),
-        "{WHAT}: the deferred head still holds no view at capacity"
+        head_loader_ids(&engine, head_pid).is_empty(),
+        "{WHAT}: the deferred head holds no loader context at capacity"
+    );
+    assert!(
+        !engine.refresh_queue.contains_key(&head_pid),
+        "{WHAT}: the deferred head holds no queued request at capacity"
     );
     assert_eq!(
         engine.probationary_completions, probation_before_suffix,
@@ -6073,11 +6525,13 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     }
 
     // Eventual admission (the defer-not-drop liveness half): free one
-    // view slot and the deferred head admits through the ordinary
-    // newcomer window — proving the deferral was a wait, not a drop.
-    // Runs after the ledgers so the sacrificed child emitted both
-    // bursts; it is removed from the population so the final teardown
-    // neither reaps it twice nor waits on its gate.
+    // map slot and the deferred head's request admits through the
+    // ordinary newcomer window — proving the deferral was a wait, not
+    // a drop. (Tracking views are not service: the head may already
+    // hold one; admission here means its first request.) Runs after
+    // the ledgers so the sacrificed child emitted both bursts; it is
+    // removed from the population so the final teardown neither reaps
+    // it twice nor waits on its gate.
     let truncated_before_kill = engine.discovery_truncated;
     let exit_ended_before_kill = engine.exit_ended_truncations;
     assert_ne!(
@@ -6107,8 +6561,9 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // newcomer window only survives the tick quantum once that service
     // lightens (service may also rearm retired owned views through
     // recycled slots, which legitimately grows the arm count past 256 —
-    // only the head's own deferral is pinned below). The loop exits on
-    // admission; every other exit is a bound failure.
+    // only the head's own deferral is pinned below). The loop exits
+    // when the head's first request is observed queued; every other
+    // exit is a bound failure.
     //
     // A tick that starts behind an in-flight global native retirement
     // does no engine work by design: the pending batch owns the whole
@@ -6119,11 +6574,23 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // same settle deadline the episode settles use.
     let kill_instant = Instant::now();
     let dropped_before_kill = engine.newcomer_ages.dropped_unknown;
+    let probation_before_kill = engine.probationary_completions;
+    // Admission is head SERVICE (first request), not view appearance:
+    // a tracking view for the deferred head is legitimate observer
+    // behaviour (ruling), so the loop latches on the head's request
+    // entering the map. The request must be absent at kill start (the
+    // post-suffix pins plus the post drain cover the gap); anything
+    // latched later was admitted by the freed slot.
+    assert!(
+        !engine.refresh_queue.contains_key(&head_pid),
+        "{WHAT}: the deferred head holds no queued request at kill start"
+    );
     let mut admitted_tick = None;
     let mut engine_ticks = 0u32;
     let mut worker_pending_ticks = 0u32;
     let mut link_total = 0usize;
     let mut waits = RetirementWaits::default();
+    let mut head_request_seen = false;
     for tick in 0u32.. {
         let tick_wait =
             wait_for_global_retirement(&mut engine, &mut session, &mut waits, tick, WHAT);
@@ -6133,10 +6600,14 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         engine
             .service_backlog_quantum(&mut session)
             .unwrap_or_else(|error| panic!("{WHAT}: admission service {tick} failed: {error:#}"));
-        let head_view = engine
-            .views
-            .iter()
-            .any(|view| view.pid() == head_pid && view.still_the_same());
+        // The provider-free head never arms (gated views attempt
+        // nothing): any loader context on it, on any tick, is a
+        // ticket spent where none is owed.
+        assert!(
+            head_loader_ids(&engine, head_pid).is_empty(),
+            "{WHAT}: the head holds no loader context at tick {tick}"
+        );
+        head_request_seen |= engine.refresh_queue.contains_key(&head_pid);
         let ticket = engine.pending_global_retirement.as_ref();
         if link_total == 0
             && let Some(total) = ticket.and_then(|ticket| ticket.link_total_for_test())
@@ -6152,8 +6623,9 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         });
         let elapsed_ms = u64::try_from(kill_instant.elapsed().as_millis()).unwrap_or(u64::MAX);
         println!(
-            "t8: {WHAT}: admission tick {tick}: views={} head_view={head_view} phase={phase:?} engine={engine_ticks} worker_pending={worker_pending_ticks} links={link_total} close_ms={elapsed_ms} minted={} truncated={} close_wait={tick_wait:?} close_waits_total={:?}",
+            "t8: {WHAT}: admission tick {tick}: views={} head_req={} phase={phase:?} engine={engine_ticks} worker_pending={worker_pending_ticks} links={link_total} close_ms={elapsed_ms} minted={} truncated={} close_wait={tick_wait:?} close_waits_total={:?}",
             engine.views.len(),
+            engine.refresh_queue.contains_key(&head_pid),
             minted_ids(&engine).len(),
             engine.discovery_truncated,
             waits,
@@ -6176,9 +6648,13 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
             }
             FreedSlotWaitPhase::WorkerPending => {
                 worker_pending_ticks += 1;
-                assert!(
-                    !head_view,
-                    "{WHAT}: the head holds no view while the worker is pending"
+                // Behind the barrier the engine runs no service, so no
+                // probationary completion can happen (a tracking view
+                // may legitimately exist; arming is pinned every tick
+                // above).
+                assert_eq!(
+                    engine.probationary_completions, probation_before_kill,
+                    "{WHAT}: no probationary completion while the worker is pending"
                 );
                 assert_eq!(
                     engine.newcomer_ages.dropped_unknown, dropped_before_kill,
@@ -6205,32 +6681,24 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
                 engine_ticks += 1;
                 assert!(
                     engine_ticks <= 30,
-                    "{WHAT}: the deferred head admits within 30 engine ticks of the freed slot"
+                    "{WHAT}: the deferred head's request admits within 30 engine ticks of the freed slot"
                 );
             }
         }
-        if head_view {
+        if head_request_seen {
             admitted_tick = Some(tick);
             break;
         }
     }
     println!(
-        "t8: {WHAT}: head admitted after {engine_ticks} engine and {worker_pending_ticks} worker-pending ticks ({link_total} links)"
+        "t8: {WHAT}: head request admitted after {engine_ticks} engine and {worker_pending_ticks} worker-pending ticks ({link_total} links)"
     );
     assert!(
         admitted_tick.is_some(),
-        "{WHAT}: the deferred head admits once a slot frees"
+        "{WHAT}: the deferred head's request admits once a slot frees"
     );
-    let head_view = engine
-        .views
-        .iter()
-        .find(|view| view.pid() == head_pid && view.still_the_same())
-        .unwrap_or_else(|| panic!("{WHAT}: the admitted head holds a live view"));
     assert!(
-        engine
-            .loader_registry
-            .ids_for_view(head_view.id())
-            .is_empty(),
+        head_loader_ids(&engine, head_pid).is_empty(),
         "{WHAT}: the admitted head holds no loader context"
     );
     // No arm-count pin here: servicing the retained refilled requests
@@ -6283,7 +6751,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     cgroup.remove(WHAT);
     let fds_end = fd_count();
     println!(
-        "t8: twin: PASS: 1 deferral, sticky unfinished row, FIFO progress (minted 256->{minted_floor}), 256 contexts survive deferral, head admitted; serial_delta={serial_delta} arm_ticks={} suffix_ticks=8 passes={passes_end} attempts={attempts_end} arms={arms_end} inter_drain_max={:?} wall={:?} VmHWM={}KiB fds {fds_start}->{fds_end} cpu={} jiffies",
+        "t8: twin: PASS: 1 deferral, sticky unfinished row, FIFO progress (minted 256->{minted_floor}), 256 contexts survive deferral, head request admitted; serial_delta={serial_delta} arm_ticks={} suffix_ticks=8 passes={passes_end} attempts={attempts_end} arms={arms_end} inter_drain_max={:?} wall={:?} VmHWM={}KiB fds {fds_start}->{fds_end} cpu={} jiffies",
         settle1.ticks,
         settle1.inter_drain_max,
         wall_start.elapsed(),

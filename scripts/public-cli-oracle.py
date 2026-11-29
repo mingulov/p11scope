@@ -942,6 +942,8 @@ def mt_system_multiskip_verdict(skipped, census_text, *, launched_pid):
             return (False, "a", None)
     if not header_seen:
         return (False, "a", None)
+    if not trailer_seen:
+        return (False, "a", None)
     if markers.get("capturing") is None or markers.get("settled") is None:
         return (False, "a", None)
     if markers["capturing"] > markers["settled"]:
@@ -965,14 +967,18 @@ def mt_system_loader_verdict(skipped, unavailable, census_text, *,
     """(verdict, failed_fact, ambient, proven) for the mt-system
     loader-composition allowlist (K1 composed with the multi-skip
     bound). Default refuse: the cell qualifies only when every proven
-    fact holds — (a) the census parses strictly, (b) every census pid
-    is within the range the producer can name, (c) the baselined
-    in-window exits are exactly the fixture children plus the
-    launched parent (pid plus starttime bound), (d) the born
-    in-window exits are exactly the observer, with no ephemeral rows
-    and no unboundable exit, (e) the extra generic count fits the
-    admitted ambient set, (f) every skip reason is ambient-allowed,
-    (g) the unbound contexts beyond the first fit the proven exits.
+    fact holds — (a) the census parses strictly with exactly one
+    trailer, unique births, legal row order and a stop at or after
+    settled, (b) every census pid is within the range the producer
+    can name, (c) the baselined in-window exits are exactly the
+    fixture children plus the launched parent as (pid, starttime)
+    generations, (d) the born in-window exits are exactly one
+    generation of the observer pid, with no ephemeral rows and no
+    unboundable exit, (e) the extra generic count fits the admitted
+    ambient set, (f) every skip reason is ambient-allowed, (g) the
+    unbound contexts beyond the first fit the proven workload exits
+    (the observer exit closes the world but never explains a loader
+    race).
 
     Facts (a), (b), (e) and (f) share the multi-skip parser, domain
     table and ambient definition; the strict parser below duplicates
@@ -986,11 +992,11 @@ def mt_system_loader_verdict(skipped, unavailable, census_text, *,
     capturing/settled markers (no loop clamp: the observer exits
     after loop_end by harness construction, so clamping would drop
     the harnessed observer exit the proof requires). On pass, ambient
-    is the admitted set size and proven the proven-exit count; on
-    refusal both are None. The unbound bound is a bound, not a
-    one-to-one match, like fact (e): the product publishes no
+    is the admitted set size and proven the proven workload-exit
+    count; on refusal both are None. The unbound bound is a bound,
+    not a one-to-one match, like fact (e): the product publishes no
     per-context identity, so the count only caps how many extra
-    unbounds proven exits can explain. Exact owned counts (checked
+    unbounds workload exits can explain. Exact owned counts (checked
     below) bound the actual harm: missed owned loads would mismatch.
     """
     if not (isinstance(skipped, list) and len(skipped) >= 1
@@ -1008,6 +1014,8 @@ def mt_system_loader_verdict(skipped, unavailable, census_text, *,
     observers = []
     harness = 0
     ephemeral = 0
+    census_stop = None
+    trailer_closed = False
     for line in census_text.splitlines():
         try:
             row = json.loads(line, object_pairs_hook=strict_object)
@@ -1019,6 +1027,8 @@ def mt_system_loader_verdict(skipped, unavailable, census_text, *,
         failed = census_row_fact("*", row)
         if failed is not None:
             return (False, failed, None, None)
+        if trailer_closed and kind not in ("observer", "harness"):
+            return (False, "a", None, None)
         if first:
             if kind != "header":
                 return (False, "a", None, None)
@@ -1045,6 +1055,8 @@ def mt_system_loader_verdict(skipped, unavailable, census_text, *,
             failed = census_row_fact(kind, row)
             if failed is not None:
                 return (False, failed, None, None)
+            if (row["pid"], row["starttime"]) in births:
+                return (False, "a", None, None)
             births[(row["pid"], row["starttime"])] = row
         elif kind == "ephemeral":
             failed = census_row_fact(kind, row)
@@ -1065,12 +1077,15 @@ def mt_system_loader_verdict(skipped, unavailable, census_text, *,
                 return (False, "a", None, None)
             markers[name] = row["seen_mono_ns"]
         elif kind == "trailer":
-            if trailer_seen:
-                return (False, "a", None, None)
+            # No duplicate guard: the first trailer sets
+            # trailer_closed, so any second trailer row trips the
+            # post-trailer order rule above with the same fact (a).
             trailer_seen = True
+            trailer_closed = True
             failed = census_row_fact(kind, row)
             if failed is not None:
                 return (False, failed, None, None)
+            census_stop = row["census_stop_mono_ns"]
         elif kind == "observer":
             failed = census_row_fact(kind, row)
             if failed is not None:
@@ -1087,9 +1102,13 @@ def mt_system_loader_verdict(skipped, unavailable, census_text, *,
             return (False, "a", None, None)
     if not header_seen:
         return (False, "a", None, None)
+    if not trailer_seen:
+        return (False, "a", None, None)
     if markers.get("capturing") is None or markers.get("settled") is None:
         return (False, "a", None, None)
     if markers["capturing"] > markers["settled"]:
+        return (False, "a", None, None)
+    if census_stop < markers["settled"]:
         return (False, "a", None, None)
     if len(observers) != 1:
         return (False, "a", None, None)
@@ -1124,19 +1143,20 @@ def mt_system_loader_verdict(skipped, unavailable, census_text, *,
                 return (False, "d", None, None)
             if (base["flags"] & PF_KTHREAD) != 0:
                 continue
-            baselined_exits.add(pid)
+            baselined_exits.add(key)
         else:
             birth = births.get(key)
             if birth is None or birth["seen_mono_ns"] != born:
                 return (False, "d", None, None)
             if (birth["flags"] & PF_KTHREAD) != 0:
                 continue
-            born_exits.add(pid)
-    if baselined_exits != set(children + [launched_pid]):
+            born_exits.add(key)
+    if ({pid for pid, _start in baselined_exits} != set(children + [launched_pid])
+            or len(baselined_exits) != len(children) + 1):
         return (False, "c", None, None)
-    if born_exits != {observer_pid}:
+    if len(born_exits) != 1 or next(iter(born_exits))[0] != observer_pid:
         return (False, "d", None, None)
-    proven = len(baselined_exits) + len(born_exits)
+    proven = len(baselined_exits)
     if not (type(unavailable) is int and unavailable >= 1
             and unavailable - 1 <= proven):
         return (False, "g", None, None)

@@ -30392,9 +30392,11 @@ impl Engine {
     ) -> Result<bool> {
         // Ownership-gated arming (Package C): loader contexts are finite
         // slot IDs (256 live; freed slots recycle under pressure with
-        // fresh incarnations, owner 3c) backing event-driven tracking,
-        // so in multi-process scopes they are spent only where a
-        // provider is owned. Provider-free views stay unarmed and
+        // fresh incarnations, see
+        // `loader_registry_reuses_freed_slots_and_retires_contexts`)
+        // backing event-driven tracking, so in multi-process scopes
+        // they are spent only where a provider is owned. Provider-free
+        // views stay unarmed and
         // exploratory: rotation polls them within the exploration bound,
         // and a polling rescan that finds a provider upgrades the view to
         // owned and arms it then. Pid scope always arms: the one named

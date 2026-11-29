@@ -280,6 +280,64 @@ def forget_owned(state, owner=None, offset=None, size=None):
             del state[key]
 
 
+def _flow_result_clean(flow, site):
+    """Whether a lookup site provably resolves a clean map.
+
+    flow is a Consumer._flow stash: plain {pc: state} or proof
+    {(pc, visit): {partition: state}}. Every recorded r1 for the
+    site must agree on one allowlisted map; a missing site, a
+    disagreement, or a missing table fails closed (not clean).
+    Mid-run reads are sound: site r1 can only join toward
+    dropped (never map to map), which stops result manufacture
+    and re-queues every downstream reader against the final
+    table (pinned by test_join_drops_map_disagreement).
+    """
+    if not isinstance(site, int) or flow is None:
+        return False
+    maps = set()
+    for key, entry in flow.items():
+        pc = key[0] if isinstance(key, tuple) else key
+        if pc != site:
+            continue
+        states = entry.values() if isinstance(key, tuple) else (entry,)
+        for state in states:
+            r1 = state.get("r1") if isinstance(state, dict) else None
+            maps.add(r1[1] if r1 is not None and r1[0] == "map" else None)
+    return len(maps) == 1 and next(iter(maps)) in _CLEAN_NON_ROW_MAPS
+
+
+def _owned_write_effect(state, base, pointer, width, flow=None):
+    """ONE owned-row write choke point: every memory-writing instruction routes here.
+
+    base is the written-through register fact (or None), pointer its
+    address() resolution (or None), width the written byte count, and
+    flow the live flow table for lookup-map resolution. A resolved
+    owned pointer kills exactly its overlap across every owner token
+    (tokens never prove disjointness); a resolved disjoint pointer
+    keeps everything; anything else kills every reachable owned row
+    unless the base is a lookup result whose site provably resolves
+    a clean-map lookup in the flow table. retire_owner is the only
+    other forgetter (row lifetime, not a write).
+    """
+    if pointer is not None and pointer[0] == "owned":
+        forget_owned(state, None, pointer[2], width)
+        return
+    if pointer is not None:
+        return
+    if base is not None and base[0] == "result" \
+            and _flow_result_clean(flow, base[1]):
+        return
+    forget_owned(state)
+
+
+def _before_result_clean(consumer, before, reg):
+    """Whether reg holds a proven-clean lookup result in a proof state."""
+    base = before.get(reg)
+    if base is None or base[0] != "result":
+        return False
+    return _flow_result_clean(getattr(consumer, "_flow", None), base[1])
+
+
 # Helpers proven not to write caller stack memory. Each entry cites
 # its kernel prototype (bpf_helper_defs.h / man bpf-helpers) and why
 # no stack write is possible. Every other helper ID — buffer writers
@@ -717,6 +775,11 @@ class Consumer:
         elif match := STORE.fullmatch(text):
             width, base, sign, offset, src = match.groups()
             pointer = address(state, base, sign, offset)
+            # Owned rows route through the single write choke
+            # point (no-op here unless a subclass tracks them).
+            _owned_write_effect(state, state.get("r" + base), pointer,
+                                int(width) // 8,
+                                getattr(self, "_flow", None))
             if pointer and pointer[0] == "stack":
                 size = int(width) // 8
                 forget_stack(state, pointer[1], size)
@@ -790,11 +853,12 @@ class Consumer:
                     if lo < hi:
                         forget_event_slot(state, lo, hi - lo)
             if owned == "unknown":
-                forget_owned(state)
+                _owned_write_effect(state, None, None, 0)
             elif owned != "clean":
                 for lo, hi in owned[1]:
                     if lo < hi:
-                        forget_owned(state, None, lo, hi - lo)
+                        _owned_write_effect(state, None, ("owned", None, lo),
+                                            hi - lo)
             if stack == "unknown":
                 for key in list(state):
                     if isinstance(key, tuple) and key[0] == "seed_marker":
@@ -933,6 +997,10 @@ class Consumer:
             require(len(order) == len(graph), self.name + ": final-sink cyclic expansion")
             incoming = {(start, 0): {proof.partition(initial): initial}}
             self.proof = proof
+            # Live flow table for lookup-map resolution during
+            # transfers; cleared on exit so no stale table can
+            # clean a later direct transfer (fail closed).
+            self._flow = incoming
             try:
                 for node in order:
                     pc, _ = node
@@ -956,18 +1024,23 @@ class Consumer:
                 return result
             finally:
                 self.proof = None
+                self._flow = None
         incoming = {start: initial}
         pending = deque([start])
-        while pending:
-            pc = pending.popleft()
-            state = self.step(pc, incoming[pc])
-            for successor, edge in self.flow_edges(pc, incoming[pc], state):
-                previous = incoming.get(successor)
-                merged = self.merge_facts(previous, edge)
-                if previous != merged:
-                    incoming[successor] = merged
-                    pending.append(successor)
-        return incoming
+        self._flow = incoming
+        try:
+            while pending:
+                pc = pending.popleft()
+                state = self.step(pc, incoming[pc])
+                for successor, edge in self.flow_edges(pc, incoming[pc], state):
+                    previous = incoming.get(successor)
+                    merged = self.merge_facts(previous, edge)
+                    if previous != merged:
+                        incoming[successor] = merged
+                        pending.append(successor)
+            return incoming
+        finally:
+            self._flow = None
 
 
 # Semantic inventory for the admitted compiled forms. PCs locate roles; no
@@ -2200,9 +2273,10 @@ class _OwnedCaller(_SeedCaller):
         if match := STORE.fullmatch(text):
             width, base, sign, offset, src = match.groups()
             pointer = address(incoming, base, sign, offset)
+            size = int(width)//8
+            _owned_write_effect(state, incoming.get("r" + base), pointer,
+                                size, getattr(self, "_flow", None))
             if pointer and pointer[0] == "owned":
-                size = int(width)//8
-                forget_owned(state, None, pointer[2], size)
                 fact = narrow(value(incoming, src), int(width))
                 if fact is not None:
                     state[("owned_word", pointer[1], pointer[2], size)] = fact
@@ -2211,8 +2285,6 @@ class _OwnedCaller(_SeedCaller):
                     if size == 8 and fact[0] == "constant":
                         for delta in (0, 4):
                             state[("owned_word", pointer[1], pointer[2]+delta, 4)] = ("constant", (fact[1] >> (delta*8)) & 0xffffffff)
-            elif pointer is None and incoming.get("r"+base, (None,))[0] != "result":
-                forget_owned(state)
         if match := LOAD.fullmatch(text):
             pointer = address(incoming, match[3], match[4], match[5])
             if pointer and pointer[0] == "owned":
@@ -2240,15 +2312,16 @@ class _OwnedCaller(_SeedCaller):
         if "atomic" in text or "xchg" in text or text.startswith("lock "):
             match = ATOMIC_POINTER.search(text) or EXCHANGE_POINTER.search(text)
             pointer = address(incoming, *match.groups()[1:]) if match else None
+            base = incoming.get("r" + match[2]) if match else None
+            _owned_write_effect(state, base, pointer,
+                                int(match[1])//8 if match else 0,
+                                getattr(self, "_flow", None))
             if pointer and pointer[0] == "owned":
                 # This row is disjoint from the caller's local frame. The
                 # base Consumer cannot identify it, so restore only those
-                # memory facts before invalidating the exact owned footprint.
+                # memory facts after invalidating the exact owned footprint.
                 state.update((key, fact) for key, fact in incoming.items()
                     if isinstance(key, tuple) and key[0] in ("stack", "seed_marker"))
-                forget_owned(state, None, pointer[2], int(match[1])//8)
-            elif pointer is None and not (match and incoming.get("r"+match[2], (None,))[0] == "result"):
-                forget_owned(state)
         # Owned write effects come from the base transfer's central
         # verdict; row lifetime retires proof-side. Only result
         # facts stay here.
@@ -3291,12 +3364,12 @@ class _ReturnProof(SinkProof):
         if match := STORE.fullmatch(text):
             pointer = address(before, match[2], match[3], match[4])
             require(pointer and pointer[0] in ("stack", "event")
-                    or before.get("r"+match[2], (None,))[0] == "result", error("unknown or immutable START/key/context write"))
+                    or _before_result_clean(consumer, before, "r"+match[2]), error("unknown or immutable START/key/context write"))
         if "atomic" in text or "xchg" in text or text.startswith("lock "):
             match = ATOMIC_POINTER.search(text) or EXCHANGE_POINTER.search(text)
             pointer = address(before, *match.groups()[1:]) if match else None
             require(match and (pointer and pointer[0] in ("stack", "event")
-                    or before.get("r"+match[2], (None,))[0] == "result"), error("immutable or unknown atomic footprint"))
+                    or _before_result_clean(consumer, before, "r"+match[2])), error("immutable or unknown atomic footprint"))
         if match := LOAD.fullmatch(text):
             pointer = address(before, match[3], match[4], match[5])
             if pointer and pointer[0] in ("owned", "side"):

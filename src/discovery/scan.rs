@@ -2179,6 +2179,7 @@ impl RetainedFileFacts {
                 word: 0,
             },
             tables_reprove_below: None,
+            tables_reprove_resume: None,
             anchors: None,
             cached_tables: Vec::new(),
             cached_interfaces: Vec::new(),
@@ -7782,6 +7783,7 @@ struct PendingCursor {
     tables: SweepFrontier,
     ifaces: SweepFrontier,
     tables_reprove_below: Option<SweepFrontier>,
+    tables_reprove_resume: Option<SweepFrontier>,
     anchors: Option<BTreeMap<u64, Vec<usize>>>,
     decoded_tables: Vec<ScannedTable>,
     decoded_ifaces: Vec<ScannedInterface>,
@@ -7824,6 +7826,7 @@ fn record_pending_cursor(
             staged.tables,
             staged.ifaces,
             staged.tables_reprove_below,
+            staged.tables_reprove_resume,
             &staged.anchors,
             &staged.decoded_tables,
             &staged.decoded_ifaces,
@@ -7861,6 +7864,7 @@ fn record_pending_cursor_uncompleted(
             staged.tables,
             staged.ifaces,
             staged.tables_reprove_below,
+            staged.tables_reprove_resume,
             &staged.anchors,
             &staged.decoded_tables,
             &staged.decoded_ifaces,
@@ -7890,6 +7894,7 @@ fn record_module_cursor(
     frontier_tables: SweepFrontier,
     frontier_ifaces: SweepFrontier,
     tables_reprove_below: Option<SweepFrontier>,
+    tables_reprove_resume: Option<SweepFrontier>,
     anchors: &Option<BTreeMap<u64, Vec<usize>>>,
     tables: &[ScannedTable],
     interfaces: &[ScannedInterface],
@@ -7923,6 +7928,7 @@ fn record_module_cursor(
             tables: frontier_tables,
             interfaces: frontier_ifaces,
             tables_reprove_below,
+            tables_reprove_resume,
             anchors: anchors.clone(),
             cached_tables: tables.to_vec(),
             cached_interfaces: interfaces.to_vec(),
@@ -11121,14 +11127,15 @@ fn scan_view_examined_mode(
         let mut cached_tables = Vec::new();
         let mut cached_ifaces = Vec::new();
         // A resumed pass that owes its tables prefix a re-proof and
-        // has finished advancing re-sweeps the TABLES sweep from word
-        // zero: bytes its earlier passes read pre-proof are re-read now
-        // that the layout has proven stable. Mid-advance passes keep
-        // advancing (never stall for re-proof), so tight shapes converge
-        // with one extra pass; the interface sweep is untouched by the
-        // debt and keeps its resumed progress. The staged frontier below
-        // keeps progress, so the re-sweep never moves a cursor backward.
-        // Held passes don't reset: frozen bytes re-prove nothing.
+        // has finished advancing re-sweeps the TABLES sweep from its
+        // carried re-prove frontier (word zero before any re-prove
+        // pass stops short): bytes its earlier passes read pre-proof
+        // are re-read now that the layout has proven stable. Mid-advance
+        // passes keep advancing (never stall for re-proof); the
+        // interface sweep is untouched by the debt and keeps its
+        // resumed progress. The staged frontier below keeps progress,
+        // so the re-sweep never moves a cursor backward. Held passes
+        // don't reset: frozen bytes re-prove nothing.
         let mut tables_reproving: Option<SweepFrontier> = None;
         let mut progress_tables = frontier_tables;
         if let Some(cursor) = &resumed {
@@ -11141,10 +11148,10 @@ fn scan_view_examined_mode(
             if let (Some(target), false) = (cursor.tables_reprove_below, view_held)
                 && frontier_tables.snapshot >= data.len()
             {
-                frontier_tables = SweepFrontier {
+                frontier_tables = cursor.tables_reprove_resume.unwrap_or(SweepFrontier {
                     snapshot: 0,
                     word: 0,
-                };
+                });
                 tables_reproving = Some(target);
             }
         }
@@ -11410,6 +11417,29 @@ fn scan_view_examined_mode(
                 .as_ref()
                 .and_then(|cursor| cursor.tables_reprove_below)
         };
+        // The re-prove frontier carried forward: a re-prove pass that
+        // stops short of its target stages how far it re-proved — never
+        // backward — so the next re-prove pass resumes there instead of
+        // restarting at word zero, and the debt clears once the carried
+        // prefix reaches the target. Passes that ran no re-sweep (held,
+        // mid-advance) carry the prior frontier; a cleared debt clears
+        // the frontier with it.
+        let tables_reprove_resume = if tables_reprove_below.is_none() {
+            None
+        } else if tables_reproving.is_some() {
+            let reached = frontier_tables;
+            match resumed
+                .as_ref()
+                .and_then(|cursor| cursor.tables_reprove_resume)
+            {
+                Some(proven) => Some(proven.max(reached)),
+                None => Some(reached),
+            }
+        } else {
+            resumed
+                .as_ref()
+                .and_then(|cursor| cursor.tables_reprove_resume)
+        };
         let withhold_complete =
             budget.resume_armed() && (view_held || tables_reprove_below.is_some());
         let row_suppressed = view_held || withhold_complete;
@@ -11440,6 +11470,7 @@ fn scan_view_examined_mode(
                 tables: staged_tables,
                 ifaces: frontier_ifaces,
                 tables_reprove_below,
+                tables_reprove_resume,
                 anchors: resume_anchors.clone(),
                 decoded_tables: module.tables.clone(),
                 decoded_ifaces: module.interfaces.clone(),
@@ -11683,6 +11714,7 @@ fn scan_view_examined_mode(
             tables: staged_tables,
             ifaces: frontier_ifaces,
             tables_reprove_below,
+            tables_reprove_resume,
             anchors: resume_anchors.clone(),
             decoded_tables: module.tables.clone(),
             decoded_ifaces: module.interfaces.clone(),
@@ -27502,6 +27534,7 @@ int main(int argc, char **argv) {
                 word: 0,
             },
             tables_reprove_below: None,
+            tables_reprove_resume: None,
             anchors: None,
             cached_tables: Vec::new(),
             cached_interfaces: Vec::new(),
@@ -31599,6 +31632,200 @@ int main(int argc, char **argv) {
         );
     }
 
+    /// A re-prove sweep carries its frontier across passes: pass one
+    /// (roomy) reads the whole region and owes its prefix a re-proof;
+    /// later passes run under a tight total budget covering only part
+    /// of the prefix each. The debt clears once the carried prefix
+    /// reaches the target. Without the carry, every tight pass
+    /// restarts at word zero and the module stays unfinished forever.
+    #[test]
+    fn reprove_sweep_carries_its_frontier_across_tight_passes() {
+        let mut fixture = BracketFixture::new(8, false);
+        let _mounts = pin_compact_mountinfo(&[&fixture.path]);
+        let roomy = ScanLimits {
+            per_object_bytes: u64::MAX,
+            total_bytes: u64::MAX,
+        };
+        let (first, carried) = armed_scan_pass(&mut fixture, roomy, RetainedFileFacts::default());
+        let first = first.unwrap();
+        assert_eq!(first.modules().len(), 1);
+        assert!(
+            !first.modules()[0].tables_scan_finished,
+            "the first sighting owes its debt"
+        );
+        let tight = ScanLimits {
+            per_object_bytes: u64::MAX,
+            total_bytes: 0x1000,
+        };
+        let (second, mut carried) = armed_scan_pass(&mut fixture, tight, carried);
+        let second = second.unwrap();
+        assert_eq!(second.modules().len(), 1);
+        assert!(
+            !second.modules()[0].tables_scan_finished,
+            "one tight pass cannot re-prove the whole prefix"
+        );
+        for _ in 0..3 {
+            let (next, next_carried) = armed_scan_pass(&mut fixture, tight, carried);
+            let next = next.unwrap();
+            assert_eq!(next.modules().len(), 1);
+            carried = next_carried;
+        }
+        let (last, carried) = armed_scan_pass(&mut fixture, tight, carried);
+        let last = last.unwrap();
+        assert_eq!(last.modules().len(), 1);
+        assert!(
+            last.modules()[0].tables_scan_finished,
+            "the carried prefix reaches the target"
+        );
+        assert!(
+            last.skipped()
+                .iter()
+                .any(|skip| skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+            "the confirmed absence files its row: {:?}",
+            last.skipped()
+        );
+        assert_eq!(
+            carried.cursor_counts().unfinished,
+            0,
+            "the confirmed decode converges"
+        );
+    }
+
+    /// Memory ranges the fixture read since the log was cleared, as
+    /// `(start, end)` byte offsets: the re-prove coverage seam.
+    fn memory_read_ranges(fixture: &BracketFixture) -> Vec<(u64, u64)> {
+        fixture
+            .log
+            .borrow()
+            .iter()
+            .filter_map(|event| {
+                event
+                    .strip_prefix("memory ")
+                    .and_then(|rest| rest.split_once(' '))
+                    .and_then(|(at, len)| {
+                        Some((u64::from_str_radix(at, 16).ok()?, len.parse::<u64>().ok()?))
+                    })
+                    .map(|(at, len)| (at, at.saturating_add(len)))
+            })
+            .collect()
+    }
+
+    /// Whether `inner` lies fully inside the union of `outer`.
+    fn ranges_cover(outer: &[(u64, u64)], inner: (u64, u64)) -> bool {
+        let mut merged: Vec<(u64, u64)> = outer.to_vec();
+        merged.sort();
+        let mut covered_end = inner.0;
+        for (start, end) in merged {
+            if start > covered_end {
+                break;
+            }
+            covered_end = covered_end.max(end);
+            if covered_end >= inner.1 {
+                return true;
+            }
+        }
+        covered_end >= inner.1
+    }
+
+    /// Every byte the first pass read pre-proof is re-read across the
+    /// tight re-prove passes: the carried frontier never skips ground.
+    /// A resume off-by-one would clear the debt over an unread word.
+    #[test]
+    fn tight_reprove_passes_reread_the_whole_prefix() {
+        let mut fixture = BracketFixture::new(8, false);
+        let _mounts = pin_compact_mountinfo(&[&fixture.path]);
+        let roomy = ScanLimits {
+            per_object_bytes: u64::MAX,
+            total_bytes: u64::MAX,
+        };
+        fixture.log.borrow_mut().clear();
+        let (first, carried) = armed_scan_pass(&mut fixture, roomy, RetainedFileFacts::default());
+        let first = first.unwrap();
+        assert_eq!(first.modules().len(), 1);
+        let prefix = memory_read_ranges(&fixture);
+        assert!(
+            !prefix.is_empty(),
+            "the first pass reads the region it owes"
+        );
+        let tight = ScanLimits {
+            per_object_bytes: u64::MAX,
+            total_bytes: 0x1000,
+        };
+        fixture.log.borrow_mut().clear();
+        let mut carried = carried;
+        for _ in 0..5 {
+            let (next, next_carried) = armed_scan_pass(&mut fixture, tight, carried);
+            let next = next.unwrap();
+            assert_eq!(next.modules().len(), 1);
+            carried = next_carried;
+        }
+        let reread = memory_read_ranges(&fixture);
+        for range in &prefix {
+            assert!(
+                ranges_cover(&reread, *range),
+                "the re-prove passes re-read every pre-proof byte: {range:?} missing from {reread:?}"
+            );
+        }
+        assert_eq!(
+            carried.cursor_counts().unfinished,
+            0,
+            "the confirmed decode converges"
+        );
+    }
+
+    /// The staged re-prove frontiers in a carried bundle: the
+    /// frontier-carry seam for the preservation twin.
+    fn reprove_resumes_for_test(carried: &RetainedFileFacts) -> Vec<Option<SweepFrontier>> {
+        carried
+            .decode_cursors
+            .values()
+            .map(|cursor| cursor.tables_reprove_resume)
+            .collect()
+    }
+
+    /// A held pass preserves the re-prove frontier: the frozen pass
+    /// makes no re-prove progress itself, but it must not discard the
+    /// prefix earlier passes re-proved — the next unheld pass resumes
+    /// there.
+    #[test]
+    fn held_pass_preserves_the_reprove_frontier() {
+        let mut fixture = BracketFixture::new(8, false);
+        let _mounts = pin_compact_mountinfo(&[&fixture.path]);
+        let roomy = ScanLimits {
+            per_object_bytes: u64::MAX,
+            total_bytes: u64::MAX,
+        };
+        let (first, carried) = armed_scan_pass(&mut fixture, roomy, RetainedFileFacts::default());
+        let first = first.unwrap();
+        assert_eq!(first.modules().len(), 1);
+        let tight = ScanLimits {
+            per_object_bytes: u64::MAX,
+            total_bytes: 0x1000,
+        };
+        let (second, carried) = armed_scan_pass(&mut fixture, tight, carried);
+        let second = second.unwrap();
+        assert!(
+            !second.modules()[0].tables_scan_finished,
+            "one tight pass cannot re-prove the whole prefix"
+        );
+        let resume_before = reprove_resumes_for_test(&carried);
+        assert_eq!(resume_before.len(), 1, "one cursor carries the debt");
+        assert!(
+            resume_before[0].is_some(),
+            "the tight pass staged re-prove progress"
+        );
+        let mut budget = CaptureWorkBudget::new(tight).with_retained_file_facts(carried);
+        budget.set_scan_view_held(true);
+        let third = fixture.run(&mut budget).unwrap();
+        let carried = budget.take_retained_file_facts();
+        assert_eq!(third.modules().len(), 1);
+        assert_eq!(
+            reprove_resumes_for_test(&carried),
+            resume_before,
+            "the held pass keeps the frontier"
+        );
+    }
+
     /// A clean scan sets the decode gate: the roomy fixture decode is
     /// unstopped, unexhausted and unrefused, so the backstop exclusion
     /// verdict stays set.
@@ -32905,6 +33132,7 @@ int main(int argc, char **argv) {
                     snapshot: 0,
                     word: 0,
                 },
+                None,
                 None,
                 &None,
                 &no_tables,

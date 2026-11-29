@@ -233,11 +233,20 @@ pub(crate) struct DecodeCursor {
     pub(crate) interfaces: SweepFrontier,
     /// Table range below this frontier was first read by an unconfirmed
     /// pass (first sighting, or frozen): a resumed pass whose tables
-    /// frontier reached the region end re-sweeps the tables sweep from
-    /// word zero to re-prove it before any empty decode may complete.
-    /// `None` once proven (or when tables decoded). Never moves the
-    /// staged frontier backward: the re-prove pass stages progress.
+    /// frontier reached the region end re-sweeps the tables sweep to
+    /// re-prove it before any empty decode may complete. `None` once
+    /// proven (or when tables decoded). Never moves the staged
+    /// frontier backward: the re-prove pass stages progress.
     pub(crate) tables_reprove_below: Option<SweepFrontier>,
+    /// How far the re-prove re-sweep has already re-proven: the next
+    /// re-prove pass resumes its re-sweep here instead of restarting
+    /// at word zero, so the debt clears once the carried prefix
+    /// reaches [`Self::tables_reprove_below`] even when no single
+    /// pass covers the whole prefix. `None`
+    /// without a re-prove debt, or before the first re-prove pass
+    /// stops short. Never regresses: each re-prove pass stages the
+    /// furthest reach.
+    pub(crate) tables_reprove_resume: Option<SweepFrontier>,
     /// Export anchor map (`address -> ordinals`) from the last prologue
     /// that ran for the frontier snapshot; `None` re-runs it.
     pub(crate) anchors: Option<BTreeMap<u64, Vec<usize>>>,
@@ -3757,6 +3766,7 @@ mod departed_prune_tests {
                 word: 0,
             },
             tables_reprove_below: None,
+            tables_reprove_resume: None,
             anchors: None,
             cached_tables: Vec::new(),
             cached_interfaces: Vec::new(),

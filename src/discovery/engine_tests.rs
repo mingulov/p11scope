@@ -72955,7 +72955,9 @@ fn loader_arm_post_scan_authority_fatal_seals_counters_and_ends() {
 /// Silent discards clear the stash (fix4 item 2): a silently discarded
 /// scan must not leave rows for a later fatal to seal as current
 /// evidence. Phase 1 silently discards a scan with marker counters;
-/// phase 2 fatals with its own markers; the seal carries only phase 2.
+/// phase 2 fails fatal WITHOUT running a scan (pre-scan authority
+/// failure, so nothing overwrites the stash); the seal must carry
+/// nothing stale.
 #[test]
 fn loader_silent_discard_clears_unsealed_counters() {
     let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
@@ -73027,21 +73029,12 @@ fn loader_silent_discard_clears_unsealed_counters() {
             view: ProcessViewId(1),
             context: peer_context,
         });
-    fn arm(engine: &mut Engine) {
-        engine.fail_next_loader_arm_authority = true;
-        engine.fail_next_loader_arm_authority_reason_for_test =
-            Some("open /proc/42/exe: Too many open files (os error 24)");
-    }
+    // Pre-scan authority failure: no scan runs, so the stash still holds
+    // whatever phase 1 left — the seal must find it empty.
+    engine.fail_next_loader_arm_authority = true;
+    engine.fail_next_loader_arm_authority_reason_for_test =
+        Some("open /proc/42/exe: Too many open files (os error 24)");
     let ms_before = engine.counters.scan_ms;
-    engine.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
-        scan_ms: 5,
-        object_skips: vec![Skipped {
-            subject: "live loader memory discovery".into(),
-            reason: "fatal seal marker row".into(),
-        }],
-        ..DiscoveryCounters::default()
-    });
-    engine.loader_arm_scan_after_scan = Some(arm);
     engine
         .with_live_frame(|engine| {
             engine
@@ -73054,20 +73047,11 @@ fn loader_silent_discard_clears_unsealed_counters() {
                 )
                 .map_err(anyhow::Error::from)
         })
-        .expect_err("the peer fatal propagates");
+        .expect_err("the authority resource failure stays fatal");
     engine.seal_inflight_scan_counters();
     assert_eq!(
-        engine.counters.scan_ms,
-        ms_before.saturating_add(5),
-        "only the fatal scan's telemetry seals (stale +3 absent)"
-    );
-    assert!(
-        engine
-            .counters
-            .object_skips
-            .iter()
-            .any(|skip| { skip.reason == "fatal seal marker row" }),
-        "the fatal scan's rows seal"
+        engine.counters.scan_ms, ms_before,
+        "a silent discard leaves nothing to seal"
     );
     assert!(
         !engine
@@ -103441,7 +103425,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            110019,
+            110003,
             22,
             "std::process::Command::new(sh)",
             "owned_tree_watch_exec_restarts_the_backoff_streak",
@@ -103807,25 +103791,25 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
             ("src/discovery/engine_tests.rs".to_string(), 24023),
             ("src/discovery/engine_tests.rs".to_string(), 34946),
             ("src/discovery/engine_tests.rs".to_string(), 34964),
-            ("src/discovery/engine_tests.rs".to_string(), 78365),
-            ("src/discovery/engine_tests.rs".to_string(), 78838),
-            ("src/discovery/engine_tests.rs".to_string(), 78929),
-            ("src/discovery/engine_tests.rs".to_string(), 79109),
-            ("src/discovery/engine_tests.rs".to_string(), 79432),
-            ("src/discovery/engine_tests.rs".to_string(), 79466),
-            ("src/discovery/engine_tests.rs".to_string(), 79821),
-            ("src/discovery/engine_tests.rs".to_string(), 80133),
-            ("src/discovery/engine_tests.rs".to_string(), 80219),
-            ("src/discovery/engine_tests.rs".to_string(), 80293),
-            ("src/discovery/engine_tests.rs".to_string(), 80327),
-            ("src/discovery/engine_tests.rs".to_string(), 80458),
-            ("src/discovery/engine_tests.rs".to_string(), 81152),
-            ("src/discovery/engine_tests.rs".to_string(), 81506),
-            ("src/discovery/engine_tests.rs".to_string(), 82045),
-            ("src/discovery/engine_tests.rs".to_string(), 82301),
-            ("src/discovery/engine_tests.rs".to_string(), 82853),
-            ("src/discovery/engine_tests.rs".to_string(), 83544),
-            ("src/discovery/engine_tests.rs".to_string(), 84698),
+            ("src/discovery/engine_tests.rs".to_string(), 78349),
+            ("src/discovery/engine_tests.rs".to_string(), 78822),
+            ("src/discovery/engine_tests.rs".to_string(), 78913),
+            ("src/discovery/engine_tests.rs".to_string(), 79093),
+            ("src/discovery/engine_tests.rs".to_string(), 79416),
+            ("src/discovery/engine_tests.rs".to_string(), 79450),
+            ("src/discovery/engine_tests.rs".to_string(), 79805),
+            ("src/discovery/engine_tests.rs".to_string(), 80117),
+            ("src/discovery/engine_tests.rs".to_string(), 80203),
+            ("src/discovery/engine_tests.rs".to_string(), 80277),
+            ("src/discovery/engine_tests.rs".to_string(), 80311),
+            ("src/discovery/engine_tests.rs".to_string(), 80442),
+            ("src/discovery/engine_tests.rs".to_string(), 81136),
+            ("src/discovery/engine_tests.rs".to_string(), 81490),
+            ("src/discovery/engine_tests.rs".to_string(), 82029),
+            ("src/discovery/engine_tests.rs".to_string(), 82285),
+            ("src/discovery/engine_tests.rs".to_string(), 82837),
+            ("src/discovery/engine_tests.rs".to_string(), 83528),
+            ("src/discovery/engine_tests.rs".to_string(), 84682),
         ],
         "unexpected received-transfer set: {received:?}"
     );

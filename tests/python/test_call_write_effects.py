@@ -1493,14 +1493,18 @@ class TestSingleOwnedWritePath(unittest.TestCase):
         self.assertEqual(bad, {}, f"second forget path: {bad}")
 
     def test_no_spelling_based_write_dispatch(self):
-        # No 3-arg transfer dispatches writes on instruction
-        # spelling: no STORE/ATOMIC_POINTER/EXCHANGE_POINTER
-        # references, and no If test matching a write
-        # fragment against the raw text. LOAD matching stays
+        # No transfer dispatches writes on instruction
+        # spelling. 3-arg transfers: no
+        # STORE/ATOMIC_POINTER/EXCHANGE_POINTER references
+        # and no If test matching a write fragment against
+        # the raw text. 5-arg proof transfers: no
+        # ATOMIC_POINTER/EXCHANGE_POINTER references and no
+        # atomic-fragment If tests (STORE/LOAD fullmatch
+        # obligation checks stay: they check, and unknown
+        # shapes refuse). LOAD matching stays everywhere
         # (loads are not writes), as does branching on the
         # classifier's kind tags (no `text` name there). A
         # Devin-style `elif "xadd" in text` branch fails here.
-        spellings = {"STORE", "ATOMIC_POINTER", "EXCHANGE_POINTER"}
         fragments = {"*(", "atomic", "xchg", "xadd", "cmpxchg",
                      "lock "}
 
@@ -1545,9 +1549,17 @@ class TestSingleOwnedWritePath(unittest.TestCase):
                 continue
             for item in node.body:
                 if not (isinstance(item, ast.FunctionDef)
-                        and item.name == "transfer"
-                        and [arg.arg for arg in item.args.args]
-                        == ["self", "pc", "incoming"]):
+                        and item.name == "transfer"):
+                    continue
+                args = [arg.arg for arg in item.args.args]
+                if args == ["self", "pc", "incoming"]:
+                    spellings = {"STORE", "ATOMIC_POINTER",
+                                 "EXCHANGE_POINTER"}
+                elif args == ["self", "consumer", "pc", "before",
+                              "state"]:
+                    spellings = {"ATOMIC_POINTER",
+                                 "EXCHANGE_POINTER"}
+                else:
                     continue
                 aliased = aliases(item)
                 for sub in ast.walk(item):

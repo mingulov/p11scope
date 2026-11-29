@@ -9696,6 +9696,62 @@ int main(int argc, char **argv) {
             assert_eq!(statuses(&catalog)["maps_matched"], 297);
         }
 
+        /// A pass whose collection-work budget runs out partway through
+        /// the sweep must count every unreached caller as a named budget
+        /// loss: the tail may never vanish into the same implicit
+        /// "examined, nothing found" bucket as a reached pid, and the
+        /// catalog may never read complete (or carry an
+        /// "attribution complete" note) over it.
+        #[test]
+        fn budget_cut_sweep_tail_is_a_counted_loss_never_complete() {
+            let mut collection = over_cap(&[]);
+            let polls = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let seen = polls.clone();
+            collection.budget.set_collection_work(
+                crate::discovery::scan::CollectionWork::new(move |_| {
+                    seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 8
+                }),
+            );
+            let catalog = catalog_of(collection, HashMap::new(), false);
+            assert_eq!(catalog.scan_status, "partial", "{:?}", catalog.skipped);
+            assert!(
+                !catalog
+                    .notes
+                    .iter()
+                    .any(|note| note.reason.starts_with("attribution complete")),
+                "no completeness claim over an unreached tail: {:?}",
+                catalog.notes
+            );
+            let budget_losses = catalog
+                .attribution_losses
+                .get(&crate::discovery::sweep_attribution::AttributionLoss::Budget)
+                .copied()
+                .unwrap_or(0);
+            assert!(
+                budget_losses > 0,
+                "the unreached tail is counted as budget loss: {:?}",
+                catalog.attribution_losses
+            );
+            let tail = catalog
+                .processes
+                .iter()
+                .find(|process| process.pid == 10_299)
+                .unwrap();
+            assert_eq!(tail.status.label(), "not_selected");
+            assert!(
+                tail.status
+                    .reason()
+                    .is_some_and(|reason| reason.starts_with("budget")),
+                "the last caller names its budget loss: {:?}",
+                tail.status
+            );
+            assert!(
+                catalog.maps_matched < 299,
+                "the cut really happened: {} matched",
+                catalog.maps_matched
+            );
+        }
+
         #[test]
         fn a_changed_object_drops_every_maps_attribution_with_a_gap() {
             let catalog = catalog_of(over_cap(&[]), HashMap::new(), true);

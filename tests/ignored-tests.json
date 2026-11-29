@@ -692,6 +692,12 @@
     },
     {
       "file": "src/attach/inventory/privileged_tests.rs",
+      "path": "attach::inventory::privileged_tests::privileged_inventory_preparation_info_load_failure_degrades_only_the_info_lane",
+      "reason": "requires privileged BPF, vmlinux BTF, exact-object verifier and cleanup accounting",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/attach/inventory/privileged_tests.rs",
       "path": "attach::inventory::privileged_tests::privileged_inventory_preparation_loads_multi_without_links",
       "reason": "requires privileged BPF and a kernel supporting the selected multi load backend",
       "cell": "privileged"
@@ -699,6 +705,12 @@
     {
       "file": "src/attach/inventory/privileged_tests.rs",
       "path": "attach::inventory::privileged_tests::privileged_inventory_preparation_loads_runtime_capacity_and_zero_links",
+      "reason": "requires privileged BPF, vmlinux BTF, exact-object verifier and cleanup accounting",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/attach/inventory/privileged_tests.rs",
+      "path": "attach::inventory::privileged_tests::privileged_inventory_preparation_without_provider_info_loads_only_usage_programs",
       "reason": "requires privileged BPF, vmlinux BTF, exact-object verifier and cleanup accounting",
       "cell": "privileged"
     },

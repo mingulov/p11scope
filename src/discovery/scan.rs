@@ -30,7 +30,8 @@ use crate::process::leader_exit::LeaderExitReadBudget;
 use crate::process::metered_io::LinkRead;
 use crate::process::{ClosingProof, GenerationProof};
 use crate::process::{
-    MappedOpenError, MountNamespaceId, MountTableCache, PidPin, ProcessView, ProcessViewId,
+    MappedOpenError, MountNamespaceId, MountTableCache, OriginalGenerationState, PidPin,
+    ProcessView, ProcessViewId,
 };
 use p11scope_manifest::elf::{ElfAbi, ElfSnapshot, SymbolFact};
 use p11scope_manifest::identity::{InspectedObject, open_object};
@@ -8289,17 +8290,94 @@ fn bracket_budget_exhaustion(reason: &str) -> bool {
 }
 
 /// Budget-exhaustion reasons that keep decoded modules past a failed
-/// bracket: every [`bracket_budget_exhaustion`] reason EXCEPT the work
-/// ceiling. A work-starved bracket clears (fail-closed, the v0.7.0
-/// contract): the work budget is gone, so its modules' pins cannot
-/// succeed, and publishing one named skip per unprovable module would
-/// be noise next to the bracket row — so the bracket clears, stages
-/// its resume cursor, and the next pass re-decodes with a renewed
-/// allowance (deferred, not lost). Keeps for other starvations are
-/// unchanged. The data-always scoping of this clear still needs an
-/// explicit owner ruling on record (see the round report).
+/// bracket on a live multi-pass view: every [`bracket_budget_exhaustion`]
+/// reason EXCEPT the work ceiling. A work-starved bracket clears there
+/// (fail-closed): the work budget is gone, so its modules' pins cannot
+/// succeed — but it stages its resume cursor, and the next pass
+/// re-decodes with a renewed allowance (deferred, not lost). Single-shot
+/// passes and proved exits keep instead (see [`failed_bracket_keeps`]):
+/// no next pass can recover those (controller finality ruling
+/// 2026-11-29, data-always; the round report's outstanding ruling).
+/// Keeps for other starvations are unchanged.
 fn bracket_keep_exhaustion(reason: &str) -> bool {
     bracket_budget_exhaustion(reason) && reason != WORK_CEILING_REASON
+}
+
+/// Failed-bracket disposition: whether the scan publishes its decoded
+/// modules past a failed closing bracket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FailedBracket {
+    /// Publish (dropping proven-changed modules): non-work starvation
+    /// on a live view (v0.7.1), or work starvation on a single-shot
+    /// pass (no next pass recovers).
+    KeepLive,
+    /// Publish: the process proved exited (no next pass will run).
+    /// Its carried cursors retire with it (nothing resumes a dead pid).
+    KeepDead,
+    /// Clear (deferring when a next pass can recover).
+    Clear,
+}
+
+/// Whether a failed bracket publishes its decoded modules: `live` is
+/// the closing generation verdict, `armed` whether a next pass can
+/// resume, and `end` the original generation state (probed lazily —
+/// only past the live-keep check — since even unmetered I/O is spent
+/// only when the verdict needs it). Reuse, live processes and
+/// unprovable generations stay fail-closed: only a proved exit
+/// publishes past a failed bracket.
+fn failed_bracket_keeps(
+    resource_starved: bool,
+    budget_starved: bool,
+    live: bool,
+    armed: bool,
+    end: impl FnOnce() -> Result<OriginalGenerationState, String>,
+) -> FailedBracket {
+    if (resource_starved || (budget_starved && !armed)) && live {
+        FailedBracket::KeepLive
+    } else if end() == Ok(OriginalGenerationState::Exited) {
+        FailedBracket::KeepDead
+    } else {
+        FailedBracket::Clear
+    }
+}
+
+/// Publish a failed bracket's decoded modules (owner data-always rule
+/// 2026-11-09): modules the check PROVED changed drop with their
+/// mapping-changed row, like the healthy arm; only passed and
+/// never-validated modules keep. Kept modules never claim a finished
+/// tables scan: the sole-complete-table grant needs the full check.
+/// Staging follows the verdict: proved mappings ride validated for
+/// count-only resume, while a module the check never validated rides
+/// unvalidated — its rows and frontiers accumulate across starved
+/// passes (a restart would livelock under tight recurring budgets),
+/// and the next use re-proves their bytes and re-collects their
+/// targets instead of replaying, so a mid-pass flap the unrun check
+/// cannot see cannot poison the resume.
+fn keep_bracket_decoded_modules(
+    modules: Vec<ScannedModule>,
+    verdicts: Vec<Option<bool>>,
+    skipped: &mut Vec<Skipped>,
+    pending_cursors: &[PendingCursor],
+    budget: &mut CaptureWorkBudget,
+    pid: u32,
+) -> Vec<ScannedModule> {
+    let mut kept = Vec::with_capacity(modules.len());
+    for (mut module, verdict) in modules.into_iter().zip(verdicts) {
+        if verdict == Some(false) {
+            skipped.push(scan_skip(&module.path, MAPPING_CHANGED_REASON.into()));
+            budget.drop_stale_decode_cursors(pid, module.key.device, module.key.inode);
+        } else {
+            module.tables_scan_finished = false;
+            record_pending_cursor_uncompleted(
+                budget,
+                pending_cursors,
+                &module.key,
+                verdict == Some(true),
+            );
+            kept.push(module);
+        }
+    }
+    kept
 }
 
 const BUDGET_EXHAUSTION_REASONS: [&str; 7] = [
@@ -11759,7 +11837,9 @@ fn scan_view_examined_mode(
     // remains an explicit occurrence even when a later scan or manifest attaches.
     // The one exception is a non-work budget-starved bracket over a live
     // view (below): decoded modules publish with the failure named,
-    // never silently dropped. A work-starved bracket clears instead.
+    // never silently dropped. A work-starved bracket over a live armed
+    // view clears instead, deferring to its staged resume cursor; a
+    // single-shot pass or a proved exit publishes (finality).
     // Each module's check verdict, outside the closure so a later starved
     // step cannot throw a proven change away: `Some(false)` is a module
     // the check itself proved changed, `Some(true)` passed, `None` never
@@ -11823,20 +11903,26 @@ fn scan_view_examined_mode(
             // of decode work and only the re-validation ran dry, so the
             // decoded modules publish with the bracket failure named
             // above — never an empty view (owner data-always rule
-            // 2026-11-09). A work-starved bracket clears instead: its
-            // pins cannot succeed, so publishing would only feed the
-            // fail-closed key rejection. The live pin must still hold
-            // (a dead pin is a proven change). The keep needs EVERY
-            // failing half to name a kept budget reason: a passed half
-            // beside a starved half keeps, but one starved half never
-            // overrides a genuine failure in the other (a proven mapping
-            // change, an unreadable maps snapshot, a lost generation, a
-            // truncated maps ceiling, a work-starved half). This arm
-            // always has at least one Err, so no separate sticky-stop
-            // check is needed: a stop both halves agree on keeps,
-            // anything else clears. The check's own failure reasons are
-            // read, not the sticky stop: DetailedLegacy IO exhaustion
-            // names its ceiling without setting one.
+            // 2026-11-09). A work-starved bracket over a live armed view
+            // clears instead (flood contract): its pins cannot succeed,
+            // so publishing would only feed the fail-closed key
+            // rejection — but it stages its resume cursor, and the next
+            // pass re-decodes with a renewed allowance (deferred, not
+            // lost). Single-shot passes and proved exits publish as
+            // v0.7.1 did instead: no next pass can recover those
+            // (controller finality ruling 2026-11-29). The live pin must
+            // still hold for a live keep (a dead pin is a proven
+            // change). The keep needs EVERY failing half to name a kept
+            // budget reason: a passed half beside a starved half keeps,
+            // but one starved half never overrides a genuine failure in
+            // the other (a proven mapping change, an unreadable maps
+            // snapshot, a lost generation, a truncated maps ceiling, a
+            // work-starved half on a live armed view). This arm always
+            // has at least one Err, so no separate sticky-stop check is
+            // needed: a stop both halves agree on keeps, anything else
+            // clears. The check's own failure reasons are read, not the
+            // sticky stop: DetailedLegacy IO exhaustion names its
+            // ceiling without setting one.
             // Absence evidence always needs the full bracket.
             let resource_starved = validation
                 .as_ref()
@@ -11846,82 +11932,79 @@ fn scan_view_examined_mode(
                     .as_ref()
                     .err()
                     .is_none_or(|reason| bracket_keep_exhaustion(reason));
-            if resource_starved
-                && closing.verdict(|admit| view.metered_generation(admit))
-                    == GenerationProof::Current
-            {
-                // A module the check PROVED changed is dropped with its
-                // mapping-changed row, like the healthy arm; only passed
-                // and never-validated modules keep. Kept modules never
-                // claim a finished tables scan: the sole-complete-table
-                // grant needs the full check. Staging follows the
-                // verdict: proved mappings ride validated for count-only
-                // resume, while a module the check never validated rides
-                // unvalidated — its rows and frontiers accumulate across
-                // starved passes (a restart would livelock under tight
-                // recurring budgets), and the next use re-proves their
-                // bytes and re-collects their targets instead of
-                // replaying, so a mid-pass flap the unrun check cannot
-                // see cannot poison the resume.
-                let mut kept = Vec::with_capacity(modules.len());
-                for (mut module, verdict) in modules.into_iter().zip(bracket_verdicts) {
-                    if verdict == Some(false) {
-                        skipped.push(scan_skip(&module.path, MAPPING_CHANGED_REASON.into()));
-                        budget.drop_stale_decode_cursors(pid, module.key.device, module.key.inode);
-                    } else {
-                        module.tables_scan_finished = false;
-                        record_pending_cursor_uncompleted(
-                            budget,
-                            &pending_cursors,
-                            &module.key,
-                            verdict == Some(true),
-                        );
-                        kept.push(module);
-                    }
-                }
-                modules = kept;
-            } else {
-                // A work-starved bracket over a live view clears its
-                // publication (flood contract) but still stages its
-                // frontiers and rows unvalidated: without the staging,
-                // an object larger than one pass would restart every
-                // pass and never converge. Staging follows the verdict
-                // like the keep arm. Anything else clears with no
-                // staging (unproven bytes are not a resume point); a
-                // proven generation loss or death additionally retires
-                // the pid's carried cursors at this proved lifecycle
-                // boundary.
-                let budget_starved = validation
+            let budget_starved = validation
+                .as_ref()
+                .err()
+                .is_none_or(|reason| bracket_budget_exhaustion(reason))
+                && generation
                     .as_ref()
                     .err()
-                    .is_none_or(|reason| bracket_budget_exhaustion(reason))
-                    && generation
-                        .as_ref()
-                        .err()
-                        .is_none_or(|reason| bracket_budget_exhaustion(reason));
-                if budget_starved
-                    && closing.verdict(|admit| view.metered_generation(admit))
-                        == GenerationProof::Current
-                {
-                    for (index, module) in modules.iter().enumerate() {
-                        let verdict = bracket_verdicts.get(index).copied().flatten();
-                        record_pending_cursor_uncompleted(
-                            budget,
-                            &pending_cursors,
-                            &module.key,
-                            verdict == Some(true),
-                        );
+                    .is_none_or(|reason| bracket_budget_exhaustion(reason));
+            // Bound once: the closing verdict is memoized, so every
+            // decision below shares the one probe.
+            let closing_proof = closing.verdict(|admit| view.metered_generation(admit));
+            let live = closing_proof == GenerationProof::Current;
+            match failed_bracket_keeps(
+                resource_starved,
+                budget_starved,
+                live,
+                budget.resume_armed(),
+                || view.original_generation_state(),
+            ) {
+                FailedBracket::KeepLive => {
+                    modules = keep_bracket_decoded_modules(
+                        modules,
+                        bracket_verdicts,
+                        &mut skipped,
+                        &pending_cursors,
+                        budget,
+                        pid,
+                    );
+                }
+                FailedBracket::KeepDead => {
+                    modules = keep_bracket_decoded_modules(
+                        modules,
+                        bracket_verdicts,
+                        &mut skipped,
+                        &pending_cursors,
+                        budget,
+                        pid,
+                    );
+                    // Nothing resumes a dead pid: its carried cursors
+                    // retire here instead of lingering for the prune.
+                    if budget.resume_armed() {
+                        budget.drop_decode_cursors_for_pid(pid);
                     }
                 }
-                modules.clear();
-                // Pid-wide retirement needs a proved exit or reuse; a
-                // failed check that proves nothing (a denied namespace
-                // read, a poll error) keeps the carried cursors.
-                if budget.resume_armed()
-                    && closing.verdict(|admit| view.metered_generation(admit))
-                        == GenerationProof::Changed
-                {
-                    budget.drop_decode_cursors_for_pid(pid);
+                FailedBracket::Clear => {
+                    // A work-starved bracket over a live view clears its
+                    // publication (flood contract) but still stages its
+                    // frontiers and rows unvalidated: without the staging,
+                    // an object larger than one pass would restart every
+                    // pass and never converge. Staging follows the verdict
+                    // like the keep arm. Anything else clears with no
+                    // staging (unproven bytes are not a resume point); a
+                    // proven generation loss or death additionally retires
+                    // the pid's carried cursors at this proved lifecycle
+                    // boundary.
+                    if budget_starved && live {
+                        for (index, module) in modules.iter().enumerate() {
+                            let verdict = bracket_verdicts.get(index).copied().flatten();
+                            record_pending_cursor_uncompleted(
+                                budget,
+                                &pending_cursors,
+                                &module.key,
+                                verdict == Some(true),
+                            );
+                        }
+                    }
+                    modules.clear();
+                    // Pid-wide retirement needs a proved exit or reuse; a
+                    // failed check that proves nothing (a denied namespace
+                    // read, a poll error) keeps the carried cursors.
+                    if budget.resume_armed() && closing_proof == GenerationProof::Changed {
+                        budget.drop_decode_cursors_for_pid(pid);
+                    }
                 }
             }
             examined.clear();
@@ -12583,6 +12666,12 @@ mod tests {
         /// Filesystem magic of the scripted held identity: ext4 unless a
         /// twin models an overlay mapping that needs the witness.
         held_magic: u64,
+        /// A scan target to kill (and reap) when the maps-B snapshot is
+        /// read: models a process that exits mid-bracket, after the
+        /// decode but before the closing generation proof. `None`
+        /// disables the hook. The kill is synchronous (no timing
+        /// dependence): the child is reaped before the read returns.
+        kill_on_maps_b: Option<std::rc::Rc<std::cell::RefCell<std::process::Child>>>,
     }
 
     thread_local! {
@@ -12629,6 +12718,21 @@ mod tests {
             self.log
                 .borrow_mut()
                 .push(format!("maps {}", self.maps_reads));
+            if self.maps_reads == 2
+                && let Some(target) = &self.kill_on_maps_b
+            {
+                // Mid-bracket exit: the target dies (reaped, so fully
+                // gone) after the decode but before the closing
+                // generation proof. Synchronous: no timing dependence.
+                target
+                    .borrow_mut()
+                    .kill()
+                    .expect("the mid-bracket exit must be deliverable");
+                target
+                    .borrow_mut()
+                    .wait()
+                    .expect("the mid-bracket exit must reap");
+            }
             if self.maps_reads == 2 && self.fail_open_b {
                 return Err(std::io::Error::other("injected maps B open failure"));
             }
@@ -12912,6 +13016,7 @@ mod tests {
                 exe_override: None,
                 hole: None,
                 held_magic: 0xef53,
+                kill_on_maps_b: None,
             }
         }
 
@@ -13298,7 +13403,8 @@ mod tests {
     #[test]
     fn p2_bracket_b_consumes_work_allowance() {
         let mut control = BracketFixture::new(8, true);
-        let mut measured = CaptureWorkBudget::default();
+        let mut measured =
+            CaptureWorkBudget::default().with_retained_file_facts(RetainedFileFacts::default());
         assert_eq!(
             control.run(&mut measured).unwrap().modules()[0]
                 .tables
@@ -13311,22 +13417,33 @@ mod tests {
                 .before_b
                 .map_or(measured.work_units_count(), |b| b.1)
                 + 1,
-        );
-        // A work-starved bracket over a live view drops the decoded
-        // module with the failure named: its pins cannot succeed, so the
-        // bracket clears instead of publishing.
+        )
+        .with_retained_file_facts(RetainedFileFacts::default());
+        // A work-starved bracket over a live armed view drops the
+        // decoded module, deferring to its staged cursor: its pins
+        // cannot succeed, so the bracket clears instead of publishing.
         let outcome = f.run(&mut budget).unwrap();
         assert!(
             outcome.modules().is_empty(),
             "a work-starved bracket publishes nothing: {outcome:?}"
         );
-        assert!(
+        assert_eq!(
             outcome
                 .skipped()
                 .iter()
-                .any(|skip| skip.reason.contains("final mapping validation unavailable"))
+                .filter(|skip| skip.subject == SCAN_IN_PROGRESS_SUBJECT)
+                .count(),
+            1,
+            "the starved bracket stays explicit evidence as the in-progress gap: {:?}",
+            outcome.skipped()
         );
-        assert!(!outcome.mapping_scan_completed());
+        // No mapping-completion assert: the row-based predicate cannot
+        // see the folded bracket rows (see the drops_decoded_tables twin).
+        assert_eq!(
+            budget.take_retained_file_facts().cursor_counts().unfinished,
+            1,
+            "the deferred decode stages its unfinished cursor"
+        );
     }
 
     extern "C" fn ceiling_anchor() {}
@@ -13395,16 +13512,16 @@ mod tests {
         );
     }
 
-    /// The table-decode ceiling names its remainder while a work-starved
-    /// bracket drops what it decoded: one provider fills the 512th
-    /// candidate slot, the other two are refused, the work budget
+    /// The table-decode ceiling names its remainder and keeps what it
+    /// decoded on a final (single-shot) pass: one provider fills the
+    /// 512th candidate slot, the other two are refused, the work budget
     /// starves the final bracket, and the live view still pins the
-    /// process. The decoded module must be dropped with the bracket
-    /// failure named — a work-starved bracket never publishes, since
-    /// its pins cannot succeed — plus one counted gap for the two
-    /// undecoded files.
+    /// process. No next pass can recover, so the decoded module must
+    /// be published with the bracket failure named — never an empty
+    /// view — plus one counted gap for the two undecoded files
+    /// (controller finality ruling 2026-11-29; v0.7.1 contract).
     #[test]
-    fn work_starved_bracket_drops_decoded_tables_with_counted_undecoded_gap() {
+    fn work_starved_bracket_keeps_decoded_tables_with_counted_undecoded_gap() {
         // Control: the same saturated ceiling with a healthy work budget.
         // One provider fills the 512th candidate slot, two are refused
         // per-file, and the bracket passes. Its scan-only work figure
@@ -13435,6 +13552,125 @@ mod tests {
 
         let mut f = BracketFixture::with_providers(8, true, &["provider2.so", "provider3.so"]);
         let mut budget = CaptureWorkBudget::default();
+        saturate_table_candidates(&mut budget, MAX_TABLE_CANDIDATES - 1);
+        let scan_work = control
+            .before_b
+            .map_or(control_budget.work_units_count(), |b| b.1)
+            - control_sat_work;
+        budget.set_work_ceiling_for_test(budget.work_units_count() + scan_work + 1);
+        let hints = f.provider_paths();
+        let (outcome, examined) = f.run_examined_with_hints(&hints, &mut budget);
+
+        let decoded: Vec<_> = outcome
+            .modules()
+            .iter()
+            .filter(|module| !module.tables.is_empty())
+            .collect();
+        assert_eq!(
+            decoded.len(),
+            1,
+            "the 512th candidate survives its starved bracket: {outcome:?}"
+        );
+        assert!(
+            outcome
+                .skipped()
+                .iter()
+                .any(|skip| skip.subject == "table decode"
+                    && skip.reason
+                        == "2 provider files were not decoded: table decode ceiling reached"),
+            "one named, counted gap for the refused files: {:?}",
+            outcome.skipped()
+        );
+        assert_eq!(
+            outcome
+                .skipped()
+                .iter()
+                .filter(|skip| skip.reason
+                    == "provider file was not decoded: table decode ceiling reached")
+                .count(),
+            2,
+            "one plain per-file ceiling row per refused file: {:?}",
+            outcome.skipped()
+        );
+        assert!(
+            outcome
+                .skipped()
+                .iter()
+                .all(|skip| !skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+            "no disappearance is claimed for refused files: {:?}",
+            outcome.skipped()
+        );
+        assert!(
+            outcome
+                .skipped()
+                .iter()
+                .any(|skip| skip.reason.contains("table decode ceiling reached")),
+            "the ceiling itself stays named: {:?}",
+            outcome.skipped()
+        );
+        assert!(
+            outcome
+                .skipped()
+                .iter()
+                .any(|skip| skip.reason.contains("final mapping validation unavailable")),
+            "the starved bracket stays explicit evidence: {:?}",
+            outcome.skipped()
+        );
+        assert!(
+            examined.is_empty(),
+            "absence evidence still needs the full bracket: {examined:?}"
+        );
+        assert!(
+            !outcome.mapping_scan_completed(),
+            "a starved bracket never claims a completed mapping scan"
+        );
+    }
+
+    /// The table-decode ceiling names its remainder while a work-starved
+    /// bracket on a non-final pass drops what it decoded: one provider
+    /// fills the 512th candidate slot, the other two are refused, the
+    /// work budget starves the final bracket, and the live view still
+    /// pins the process. The decoded module must be dropped with the
+    /// bracket failure named — a work-starved bracket on a non-final
+    /// (armed, live) pass defers to its staged cursor instead of
+    /// publishing, since its pins cannot succeed — plus one counted gap
+    /// for the two undecoded files.
+    #[test]
+    fn work_starved_bracket_drops_decoded_tables_with_counted_undecoded_gap() {
+        // Control: the same saturated ceiling with a healthy work budget.
+        // One provider fills the 512th candidate slot, two are refused
+        // per-file, and the bracket passes. Its scan-only work figure
+        // sizes the test ceiling so exactly the bracket starves: refused
+        // files break their sweep early, so a fully-decoding control
+        // would oversize the ceiling and the bracket would pass.
+        // Both budgets arm (non-final passes): the starved bracket
+        // defers to its staged cursor.
+        let mut control =
+            BracketFixture::with_providers(8, true, &["provider2.so", "provider3.so"]);
+        let mut control_budget =
+            CaptureWorkBudget::default().with_retained_file_facts(RetainedFileFacts::default());
+        saturate_table_candidates(&mut control_budget, MAX_TABLE_CANDIDATES - 1);
+        let control_sat_work = control_budget.work_units_count();
+        let control_outcome = control
+            .run_with_hints(&control.provider_paths(), &mut control_budget)
+            .unwrap();
+        assert_eq!(
+            control_outcome
+                .modules()
+                .iter()
+                .filter(|module| !module.tables.is_empty())
+                .count(),
+            1,
+            "the control decodes exactly the 512th candidate: {control_outcome:?}"
+        );
+        assert!(
+            control_outcome.mapping_scan_completed(),
+            "the control bracket passes: {control_outcome:?}"
+        );
+
+        let mut f = BracketFixture::with_providers(8, true, &["provider2.so", "provider3.so"]);
+        let mut budget =
+            CaptureWorkBudget::default().with_retained_file_facts(RetainedFileFacts::default());
         saturate_table_candidates(&mut budget, MAX_TABLE_CANDIDATES - 1);
         let scan_work = control
             .before_b
@@ -13494,21 +13730,29 @@ mod tests {
             "the ceiling itself stays named: {:?}",
             outcome.skipped()
         );
-        assert!(
+        assert_eq!(
             outcome
                 .skipped()
                 .iter()
-                .any(|skip| skip.reason.contains("final mapping validation unavailable")),
-            "the starved bracket stays explicit evidence: {:?}",
+                .filter(|skip| skip.subject == SCAN_IN_PROGRESS_SUBJECT)
+                .count(),
+            1,
+            "the starved bracket stays explicit evidence as the in-progress gap: {:?}",
             outcome.skipped()
         );
         assert!(
             examined.is_empty(),
             "absence evidence still needs the full bracket: {examined:?}"
         );
-        assert!(
-            !outcome.mapping_scan_completed(),
-            "a starved bracket never claims a completed mapping scan"
+        // No mapping-completion assert: the row-based predicate cannot
+        // see the folded bracket rows (continued_view_gap names the
+        // in-progress gap instead while cursors are unfinished). The
+        // gap count above plus the staged cursors below are the armed
+        // non-completion evidence.
+        assert_eq!(
+            budget.take_retained_file_facts().cursor_counts().unfinished,
+            3,
+            "the deferred decode stages one unfinished cursor per provider"
         );
     }
 
@@ -13773,25 +14017,37 @@ mod tests {
     }
 
     /// The stop-break site carries the same plain row while the
-    /// work-starved bracket drops the module: with the table ceiling
-    /// fully saturated and the work budget sized to stop inside the
-    /// first provider's tables scan, the refused module breaks the
-    /// loop with its plain ceiling row (never the no-table remedy),
-    /// the second provider is never visited, the counted gap says one,
-    /// and the starved bracket publishes nothing. Ceilings are probed,
-    /// not computed: work accounting is deterministic, and the first
-    /// ceiling with the break shape wins.
+    /// work-starved bracket on a non-final pass drops the module: with
+    /// the table ceiling fully saturated and the work budget sized to
+    /// stop inside the first provider's tables scan, the refused module
+    /// breaks the loop with its plain ceiling row (never the no-table
+    /// remedy), the second provider is never visited, the counted gap
+    /// says one, and the starved bracket publishes nothing, deferring
+    /// to its staged cursor. Ceilings are probed, not computed: work
+    /// accounting is deterministic, and the first ceiling with the
+    /// break shape wins.
     #[test]
     fn refused_file_stopped_mid_scan_keeps_its_plain_ceiling_row() {
         fn break_shape(delta: u64) -> Option<ScanOutcome> {
             let mut probe = BracketFixture::with_providers(8, true, &["provider2.so"]);
-            let mut budget = CaptureWorkBudget::default();
+            let mut budget =
+                CaptureWorkBudget::default().with_retained_file_facts(RetainedFileFacts::default());
             saturate_table_candidates(&mut budget, MAX_TABLE_CANDIDATES);
             budget.set_work_ceiling_for_test(budget.work_units_count() + delta);
             let hints = probe.provider_paths();
             let outcome = probe.run_with_hints(&hints, &mut budget).unwrap();
             let refused = hints[0].display().to_string();
+            // No mapping-completion check in the probe: the row-based
+            // predicate cannot see folded bracket rows. The stopped
+            // reason plus the in-progress gap pin the break shape.
+            let in_progress = outcome
+                .skipped()
+                .iter()
+                .filter(|skip| skip.subject == SCAN_IN_PROGRESS_SUBJECT)
+                .count();
             (outcome.modules().is_empty()
+                && in_progress == 1
+                && budget.stopped_reason() == Some(WORK_CEILING_REASON)
                 && outcome.skipped().iter().any(|skip| {
                     skip.subject == "table decode"
                         && skip.reason
@@ -13810,7 +14066,8 @@ mod tests {
             .expect("a probe ceiling stops inside the first refused scan");
 
         let mut f = BracketFixture::with_providers(8, true, &["provider2.so"]);
-        let mut budget = CaptureWorkBudget::default();
+        let mut budget =
+            CaptureWorkBudget::default().with_retained_file_facts(RetainedFileFacts::default());
         saturate_table_candidates(&mut budget, MAX_TABLE_CANDIDATES);
         budget.set_work_ceiling_for_test(budget.work_units_count() + delta);
         let hints = f.provider_paths();
@@ -13838,9 +14095,22 @@ mod tests {
             "no disappearance is claimed for the refused file: {:?}",
             outcome.skipped()
         );
-        assert!(
-            !outcome.mapping_scan_completed(),
-            "a stopped scan never claims a completed mapping scan"
+        // No mapping-completion assert: the row-based predicate cannot
+        // see the folded bracket rows (see the drops_decoded_tables twin).
+        assert_eq!(
+            outcome
+                .skipped()
+                .iter()
+                .filter(|skip| skip.subject == SCAN_IN_PROGRESS_SUBJECT)
+                .count(),
+            1,
+            "the stopped scan stays explicit evidence as the in-progress gap: {:?}",
+            outcome.skipped()
+        );
+        assert_eq!(
+            budget.take_retained_file_facts().cursor_counts().unfinished,
+            1,
+            "the deferred decode stages its unfinished cursor"
         );
     }
 
@@ -13964,14 +14234,15 @@ mod tests {
         budget.finish_window(token).unwrap();
     }
 
-    /// C1 twin (two providers): the check proves the first provider's
-    /// mapping changed (`Ok(false)`), then the second provider's
-    /// validation spend starves the work ceiling. The proven-changed
-    /// module is dropped without a per-module row; the bracket failure
-    /// names the occurrence. The work-starved bracket drops the later,
-    /// never-validated module too — a work-starved bracket never publishes.
+    /// C1 twin (two providers) on a final (single-shot) pass: the check
+    /// proves the first provider's mapping changed (`Ok(false)`), then
+    /// the second provider's validation spend starves the work ceiling.
+    /// No next pass can recover, so the proven-changed module drops with
+    /// its mapping-changed row while the later, never-validated module
+    /// keeps with an unfinished scan (controller finality ruling
+    /// 2026-11-29; v0.7.1 contract).
     #[test]
-    fn work_starved_bracket_drops_both_modules_with_named_rows() {
+    fn starved_bracket_drops_a_proven_changed_module_and_keeps_the_later_unproven_one() {
         fn changed_first() -> BracketFixture {
             let mut fixture = BracketFixture::with_providers(8, true, &["provider2.so"]);
             fixture.maps_b = fixture
@@ -14015,6 +14286,411 @@ mod tests {
             "a proven-changed module is dropped, never published: {outcome:?}"
         );
         assert!(
+            outcome
+                .skipped()
+                .iter()
+                .any(|s| s.subject == changed_path && s.reason == MAPPING_CHANGED_REASON),
+            "the proven change stays named: {outcome:?}"
+        );
+        let kept: Vec<_> = outcome
+            .modules()
+            .iter()
+            .filter(|m| m.path == kept_path)
+            .collect();
+        assert_eq!(kept.len(), 1, "the unproven module keeps: {outcome:?}");
+        assert_eq!(kept[0].tables.len(), 1);
+        assert!(
+            !kept[0].tables_scan_finished,
+            "a kept module never claims a finished tables scan: {outcome:?}"
+        );
+        assert!(
+            outcome
+                .skipped()
+                .iter()
+                .any(|skip| skip.reason.contains("final mapping validation unavailable")),
+            "the starved bracket stays explicit evidence: {:?}",
+            outcome.skipped()
+        );
+        assert!(!outcome.mapping_scan_completed());
+    }
+
+    /// A proved exit publishes the decoded modules: the table-decode
+    /// ceiling names its remainder, the work budget starves the final
+    /// bracket, and the process exits before the closing generation
+    /// proof. No next pass can recover, so the decoded module publishes
+    /// with the bracket failure named — never an empty view — plus one
+    /// counted gap for the two undecoded files (controller finality
+    /// ruling 2026-11-29). The dead pid retires its cursors with it.
+    #[test]
+    fn bracket_proved_exit_publishes_the_decoded_modules() {
+        use crate::fixture_guard::DieWithParent as _;
+        use std::process::Command;
+        // Drive one scan against a child view (the fixture supplies
+        // scripted maps and memory; the view supplies the live pid).
+        let run_on =
+            |fixture: &mut BracketFixture, view: &ProcessView, budget: &mut CaptureWorkBudget| {
+                let hooks = HookRegistry::builtin();
+                let hints = fixture.provider_paths();
+                let (outcome, examined, _, _) = scan_view_with_examined(
+                    &ScanRequest {
+                        pid: view.pid(),
+                        hints: &hints,
+                        hooks: &hooks,
+                    },
+                    view,
+                    budget,
+                    fixture,
+                    true,
+                )
+                .unwrap();
+                (outcome, examined)
+            };
+        let spawn_child = || {
+            std::rc::Rc::new(std::cell::RefCell::new(
+                Command::new("sleep")
+                    .arg("600")
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .die_with_parent()
+                    .spawn()
+                    .expect("a sleeper spawns"),
+            ))
+        };
+        // Control (live child, healthy armed budget): sizes the ceiling.
+        let mut control =
+            BracketFixture::with_providers(8, true, &["provider2.so", "provider3.so"]);
+        let _control_mounts = pin_compact_mountinfo(&[&control.path]);
+        let control_child = spawn_child();
+        let _control_reap = ReapOnDrop(control_child.clone());
+        let control_view =
+            ProcessView::open(ProcessViewId(71), control_child.borrow().id()).unwrap();
+        assert!(
+            control_view.still_the_same(),
+            "the control child is live at entry"
+        );
+        let mut control_budget =
+            CaptureWorkBudget::default().with_retained_file_facts(RetainedFileFacts::default());
+        saturate_table_candidates(&mut control_budget, MAX_TABLE_CANDIDATES - 1);
+        let control_sat_work = control_budget.work_units_count();
+        let (control_outcome, _) = run_on(&mut control, &control_view, &mut control_budget);
+        assert_eq!(
+            control_outcome
+                .modules()
+                .iter()
+                .filter(|module| !module.tables.is_empty())
+                .count(),
+            1,
+            "the control decodes exactly the 512th candidate: {control_outcome:?}"
+        );
+        assert!(
+            control_outcome.mapping_scan_completed(),
+            "the control bracket passes: {control_outcome:?}"
+        );
+        // Starved run: the child exits at the maps-B snapshot, after
+        // the decode but before the closing generation proof. Armed,
+        // so only proved-exit finality (not single-shot finality) can
+        // publish.
+        let mut f = BracketFixture::with_providers(8, true, &["provider2.so", "provider3.so"]);
+        let _mounts = pin_compact_mountinfo(&[&f.path]);
+        let child = spawn_child();
+        let _reap = ReapOnDrop(child.clone());
+        let view = ProcessView::open(ProcessViewId(72), child.borrow().id()).unwrap();
+        assert!(view.still_the_same(), "the child is live at entry");
+        f.kill_on_maps_b = Some(child.clone());
+        let mut budget =
+            CaptureWorkBudget::default().with_retained_file_facts(RetainedFileFacts::default());
+        saturate_table_candidates(&mut budget, MAX_TABLE_CANDIDATES - 1);
+        let scan_work = control
+            .before_b
+            .map_or(control_budget.work_units_count(), |b| b.1)
+            - control_sat_work;
+        budget.set_work_ceiling_for_test(budget.work_units_count() + scan_work + 1);
+        let (outcome, examined) = run_on(&mut f, &view, &mut budget);
+        // The hook is the only killer: a proved exit means it ran.
+        assert_eq!(
+            view.original_generation_state(),
+            Ok(crate::process::OriginalGenerationState::Exited),
+            "the exit the rule keyed on really happened"
+        );
+        let decoded: Vec<_> = outcome
+            .modules()
+            .iter()
+            .filter(|module| !module.tables.is_empty())
+            .collect();
+        assert_eq!(
+            decoded.len(),
+            1,
+            "the 512th candidate survives its exit bracket: {outcome:?}"
+        );
+        assert!(
+            outcome
+                .skipped()
+                .iter()
+                .any(|skip| skip.subject == "table decode"
+                    && skip.reason
+                        == "2 provider files were not decoded: table decode ceiling reached"),
+            "one named, counted gap for the refused files: {:?}",
+            outcome.skipped()
+        );
+        assert_eq!(
+            outcome
+                .skipped()
+                .iter()
+                .filter(|skip| skip.reason
+                    == "provider file was not decoded: table decode ceiling reached")
+                .count(),
+            2,
+            "one plain per-file ceiling row per refused file: {:?}",
+            outcome.skipped()
+        );
+        assert!(
+            outcome
+                .skipped()
+                .iter()
+                .all(|skip| !skip.reason.contains(NO_TABLE_FOUND_MARKER)),
+            "no disappearance is claimed for refused files: {:?}",
+            outcome.skipped()
+        );
+        assert!(
+            outcome.skipped().iter().any(|skip| skip
+                .reason
+                .contains("process generation changed during acquisition")),
+            "the exit stays named: {:?}",
+            outcome.skipped()
+        );
+        assert!(
+            examined.is_empty(),
+            "absence evidence still needs the full bracket: {examined:?}"
+        );
+        assert!(
+            !outcome.mapping_scan_completed(),
+            "an exit bracket never claims a completed mapping scan"
+        );
+        assert_eq!(
+            budget.take_retained_file_facts().cursor_counts().unfinished,
+            0,
+            "the dead pid retires its cursors with it"
+        );
+    }
+
+    /// Failed-bracket disposition table: every combination of
+    /// starvation flavor, liveness, arming and original-generation end
+    /// state decides keep/clear exactly once. Only single-shot
+    /// work-starvation and proved exits publish; reuse, live processes
+    /// and unprovable generations stay fail-closed. The end probe never
+    /// runs past a live keep.
+    #[test]
+    fn failed_bracket_keeps_decides_finality() {
+        use crate::process::OriginalGenerationState::{Current, Exited, Reused};
+        struct Case {
+            name: &'static str,
+            resource_starved: bool,
+            budget_starved: bool,
+            live: bool,
+            armed: bool,
+            end: Result<crate::process::OriginalGenerationState, String>,
+            expected: FailedBracket,
+        }
+        let table = [
+            Case {
+                name: "non-work starvation on a live armed view keeps",
+                resource_starved: true,
+                budget_starved: true,
+                live: true,
+                armed: true,
+                end: Ok(Current),
+                expected: FailedBracket::KeepLive,
+            },
+            Case {
+                name: "non-work starvation on a live single-shot pass keeps",
+                resource_starved: true,
+                budget_starved: true,
+                live: true,
+                armed: false,
+                end: Ok(Current),
+                expected: FailedBracket::KeepLive,
+            },
+            Case {
+                name: "work starvation on a single-shot pass keeps (no next pass)",
+                resource_starved: false,
+                budget_starved: true,
+                live: true,
+                armed: false,
+                end: Ok(Current),
+                expected: FailedBracket::KeepLive,
+            },
+            Case {
+                name: "work starvation on a live armed view defers",
+                resource_starved: false,
+                budget_starved: true,
+                live: true,
+                armed: true,
+                end: Ok(Current),
+                expected: FailedBracket::Clear,
+            },
+            Case {
+                name: "a proved exit publishes past a live deferral check",
+                resource_starved: false,
+                budget_starved: true,
+                live: true,
+                armed: true,
+                end: Ok(Exited),
+                expected: FailedBracket::KeepDead,
+            },
+            Case {
+                name: "a proved exit publishes past a dead work-starved bracket",
+                resource_starved: false,
+                budget_starved: true,
+                live: false,
+                armed: true,
+                end: Ok(Exited),
+                expected: FailedBracket::KeepDead,
+            },
+            Case {
+                name: "a reused pid stays fail-closed",
+                resource_starved: false,
+                budget_starved: true,
+                live: false,
+                armed: true,
+                end: Ok(Reused),
+                expected: FailedBracket::Clear,
+            },
+            Case {
+                name: "an unprovable generation stays fail-closed",
+                resource_starved: false,
+                budget_starved: true,
+                live: false,
+                armed: true,
+                end: Err("denied".to_string()),
+                expected: FailedBracket::Clear,
+            },
+            Case {
+                name: "a genuine failure on a live single-shot pass stays fail-closed",
+                resource_starved: false,
+                budget_starved: false,
+                live: true,
+                armed: false,
+                end: Ok(Current),
+                expected: FailedBracket::Clear,
+            },
+            Case {
+                name: "a proved exit publishes past a genuine failure",
+                resource_starved: false,
+                budget_starved: false,
+                live: false,
+                armed: true,
+                end: Ok(Exited),
+                expected: FailedBracket::KeepDead,
+            },
+            Case {
+                name: "a proved exit publishes past non-work starvation",
+                resource_starved: true,
+                budget_starved: true,
+                live: false,
+                armed: true,
+                end: Ok(Exited),
+                expected: FailedBracket::KeepDead,
+            },
+            Case {
+                name: "a stale dead pin with a live process stays fail-closed",
+                resource_starved: true,
+                budget_starved: true,
+                live: false,
+                armed: true,
+                end: Ok(Current),
+                expected: FailedBracket::Clear,
+            },
+        ];
+        for case in table {
+            assert_eq!(
+                failed_bracket_keeps(
+                    case.resource_starved,
+                    case.budget_starved,
+                    case.live,
+                    case.armed,
+                    || case.end.clone(),
+                ),
+                case.expected,
+                "{}",
+                case.name,
+            );
+        }
+        for (resource_starved, budget_starved, live, armed, name) in [
+            (true, true, true, true, "live non-work keep"),
+            (false, true, true, false, "single-shot work-starve keep"),
+        ] {
+            assert_eq!(
+                failed_bracket_keeps(
+                    resource_starved,
+                    budget_starved,
+                    live,
+                    armed,
+                    || -> Result<crate::process::OriginalGenerationState, String> {
+                        panic!("the end probe never runs past a live keep")
+                    },
+                ),
+                FailedBracket::KeepLive,
+                "{name} probes nothing",
+            );
+        }
+    }
+
+    /// C1 twin (two providers) on a non-final pass: the check proves
+    /// the first provider's mapping changed (`Ok(false)`), then the
+    /// second provider's validation spend starves the work ceiling. The
+    /// proven-changed module is dropped without a per-module row; the
+    /// bracket failure names the occurrence. The work-starved bracket
+    /// drops the later, never-validated module too, deferring to its
+    /// staged cursor instead of publishing.
+    #[test]
+    fn work_starved_bracket_drops_both_modules_with_named_rows() {
+        fn changed_first() -> BracketFixture {
+            let mut fixture = BracketFixture::with_providers(8, true, &["provider2.so"]);
+            fixture.maps_b = fixture
+                .maps_b
+                .replacen("4000-6000 rw-p", "4000-4810 rw-p", 1);
+            fixture
+        }
+        // Healthy control: no stop, the changed module drops with its row.
+        // Both budgets arm (non-final passes): the starved bracket
+        // defers to its staged cursor.
+        let mut control = changed_first();
+        let hints = control.provider_paths();
+        let changed_path = hints[0].display().to_string();
+        let mut measured =
+            CaptureWorkBudget::default().with_retained_file_facts(RetainedFileFacts::default());
+        let control_outcome = control.run_with_hints(&hints, &mut measured).unwrap();
+        assert!(
+            control_outcome
+                .modules()
+                .iter()
+                .all(|m| m.path != changed_path),
+            "healthy control drops the changed module: {control_outcome:?}"
+        );
+        assert!(
+            control_outcome
+                .skipped()
+                .iter()
+                .any(|s| s.subject == changed_path && s.reason == MAPPING_CHANGED_REASON),
+            "healthy control names the change: {control_outcome:?}"
+        );
+        assert_eq!(control_outcome.modules().len(), 1);
+        assert!(control_outcome.mapping_scan_completed());
+        // One work unit short of the healthy total starves the last spend
+        // of the second validation — after the first returned `Ok(false)`.
+        let mut f = changed_first();
+        let hints = f.provider_paths();
+        let changed_path = hints[0].display().to_string();
+        let kept_path = hints[1].display().to_string();
+        let mut budget = CaptureWorkBudget::with_work_ceiling(measured.work_units_count() - 1)
+            .with_retained_file_facts(RetainedFileFacts::default());
+        let outcome = f.run_with_hints(&hints, &mut budget).unwrap();
+        assert_eq!(budget.stopped_reason(), Some(WORK_CEILING_REASON));
+        assert!(
+            outcome.modules().iter().all(|m| m.path != changed_path),
+            "a proven-changed module is dropped, never published: {outcome:?}"
+        );
+        assert!(
             !outcome
                 .skipped()
                 .iter()
@@ -14029,31 +14705,42 @@ mod tests {
             outcome.modules().is_empty(),
             "a work-starved bracket publishes nothing: {outcome:?}"
         );
-        assert!(
+        assert_eq!(
             outcome
                 .skipped()
                 .iter()
-                .any(|skip| skip.reason.contains("final mapping validation unavailable")),
-            "the starved bracket stays explicit evidence: {:?}",
+                .filter(|skip| skip.subject == SCAN_IN_PROGRESS_SUBJECT)
+                .count(),
+            1,
+            "the starved bracket stays explicit evidence as the in-progress gap: {:?}",
             outcome.skipped()
         );
-        assert!(!outcome.mapping_scan_completed());
+        // No mapping-completion assert: the row-based predicate cannot
+        // see the folded bracket rows (see the drops_decoded_tables twin).
+        assert_eq!(
+            budget.take_retained_file_facts().cursor_counts().unfinished,
+            2,
+            "the deferred decode stages one unfinished cursor per provider"
+        );
     }
 
-    /// C1 twin (generation stop): the check passes — one validation proves
-    /// a mapping change — then `final_generation` spends the last work
-    /// unit (production proves the filesystem there). The `(Ok, Err)` arm
-    /// drops the proven-changed module with no per-module row; the
-    /// generation proof names the occurrence and drops the unproven
-    /// module too.
+    /// C1 twin (generation stop) on a non-final pass: the check passes —
+    /// one validation proves a mapping change — then `final_generation`
+    /// spends the last work unit (production proves the filesystem
+    /// there). The `(Ok, Err)` arm drops the proven-changed module with
+    /// no per-module row; the generation proof names the occurrence and
+    /// drops the unproven module too, deferring to its staged cursor.
     #[test]
     fn generation_stop_after_a_passed_check_still_drops_a_proven_changed_module() {
+        // Both budgets arm (non-final passes): the starved bracket
+        // defers to its staged cursor.
         for changed in [false, true] {
             let mut control = BracketFixture::new(8, true);
             if changed {
                 control.maps_b = control.maps_b.replace("4000-6000", "4000-4810");
             }
-            let mut measured = CaptureWorkBudget::default();
+            let mut measured =
+                CaptureWorkBudget::default().with_retained_file_facts(RetainedFileFacts::default());
             let control_outcome = control.run(&mut measured).unwrap();
             let control_path = control.path.display().to_string();
             if changed {
@@ -14075,14 +14762,18 @@ mod tests {
             }
             let path = f.path.display().to_string();
             f.final_generation_spend = 1;
-            let mut budget = CaptureWorkBudget::with_work_ceiling(measured.work_units_count());
+            let mut budget = CaptureWorkBudget::with_work_ceiling(measured.work_units_count())
+                .with_retained_file_facts(RetainedFileFacts::default());
             let outcome = f.run(&mut budget).unwrap();
             assert_eq!(budget.stopped_reason(), Some(WORK_CEILING_REASON));
-            assert!(
-                outcome.skipped().iter().any(|skip| skip
-                    .reason
-                    .contains("process generation changed during acquisition")),
-                "the starved generation proof stays named: {:?}",
+            assert_eq!(
+                outcome
+                    .skipped()
+                    .iter()
+                    .filter(|skip| skip.subject == SCAN_IN_PROGRESS_SUBJECT)
+                    .count(),
+                1,
+                "the starved generation proof stays named as the in-progress gap: {:?}",
                 outcome.skipped()
             );
             if changed {
@@ -14103,7 +14794,13 @@ mod tests {
                     "a work-starved generation proof publishes nothing: {outcome:?}"
                 );
             }
-            assert!(!outcome.mapping_scan_completed());
+            // No mapping-completion assert: the row-based predicate cannot
+            // see the folded bracket rows (see the drops_decoded_tables twin).
+            assert_eq!(
+                budget.take_retained_file_facts().cursor_counts().unfinished,
+                1,
+                "the deferred decode stages its unfinished cursor"
+            );
         }
     }
 

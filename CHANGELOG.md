@@ -243,7 +243,9 @@ versioned separately and are opaque, exact dispatch keys.
   instead of publishing modules whose identity checks cannot succeed
   and tripping the fail-closed key rejection for the whole capture
   (the v0.7.1 newcomer-flood regression). Brackets starved on other
-  budgets still publish with the failure named.
+  budgets still publish with the failure named, as do single-shot
+  scans and scans that prove their process exited: no later pass can
+  recover those, so they publish as v0.7.1 did.
 - Atomic report handover now happens at commit, not at creation.
   The live report temp stays creator-owned `0600` for the whole
   capture; the handover decided at creation (`fchown` plus an

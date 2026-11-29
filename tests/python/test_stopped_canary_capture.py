@@ -688,10 +688,10 @@ def coordinator_case(pid, directory, case):
         maps = original_inventory(group, deadline)
         if kind == 'inventory':
             if detail == 'definition':
-                maps[0]['max_entries'] += 1
-                capture.validate_inventory(maps, config.variant)
+                maps[0][0]['max_entries'] += 1
+                capture.validate_inventory(maps[0], config.variant)
             elif inventory_count == 2:
-                maps[0]['id'] += 9000
+                maps[0][0]['id'] += 9000
         return maps
     def stopped_rows(group, deadline, expected):
         rows = original_stopped_rows(group, deadline, expected)

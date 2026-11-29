@@ -1169,9 +1169,11 @@ for argv, exe, env in {specs!r}:
     stubs.append(subprocess.Popen(argv, executable=exe, env=full_env))
     pids.append(stubs[-1].pid)
 open({str(ready)!r}, 'w').write(' '.join(map(str, pids)))
-while not os.path.exists({str(action)!r}):
+order = ''
+while not order:
+    if os.path.exists({str(action)!r}):
+        order = open({str(action)!r}).read()
     time.sleep(.005)
-order = open({str(action)!r}).read()
 if order == 'kill':
     stubs[0].terminate()
     if {str(kind)!r} == 'watchdog_lifecycle_lost':
@@ -1208,7 +1210,7 @@ os._exit(0)
             if kind == 'watchdog_lifecycle_lost':
                 stub_pid = pids[1]
                 action.write_text('kill')
-                until(lambda: done.exists())
+                until(lambda: done.exists() and done.read_text() == 'did:kill')
                 until(lambda: not Path(f'/proc/{stub_pid}').exists())
                 error = raises(c.CustodyError,
                                lambda: owner.allow_owned_observer_children(
@@ -1217,7 +1219,7 @@ os._exit(0)
             elif kind == 'watchdog_lifecycle_exited':
                 stub_pid = pids[1]
                 action.write_text('kill')
-                until(lambda: done.exists())
+                until(lambda: done.exists() and done.read_text() == 'did:kill')
                 until(lambda: state(stub_pid) == 'Z')
                 error = raises(c.CustodyError,
                                lambda: owner.allow_owned_observer_children(
@@ -1226,17 +1228,18 @@ os._exit(0)
             elif kind == 'watchdog_lifecycle_exec':
                 stub_pid = pids[1]
                 action.write_text('none')
-                until(lambda: done.exists())
+                until(lambda: done.exists() and done.read_text() == 'did:none')
                 exec_gate.touch()
-                until(lambda: marker.encode() not in Path(f'/proc/{stub_pid}/cmdline').read_bytes())
-                assert b'sleep' in Path(f'/proc/{stub_pid}/cmdline').read_bytes()
+                until(lambda: (b'sleep' in Path(f'/proc/{stub_pid}/cmdline').read_bytes()
+                               or state(stub_pid) == 'Z'))
+                assert b'sleep' in Path(f'/proc/{stub_pid}/cmdline').read_bytes(), state(stub_pid)
                 error = raises(c.CustodyError,
                                lambda: owner.allow_owned_observer_children(
                                    parent.group.pid, pid, gen, time.monotonic() + 2))
                 assert str(error) == 'owned watchdog identity changed', str(error)
             else:
                 action.write_text('spawn-late')
-                until(lambda: done.exists())
+                until(lambda: done.exists() and done.read_text() == 'did:spawn-late')
                 until(lambda: late_pid.exists() and late_pid.read_text())
                 late = int(late_pid.read_text())
                 test_handles.append(os.pidfd_open(late))
@@ -1371,6 +1374,39 @@ class OwnedWatchdogIdentityTests(unittest.TestCase):
         finally:
             os.kill(pid, signal.SIGKILL)
             os.waitpid(pid, 0)
+
+    def test_close_releases_the_retained_watchdog_pidfd(self):
+        with c.Custody() as owner:
+            pid = os.fork()
+            if pid == 0:
+                time.sleep(30)
+            try:
+                until(lambda: Path(f'/proc/{pid}/cmdline').exists())
+                before = os.listdir('/proc/self/fd')
+                owner._retain_owned_watchdog(pid, identity(pid), time.monotonic() + 5)
+                fd = owner.owned_watchdog['fd']
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+                pid = None
+                owner.close()
+            finally:
+                if pid is not None:
+                    os.kill(pid, signal.SIGKILL)
+                    os.waitpid(pid, 0)
+        self.assertIsNone(owner.owned_watchdog)
+        self.assertTrue(owner.closed)
+        with self.assertRaises(OSError):
+            os.fstat(fd)
+        self.assertEqual(os.listdir('/proc/self/fd'), before)
+
+    def test_close_reports_a_dead_watchdog_pidfd_as_cleanup_error(self):
+        with c.Custody() as owner:
+            fd = os.open('/dev/null', os.O_RDONLY)
+            os.close(fd)
+            owner.owned_watchdog = {'pid': 424242, 'generation': 1, 'fd': fd}
+            with self.assertRaises(c.CleanupError):
+                owner.close()
+        self.assertIsNone(owner.owned_watchdog)
 
 
 def retained_child_watchdog_recensus(kind, outside):

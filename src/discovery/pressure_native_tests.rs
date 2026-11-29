@@ -5919,10 +5919,21 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         // hold contexts.
         let census = suffix_tick_census(&engine, &owned, &tick_start);
         let verdict = suffix_tick_verdict(census).unwrap_or_else(|reason| {
+            // Failure-path-only blame: which resident views left or
+            // joined, and the tick's view-log slice (bounded).
+            let end_views = suffix_tick_snapshot(&engine).views;
+            let missing: Vec<_> =
+                tick_start.views.difference(&end_views).take(8).collect();
+            let extra: Vec<_> =
+                end_views.difference(&tick_start.views).take(8).collect();
+            let vlog = engine.view_log();
+            let vslice = vlog.get(tick_start.viewlog_len..).unwrap_or(&[]);
+            let vtail: Vec<_> = vslice.iter().rev().take(8).collect();
             panic!(
                 "{WHAT}: suffix tick {tick}: {reason} \
                  (minted {}->{} prepares={} removes={} implicit={} failed={} foreign={} occupied={} \
-                 resident_events={} stable={} balanced={} max_per_view={})",
+                 resident_events={} stable={} balanced={} max_per_view={} \
+                 missing={missing:?} extra={extra:?} vlog_tail={vtail:?})",
                 census.minted_before,
                 census.minted_after,
                 census.prepares_ok,
@@ -5940,8 +5951,9 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         minted_floor = minted_floor.min(census.minted_after);
         tick_start = suffix_tick_snapshot(&engine);
         println!(
-            "t8: {WHAT}: suffix tick {tick}: map={} minted={} arms={} verdict={verdict:?} prepares={} removes={} implicit={} resident_events={} failed={} scans={} truncated={} dropped={}",
+            "t8: {WHAT}: suffix tick {tick}: map={} views={} minted={} arms={} verdict={verdict:?} prepares={} removes={} implicit={} resident_events={} failed={} scans={} truncated={} dropped={}",
             engine.refresh_queue.len(),
+            engine.views.len(),
             census.minted_after,
             engine.loader_arms,
             census.prepares_ok,

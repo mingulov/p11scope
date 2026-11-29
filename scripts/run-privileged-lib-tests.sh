@@ -1349,6 +1349,16 @@ check_skip_alignment() {
         && check_pair_alignment EXPECTED_FAILURE_TESTS XFAIL_OWNERS
 }
 
+# Print each element of the named array, one per line. An empty array
+# prints nothing: a bare `printf '%s\n'` with no arguments would emit
+# one phantom empty line, poisoning the exact-cover comparison below.
+print_array_or_nothing() {
+    local -n _names=$1
+    if [ "${#_names[@]}" -gt 0 ]; then
+        printf '%s\n' "${_names[@]}"
+    fi
+}
+
 # Compare curation against the binary. Prints drift details to stderr and
 # returns 1 on any mismatch, so new tests cannot be silently dropped.
 # Exactly these private cells are cfg'd out together in an ordinary libtest.
@@ -1381,8 +1391,9 @@ check_curation() {
     workdir=$(mktemp -d) || { echo "$PROG: cannot create temp dir" >&2; return 1; }
     bin_list=$workdir/bin.txt
     cur_list=$workdir/cur.txt
+    local comm_rc=0 comm_err=
     if ! binary_ignored_list "$bin" >"$bin_list"; then
-        echo "$PROG: cannot list ignored tests in $bin" >&2
+        echo "$PROG: curation comparison refused: cannot list ignored tests in $bin" >&2
         rm -rf "$workdir"
         return 1
     fi
@@ -1393,23 +1404,42 @@ check_curation() {
         rm -rf "$workdir"
         return 1
     fi
-    # An empty curated array would otherwise contribute a phantom empty
-    # line (printf prints its format once with no arguments); the binary
-    # side already strips blank lines, so strip them here too. Both sorts
-    # and both comm calls share the C locale so the comparison is exact
-    # on every host and comm implementation.
-    {
-        printf '%s\n' "${DEFAULT_TESTS[@]}"
-        printf '%s\n' "${ALTERNATIVE_TESTS[@]}"
-        printf '%s\n' "${LONG_TESTS[@]}"
-        printf '%s\n' "${BTRFS_TESTS[@]}"
-        printf '%s\n' "${OVERLAY_TESTS[@]}"
-        printf '%s\n' "${EXPECTED_FAILURE_TESTS[@]}"
-        printf '%s\n' "${KNOWN_FAILING_TYPED_TESTS[@]}"
-        printf '%s\n' "${SKIP_TESTS[@]}"
-    } | LC_ALL=C sort -u | sed '/^[[:space:]]*$/d' >"$cur_list"
-    missing_bin=$(LC_ALL=C comm -13 "$bin_list" "$cur_list" || true)
-    missing_cur=$(LC_ALL=C comm -23 "$bin_list" "$cur_list" || true)
+    # Every curated array prints through the empty-aware helper: a bare
+    # `printf '%s\n'` with no arguments would emit one phantom empty line
+    # for an empty array, and no blank-stripping stage may silently drop
+    # a malformed whitespace-only member either. Both sorts and both comm
+    # calls share the C locale so the comparison is exact on every host
+    # and comm implementation. Every producer and comparator status is
+    # checked: a failed comparison proves nothing, so its empty output
+    # must refuse loudly instead of reading as "no drift".
+    if ! {
+        print_array_or_nothing DEFAULT_TESTS
+        print_array_or_nothing ALTERNATIVE_TESTS
+        print_array_or_nothing LONG_TESTS
+        print_array_or_nothing BTRFS_TESTS
+        print_array_or_nothing OVERLAY_TESTS
+        print_array_or_nothing EXPECTED_FAILURE_TESTS
+        print_array_or_nothing KNOWN_FAILING_TYPED_TESTS
+        print_array_or_nothing SKIP_TESTS
+    } | LC_ALL=C sort -u >"$cur_list"; then
+        echo "$PROG: curation comparison refused: cannot sort the curated list" >&2
+        rm -rf "$workdir"
+        return 1
+    fi
+    missing_bin=$(LC_ALL=C comm -13 "$bin_list" "$cur_list" 2>"$workdir/comm13.err") || comm_rc=$?
+    if [ "$comm_rc" -ne 0 ]; then
+        comm_err=$(cat "$workdir/comm13.err")
+        echo "$PROG: curation comparison refused: comm -13 failed (rc=$comm_rc): $comm_err" >&2
+        rm -rf "$workdir"
+        return 1
+    fi
+    missing_cur=$(LC_ALL=C comm -23 "$bin_list" "$cur_list" 2>"$workdir/comm23.err") || comm_rc=$?
+    if [ "$comm_rc" -ne 0 ]; then
+        comm_err=$(cat "$workdir/comm23.err")
+        echo "$PROG: curation comparison refused: comm -23 failed (rc=$comm_rc): $comm_err" >&2
+        rm -rf "$workdir"
+        return 1
+    fi
     # Feature-alternative load gates: tolerate a curated-but-absent member
     # only when exactly one of the pair is present in the binary. A removed
     # or renamed member still fails: zero present keeps the absent member in

@@ -673,7 +673,25 @@ else:
         # narrowed path would leave release files unattested.
         self.assertEqual(subjects[0]["with"].get("subject-path"), "./attested/**/*")
         install = document["jobs"]["install-test"]
-        self.assertEqual(install["needs"], "package")
+        # One leg per selected build mode: the install proof runs for
+        # every mode in the package matrix (full, p0, or both), each
+        # downloading its own artifact. A single-leg job with mode
+        # conditions collapses the proof to FULL.
+        self.assertEqual(install["needs"], ["validate", "package"])
+        self.assertEqual(
+            install["strategy"]["matrix"],
+            "${{ fromJSON(needs.validate.outputs.matrix) }}",
+        )
+        self.assertIs(install["strategy"].get("fail-fast"), False)
+        self.assertIn("matrix.mode", install["name"])
+        downloads = [item for item in install["steps"]
+                     if "download-artifact" in item.get("uses", "")]
+        self.assertEqual(len(downloads), 1)
+        self.assertEqual(downloads[0]["with"].get("name"), "${{ matrix.artifact }}")
+        self.assertEqual(downloads[0]["with"].get("path"), "./install-test")
+        for item in install["steps"]:
+            self.assertNotIn("capture_mode", item.get("if", ""),
+                             "install-test legs must not filter modes by input")
         bodies = "\n".join(item.get("run", "") for item in install["steps"])
         for marker in ("apt-get install", "p11scope --version", "p11scope doctor",
                        'test "$code" -eq 0', "capture available",

@@ -7493,6 +7493,42 @@ mod tests {
         );
     }
 
+    /// The watermark caps the migration source read: a journal
+    /// holding confirmed prefix plus unconfirmed torn tail migrates
+    /// exactly prefix plus record, tail excluded. Dropping the cap
+    /// over-copies and trips the short-refusal instead.
+    #[test]
+    fn journal_migration_excludes_the_torn_tail_past_the_watermark() {
+        let dir = private_tempdir();
+        let root = dir.path().join("base");
+        let chain = vec![(root, "the recovery parent")];
+        let dest = Path::new("diagnostics.jsonl");
+        let prefix = b"CONFIRMED";
+        let record = b"{\"kind\":\"record\"}\n";
+        let mut journal = RecoveryStaging::create_exact(dest, &chain[0].0).unwrap();
+        std::io::Write::write_all(&mut journal, prefix).unwrap();
+        std::io::Write::write_all(&mut journal, b"tail").unwrap();
+        let staging = migrate_staging_over_chain(
+            &chain,
+            dest,
+            &|| false,
+            &mut journal,
+            prefix.len() as u64,
+            record,
+        )
+        .expect("the watermarked migration succeeds")
+        .expect("not cancelled");
+        drop(journal);
+        let saved = staging.finish().expect("the migrated staging finishes");
+        let mut expected = prefix.to_vec();
+        expected.extend_from_slice(record);
+        assert_eq!(
+            std::fs::read(&saved).unwrap(),
+            expected,
+            "torn tail past the watermark is excluded"
+        );
+    }
+
     /// A large journal migrates end to end: a 1 MiB staged prefix
     /// streams to the next writable root byte-exact with its record.
     /// The one-shot fault (not permissions) kills the first root, so

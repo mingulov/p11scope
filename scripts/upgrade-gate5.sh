@@ -46,12 +46,13 @@ OLD_LEFTOVER_DIRS=""; NEW_LEFTOVER_DIRS=""
 FAIL_REASON=""
 RESULT=""
 SYNTHETIC=0
-# Known v0.7.1 packaging wart (rpm): `rpm -e` removes every owned file but
-# leaves these 11 implicitly-created empty doc dirs (the rpm file list names
-# only /usr/share/doc/p11scope itself plus files; dpkg tracks and removes
-# every listed dir, so the deb leg expects none). Observed live on the
-# official 0.7.1 rpm; the 0.7.2 layout is identical (same packager, verified
-# live this round), so both phases pin the same set. Sorted LC_ALL=C.
+# Known v0.7.1 packaging wart (rpm, old phase only): `rpm -e` removes
+# every owned file but leaves these 11 implicitly-created empty doc dirs
+# (the rpm file list names only /usr/share/doc/p11scope itself plus
+# files; dpkg tracks and removes every listed dir, so the deb leg
+# expects none). Observed live on the official 0.7.1 rpm. The new
+# (0.7.2) rpm owns every doc subdir, so the new phase expects no
+# leftovers on either format. Sorted LC_ALL=C.
 # The rust-1.99.1 / rust-nightly-2026-05-20 components are historical facts
 # about the v0.7.1 package (v0.7.1 tag: .release-rust-version and
 # crates/ebpf/rust-toolchain.toml); do NOT derive them from the current
@@ -324,8 +325,17 @@ package_fs_root() {
   printf '%s' ""
 }
 
+# Resolves the leftover probe tool. A separate function (same
+# sourcing seam as recovery_dir/package_fs_root) so the simulation
+# can fail the resolution without touching production PATH
+# handling; production always resolves the system find.
+find_bin() {
+  command -v find || return 1
+}
+
 observe_uninstall_leftovers() {
   phase="$1"
+  FIND_BIN="$(find_bin)" || fail "refused: find is missing, cannot probe $phase uninstall leftovers"
   if [ "$FORMAT" = deb ]; then
     owned="$(dpkg-query -L p11scope 2>/dev/null)" || fail "cannot list installed files before $phase uninstall"
   else
@@ -353,7 +363,13 @@ observe_uninstall_leftovers() {
     [ -e "$probe" ] || [ -L "$probe" ] || continue
     # Any non-directory in the surviving subtree (a file at the owned path
     # itself or nested below it) is unexpected content, never the wart.
-    stray="$(find "$probe" -not -type d 2>/dev/null | head -20)"
+    # Probe failures refuse with a typed reason: a failed probe must
+    # never read as an empty set. The output is captured whole first
+    # (no find|head pipe, so head closing early cannot SIGPIPE find
+    # into a false failure); truncation applies afterwards.
+    stray_out="$("$FIND_BIN" "$probe" -not -type d 2>/dev/null)" \
+      || fail "$phase uninstall leftover probe failed for $path"
+    stray="$(printf '%s' "$stray_out" | head -20)"
     if [ -n "$stray" ]; then
       while IFS= read -r hit; do
         [ -n "$hit" ] || continue
@@ -364,7 +380,8 @@ $stray
 EOF
       continue
     fi
-    found="$(find "$probe" -type d 2>/dev/null)"
+    found="$("$FIND_BIN" "$probe" -type d 2>/dev/null)" \
+      || fail "$phase uninstall leftover probe failed for $path"
     while IFS= read -r hit; do
       [ -n "$hit" ] || continue
       hit="${hit#$root}"
@@ -377,7 +394,9 @@ $owned
 EOF
   [ -n "$unexpected" ] && fail "$phase uninstall left unexpected content:$unexpected"
   leftovers="$(printf '%s' "$leftovers" | tr ' ' '\n' | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/^ *//;s/ *$//')"
-  if [ "$FORMAT" = rpm ]; then
+  # The wart is old-phase rpm only: 0.7.1 left the 11 dirs, while
+  # the new packages own every doc subdir and leave none.
+  if [ "$FORMAT" = rpm ] && [ "$phase" = old ]; then
     wanted="$RPM_EMPTY_DIR_WART"
   else
     wanted=""
@@ -493,8 +512,9 @@ run_gate_body() {
   # 10. Package manager agrees the new version is installed.
   NEW_INSTALLED_PACKAGE_VERSION="$(installed_package_version)" || fail "package manager does not list new p11scope"
   [ "$NEW_INSTALLED_PACKAGE_VERSION" = "$NEW_VERSION" ] || fail "package manager version is '$NEW_INSTALLED_PACKAGE_VERSION', expected '$NEW_VERSION'"
-  # 11. Uninstall the new package and name its leftover empty doc dirs (the
-  # same known wart when the layout matches); leaves the system clean.
+  # 11. Uninstall the new package and expect no leftover dirs (the
+  # new packages own every doc subdir, unlike the 0.7.1 wart);
+  # leaves the system clean.
   observe_uninstall_leftovers new
 
   emit_result "pass" "$RESULT"

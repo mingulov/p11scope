@@ -24,6 +24,7 @@ import io
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -589,6 +590,7 @@ def valid_diff_document(before_source, after_source):
 MOCK_PACKAGE_TOOL = r'''#!/usr/bin/env python3
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -739,13 +741,18 @@ def uninstall_package():
         return 1
     fake = Path(os.environ["SIM_FAKE_ROOT"])
     fmt = os.environ["SIM_FORMAT"]
-    if fmt == "rpm":
+    # The 11-dir wart is old-phase rpm only: 0.7.1 left it, while the
+    # new packages own every doc subdir and uninstall clean (removing
+    # the whole tree, including any wart the old phase left behind).
+    if fmt == "rpm" and side == "old":
         for entry in WART_11_RPM:
             if control(f"drop-wart-{side}") and entry.endswith("/upstream"):
                 continue
             (fake / entry.lstrip("/")).mkdir(parents=True, exist_ok=True)
         if control(f"leftover-extra-{side}"):
             (fake / "usr/share/doc/p11scope/EXTRA").mkdir(parents=True, exist_ok=True)
+    if fmt == "rpm" and side == "new":
+        shutil.rmtree(fake / "usr/share/doc/p11scope", ignore_errors=True)
     if control(f"leftover-file-{side}"):
         target = fake / "usr/share/doc/p11scope/STRAY"
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -845,6 +852,15 @@ def write_gate5_mockbin(mockbin: Path) -> None:
     for name in ("dpkg-deb", "dpkg", "dpkg-query", "rpm"):
         write_executable(mockbin / name, MOCK_PACKAGE_TOOL)
     write_executable(mockbin / "sha256sum", MOCK_SHA256SUM)
+    real_find = shutil.which("find") or "/usr/bin/find"
+    write_executable(
+        mockbin / "find",
+        "#!/bin/sh\n"
+        'if [ -f "${SIM_STATE_DIR}/find-fails" ]; then exit 1; fi\n'
+        'if [ "${2:-}" = "-type" ] && [ -f "${SIM_STATE_DIR}/find-fails-dirs" ]; then exit 1; fi\n'
+        'if [ "${2:-}" != "-type" ] && [ -f "${SIM_STATE_DIR}/find-fails-stray" ]; then exit 1; fi\n'
+        f'exec {shlex.quote(real_find)} "$@"\n',
+    )
 
 
 def run_gate5_simulation(format_name="deb", old_version="0.7.1", new_version="0.7.2", controls=None):
@@ -894,6 +910,7 @@ def run_gate5_simulation(format_name="deb", old_version="0.7.1", new_version="0.
             'P11SCOPE_BIN="$SIM_P11SCOPE_BIN"\n'
             'recovery_dir() { printf \'%s\' "$SIM_RECOVERY_DIR"; }\n'
             'package_fs_root() { printf \'%s\' "$SIM_FAKE_ROOT"; }\n'
+            'if [ -f "$SIM_STATE_DIR/no-find-bin" ]; then find_bin() { return 1; }; fi\n'
             f"main --format {shlex.quote(format_name)}"
             f" --old {shlex.quote(str(old))}"
             f" --new {shlex.quote(str(new))}"
@@ -1736,7 +1753,7 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
                 )
                 if format_name == "rpm":
                     self.assertEqual(result["old_leftover_dirs"], WART_11_RPM)
-                    self.assertEqual(result["new_leftover_dirs"], WART_11_RPM)
+                    self.assertEqual(result["new_leftover_dirs"], [])
                 else:
                     self.assertEqual(result["old_leftover_dirs"], [])
                     self.assertEqual(result["new_leftover_dirs"], [])
@@ -2023,6 +2040,46 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
                 self.assertIsNotNone(result, stderr)
                 self.assertEqual(result["status"], "fail")
                 self.assertEqual(result["fail_reason"], expected_reason)
+
+    def test_simulated_missing_find_refuses_with_typed_reason(self):
+        rc, stderr, result = run_gate5_simulation("rpm", controls={"no-find-bin": ""})
+        self.assertEqual(rc, 1, stderr)
+        self.assertIsNotNone(result, stderr)
+        self.assertEqual(result["status"], "fail")
+        self.assertEqual(
+            result["fail_reason"],
+            "refused: find is missing, cannot probe old uninstall leftovers",
+        )
+
+    def test_simulated_probe_failure_refuses_with_typed_reason(self):
+        rc, stderr, result = run_gate5_simulation("rpm", controls={"find-fails": ""})
+        self.assertEqual(rc, 1, stderr)
+        self.assertIsNotNone(result, stderr)
+        self.assertEqual(result["status"], "fail")
+        self.assertEqual(
+            result["fail_reason"],
+            "old uninstall leftover probe failed for /usr/share/doc/p11scope",
+        )
+
+    def test_simulated_dir_probe_failure_refuses_with_typed_reason(self):
+        rc, stderr, result = run_gate5_simulation("rpm", controls={"find-fails-dirs": ""})
+        self.assertEqual(rc, 1, stderr)
+        self.assertIsNotNone(result, stderr)
+        self.assertEqual(result["status"], "fail")
+        self.assertEqual(
+            result["fail_reason"],
+            "old uninstall leftover probe failed for /usr/share/doc/p11scope",
+        )
+
+    def test_simulated_stray_probe_failure_refuses_with_typed_reason(self):
+        rc, stderr, result = run_gate5_simulation("rpm", controls={"find-fails-stray": ""})
+        self.assertEqual(rc, 1, stderr)
+        self.assertIsNotNone(result, stderr)
+        self.assertEqual(result["status"], "fail")
+        self.assertEqual(
+            result["fail_reason"],
+            "old uninstall leftover probe failed for /usr/share/doc/p11scope",
+        )
 
 
 class UpgradeArtifactValidationTests(unittest.TestCase):
@@ -5022,6 +5079,35 @@ class UpgradeTestPackageTests(unittest.TestCase):
             ).stdout
         self.assertIn("TEST build", description)
         self.assertNotIn("official build", description)
+
+    def test_upgrade_build_packages_smoke_builds_both_test_packages(self):
+        package = load_package_release()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            observer = tmp / "observer"
+            helper = tmp / "helper"
+            observer.write_bytes(b"observer")
+            helper.write_bytes(b"helper")
+            outdir = tmp / "out"
+            completed = subprocess.run(
+                [sys.executable, "-I", str(ROOT / "scripts/upgrade-build-packages.py"),
+                 "--observer", str(observer), "--helper", str(helper),
+                 "--output-dir", str(outdir), "--capture-mode", "full"],
+                capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            summary = json.loads(completed.stdout)
+            deb = outdir / summary["deb"]
+            rpm = outdir / summary["rpm"]
+            self.assertTrue(deb.is_file())
+            self.assertTrue(rpm.is_file())
+            expected = package.workspace_crate_licenses(ROOT)[ROOT / "Cargo.toml"][1]
+            actual = subprocess.run(
+                ["rpm", "-qp", "--queryformat", "%{LICENSE}", str(rpm)],
+                check=True, capture_output=True, text=True,
+                timeout=30,
+            ).stdout
+            self.assertEqual(actual, expected)
 
 
 class UpgradeSchemaDeltaTests(unittest.TestCase):

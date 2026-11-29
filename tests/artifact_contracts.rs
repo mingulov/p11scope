@@ -10624,7 +10624,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["### Changed"],
         evidence: "0.7.2 Changed incl fold + watchdog claims",
     },
-    // CHANGELOG.md:98-121 [bullet]
+    // CHANGELOG.md:98-125 [bullet]
     KeyopsUnitRow {
         id: "cl-changed#u01",
         class: "F",
@@ -10635,13 +10635,13 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "- Inventory JSON contract (JSON-consumer migration note; consumer action needed): proven-exited callers now fold out of the snapshot. `callers[]` carries only retained (live) incarnations: a caller whose process provably exited or exec-retired keeps its row until a published presentation has rendered it, then the row leaves `callers[]` and its edges and instances leave `edges[]`, `instances[]` and `semantic_edges[]`, folding into the new per-module `departed_use` aggregate (call counts, mechanism rows in the edge-row shape, and named identities up to the documented bounds). Consumers that enumerate callers, edges or instances must also read `departed_use`: pre-fold snapshots keep exited rows in place, post-fold snapshots do not. New `budgets` counters (`callers.retired` / `retired_with_calls`, `edges.folded` / `folded_entries`, `instances.folded`, `departed_use`) account the fold. The event stream keeps its shape but its edge and instance keys are a superset of the final snapshot (every folded row streamed at least once); the missing keys count into `budgets.edges.folded` and `budgets.instances.folded`. `inventory diff`, the text views and `inventory cbom` (application components, app-to-provider joins and mechanism totals rejoin from `departed_use`, with drops, saturation and overflow as named unknowns) already consume the aggregate. Inventory text names folded departed callers per module: a `departed use:` summary row counts the folded callers, entries and edges (plus any identities or mechanisms past the row bound), and the concise head counts the retired rows behind it (`N exited without attributed calls`, `N departed callers folded with N calls`).",
+            "- Inventory JSON contract (JSON-consumer migration note; consumer action needed): proven-exited callers now fold out of the snapshot. `callers[]` carries only retained (live) incarnations: a caller whose process provably exited or exec-retired keeps its row until a published presentation has rendered it, then the row leaves `callers[]` and its edges and instances leave `edges[]`, `instances[]` and `semantic_edges[]`, folding into the new per-module `departed_use` aggregate (call counts, mechanism rows in the edge-row shape, summed operation keys with their settlement, and named identities up to the documented bounds). Consumers that enumerate callers, edges or instances must also read `departed_use`: pre-fold snapshots keep exited rows in place, post-fold snapshots do not. New `budgets` counters (`callers.retired` / `retired_with_calls`, `edges.folded` / `folded_entries`, `instances.folded`, `departed_use`) account the fold. The event stream keeps its shape but its edge and instance keys are a superset of the final snapshot (every folded row streamed at least once); the missing keys count into `budgets.edges.folded` and `budgets.instances.folded`. `inventory diff`, the text views and `inventory cbom` (application components, app-to-provider joins and mechanism totals rejoin from `departed_use`, with drops, saturation and overflow as named unknowns) already consume the aggregate. Inventory text names folded departed callers per module: a `departed use:` summary row counts the folded callers, entries and edges (plus any identities or mechanisms past the row bound), and the concise head counts the retired rows behind it (`N exited without attributed calls`, `N departed callers folded with N calls`).",
         ],
-        evidence: "0.7.2 Changed incl fold + watchdog claims",
+        evidence: "df1c6bd5d departed fold; operations documented from inventory-v1.md",
     },
-    // CHANGELOG.md:125-131 [bullet]
+    // CHANGELOG.md:126-132 [bullet]
     KeyopsUnitRow {
-        id: "cl-changed#u18",
+        id: "cl-changed#u02",
         class: "F",
         file: "CHANGELOG.md",
         after: Some("## [0.7.2] - UNRELEASED"),
@@ -10654,9 +10654,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Changed incl fold + watchdog claims",
     },
-    // CHANGELOG.md:132-135 [bullet]
+    // CHANGELOG.md:133-136 [bullet]
     KeyopsUnitRow {
-        id: "cl-changed#u19",
+        id: "cl-changed#u03",
         class: "F",
         file: "CHANGELOG.md",
         after: Some("## [0.7.2] - UNRELEASED"),
@@ -10669,9 +10669,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Changed incl fold + watchdog claims",
     },
-    // CHANGELOG.md:136-139 [bullet]
+    // CHANGELOG.md:137-140 [bullet]
     KeyopsUnitRow {
-        id: "cl-changed#u20",
+        id: "cl-changed#u04",
         class: "F",
         file: "CHANGELOG.md",
         after: Some("## [0.7.2] - UNRELEASED"),
@@ -10684,9 +10684,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Changed incl fold + watchdog claims",
     },
-    // CHANGELOG.md:140-143 [bullet]
+    // CHANGELOG.md:141-146 [bullet]
     KeyopsUnitRow {
-        id: "cl-changed#u21",
+        id: "cl-changed#u05",
         class: "F",
         file: "CHANGELOG.md",
         after: Some("## [0.7.2] - UNRELEASED"),
@@ -10695,13 +10695,13 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 5,
         parts: &[
-            "- The machine profile schema leaves the four v0.7.2-new evidence fields optional, so v0.7.1 profiles and metrics validate against it; the product still always emits them. The reverse is unchanged: the v0.7.1 schema rejects 0.7.2 profiles.",
+            "- The machine profile schema leaves the four v0.7.2-new evidence fields (`pid_descendant_gaps_admitted`, `member_stop_attached`, `member_stop_unattached`, `coverage_retired_slots`) optional, so v0.7.1 profiles and metrics validate against it; the product still always emits them. The reverse is unchanged: the v0.7.1 schema rejects 0.7.2 profiles.",
         ],
-        evidence: "0.7.2 Changed incl fold + watchdog claims",
+        evidence: "47853f9b0 + eeac96b81: four evidence fields optional, all-or-none",
     },
-    // CHANGELOG.md:122-128 [bullet]
+    // CHANGELOG.md:147-157 [bullet]
     KeyopsUnitRow {
-        id: "cl-changed#u02",
+        id: "cl-changed#u06",
         class: "F",
         file: "CHANGELOG.md",
         after: Some("## [0.7.2] - UNRELEASED"),
@@ -10714,97 +10714,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Changed incl fold + watchdog claims",
     },
-    // CHANGELOG.md:129-132 [bullet]
-    KeyopsUnitRow {
-        id: "cl-changed#u03",
-        class: "F",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Changed",
-        end: Some("### Fixed"),
-        shape_is_table: false,
-        index: 7,
-        parts: &[
-            "- Operation counts changed for length-query conventions: `wrap`, `encapsulate` and `wrap_authenticated` no longer count a NULL-buffer length query as a completed operation. Total API calls and successful mechanism-call claims still count both calls.",
-        ],
-        evidence: "0.7.2 Changed incl fold + watchdog claims",
-    },
-    // CHANGELOG.md:133-138 [bullet]
-    KeyopsUnitRow {
-        id: "cl-changed#u04",
-        class: "F",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Changed",
-        end: Some("### Fixed"),
-        shape_is_table: false,
-        index: 8,
-        parts: &[
-            "- Observed-profile v3 requires four new evidence fields under the same schema id: `pid_descendant_gaps_admitted`, `member_stop_attached`, `member_stop_unattached` and `coverage_retired_slots`. Saved v0.7.1 profiles fail the v0.7.2 schema file; validate 0.7.2 files with the 0.7.2 schema files. 0.7.1 tools misread 0.7.2 inventories: departed callers folded out of `callers[]`/`edges[]` read as removed or added.",
-        ],
-        evidence: "0.7.2 Changed incl fold + watchdog claims",
-    },
-    // CHANGELOG.md:139-143 [bullet]
-    KeyopsUnitRow {
-        id: "cl-changed#u05",
-        class: "F",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Changed",
-        end: Some("### Fixed"),
-        shape_is_table: false,
-        index: 9,
-        parts: &[
-            "- JSON-consumer note: three `skipped[].reason` values changed names (`process exited mid-flight`, `scan budget exhausted` and `no unique attached loader context`, all formerly `discovery unavailable`), and retired counting coverage adds the `unobserved_windows` reason `coverage_retired`. Consumers that match the old reason string or pin the v0.7.1 reason enum must update.",
-        ],
-        evidence: "0.7.2 Changed incl fold + watchdog claims",
-    },
-    // CHANGELOG.md:144-147 [bullet]
-    KeyopsUnitRow {
-        id: "cl-changed#u06",
-        class: "F",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Changed",
-        end: Some("### Fixed"),
-        shape_is_table: false,
-        index: 10,
-        parts: &[
-            "- The `pid_descendant_gaps` text now splits short-lived process gaps into admitted/scanned and never-observed counts (`N short-lived process gaps (A admitted/scanned, B never observed)`), backed by the new `pid_descendant_gaps_admitted`, `member_stop_attached` and `member_stop_unattached` evidence keys.",
-        ],
-        evidence: "0.7.2 Changed incl fold + watchdog claims",
-    },
-    // CHANGELOG.md:148-150 [bullet]
-    KeyopsUnitRow {
-        id: "cl-changed#u07",
-        class: "F",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Changed",
-        end: Some("### Fixed"),
-        shape_is_table: false,
-        index: 11,
-        parts: &[
-            "- `inspect --system` now reports refused static entries as skipped, while `inspect --pid` still lists them: only the system scope applies the strict bind proof.",
-        ],
-        evidence: "0.7.2 Changed incl fold + watchdog claims",
-    },
-    // CHANGELOG.md:151-157 [bullet]
-    KeyopsUnitRow {
-        id: "cl-changed#u08",
-        class: "F",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Changed",
-        end: Some("### Fixed"),
-        shape_is_table: false,
-        index: 12,
-        parts: &[
-            "- The strict function-start proof (export agreement, or an `STT_FUNC` definition or `.eh_frame_hdr` FDE start at the offset) is the only way in for `profile`, `trace` and `inventory` attaching to a process that loaded its provider before the observer started, where no live getter return is ever seen and no manifest corroborates the table. The same named refusal appears for any stripped provider without `.eh_frame_hdr`. The closed native-witness `unbound_reasons` vocabulary also gains `clocks_incomparable`: a live cookie answer matched, but BPF hook stamps and admission stamps may not share a clock, so the observer refuses the first binding instead of risking wrong attribution.",
-        ],
-        evidence: "0.7.2 Changed incl fold + watchdog claims",
-    },
-    // CHANGELOG.md:158-161 [bullet]
+    // CHANGELOG.md:166-169 [bullet]
     KeyopsUnitRow {
         id: "cl-changed#u09",
         class: "F",
@@ -10813,13 +10723,13 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Changed",
         end: Some("### Fixed"),
         shape_is_table: false,
-        index: 13,
+        index: 9,
         parts: &[
-            "- `inventory diff` flags `departed_use` and module-facet changes on every application that shares the module: departed aggregates are module-level facts, so one app's folded caller marks every SoftHSM user as changed.",
+            "- Operation counts changed for length-query conventions: `wrap`, `encapsulate` and `wrap_authenticated` no longer count a NULL-buffer length query as a completed operation. Total API calls and successful mechanism-call claims still count both calls.",
         ],
         evidence: "0.7.2 Changed incl fold + watchdog claims",
     },
-    // CHANGELOG.md:162-168 [bullet]
+    // CHANGELOG.md:170-174 [bullet]
     KeyopsUnitRow {
         id: "cl-changed#u10",
         class: "F",
@@ -10828,13 +10738,13 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Changed",
         end: Some("### Fixed"),
         shape_is_table: false,
-        index: 14,
+        index: 10,
         parts: &[
-            "- `inventory cbom` on an input that predates provider info (v0.7.1 or older) counts every qualified established fact under `p11scope:established_source_unrecorded` without naming the cause, and folded caller pairs report only as `p11scope:departed_links_withheld`: a CBOM built from a 0.7.2 inventory links fewer applications to mechanisms than the same CBOM from 0.7.1.",
+            "- JSON-consumer note: three `skipped[].reason` values changed names (`process exited mid-flight`, `scan budget exhausted` and `no unique attached loader context`, all formerly `discovery unavailable`), and retired counting coverage adds the `unobserved_windows` reason `coverage_retired`. Consumers that match the old reason string or pin the v0.7.1 reason enum must update.",
         ],
         evidence: "0.7.2 Changed incl fold + watchdog claims",
     },
-    // CHANGELOG.md:170-185 [bullet]
+    // CHANGELOG.md:175-178 [bullet]
     KeyopsUnitRow {
         id: "cl-changed#u11",
         class: "F",
@@ -10843,13 +10753,13 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Changed",
         end: Some("### Fixed"),
         shape_is_table: false,
-        index: 15,
+        index: 11,
         parts: &[
-            "- Key-operations watchdog recovery is now scoped where proof allows: a transient audit refusal or an audit no-progress trip on a running lane discards the staged calls of the sessions the watchdog proves stuck, or, when it cannot tell, of every session with calls in the interrupted batch. Those calls are counted under a named `semantic quantum abandoned; lane continues` gap. Sessions outside that batch keep staged proof and continue exact. Other sessions in the same process can share the stuck session's loss when it left an unresolved state-changing call. A seal consumer stalled without tripping is parked past its stall with its counted loss under a new `joint stuck consumer parked` gap instead of stopping the lane. Finish trips, refusals a re-arm cannot dispose (a permanent refusal, another step, a lane that cannot re-sync, an unreadable clock), or a spent continuation bound still stop tracking; the stop gap names the cause. After a counted per-session loss, retained rows stay exact beside the line `per-key tracking lost some calls; exact rows continue`; only a counts-only section reads `per-key tracking stopped`.",
+            "- The `pid_descendant_gaps` text now splits short-lived process gaps into admitted/scanned and never-observed counts (`N short-lived process gaps (A admitted/scanned, B never observed)`), backed by the new `pid_descendant_gaps_admitted`, `member_stop_attached` and `member_stop_unattached` evidence keys.",
         ],
         evidence: "0.7.2 Changed incl fold + watchdog claims",
     },
-    // CHANGELOG.md:186-188 [bullet]
+    // CHANGELOG.md:179-181 [bullet]
     KeyopsUnitRow {
         id: "cl-changed#u12",
         class: "F",
@@ -10858,13 +10768,13 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Changed",
         end: Some("### Fixed"),
         shape_is_table: false,
-        index: 16,
+        index: 12,
         parts: &[
-            "- A key-operations view whose only evidence is per-key loss now degrades to partial instead of voiding to unavailable: an audit-history gap counts one named `outcome_lost` loss per pending key.",
+            "- `inspect --system` now reports refused static entries as skipped, while `inspect --pid` still lists them: only the system scope applies the strict bind proof.",
         ],
         evidence: "0.7.2 Changed incl fold + watchdog claims",
     },
-    // CHANGELOG.md:189-190 [bullet]
+    // CHANGELOG.md:182-192 [bullet]
     KeyopsUnitRow {
         id: "cl-changed#u13",
         class: "F",
@@ -10873,13 +10783,13 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Changed",
         end: Some("### Fixed"),
         shape_is_table: false,
-        index: 17,
+        index: 13,
         parts: &[
-            "- Some calls are slightly slower in rare cases than in v0.7.1; optimization is planned.",
+            "- The strict function-start proof (export agreement, or an `STT_FUNC` definition or `.eh_frame_hdr` FDE start at the offset) is the only way in for `profile`, `trace` and `inventory` attaching to a process that loaded its provider before the observer started, where no live getter return is ever seen and no manifest corroborates the table. The same named refusal appears for any stripped provider without `.eh_frame_hdr`. The closed native-witness `unbound_reasons` vocabulary also gains `clocks_incomparable`: a live cookie answer matched, but BPF hook stamps and admission stamps may not share a clock, so the observer refuses the first binding instead of risking wrong attribution.",
         ],
         evidence: "0.7.2 Changed incl fold + watchdog claims",
     },
-    // CHANGELOG.md:191-192 [bullet]
+    // CHANGELOG.md:193-196 [bullet]
     KeyopsUnitRow {
         id: "cl-changed#u14",
         class: "F",
@@ -10888,13 +10798,13 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Changed",
         end: Some("### Fixed"),
         shape_is_table: false,
-        index: 18,
+        index: 14,
         parts: &[
-            "- Concise coverage text now carries a `discovery retries: ...` row when retries were recorded (previously only `-v`, as `dominant retry class`).",
+            "- `inventory diff` flags `departed_use` and module-facet changes on every application that shares the module: departed aggregates are module-level facts, so one app's folded caller marks every SoftHSM user as changed.",
         ],
         evidence: "0.7.2 Changed incl fold + watchdog claims",
     },
-    // CHANGELOG.md:193-195 [bullet]
+    // CHANGELOG.md:197-203 [bullet]
     KeyopsUnitRow {
         id: "cl-changed#u15",
         class: "F",
@@ -10903,13 +10813,13 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Changed",
         end: Some("### Fixed"),
         shape_is_table: false,
-        index: 19,
+        index: 15,
         parts: &[
-            "- Local glibc builds cap malloc arenas at 2 unless `MALLOC_ARENA_MAX` is set; the static musl release build has no arena support and ignores it.",
+            "- `inventory cbom` on an input that predates provider info (v0.7.1 or older) counts every qualified established fact under `p11scope:established_source_unrecorded` without naming the cause, and folded caller pairs report only as `p11scope:departed_links_withheld`: a CBOM built from a 0.7.2 inventory links fewer applications to mechanisms than the same CBOM from 0.7.1.",
         ],
         evidence: "0.7.2 Changed incl fold + watchdog claims",
     },
-    // CHANGELOG.md:196-197 [bullet]
+    // CHANGELOG.md:205-220 [bullet]
     KeyopsUnitRow {
         id: "cl-changed#u16",
         class: "F",
@@ -10918,13 +10828,13 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Changed",
         end: Some("### Fixed"),
         shape_is_table: false,
-        index: 20,
+        index: 16,
         parts: &[
-            "- CBOM now classifies `CKM_*_MAC` mechanisms as `mac`; in v0.7.1 these fell through to the block-cipher family.",
+            "- Key-operations watchdog recovery is now scoped where proof allows: a transient audit refusal or an audit no-progress trip on a running lane discards the staged calls of the sessions the watchdog proves stuck, or, when it cannot tell, of every session with calls in the interrupted batch. Those calls are counted under a named `semantic quantum abandoned; lane continues` gap. Sessions outside that batch keep staged proof and continue exact. Other sessions in the same process can share the stuck session's loss when it left an unresolved state-changing call. A seal consumer stalled without tripping is parked past its stall with its counted loss under a new `joint stuck consumer parked` gap instead of stopping the lane. Finish trips, refusals a re-arm cannot dispose (a permanent refusal, another step, a lane that cannot re-sync, an unreadable clock), or a spent continuation bound still stop tracking; the stop gap names the cause. After a counted per-session loss, retained rows stay exact beside the line `per-key tracking lost some calls; exact rows continue`; only a counts-only section reads `per-key tracking stopped`.",
         ],
         evidence: "0.7.2 Changed incl fold + watchdog claims",
     },
-    // CHANGELOG.md:198-199 [bullet]
+    // CHANGELOG.md:221-223 [bullet]
     KeyopsUnitRow {
         id: "cl-changed#u17",
         class: "F",
@@ -10933,13 +10843,118 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Changed",
         end: Some("### Fixed"),
         shape_is_table: false,
+        index: 17,
+        parts: &[
+            "- A key-operations view whose only evidence is per-key loss now degrades to partial instead of voiding to unavailable: an audit-history gap counts one named `outcome_lost` loss per pending key.",
+        ],
+        evidence: "0.7.2 Changed incl fold + watchdog claims",
+    },
+    // CHANGELOG.md:224-225 [bullet]
+    KeyopsUnitRow {
+        id: "cl-changed#u18",
+        class: "F",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Changed",
+        end: Some("### Fixed"),
+        shape_is_table: false,
+        index: 18,
+        parts: &[
+            "- Some calls are slightly slower in rare cases than in v0.7.1; optimization is planned.",
+        ],
+        evidence: "0.7.2 Changed incl fold + watchdog claims",
+    },
+    // CHANGELOG.md:226-227 [bullet]
+    KeyopsUnitRow {
+        id: "cl-changed#u19",
+        class: "F",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Changed",
+        end: Some("### Fixed"),
+        shape_is_table: false,
+        index: 19,
+        parts: &[
+            "- Concise coverage text now carries a `discovery retries: ...` row when retries were recorded (previously only `-v`, as `dominant retry class`).",
+        ],
+        evidence: "0.7.2 Changed incl fold + watchdog claims",
+    },
+    // CHANGELOG.md:228-230 [bullet]
+    KeyopsUnitRow {
+        id: "cl-changed#u20",
+        class: "F",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Changed",
+        end: Some("### Fixed"),
+        shape_is_table: false,
+        index: 20,
+        parts: &[
+            "- Local glibc builds cap malloc arenas at 2 unless `MALLOC_ARENA_MAX` is set; the static musl release build has no arena support and ignores it.",
+        ],
+        evidence: "0.7.2 Changed incl fold + watchdog claims",
+    },
+    // CHANGELOG.md:231-232 [bullet]
+    KeyopsUnitRow {
+        id: "cl-changed#u21",
+        class: "F",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Changed",
+        end: Some("### Fixed"),
+        shape_is_table: false,
         index: 21,
+        parts: &[
+            "- CBOM now classifies `CKM_*_MAC` mechanisms as `mac`; in v0.7.1 these fell through to the block-cipher family.",
+        ],
+        evidence: "0.7.2 Changed incl fold + watchdog claims",
+    },
+    // CHANGELOG.md:233-234 [bullet]
+    KeyopsUnitRow {
+        id: "cl-changed#u22",
+        class: "F",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Changed",
+        end: Some("### Fixed"),
+        shape_is_table: false,
+        index: 22,
         parts: &[
             "- `run --pause never` now stops descendants at first map (intended change from v0.7.1).",
         ],
         evidence: "0.7.2 Changed incl fold + watchdog claims",
     },
-    // CHANGELOG.md:201-201 [head]
+    // CHANGELOG.md:158-161 [bullet]
+    KeyopsUnitRow {
+        id: "cl-changed#u07",
+        class: "F",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Changed",
+        end: Some("### Fixed"),
+        shape_is_table: false,
+        index: 7,
+        parts: &[
+            "- Recovered scoped activations report as typed top-level `notes[]` rows (`activation_deferred`, `activation_unsettled`) instead of gaps; `notes_suppressed` counts notes dropped past the shared `--max-gaps` bound. Notes never count toward PARTIAL.",
+        ],
+        evidence: "5700130bb typed notes[] rows for recovered scoped activations",
+    },
+    // CHANGELOG.md:162-165 [bullet]
+    KeyopsUnitRow {
+        id: "cl-changed#u08",
+        class: "F",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Changed",
+        end: Some("### Fixed"),
+        shape_is_table: false,
+        index: 8,
+        parts: &[
+            "- Departed native retention is accounted under `budgets.native_departed`: `pair_fold_memory_overflow` counts remembered witness-pair folds dropped past their bound, with later revivals in the affected window filing a disclosed gap instead of re-crediting.",
+        ],
+        evidence: "cd302989f pair-fold memory accounting under budgets.native_departed",
+    },
+    // CHANGELOG.md:236-236 [head]
     KeyopsUnitRow {
         id: "cl-fixed#u00",
         class: "A",
@@ -10952,9 +10967,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["### Fixed"],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:233-235 [bullet]
+    // CHANGELOG.md:238-240 [bullet]
     KeyopsUnitRow {
-        id: "cl-fixed#u14",
+        id: "cl-fixed#u01",
         class: "A",
         file: "CHANGELOG.md",
         after: Some("## [0.7.2] - UNRELEASED"),
@@ -10967,9 +10982,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:203-209 [bullet]
+    // CHANGELOG.md:241-247 [bullet]
     KeyopsUnitRow {
-        id: "cl-fixed#u01",
+        id: "cl-fixed#u02",
         class: "A",
         file: "CHANGELOG.md",
         after: Some("## [0.7.2] - UNRELEASED"),
@@ -10982,9 +10997,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:210-217 [bullet]
+    // CHANGELOG.md:248-255 [bullet]
     KeyopsUnitRow {
-        id: "cl-fixed#u02",
+        id: "cl-fixed#u03",
         class: "A",
         file: "CHANGELOG.md",
         after: Some("## [0.7.2] - UNRELEASED"),
@@ -10997,9 +11012,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:218-223 [bullet]
+    // CHANGELOG.md:256-261 [bullet]
     KeyopsUnitRow {
-        id: "cl-fixed#u03",
+        id: "cl-fixed#u04",
         class: "A",
         file: "CHANGELOG.md",
         after: Some("## [0.7.2] - UNRELEASED"),
@@ -11012,9 +11027,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:224-228 [bullet]
+    // CHANGELOG.md:262-266 [bullet]
     KeyopsUnitRow {
-        id: "cl-fixed#u04",
+        id: "cl-fixed#u05",
         class: "A",
         file: "CHANGELOG.md",
         after: Some("## [0.7.2] - UNRELEASED"),
@@ -11027,9 +11042,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:229-232 [bullet]
+    // CHANGELOG.md:267-270 [bullet]
     KeyopsUnitRow {
-        id: "cl-fixed#u05",
+        id: "cl-fixed#u06",
         class: "A",
         file: "CHANGELOG.md",
         after: Some("## [0.7.2] - UNRELEASED"),
@@ -11042,9 +11057,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:233-236 [bullet]
+    // CHANGELOG.md:271-274 [bullet]
     KeyopsUnitRow {
-        id: "cl-fixed#u06",
+        id: "cl-fixed#u07",
         class: "A",
         file: "CHANGELOG.md",
         after: Some("## [0.7.2] - UNRELEASED"),
@@ -11057,322 +11072,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:270-278 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u15",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 8,
-        parts: &[
-            "- Retiring the last Joint feed no longer hides proved key-operation rows or erases named loss counts: the fold carries the departing feed's finite counters and final authority into bounded capture-owned evidence, proved rows keep their status on JSON, JSONL and text, and the live-feed census decrements. A key operation whose instance row folded still loses its provider/application join in CBOM (`keys_unjoinable`) and reads as an unidentified provider in concise text; rows and counts stay exact.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:279-283 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u16",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 9,
-        parts: &[
-            "- Folded callers release their semantic binding, accepted-scan history and pidfd custody once quiescent, so the semantic budget recycles with the caller slots instead of refusing the 4,097th admission; a retained sealed gap pins its row until the normal finalizer drains it, and late receipts for a folded caller refuse.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:284-288 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u17",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 10,
-        parts: &[
-            "- The streaming fold waits for each exiting edge and instance row's exact terminal payload instead of folding on a once-carried digest: a queued exit revision keeps its row until the FIFO carries it, so the event stream never ends with a stale count and no loss marker.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:289-292 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u18",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 11,
-        parts: &[
-            "- The fold callback scans binder and pair tables once per publication instead of once per exited caller, folds at most 1,024 callers per call with the remainder resuming next pass, and stops promptly on stop, keeping every count exact.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:293-295 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u19",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 12,
-        parts: &[
-            "- The fold's stop and per-publication credit gate now runs before binder clearing, so a re-queued caller keeps its cookie bindings and cached attribution until its own fold runs.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:296-299 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u20",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 13,
-        parts: &[
-            "- Concise inventory text names every module with folded departed callers on its own summary line (exact folded counts, up to three folded caller paths, past-the-bound tails), and the empty-view absence line no longer prints while folded associations exist.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:300-304 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u21",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 14,
-        parts: &[
-            "- `inventory diff` joins folded callers into application groups: departed identities with a recorded path define the same group their live edge did, so a folded group keeps presence `both` with the new `departed_use` change code instead of reading as removed against a live snapshot.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:305-309 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u22",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 15,
-        parts: &[
-            "- `inventory diff` reads folded inventories whose gaps name folded callers: a gap caller link in `c`-label shape keeps its pid, subject and reason with the link dropped (counted as `gap_links_dropped`), instead of refusing the file as a dangling reference. Module links stay strict, and pre-fold files keep the old refusal.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:310-311 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u23",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 16,
-        parts: &[
-            "- `inventory cbom` counts a folded caller without an executable path once, not once per module it touched.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:312-316 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u24",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 17,
-        parts: &[
-            "- The streaming fold re-certifies carried callers every pass: a credit-deferred row whose terminal payload changed while its revision waited in the FIFO keeps its row until the revision lands, instead of folding on stale membership and erasing the queued update with its digest.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:317-321 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u25",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 18,
-        parts: &[
-            "- Folding a caller keeps a negative-only record of its ticket: late rows for a folded image still barrier the bound Joint history (same-cookie execs included) instead of disposing as another caller's, while healthy unrelated tickets still dispose; past 4,096 folded tickets both other-caller proofs fail closed.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:322-324 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u26",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 19,
-        parts: &[
-            "- Folding the last Joint feed of a capture that exhausted the key-row budget keeps the `partial/row_budget_exhausted` status instead of clearing to populated while the refusal stands.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:325-329 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u27",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 20,
-        parts: &[
-            "- The fold paces its planning scans in stop-checked 64-unit strides against the operator's live stop signal, spends one extra credit per further member stride past the base rate, and drains released pidfd custody through one explicit handoff outside the per-caller loop, keeping single-caller folds atomic.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:330-333 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u28",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 21,
-        parts: &[
-            "- A saturated folded-ticket index fails closed per domain and discharges with that domain's authenticated retirement, so a newly bound domain proves healthy tickets again; within a live domain the latch stays sticky.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:334-340 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u29",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 22,
-        parts: &[
-            "- Fold admission charges each caller's member work before running it: a caller that does not fit the remaining credits waits for a fresh window, terminal certification and declared-layer matching pace against the live stop signal, rows leave the carry as decided so an abort keeps its suffix without rebuilding it, and released pidfd custody closes through a bounded queue serviced one pin per stop check.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:341-344 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u30",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 23,
-        parts: &[
-            "- Deferred pidfd closes drain through the terminal path after output attempts, one close per further-stop check, with any remainder held in the established exit retention instead of closing in the teardown drop.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:345-347 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u31",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 24,
-        parts: &[
-            "- Fold planning sizes every caller's edges and count-ownership summaries once per pass through the shared stop-checked stride and reserves the work before mutating, keeping every fold atomic.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:348-352 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u32",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 25,
-        parts: &[
-            "- Terminal certification paces the caller-ID copy, the membership reads, the identity build with its path scan, and the carry stage through the shared stop-checked stride, committing the carry wholesale once it is complete; every declared module match costs a planning unit even against an empty module table.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:353-362 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u33",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 26,
-        parts: &[
-            "- A caller costlier than a whole fold window remains in inventory, unfolded, with its evidence kept instead of folding past the budget: no window can reserve it, so each pass leaves it carried under a counted `fold deferred: caller exceeds one pass's fold budget` gap while fitting siblings fold around it. Fold commits read every member exactly once from the stop-paced per-pass index, matching the admitted cost, which charges one unit per touched module's departed identity alongside the member units; each identity lands inside that same member traversal, so no separate module pass runs uncharged.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:237-242 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u07",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 27,
-        parts: &[
-            "- Captures that kept per-key rows but lost the live feed (a brief Firefox run, for example) now report `partial` with the named `live_joint_feed_absent` reason and show the retained rows in text beside a one-line coverage note, instead of `unavailable` with no rows. Completions with no mechanism name family `unknown` with the `no mechanism` reason.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:243-245 [bullet]
-    KeyopsUnitRow {
-        id: "cl-fixed#u08",
-        class: "A",
-        file: "CHANGELOG.md",
-        after: Some("## [0.7.2] - UNRELEASED"),
-        start: "### Fixed",
-        end: Some("### Known limitations"),
-        shape_is_table: false,
-        index: 28,
-        parts: &[
-            "- High-rate key operations no longer lose records when the tracking tables fill: lookups and allocation stay indexed at any occupancy in the fixed cells. The documented 4096 bound is unchanged.",
-        ],
-        evidence: "0.7.2 Fixed incl turnover",
-    },
-    // CHANGELOG.md:246-249 [bullet]
+    // CHANGELOG.md:279-287 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u09",
         class: "A",
@@ -11381,13 +11081,13 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Fixed",
         end: Some("### Known limitations"),
         shape_is_table: false,
-        index: 29,
+        index: 9,
         parts: &[
-            "- Run-wide unidentified caller images now fold past a 512-image retention window into per-exe aggregates with a counted overflow, so process churn flattens instead of climbing toward the caller budget. Memory still grows slowly on long busy captures; see KI-16.",
+            "- Retiring the last Joint feed no longer hides proved key-operation rows or erases named loss counts: the fold carries the departing feed's finite counters and final authority into bounded capture-owned evidence, proved rows keep their status on JSON, JSONL and text, and the live-feed census decrements. A key operation whose instance row folded still loses its provider/application join in CBOM (`keys_unjoinable`) and reads as an unidentified provider in concise text; rows and counts stay exact.",
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:250-251 [bullet]
+    // CHANGELOG.md:288-292 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u10",
         class: "A",
@@ -11396,13 +11096,13 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Fixed",
         end: Some("### Known limitations"),
         shape_is_table: false,
-        index: 30,
+        index: 10,
         parts: &[
-            "- Departed tasks are now evicted from enumeration memory every pass, so the enumeration set no longer grows across a long capture.",
+            "- Folded callers release their semantic binding, accepted-scan history and pidfd custody once quiescent, so the semantic budget recycles with the caller slots instead of refusing the 4,097th admission; a retained sealed gap pins its row until the normal finalizer drains it, and late receipts for a folded caller refuse.",
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:252-254 [bullet]
+    // CHANGELOG.md:293-297 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u11",
         class: "A",
@@ -11411,13 +11111,13 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Fixed",
         end: Some("### Known limitations"),
         shape_is_table: false,
-        index: 31,
+        index: 11,
         parts: &[
-            "- Repeated copies of the same run gap fold into counted aggregates, so gap volume stays flat on long captures while each folded repeat keeps its gap name and count.",
+            "- The streaming fold waits for each exiting edge and instance row's exact terminal payload instead of folding on a once-carried digest: a queued exit revision keeps its row until the FIFO carries it, so the event stream never ends with a stale count and no loss marker.",
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:255-264 [bullet]
+    // CHANGELOG.md:298-301 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u12",
         class: "A",
@@ -11426,13 +11126,13 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Fixed",
         end: Some("### Known limitations"),
         shape_is_table: false,
-        index: 32,
+        index: 12,
         parts: &[
-            "- Same-thread nested provider calls now bind the outer creation's outputs (previously reported unbound): a call that starts and ends on one native thread strictly inside another open call on the same session (the known instance is the NSS softoken EC-keygen pairwise self-test) is classified same-thread nested re-entry: the outer creation's outputs still bind, while the inner call's terminal reports on the named `same_thread_nested` unknown row (object-observations section version 9) instead of `unbound`. Cross-thread or otherwise unprovable overlap keeps the conservative shape.",
+            "- The fold callback scans binder and pair tables once per publication instead of once per exited caller, folds at most 1,024 callers per call with the remainder resuming next pass, and stops promptly on stop, keeping every count exact.",
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:265-273 [bullet]
+    // CHANGELOG.md:302-304 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u13",
         class: "A",
@@ -11441,13 +11141,313 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Fixed",
         end: Some("### Known limitations"),
         shape_is_table: false,
-        index: 33,
+        index: 13,
         parts: &[
-            "- Inventory newcomer counts exclude the uncounted setup seed exactly where it is proven: an on-time row whose first recorded entry passed through a plan-proven function-table-hook endpoint, whose caller spawned after the initial attach with the endpoint already live, bases past exactly that one call. Every other first-entry shape keeps base 0 (conservative toward retaining observed counts), and each rebased seed discloses its window through one `demoted count placed` gap recording a count of placements on its module.",
+            "- The fold's stop and per-publication credit gate now runs before binder clearing, so a re-queued caller keeps its cookie bindings and cached attribution until its own fold runs.",
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:400-406 [bullet]
+    // CHANGELOG.md:305-308 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u14",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 14,
+        parts: &[
+            "- Concise inventory text names every module with folded departed callers on its own summary line (exact folded counts, up to three folded caller paths, past-the-bound tails), and the empty-view absence line no longer prints while folded associations exist.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:309-313 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u15",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 15,
+        parts: &[
+            "- `inventory diff` joins folded callers into application groups: departed identities with a recorded path define the same group their live edge did, so a folded group keeps presence `both` with the new `departed_use` change code instead of reading as removed against a live snapshot.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:314-318 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u16",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 16,
+        parts: &[
+            "- `inventory diff` reads folded inventories whose gaps name folded callers: a gap caller link in `c`-label shape keeps its pid, subject and reason with the link dropped (counted as `gap_links_dropped`), instead of refusing the file as a dangling reference. Module links stay strict, and pre-fold files keep the old refusal.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:319-320 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u17",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 17,
+        parts: &[
+            "- `inventory cbom` counts a folded caller without an executable path once, not once per module it touched.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:321-325 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u18",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 18,
+        parts: &[
+            "- The streaming fold re-certifies carried callers every pass: a credit-deferred row whose terminal payload changed while its revision waited in the FIFO keeps its row until the revision lands, instead of folding on stale membership and erasing the queued update with its digest.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:326-330 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u19",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 19,
+        parts: &[
+            "- Folding a caller keeps a negative-only record of its ticket: late rows for a folded image still barrier the bound Joint history (same-cookie execs included) instead of disposing as another caller's, while healthy unrelated tickets still dispose; past 4,096 folded tickets both other-caller proofs fail closed.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:331-333 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u20",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 20,
+        parts: &[
+            "- Folding the last Joint feed of a capture that exhausted the key-row budget keeps the `partial/row_budget_exhausted` status instead of clearing to populated while the refusal stands.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:334-338 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u21",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 21,
+        parts: &[
+            "- The fold paces its planning scans in stop-checked 64-unit strides against the operator's live stop signal, spends one extra credit per further member stride past the base rate, and drains released pidfd custody through one explicit handoff outside the per-caller loop, keeping single-caller folds atomic.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:339-342 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u22",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 22,
+        parts: &[
+            "- A saturated folded-ticket index fails closed per domain and discharges with that domain's authenticated retirement, so a newly bound domain proves healthy tickets again; within a live domain the latch stays sticky.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:343-349 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u23",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 23,
+        parts: &[
+            "- Fold admission charges each caller's member work before running it: a caller that does not fit the remaining credits waits for a fresh window, terminal certification and declared-layer matching pace against the live stop signal, rows leave the carry as decided so an abort keeps its suffix without rebuilding it, and released pidfd custody closes through a bounded queue serviced one pin per stop check.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:350-353 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u24",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 24,
+        parts: &[
+            "- Deferred pidfd closes drain through the terminal path after output attempts, one close per further-stop check, with any remainder held in the established exit retention instead of closing in the teardown drop.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:354-356 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u25",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 25,
+        parts: &[
+            "- Fold planning sizes every caller's edges and count-ownership summaries once per pass through the shared stop-checked stride and reserves the work before mutating, keeping every fold atomic.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:357-361 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u26",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 26,
+        parts: &[
+            "- Terminal certification paces the caller-ID copy, the membership reads, the identity build with its path scan, and the carry stage through the shared stop-checked stride, committing the carry wholesale once it is complete; every declared module match costs a planning unit even against an empty module table.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:362-371 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u27",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 27,
+        parts: &[
+            "- A caller costlier than a whole fold window remains in inventory, unfolded, with its evidence kept instead of folding past the budget: no window can reserve it, so each pass leaves it carried under a counted `fold deferred: caller exceeds one pass's fold budget` gap while fitting siblings fold around it. Fold commits read every member exactly once from the stop-paced per-pass index, matching the admitted cost, which charges one unit per touched module's departed identity alongside the member units; each identity lands inside that same member traversal, so no separate module pass runs uncharged.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:372-377 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u28",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 28,
+        parts: &[
+            "- Captures that kept per-key rows but lost the live feed (a brief Firefox run, for example) now report `partial` with the named `live_joint_feed_absent` reason and show the retained rows in text beside a one-line coverage note, instead of `unavailable` with no rows. Completions with no mechanism name family `unknown` with the `no mechanism` reason.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:378-380 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u29",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 29,
+        parts: &[
+            "- High-rate key operations no longer lose records when the tracking tables fill: lookups and allocation stay indexed at any occupancy in the fixed cells. The documented 4096 bound is unchanged.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:381-384 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u30",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 30,
+        parts: &[
+            "- Run-wide unidentified caller images now fold past a 512-image retention window into per-exe aggregates with a counted overflow, so process churn flattens instead of climbing toward the caller budget. Memory still grows slowly on long busy captures; see KI-16.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:385-386 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u31",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 31,
+        parts: &[
+            "- Departed tasks are now evicted from enumeration memory every pass, so the enumeration set no longer grows across a long capture.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:387-389 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u32",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 32,
+        parts: &[
+            "- Repeated copies of the same run gap fold into counted aggregates, so gap volume stays flat on long captures while each folded repeat keeps its gap name and count.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:390-399 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u33",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 33,
+        parts: &[
+            "- Same-thread nested provider calls now bind the outer creation's outputs (previously reported unbound): a call that starts and ends on one native thread strictly inside another open call on the same session (the known instance is the NSS softoken EC-keygen pairwise self-test) is classified same-thread nested re-entry: the outer creation's outputs still bind, while the inner call's terminal reports on the named `same_thread_nested` unknown row (object-observations section version 9) instead of `unbound`. Cross-thread or otherwise unprovable overlap keeps the conservative shape.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:400-408 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u34",
         class: "A",
@@ -11458,9 +11458,39 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 34,
         parts: &[
+            "- Inventory newcomer counts exclude the uncounted setup seed exactly where it is proven: an on-time row whose first recorded entry passed through a plan-proven function-table-hook endpoint, whose caller spawned after the initial attach with the endpoint already live, bases past exactly that one call. Every other first-entry shape keeps base 0 (conservative toward retaining observed counts), and each rebased seed discloses its window through one `demoted count placed` gap recording a count of placements on its module.",
+        ],
+        evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:409-415 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u35",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 35,
+        parts: &[
             "- A stop landing during capture startup is honored instead of lost or fatal: the observer owns its stop signals before the host capability probe, so an early SIGINT/SIGTERM exits 1 with the startup-interrupt message. That exit 1 replaces the old behavior in the probe window — death by signal (exit 130) when the signal was not ignored, or a silently lost stop that ran on when SIGINT was inherited ignored by a backgrounded launch — and is intended.",
         ],
         evidence: "0.7.2 Fixed incl turnover",
+    },
+    // CHANGELOG.md:275-278 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u08",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 8,
+        parts: &[
+            "- A scoped native-owner activation that was deferred or refused for an unsettled expected image resolves to a typed `notes[]` row once the same caller incarnation commits its owner, instead of leaving the cgroup capture PARTIAL; an activation that never recovers stays a loss row.",
+        ],
+        evidence: "5700130bb cgroup verdict resolves recovered activations to typed notes",
     },
     // CHANGELOG.md:275-275 [head]
     KeyopsUnitRow {
@@ -12483,6 +12513,143 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "What's-new claim bullets",
     },
+    // docs/releases/v0.7.2.md:32-32 [bullet]
+    KeyopsUnitRow {
+        id: "notes-new#u18",
+        class: "A",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "What's new:",
+        end: Some(
+            "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        ),
+        shape_is_table: false,
+        index: 18,
+        parts: &[
+            "- Recovered `inventory --cgroup` activations report as typed `notes[]` rows instead of turning the capture PARTIAL.",
+        ],
+        evidence: "5700130bb cgroup verdict resolves recovered activations to typed notes",
+    },
+    // docs/releases/v0.7.2.md:34-34 [para]
+    KeyopsUnitRow {
+        id: "notes-new#u19",
+        class: "A",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "What's new:",
+        end: Some(
+            "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        ),
+        shape_is_table: false,
+        index: 19,
+        parts: &["Still landing (one line per lane; the final delta pass fills these in):"],
+        evidence: "controller brief: 7 still-landing lanes; the final delta pass fills these lines",
+    },
+    // docs/releases/v0.7.2.md:36-36 [bullet]
+    KeyopsUnitRow {
+        id: "notes-new#u20",
+        class: "A",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "What's new:",
+        end: Some(
+            "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        ),
+        shape_is_table: false,
+        index: 20,
+        parts: &["- TODO(delta): capture hand-back."],
+        evidence: "controller brief: 7 still-landing lanes; the final delta pass fills these lines",
+    },
+    // docs/releases/v0.7.2.md:37-37 [bullet]
+    KeyopsUnitRow {
+        id: "notes-new#u21",
+        class: "A",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "What's new:",
+        end: Some(
+            "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        ),
+        shape_is_table: false,
+        index: 21,
+        parts: &["- TODO(delta): slow-host admission."],
+        evidence: "controller brief: 7 still-landing lanes; the final delta pass fills these lines",
+    },
+    // docs/releases/v0.7.2.md:38-38 [bullet]
+    KeyopsUnitRow {
+        id: "notes-new#u22",
+        class: "A",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "What's new:",
+        end: Some(
+            "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        ),
+        shape_is_table: false,
+        index: 22,
+        parts: &["- TODO(delta): BPF fixes."],
+        evidence: "controller brief: 7 still-landing lanes; the final delta pass fills these lines",
+    },
+    // docs/releases/v0.7.2.md:39-39 [bullet]
+    KeyopsUnitRow {
+        id: "notes-new#u23",
+        class: "A",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "What's new:",
+        end: Some(
+            "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        ),
+        shape_is_table: false,
+        index: 23,
+        parts: &["- TODO(delta): Firefox --system."],
+        evidence: "controller brief: 7 still-landing lanes; the final delta pass fills these lines",
+    },
+    // docs/releases/v0.7.2.md:40-40 [bullet]
+    KeyopsUnitRow {
+        id: "notes-new#u24",
+        class: "A",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "What's new:",
+        end: Some(
+            "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        ),
+        shape_is_table: false,
+        index: 24,
+        parts: &["- TODO(delta): packaging."],
+        evidence: "controller brief: 7 still-landing lanes; the final delta pass fills these lines",
+    },
+    // docs/releases/v0.7.2.md:41-41 [bullet]
+    KeyopsUnitRow {
+        id: "notes-new#u25",
+        class: "A",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "What's new:",
+        end: Some(
+            "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        ),
+        shape_is_table: false,
+        index: 25,
+        parts: &["- TODO(delta): pressure256."],
+        evidence: "controller brief: 7 still-landing lanes; the final delta pass fills these lines",
+    },
+    // docs/releases/v0.7.2.md:42-42 [bullet]
+    KeyopsUnitRow {
+        id: "notes-new#u26",
+        class: "A",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "What's new:",
+        end: Some(
+            "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        ),
+        shape_is_table: false,
+        index: 26,
+        parts: &["- TODO(delta): private-mount witness."],
+        evidence: "controller brief: 7 still-landing lanes; the final delta pass fills these lines",
+    },
     // docs/releases/v0.7.2.md:33-33 [para]
     KeyopsUnitRow {
         id: "notes-index#u00",
@@ -13008,7 +13175,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "release-notes KI index",
     },
-    // docs/releases/v0.7.2.md:69-69 [para]
+    // docs/releases/v0.7.2.md:82-82 [para]
     KeyopsUnitRow {
         id: "notes-upgrade#u00",
         class: "S",
@@ -13021,7 +13188,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["Upgrade notes:"],
         evidence: "upgrade notes; false notes removed",
     },
-    // docs/releases/v0.7.2.md:71-71 [bullet]
+    // docs/releases/v0.7.2.md:84-84 [bullet]
     KeyopsUnitRow {
         id: "notes-upgrade#u01",
         class: "S",
@@ -13036,7 +13203,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "upgrade notes; false notes removed",
     },
-    // docs/releases/v0.7.2.md:72-72 [bullet]
+    // docs/releases/v0.7.2.md:85-85 [bullet]
     KeyopsUnitRow {
         id: "notes-upgrade#u02",
         class: "S",
@@ -13051,7 +13218,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "upgrade notes; false notes removed",
     },
-    // docs/releases/v0.7.2.md:73-73 [bullet]
+    // docs/releases/v0.7.2.md:86-86 [bullet]
     KeyopsUnitRow {
         id: "notes-upgrade#u03",
         class: "S",
@@ -13066,22 +13233,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "upgrade notes; false notes removed",
     },
-    // docs/releases/v0.7.2.md:74-74 [bullet]
-    KeyopsUnitRow {
-        id: "notes-upgrade#u04",
-        class: "S",
-        file: "docs/releases/v0.7.2.md",
-        after: None,
-        start: "Upgrade notes:",
-        end: Some("Install:"),
-        shape_is_table: false,
-        index: 4,
-        parts: &[
-            "- Object observations add section versions for creation metadata, inferred families/sizes and vendor post-quantum ids. Older versions keep their meanings; consumers dispatch on the exact version.",
-        ],
-        evidence: "upgrade notes; false notes removed",
-    },
-    // docs/releases/v0.7.2.md:75-75 [bullet]
+    // docs/releases/v0.7.2.md:88-88 [bullet]
     KeyopsUnitRow {
         id: "notes-upgrade#u05",
         class: "S",
@@ -13092,11 +13244,11 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 5,
         parts: &[
-            "- Operation counts: `wrap`, `encapsulate` and `wrap_authenticated` no longer count a NULL-buffer length query as a completed operation. Total API calls and successful mechanism-call claims still count both calls.",
+            "- Object observations add section versions for creation metadata, inferred families/sizes and vendor post-quantum ids. Older versions keep their meanings; consumers dispatch on the exact version.",
         ],
         evidence: "upgrade notes; false notes removed",
     },
-    // docs/releases/v0.7.2.md:76-76 [bullet]
+    // docs/releases/v0.7.2.md:89-89 [bullet]
     KeyopsUnitRow {
         id: "notes-upgrade#u06",
         class: "S",
@@ -13107,11 +13259,11 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 6,
         parts: &[
-            "- Object-observations sections v1-v5 gained the `live_joint_feed_absent` status reason, so strict validators written for v0.7.1 can reject v0.7.2 output.",
+            "- Operation counts: `wrap`, `encapsulate` and `wrap_authenticated` no longer count a NULL-buffer length query as a completed operation. Total API calls and successful mechanism-call claims still count both calls.",
         ],
         evidence: "upgrade notes; false notes removed",
     },
-    // docs/releases/v0.7.2.md:77-77 [bullet]
+    // docs/releases/v0.7.2.md:90-90 [bullet]
     KeyopsUnitRow {
         id: "notes-upgrade#u07",
         class: "S",
@@ -13122,26 +13274,11 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 7,
         parts: &[
-            "- Observed-profile v3 requires four new evidence fields under the same schema id: `pid_descendant_gaps_admitted`, `member_stop_attached`, `member_stop_unattached` and `coverage_retired_slots`. Saved v0.7.1 profiles fail the v0.7.2 schema file; use the 0.7.2 schema files.",
+            "- Object-observations sections v1-v5 gained the `live_joint_feed_absent` status reason, so strict validators written for v0.7.1 can reject v0.7.2 output.",
         ],
         evidence: "upgrade notes; false notes removed",
     },
-    // docs/releases/v0.7.2.md:78-78 [bullet]
-    KeyopsUnitRow {
-        id: "notes-upgrade#u08",
-        class: "S",
-        file: "docs/releases/v0.7.2.md",
-        after: None,
-        start: "Upgrade notes:",
-        end: Some("Install:"),
-        shape_is_table: false,
-        index: 8,
-        parts: &[
-            "- Mixed versions: 0.7.1 tools misread 0.7.2 inventories (departed callers folded read as removed or added), and a CBOM built from a 0.7.2 inventory links fewer applications to mechanisms than the same CBOM from 0.7.1 (folded pairs report only as `p11scope:departed_links_withheld`).",
-        ],
-        evidence: "upgrade notes; false notes removed",
-    },
-    // docs/releases/v0.7.2.md:79-79 [bullet]
+    // docs/releases/v0.7.2.md:92-92 [bullet]
     KeyopsUnitRow {
         id: "notes-upgrade#u09",
         class: "S",
@@ -13152,26 +13289,11 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 9,
         parts: &[
-            "- New text rows include `departed use:` summaries, provider lines with `--provider-info`, and `coverage_retired` windows.",
+            "- Mixed versions: 0.7.1 tools misread 0.7.2 inventories (departed callers folded read as removed or added), and a CBOM built from a 0.7.2 inventory links fewer applications to mechanisms than the same CBOM from 0.7.1 (folded pairs report only as `p11scope:departed_links_withheld`).",
         ],
         evidence: "upgrade notes; false notes removed",
     },
-    // docs/releases/v0.7.2.md:80-80 [bullet]
-    KeyopsUnitRow {
-        id: "notes-upgrade#u10",
-        class: "S",
-        file: "docs/releases/v0.7.2.md",
-        after: None,
-        start: "Upgrade notes:",
-        end: Some("Install:"),
-        shape_is_table: false,
-        index: 10,
-        parts: &[
-            "- JSON consumers: three `skipped[].reason` values changed names (`process exited mid-flight`, `scan budget exhausted` and `no unique attached loader context`, all formerly `discovery unavailable`), and retired counting coverage adds the `unobserved_windows` reason `coverage_retired`. Consumers that match the old reason string or pin the v0.7.1 reason enum must update.",
-        ],
-        evidence: "upgrade notes; false notes removed",
-    },
-    // docs/releases/v0.7.2.md:81-81 [bullet]
+    // docs/releases/v0.7.2.md:94-94 [bullet]
     KeyopsUnitRow {
         id: "notes-upgrade#u11",
         class: "S",
@@ -13182,11 +13304,11 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 11,
         parts: &[
-            "- Most `--key-operations` output is now section version 7: family inference alone makes rows v7 content, so ordinary runs emit v7 instead of v1–v5. Consumers that reject unknown section versions must accept v7.",
+            "- New text rows include `departed use:` summaries, provider lines with `--provider-info`, and `coverage_retired` windows.",
         ],
         evidence: "upgrade notes; false notes removed",
     },
-    // docs/releases/v0.7.2.md:82-82 [bullet]
+    // docs/releases/v0.7.2.md:95-95 [bullet]
     KeyopsUnitRow {
         id: "notes-upgrade#u12",
         class: "S",
@@ -13197,11 +13319,11 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 12,
         parts: &[
-            "- Some calls are slightly slower in rare cases than in v0.7.1; optimization is planned.",
+            "- JSON consumers: three `skipped[].reason` values changed names (`process exited mid-flight`, `scan budget exhausted` and `no unique attached loader context`, all formerly `discovery unavailable`), and retired counting coverage adds the `unobserved_windows` reason `coverage_retired`. Consumers that match the old reason string or pin the v0.7.1 reason enum must update.",
         ],
         evidence: "upgrade notes; false notes removed",
     },
-    // docs/releases/v0.7.2.md:83-83 [bullet]
+    // docs/releases/v0.7.2.md:96-96 [bullet]
     KeyopsUnitRow {
         id: "notes-upgrade#u13",
         class: "S",
@@ -13212,11 +13334,11 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 13,
         parts: &[
-            "- Descendants in the run tree can be stopped briefly at a first unseen executable mapping even under `--pause never`: one brief `SIGSTOP` per new file, which a job-control shell can see as `CLD_STOPPED`, and one `EINTR` to another blocked thread of the member is possible after the resume.",
+            "- Most `--key-operations` output is now section version 7: family inference alone makes rows v7 content, so ordinary runs emit v7 instead of v1–v5. Consumers that reject unknown section versions must accept v7.",
         ],
         evidence: "upgrade notes; false notes removed",
     },
-    // docs/releases/v0.7.2.md:84-84 [bullet]
+    // docs/releases/v0.7.2.md:97-97 [bullet]
     KeyopsUnitRow {
         id: "notes-upgrade#u14",
         class: "S",
@@ -13227,11 +13349,11 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 14,
         parts: &[
-            "- Member stop holds on a provider whose identity is rejected resume after about 0.5 s — staging to rejection plus one resolve tick — not instantly.",
+            "- Some calls are slightly slower in rare cases than in v0.7.1; optimization is planned.",
         ],
         evidence: "upgrade notes; false notes removed",
     },
-    // docs/releases/v0.7.2.md:85-85 [bullet]
+    // docs/releases/v0.7.2.md:98-98 [bullet]
     KeyopsUnitRow {
         id: "notes-upgrade#u15",
         class: "S",
@@ -13242,9 +13364,84 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 15,
         parts: &[
-            "- Under constant provider-file churn, this release attaches to a changing provider more often than v0.7.1 (31 of 60 runs vs 16 of 60), but the target's stop pauses are longer (median about 0.6–0.9 s vs 0.3–0.4 s; longest 1.9 s vs 1.7 s).",
+            "- Descendants in the run tree can be stopped briefly at a first unseen executable mapping even under `--pause never`: one brief `SIGSTOP` per new file, which a job-control shell can see as `CLD_STOPPED`, and one `EINTR` to another blocked thread of the member is possible after the resume.",
         ],
         evidence: "upgrade notes; false notes removed",
+    },
+    // docs/releases/v0.7.2.md:99-99 [bullet]
+    KeyopsUnitRow {
+        id: "notes-upgrade#u16",
+        class: "S",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Upgrade notes:",
+        end: Some("Install:"),
+        shape_is_table: false,
+        index: 16,
+        parts: &[
+            "- Member stop holds on a provider whose identity is rejected resume after about 0.5 s — staging to rejection plus one resolve tick — not instantly.",
+        ],
+        evidence: "upgrade notes; false notes removed",
+    },
+    // docs/releases/v0.7.2.md:100-100 [bullet]
+    KeyopsUnitRow {
+        id: "notes-upgrade#u17",
+        class: "S",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Upgrade notes:",
+        end: Some("Install:"),
+        shape_is_table: false,
+        index: 17,
+        parts: &[
+            "- Under constant provider-file churn, this release attaches to a changing provider more often than v0.7.1, but the target's stop pauses are longer.",
+        ],
+        evidence: "dc3afed8d churn line; run counts trimmed per controller brief",
+    },
+    // docs/releases/v0.7.2.md:87-87 [bullet]
+    KeyopsUnitRow {
+        id: "notes-upgrade#u04",
+        class: "S",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Upgrade notes:",
+        end: Some("Install:"),
+        shape_is_table: false,
+        index: 4,
+        parts: &[
+            "- JSON consumers: recovered scoped activations report as typed top-level `notes[]` rows (`activation_deferred`, `activation_unsettled`) instead of gaps; `notes_suppressed` counts notes dropped past the shared `--max-gaps` bound. Notes never count toward PARTIAL.",
+        ],
+        evidence: "5700130bb typed notes[] rows for recovered scoped activations",
+    },
+    // docs/releases/v0.7.2.md:91-91 [bullet]
+    KeyopsUnitRow {
+        id: "notes-upgrade#u08",
+        class: "S",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Upgrade notes:",
+        end: Some("Install:"),
+        shape_is_table: false,
+        index: 8,
+        parts: &[
+            "- Observed-profile v3 keeps its four new evidence fields (`pid_descendant_gaps_admitted`, `member_stop_attached`, `member_stop_unattached`, `coverage_retired_slots`) optional under the same schema id — all four or none — so saved v0.7.1 profiles and metrics validate against the 0.7.2 schema file; the product always emits all four. Validate 0.7.2 files with the 0.7.2 schema files.",
+        ],
+        evidence: "47853f9b0 + eeac96b81: four evidence fields optional, all-or-none",
+    },
+    // docs/releases/v0.7.2.md:93-93 [bullet]
+    KeyopsUnitRow {
+        id: "notes-upgrade#u10",
+        class: "S",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Upgrade notes:",
+        end: Some("Install:"),
+        shape_is_table: false,
+        index: 10,
+        parts: &[
+            "- Mixed-era `inventory diff` output marks which side predates the departed-caller fold (`pre_fold_before` / `pre_fold_after`) and leaves `departed_use` out of the module facet for that comparison.",
+        ],
+        evidence: "79edf1178 + 99d53c715 pre-fold diff caveat with sided names",
     },
     // docs/known-limitations.md:3-3 [head]
     KeyopsUnitRow {

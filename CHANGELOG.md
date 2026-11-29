@@ -102,8 +102,9 @@ versioned separately and are opaque, exact dispatch keys.
   presentation has rendered it, then the row leaves `callers[]` and
   its edges and instances leave `edges[]`, `instances[]` and
   `semantic_edges[]`, folding into the new per-module `departed_use`
-  aggregate (call counts, mechanism rows in the edge-row shape, and
-  named identities up to the documented bounds). Consumers that
+  aggregate (call counts, mechanism rows in the edge-row shape, summed
+  operation keys with their settlement, and named identities up to the
+  documented bounds). Consumers that
   enumerate callers, edges or instances must also read `departed_use`:
   pre-fold snapshots keep exited rows in place, post-fold snapshots
   do not. New `budgets` counters (`callers.retired` /
@@ -138,9 +139,11 @@ versioned separately and are opaque, exact dispatch keys.
   the same workload: folded pairs are withheld as
   `p11scope:departed_links_withheld`, not joined.
 - The machine profile schema leaves the four v0.7.2-new evidence
-  fields optional, so v0.7.1 profiles and metrics validate against
-  it; the product still always emits them. The reverse is unchanged:
-  the v0.7.1 schema rejects 0.7.2 profiles.
+  fields (`pid_descendant_gaps_admitted`, `member_stop_attached`,
+  `member_stop_unattached`, `coverage_retired_slots`) optional, so
+  v0.7.1 profiles and metrics validate against it; the product still
+  always emits them. The reverse is unchanged: the v0.7.1 schema
+  rejects 0.7.2 profiles.
 - Retired counting coverage is disclosed instead of silently
   narrowing the capture: when an attached counting slot retires
   mid-capture (a `run` member exits, a scope detaches), the
@@ -152,16 +155,18 @@ versioned separately and are opaque, exact dispatch keys.
   seen mapping the provider. Each module keeps at most 8 windows;
   a retire after the module's last window closed folds into the last
   one past the cap and counts in the record's `coverage_retired_folded`.
+- Recovered scoped activations report as typed top-level `notes[]`
+  rows (`activation_deferred`, `activation_unsettled`) instead of gaps;
+  `notes_suppressed` counts notes dropped past the shared `--max-gaps`
+  bound. Notes never count toward PARTIAL.
+- Departed native retention is accounted under `budgets.native_departed`:
+  `pair_fold_memory_overflow` counts remembered witness-pair folds dropped
+  past their bound, with later revivals in the affected window filing a
+  disclosed gap instead of re-crediting.
 - Operation counts changed for length-query conventions: `wrap`,
   `encapsulate` and `wrap_authenticated` no longer count a NULL-buffer
   length query as a completed operation. Total API calls and successful
   mechanism-call claims still count both calls.
-- Observed-profile v3 requires four new evidence fields under the same
-  schema id: `pid_descendant_gaps_admitted`, `member_stop_attached`,
-  `member_stop_unattached` and `coverage_retired_slots`. Saved v0.7.1
-  profiles fail the v0.7.2 schema file; validate 0.7.2 files with the
-  0.7.2 schema files. 0.7.1 tools misread 0.7.2 inventories: departed
-  callers folded out of `callers[]`/`edges[]` read as removed or added.
 - JSON-consumer note: three `skipped[].reason` values changed names
   (`process exited mid-flight`, `scan budget exhausted` and `no unique attached loader context`, all formerly `discovery unavailable`), and
   retired counting coverage adds the `unobserved_windows` reason
@@ -271,6 +276,10 @@ versioned separately and are opaque, exact dispatch keys.
   longer drop an attached provider when processes turn over; loss in
   that turnover case is disclosed with a gap row (verified on 6.6.157,
   6.12.111 and 7.4-rc2; 7.3.1 was not re-run).
+- A scoped native-owner activation that was deferred or refused for an
+  unsettled expected image resolves to a typed `notes[]` row once the same
+  caller incarnation commits its owner, instead of leaving the cgroup capture
+  PARTIAL; an activation that never recovers stays a loss row.
 - Retiring the last Joint feed no longer hides proved key-operation
   rows or erases named loss counts: the fold carries the departing
   feed's finite counters and final authority into bounded

@@ -584,7 +584,7 @@ class ResidualGates(unittest.TestCase):
         self.assertIn("shellcheck", text)
         self.assertIn("ruff", text)
 
-    def test_caught_capture_rejection_is_located_without_publishing_its_data(self):
+    def test_caught_capture_rejection_reports_fixed_signature_without_publishing_its_data(self):
         block = ci_text().split("      - name: Release receipt summary\n", 1)[1]
         program = textwrap.dedent(
             block.split("<<'PY'\n", 1)[1].split("\n          PY\n", 1)[0]
@@ -600,6 +600,9 @@ class ResidualGates(unittest.TestCase):
                 text=True, capture_output=True, check=False,
             )
             self.assertEqual(rejected.returncode, 1)
+            self.assertEqual(
+                rejected.stderr,
+                "privacy canary failed: 1 hits in 1 files; diagnostics withheld\n")
             receipt = root / "receipt"
             receipt.mkdir()
             (receipt / "stderr.log").write_text(rejected.stderr)
@@ -615,12 +618,8 @@ class ResidualGates(unittest.TestCase):
             )
             report = json.loads(result.stdout.split("release-diagnostic: ", 1)[1])
             self.assertEqual(report["last_recorded_substage"], "canary-owned-default-metrics")
-            self.assertIn("capture-evidence-rejected", report["observed_signature_ids"])
-            locations = report["python_failure_locations"]
-            self.assertTrue(locations)
-            self.assertTrue(all(row["script"] == "check-capture-evidence.py" for row in locations))
-            source = (ROOT / "scripts/check-capture-evidence.py").read_text().splitlines()
-            self.assertTrue(any('"schema"' in source[row["line"] - 1] for row in locations))
+            self.assertIn("privacy-canary-failed", report["observed_signature_ids"])
+            self.assertEqual(report["python_failure_locations"], [])
             for forbidden in (private, str(root), "capture evidence rejected:"):
                 self.assertNotIn(forbidden, result.stdout + result.stderr + summary.read_text())
 

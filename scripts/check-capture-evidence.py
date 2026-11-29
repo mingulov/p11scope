@@ -3,7 +3,6 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 """Exact evidence oracles shared by the canonical live capture lanes."""
 
-import ast
 import copy
 import json
 import os
@@ -12,6 +11,10 @@ import sys
 import tempfile
 from collections import Counter
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.dont_write_bytecode = True
+from _canary_emit import emit_privacy_failure
 
 
 COUNTERS = (
@@ -1148,9 +1151,9 @@ def matrix_fixture_bytes_match_live():
     require(
         False,
         "matrix fixture bytes drifted at offset {} (live {} bytes, expected "
-        "{} bytes):\nlive:     {}\nexpected: {}".format(
+        "{} bytes):\nlive:     {!r}\nexpected: {!r}".format(
             at, len(live), len(expected),
-            red(live[max(0, at - 48):at + 48]), red(expected[max(0, at - 48):at + 48]),
+            live[max(0, at - 48):at + 48], expected[max(0, at - 48):at + 48],
         ),
     )
 
@@ -1256,7 +1259,7 @@ def matrix_fixture_transcription_matches_source():
             "BOUNDARY_PROVIDER_MAP": 0,
             "UNTRUSTED_TARGETS": 0,
         },
-        f"matrix fixture canary build defaults drifted: {red(config)}",
+        f"matrix fixture canary build defaults drifted: {config!r}",
     )
     # The corroboration rule needs the three exports present.
     for export in ("C_GetFunctionList", "C_GetInterfaceList", "C_GetInterface"):
@@ -1370,7 +1373,7 @@ def matrix_fixture_transcription_matches_source():
         require(key not in tables, f"matrix fixture table filled twice: {key}")
         require(
             anchors in ("0", "1"),
-            f"matrix fixture {key} anchor token is not 0/1: {red(anchors)}",
+            f"matrix fixture {key} anchor token is not 0/1: {anchors}",
         )
         tables[key] = (value(major), value(minor), anchors == "1")
     require(
@@ -1379,7 +1382,7 @@ def matrix_fixture_transcription_matches_source():
             key: (major, minor, anchors)
             for key, (major, minor, anchors, _) in MATRIX_FIXTURE_TABLES.items()
         },
-        f"matrix fixture tables drifted: {red(tables)}",
+        f"matrix fixture tables drifted: {tables!r}",
     )
     # Only the multi-interface branch publishes the thirteen rows; drop
     # the single-interface branch textually (it reuses out[0]).
@@ -1419,18 +1422,18 @@ def matrix_fixture_transcription_matches_source():
         require(name in names, f"matrix fixture interface name drifted: {name}")
         require(
             table == "0" or table.startswith("&"),
-            f"matrix fixture interface table drifted: {red(table)}",
+            f"matrix fixture interface table drifted: {table}",
         )
         parsed_rows.append(
             (names[name], None if table == "0" else table.removeprefix("&"))
         )
     require(
         sorted(rows) == list(range(13)),
-        f"matrix fixture interface rows drifted: {red(sorted(rows))}",
+        f"matrix fixture interface rows drifted: {sorted(rows)!r}",
     )
     require(
         tuple(parsed_rows) == MATRIX_FIXTURE_INTERFACES,
-        f"matrix fixture interfaces drifted: {red(parsed_rows)}",
+        f"matrix fixture interfaces drifted: {parsed_rows!r}",
     )
     # Byte-exact backstop over the fine-grained pins above: the whole
     # live file must equal pinned bytes plus reviewed patches. Anything
@@ -1951,175 +1954,6 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-# Integers below this bound render literally in diagnostics; anything wider
-# is secret-shaped and renders as a marker. The bound mirrors the privacy
-# scanner's own distinctive floor (check-canary-evidence.py): narrow values
-# collide with padding and counters and are not identifying on their own,
-# while wide values (cookies, markers, PIDs) never reach uploaded logs.
-_NARROW_INT_BOUND = 1 << 20
-
-
-def red(value):
-    """Render an untrusted capture value for diagnostics without its bytes.
-
-    Every validator message interpolates capture-derived values through this
-    helper: failure text reaches the release-body logs, which are uploaded on
-    failure, so a privacy regression must never be republished by the very
-    diagnostic that reports it. Only None/bool and narrow ints render
-    literally; every other value renders as type and shape.
-    """
-    if value is None or value is True or value is False:
-        return repr(value)
-    if isinstance(value, int):
-        if -_NARROW_INT_BOUND < value < _NARROW_INT_BOUND:
-            return repr(value)
-        return "<int>"
-    if isinstance(value, float):
-        return "<float>"
-    if isinstance(value, str):
-        return f"<str len={len(value)}>"
-    if isinstance(value, (bytes, bytearray)):
-        return f"<bytes len={len(value)}>"
-    if isinstance(value, dict):
-        return f"<dict keys={len(value)}>"
-    if isinstance(value, (list, tuple)):
-        return f"<{type(value).__name__} len={len(value)}>"
-    if isinstance(value, (set, frozenset)):
-        return f"<{type(value).__name__} len={len(value)}>"
-    return f"<{type(value).__name__}>"
-
-
-# --- Allowlisted diagnostics -------------------------------------------------
-# Values render through red() (shape only). Field *names* are output bytes
-# too: a key renders literally only when it belongs to the fixed schema
-# vocabulary of this checker (every *_KEYS/*_FIELDS constant, plus every
-# field-shaped string literal in this file). Every other key, path segment
-# or key set renders as a fixed marker or a count. As a final boundary,
-# the CLI installs allowlist streams so no token outside this file's own
-# vocabulary (plus plain counts) can reach stdout/stderr at all -- a
-# per-site miss therefore still cannot republish planted secret bytes
-# into the failure-uploaded release-body logs.
-
-_FIELD_ALLOWLIST = None
-_DIAG_VOCABULARY = None
-_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
-
-
-def _own_source_tree():
-    try:
-        return ast.parse(Path(__file__).read_text(encoding="utf-8"))
-    except Exception:
-        return None
-
-
-def _field_allowlist():
-    global _FIELD_ALLOWLIST
-    if _FIELD_ALLOWLIST is None:
-        fields = set()
-        for name, value in list(globals().items()):
-            if name.endswith(("_KEYS", "_FIELDS", "_REQUIRED")) and isinstance(
-                    value, (set, frozenset, tuple, list)):
-                fields.update(item for item in value if isinstance(item, str))
-        tree = _own_source_tree()
-        if tree is not None:
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Constant) and isinstance(node.value, str) \
-                        and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", node.value):
-                    fields.add(node.value)
-        _FIELD_ALLOWLIST = frozenset(fields)
-    return _FIELD_ALLOWLIST
-
-
-def field_name(name):
-    """An untrusted JSON key, literal only when on the fixed field list."""
-    if isinstance(name, str) and name in _field_allowlist():
-        return name
-    return "<redacted-field>"
-
-
-def key_names(keys):
-    """A key set rendered through the field allowlist, count-capped."""
-    names = [field_name(key) for key in sorted(keys, key=lambda key: str(key))]
-    if len(names) > 16:
-        names = names[:16] + [f"+{len(names) - 16} more"]
-    return "[" + ", ".join(names) + "]"
-
-
-def _diag_vocabulary():
-    global _DIAG_VOCABULARY
-    if _DIAG_VOCABULARY is None:
-        vocab = {"redacted", "unlisted", "more"}
-        tree = _own_source_tree()
-        if tree is not None:
-            docstrings = set()
-            for node in ast.walk(tree):
-                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef,
-                                     ast.AsyncFunctionDef)) and node.body \
-                        and isinstance(node.body[0], ast.Expr) \
-                        and isinstance(node.body[0].value, ast.Constant):
-                    docstrings.add(id(node.body[0].value))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Constant) and id(node) not in docstrings:
-                    if isinstance(node.value, str):
-                        vocab.update(_TOKEN_RE.findall(node.value))
-                    elif isinstance(node.value, bytes):
-                        vocab.update(_TOKEN_RE.findall(
-                            node.value.decode("utf-8", "ignore")))
-                elif isinstance(node, ast.Name):
-                    vocab.add(node.id)
-                elif isinstance(node, ast.Attribute):
-                    vocab.add(node.attr)
-                elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    vocab.add(node.name)
-                elif isinstance(node, ast.arg):
-                    vocab.add(node.arg)
-        _DIAG_VOCABULARY = frozenset(vocab)
-    return _DIAG_VOCABULARY
-
-
-def allowlisted_text(text):
-    """Final emit boundary: only vocabulary tokens and counts survive."""
-    vocab = _diag_vocabulary()
-
-    def keep(match):
-        token = match.group(0)
-        if token.isdigit() or (len(token) <= 64 and token in vocab):
-            return token
-        return "<redacted>"
-
-    return _TOKEN_RE.sub(keep, text)
-
-
-class _AllowlistStream:
-    """Line-buffering stream wrapper applying allowlisted_text to all output."""
-
-    def __init__(self, wrapped):
-        self._wrapped = wrapped
-        self._pending = ""
-
-    def write(self, text):
-        self._pending += text
-        while "\n" in self._pending:
-            line, self._pending = self._pending.split("\n", 1)
-            self._wrapped.write(allowlisted_text(line) + "\n")
-        return len(text)
-
-    def flush(self):
-        if self._pending:
-            self._wrapped.write(allowlisted_text(self._pending))
-            self._pending = ""
-        return self._wrapped.flush()
-
-    def __getattr__(self, name):
-        return getattr(self._wrapped, name)
-
-
-def install_allowlisted_streams():
-    """The single write path for everything this process prints or uploads."""
-    sys.stdout = _AllowlistStream(sys.stdout)
-    sys.stderr = _AllowlistStream(sys.stderr)
-
-
 def digest_ok(carrier):
     """A whole-file SHA-256 is present and well-formed.
 
@@ -2160,34 +1994,34 @@ def exact_active_slots_bound(evidence):
     `exact_common`, `exact_active_to_empty`), so none of them can drift out
     of agreement or skip the check.
     """
-    require(u64(evidence["slots"]), f"invalid slots: {red(evidence['slots'])}")
+    require(u64(evidence["slots"]), f"invalid slots: {evidence['slots']!r}")
     require(
         u64(evidence["active_slots"]),
-        f"invalid active_slots: {red(evidence['active_slots'])}",
+        f"invalid active_slots: {evidence['active_slots']!r}",
     )
     require(
         evidence["active_slots"] <= evidence["slots"],
-        f"active_slots ({red(evidence['active_slots'])}) exceeds allocated "
-        f"slots ({red(evidence['slots'])})",
+        f"active_slots ({evidence['active_slots']}) exceeds allocated "
+        f"slots ({evidence['slots']})",
     )
 
 
 def exact_keys(value, keys, label):
-    require(isinstance(value, dict) and set(value) == set(keys), f"{label} key set: {red(value)}")
+    require(isinstance(value, dict) and set(value) == set(keys), f"{label} key set: {value!r}")
 
 
 def uint(value, maximum, label, *, positive=False):
     require(
         isinstance(value, int) and not isinstance(value, bool)
         and (value > 0 if positive else value >= 0) and value <= maximum,
-        f"invalid {label}: {red(value)}",
+        f"invalid {label}: {value!r}",
     )
 
 
 def exact_selection_request(value, label):
     exact_keys(value, {"name", "version", "flags"}, label)
-    require(value["name"] in SELECTION_NAME_CLASSES, f"invalid {label}.name: {red(value)}")
-    require(value["version"] in SELECTION_VERSION_CLASSES, f"invalid {label}.version: {red(value)}")
+    require(value["name"] in SELECTION_NAME_CLASSES, f"invalid {label}.name: {value!r}")
+    require(value["version"] in SELECTION_VERSION_CLASSES, f"invalid {label}.version: {value!r}")
     uint(value["flags"], U64_MAX, f"{label}.flags")
 
 
@@ -2195,8 +2029,8 @@ def exact_selection_result(value, label):
     """A result's flags word is read through caller-writable memory, so only
     its finite class is published (never the raw u64)."""
     exact_keys(value, {"name", "version", "flags"}, label)
-    require(value["name"] in SELECTION_NAME_CLASSES, f"invalid {label}.name: {red(value)}")
-    require(value["version"] in SELECTION_VERSION_CLASSES, f"invalid {label}.version: {red(value)}")
+    require(value["name"] in SELECTION_NAME_CLASSES, f"invalid {label}.name: {value!r}")
+    require(value["version"] in SELECTION_VERSION_CLASSES, f"invalid {label}.version: {value!r}")
     require(
         isinstance(value["flags"], str) and value["flags"] in SELECTION_RESULT_FLAG_CLASSES,
         f"invalid {label}.flags class",
@@ -2245,25 +2079,25 @@ def exact_kernel_control(evidence):
 def exact_attach_backend(backend, mechanisms, document, *, terminal=False):
     """DR-CLASSIC-PID0: the closed backend-selection disclosure."""
     exact_keys(backend, ATTACH_BACKEND_KEYS, "attach_backend")
-    require(backend["selection"] in ATTACH_SELECTIONS, f"invalid attach selection: {red(backend)}")
+    require(backend["selection"] in ATTACH_SELECTIONS, f"invalid attach selection: {backend!r}")
     fallback = backend["fallback"]
     require(
         fallback is None or (isinstance(fallback, str) and fallback and len(fallback) <= 1024
                              and "/" not in fallback),
-        f"invalid attach fallback: {red(fallback)}",
+        f"invalid attach fallback: {fallback!r}",
     )
     require(fallback is None or backend["selection"] == "auto",
-            f"only auto falls back: {red(backend)}")
+            f"only auto falls back: {backend!r}")
     require(fallback is None or mechanisms is None or "uprobe-multi" not in mechanisms,
-            f"a fallback session attached uprobe-multi: {red(backend)} {red(mechanisms)}")
+            f"a fallback session attached uprobe-multi: {backend!r} {mechanisms!r}")
     scope_filter = backend["scope_filter"]
-    require(scope_filter in SCOPE_FILTERS, f"invalid scope filter: {red(backend)}")
+    require(scope_filter in SCOPE_FILTERS, f"invalid scope filter: {backend!r}")
     require(scope_filter != "kernel-pid+bpf" or fallback is None,
-            f"a kernel pid filter with a fallback: {red(backend)}")
+            f"a kernel pid filter with a fallback: {backend!r}")
     if not terminal:
         pid_scope = document["capture"]["scope"] == "pid"
         require((scope_filter is not None) == pid_scope,
-                f"scope filter disagrees with the capture scope: {red(backend)}")
+                f"scope filter disagrees with the capture scope: {backend!r}")
 
 
 def exact_object_capture(status):
@@ -2272,18 +2106,18 @@ def exact_object_capture(status):
     `not_enabled` reason; FULL builds report available with no reason."""
     exact_keys(status, OBJECT_CAPTURE_KEYS, "object_capture")
     require(isinstance(status["available"], bool),
-            f"invalid object capture availability: {red(status)}")
+            f"invalid object capture availability: {status!r}")
     require(status["reason"] in OBJECT_CAPTURE_REASONS,
-            f"invalid object capture reason: {red(status)}")
+            f"invalid object capture reason: {status!r}")
     require(status["available"] == (status["reason"] is None),
-            f"object capture availability disagrees with its reason: {red(status)}")
+            f"object capture availability disagrees with its reason: {status!r}")
 
 
 def exact_profile_v3_selection(document, *, terminal=False, run=False):
     """Validate the closed, bounded profile-v3 selection/privacy extension."""
     if not terminal:
-        require(document["schema"] == PROFILE_SCHEMA, red(document["schema"]))
-        require(document["lane"] == PROFILE_LANE, red(document.get("lane")))
+        require(document["schema"] == PROFILE_SCHEMA, document["schema"])
+        require(document["lane"] == PROFILE_LANE, document.get("lane"))
         # The terminal trace carries no `capture` header, so only live
         # profile documents state their selecting scope here.
         exact_capture_scope(document)
@@ -2303,55 +2137,55 @@ def exact_profile_v3_selection(document, *, terminal=False, run=False):
     exact_ring_accounting(evidence["ring_accounting"])
     exact_terminal_verdict(evidence)
     missing = PROFILE_V3_FIELDS - set(evidence)
-    require(not missing, f"missing profile-v3 evidence: {key_names(missing)}")
+    require(not missing, f"missing profile-v3 evidence: {sorted(missing)}")
     for field in (
         "learned_staged_files", "learned_event_loss", "learned_cap_skipped",
     ):
         uint(evidence[field], U64_MAX, field)
     selection = evidence["interface_selection"]
     exact_keys(selection, SELECTION_KEYS, "interface_selection")
-    require(isinstance(selection["selection_truncated"], bool), red(selection))
+    require(isinstance(selection["selection_truncated"], bool), selection)
     modules = evidence["discovery"]
 
     def module_ref(value, label):
         uint(value, U32_MAX, label)
-        require(value < len(modules), f"{label} refers to missing module: {red(value)}")
+        require(value < len(modules), f"{label} refers to missing module: {value}")
 
     providers = selection["providers"]
-    require(isinstance(providers, list) and len(providers) <= min(len(modules), 512), red(providers))
+    require(isinstance(providers, list) and len(providers) <= min(len(modules), 512), providers)
     for provider in providers:
         exact_keys(provider, {"module", "coverage"}, "selection provider")
         module_ref(provider["module"], "selection provider module")
-        require(provider["coverage"] in SELECTION_COVERAGE, red(provider))
+        require(provider["coverage"] in SELECTION_COVERAGE, provider)
     require(providers == sorted(providers, key=lambda item: item["module"]), "unsorted providers")
     require(len({item["module"] for item in providers}) == len(providers), "duplicate providers")
 
     exports = selection["standard_exports"]
-    require(isinstance(exports, list) and len(exports) <= min(len(modules), 512), red(exports))
+    require(isinstance(exports, list) and len(exports) <= min(len(modules), 512), exports)
     for export in exports:
         exact_keys(export, {"module", "status"}, "standard export")
         module_ref(export["module"], "standard export module")
-        require(export["status"] in STANDARD_EXPORT_STATUS, red(export))
+        require(export["status"] in STANDARD_EXPORT_STATUS, export)
     require(exports == sorted(exports, key=lambda item: item["module"]), "unsorted exports")
     require(len({item["module"] for item in exports}) == len(exports), "duplicate exports")
 
     surfaces = selection["inventory_surfaces"]
-    require(isinstance(surfaces, list) and len(surfaces) <= 512, red(surfaces))
+    require(isinstance(surfaces, list) and len(surfaces) <= 512, surfaces)
     expected_ordinal = Counter()
     for surface in surfaces:
         exact_keys(surface, {"module", "ordinal", "kind"}, "inventory surface")
         module_ref(surface["module"], "inventory surface module")
         uint(surface["ordinal"], U16_MAX, "inventory surface ordinal")
-        require(surface["ordinal"] == expected_ordinal[surface["module"]], red(surface))
+        require(surface["ordinal"] == expected_ordinal[surface["module"]], surface)
         expected_ordinal[surface["module"]] += 1
-        require(surface["kind"] in {"legacy", "interface"}, red(surface))
+        require(surface["kind"] in {"legacy", "interface"}, surface)
     require(
         surfaces == sorted(surfaces, key=lambda item: (item["module"], item["ordinal"])),
         "unsorted inventory surfaces",
     )
 
     tuples = selection["tuples"]
-    require(isinstance(tuples, list) and len(tuples) <= 16, red(tuples))
+    require(isinstance(tuples, list) and len(tuples) <= 16, tuples)
     for tuple_ in tuples:
         exact_keys(
             tuple_,
@@ -2363,27 +2197,27 @@ def exact_profile_v3_selection(document, *, terminal=False, run=False):
         exact_selection_request(tuple_["request"], "selection request")
         uint(tuple_["rv"], U64_MAX, "selection rv")
         uint(tuple_["count"], U64_MAX, "selection count", positive=True)
-        require(isinstance(tuple_["table_match"], bool), red(tuple_))
-        require(tuple_["authority"] in SELECTION_AUTHORITIES, red(tuple_))
+        require(isinstance(tuple_["table_match"], bool), tuple_)
+        require(tuple_["authority"] in SELECTION_AUTHORITIES, tuple_)
         matches = tuple_["inventory_matches"]
-        require(isinstance(matches, list) and len(matches) <= 16, red(matches))
+        require(isinstance(matches, list) and len(matches) <= 16, matches)
         previous = -1
         for match in matches:
             exact_keys(match, {"surface", "name_agrees", "version_agrees"}, "selection match")
             uint(match["surface"], U16_MAX, "selection match surface")
-            require(match["surface"] < len(surfaces), f"missing selection surface: {red(match)}")
-            require(surfaces[match["surface"]]["module"] == tuple_["module"], red(match))
+            require(match["surface"] < len(surfaces), f"missing selection surface: {match}")
+            require(surfaces[match["surface"]]["module"] == tuple_["module"], match)
             require(match["surface"] > previous, "duplicate or unsorted selection matches")
             previous = match["surface"]
-            require(isinstance(match["name_agrees"], bool), red(match))
-            require(isinstance(match["version_agrees"], bool), red(match))
-        require(tuple_["table_match"] == bool(matches), red(tuple_))
+            require(isinstance(match["name_agrees"], bool), match)
+            require(isinstance(match["version_agrees"], bool), match)
+        require(tuple_["table_match"] == bool(matches), tuple_)
         result = tuple_["result"]
         if result is not None:
             exact_selection_result(result, "selection result")
         if tuple_["rv"] != 0 or result is None:
-            require(not matches and not tuple_["table_match"] and tuple_["authority"] == "none", red(tuple_))
-            require(tuple_["rv"] == 0 or result is None, red(tuple_))
+            require(not matches and not tuple_["table_match"] and tuple_["authority"] == "none", tuple_)
+            require(tuple_["rv"] == 0 or result is None, tuple_)
         elif matches:
             readable = (
                 result["name"] not in {"null", "unreadable"}
@@ -2391,21 +2225,21 @@ def exact_profile_v3_selection(document, *, terminal=False, run=False):
             )
             require(
                 tuple_["authority"] == ("inventory" if readable else "none"),
-                red(tuple_),
+                tuple_,
             )
         elif tuple_["authority"] == "selection_count_only":
             # Target pins and observed ordinals authorize counts independently
             # of names, version labels and returned flag bits. A null table
             # cannot supply such an observation; an unreadable header can.
-            require(result["version"] != "null", red(tuple_))
+            require(result["version"] != "null", tuple_)
         else:
-            require(tuple_["authority"] == "none", red(tuple_))
+            require(tuple_["authority"] == "none", tuple_)
         for match in matches:
             surface = surfaces[match["surface"]]
             if surface["kind"] == "legacy" or result is None or result["name"] in {"null", "unreadable"}:
-                require(not match["name_agrees"], f"invalid name agreement: {red(match)}")
+                require(not match["name_agrees"], f"invalid name agreement: {match}")
             if result is None or result["version"] in {"null", "unreadable"}:
-                require(not match["version_agrees"], f"invalid version agreement: {red(match)}")
+                require(not match["version_agrees"], f"invalid version agreement: {match}")
     serialized_tuples = [selection_tuple_key(item) for item in tuples]
     require(serialized_tuples == sorted(serialized_tuples), "unsorted selection tuples")
     require(len(set(serialized_tuples)) == len(tuples), "duplicate selection tuples")
@@ -2414,11 +2248,11 @@ def exact_profile_v3_selection(document, *, terminal=False, run=False):
     require(
         isinstance(mechanisms, list) and mechanisms == sorted(set(mechanisms))
         and set(mechanisms) <= ATTACH_MECHANISMS,
-        f"invalid attach mechanisms: {red(mechanisms)}",
+        f"invalid attach mechanisms: {mechanisms!r}",
     )
     require(
         (not mechanisms) == (evidence["attached_probes"] == 0),
-        f"attach mechanisms disagree with attached probes: {red(mechanisms)}",
+        f"attach mechanisms disagree with attached probes: {mechanisms!r}",
     )
     exact_attach_backend(evidence["attach_backend"], mechanisms, document, terminal=terminal)
     exact_object_capture(evidence["object_capture"])
@@ -2431,8 +2265,8 @@ def exact_profile_v3_selection(document, *, terminal=False, run=False):
         uint(evidence[field], U64_MAX, field)
     require(
         evidence["pid_descendant_gaps_admitted"] <= evidence["pid_descendant_gaps"],
-        f"admitted gaps above the gap total: {red(evidence['pid_descendant_gaps_admitted'])} "
-        f"> {red(evidence['pid_descendant_gaps'])}",
+        f"admitted gaps above the gap total: {evidence['pid_descendant_gaps_admitted']} "
+        f"> {evidence['pid_descendant_gaps']}",
     )
     loss = (
         selection["selection_truncated"]
@@ -2451,7 +2285,7 @@ def exact_role_counts(description):
     exact_keys(description, {"observer_calls", "inspect_calls", "helper_calls"}, "role description")
     require(description == {
         "observer_calls": 0, "inspect_calls": 0, "helper_calls": 10,
-    }, f"observer/helper roles are reversed or widened: {red(description)}")
+    }, f"observer/helper roles are reversed or widened: {description}")
 
 
 def helper_selection_call_count():
@@ -2565,7 +2399,7 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False, histo
         wanted.add("pause_refused")
         require(
             evidence["pause_refused"] in PAUSE_REFUSALS,
-            f"invalid pause_refused: {red(evidence['pause_refused'])}",
+            f"invalid pause_refused: {evidence['pause_refused']!r}",
         )
     # The zero-snapshot terminal report: the failed read's finite name,
     # with the observation cause and an empty function table. A degraded
@@ -2576,7 +2410,7 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False, histo
         wanted.add("snapshot_failure")
         require(
             evidence["snapshot_failure"] in SNAPSHOT_FAILURES,
-            f"invalid snapshot_failure: {red(evidence['snapshot_failure'])}",
+            f"invalid snapshot_failure: {evidence['snapshot_failure']!r}",
         )
         require(
             "counter_collection" not in evidence,
@@ -2613,21 +2447,21 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False, histo
         # cleanly). Annotation only: the paired `run process tree` skip
         # carries the verdict.
         wanted.add("run_tree_handed_back")
-    require(actual == wanted, f"unexpected evidence keys: missing={key_names(wanted - actual)}, extra={key_names(actual - wanted)}")
+    require(actual == wanted, f"unexpected evidence keys: missing={sorted(wanted - actual)}, extra={sorted(actual - wanted)}")
     if not historical:
         # Historical v2-metrics documents predate active_slots (see above);
         # every current document's bound lives in one shared helper.
         exact_active_slots_bound(evidence)
         require(evidence["semantic_key_budget"] == SEMANTIC_KEY_BUDGET,
-                f"semantic_key_budget drifted: {red(evidence['semantic_key_budget'])}")
+                f"semantic_key_budget drifted: {evidence['semantic_key_budget']!r}")
         require(u64(evidence["unregistered_standard_layout_mechanisms"]),
                 f"invalid unregistered_standard_layout_mechanisms: "
-                f"{red(evidence['unregistered_standard_layout_mechanisms'])}")
+                f"{evidence['unregistered_standard_layout_mechanisms']!r}")
     if child:
         require(isinstance(evidence["child_still_running"], bool),
-                f"invalid child_still_running: {red(evidence['child_still_running'])}")
+                f"invalid child_still_running: {evidence['child_still_running']!r}")
         require(u64(evidence["run_tree_handed_back"]),
-                f"invalid run_tree_handed_back: {red(evidence['run_tree_handed_back'])}")
+                f"invalid run_tree_handed_back: {evidence['run_tree_handed_back']!r}")
 
 
 def exact_caller_reasons_overflow(value):
@@ -2637,44 +2471,44 @@ def exact_caller_reasons_overflow(value):
     publishes it only once a line folded, so both counts are positive."""
     exact_keys(value, {"folded_lines", "folded_rows"}, "caller_reasons_overflow")
     require(u64(value["folded_lines"], positive=True),
-            f"invalid caller_reasons_overflow.folded_lines: {red(value)}")
+            f"invalid caller_reasons_overflow.folded_lines: {value!r}")
     require(u64(value["folded_rows"], positive=True),
-            f"invalid caller_reasons_overflow.folded_rows: {red(value)}")
+            f"invalid caller_reasons_overflow.folded_rows: {value!r}")
 
 
 def exact_excluded_modules(value):
     """The additive --exclude-module hit list: one closed row per distinct
     excluded file (fstat identity plus the in-scope process count)."""
-    require(isinstance(value, list), f"excluded_modules must be an array: {red(value)}")
+    require(isinstance(value, list), f"excluded_modules must be an array: {value!r}")
     for row in value:
         exact_keys(row, EXCLUDED_MODULE_KEYS, "excluded_modules row")
         require(isinstance(row["path"], str) and row["path"],
-                f"invalid excluded_modules.path: {red(row)}")
-        require(u64(row["dev"]), f"invalid excluded_modules.dev: {red(row)}")
-        require(u64(row["ino"]), f"invalid excluded_modules.ino: {red(row)}")
+                f"invalid excluded_modules.path: {row!r}")
+        require(u64(row["dev"]), f"invalid excluded_modules.dev: {row!r}")
+        require(u64(row["ino"]), f"invalid excluded_modules.ino: {row!r}")
         require(u64(row["processes"], positive=True),
-                f"invalid excluded_modules.processes: {red(row)}")
+                f"invalid excluded_modules.processes: {row!r}")
 
 
 def exact_unmatched_excludes(value):
     """The additive --exclude-module miss list: operator inputs that matched
     no mapped file, in operator order."""
     require(isinstance(value, list) and all(isinstance(item, str) for item in value),
-            f"unmatched_excludes must be a string array: {red(value)}")
+            f"unmatched_excludes must be a string array: {value!r}")
 
 
 def exact_unmatched_forwarding(value):
     """The additive --forwarding-module miss list: operator inputs that
     matched no mapped file, in operator order."""
     require(isinstance(value, list) and all(isinstance(item, str) for item in value),
-            f"unmatched_forwarding must be a string array: {red(value)}")
+            f"unmatched_forwarding must be a string array: {value!r}")
 
 
 def exact_unmatched_modules(value):
     """The additive --module miss list: operator inputs that matched
     no mapped file, in operator order."""
     require(isinstance(value, list) and all(isinstance(item, str) for item in value),
-            f"unmatched_modules must be a string array: {red(value)}")
+            f"unmatched_modules must be a string array: {value!r}")
 
 
 def slot_stats_cost_bytes(slots, possible_cpus):
@@ -2706,7 +2540,7 @@ def exact_ring_accounting(accounting):
     its own inputs is a misattribution, not evidence."""
     require(
         isinstance(accounting, dict) and set(accounting) <= RING_ACCOUNTING_RINGS,
-        f"ring_accounting key set: {red(accounting)}",
+        f"ring_accounting key set: {accounting!r}",
     )
     for ring in sorted(accounting):
         account = accounting[ring]
@@ -2715,7 +2549,7 @@ def exact_ring_accounting(accounting):
             isinstance(account, dict)
             and RING_ACCOUNT_REQUIRED <= set(account)
             and set(account) <= RING_ACCOUNT_REQUIRED | RING_ACCOUNT_OPTIONAL,
-            f"{label} key set: {red(account)}",
+            f"{label} key set: {account!r}",
         )
         for key in RING_ACCOUNT_REQUIRED | RING_ACCOUNT_OPTIONAL:
             if key in account:
@@ -2723,12 +2557,12 @@ def exact_ring_accounting(accounting):
         if "still_queued" in account or "unexplained" in account:
             require(
                 "still_queued" in account and "unexplained" in account,
-                f"{label} carries a half remainder: {red(account)}",
+                f"{label} carries a half remainder: {account!r}",
             )
             require(
                 account["unexplained"]
                 == max(0, account["produced"] - account["consumed"] - account["still_queued"]),
-                f"{label} unexplained disagrees with its inputs: {red(account)}",
+                f"{label} unexplained disagrees with its inputs: {account!r}",
             )
 
 
@@ -2755,30 +2589,30 @@ def exact_slot_sizing(sizing):
     uint(stats, U64_MAX, "slot_sizing.stats_bytes")
     require(
         requested == MAX_SLOTS,
-        f"slot_sizing requested is not the compiled ceiling: {red(sizing)}",
+        f"slot_sizing requested is not the compiled ceiling: {sizing!r}",
     )
     require(
         MIN_SIZED_SLOTS <= effective < requested,
-        f"slot_sizing effective is not a trimmed ceiling: {red(sizing)}",
+        f"slot_sizing effective is not a trimmed ceiling: {sizing!r}",
     )
     require(
         budget == max(STATS_BUDGET_FLOOR_BYTES, mem // 100),
-        f"slot_sizing budget is not max(64 MiB, 1% of MemTotal): {red(sizing)}",
+        f"slot_sizing budget is not max(64 MiB, 1% of MemTotal): {sizing!r}",
     )
     require(
         stats == slot_stats_cost_bytes(effective, cpus),
-        f"slot_sizing stats cost is not the effective-count cost: {red(sizing)}",
+        f"slot_sizing stats cost is not the effective-count cost: {sizing!r}",
     )
     # Exact fit: the next slot up never fits the budget. The fitted cost
     # fits too — except at the 512 floor, which binds even when its
     # estimated cost exceeds the budget.
     require(
         slot_stats_cost_bytes(effective + 1, cpus) > budget,
-        f"slot_sizing effective is not the largest fitting count: {red(sizing)}",
+        f"slot_sizing effective is not the largest fitting count: {sizing!r}",
     )
     require(
         stats <= budget or effective == MIN_SIZED_SLOTS,
-        f"slot_sizing over-budget cost above the floor: {red(sizing)}",
+        f"slot_sizing over-budget cost above the floor: {sizing!r}",
     )
 
 
@@ -2797,18 +2631,18 @@ def exact_deep_scan_selection(selection):
     shape_covered = selection["shape_covered"]
     scan_cap = selection["scan_cap"]
     for key in DEEP_SCAN_SELECTION_KEYS:
-        require(u64(selection[key]), f"invalid deep_scan_selection.{key}: {red(selection)}")
+        require(u64(selection[key]), f"invalid deep_scan_selection.{key}: {selection!r}")
     require(
         processes > scan_cap,
-        f"an under-cap deep_scan_selection object must be omitted: {red(selection)}",
+        f"an under-cap deep_scan_selection object must be omitted: {selection!r}",
     )
     require(
         deep_scanned <= scan_cap,
-        f"deep_scan_selection deep_scanned exceeds its cap: {red(selection)}",
+        f"deep_scan_selection deep_scanned exceeds its cap: {selection!r}",
     )
     require(
         deep_scanned + shape_covered <= processes,
-        f"deep_scan_selection counts exceed its processes: {red(selection)}",
+        f"deep_scan_selection counts exceed its processes: {selection!r}",
     )
 
 
@@ -2822,16 +2656,16 @@ def exact_discovery_retry_classes(breakdown):
     cause."""
     require(
         isinstance(breakdown, dict) and bool(breakdown),
-        f"discovery_retry_classes must be a nonempty object: {red(breakdown)}",
+        f"discovery_retry_classes must be a nonempty object: {breakdown!r}",
     )
     require(
         set(breakdown) <= DISCOVERY_RETRY_CLASSES,
-        f"discovery_retry_classes labels: {red(breakdown)}",
+        f"discovery_retry_classes labels: {breakdown!r}",
     )
     for label in sorted(breakdown):
         require(
             u64(breakdown[label], positive=True),
-            f"invalid discovery_retry_classes.{label}: {red(breakdown)}",
+            f"invalid discovery_retry_classes.{label}: {breakdown!r}",
         )
 
 
@@ -2840,12 +2674,12 @@ def exact_counter_bank_gaps(gaps):
     present only when the acquisition was partial."""
     exact_keys(gaps, BANK_GAPS_KEYS, "counter bank_gaps")
     require(u64(gaps["failed_slots"]),
-            f"invalid counter bank_gaps.failed_slots: {red(gaps)}")
+            f"invalid counter bank_gaps.failed_slots: {gaps!r}")
     for flag in ("health_failed", "kernel_failed"):
         require(type(gaps[flag]) is bool,
-                f"invalid counter bank_gaps.{flag}: {red(gaps)}")
+                f"invalid counter bank_gaps.{flag}: {gaps!r}")
     require(gaps["failed_slots"] > 0 or gaps["health_failed"] or gaps["kernel_failed"],
-            f"a clean counter bank_gaps object must be omitted: {red(gaps)}")
+            f"a clean counter bank_gaps object must be omitted: {gaps!r}")
 
 
 def exact_legacy_collection(legacy):
@@ -2853,17 +2687,17 @@ def exact_legacy_collection(legacy):
     present only when the legacy read was partial."""
     exact_keys(legacy, LEGACY_COLLECTION_KEYS, "legacy_collection")
     require(u64(legacy["unread_stats"]),
-            f"invalid legacy_collection.unread_stats: {red(legacy)}")
+            f"invalid legacy_collection.unread_stats: {legacy!r}")
     require(type(legacy["rv_failed"]) is bool,
-            f"invalid legacy_collection.rv_failed: {red(legacy)}")
+            f"invalid legacy_collection.rv_failed: {legacy!r}")
     names = legacy["unknown_evidence"]
     require(isinstance(names, list) and all(isinstance(name, str) for name in names)
             and len(names) == len(set(names)) and set(names) <= set(LEGACY_UNKNOWN_CELLS),
-            f"invalid legacy_collection.unknown_evidence: {red(legacy)}")
+            f"invalid legacy_collection.unknown_evidence: {legacy!r}")
     require(names == [name for name in LEGACY_UNKNOWN_CELLS if name in set(names)],
-            f"legacy_collection.unknown_evidence must be in bit order: {red(legacy)}")
+            f"legacy_collection.unknown_evidence must be in bit order: {legacy!r}")
     require(legacy["unread_stats"] > 0 or legacy["rv_failed"] or names,
-            f"a clean legacy_collection gap object must be omitted: {red(legacy)}")
+            f"a clean legacy_collection gap object must be omitted: {legacy!r}")
 
 
 def exact_static_hint_split(split, name):
@@ -2873,11 +2707,11 @@ def exact_static_hint_split(split, name):
     with an empty subpopulation); only the shape is pinned."""
     exact_keys(split, STATIC_HINT_SPLIT_KEYS, name)
     require(split["label"] == STATIC_HINT_LABEL,
-            f"invalid {name}.label: {red(split)}")
+            f"invalid {name}.label: {split!r}")
     require(split["scope"] == STATIC_HINT_SCOPE,
-            f"invalid {name}.scope: {red(split)}")
+            f"invalid {name}.scope: {split!r}")
     for count in STATIC_HINT_COUNTS:
-        require(u64(split[count]), f"invalid {name}.{count}: {red(split)}")
+        require(u64(split[count]), f"invalid {name}.{count}: {split!r}")
 
 
 def exact_exit_mappings_split(split):
@@ -2885,56 +2719,56 @@ def exact_exit_mappings_split(split):
     kernel observation, so no label or scope rides it — exactly the
     two saturating-u64 counts."""
     exact_keys(split, EXIT_MAPPINGS_SPLIT_KEYS, "gap_exit_mappings")
-    require(u64(split["mapped"]), f"invalid gap_exit_mappings.mapped: {red(split)}")
-    require(u64(split["unknown"]), f"invalid gap_exit_mappings.unknown: {red(split)}")
+    require(u64(split["mapped"]), f"invalid gap_exit_mappings.mapped: {split!r}")
+    require(u64(split["unknown"]), f"invalid gap_exit_mappings.unknown: {split!r}")
 
 
 def exact_counter_collection(collection):
     """Derived availability of the accepted cumulative snapshot, not intent."""
     require(isinstance(collection, dict)
             and COUNTER_COLLECTION_KEYS <= set(collection) <= COUNTER_COLLECTION_KEYS | {"bank_gaps", "rv_lower_bound"},
-            f"counter_collection key set: {red(collection)}")
+            f"counter_collection key set: {collection!r}")
     require(collection["mode"] in ("counts", "timestamps", "latency"),
-            f"invalid counter mode: {red(collection)}")
+            f"invalid counter mode: {collection!r}")
     require(u64(collection["generation"]) and collection["generation"] > 0,
-            f"invalid counter generation: {red(collection)}")
+            f"invalid counter generation: {collection!r}")
     window = collection["read_window"]
     if window is not None:
         exact_keys(window, {"started_ns", "finished_ns"}, "counter read_window")
         require(u64(window["started_ns"]) and u64(window["finished_ns"])
                 and window["started_ns"] <= window["finished_ns"],
-                f"invalid counter read_window: {red(window)}")
+                f"invalid counter read_window: {window!r}")
     require(type(collection["discontinuity"]) is bool,
-            f"invalid counter discontinuity: {red(collection)}")
+            f"invalid counter discontinuity: {collection!r}")
     require(collection["status"] in ("fresh", "stale"),
-            f"invalid counter status: {red(collection)}")
+            f"invalid counter status: {collection!r}")
     failure = collection["failure"]
     require(failure is None or isinstance(failure, str) and failure in COUNTER_COLLECTION_FAILURES,
-            f"invalid counter failure: {red(collection)}")
+            f"invalid counter failure: {collection!r}")
     health = collection["health"]
     if health is not None:
         exact_keys(health, {"saturated", "contended"}, "counter health")
         require(all(type(value) is bool for value in health.values()),
-                f"invalid counter health: {red(health)}")
+                f"invalid counter health: {health!r}")
     gaps = collection.get("bank_gaps")
     if gaps is not None:
         exact_counter_bank_gaps(gaps)
     if "rv_lower_bound" in collection:
         require(collection["rv_lower_bound"] is True,
-                f"a clean counter rv_lower_bound flag must be omitted: {red(collection)}")
+                f"a clean counter rv_lower_bound flag must be omitted: {collection!r}")
     if collection["status"] == "fresh":
         if gaps is None:
             require(failure is None and health == {"saturated": False, "contended": False},
-                    f"fresh counter collection must have accepted healthy rows: {red(collection)}")
+                    f"fresh counter collection must have accepted healthy rows: {collection!r}")
         elif gaps["health_failed"]:
             require(failure is None and health is None,
-                    f"fresh counter collection with a health gap must report unknown health: {red(collection)}")
+                    f"fresh counter collection with a health gap must report unknown health: {collection!r}")
         else:
             require(failure is None and health == {"saturated": False, "contended": False},
-                    f"fresh counter collection with gaps must have accepted healthy rows: {red(collection)}")
+                    f"fresh counter collection with gaps must have accepted healthy rows: {collection!r}")
     else:
         require(failure is not None and health is None,
-                f"stale counter collection must retain a failure and unknown attempt health: {red(collection)}")
+                f"stale counter collection must retain a failure and unknown attempt health: {collection!r}")
 
 
 def exact_selected_detail(section):
@@ -2944,9 +2778,9 @@ def exact_selected_detail(section):
     refusal); the window ledger rows, lineage and brackets follow."""
     require(isinstance(section, dict), "selected_detail must be an object")
     require(set(section) <= SELECTED_DETAIL_KEYS,
-            f"unexpected selected_detail keys: {key_names(set(section) - SELECTED_DETAIL_KEYS)}")
+            f"unexpected selected_detail keys: {sorted(set(section) - SELECTED_DETAIL_KEYS)}")
     require(SELECTED_DETAIL_REQUIRED <= set(section),
-            f"missing selected_detail keys: {key_names(SELECTED_DETAIL_REQUIRED - set(section))}")
+            f"missing selected_detail keys: {sorted(SELECTED_DETAIL_REQUIRED - set(section))}")
     if "selection" in section:
         exact_selected_detail_selection(section["selection"])
     events = section["events"]
@@ -2965,129 +2799,129 @@ def exact_selected_detail_selection(selection):
     require(isinstance(selection, dict), "selected_detail selection must be an object")
     require(set(selection) <= SELECTED_DETAIL_SELECTION_KEYS,
             f"unexpected selected_detail selection keys: "
-            f"{key_names(set(selection) - SELECTED_DETAIL_SELECTION_KEYS)}")
+            f"{sorted(set(selection) - SELECTED_DETAIL_SELECTION_KEYS)}")
     require(SELECTED_DETAIL_SELECTION_REQUIRED <= set(selection),
             "selected_detail selection must name its endpoint")
     require(isinstance(selection["endpoint"], str) and selection["endpoint"],
-            f"invalid selected endpoint: {red(selection)}")
+            f"invalid selected endpoint: {selection!r}")
     require(("slot" in selection) == ("file_offset" in selection),
-            f"selected slot and file_offset arrive together: {red(selection)}")
+            f"selected slot and file_offset arrive together: {selection!r}")
     if "slot" in selection:
         uint(selection["slot"], U32_MAX, "selected_detail selection.slot")
     if "file_offset" in selection:
         require(u64(selection["file_offset"]),
-                f"invalid selected_detail selection.file_offset: {red(selection)}")
+                f"invalid selected_detail selection.file_offset: {selection!r}")
     if "names" in selection:
         names = selection["names"]
         require(isinstance(names, list) and names
                 and all(isinstance(name, str) and name for name in names),
-                f"invalid selected_detail selection.names: {red(selection)}")
+                f"invalid selected_detail selection.names: {selection!r}")
     if "refusal" in selection:
         require(selection["refusal"] in SELECTED_DETAIL_SELECTION_REFUSALS,
-                f"invalid selected_detail selection.refusal: {red(selection)}")
+                f"invalid selected_detail selection.refusal: {selection!r}")
 
 
 def exact_selected_detail_ids(row, label):
     """The stable numeric ids every ledger row carries: the u64 request
     serial plus the u32 caller/provider registry ids (never PIDs)."""
-    require(u64(row["request"]), f"invalid {label}.request: {red(row)}")
+    require(u64(row["request"]), f"invalid {label}.request: {row!r}")
     uint(row["caller"], U32_MAX, f"{label}.caller")
     uint(row["provider"], U32_MAX, f"{label}.provider")
 
 
 def exact_selected_detail_event(row):
     require(isinstance(row, dict) and isinstance(row.get("event"), str),
-            f"selected_detail event must name itself: {red(row)}")
+            f"selected_detail event must name itself: {row!r}")
     event = row["event"]
     if event in SELECTED_DETAIL_WINDOW_EVENTS:
         allowed = set(SELECTED_DETAIL_WINDOW_ROW_KEYS) | {"note"}
         require(set(row) <= allowed,
-                f"unexpected selected_detail {red(event)} keys: {key_names(set(row) - allowed)}")
+                f"unexpected selected_detail {event} keys: {sorted(set(row) - allowed)}")
         require(set(SELECTED_DETAIL_WINDOW_ROW_KEYS) <= set(row),
-                f"missing selected_detail {red(event)} keys: {red(row)}")
-        exact_selected_detail_ids(row, f"selected_detail {red(event)}")
-        require(u64(row["seq"]), f"invalid selected_detail {red(event)}.seq: {red(row)}")
+                f"missing selected_detail {event} keys: {row!r}")
+        exact_selected_detail_ids(row, f"selected_detail {event}")
+        require(u64(row["seq"]), f"invalid selected_detail {event}.seq: {row!r}")
         if "note" in row:
             require(isinstance(row["note"], str),
-                    f"invalid selected_detail {red(event)}.note: {red(row)}")
+                    f"invalid selected_detail {event}.note: {row!r}")
     elif event == "close_refused":
         exact_keys(row, SELECTED_DETAIL_CLOSE_REFUSED_KEYS, "selected_detail close_refused")
         exact_selected_detail_ids(row, "selected_detail close_refused")
-        require(u64(row["view"]), f"invalid selected_detail close_refused.view: {red(row)}")
+        require(u64(row["view"]), f"invalid selected_detail close_refused.view: {row!r}")
         require(u64(row["endpoint_offset"]),
-                f"invalid selected_detail close_refused.endpoint_offset: {red(row)}")
+                f"invalid selected_detail close_refused.endpoint_offset: {row!r}")
         require(row["refusal"] in SELECTED_DETAIL_GATE_WORDS,
-                f"invalid selected_detail close_refused.refusal: {red(row)}")
+                f"invalid selected_detail close_refused.refusal: {row!r}")
     elif event == "reserve_refused":
         exact_keys(row, SELECTED_DETAIL_RESERVE_REFUSED_KEYS, "selected_detail reserve_refused")
         exact_selected_detail_ids(row, "selected_detail reserve_refused")
         require(row["refusal"] in SELECTED_DETAIL_ADAPTER_WORDS,
-                f"invalid selected_detail reserve_refused.refusal: {red(row)}")
+                f"invalid selected_detail reserve_refused.refusal: {row!r}")
         require(row["seq"] is None or u64(row["seq"]),
-                f"invalid selected_detail reserve_refused.seq: {red(row)}")
+                f"invalid selected_detail reserve_refused.seq: {row!r}")
     elif event == "start_refused":
         exact_keys(row, SELECTED_DETAIL_START_REFUSED_KEYS, "selected_detail start_refused")
         exact_selected_detail_ids(row, "selected_detail start_refused")
         require(row["reason"] in SELECTED_DETAIL_REFUSAL_LABELS,
-                f"invalid selected_detail start_refused.reason: {red(row)}")
+                f"invalid selected_detail start_refused.reason: {row!r}")
     elif event == "promotion_outcome":
         require(row.get("outcome") in SELECTED_DETAIL_OUTCOMES,
-                f"invalid selected_detail promotion_outcome.outcome: {red(row)}")
+                f"invalid selected_detail promotion_outcome.outcome: {row!r}")
         outcome = row["outcome"]
         if outcome == "active":
             exact_keys(row, {"event", "request", "outcome", "caller", "provider"},
                        "selected_detail promotion_outcome")
             require(u64(row["request"]),
-                    f"invalid selected_detail promotion_outcome.request: {red(row)}")
+                    f"invalid selected_detail promotion_outcome.request: {row!r}")
             uint(row["caller"], U32_MAX, "selected_detail promotion_outcome.caller")
             uint(row["provider"], U32_MAX, "selected_detail promotion_outcome.provider")
         else:
             exact_keys(row, {"event", "request", "outcome", "reason"},
                        "selected_detail promotion_outcome")
             require(u64(row["request"]),
-                    f"invalid selected_detail promotion_outcome.request: {red(row)}")
+                    f"invalid selected_detail promotion_outcome.request: {row!r}")
             vocabulary = (SELECTED_DETAIL_REFUSAL_LABELS if outcome == "refused"
                           else SELECTED_DETAIL_END_LABELS)
             require(row["reason"] in vocabulary,
-                    f"invalid selected_detail promotion_outcome.reason: {red(row)}")
+                    f"invalid selected_detail promotion_outcome.reason: {row!r}")
     else:
-        raise AssertionError(f"unknown selected_detail event: {red(event)}")
+        raise AssertionError(f"unknown selected_detail event: {event!r}")
 
 
 def exact_selected_detail_mark(mark, label):
     exact_keys(mark, SELECTED_DETAIL_MARK_KEYS, label)
-    require(u64(mark["seq"]), f"invalid {label}.seq: {red(mark)}")
+    require(u64(mark["seq"]), f"invalid {label}.seq: {mark!r}")
     require(u64(mark["generation"], positive=True),
-            f"invalid {label}.generation: {red(mark)}")
+            f"invalid {label}.generation: {mark!r}")
     require(isinstance(mark["indices"], list)
             and all(isinstance(index, int) and not isinstance(index, bool)
                     and 0 <= index <= U32_MAX for index in mark["indices"]),
-            f"invalid {label}.indices: {red(mark)}")
+            f"invalid {label}.indices: {mark!r}")
     require(isinstance(mark["bank_ids"], list)
             and all(isinstance(pair, list) and len(pair) == 2
                     and all(isinstance(bank, int) and not isinstance(bank, bool)
                             and 0 <= bank <= U32_MAX for bank in pair)
                     for pair in mark["bank_ids"]),
-            f"invalid {label}.bank_ids: {red(mark)}")
+            f"invalid {label}.bank_ids: {mark!r}")
     require(mark["transaction"] is None or u64(mark["transaction"], positive=True),
-            f"invalid {label}.transaction: {red(mark)}")
+            f"invalid {label}.transaction: {mark!r}")
 
 
 def exact_selected_detail_drift(drift):
     require(isinstance(drift, dict) and drift.get("kind") in SELECTED_DETAIL_DRIFT_KINDS,
-            f"invalid selected_detail lineage.drift: {red(drift)}")
+            f"invalid selected_detail lineage.drift: {drift!r}")
     kind = drift["kind"]
     if kind == "generation":
         exact_keys(drift, {"kind", "before", "after"}, "selected_detail drift")
         require(u64(drift["before"], positive=True) and u64(drift["after"], positive=True),
-                f"invalid selected_detail drift: {red(drift)}")
+                f"invalid selected_detail drift: {drift!r}")
     elif kind == "indices":
         exact_keys(drift, {"kind", "before", "after"}, "selected_detail drift")
         for side in ("before", "after"):
             require(isinstance(drift[side], list)
                     and all(isinstance(index, int) and not isinstance(index, bool)
                             and 0 <= index <= U32_MAX for index in drift[side]),
-                    f"invalid selected_detail drift.{side}: {red(drift)}")
+                    f"invalid selected_detail drift.{side}: {drift!r}")
     elif kind == "bank_ids":
         exact_keys(drift, {"kind", "bank", "before", "after"}, "selected_detail drift")
         uint(drift["bank"], U32_MAX, "selected_detail drift.bank")
@@ -3095,51 +2929,51 @@ def exact_selected_detail_drift(drift):
             require(drift[side] is None
                     or (isinstance(drift[side], int) and not isinstance(drift[side], bool)
                         and 0 <= drift[side] <= U32_MAX),
-                    f"invalid selected_detail drift.{side}: {red(drift)}")
+                    f"invalid selected_detail drift.{side}: {drift!r}")
     else:
         exact_keys(drift, {"kind", "before", "after"}, "selected_detail drift")
         for side in ("before", "after"):
             require(drift[side] is None or u64(drift[side], positive=True),
-                    f"invalid selected_detail drift.{side}: {red(drift)}")
+                    f"invalid selected_detail drift.{side}: {drift!r}")
 
 
 def exact_selected_detail_lineage(lineage):
     exact_keys(lineage, SELECTED_DETAIL_LINEAGE_KEYS, "selected_detail lineage")
-    require(u64(lineage["request"]), f"invalid selected_detail lineage.request: {red(lineage)}")
+    require(u64(lineage["request"]), f"invalid selected_detail lineage.request: {lineage!r}")
     uint(lineage["caller"], U32_MAX, "selected_detail lineage.caller")
     uint(lineage["provider"], U32_MAX, "selected_detail lineage.provider")
-    require(u64(lineage["view"]), f"invalid selected_detail lineage.view: {red(lineage)}")
+    require(u64(lineage["view"]), f"invalid selected_detail lineage.view: {lineage!r}")
     require(u64(lineage["endpoint_offset"]),
-            f"invalid selected_detail lineage.endpoint_offset: {red(lineage)}")
+            f"invalid selected_detail lineage.endpoint_offset: {lineage!r}")
     uint(lineage["broad_original_index"], U32_MAX, "selected_detail lineage.broad_original_index")
     require(u64(lineage["broad_generation"], positive=True),
-            f"invalid selected_detail lineage.broad_generation: {red(lineage)}")
+            f"invalid selected_detail lineage.broad_generation: {lineage!r}")
     require(u64(lineage["detail_generation"]),
-            f"invalid selected_detail lineage.detail_generation: {red(lineage)}")
+            f"invalid selected_detail lineage.detail_generation: {lineage!r}")
     require(u64(lineage["broad_read_seq_before"]),
-            f"invalid selected_detail lineage.broad_read_seq_before: {red(lineage)}")
+            f"invalid selected_detail lineage.broad_read_seq_before: {lineage!r}")
     require(u64(lineage["broad_read_seq_after"]),
-            f"invalid selected_detail lineage.broad_read_seq_after: {red(lineage)}")
+            f"invalid selected_detail lineage.broad_read_seq_after: {lineage!r}")
     exact_selected_detail_mark(lineage["broad_mark_before"], "selected_detail lineage.mark_before")
     exact_selected_detail_mark(lineage["broad_mark_after"], "selected_detail lineage.mark_after")
     require(lineage["drift"] is None or isinstance(lineage["drift"], dict),
-            f"invalid selected_detail lineage.drift: {red(lineage)}")
+            f"invalid selected_detail lineage.drift: {lineage!r}")
     if lineage["drift"] is not None:
         exact_selected_detail_drift(lineage["drift"])
     require(lineage["after_read"] in SELECTED_DETAIL_AFTER_READS,
-            f"invalid selected_detail lineage.after_read: {red(lineage)}")
+            f"invalid selected_detail lineage.after_read: {lineage!r}")
 
 
 def exact_selected_detail_rv_counts(counts, label):
     """Return-value rows keyed by the canonical decimal u64 the
     collector renders (serde integer-map keys, no leading zeros);
     possibly empty, never negative."""
-    require(isinstance(counts, dict), f"invalid {label}: {red(counts)}")
+    require(isinstance(counts, dict), f"invalid {label}: {counts!r}")
     for key, value in counts.items():
         require(isinstance(key, str) and len(key) <= 20
                 and re.fullmatch(r"0|[1-9][0-9]*", key) is not None
                 and int(key) <= U64_MAX and u64(value),
-                f"invalid {label}[{key!r}]: {red(value)}")
+                f"invalid {label}[{key!r}]: {value!r}")
 
 
 def exact_selected_detail_row(row, mode, label):
@@ -3151,18 +2985,18 @@ def exact_selected_detail_row(row, mode, label):
     exact_keys(row, wanted, label)
     uint(row["slot"], U32_MAX, f"{label}.slot")
     uint(row["object"], U32_MAX, f"{label}.object")
-    require(u64(row["file_offset"]), f"invalid {label}.file_offset: {red(row)}")
+    require(u64(row["file_offset"]), f"invalid {label}.file_offset: {row!r}")
     for field in ("entered", "returned", "errors"):
-        require(u64(row[field]), f"invalid {label}.{field}: {red(row)}")
+        require(u64(row[field]), f"invalid {label}.{field}: {row!r}")
     exact_selected_detail_rv_counts(row["rv_counts"], f"{label}.rv_counts")
     if mode in ("timestamps", "latency"):
-        require(u64(row["total_ns"]), f"invalid {label}.total_ns: {red(row)}")
-        require(u64(row["max_ns"]), f"invalid {label}.max_ns: {red(row)}")
+        require(u64(row["total_ns"]), f"invalid {label}.total_ns: {row!r}")
+        require(u64(row["max_ns"]), f"invalid {label}.max_ns: {row!r}")
     if mode == "latency":
         require(isinstance(row["buckets"], list)
                 and len(row["buckets"]) == SELECTED_DETAIL_LATENCY_BUCKETS
                 and all(u64(bucket) for bucket in row["buckets"]),
-                f"invalid {label}.buckets: {red(row)}")
+                f"invalid {label}.buckets: {row!r}")
 
 
 def exact_selected_detail_bracket(fragment, *, detail):
@@ -3172,19 +3006,19 @@ def exact_selected_detail_bracket(fragment, *, detail):
     exact_keys(fragment, keys, "selected_detail detail" if detail else "selected_detail aggregate")
     label = "selected_detail detail" if detail else "selected_detail aggregate"
     require(fragment["scope"] == ("detail" if detail else "broad"),
-            f"invalid {label}.scope: {red(fragment)}")
-    require(fragment["unit"] == "calls", f"invalid {label}.unit: {red(fragment)}")
+            f"invalid {label}.scope: {fragment!r}")
+    require(fragment["unit"] == "calls", f"invalid {label}.unit: {fragment!r}")
     require(fragment["mode"] in SELECTED_DETAIL_MODES,
-            f"invalid {label}.mode: {red(fragment)}")
+            f"invalid {label}.mode: {fragment!r}")
     if detail:
         require(u64(fragment["detail_generation"]),
-                f"invalid {label}.detail_generation: {red(fragment)}")
+                f"invalid {label}.detail_generation: {fragment!r}")
     else:
-        require(u64(fragment["seq_before"]), f"invalid {label}.seq_before: {red(fragment)}")
-        require(u64(fragment["seq_after"]), f"invalid {label}.seq_after: {red(fragment)}")
+        require(u64(fragment["seq_before"]), f"invalid {label}.seq_before: {fragment!r}")
+        require(u64(fragment["seq_after"]), f"invalid {label}.seq_after: {fragment!r}")
     require(type(fragment["mode_mixed"]) is bool,
-            f"invalid {label}.mode_mixed: {red(fragment)}")
-    require(isinstance(fragment["rows"], list), f"invalid {label}.rows: {red(fragment)}")
+            f"invalid {label}.mode_mixed: {fragment!r}")
+    require(isinstance(fragment["rows"], list), f"invalid {label}.rows: {fragment!r}")
     for row in fragment["rows"]:
         exact_selected_detail_row(row, fragment["mode"], f"{label}.row")
 
@@ -3276,12 +3110,10 @@ def exact_capture_scope(document):
 
 
 def exact_metrics_schema(document, *, run=False):
-    require(document["schema"] == METRICS_SCHEMA, red(document["schema"]))
-    require(document["lane"] == METRICS_LANE, red(document.get("lane")))
-    require(document["capture"]["mode"] == "metrics",
-            f"capture mode must be metrics: {red(document['capture'])}")
-    require(document["capture"]["privacy_mode"] == "aggregate-only",
-            f"capture privacy_mode must be aggregate-only: {red(document['capture'])}")
+    require(document["schema"] == METRICS_SCHEMA, document["schema"])
+    require(document["lane"] == METRICS_LANE, document.get("lane"))
+    require(document["capture"]["mode"] == "metrics", document["capture"])
+    require(document["capture"]["privacy_mode"] == "aggregate-only", document["capture"])
     exact_capture_scope(document)
     exact_evidence_keys(document["evidence"], profile=False, child=run)
     exact_counter_function_timing(document)
@@ -3350,11 +3182,9 @@ def exact_metrics_gap_counts(evidence, *, run=False):
 
 def exact_historical_metrics_schema(document, *, run=False):
     """Validate a retained v2-metrics document without accepting v3 fields."""
-    require(document["schema"] == HISTORICAL_METRICS_SCHEMA, red(document["schema"]))
-    require(document["capture"]["mode"] == "metrics",
-            f"capture mode must be metrics: {red(document['capture'])}")
-    require(document["capture"]["privacy_mode"] == "aggregate-only",
-            f"capture privacy_mode must be aggregate-only: {red(document['capture'])}")
+    require(document["schema"] == HISTORICAL_METRICS_SCHEMA, document["schema"])
+    require(document["capture"]["mode"] == "metrics", document["capture"])
+    require(document["capture"]["privacy_mode"] == "aggregate-only", document["capture"])
     exact_evidence_keys(
         document["evidence"], profile=False, child=run, historical=True
     )
@@ -3372,51 +3202,51 @@ def exact_scheduling_evidence(evidence):
     actual = set(scheduling)
     require(
         actual == SCHEDULING_KEYS,
-        f"unexpected scheduling keys: missing={key_names(SCHEDULING_KEYS - actual)}, "
-        f"extra={key_names(actual - SCHEDULING_KEYS)}",
+        f"unexpected scheduling keys: missing={sorted(SCHEDULING_KEYS - actual)}, "
+        f"extra={sorted(actual - SCHEDULING_KEYS)}",
     )
     for name in SCHEDULING_U64_KEYS:
-        require(u64(scheduling[name]), f"scheduling.{name}: invalid counter {red(scheduling[name])}")
+        require(u64(scheduling[name]), f"scheduling.{name}: invalid counter {scheduling[name]!r}")
     require(
         scheduling["terminal_drain_bound"] == SCHEDULING_TERMINAL_DRAIN_BOUND,
         f"scheduling.terminal_drain_bound: want {SCHEDULING_TERMINAL_DRAIN_BOUND}, "
-        f"got {red(scheduling['terminal_drain_bound'])}",
+        f"got {scheduling['terminal_drain_bound']}",
     )
     require(
         scheduling["terminal_drain_truncated"] is False
         or scheduling["terminal_drain_truncated"] is True,
         f"scheduling.terminal_drain_truncated: invalid bool "
-        f"{red(scheduling['terminal_drain_truncated'])}",
+        f"{scheduling['terminal_drain_truncated']!r}",
     )
     require(
         scheduling["sink_policy"] == SCHEDULING_SINK_POLICY,
         f"scheduling.sink_policy: want {SCHEDULING_SINK_POLICY!r}, "
-        f"got {red(scheduling['sink_policy'])}",
+        f"got {scheduling['sink_policy']!r}",
     )
     phases = scheduling["phase_ms"]
     require(isinstance(phases, dict), "scheduling.phase_ms must be an object")
     require(
         set(phases) == set(SCHEDULING_PHASE_KEYS),
-        f"unexpected phase_ms keys: {key_names(phases)}",
+        f"unexpected phase_ms keys: {sorted(phases)}",
     )
     for name in SCHEDULING_PHASE_KEYS:
-        require(u64(phases[name]), f"scheduling.phase_ms.{name}: invalid counter {red(phases[name])}")
+        require(u64(phases[name]), f"scheduling.phase_ms.{name}: invalid counter {phases[name]!r}")
     stamps = scheduling["phase_mono_ns"]
     require(isinstance(stamps, dict), "scheduling.phase_mono_ns must be an object")
     require(
         set(stamps) == set(SCHEDULING_PHASE_TS_KEYS),
-        f"unexpected phase_mono_ns keys: {key_names(stamps)}",
+        f"unexpected phase_mono_ns keys: {sorted(stamps)}",
     )
     for name in SCHEDULING_PHASE_TS_KEYS[:3]:
         value = stamps[name]
         require(
             value is None or u64(value),
-            f"scheduling.phase_mono_ns.{name}: invalid stamp {red(value)}",
+            f"scheduling.phase_mono_ns.{name}: invalid stamp {value!r}",
         )
     require(
         stamps["loop_end_reason"] in SCHEDULING_LOOP_END_REASONS,
         f"scheduling.phase_mono_ns.loop_end_reason: invalid reason "
-        f"{red(stamps['loop_end_reason'])}",
+        f"{stamps['loop_end_reason']!r}",
     )
     # Identities: present stamps are nondecreasing (attach, then loop
     # start, then loop end), and the reason agrees with whether the loop
@@ -3426,13 +3256,13 @@ def exact_scheduling_evidence(evidence):
     require(
         present == sorted(present),
         f"scheduling.phase_mono_ns: stamps out of order "
-        f"{red([stamps[name] for name in SCHEDULING_PHASE_TS_KEYS[:3]])}",
+        f"{[stamps[name] for name in SCHEDULING_PHASE_TS_KEYS[:3]]!r}",
     )
     require(
         (stamps["loop_end_mono_ns"] is None)
         == (stamps["loop_end_reason"] == "unstarted"),
-        f"scheduling.phase_mono_ns: loop_end {red(stamps['loop_end_mono_ns'])} "
-        f"disagrees with reason {red(stamps['loop_end_reason'])}",
+        f"scheduling.phase_mono_ns: loop_end {stamps['loop_end_mono_ns']!r} "
+        f"disagrees with reason {stamps['loop_end_reason']!r}",
     )
     exact_scheduling_stage_timing(scheduling)
     exact_scheduling_gap_distribution(scheduling)
@@ -3441,15 +3271,15 @@ def exact_scheduling_evidence(evidence):
     event_split = scheduling["capture_event_loss"] + scheduling["detach_event_loss"]
     require(
         event_split == evidence["event_loss"],
-        f"scheduling event split {red(event_split)} != event_loss {red(evidence['event_loss'])}",
+        f"scheduling event split {event_split} != event_loss {evidence['event_loss']}",
     )
     discovery_split = (
         scheduling["capture_discovery_loss"] + scheduling["detach_discovery_loss"]
     )
     require(
         discovery_split == evidence["discovery_ring_loss"],
-        f"scheduling discovery split {red(discovery_split)} != discovery_ring_loss "
-        f"{red(evidence['discovery_ring_loss'])}",
+        f"scheduling discovery split {discovery_split} != discovery_ring_loss "
+        f"{evidence['discovery_ring_loss']}",
     )
 
 
@@ -3466,42 +3296,42 @@ def exact_scheduling_stage_timing(scheduling):
         require(isinstance(stages, dict), f"scheduling.{name} must be an object")
         require(
             set(stages) == set(SCHEDULING_STAGE_KEYS),
-            f"unexpected {name} keys: {key_names(stages)}",
+            f"unexpected {name} keys: {sorted(stages)}",
         )
         for key in SCHEDULING_STAGE_KEYS:
             require(
                 u64(stages[key]),
-                f"scheduling.{name}.{key}: invalid counter {red(stages[key])}",
+                f"scheduling.{name}.{key}: invalid counter {stages[key]!r}",
             )
     longest = scheduling["longest_op"]
     require(isinstance(longest, dict), "scheduling.longest_op must be an object")
     require(
         set(longest) == set(SCHEDULING_LONGEST_OP_KEYS),
-        f"unexpected longest_op keys: {key_names(longest)}",
+        f"unexpected longest_op keys: {sorted(longest)}",
     )
     require(
         longest["stage"] is None or longest["stage"] in SCHEDULING_STAGE_KEYS,
-        f"scheduling.longest_op.stage: invalid stage {red(longest['stage'])}",
+        f"scheduling.longest_op.stage: invalid stage {longest['stage']!r}",
     )
     require(
         longest["op"] is None
         or (isinstance(longest["op"], str) and longest["op"] != ""),
-        f"scheduling.longest_op.op: invalid op {red(longest['op'])}",
+        f"scheduling.longest_op.op: invalid op {longest['op']!r}",
     )
     require(
         longest["duration_ms"] is None or u64(longest["duration_ms"]),
         f"scheduling.longest_op.duration_ms: invalid duration "
-        f"{red(longest['duration_ms'])}",
+        f"{longest['duration_ms']!r}",
     )
     nulls = sum(1 for key in SCHEDULING_LONGEST_OP_KEYS if longest[key] is None)
     require(
         nulls in (0, 3),
-        f"scheduling.longest_op: null and present fields mix {red(longest)}",
+        f"scheduling.longest_op: null and present fields mix {longest!r}",
     )
     if nulls == 0:
         require(
             scheduling["stage_invocations"][longest["stage"]] > 0,
-            f"scheduling.longest_op: stage {red(longest['stage'])} claims a span "
+            f"scheduling.longest_op: stage {longest['stage']!r} claims a span "
             f"but has no invocations",
         )
 
@@ -3518,31 +3348,31 @@ def exact_scheduling_gap_distribution(scheduling):
     require(isinstance(gaps, dict), "scheduling.inter_drain_gap must be an object")
     require(
         set(gaps) == set(SCHEDULING_GAP_KEYS),
-        f"unexpected inter_drain_gap keys: {key_names(gaps)}",
+        f"unexpected inter_drain_gap keys: {sorted(gaps)}",
     )
     require(u64(gaps["samples"]), f"scheduling.inter_drain_gap.samples: invalid "
-            f"counter {red(gaps['samples'])}")
+            f"counter {gaps['samples']!r}")
     for key in SCHEDULING_GAP_KEYS[1:]:
         require(
             gaps[key] is None or u64(gaps[key]),
-            f"scheduling.inter_drain_gap.{key}: invalid quantile {red(gaps[key])}",
+            f"scheduling.inter_drain_gap.{key}: invalid quantile {gaps[key]!r}",
         )
     if gaps["samples"] == 0:
         require(
             all(gaps[key] is None for key in SCHEDULING_GAP_KEYS[1:]),
-            f"scheduling.inter_drain_gap: no samples but quantiles present {red(gaps)}",
+            f"scheduling.inter_drain_gap: no samples but quantiles present {gaps!r}",
         )
     else:
         require(
             gaps["max_ms"] == scheduling["max_inter_drain_gap_ms"],
-            f"scheduling.inter_drain_gap.max_ms {red(gaps['max_ms'])} != "
-            f"max_inter_drain_gap_ms {red(scheduling['max_inter_drain_gap_ms'])}",
+            f"scheduling.inter_drain_gap.max_ms {gaps['max_ms']} != "
+            f"max_inter_drain_gap_ms {scheduling['max_inter_drain_gap_ms']}",
         )
         if gaps["p50_ms"] is not None and gaps["p99_ms"] is not None:
             require(
                 gaps["p50_ms"] <= gaps["p99_ms"],
-                f"scheduling.inter_drain_gap: p50 {red(gaps['p50_ms'])} > "
-                f"p99 {red(gaps['p99_ms'])}",
+                f"scheduling.inter_drain_gap: p50 {gaps['p50_ms']} > "
+                f"p99 {gaps['p99_ms']}",
             )
 
 
@@ -3555,17 +3385,17 @@ def exact_scheduling_newcomer_queue(scheduling):
     require(
         set(queue)
         == set(SCHEDULING_NEWCOMER_U64_KEYS) | set(SCHEDULING_NEWCOMER_NULLABLE_KEYS),
-        f"unexpected newcomer_queue keys: {key_names(queue)}",
+        f"unexpected newcomer_queue keys: {sorted(queue)}",
     )
     for key in SCHEDULING_NEWCOMER_U64_KEYS:
         require(
             u64(queue[key]),
-            f"scheduling.newcomer_queue.{key}: invalid counter {red(queue[key])}",
+            f"scheduling.newcomer_queue.{key}: invalid counter {queue[key]!r}",
         )
     for key in SCHEDULING_NEWCOMER_NULLABLE_KEYS:
         require(
             queue[key] is None or u64(queue[key]),
-            f"scheduling.newcomer_queue.{key}: invalid age {red(queue[key])}",
+            f"scheduling.newcomer_queue.{key}: invalid age {queue[key]!r}",
         )
 
 
@@ -3578,13 +3408,13 @@ def exact_scheduling_resource(scheduling):
     require(isinstance(resource, dict), "scheduling.resource must be an object")
     require(
         set(resource) == set(SCHEDULING_RESOURCE_KEYS),
-        f"unexpected resource keys: {key_names(resource)}",
+        f"unexpected resource keys: {sorted(resource)}",
     )
     require(u64(resource["samples"]), f"scheduling.resource.samples: invalid "
-            f"counter {red(resource['samples'])}")
+            f"counter {resource['samples']!r}")
     require(
         resource["max_rss_kb"] is None or u64(resource["max_rss_kb"]),
-        f"scheduling.resource.max_rss_kb: invalid rss {red(resource['max_rss_kb'])}",
+        f"scheduling.resource.max_rss_kb: invalid rss {resource['max_rss_kb']!r}",
     )
     for name in SCHEDULING_RESOURCE_KEYS[2:]:
         sample = resource[name]
@@ -3594,19 +3424,19 @@ def exact_scheduling_resource(scheduling):
         )
         require(
             set(sample) == set(SCHEDULING_RESOURCE_SAMPLE_KEYS),
-            f"unexpected resource.{name} keys: {key_names(sample)}",
+            f"unexpected resource.{name} keys: {sorted(sample)}",
         )
         for key in SCHEDULING_RESOURCE_SAMPLE_KEYS:
             require(
                 sample[key] is None or u64(sample[key]),
-                f"scheduling.resource.{name}.{key}: invalid sample {red(sample[key])}",
+                f"scheduling.resource.{name}.{key}: invalid sample {sample[key]!r}",
             )
 
 
 def exact_task_uprobe_link_losses(evidence):
     """The live v3 schemas make task-uprobe loss a typed completeness gate."""
     value = evidence["task_uprobe_link_losses"]
-    require(u64(value), f"invalid task_uprobe_link_losses: {red(value)}")
+    require(u64(value), f"invalid task_uprobe_link_losses: {value!r}")
     if value != 0:
         require(
             evidence["completeness"] != "COMPLETE",
@@ -3666,7 +3496,7 @@ def expected_gap_classes(evidence):
     profile = "interface_selection" in evidence
     scheduling = evidence["scheduling"]
     stdout_data_sink = evidence["gap_classes"]["stdout_data_sink"]
-    require(isinstance(stdout_data_sink, bool), f"invalid stdout_data_sink: {red(stdout_data_sink)}")
+    require(isinstance(stdout_data_sink, bool), f"invalid stdout_data_sink: {stdout_data_sink!r}")
     gates = {
         "observation": [
             ("discovery", not evidence["discovery"]),
@@ -3800,16 +3630,16 @@ def expected_verdict_detail(classes):
 def exact_verdict_classes(evidence):
     """Refuse any document whose verdict disagrees with its own counters."""
     for key in ("semantic_unverified_slots", "unprotected_live_windows", "module_unresolved_slots"):
-        require(u64(evidence[key]), f"invalid {key}: {red(evidence[key])}")
+        require(u64(evidence[key]), f"invalid {key}: {evidence[key]!r}")
     classes = evidence["gap_classes"]
-    require(isinstance(classes, dict), f"invalid gap_classes: {red(classes)}")
+    require(isinstance(classes, dict), f"invalid gap_classes: {classes!r}")
     exact_keys(classes, GAP_CLASS_KEYS, "gap_classes")
     expected = expected_gap_classes(evidence)
-    require(classes == expected, f"gap_classes disagree with the counters: want {red(expected)}, got {red(classes)}")
+    require(classes == expected, f"gap_classes disagree with the counters: want {expected}, got {classes}")
     detail = expected_verdict_detail(expected)
     require(
         evidence["verdict_detail"] == detail,
-        f"verdict_detail disagrees with the counters: want {red(detail)}, got {red(evidence['verdict_detail'])}",
+        f"verdict_detail disagrees with the counters: want {detail!r}, got {evidence['verdict_detail']!r}",
     )
     if detail in ("concrete_gap", "attribution_only"):
         require(evidence["completeness"] == "PARTIAL", f"{detail} cannot be COMPLETE")
@@ -3848,19 +3678,19 @@ def exact_stop_quiescence(evidence):
     """SG-T7B: `drain_proven` may only come from a proven quiescence with
     neither post-Q flag set; a post-Q flag only exists after a proven Q."""
     stop = evidence["stop_quiescence"]
-    require(isinstance(stop, dict), f"invalid stop_quiescence: {red(stop)}")
+    require(isinstance(stop, dict), f"invalid stop_quiescence: {stop!r}")
     exact_keys(stop, STOP_QUIESCENCE_KEYS, "stop_quiescence")
-    require(stop["state"] in STOP_QUIESCENCE_STATES, f"invalid stop_quiescence.state: {red(stop)}")
+    require(stop["state"] in STOP_QUIESCENCE_STATES, f"invalid stop_quiescence.state: {stop!r}")
     for flag in ("post_q_events", "post_q_discovery"):
-        require(stop[flag] is True or stop[flag] is False, f"invalid stop_quiescence.{flag}: {red(stop)}")
+        require(stop[flag] is True or stop[flag] is False, f"invalid stop_quiescence.{flag}: {stop!r}")
         require(
             not stop[flag] or stop["state"] == "proven",
-            f"stop_quiescence.{flag} without a proven quiescence: {red(stop)}",
+            f"stop_quiescence.{flag} without a proven quiescence: {stop!r}",
         )
     if evidence["drain_proven"] is True:
         require(
             stop["state"] == "proven" and not stop["post_q_events"] and not stop["post_q_discovery"],
-            f"drain_proven needs a proven quiescence with no post-Q record: {red(stop)}",
+            f"drain_proven needs a proven quiescence with no post-Q record: {stop!r}",
         )
 
 
@@ -3876,26 +3706,26 @@ def exact_terminal_verdict(evidence):
     """
     require(
         evidence["completeness"] in {"COMPLETE", "PARTIAL"},
-        f"invalid completeness: {red(evidence['completeness'])}",
+        f"invalid completeness: {evidence['completeness']!r}",
     )
     require(
         evidence["drain_proven"] is True or evidence["drain_proven"] is False,
-        f"invalid drain_proven: {red(evidence['drain_proven'])}",
+        f"invalid drain_proven: {evidence['drain_proven']!r}",
     )
     detail = evidence["verdict_detail"]
-    require(detail in VERDICT_DETAILS, f"invalid verdict_detail: {red(detail)}")
+    require(detail in VERDICT_DETAILS, f"invalid verdict_detail: {detail!r}")
     exact_stop_quiescence(evidence)
     exact_verdict_classes(evidence)
     require(
         evidence["completeness"] == expected_terminal_completeness(evidence),
-        f"completeness disagrees with the sealed verdict: {red(evidence['completeness'])}",
+        f"completeness disagrees with the sealed verdict: {evidence['completeness']!r}",
     )
     if evidence["completeness"] == "COMPLETE":
         require(
             evidence["drain_proven"] is True,
             "COMPLETE requires a proven terminal drain",
         )
-        require(detail == "clean_proven", f"COMPLETE needs clean_proven: {red(detail)}")
+        require(detail == "clean_proven", f"COMPLETE needs clean_proven: {detail!r}")
     elif detail == "clean_but_unproven":
         require(
             evidence["drain_proven"] is False,
@@ -3906,11 +3736,11 @@ def exact_terminal_verdict(evidence):
         exact_keys(override, {"flag", "reason"}, "uretprobe_override")
         require(
             override["flag"] == URETPROBE_OVERRIDE_FLAG,
-            f"invalid uretprobe_override.flag: {red(override)}",
+            f"invalid uretprobe_override.flag: {override!r}",
         )
         require(
             isinstance(override["reason"], str) and override["reason"],
-            f"invalid uretprobe_override.reason: {red(override)}",
+            f"invalid uretprobe_override.reason: {override!r}",
         )
     pidns = evidence["pid_namespace"]
     exact_keys(pidns, PID_NAMESPACE_KEYS, "pid_namespace")
@@ -3918,12 +3748,12 @@ def exact_terminal_verdict(evidence):
         pidns["observer"] in PID_NAMESPACE_OBSERVERS
         and pidns["kernel_pids"] == "initial"
         and pidns["proc_pids"] in PID_NAMESPACE_PROC_PIDS,
-        f"invalid pid_namespace: {red(pidns)}",
+        f"invalid pid_namespace: {pidns!r}",
     )
     pid = evidence["handoff_child_pid"]
     require(
         pid is None or (u64(pid) and 0 < pid <= U32_MAX),
-        f"invalid handoff_child_pid: {red(pid)}",
+        f"invalid handoff_child_pid: {pid!r}",
     )
     if "child_still_running" in evidence:
         require(
@@ -3933,20 +3763,20 @@ def exact_terminal_verdict(evidence):
     else:
         require(pid is None, "handoff PID outside the run lane")
     env = evidence["p11scope_env"]
-    require(isinstance(env, list), f"p11scope_env must be a list: {red(env)}")
+    require(isinstance(env, list), f"p11scope_env must be a list: {env!r}")
     seen = set()
     for item in env:
         exact_keys(item, {"name", "effect", "value"}, "p11scope_env item")
-        require(item["name"] in P11SCOPE_ENV_VARS, f"unknown env switch: {red(item)}")
-        require(item["name"] not in seen, f"duplicate env switch: {red(item)}")
+        require(item["name"] in P11SCOPE_ENV_VARS, f"unknown env switch: {item!r}")
+        require(item["name"] not in seen, f"duplicate env switch: {item!r}")
         seen.add(item["name"])
         require(
             isinstance(item["effect"], str) and item["effect"],
-            f"invalid env effect: {red(item)}",
+            f"invalid env effect: {item!r}",
         )
         require(
             item["value"] is None or isinstance(item["value"], str),
-            f"invalid env value: {red(item)}",
+            f"invalid env value: {item!r}",
         )
 
 
@@ -3955,18 +3785,18 @@ def exact_identity(carrier):
         isinstance(carrier["dev"], list)
         and len(carrier["dev"]) == 2
         and all(u64(part) for part in carrier["dev"]),
-        f"invalid object device: {red(carrier)}",
+        f"invalid object device: {carrier}",
     )
-    require(u64(carrier["ino"], positive=True), f"invalid object inode: {red(carrier)}")
-    require(digest_ok(carrier), f"invalid object digest: {red(carrier)}")
+    require(u64(carrier["ino"], positive=True), f"invalid object inode: {carrier}")
+    require(digest_ok(carrier), f"invalid object digest: {carrier}")
     require(
         "build_id" not in carrier or build_id_ok(carrier["build_id"]),
-        f"invalid object build ID: {red(carrier)}",
+        f"invalid object build ID: {carrier}",
     )
 
 
 def exact_full_identity(carrier):
-    require("build_id" in carrier, f"full identity omits build ID: {red(carrier)}")
+    require("build_id" in carrier, f"full identity omits build ID: {carrier}")
     exact_identity(carrier)
 
 
@@ -3989,28 +3819,28 @@ def exact_module_row_identity(module, row=None):
         return
     require(
         "prearm" in (row.get("sources") or []),
-        f"digest-less non-prearm module row: {red(module)}",
+        f"digest-less non-prearm module row: {module}",
     )
     reasons = {skip["reason"] for skip in row.get("skipped", [])}
     require(
         reasons & MINIMAL_ROW_GAP_REASONS,
-        f"digest-less module row without a minimal-row gap: {red(module)}",
+        f"digest-less module row without a minimal-row gap: {module}",
     )
-    require("build_id" in module, f"full identity omits build ID: {red(module)}")
+    require("build_id" in module, f"full identity omits build ID: {module}")
     require(
         isinstance(module["dev"], list)
         and len(module["dev"]) == 2
         and all(u64(part) for part in module["dev"]),
-        f"invalid object device: {red(module)}",
+        f"invalid object device: {module}",
     )
-    require(u64(module["ino"], positive=True), f"invalid object inode: {red(module)}")
-    require(build_id_ok(module["build_id"]), f"invalid object build ID: {red(module)}")
+    require(u64(module["ino"], positive=True), f"invalid object inode: {module}")
+    require(build_id_ok(module["build_id"]), f"invalid object build ID: {module}")
 
 
 def exact_sources(carrier):
     require(
         carrier["sources"] in ALLOWED_SOURCE_ARRAYS,
-        f"invalid discovery sources: {red(carrier)}",
+        f"invalid discovery sources: {carrier}",
     )
 
 
@@ -4058,35 +3888,35 @@ def exact_prearm_keys(module):
             isinstance(watch, dict)
             and {"since_ns", "state"} <= set(watch)
             and set(watch) <= WATCH_KEYS,
-            f"invalid watch keys: {red(module)}",
+            f"invalid watch keys: {module}",
         )
         require(
             watch["state"] in ALLOWED_WATCH_STATES,
-            f"invalid watch state: {red(module)}",
+            f"invalid watch state: {module}",
         )
         require(
             watch["since_ns"] is None or u64(watch["since_ns"]),
-            f"invalid watch since_ns: {red(module)}",
+            f"invalid watch since_ns: {module}",
         )
         if "until_ns" in watch:
-            require(u64(watch["until_ns"]), f"invalid watch until_ns: {red(module)}")
+            require(u64(watch["until_ns"]), f"invalid watch until_ns: {module}")
         if "ended_by" in watch:
             require(
                 watch["ended_by"] in ALLOWED_WATCH_ENDS,
-                f"invalid watch ended_by: {red(module)}",
+                f"invalid watch ended_by: {module}",
             )
         if "changed" in watch:
             changed = watch["changed"]
             require(
                 isinstance(changed, dict) and set(changed) == WATCH_CHANGED_KEYS,
-                f"invalid watch changed keys: {red(module)}",
+                f"invalid watch changed keys: {module}",
             )
             require(
                 u64(changed["last_ok_ns"])
                 and u64(changed["detected_ns"])
                 and u64(changed["previous_ino"])
                 and changed["last_ok_ns"] <= changed["detected_ns"],
-                f"invalid watch changed bracket: {red(module)}",
+                f"invalid watch changed bracket: {module}",
             )
         # Interval ordering and state/end coherence. The legitimate
         # clock-unknown end (`ended` + `attached`, no stamps) stays valid:
@@ -4096,57 +3926,57 @@ def exact_prearm_keys(module):
         state = watch["state"]
         ended_by = watch.get("ended_by")
         if since is not None and until is not None:
-            require(since <= until, f"invalid watch interval: {red(module)}")
+            require(since <= until, f"invalid watch interval: {module}")
         if state in ("armed", "armed_idle"):
-            require(since is not None, f"invalid watch arm: {red(module)}")
+            require(since is not None, f"invalid watch arm: {module}")
         if state in ("pinned_unarmed", "unavailable"):
-            require(since is None, f"invalid watch arm: {red(module)}")
+            require(since is None, f"invalid watch arm: {module}")
         if state == "ended":
-            require(ended_by is not None, f"invalid watch end: {red(module)}")
+            require(ended_by is not None, f"invalid watch end: {module}")
         if ended_by is not None:
             require(
                 state in ("ended", "armed_idle"),
-                f"invalid watch end: {red(module)}",
+                f"invalid watch end: {module}",
             )
         if state == "armed_idle" and ended_by is not None:
             require(
                 ended_by in ("scope_end", "stop"),
-                f"invalid watch end: {red(module)}",
+                f"invalid watch end: {module}",
             )
         if until is not None:
-            require(ended_by is not None, f"invalid watch end: {red(module)}")
+            require(ended_by is not None, f"invalid watch end: {module}")
         if "changed" in watch:
             require(
                 state == "ended" and ended_by == "object_changed",
-                f"invalid watch changed: {red(module)}",
+                f"invalid watch changed: {module}",
             )
     if "attached_at_ns" in module:
         attached = module["attached_at_ns"]
         require(
             attached is None or u64(attached),
-            f"invalid attached_at_ns: {red(module)}",
+            f"invalid attached_at_ns: {module}",
         )
     if "first_attached_at_ns" in module:
         first = module["first_attached_at_ns"]
-        require(u64(first), f"invalid first_attached_at_ns: {red(module)}")
+        require(u64(first), f"invalid first_attached_at_ns: {module}")
         # A replacement attach that failed after the first complete attach
         # leaves the current instant null; a known one never precedes the
         # first.
         attached = module.get("attached_at_ns")
         require(
             attached is None or first <= attached,
-            f"first_attached_at_ns after attached_at_ns: {red(module)}",
+            f"first_attached_at_ns after attached_at_ns: {module}",
         )
     if "first_attach_points" in module:
         points = module["first_attach_points"]
         require(
             isinstance(points, list) and points,
-            f"invalid first_attach_points: {red(module)}",
+            f"invalid first_attach_points: {module}",
         )
         for point in points:
             require(
                 isinstance(point, dict) and set(point) == FIRST_ATTACH_POINT_KEYS,
-                f"invalid first attach point keys: {red(module)}",
+                f"invalid first attach point keys: {module}",
             )
             require(
                 u64(point["file_offset"])
@@ -4155,7 +3985,7 @@ def exact_prearm_keys(module):
                     point["began_ns"] is None
                     or (u64(point["began_ns"]) and point["began_ns"] <= point["attached_ns"])
                 ),
-                f"invalid first attach point: {red(module)}",
+                f"invalid first attach point: {module}",
             )
     if "first_attached_at_ns" in module:
         # Assembled together: the module instant is the latest endpoint's
@@ -4169,22 +3999,22 @@ def exact_prearm_keys(module):
             isinstance(points, list)
             and points
             and max(point["attached_ns"] for point in points) <= module["first_attached_at_ns"],
-            f"a first attach point follows first_attached_at_ns: {red(module)}",
+            f"a first attach point follows first_attached_at_ns: {module}",
         )
     if "unobserved_windows" in module:
         windows = module["unobserved_windows"]
-        require(isinstance(windows, list), f"invalid unobserved_windows: {red(module)}")
+        require(isinstance(windows, list), f"invalid unobserved_windows: {module}")
         for window in windows:
             require(
                 isinstance(window, dict) and set(window) == UNOBSERVED_WINDOW_KEYS,
-                f"invalid unobserved window keys: {red(module)}",
+                f"invalid unobserved window keys: {module}",
             )
             require(
                 u64(window["start_ns"])
                 and u64(window["end_ns"])
                 and window["start_ns"] <= window["end_ns"]
                 and window["reason"] in ALLOWED_UNOBSERVED_REASONS,
-                f"invalid unobserved window: {red(module)}",
+                f"invalid unobserved window: {module}",
             )
     if any(
         window.get("reason") == "coverage_retired"
@@ -4195,33 +4025,33 @@ def exact_prearm_keys(module):
         # dropped disclosure.
         require(
             "coverage_retired_folded" in module,
-            f"missing coverage_retired_folded: {red(module)}",
+            f"missing coverage_retired_folded: {module}",
         )
     if "coverage_retired_folded" in module:
         # Retires of this module folded into its last `coverage_retired`
         # window past the per-module cap: a u64, 0 when none folded.
         require(
             u64(module["coverage_retired_folded"]),
-            f"invalid coverage_retired_folded: {red(module)}",
+            f"invalid coverage_retired_folded: {module}",
         )
     if "first_loaded_by" in module:
         by = module["first_loaded_by"]
         require(
             isinstance(by, dict) and set(by) == FIRST_LOADED_BY_KEYS,
-            f"invalid first_loaded_by keys: {red(module)}",
+            f"invalid first_loaded_by keys: {module}",
         )
         require(
             (by["exe"] is None) != (by["exe_unknown_reason"] is None),
-            f"first_loaded_by names exe or its reason, never both: {red(module)}",
+            f"first_loaded_by names exe or its reason, never both: {module}",
         )
         require(
             (by["exe"] is None or isinstance(by["exe"], str))
             and by["exe_unknown_reason"] in (LOADER_EXE_UNKNOWN_REASONS | {None}),
-            f"invalid first_loaded_by loader: {red(module)}",
+            f"invalid first_loaded_by loader: {module}",
         )
         require(
             u64(by["pre_attach_loads"]),
-            f"invalid first_loaded_by loads: {red(module)}",
+            f"invalid first_loaded_by loads: {module}",
         )
 
 
@@ -4263,15 +4093,15 @@ def exact_discovery_semantics(evidence):
     for module in evidence["discovery"]:
         require(
             {"sources", "corroborated", "corroboration", "tables"} <= set(module),
-            f"incomplete discovery module: {red(module)}",
+            f"incomplete discovery module: {module}",
         )
         exact_sources(module)
-        require(isinstance(module["corroborated"], bool), red(module))
+        require(isinstance(module["corroborated"], bool), module)
         outcomes = module["corroboration"]
-        require(isinstance(outcomes, list) and outcomes, f"invalid corroboration: {red(module)}")
+        require(isinstance(outcomes, list) and outcomes, f"invalid corroboration: {module}")
         require(
             all(outcome in ALLOWED_CORROBORATION for outcome in outcomes),
-            f"invalid corroboration: {red(module)}",
+            f"invalid corroboration: {module}",
         )
         outcome_set = set(outcomes)
         sources = module["sources"]
@@ -4296,22 +4126,22 @@ def exact_discovery_semantics(evidence):
             ) and bool(outcome_set.intersection({"agreed", "conflict", "scan_empty"}))
         require(
             source_outcomes_ok,
-            f"corroboration disagrees with exact sources: {red(module)}",
+            f"corroboration disagrees with exact sources: {module}",
         )
         comparable = bool(outcome_set.intersection(COMPARABLE_CORROBORATION))
         require(
             module["corroborated"] == comparable,
-            f"corroborated disagrees with exact outcomes: {red(module)}",
+            f"corroborated disagrees with exact outcomes: {module}",
         )
         conflicts += outcomes.count("conflict")
         for table in module["tables"]:
             source = table["source"]
-            require(source in ALLOWED_TABLE_SOURCES, f"invalid table source: {red(table)}")
-            require(source in module["sources"], f"table source absent from module: {red(module)}")
+            require(source in ALLOWED_TABLE_SOURCES, f"invalid table source: {table}")
+            require(source in module["sources"], f"table source absent from module: {module}")
         exact_prearm_keys(module)
     require(
         evidence["discovery_conflicts"] == conflicts,
-        f"discovery_conflicts: want {red(conflicts)}, got {red(evidence['discovery_conflicts'])}",
+        f"discovery_conflicts: want {conflicts}, got {evidence['discovery_conflicts']}",
     )
     if any(
         module["sources"] == ["scan"] and scan_only_module_lacks_layout_evidence(module)
@@ -4326,11 +4156,11 @@ def exact_discovery_semantics(evidence):
 def exact_counters(evidence, allowances=None):
     allowances = allowances or {}
     unknown = set(allowances) - set(COUNTERS)
-    require(not unknown, f"unknown evidence allowances: {key_names(unknown)}")
+    require(not unknown, f"unknown evidence allowances: {sorted(unknown)}")
     for name in COUNTERS:
         wanted = allowances.get(name, 0)
-        require(u64(evidence[name]), f"{name}: invalid counter {red(evidence[name])}")
-        require(evidence[name] == wanted, f"{name}: want {red(wanted)}, got {red(evidence[name])}")
+        require(u64(evidence[name]), f"{name}: invalid counter {evidence[name]!r}")
+        require(evidence[name] == wanted, f"{name}: want {wanted}, got {evidence[name]}")
 
 
 def exact_manifest_object_fallbacks(evidence):
@@ -4346,17 +4176,17 @@ def exact_manifest_object_fallbacks(evidence):
     for module in evidence["discovery"]:
         require(
             {"sources", "objects", "corroborated", "corroboration", "skipped"} <= set(module),
-            f"incomplete discovery module: {red(module)}",
+            f"incomplete discovery module: {module}",
         )
         exact_sources(module)
         exact_module_row_identity(module)
         nested_skips = module["skipped"]
-        require(isinstance(nested_skips, list), f"module skips are not an array: {red(module)}")
+        require(isinstance(nested_skips, list), f"module skips are not an array: {module}")
         for skip in nested_skips:
             bounded_skip(skip)
             require(
                 skip in evidence["skipped"],
-                f"module skip is absent from top-level evidence: {red(skip)}",
+                f"module skip is absent from top-level evidence: {skip}",
             )
         if "scan" in module["sources"]:
             scan_identities.add((tuple(module["dev"]), module["ino"], module["sha256"]))
@@ -4373,36 +4203,36 @@ def exact_manifest_object_fallbacks(evidence):
     for fallback in fallbacks:
         require(
             set(fallback) == {"manifest", "object", "reason", "replacement"},
-            f"unexpected manifest fallback shape: {red(fallback)}",
+            f"unexpected manifest fallback shape: {fallback}",
         )
         manifest, object_id = fallback["manifest"], fallback["object"]
         require(
             isinstance(manifest, int)
             and not isinstance(manifest, bool)
             and 0 <= manifest <= 0xFFFFFFFF,
-            f"invalid manifest fallback ordinal: {red(fallback)}",
+            f"invalid manifest fallback ordinal: {fallback}",
         )
         require(
             isinstance(object_id, int) and not isinstance(object_id, bool) and 0 <= object_id < 512,
-            f"invalid manifest object id: {red(fallback)}",
+            f"invalid manifest object id: {fallback}",
         )
-        require(fallback["reason"] in MANIFEST_STALE_REASONS, red(fallback))
+        require(fallback["reason"] in MANIFEST_STALE_REASONS, fallback)
         replacement = fallback["replacement"]
-        require(set(replacement) == {"dev", "ino", "sha256"}, red(fallback))
+        require(set(replacement) == {"dev", "ino", "sha256"}, fallback)
         exact_identity(replacement)
         identity = (
             tuple(replacement["dev"]),
             replacement["ino"],
             replacement["sha256"],
         )
-        require(identity in scan_identities, f"fallback is not scan-owned: {red(fallback)}")
+        require(identity in scan_identities, f"fallback is not scan-owned: {fallback}")
         require(
             (manifest, object_id) not in seen_objects,
-            f"duplicate manifest object fallback: {red(fallback)}",
+            f"duplicate manifest object fallback: {fallback}",
         )
         require(
             identity not in seen_replacements,
-            f"one scan object cannot hide two stale objects: {red(fallback)}",
+            f"one scan object cannot hide two stale objects: {fallback}",
         )
         seen_objects.add((manifest, object_id))
         seen_replacements.add(identity)
@@ -4413,7 +4243,7 @@ def exact_manifest_object_fallbacks(evidence):
             identity = (tuple(module["dev"]), module["ino"], module["sha256"])
             require(
                 fallback_outcomes == 1 and identity in seen_replacements,
-                f"object_fallback has no exact replacement evidence: {red(module)}",
+                f"object_fallback has no exact replacement evidence: {module}",
             )
 
     # This relation is deliberately one-way. A fallback for a dependency has no
@@ -4434,7 +4264,7 @@ def exact_manifest_object_fallbacks(evidence):
     expected = standalone + ignored_manifests + len(fallbacks)
     require(
         evidence["discovery_uncorroborated"] == expected,
-        f"discovery_uncorroborated: want {red(expected)}, got {red(evidence['discovery_uncorroborated'])}",
+        f"discovery_uncorroborated: want {expected}, got {evidence['discovery_uncorroborated']}",
     )
 
 
@@ -4444,7 +4274,7 @@ def surface_signature(evidence):
     # equality at every call site, which prints the surfaces.
     require(
         all(surface["acquisition"] == "ok" for surface in surfaces),
-        f"surface acquisition failure: {red(surfaces)}",
+        f"surface acquisition failure: {surfaces}",
     )
     return Counter((surface["walk"], surface["functions"]) for surface in surfaces)
 
@@ -4570,9 +4400,9 @@ def exact_shape(evidence, table_entries, slots, probes, surfaces, vendor, interf
         ("interface_list", interface_list),
     ):
         if isinstance(wanted, int):
-            require(u64(evidence[name]), f"{name}: invalid count {red(evidence[name])}")
-        require(evidence[name] == wanted, f"{name}: want {red(wanted)}, got {red(evidence[name])}")
-    require(surface_signature(evidence) == surfaces, f"unexpected surfaces: {red(evidence['surfaces'])}")
+            require(u64(evidence[name]), f"{name}: invalid count {evidence[name]!r}")
+        require(evidence[name] == wanted, f"{name}: want {wanted!r}, got {evidence[name]!r}")
+    require(surface_signature(evidence) == surfaces, f"unexpected surfaces: {evidence['surfaces']}")
 
 
 def exact_matrix_observation(
@@ -4615,14 +4445,14 @@ def exact_canary_surface_records(evidence, manifest_records, scan_records):
     for surface in evidence["surfaces"]:
         require(
             set(surface) == {"source", "walk", "acquisition", "functions"},
-            f"canary surface is not a typed record: {red(surface)}",
+            f"canary surface is not a typed record: {surface!r}",
         )
         require(
             type(surface["source"]) is str
             and type(surface["walk"]) is str
             and type(surface["acquisition"]) is str
             and type(surface["functions"]) is int,
-            f"canary surface has untyped fields: {red(surface)}",
+            f"canary surface has untyped fields: {surface!r}",
         )
     remaining = list(evidence["surfaces"])
 
@@ -4631,7 +4461,7 @@ def exact_canary_surface_records(evidence, manifest_records, scan_records):
         # scanned 2.40 tables) each consume one matching row; a missing
         # row fails here, an extra row fails as leftover below.
         matches = [surface for surface in remaining if predicate(surface)]
-        require(matches, f"canary {what} is missing: {red(evidence['surfaces'])}")
+        require(matches, f"canary {what} is missing: {evidence['surfaces']!r}")
         remaining.remove(matches[0])
 
     for source, walk, acquisition, functions in manifest_records:
@@ -4724,14 +4554,14 @@ def exact_table_row(table):
     """Strict typed record: exact keys and source-independent types."""
     require(
         set(table) == TABLE_ROW_KEYS,
-        f"matrix table row is not a typed record: {red(table)}",
+        f"matrix table row is not a typed record: {table!r}",
     )
     version = table["version"]
     require(
         isinstance(version, list)
         and len(version) == 2
         and all(type(part) is int and 0 <= part <= 255 for part in version),
-        f"matrix table row has a bad version: {red(table)}",
+        f"matrix table row has a bad version: {table!r}",
     )
     require(
         u64(table["entries"])
@@ -4740,11 +4570,11 @@ def exact_table_row(table):
         and (table["file_offset"] is None or type(table["file_offset"]) is int)
         and (table["exports_agreeing"] is None
              or u64(table["exports_agreeing"])),
-        f"matrix table row has untyped fields: {red(table)}",
+        f"matrix table row has untyped fields: {table!r}",
     )
     require(
         table["file_offset"] is None or u64(table["file_offset"]),
-        f"matrix table row file_offset outside u64: {red(table)}",
+        f"matrix table row file_offset outside u64: {table!r}",
     )
 
 
@@ -4754,11 +4584,11 @@ def exact_scan_baseline_row(table, key):
     require(
         table["linkage"] in SCAN_LINKAGE_VOCABULARY
         and table["linkage"] in linkages,
-        f"matrix scan table has unallowed linkage: {red(table)}",
+        f"matrix scan table has unallowed linkage: {table!r}",
     )
     require(
         table["exports_agreeing"] == agreeing,
-        f"matrix scan table has wrong export agreement: {red(table)}",
+        f"matrix scan table has wrong export agreement: {table!r}",
     )
 
 
@@ -4767,13 +4597,13 @@ def exact_scan_extra_row(table):
     require(
         table["linkage"] in SCAN_LINKAGE_VOCABULARY
         and table["linkage"] == "heuristic",
-        f"matrix scan extra has unallowed linkage: {red(table)}",
+        f"matrix scan extra has unallowed linkage: {table!r}",
     )
     version = tuple(table["version"])
     require(
         table["exports_agreeing"]
         == expected_scan_agreement(version, table["entries"]),
-        f"matrix scan extra has wrong export agreement: {red(table)}",
+        f"matrix scan extra has wrong export agreement: {table!r}",
     )
 
 
@@ -4793,46 +4623,46 @@ def exact_matrix_table_rows(evidence, wanted, *, scan_baseline, word, extras):
         exact_table_row(table)
     require(
         table_signature(evidence) == wanted,
-        f"unexpected discovery tables: {red(evidence['discovery'])}",
+        f"unexpected discovery tables: {evidence['discovery']}",
     )
     # No source-vocabulary assert: the signature keys include the source,
     # so any row outside scan/manifest already failed as a Counter
     # mismatch; the partition below only ever sees known sources.
     require(
         all(key in MATRIX_SCAN_ROW_CONTRACT for key in scan_baseline),
-        f"matrix scan baseline escapes the row contract: {red(scan_baseline)}",
+        f"matrix scan baseline escapes the row contract: {scan_baseline!r}",
     )
     scan = [table for table in tables if table["source"] == "scan"]
     manifest = [table for table in tables if table["source"] == "manifest"]
     require(
         [table["source"] for table in tables]
         == ["scan"] * len(scan) + ["manifest"] * len(manifest),
-        f"matrix tables misordered across sources: {red([table['source'] for table in tables])}",
+        f"matrix tables misordered across sources: {[table['source'] for table in tables]!r}",
     )
     require(
         manifest == MATRIX_MANIFEST_TABLES,
-        f"matrix manifest tables differ: {red(manifest)}",
+        f"matrix manifest tables differ: {manifest!r}",
     )
     scan_keys = [(tuple(table["version"]), table["entries"]) for table in scan]
     if extras is None:
         require(
             scan_keys == scan_baseline,
-            f"matrix scan tables differ: {red(scan_keys)}",
+            f"matrix scan tables differ: {scan_keys!r}",
         )
         for table, key in zip(scan, scan_baseline):
             exact_scan_baseline_row(table, key)
         offsets = [table["file_offset"] for table in scan]
         require(
             all(type(offset) is int for offset in offsets),
-            f"matrix scan tables lack file offsets: {red(scan)}",
+            f"matrix scan tables lack file offsets: {scan!r}",
         )
         require(
             all(offset % word == 0 for offset in offsets),
-            f"matrix scan tables misaligned: {red(offsets)}",
+            f"matrix scan tables misaligned: {offsets!r}",
         )
         require(
             all(first < second for first, second in zip(offsets, offsets[1:])),
-            f"matrix scan tables not in offset order: {red(offsets)}",
+            f"matrix scan tables not in offset order: {offsets!r}",
         )
         extents = [
             (offset, offset + word * (table["entries"] + 1))
@@ -4840,10 +4670,10 @@ def exact_matrix_table_rows(evidence, wanted, *, scan_baseline, word, extras):
         ]
         require(
             all(left[1] <= right[0] for left, right in zip(extents, extents[1:])),
-            f"matrix scan tables overlap: {red(extents)}",
+            f"matrix scan tables overlap: {extents!r}",
         )
         return
-    require(extras == "canary", f"unknown scan extras mode: {red(extras)}")
+    require(extras == "canary", f"unknown scan extras mode: {extras!r}")
     remaining = list(scan)
     for key in scan_baseline:
         # table_signature's exact multiset equality (which runs first, with the
@@ -4885,11 +4715,11 @@ def entry_skips(evidence):
 def bounded_skip(item):
     require(
         isinstance(item, dict) and set(item) == {"name", "reason"},
-        f"invalid capture skip: {red(item)}",
+        f"invalid capture skip: {item!r}",
     )
     require(
         isinstance(item["name"], str) and isinstance(item["reason"], str),
-        f"invalid capture skip: {red(item)}",
+        f"invalid capture skip: {item!r}",
     )
     entry = item["name"].startswith("C_")
     gated_null = item == UNKNOWN_NULL_SKIP
@@ -4904,7 +4734,7 @@ def bounded_skip(item):
         entry or gated_null or run_tree or learned or handoff or coverage_retired
         or pause_arm_failed or member_stop_unavailable or metrics_scope
         or item["name"] == DISCOVERY_SUBJECT,
-        f"unbounded capture skip subject: {red(item)}",
+        f"unbounded capture skip subject: {item}",
     )
     if entry or gated_null:
         allowed = ENTRY_REASONS
@@ -4924,7 +4754,7 @@ def bounded_skip(item):
         allowed = HANDOFF_REASONS_BY_SUBJECT[item["name"]]
     else:
         allowed = DISCOVERY_REASONS
-    require(item["reason"] in allowed, f"unbounded capture skip reason: {red(item)}")
+    require(item["reason"] in allowed, f"unbounded capture skip reason: {item}")
     return entry or gated_null
 
 
@@ -4984,11 +4814,11 @@ def exact_canary_discovery_skips(evidence):
     for item in skips:
         require(
             item == CANARY_DISCOVERY_SKIP,
-            f"non-categorical canary discovery skip: {red(item)}",
+            f"non-categorical canary discovery skip: {item}",
         )
     require(
         len(skips) in (0, 1),
-        f"canary discovery skips: want none or one retained refusal, got {red(skips)}",
+        f"canary discovery skips: want none or one retained refusal, got {skips}",
     )
     return len(skips)
 
@@ -5029,7 +4859,7 @@ def nested_unpublished_identity_keys(value, path="discovery"):
     found = []
     if isinstance(value, dict):
         for name, nested in value.items():
-            nested_path = f"{path}.{field_name(name)}"
+            nested_path = f"{path}.{name}"
             if name.startswith(IDENTITY_PREFIXES) or name.endswith(IDENTITY_SUFFIXES):
                 found.append(nested_path)
             found.extend(nested_unpublished_identity_keys(nested, nested_path))
@@ -5054,18 +4884,18 @@ def exact_loader_discovery(evidence):
     tallies, so a count with no context behind it is refused too.
     """
     aggregate = evidence["loader_discovery"]
-    require(isinstance(aggregate, dict), f"loader_discovery is not an object: {red(aggregate)}")
+    require(isinstance(aggregate, dict), f"loader_discovery is not an object: {aggregate!r}")
     require(
         set(aggregate) == set(LOADER_DISCOVERY_GROUPS) | set(LOADER_DISCOVERY_COUNTERS)
         or set(aggregate)
         == set(LOADER_DISCOVERY_GROUPS)
         | set(LOADER_DISCOVERY_COUNTERS)
         | set(LOADER_DISCOVERY_OPTIONAL_COUNTERS),
-        f"loader_discovery key set: {key_names(aggregate)}",
+        f"loader_discovery key set: {sorted(aggregate)}",
     )
     for group, keys in LOADER_DISCOVERY_GROUPS.items():
         value = aggregate[group]
-        require(isinstance(value, dict), f"loader_discovery.{group} is not an object: {red(value)}")
+        require(isinstance(value, dict), f"loader_discovery.{group} is not an object: {value!r}")
         # The key *set* is the freeze. JSON objects carry no order the
         # renderer can promise: `serde_json` is built without `preserve_order`,
         # so a real artifact's keys arrive sorted, not in declaration order.
@@ -5073,18 +4903,18 @@ def exact_loader_discovery(evidence):
         # is the whole point of the closed aggregate.
         require(
             set(value) == set(keys),
-            f"loader_discovery.{group} key set: {key_names(value)}",
+            f"loader_discovery.{group} key set: {sorted(value)}",
         )
         for key in keys:
-            require(u64(value[key]), f"loader_discovery.{group}.{key}: {red(value[key])}")
+            require(u64(value[key]), f"loader_discovery.{group}.{key}: {value[key]!r}")
     for counter in LOADER_DISCOVERY_COUNTERS:
-        require(u64(aggregate[counter]), f"loader_discovery.{counter}: {red(aggregate[counter])}")
+        require(u64(aggregate[counter]), f"loader_discovery.{counter}: {aggregate[counter]!r}")
     for counter in LOADER_DISCOVERY_OPTIONAL_COUNTERS:
         if counter in aggregate:
-            require(u64(aggregate[counter]), f"loader_discovery.{counter}: {red(aggregate[counter])}")
+            require(u64(aggregate[counter]), f"loader_discovery.{counter}: {aggregate[counter]!r}")
     require(
         aggregate.get("benign_hits", 0) <= aggregate["hits"],
-        f"loader_discovery benign_hits above hits: {red(aggregate.get('benign_hits', 0))} > {red(aggregate['hits'])}",
+        f"loader_discovery benign_hits above hits: {aggregate.get('benign_hits', 0)} > {aggregate['hits']}",
     )
     # Every exact bound context is counted once as a strategy and once in
     # exactly one timing group, and an initial-set context additionally states
@@ -5098,15 +4928,15 @@ def exact_loader_discovery(evidence):
     captures = sum(aggregate["initial_set_capture"].values())
     require(
         strategies == dlopen + initial_set,
-        f"loader_discovery counts {red(strategies)} strategies for {red(dlopen + initial_set)} timed contexts",
+        f"loader_discovery counts {strategies} strategies for {dlopen + initial_set} timed contexts",
     )
     require(
         captures == initial_set,
-        f"loader_discovery states {red(captures)} initial-set captures for {red(initial_set)} contexts",
+        f"loader_discovery states {captures} initial-set captures for {initial_set} contexts",
     )
     # An owned run owns exactly one child, so it arms at most one pre-exec
     # initial-set context; no other capture arms one at all.
-    require(initial_set <= 1, f"more than one initial-set context: {red(initial_set)}")
+    require(initial_set <= 1, f"more than one initial-set context: {initial_set}")
 
 
 def exact_live_discovery_evidence(evidence, *, run=False):
@@ -5122,27 +4952,27 @@ def exact_live_discovery_evidence(evidence, *, run=False):
         )
         if name not in evidence
     ]
-    require(not missing, f"missing live discovery evidence: {red(missing)}")
+    require(not missing, f"missing live discovery evidence: {missing}")
     # The loader/pause namespace is closed at the evidence level too.
     intruders = unpublished_identity_keys(evidence, PUBLISHED_LOADER_PAUSE_FIELDS)
-    require(not intruders, f"unpublished loader/pause evidence: {red(intruders)}")
+    require(not intruders, f"unpublished loader/pause evidence: {intruders}")
     gap = evidence["attach_gap_ms"]
-    require(gap is None or u64(gap), f"attach_gap_ms: {red(gap)}")
-    require(evidence["pause"] in PAUSE_VALUES, f"pause: {red(evidence['pause'])}")
+    require(gap is None or u64(gap), f"attach_gap_ms: {gap!r}")
+    require(evidence["pause"] in PAUSE_VALUES, f"pause: {evidence['pause']!r}")
     for counter in PAUSE_COUNTERS:
-        require(u64(evidence[counter]), f"{counter}: {red(evidence[counter])}")
+        require(u64(evidence[counter]), f"{counter}: {evidence[counter]!r}")
     attempts, confirmed, partial, unavailable = (
         evidence[name] for name in PAUSE_COUNTERS
     )
     require(
         confirmed + partial + unavailable == attempts,
-        f"pause counters do not add up: {red(attempts)} != {red(confirmed)} + {red(partial)} + {red(unavailable)}",
+        f"pause counters do not add up: {attempts} != {confirmed} + {partial} + {unavailable}",
     )
     retirements = evidence["pause_engine_incomplete_retirements"]
-    require(u64(retirements), f"pause_engine_incomplete_retirements: {red(retirements)}")
+    require(u64(retirements), f"pause_engine_incomplete_retirements: {retirements!r}")
     require(
         retirements <= partial,
-        f"retirements are counted partials: {red(retirements)} > {red(partial)}",
+        f"retirements are counted partials: {retirements} > {partial}",
     )
     # The published value is exactly the lattice, never an independent label.
     wanted = (
@@ -5152,17 +4982,17 @@ def exact_live_discovery_evidence(evidence, *, run=False):
         if (partial or unavailable)
         else "sigstop"
     )
-    require(evidence["pause"] == wanted, f"pause: want {red(wanted)}, got {red(evidence['pause'])}")
+    require(evidence["pause"] == wanted, f"pause: want {wanted}, got {evidence['pause']}")
     for counter in DISCOVERY_LOSS_COUNTERS:
-        require(u64(evidence[counter]), f"{counter}: {red(evidence[counter])}")
+        require(u64(evidence[counter]), f"{counter}: {evidence[counter]!r}")
     if run:
         require(
             isinstance(evidence.get("child_still_running"), bool),
-            f"run evidence must state child_still_running: {red(evidence.get('child_still_running'))}",
+            f"run evidence must state child_still_running: {evidence.get('child_still_running')!r}",
         )
         require(
             u64(evidence.get("run_tree_handed_back")),
-            f"run evidence must state run_tree_handed_back: {red(evidence.get('run_tree_handed_back'))}",
+            f"run evidence must state run_tree_handed_back: {evidence.get('run_tree_handed_back')!r}",
         )
     else:
         require(
@@ -5192,24 +5022,24 @@ def exact_module_ownership(document):
     for item in document["functions"]:
         require(
             {"module", "module_ambiguous", "module_unresolved"} <= set(item),
-            f"function row states no owner relation: {red(item)}",
+            f"function row states no owner relation: {item}",
         )
         intruders = unpublished_identity_keys(item)
-        require(not intruders, f"unpublished owner identity on a function row: {red(intruders)}")
+        require(not intruders, f"unpublished owner identity on a function row: {intruders}")
         if isinstance(item["module"], dict):
             intruders = unpublished_identity_keys(item["module"])
-            require(not intruders, f"unpublished owner identity on a module ref: {red(intruders)}")
+            require(not intruders, f"unpublished owner identity on a module ref: {intruders}")
         owner, ambiguous, unresolved = (
             item["module"],
             item["module_ambiguous"],
             item["module_unresolved"],
         )
-        require(isinstance(ambiguous, bool), f"module_ambiguous is not a boolean: {red(item)}")
-        require(isinstance(unresolved, bool), f"module_unresolved is not a boolean: {red(item)}")
+        require(isinstance(ambiguous, bool), f"module_ambiguous is not a boolean: {item}")
+        require(isinstance(unresolved, bool), f"module_unresolved is not a boolean: {item}")
         require(
             (owner is not None, ambiguous, unresolved)
             in {(True, False, False), (False, True, False), (False, False, True)},
-            f"module ownership relation: {red(item)}",
+            f"module ownership relation: {item}",
         )
         unresolved_seen = unresolved_seen or unresolved
     if unresolved_seen:
@@ -5232,7 +5062,7 @@ def exact_active_to_empty(document):
     require(document["capture"]["modules"], "history lost: capture.modules is empty")
     require(evidence["surfaces"], "history lost: no surface survived the exit")
     for name in ("table_entries", "slots", "attached_probes"):
-        require(u64(evidence[name], positive=True), f"history lost: {name} is {red(evidence[name])}")
+        require(u64(evidence[name], positive=True), f"history lost: {name} is {evidence[name]!r}")
     # U-14: active_slots is the plan's current active set, not
     # capture-lifetime history. A scan-only target's ordinary exit retires
     # every slot its unpinned object held, so 0 is the expected value here,
@@ -5254,7 +5084,7 @@ def exact_active_to_empty(document):
         if owner is not None:
             require(
                 (tuple(owner["dev"]), owner["ino"]) in declared,
-                f"undeclared slot owner: {red(owner)}",
+                f"undeclared slot owner: {owner}",
             )
 
 
@@ -5264,29 +5094,29 @@ def exact_common(
     # U-14: active_slots is bounded here too, so every terminal_capture_is_clean
     # caller (which reaches exact_common but never exact_evidence_keys) gets it.
     exact_active_slots_bound(evidence)
-    require(evidence["attach_failures"] == [], red(evidence["attach_failures"]))
-    require(evidence["aliased"] == aliases, f"unexpected aliases: {red(evidence['aliased'])}")
+    require(evidence["attach_failures"] == [], evidence["attach_failures"])
+    require(evidence["aliased"] == aliases, f"unexpected aliases: {evidence['aliased']}")
     require(
         entry_skips(evidence) == skipped,
-        f"unexpected entry skips: {red(entry_skips(evidence))}",
+        f"unexpected entry skips: {entry_skips(evidence)}",
     )
     require(
         len(discovery_skips(evidence)) == discovery_skipped,
-        f"discovery skips: want {red(discovery_skipped)}, got {red(discovery_skips(evidence))}",
+        f"discovery skips: want {discovery_skipped}, got {discovery_skips(evidence)}",
     )
     require(
         u64(evidence["in_flight_at_end"]),
-        f"invalid in_flight_at_end: {red(evidence['in_flight_at_end'])}",
+        f"invalid in_flight_at_end: {evidence['in_flight_at_end']!r}",
     )
-    require(evidence["in_flight_at_end"] == in_flight, red(evidence["in_flight_at_end"]))
+    require(evidence["in_flight_at_end"] == in_flight, evidence["in_flight_at_end"])
     require(evidence["templates_truncated"] is False, "templates were truncated")
     require(evidence["provider_changed"] is False, "a pinned provider object changed during capture")
     # Discovery is the claim the whole document rests on: a lane that attached
     # probes must name what it attached them into, and how it was authorized.
-    require(evidence["authority"] == "hash-pinned", f"unexpected authority: {red(evidence['authority'])}")
+    require(evidence["authority"] == "hash-pinned", f"unexpected authority: {evidence['authority']}")
     exact_live_discovery_evidence(evidence, run=run)
     intruders = nested_unpublished_identity_keys(evidence["discovery"])
-    require(not intruders, f"unpublished nested discovery identity: {red(intruders)}")
+    require(not intruders, f"unpublished nested discovery identity: {intruders}")
     require(evidence["discovery"], "evidence.discovery is empty: nothing was discovered")
     exact_manifest_object_fallbacks(evidence)
     for module in evidence["discovery"]:
@@ -5295,12 +5125,12 @@ def exact_common(
         for object_ in module["objects"]:
             exact_full_identity(object_)
             exact_sources(object_)
-    require(evidence["modules_skipped"] == [], f"modules refused: {red(evidence['modules_skipped'])}")
-    require(evidence["scan_unavailable"] is None, red(evidence["scan_unavailable"]))
+    require(evidence["modules_skipped"] == [], f"modules refused: {evidence['modules_skipped']}")
+    require(evidence["scan_unavailable"] is None, evidence["scan_unavailable"])
     # A clean lane is COMPLETE only behind a proven stop-gate drain.
     require(
         evidence["completeness"] == expected_terminal_completeness(evidence),
-        red(evidence["completeness"]),
+        evidence["completeness"],
     )
 
 
@@ -5343,7 +5173,7 @@ def terminal_capture_is_clean(evidence, *, uncorroborated=0):
         if name in INFORMATIONAL_COUNTERS:
             continue
         wanted = uncorroborated if name == "discovery_uncorroborated" else 0
-        require(evidence[name] == wanted, f"{name}: want {red(wanted)}, got {red(evidence[name])}")
+        require(evidence[name] == wanted, f"{name}: want {wanted}, got {evidence[name]}")
 
 
 # The pinned 104-name catalog: every walkable table layout is a prefix of it.
@@ -5361,33 +5191,33 @@ def exact_function_target(item):
     reaching the target. A position is never a name: an unnamed row stays
     `["unknown"]`, whatever its ordinals.
     """
-    require({"target", "ordinals"} <= set(item), f"function row has no target: {red(item)}")
+    require({"target", "ordinals"} <= set(item), f"function row has no target: {item}")
     target = item["target"]
     exact_keys(target, FUNCTION_TARGET_KEYS, "function target")
-    require(u64(target["file_offset"]), f"invalid target file_offset: {red(item)}")
+    require(u64(target["file_offset"]), f"invalid target file_offset: {item}")
     if target["object"] is not None:
         exact_keys(target["object"], {"dev", "ino", "sha256"}, "function target object")
         exact_identity(target["object"])
     ordinals = item["ordinals"]
-    require(isinstance(ordinals, list), f"invalid ordinals: {red(item)}")
+    require(isinstance(ordinals, list), f"invalid ordinals: {item}")
     keys = []
     for ordinal in ordinals:
         exact_keys(ordinal, FUNCTION_ORDINAL_KEYS, "function ordinal")
         require(
             ordinal["table_file_offset"] is None or u64(ordinal["table_file_offset"]),
-            f"invalid ordinal table_file_offset: {red(item)}",
+            f"invalid ordinal table_file_offset: {item}",
         )
         require(
             isinstance(ordinal["ordinal"], int)
             and not isinstance(ordinal["ordinal"], bool)
             and 0 <= ordinal["ordinal"] < MAX_FUNCTION_ORDINALS,
-            f"invalid ordinal: {red(item)}",
+            f"invalid ordinal: {item}",
         )
         keys.append((
             -1 if ordinal["table_file_offset"] is None else ordinal["table_file_offset"],
             ordinal["ordinal"],
         ))
-    require(keys == sorted(set(keys)), f"ordinals are not sorted and unique: {red(item)}")
+    require(keys == sorted(set(keys)), f"ordinals are not sorted and unique: {item}")
 
 
 # V3-additive `functions[].unnamed_reasons` (observed-profile-v3): the
@@ -5404,15 +5234,15 @@ def exact_unnamed_reasons(item):
     closed-vocabulary, sorted and unique. Absent (never null) elsewhere."""
     reasons = item.get("unnamed_reasons")
     if reasons is None:
-        require("unnamed_reasons" not in item, f"unnamed_reasons is null: {red(item)}")
+        require("unnamed_reasons" not in item, f"unnamed_reasons is null: {item}")
         return
-    require(item["names"] == ["unknown"], f"named row carries unnamed_reasons: {red(item)}")
-    require(isinstance(reasons, list) and reasons, f"unnamed_reasons is empty: {red(item)}")
+    require(item["names"] == ["unknown"], f"named row carries unnamed_reasons: {item}")
+    require(isinstance(reasons, list) and reasons, f"unnamed_reasons is empty: {item}")
     require(
         all(isinstance(reason, str) and reason in UNNAMED_REASON_TOKENS for reason in reasons),
-        f"unnamed_reasons outside the closed vocabulary: {red(item)}",
+        f"unnamed_reasons outside the closed vocabulary: {item}",
     )
-    require(reasons == sorted(set(reasons)), f"unnamed_reasons not sorted and unique: {red(item)}")
+    require(reasons == sorted(set(reasons)), f"unnamed_reasons not sorted and unique: {item}")
 
 
 def exact_capture_modules(document):
@@ -5428,7 +5258,7 @@ def exact_capture_modules(document):
     modules = document["capture"]["modules"]
     require(modules, "capture.modules is empty: the document names no provider")
     for index, module in enumerate(modules):
-        require(module["path"], f"module without a path: {red(module)}")
+        require(module["path"], f"module without a path: {module}")
         # `sha256` is null for an object nothing pinned — otherwise never
         # in a lane that attached probes, so the guard keeps that a stated
         # rejection rather than a TypeError traceback. The one exception is
@@ -5456,10 +5286,10 @@ def exact_capture_modules(document):
     for item in document["functions"]:
         exact_function_target(item)
         names = item["names"]
-        require(isinstance(names, list) and names, f"function without names: {red(item)}")
+        require(isinstance(names, list) and names, f"function without names: {item}")
         require(
             isinstance(item["aliased"], bool) and item["aliased"] == (len(names) > 1),
-            f"function alias flag disagrees with names: {red(item)}",
+            f"function alias flag disagrees with names: {item}",
         )
         exact_unnamed_reasons(item)
         owner, ambiguous = item["module"], item["module_ambiguous"]
@@ -5470,12 +5300,12 @@ def exact_capture_modules(document):
             # sole owner at all. Neither is ever guessed into an attribution.
             require(
                 ambiguous is True or item["module_unresolved"] is True,
-                f"unattributed function without a reason: {red(item)}",
+                f"unattributed function without a reason: {item}",
             )
             ineligible = True
             continue
-        require(ambiguous is False, f"attributed function marked ambiguous: {red(item)}")
-        require(owner in identities, f"function attributed to an undeclared module: {red(item)}")
+        require(ambiguous is False, f"attributed function marked ambiguous: {item}")
+        require(owner in identities, f"function attributed to an undeclared module: {item}")
         identity = (tuple(owner["dev"]), owner["ino"], owner["sha256"])
         ineligible |= not semantic_join_eligible(
             item,
@@ -5507,7 +5337,7 @@ def exact_admitted_growth_skips(evidence, growth_path=None):
     document PARTIAL. Returns how many records there were (0 or 1).
     """
     skips = evidence["modules_skipped"]
-    require(isinstance(skips, list), f"invalid modules_skipped: {red(skips)}")
+    require(isinstance(skips, list), f"invalid modules_skipped: {skips!r}")
     for skip in skips:
         require(
             growth_path is not None
@@ -5515,13 +5345,13 @@ def exact_admitted_growth_skips(evidence, growth_path=None):
             and skip.get("name") == growth_path
             and isinstance(skip.get("reason"), str)
             and skip["reason"].startswith(ADMITTED_GROWTH_PREFIX),
-            f"modules_skipped allows only an admitted-growth record for {red(growth_path)}: {red(skip)}",
+            f"modules_skipped allows only an admitted-growth record for {growth_path!r}: {skip!r}",
         )
-    require(len(skips) <= 1, f"more than one admitted-growth record: {red(skips)}")
+    require(len(skips) <= 1, f"more than one admitted-growth record: {skips!r}")
     if skips:
         require(
             evidence["completeness"] == "PARTIAL",
-            f"an admitted-growth record forces PARTIAL: {red(evidence['completeness'])}",
+            f"an admitted-growth record forces PARTIAL: {evidence['completeness']!r}",
         )
     return len(skips)
 
@@ -5547,25 +5377,25 @@ def exact_prefix_skips(evidence, prefix_path=None):
     a non-closure refusal or omission fails the lane (I2). Returns (N, M).
     """
     skips = evidence["modules_skipped"]
-    require(isinstance(skips, list), f"invalid modules_skipped: {red(skips)}")
+    require(isinstance(skips, list), f"invalid modules_skipped: {skips!r}")
     if prefix_path is None:
-        require(skips == [], f"prefix records allowed none: {red(skips)}")
+        require(skips == [], f"prefix records allowed none: {skips!r}")
         return None
-    require(len(skips) == 1, f"exactly one prefix record: {red(skips)}")
+    require(len(skips) == 1, f"exactly one prefix record: {skips!r}")
     skip = skips[0]
     require(
         isinstance(skip, dict)
         and skip.get("name") == prefix_path
         and isinstance(skip.get("reason"), str),
-        f"modules_skipped allows only the prefix record for {red(prefix_path)}: {red(skip)}",
+        f"modules_skipped allows only the prefix record for {prefix_path!r}: {skip!r}",
     )
     match = PREFIX_RECORD_RE.match(skip["reason"])
-    require(match is not None, f"not a prefix record: {red(skip['reason'])}")
+    require(match is not None, f"not a prefix record: {skip['reason']!r}")
     tables, total = int(match.group(1)), int(match.group(2))
-    require(0 < tables < total, f"prefix record names no leading tables: {red(skip['reason'])}")
+    require(0 < tables < total, f"prefix record names no leading tables: {skip['reason']!r}")
     require(
         evidence["completeness"] == "PARTIAL",
-        f"a prefix record forces PARTIAL: {red(evidence['completeness'])}",
+        f"a prefix record forces PARTIAL: {evidence['completeness']!r}",
     )
     return (tables, total)
 
@@ -5595,20 +5425,20 @@ def validate_proxy_capacity_fallback(document, module_path=None):
 
     evidence = document["evidence"]
     exact_counters(evidence)
-    require(evidence["attach_failures"] == [], red(evidence["attach_failures"]))
-    require(evidence["aliased"] == [], red(evidence["aliased"]))
-    require(evidence["in_flight_at_end"] == 0, red(evidence["in_flight_at_end"]))
+    require(evidence["attach_failures"] == [], evidence["attach_failures"])
+    require(evidence["aliased"] == [], evidence["aliased"])
+    require(evidence["in_flight_at_end"] == 0, evidence["in_flight_at_end"])
     require(evidence["templates_truncated"] is False, "templates were truncated")
     require(evidence["provider_changed"] is False, "a pinned provider object changed")
-    require(evidence["authority"] == "hash-pinned", red(evidence["authority"]))
-    require(evidence["scan_unavailable"] is None, red(evidence["scan_unavailable"]))
+    require(evidence["authority"] == "hash-pinned", evidence["authority"])
+    require(evidence["scan_unavailable"] is None, evidence["scan_unavailable"])
     # DR-RETRO-C6-2: completeness is the product's own sealed verdict, never
     # a literal. COMPLETE is accepted exactly when the product may claim it
     # (a clean document behind a proven stop-gate drain, never a truncated
     # trace); `exact_metrics_schema` has already recomputed the classes.
     require(
         evidence["completeness"] == expected_terminal_completeness(evidence),
-        f"completeness disagrees with the sealed verdict: {red(evidence['completeness'])}",
+        f"completeness disagrees with the sealed verdict: {evidence['completeness']!r}",
     )
     # The cause that keeps this lane PARTIAL even behind a proven drain: it
     # is manifest-free, so no slot's semantics are attested (every slot
@@ -5616,7 +5446,7 @@ def validate_proxy_capacity_fallback(document, module_path=None):
     require(
         evidence["semantic_unverified_slots"] == evidence["slots"],
         f"manifest-free proxy lane attested slot semantics: "
-        f"{red(evidence['semantic_unverified_slots'])} of {red(evidence['slots'])} unverified",
+        f"{evidence['semantic_unverified_slots']} of {evidence['slots']} unverified",
     )
     # Ambient discovery races (a mapping that exits mid-scan) are recorded
     # but never fail the lane; anything else skipped is a real gap.
@@ -5624,22 +5454,22 @@ def validate_proxy_capacity_fallback(document, module_path=None):
         require(
             skip.get("name") == "discovery subject"
             and skip.get("reason") == "discovery unavailable",
-            f"non-ambient skip: {red(skip)}",
+            f"non-ambient skip: {skip!r}",
         )
 
     modules = document["capture"]["modules"]
-    require(len(modules) == 2, red([module["path"] for module in modules]))
+    require(len(modules) == 2, [module["path"] for module in modules])
     soft = [m for m in modules if "softhsm" in m["path"].lower()]
-    require(len(soft) == 1, red([module["path"] for module in modules]))
+    require(len(soft) == 1, [module["path"] for module in modules])
     soft = soft[0]
     proxy = [m for m in modules if m["path"] != soft["path"]]
-    require(len(proxy) == 1, red([module["path"] for module in modules]))
+    require(len(proxy) == 1, [module["path"] for module in modules])
     proxy = proxy[0]
-    require("p11-kit" in proxy["path"].lower(), red(proxy["path"]))
-    require("p11-kit" not in soft["path"].lower(), red(soft["path"]))
+    require("p11-kit" in proxy["path"].lower(), proxy["path"])
+    require("p11-kit" not in soft["path"].lower(), soft["path"])
     require(
         module_path is None or soft["path"] == module_path,
-        f"attached SoftHSM2 module is not the lane's own module: {red(soft['path'])}",
+        f"attached SoftHSM2 module is not the lane's own module: {soft['path']!r}",
     )
     soft_id = {key: soft[key] for key in ("dev", "ino", "sha256")}
     proxy_id = {key: proxy[key] for key in ("dev", "ino", "sha256")}
@@ -5650,24 +5480,24 @@ def validate_proxy_capacity_fallback(document, module_path=None):
     prefix_tables, proxy_total = exact_prefix_skips(evidence, prefix_path=proxy["path"])
 
     discovery = evidence["discovery"]
-    require(len(discovery) == 2, red([module["path"] for module in discovery]))
+    require(len(discovery) == 2, [module["path"] for module in discovery])
     by_path = {module["path"]: module for module in discovery}
-    require(set(by_path) == {soft["path"], proxy["path"]}, red(by_path))
+    require(set(by_path) == {soft["path"], proxy["path"]}, by_path)
     for record in discovery:
-        require(record["sources"] == ["scan"], red(record))
-        require(record["corroborated"] is False, red(record))
-        require(record["corroboration"] == ["single_source"], red(record))
-        require(record["interfaces"] == 0, red(record))
-        require(record["skipped"] == [], red(record))
+        require(record["sources"] == ["scan"], record)
+        require(record["corroborated"] is False, record)
+        require(record["corroboration"] == ["single_source"], record)
+        require(record["interfaces"] == 0, record)
+        require(record["skipped"] == [], record)
         objects = record["objects"]
-        require(len(objects) == 1, red(objects))
+        require(len(objects) == 1, objects)
         target = objects[0]
         identity = soft_id if record["path"] == soft["path"] else proxy_id
         require(
             {key: target[key] for key in identity} == identity,
-            f"attached target is not the module object: {red(target)}",
+            f"attached target is not the module object: {target}",
         )
-        require(target["path"] == record["path"], red(target))
+        require(target["path"] == record["path"], target)
     # Task 1.3 provenance: every decoded table carries its version-word file
     # offset and linkage kind. Zero interfaces, but SoftHSM2's own `.dynsym`
     # defines every standard name exactly where its table points (GT-2), so
@@ -5676,18 +5506,18 @@ def validate_proxy_capacity_fallback(document, module_path=None):
     # names libp11-kit exports, so they contradict their exports, stay
     # heuristic, and their slots stay `unknown`.
     soft_tables = by_path[soft["path"]]["tables"]
-    require(len(soft_tables) == 1, red(soft_tables))
+    require(len(soft_tables) == 1, soft_tables)
     soft_version = soft_tables[0]["version"]
     require(
         {key: soft_tables[0][key] for key in ("entries", "source")}
         == {"entries": 68, "source": "scan"}
         and isinstance(soft_version, list)
         and tuple(soft_version) in ADMITTED_SOFTHSM_VERSIONS,
-        red(soft_tables),
+        soft_tables,
     )
-    require(soft_tables[0]["linkage"] == "exports", red(soft_tables))
-    require(soft_tables[0]["exports_agreeing"] == 68, red(soft_tables))
-    require(u64(soft_tables[0]["file_offset"]), red(soft_tables))
+    require(soft_tables[0]["linkage"] == "exports", soft_tables)
+    require(soft_tables[0]["exports_agreeing"] == 68, soft_tables)
+    require(u64(soft_tables[0]["file_offset"]), soft_tables)
     proxy_tables = by_path[proxy["path"]]["tables"]
     require(len(proxy_tables) == proxy_total, len(proxy_tables))
     offsets = set()
@@ -5698,13 +5528,13 @@ def validate_proxy_capacity_fallback(document, module_path=None):
             isinstance(version, list)
             and len(version) == 2
             and all(isinstance(value, int) for value in version),
-            f"proxy table version is not a [major, minor] pair: {red(table)}",
+            f"proxy table version is not a [major, minor] pair: {table}",
         )
         key = tuple(version)
-        require(key in ADMITTED_PROXY_TABLE_SHAPES, red(table))
+        require(key in ADMITTED_PROXY_TABLE_SHAPES, table)
         if shape is None:
             shape = key
-        require(key == shape, f"proxy tables mix provider builds: {red(shape)} vs {key}")
+        require(key == shape, f"proxy tables mix provider builds: {shape} vs {key}")
         # The leading N tables short-accept their known prefix (the
         # attached prefix); the spilled rest decode their full layout.
         want_entries = (
@@ -5714,11 +5544,11 @@ def validate_proxy_capacity_fallback(document, module_path=None):
         )
         require(
             table["entries"] == want_entries and table["source"] == "scan",
-            red(table),
+            table,
         )
-        require(table["linkage"] == "heuristic", red(table))
-        require(u64(table["exports_agreeing"]), red(table))
-        require(u64(table["file_offset"]), red(table))
+        require(table["linkage"] == "heuristic", table)
+        require(u64(table["exports_agreeing"]), table)
+        require(u64(table["file_offset"]), table)
         offsets.add(table["file_offset"])
     require(len(offsets) == proxy_total, "proxy tables share a file offset")
     table_entries = ADMITTED_PROXY_TABLE_SHAPES[shape]["entries"]
@@ -5726,7 +5556,7 @@ def validate_proxy_capacity_fallback(document, module_path=None):
     # Prefix spill: M decoded, N admitted, M-N recorded as candidates.
     require(
         evidence["discovery_uncorroborated_candidates"] == proxy_total - prefix_tables,
-        red(evidence["discovery_uncorroborated_candidates"]),
+        evidence["discovery_uncorroborated_candidates"],
     )
 
     # Decoded occurrences are recorded *before* prefix admission, so the
@@ -5740,16 +5570,16 @@ def validate_proxy_capacity_fallback(document, module_path=None):
     soft_surfaces = Counter()
     proxy_surfaces = Counter()
     for surface in evidence["surfaces"]:
-        require(surface["acquisition"] == "ok", f"surface acquisition failure: {red(surface)}")
+        require(surface["acquisition"] == "ok", f"surface acquisition failure: {surface}")
         if surface["source"].startswith(f"{soft['path']} "):
             soft_surfaces[(surface["walk"], surface["functions"])] += 1
         elif surface["source"].startswith(f"{proxy['path']} "):
             proxy_surfaces[(surface["walk"], surface["functions"])] += 1
         else:
-            require(False, f"surface belongs to neither module: {red(surface)}")
+            require(False, f"surface belongs to neither module: {surface}")
     require(
         soft_surfaces in (Counter({("full", 68): 1}), Counter({("known_prefix", 68): 1})),
-        f"unexpected SoftHSM2 surfaces: {red(dict(soft_surfaces))}",
+        f"unexpected SoftHSM2 surfaces: {dict(soft_surfaces)}",
     )
     require(
         proxy_surfaces
@@ -5759,7 +5589,7 @@ def validate_proxy_capacity_fallback(document, module_path=None):
                 ("known_prefix", SHORT_PREFIX_SLOTS): prefix_tables,
             }
         ),
-        f"unexpected proxy surfaces: {red(dict(proxy_surfaces))}",
+        f"unexpected proxy surfaces: {dict(proxy_surfaces)}",
     )
     # One slot per {object, offset} and two probes per slot. The admitted
     # proxy slots are the distinct targets across the N leading tables of
@@ -5778,7 +5608,7 @@ def validate_proxy_capacity_fallback(document, module_path=None):
         ("vendor_interfaces", 0),
         ("interface_list", "absent"),
     ):
-        require(evidence[name] == wanted, f"{name}: want {red(wanted)}, got {red(evidence[name])}")
+        require(evidence[name] == wanted, f"{name}: want {wanted!r}, got {evidence[name]!r}")
     # The Detailed ceiling the planner admitted against: the validated
     # host-sized `slot_sizing.effective_slots` when present, else the
     # compiled ceiling. The reserve is a quarter of that ceiling, never
@@ -5792,12 +5622,12 @@ def validate_proxy_capacity_fallback(document, module_path=None):
     prefix_ceiling = detailed_ceiling - reserve
     require(
         evidence["slots"] <= detailed_ceiling,
-        f"slots exceed the Detailed ceiling: {red(evidence['slots'])} > {red(detailed_ceiling)}",
+        f"slots exceed the Detailed ceiling: {evidence['slots']} > {detailed_ceiling}",
     )
     require(
         68 + prefix_slots <= prefix_ceiling
         < 68 + (prefix_tables + 1) * (table_entries - 2) + 2,
-        f"prefix is not the reserve-capped maximum: N={red(prefix_tables)} M={red(proxy_total)}",
+        f"prefix is not the reserve-capped maximum: N={prefix_tables} M={proxy_total}",
     )
 
     functions = document["functions"]
@@ -5810,25 +5640,25 @@ def validate_proxy_capacity_fallback(document, module_path=None):
         if item["module"] == soft_id:
             require(
                 len(item["names"]) == 1 and item["names"][0].startswith("C_"),
-                f"export-linked SoftHSM2 function must be named: {red(item)}",
+                f"export-linked SoftHSM2 function must be named: {item}",
             )
             soft_names.add(item["names"][0])
         else:
-            require(item["names"] == ["unknown"], f"heuristic proxy function must be unnamed: {red(item)}")
-        require(item["aliased"] is False, red(item))
-        require(item["module_ambiguous"] is False, red(item))
-        require(item["module"] in (soft_id, proxy_id), red(item))
+            require(item["names"] == ["unknown"], f"heuristic proxy function must be unnamed: {item}")
+        require(item["aliased"] is False, item)
+        require(item["module_ambiguous"] is False, item)
+        require(item["module"] in (soft_id, proxy_id), item)
         attributed["soft" if item["module"] == soft_id else "proxy"] += 1
-        require(isinstance(item["calls"], int) and item["calls"] >= 0, red(item))
+        require(isinstance(item["calls"], int) and item["calls"] >= 0, item)
         if item["module"] == soft_id:
             called_soft += item["calls"]
         else:
             called_proxy += item["calls"]
     require(
         dict(attributed) == {"soft": 68, "proxy": prefix_slots},
-        f"per-module function split: {red(dict(attributed))}",
+        f"per-module function split: {dict(attributed)}",
     )
-    require(len(soft_names) == 68, f"SoftHSM2 names are not 68 distinct: {key_names(soft_names)}")
+    require(len(soft_names) == 68, f"SoftHSM2 names are not 68 distinct: {sorted(soft_names)}")
     # A green lane claims two-provider call coverage (audit F6): one global
     # positive count lets complete loss on either provider pass, so each
     # provider must have handled at least one call.
@@ -5892,7 +5722,7 @@ def validate_clean_metrics(
     """
     require(discovery in CLEAN_DISCOVERY, f"unknown clean-metrics discovery: {discovery}")
     wanted_sources, allowances = CLEAN_DISCOVERY[discovery]
-    require(multiplier >= 1, f"invalid clean-metrics multiplier: {red(multiplier)}")
+    require(multiplier >= 1, f"invalid clean-metrics multiplier: {multiplier}")
     exact_metrics_schema(document, run=run)
     evidence = document["evidence"]
     surfaces = (
@@ -5911,11 +5741,11 @@ def validate_clean_metrics(
     )
     exact_counters(evidence, allowances)
     sources = [module["sources"] for module in evidence["discovery"]]
-    require(sources == [wanted_sources], f"unexpected discovery sources: {red(sources)}")
+    require(sources == [wanted_sources], f"unexpected discovery sources: {sources}")
     corroborated = [module["corroborated"] for module in evidence["discovery"]]
     require(
         corroborated == [discovery == "corroborated"],
-        f"unexpected corroboration: {red(evidence['discovery'])}",
+        f"unexpected corroboration: {evidence['discovery']}",
     )
     if discovery == "corroborated":
         wanted_surface_sources = Counter(
@@ -5924,29 +5754,29 @@ def validate_clean_metrics(
         surface_sources = Counter(surface["source"] for surface in evidence["surfaces"])
         require(
             surface_sources == wanted_surface_sources,
-            f"unexpected corroborated surface sources: {red(evidence['surfaces'])}",
+            f"unexpected corroborated surface sources: {evidence['surfaces']}",
         )
     elif discovery == "manifest-only":
         require(
             [object_["sources"] for object_ in evidence["discovery"][0]["objects"]]
             == [wanted_sources],
-            f"unexpected manifest-only object sources: {red(evidence['discovery'])}",
+            f"unexpected manifest-only object sources: {evidence['discovery']}",
         )
         require(
             Counter(surface["source"] for surface in evidence["surfaces"])
             == Counter({"legacy_function_list": 1}),
-            f"unexpected manifest-only surface sources: {red(evidence['surfaces'])}",
+            f"unexpected manifest-only surface sources: {evidence['surfaces']}",
         )
     exact_capture_modules(document)
 
     for module in evidence["discovery"]:
         for table in module["tables"]:
             if table["source"] != "scan":
-                require(table["exports_agreeing"] is None, f"manifest table compared: {red(table)}")
+                require(table["exports_agreeing"] is None, f"manifest table compared: {table}")
                 continue
             require(
                 table["exports_agreeing"] == 68 and table["linkage"] != "heuristic",
-                f"SoftHSM2 scan table is not export-corroborated: {red(table)}",
+                f"SoftHSM2 scan table is not export-corroborated: {table}",
             )
 
     wanted = {name: calls * multiplier for name, calls in expected.items()}
@@ -5955,26 +5785,26 @@ def validate_clean_metrics(
     actual = Counter()
     for item in document["functions"]:
         calls = item["calls"]
-        require(u64(calls), f"invalid call count: {red(item)}")
+        require(u64(calls), f"invalid call count: {item}")
         names = item["names"]
         require(
             isinstance(names, list)
             and names
             and all(isinstance(name, str) for name in names)
             and len(names) == len(set(names)),
-            f"invalid function names: {red(item)}",
+            f"invalid function names: {item}",
         )
-        require(item["aliased"] is False, f"clean metrics cannot contain aliases: {red(item)}")
+        require(item["aliased"] is False, f"clean metrics cannot contain aliases: {item}")
         if calls:
             actual.update({name: calls for name in names})
-    require(dict(actual) == wanted, f"positive function counts: want {red(wanted)}, got {red(dict(actual))}")
+    require(dict(actual) == wanted, f"positive function counts: want {wanted}, got {dict(actual)}")
 
 
 def validate_lane02_owned_run_metrics(document, expected, pause):
     """Lane 02: one owned child. Its initial-set timing gap is stated once, by
     `loader_discovery`, never also as a discovery-unavailable skip; under a
     confirmed pause both contexts may be pause-protected instead of unproven."""
-    require(pause in ("never", "auto", "always"), f"unknown Lane02 pause: {red(pause)}")
+    require(pause in ("never", "auto", "always"), f"unknown Lane02 pause: {pause!r}")
     validate_clean_metrics(
         document,
         expected,
@@ -5982,41 +5812,37 @@ def validate_lane02_owned_run_metrics(document, expected, pause):
         run=True,
     )
     evidence = document["evidence"]
-    require(evidence["skipped"] == [], f"unexpected Lane02 skips: {red(evidence['skipped'])}")
-    require(evidence["child_still_running"] is False, red(evidence["child_still_running"]))
+    require(evidence["skipped"] == [], f"unexpected Lane02 skips: {evidence['skipped']}")
+    require(evidence["child_still_running"] is False, evidence["child_still_running"])
     loader = evidence["loader_discovery"]
-    require(loader["state_read_failures"] == 0, red(loader["state_read_failures"]))
+    require(loader["state_read_failures"] == 0, loader["state_read_failures"])
     require(
         loader["strategies"]
         == {"debug_state_every_hit": 2, "dlopen_return": 0, "unavailable": 0},
-        f"unexpected Lane02 loader strategies: {red(loader['strategies'])}",
+        f"unexpected Lane02 loader strategies: {loader['strategies']}",
     )
     unproven = {key: 0 for key in LOADER_TIMING_KEYS} | {"unproven": 1}
     protected = {key: 0 for key in LOADER_TIMING_KEYS} | {"pause_protected": 1}
     allowed = (unproven,) if pause == "never" else (unproven, protected)
-    require(loader["dlopen_timing"] in allowed, red(loader["dlopen_timing"]))
-    require(loader["initial_set_timing"] in allowed, red(loader["initial_set_timing"]))
+    require(loader["dlopen_timing"] in allowed, loader["dlopen_timing"])
+    require(loader["initial_set_timing"] in allowed, loader["initial_set_timing"])
     capture = (
         {"eligible": 0, "none": 0, "pause_protected": 1}
         if loader["initial_set_timing"] == protected
         else {"eligible": 0, "none": 1, "pause_protected": 0}
     )
-    require(loader["initial_set_capture"] == capture, red(loader["initial_set_capture"]))
+    require(loader["initial_set_capture"] == capture, loader["initial_set_capture"])
     attempts, confirmed, partial, unavailable = (evidence[name] for name in PAUSE_COUNTERS)
     if pause == "never":
         require(
             (evidence["pause"], attempts, confirmed, partial, unavailable) == ("none", 0, 0, 0, 0),
-            f"Lane02 never pause tuple: {red(evidence['pause'])}/{red(attempts)}/{red(confirmed)}/"
-            f"{red(partial)}/{red(unavailable)}",
+            f"Lane02 never pause tuple: {(evidence['pause'], attempts, confirmed, partial, unavailable)}",
         )
     else:
-        require(evidence["pause"] == "sigstop", red(evidence["pause"]))
-        require(
-            attempts == confirmed and confirmed >= 1,
-            f"attempts={red(attempts)} confirmed={red(confirmed)}",
-        )
-        require(partial == 0, red(partial))
-        require(unavailable == 0, red(unavailable))
+        require(evidence["pause"] == "sigstop", evidence["pause"])
+        require(attempts == confirmed and confirmed >= 1, (attempts, confirmed))
+        require(partial == 0, partial)
+        require(unavailable == 0, unavailable)
 
 
 def validate_shared_layer_metrics(document, expected, multiplier=1, uncertainties=1):
@@ -6026,7 +5852,7 @@ def validate_shared_layer_metrics(document, expected, multiplier=1, uncertaintie
     discovery pins the dynamic loader from the same image layer, the loader.
     The lane states the exact number; nothing else may be skipped.
     """
-    require(uncertainties >= 1, f"invalid shared-overlay uncertainty count: {red(uncertainties)}")
+    require(uncertainties >= 1, f"invalid shared-overlay uncertainty count: {uncertainties}")
     validate_clean_metrics(
         document,
         expected,
@@ -6036,7 +5862,7 @@ def validate_shared_layer_metrics(document, expected, multiplier=1, uncertaintie
     require(
         document["evidence"]["skipped"]
         == [{"name": DISCOVERY_SUBJECT, "reason": SHARED_OVERLAY_UNCERTAINTY}] * uncertainties,
-        f"unexpected shared-overlay uncertainty: {red(document['evidence']['skipped'])}",
+        f"unexpected shared-overlay uncertainty: {document['evidence']['skipped']}",
     )
 def validate_lane13_knative_metrics(document, expected):
     """Lane 13: manifest-only clean metrics with nothing collapsed to disclose.
@@ -6056,11 +5882,11 @@ def validate_lane13_knative_metrics(document, expected):
     )
     require(
         document["evidence"]["skipped"] == [],
-        f"unexpected discovery skips: {red(document['evidence']['skipped'])}",
+        f"unexpected discovery skips: {document['evidence']['skipped']}",
     )
     require(
         [module["skipped"] for module in document["evidence"]["discovery"]] == [[]],
-        f"lane 13 cannot contain module entry skips: {red(document['evidence']['discovery'])}",
+        f"lane 13 cannot contain module entry skips: {document['evidence']['discovery']}",
     )
 
 
@@ -6095,7 +5921,7 @@ def validate_canary(lane, document, target_bits=64):
         "object-ia32": ("object", "profile", "scanned"),
     }
     require(lane in lanes, f"unknown canary lane: {lane}")
-    require(target_bits in (32, 64), f"invalid canary target width: {red(target_bits)}")
+    require(target_bits in (32, 64), f"invalid canary target width: {target_bits!r}")
     policy, kind, discovery = lanes[lane]
     if policy == "object":
         require(lane == ("object-ia32" if target_bits == 32 else "object-lp64"),
@@ -6170,7 +5996,7 @@ def validate_canary(lane, document, target_bits=64):
         if scanned
         else [["uncorroborated"]]
     )
-    require(outcomes == wanted_outcomes, f"unexpected corroboration: {red(outcomes)}")
+    require(outcomes == wanted_outcomes, f"unexpected corroboration: {outcomes}")
 
     privacy = {
         "safe": "allowlisted",
@@ -6179,27 +6005,21 @@ def validate_canary(lane, document, target_bits=64):
         "object": "allowlisted",
     }[policy]
     if trace:
-        require(evidence["privacy_mode"] == privacy,
-                f"terminal privacy_mode must be {privacy}: {red(evidence['privacy_mode'])}")
-        require(evidence["capture_aborted"] is None,
-                f"terminal capture_aborted must be None: {red(evidence['capture_aborted'])}")
-        require(evidence["final_drain"] is evidence["drain_proven"],
-                f"terminal final_drain must match drain_proven: {red(evidence['final_drain'])}")
-        require(evidence["counters_available"] is True,
-                f"terminal counters_available must be True: {red(evidence['counters_available'])}")
+        require(evidence["privacy_mode"] == privacy, evidence["privacy_mode"])
+        require(evidence["capture_aborted"] is None, evidence["capture_aborted"])
+        require(evidence["final_drain"] is evidence["drain_proven"], evidence["final_drain"])
+        require(evidence["counters_available"] is True, evidence["counters_available"])
     else:
         # No schema assert: metrics documents passed one above and profile
         # documents passed selection, both before this branch.
-        require(document["capture"]["mode"] == kind,
-                f"capture mode must be {kind}: {red(document['capture'])}")
-        require(document["capture"]["privacy_mode"] == privacy,
-                f"capture privacy_mode must be {privacy}: {red(document['capture'])}")
+        require(document["capture"]["mode"] == kind, document["capture"])
+        require(document["capture"]["privacy_mode"] == privacy, document["capture"])
         exact_capture_modules(document)
     if policy == "aggregate":
         calls = sum(item["calls"] for item in document["functions"])
         wanted_calls = 30 if owned_metrics else 28
         require(calls == wanted_calls,
-                f"aggregate calls: want {red(wanted_calls)}, got {red(calls)}")
+                f"aggregate calls: want {wanted_calls}, got {calls}")
         if owned_metrics:
             require(evidence["child_still_running"] is True,
                     "owned canary requires a live child through terminal collection")
@@ -6214,11 +6034,11 @@ def validate_canary(lane, document, target_bits=64):
             loader = evidence["loader_discovery"]
             unproven = {key: 0 for key in LOADER_TIMING_KEYS} | {"unproven": 1}
             require(loader["initial_set_timing"] == unproven,
-                    f"owned initial-set timing: {red(loader['initial_set_timing'])}")
+                    f"owned initial-set timing: {loader['initial_set_timing']}")
             require(
                 loader["initial_set_capture"]
                 == {"eligible": 0, "none": 1, "pause_protected": 0},
-                f"owned initial-set capture: {red(loader['initial_set_capture'])}",
+                f"owned initial-set capture: {loader['initial_set_capture']}",
             )
             require(
                 (evidence["pause"], evidence["pause_attempts"],
@@ -6326,26 +6146,24 @@ def validate_object_canary_functions(document):
 def validate_induced(lane, document):
     require(lane in {"G1", "G2", "G3", "G4", "G5"}, f"unknown induced lane: {lane}")
     exact_profile_v3_selection(document)
-    require(document["capture"]["mode"] == "profile",
-            f"capture mode must be profile: {red(document['capture'])}")
-    require(document["capture"]["privacy_mode"] == "allowlisted",
-            f"capture privacy_mode must be allowlisted: {red(document['capture'])}")
+    require(document["capture"]["mode"] == "profile", document["capture"])
+    require(document["capture"]["privacy_mode"] == "allowlisted", document["capture"])
     exact_capture_modules(document)
     ring_bytes = document["capture"].get("ring_bytes")
     require(
         isinstance(ring_bytes, int) and not isinstance(ring_bytes, bool)
         and 4096 <= ring_bytes <= 67108864 and ring_bytes & (ring_bytes - 1) == 0,
-        f"invalid capture.ring_bytes: {red(ring_bytes)}",
+        f"invalid capture.ring_bytes: {ring_bytes!r}",
     )
     drain_ms = document["capture"].get("drain_interval_ms")
     uint(drain_ms, 60000, "capture.drain_interval_ms")
-    require(5 <= drain_ms, f"invalid capture.drain_interval_ms: {red(drain_ms)}")
+    require(5 <= drain_ms, f"invalid capture.drain_interval_ms: {drain_ms!r}")
     evidence = document["evidence"]
     sources = [module["sources"] for module in evidence["discovery"]]
-    require(sources == [["scan", "manifest"]], f"unexpected discovery sources: {red(sources)}")
+    require(sources == [["scan", "manifest"]], f"unexpected discovery sources: {sources}")
     outcomes = [module["corroboration"] for module in evidence["discovery"]]
     wanted_outcomes = [["conflict"]] if lane in {"G4", "G5"} else [["agreed"]]
-    require(outcomes == wanted_outcomes, f"unexpected corroboration: {red(outcomes)}")
+    require(outcomes == wanted_outcomes, f"unexpected corroboration: {outcomes}")
 
     if lane == "G1":
         aliases = [["C_CancelFunction", "C_WaitForSlotEvent"]]
@@ -6357,22 +6175,22 @@ def validate_induced(lane, document):
         exact_counters(evidence)
     elif lane == "G2":
         groups = evidence["aliased"]
-        require(len(groups) == 1, f"G2 aliases: {red(groups)}")
-        require(len(groups[0]) == len(set(groups[0])) == 67, f"G2 alias group: {red(groups)}")
-        require("C_WaitForSlotEvent" not in groups[0], f"G2 stranded name was aliased: {red(groups)}")
+        require(len(groups) == 1, f"G2 aliases: {groups}")
+        require(len(groups[0]) == len(set(groups[0])) == 67, f"G2 alias group: {groups}")
+        require("C_WaitForSlotEvent" not in groups[0], f"G2 stranded name was aliased: {groups}")
         exact_shape(evidence, 68, 2, 4, LEGACY_SURFACES + LEGACY_SURFACES, 0, "absent")
         exact_common(evidence, aliases=groups, skipped=[], in_flight=1)
         exact_counters(evidence)
     elif lane == "G3":
         exact_shape(evidence, 68, 68, 136, LEGACY_SURFACES + LEGACY_SURFACES, 0, "absent")
         exact_common(evidence, aliases=[], skipped=[], in_flight=0)
-        require(evidence["event_loss"] > 0, f"event_loss: {red(evidence['event_loss'])}")
-        require(evidence["unmatched_closes"] in (0, 1), red(evidence["unmatched_closes"]))
+        require(evidence["event_loss"] > 0, f"event_loss: {evidence['event_loss']}")
+        require(evidence["unmatched_closes"] in (0, 1), evidence["unmatched_closes"])
         actual = Counter()
         for item in document["functions"]:
             if item["calls"]:
                 actual.update({name: item["calls"] for name in item["names"]})
-        require(dict(actual) == G3_COUNTS, f"G3 function counts: {red(dict(actual))}")
+        require(dict(actual) == G3_COUNTS, f"G3 function counts: {dict(actual)}")
         exact_counters(
             evidence,
             dict(
@@ -6419,7 +6237,7 @@ def validate_induced(lane, document):
                 "async_orphans": 1,
             },
         )
-        require(sum(item["calls"] for item in document["functions"]) == 11, red(document["functions"]))
+        require(sum(item["calls"] for item in document["functions"]) == 11, document["functions"])
 
 
 def expected_counts(path):
@@ -7992,11 +7810,11 @@ def self_test():
         == ["semantic_unverified_slots"]
         and attributed["evidence"]["gap_classes"]["observation"]["status"] == "exact"
         and attributed["evidence"]["gap_classes"]["semantics"]["status"] == "not_applicable",
-        f"names-only withholding is attribution_only: {red(attributed['evidence']['gap_classes'])}",
+        f"names-only withholding is attribution_only: {attributed['evidence']['gap_classes']}",
     )
     lossy = verdict_doc(unmatched_returns=1)
     exact_metrics_schema(lossy)
-    require(lossy["evidence"]["verdict_detail"] == "concrete_gap", red(lossy["evidence"]))
+    require(lossy["evidence"]["verdict_detail"] == "concrete_gap", lossy["evidence"])
     null_only = verdict_doc(skipped=[{"name": "C_GetFunctionStatus", "reason": "null pointer"}])
     exact_metrics_schema(null_only)
     require(
@@ -8006,7 +7824,7 @@ def self_test():
     unreadable = verdict_doc(skipped=[{"name": "C_Sign", "reason": ENTRY_UNAVAILABLE}])
     require(
         unreadable["evidence"]["gap_classes"]["observation"]["causes"] == ["skipped"],
-        red(unreadable["evidence"]["gap_classes"]),
+        unreadable["evidence"]["gap_classes"],
     )
     for reason in (
         "static probe coverage gap incomplete",
@@ -8054,7 +7872,7 @@ def self_test():
     require(
         data_drops["evidence"]["gap_classes"]["observation"]["causes"]
         == ["scheduling.sink_dropped_bytes"],
-        red(data_drops["evidence"]["gap_classes"]),
+        data_drops["evidence"]["gap_classes"],
     )
     deferred = copy.deepcopy(clean)
     deferred["evidence"]["scheduling"]["discovery_deferrals"] = 3
@@ -8198,7 +8016,7 @@ def self_test():
     settle_fixture_verdict(proxy)
     require(
         proxy["evidence"]["verdict_detail"] == "concrete_gap",
-        red(proxy["evidence"]["verdict_detail"]),
+        proxy["evidence"]["verdict_detail"],
     )
     validate_proxy_capacity_fallback(proxy, module_path=soft_path)
     # Installed-build variance the lane accepts: SoftHSM2 3.2 tables, a
@@ -8226,9 +8044,9 @@ def self_test():
     )
     settle_fixture_verdict(proven_proxy)
     require(proven_proxy["evidence"]["verdict_detail"] == "concrete_gap",
-            red(proven_proxy["evidence"]["verdict_detail"]))
+            proven_proxy["evidence"]["verdict_detail"])
     require(proven_proxy["evidence"]["gap_classes"]["settlement"] == "proven",
-            red(proven_proxy["evidence"]["gap_classes"]))
+            proven_proxy["evidence"]["gap_classes"])
     validate_proxy_capacity_fallback(proven_proxy, module_path=soft_path)
     for mutate in (
         lambda d: d["evidence"].update(completeness="COMPLETE"),
@@ -8253,7 +8071,7 @@ def self_test():
     grown = copy.deepcopy(proven_proxy)
     grown["evidence"]["modules_skipped"] = [{"name": proxy_path, "reason": prefix_reason}]
     settle_fixture_verdict(grown)
-    require(grown["evidence"]["verdict_detail"] == "concrete_gap", red(grown["evidence"]["verdict_detail"]))
+    require(grown["evidence"]["verdict_detail"] == "concrete_gap", grown["evidence"]["verdict_detail"])
     validate_proxy_capacity_fallback(grown, module_path=soft_path)
     for skip in (
         # A growth record is never the proxy's shape under first-plan
@@ -8510,7 +8328,7 @@ def self_test():
             require(
                 68 + admitted <= ceiling
                 < 68 + (want_tables + 1) * (entries - 2) + 2,
-                f"sized oracle is not maximal: {red(effective)}/{red(shape)} N={red(want_tables)}",
+                f"sized oracle is not maximal: {effective}/{shape} N={want_tables}",
             )
             sized, _ = build_sized_proxy(proxy, sizing, shape, want_tables)
             validate_proxy_capacity_fallback(sized)
@@ -8766,7 +8584,7 @@ def self_test():
          "unexpected corroboration"),
         ("mode",
          lambda d: d["capture"].update(mode="trace"),
-         "capture mode must be"),
+         "'mode': 'trace'"),
         ("modules",
          lambda d: d["capture"]["modules"][0].update(path="/other/p11.so"),
          None),
@@ -8793,13 +8611,13 @@ def self_test():
     print("canary accepts a healthy trace lane: OK")
     for name, mutate, message in (
         ("privacy",
-         lambda d: d.update(privacy_mode="bogus-privacy"), "terminal privacy_mode must be"),
+         lambda d: d.update(privacy_mode="bogus-privacy"), "bogus-privacy"),
         ("aborted",
-         lambda d: d.update(capture_aborted="bogus-abort"), "terminal capture_aborted must be"),
+         lambda d: d.update(capture_aborted="bogus-abort"), "bogus-abort"),
         ("drain",
-         lambda d: d.update(final_drain=True), "terminal final_drain must match"),
+         lambda d: d.update(final_drain=True), "True"),
         ("counters",
-         lambda d: d.update(counters_available=False), "terminal counters_available must be"),
+         lambda d: d.update(counters_available=False), "False"),
     ):
         bad = copy.deepcopy(trace)
         mutate(bad)
@@ -9374,7 +9192,7 @@ def self_test():
         "none": no_authority,
     }.items():
         require(candidate["evidence"]["interface_selection"]["tuples"][0]["authority"] == authority,
-                f"authority fixture mismatch: {red(authority)}")
+                f"authority fixture mismatch: {authority}")
         settle_fixture_verdict(candidate)
         exact_profile_v3_selection(candidate)
     overflow_count = copy.deepcopy(selection_doc)
@@ -9446,7 +9264,7 @@ def self_test():
         "A selector is an integer from 0 through 4 and request flags are exactly 0 or 1.",
     ):
         require(statement in normalized_allowlist,
-                f"allowlist-v2 omits exact relation: {red(statement)}")
+                f"allowlist-v2 omits exact relation: {statement}")
     loss = copy.deepcopy(selection_doc)
     loss["evidence"]["interface_selection"]["providers"][0]["coverage"] = "observed_uncovered"
     loss["evidence"]["completeness"] = "COMPLETE"
@@ -9477,11 +9295,11 @@ def self_test():
     discovery_skips(gated_null)
     require(
         entry_skips(gated_null) == [dict(UNKNOWN_NULL_SKIP)],
-        f"gated null is not an entry oracle item: {red(entry_skips(gated_null))}",
+        f"gated null is not an entry oracle item: {entry_skips(gated_null)}",
     )
     require(
         discovery_skips(gated_null) == [],
-        f"gated null leaks into discovery skips: {red(discovery_skips(gated_null))}",
+        f"gated null leaks into discovery skips: {discovery_skips(gated_null)}",
     )
     for wrong_reason in (DISCOVERY_UNAVAILABLE, TABLE_UNAVAILABLE, ENTRY_UNAVAILABLE):
         bad = copy.deepcopy(bounded_skips)
@@ -9496,11 +9314,11 @@ def self_test():
     discovery_skips(handoff)
     require(
         entry_skips(handoff) == [],
-        f"handoff gaps leak into entry skips: {red(entry_skips(handoff))}",
+        f"handoff gaps leak into entry skips: {entry_skips(handoff)}",
     )
     require(
         discovery_skips(handoff) == [],
-        f"handoff gaps leak into discovery skips: {red(discovery_skips(handoff))}",
+        f"handoff gaps leak into discovery skips: {discovery_skips(handoff)}",
     )
     for name, reasons in HANDOFF_REASONS_BY_SUBJECT.items():
         for reason in DISCOVERY_REASONS | ENTRY_REASONS | RUN_TREE_REASONS:
@@ -9648,7 +9466,7 @@ def self_test():
     ):
         require(
             _matrix_select_standard(probed) == wanted,
-            f"the select mirror drifted at {red(probed)}",
+            f"the select mirror drifted at {probed}",
         )
     print("canary matrix derivation pins its thirteen rows and vendor: OK")
     # Interface[4] (exact 3.9) is known_prefix, deterministically: the
@@ -9668,7 +9486,7 @@ def self_test():
             for row in document["evidence"]["surfaces"]
             if row["source"] == source
         ]
-        require(len(rows) == 1, f"fixture lost its {red(source)} row")
+        require(len(rows) == 1, f"fixture lost its {source} row")
         return rows[0]
 
     # Counter-neutral mutations: the (walk, functions) multiset is
@@ -10488,10 +10306,10 @@ def self_test():
         ("schema", "G4",
          lambda d: d.update(schema="metrics"), None),
         ("mode", "G4",
-         lambda d: d["capture"].update(mode="trace"), "capture mode must be"),
+         lambda d: d["capture"].update(mode="trace"), "'mode': 'trace'"),
         ("privacy", "G4",
          lambda d: d["capture"].update(privacy_mode="unsafe-unvalidated-metadata"),
-         "capture privacy_mode must be"),
+         "'privacy_mode': 'unsafe-unvalidated-metadata'"),
         ("modules", "G4",
          lambda d: d["capture"]["modules"][0].update(path="/other/p11.so"),
          None),
@@ -11299,24 +11117,9 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    install_allowlisted_streams()
     try:
         main(sys.argv[1:])
-    except (AssertionError, KeyError, TypeError, ValueError, OSError) as error:
-        # The hosted summary must identify the rejected check without exposing
-        # paths or values from the capture in this privately retained error.
-        frame = error.__traceback__
-        locations = []
-        for _ in range(64):
-            if frame is None:
-                break
-            if frame.tb_frame.f_code.co_filename == __file__:
-                line = frame.tb_lineno
-                if 1 <= line <= 999999 and line not in locations:
-                    locations.append(line)
-            frame = frame.tb_next
-        for line in locations[-8:]:
-            print(f"canary-failure-location: check-capture-evidence.py:{line}",
-                  file=sys.stderr)
-        print(f"capture evidence rejected: {error}", file=sys.stderr)
-        raise SystemExit(1)
+    except Exception:
+        # Every failure, whatever its cause, emits only the fixed message:
+        # no diagnostics, no keys, no counts objects, no event text.
+        emit_privacy_failure()

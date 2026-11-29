@@ -444,10 +444,12 @@ def run_list_integration_with_fake_binaries(temp, runner_source, match_fake_tool
         write_match_failing_tool_fake(fakebin, tool, pattern)
     deps = temp / "deps"
     deps.mkdir(exist_ok=True)
+    by_stem = {}
     for entry in shell_array(runner_source, "INTEGRATION_TESTS"):
         file, _, path = entry.partition(":")
-        stem = Path(file).stem
-        _IGNORED.write_fake_integration_binary(deps, stem, [path])
+        by_stem.setdefault(Path(file).stem, []).append(path)
+    for stem, paths in by_stem.items():
+        _IGNORED.write_fake_integration_binary(deps, stem, paths)
     env = dict(os.environ)
     env["PATH"] = str(fakebin) + os.pathsep + env.get("PATH", "")
     result = subprocess.run(["bash", str(script), "--list-integration", str(deps)],
@@ -1858,16 +1860,22 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
         sites = (
             ("binary_has_ignored() {", "routed",
              "typed 0/1/2 membership probe over a fresh listing"),
+            ('if grep -qxF -- "$2" "$probe_list"; then', "routed",
+             "probe interior; rc mapped to 0/1/2 below"),
             ('binary_has_ignored "$bin" "$name" || probe_rc=$?', "routed",
              "both callers refuse rc 2 by name before using 0/1"),
             ("file_has_exact_line() {", "routed",
              "typed 0/1/2 probe over a validated listing file"),
+            ('if grep -qxF -- "$2" "$1"; then', "routed",
+             "probe interior; rc mapped to 0/1/2 below"),
             ('file_has_exact_line "$bin_list" "$aname" || search_rc=$?',
              "routed", "alternative counter refuses rc 2"),
             ('file_has_exact_line "$bin_list" "$name" || search_rc=$?',
              "routed", "wide-only check refuses rc 2"),
             ("file_count_exact_lines() {", "routed",
              "typed count-or-refusal probe over a listing"),
+            ('if count=$(grep -cxF -- "$2" "$1"); then', "routed",
+             "probe interior; rc mapped to count-or-2 below"),
             ("file_count_exact_lines <(printf '%s\\n' \"$bin_list\") \"$path\"",
              "routed", "integration count refuses rc 2, compares the count"),
             ("grep -q '^attach::image_bank_proof", "routed",
@@ -1944,7 +1952,7 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
                     self.assertTrue("--" in line,
                                     f"{name}:{lineno} variable-pattern grep without --")
         wide = [line for line in text.splitlines()
-                if 'grep -cxF "$name"' in line]
+                if "grep -cxF" in line and '"$name"' in line]
         self.assertEqual(1, len(wide))
         self.assertTrue("--" in wide[0], "wide count grep without --")
         self.assertIsNone(

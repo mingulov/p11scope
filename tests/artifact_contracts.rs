@@ -9179,6 +9179,29 @@ fn canary_process_custody_lifecycle() {
 }
 
 #[test]
+fn capture_privacy_redaction_holds() {
+    let output = Command::new("python3")
+        .args([
+            "-I",
+            "tests/python/test_capture_privacy_redaction.py",
+            "CapturePrivacyRedactionTests",
+            "-v",
+        ])
+        .output()
+        .expect("run capture privacy redaction tests");
+    let report = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.status.success(),
+        "capture privacy redaction tests failed: {report}"
+    );
+    assert_clean_python_suite(&report, "CapturePrivacyRedactionTests", 16);
+}
+
+#[test]
 fn retained_ring_refusal_diagnostics_are_closed() {
     let output = Command::new("python3")
         .args([

@@ -874,6 +874,14 @@ def coordinator_case(pid, directory, case):
                 assert expected_success, ('unexpected successful capture', case)
                 assert result.is_file()
         assert bool(errors) != expected_success, (case, errors)
+        if kind == 'inventory':
+            # The failure record must be exactly the intended one: a generic
+            # assertion would also accept a wrapper-shape TypeError, which is
+            # how these twins once passed vacuously.
+            if detail == 'definition':
+                assert errors == ['map definition mismatch name=ASYNC_FUNCTIONS'], errors
+            else:
+                assert errors == ['map inventory changed during acquisition'], errors
         if kind == 'refuse':
             # Where the failure lands matters: the map is read once, so an
             # invented refusal must die there, not survive into a receipt.

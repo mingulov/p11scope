@@ -46,6 +46,15 @@ from joint_stop_logs import (  # noqa: E402
 )
 CHECKER_MOD = runpy.run_path(str(CHECKER))
 
+# The feature-alternative pair: default builds carry FULL_ALT,
+# stub-object-attributes builds carry STUBBED_ALT, exactly one per
+# binary. Fake binaries below model a default build by listing FULL_ALT
+# only. Pinned literally (see test_alternative_fixture_members_match_the_runner_pair)
+# so a runner edit that drops or renames one fails loudly instead of
+# silently rebuilding an impossible both-present fixture.
+FULL_ALT = "attach::tests::full_root_load_refusal_is_classified"
+STUBBED_ALT = "attach::tests::stubbed_roots_load"
+
 CELLS = {
     "privileged": "test cell",
     "live-kernel": "test cell",
@@ -582,6 +591,10 @@ class IgnoredTestsTests(unittest.TestCase):
                              "P11_BANK_N5_PRODUCTION_NS_1", "P11_BANK_N5_PRODUCTION_NS_4"):
             self.assertIn(prerequisite, overhead)
 
+    def test_alternative_fixture_members_match_the_runner_pair(self):
+        lists = CHECKER_MOD["runner_lists"](str(RUNNER))
+        self.assertEqual(set(lists["ALTERNATIVE_TESTS"]), {FULL_ALT, STUBBED_ALT})
+
     def test_private_image_proof_list_covers_all_fourteen_without_execution(self):
         # Real runner + fake libtest boundary: the old 13/14 curation failed
         # --list only on N5. Never execute a proof or performance cell here.
@@ -599,7 +612,8 @@ class IgnoredTestsTests(unittest.TestCase):
             binary = Path(raw) / "libtest-proof"
             # A run-shaped invocation fails; only the literal list request
             # may print the fixture's actual fourteen proof paths.
-            write_fake_binary(binary, sorted(full))
+            # The fake models a default build: exactly one alternative.
+            write_fake_binary(binary, sorted(full - {STUBBED_ALT}))
             binary.write_text(binary.read_text().replace(
                 "#!/bin/sh\n", "#!/bin/sh\n[ \"$*\" = '--list --ignored --format terse' ] || exit 97\n", 1))
             result = run_runner("--list", str(binary))
@@ -635,7 +649,7 @@ class IgnoredTestsTests(unittest.TestCase):
                              "LONG_TESTS", "BTRFS_TESTS",
                              "OVERLAY_TESTS", "EXPECTED_FAILURE_TESTS",
                              "SKIP_TESTS")))
-        ordinary = full - proof
+        ordinary = full - proof - {STUBBED_ALT}
         with tempfile.TemporaryDirectory() as raw:
             binary = Path(raw) / "libtest-ordinary"
             write_fake_binary(binary, sorted(ordinary))
@@ -646,7 +660,8 @@ class IgnoredTestsTests(unittest.TestCase):
             self.assertIn(f"verify: curation matches the binary ({len(ordinary)} tests)", result.stdout)
             # A partially compiled proof never inherits the ordinary-build
             # exception: N5 is missing from this 13/14 binary listing.
-            write_fake_binary(binary, sorted(full - {prefix + "per_call_overhead"}))
+            write_fake_binary(binary, sorted(full - {prefix + "per_call_overhead",
+                                                     STUBBED_ALT}))
             partial = run_runner("--list", str(binary))
         self.assertEqual(partial.returncode, 1, partial.stderr)
         self.assertIn("curated but absent from the binary", partial.stderr)
@@ -664,8 +679,9 @@ class IgnoredTestsTests(unittest.TestCase):
         renamed = prefix + "verifier_stats_renamed"
         with tempfile.TemporaryDirectory() as raw:
             binary = Path(raw) / "libtest-proof-drift"
-            for names, unexpected in ((full | {unknown}, unknown),
-                                      ((full - {prefix + "verifier_stats"}) | {renamed}, renamed)):
+            for names, unexpected in (((full - {STUBBED_ALT}) | {unknown}, unknown),
+                                      (((full - {STUBBED_ALT}) - {prefix + "verifier_stats"})
+                                       | {renamed}, renamed)):
                 with self.subTest(unexpected=unexpected):
                     write_fake_binary(binary, sorted(names))
                     result = run_runner("--list", str(binary))
@@ -1900,13 +1916,13 @@ class IgnoredTestsTests(unittest.TestCase):
         self.assertEqual(len(proof), 14)
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "libtest-groups"
-            write_fake_binary(binary, sorted(full - proof))
+            write_fake_binary(binary, sorted(full - proof - {STUBBED_ALT}))
             result = run_runner("--list", str(binary))
         self.assertEqual(result.returncode, 0,
                          result.stdout + result.stderr)
-        # The fake lists both load-gate alternatives (a real binary has
-        # exactly one), so the default section shows 288 + 2.
-        self.assertIn("default (290)", result.stdout)
+        # The fake models a default build: exactly one load-gate
+        # alternative, so the default section shows 288 + 1.
+        self.assertIn("default (289)", result.stdout)
         self.assertIn("btrfs (18, --include-btrfs only)", result.stdout)
         self.assertIn("overlay (14, --include-overlay only)", result.stdout)
         self.assertIn("expected-failures (3, --include-expected-failures "
@@ -1914,7 +1930,7 @@ class IgnoredTestsTests(unittest.TestCase):
         self.assertIn(BTRFS_EXPECTED[0], result.stdout)
         self.assertIn(OVERLAY_EXPECTED[0], result.stdout)
         self.assertIn(XFAIL_EXPECTED[0] + " :: ", result.stdout)
-        self.assertIn("verify: curation matches the binary (364 tests)",
+        self.assertIn("verify: curation matches the binary (363 tests)",
                       result.stdout)
 
     def test_real_tree_skip_entries_carry_until(self):
@@ -2274,7 +2290,7 @@ class IgnoredTestsTests(unittest.TestCase):
         proof = {name for name in full if name.startswith(prefix)}
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "libtest-wide-alias"
-            write_fake_binary(binary, sorted(full - proof))
+            write_fake_binary(binary, sorted(full - proof - {STUBBED_ALT}))
             plain = run_runner("--list", str(binary))
             aliased = run_runner("--list", "--wide-detailed-2112",
                                  str(binary))
@@ -2293,7 +2309,8 @@ class IgnoredTestsTests(unittest.TestCase):
         # verify receipt or an empty PASS.
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "libtest-default"
-            write_fake_binary(binary, ["plain::t_one", "plain::t_two"])
+            write_fake_binary(binary, ["plain::t_one", "plain::t_two",
+                                       FULL_ALT])
             result = run_runner("--list", "--wide-detailed-2112",
                                 str(binary))
         self.assertEqual(result.returncode, 1,
@@ -2316,7 +2333,7 @@ class IgnoredTestsTests(unittest.TestCase):
                               "SKIP_TESTS")))
         prefix = "attach::image_bank_proof::tests::privileged_image_bank_"
         proof = {name for name in full if name.startswith(prefix)}
-        members = sorted(full - proof)
+        members = sorted(full - proof - {STUBBED_ALT})
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "libtest-dup"
             write_fake_binary(binary, members + [members[0]])
@@ -2656,17 +2673,18 @@ class Full512CurationTests(unittest.TestCase):
                               "SKIP_TESTS")))
         prefix = "attach::image_bank_proof::tests::privileged_image_bank_"
         proof = {name for name in full if name.startswith(prefix)}
-        binary_tests = sorted(full - proof - set(WIDE_ONLY_EXPECTED))
+        binary_tests = sorted(full - proof - set(WIDE_ONLY_EXPECTED)
+                              - {STUBBED_ALT})
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "libtest-full512"
             write_fake_binary(binary, binary_tests)
             result = run_runner("--list", "--full-512", str(binary))
         self.assertEqual(result.returncode, 0,
                          result.stdout + result.stderr)
-        # DEFAULT 288 minus the 17 wide members, plus both load-gate
-        # alternatives the fake lists (a real binary has exactly one);
-        # LONG 18 minus the 4 wide members.
-        self.assertIn("default (273)", result.stdout)
+        # DEFAULT 288 minus the 17 wide members, plus the one load-gate
+        # alternative a real binary carries; LONG 18 minus the 4 wide
+        # members.
+        self.assertIn("default (272)", result.stdout)
         self.assertIn("long (14, --include-long only)", result.stdout)
         for name in WIDE_ONLY_EXPECTED:
             self.assertNotIn(name, result.stdout)
@@ -2686,7 +2704,7 @@ class Full512CurationTests(unittest.TestCase):
         proof = {name for name in full if name.startswith(prefix)}
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "libtest-wide"
-            write_fake_binary(binary, sorted(full - proof))
+            write_fake_binary(binary, sorted(full - proof - {STUBBED_ALT}))
             result = run_runner("--list", "--full-512", str(binary))
         self.assertNotEqual(result.returncode, 0,
                             result.stdout + result.stderr)
@@ -2707,7 +2725,7 @@ class Full512CurationTests(unittest.TestCase):
         proof = {name for name in full if name.startswith(prefix)}
         keep = WIDE_ONLY_EXPECTED[3]
         binary_tests = sorted(full - proof - set(WIDE_ONLY_EXPECTED)
-                              | {keep})
+                              - {STUBBED_ALT} | {keep})
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "libtest-partial"
             write_fake_binary(binary, binary_tests)
@@ -2729,7 +2747,8 @@ class Full512CurationTests(unittest.TestCase):
                               "SKIP_TESTS")))
         prefix = "attach::image_bank_proof::tests::privileged_image_bank_"
         proof = {name for name in full if name.startswith(prefix)}
-        binary_tests = (sorted(full - proof - set(WIDE_ONLY_EXPECTED))
+        binary_tests = (sorted(full - proof - set(WIDE_ONLY_EXPECTED)
+                               - {STUBBED_ALT})
                         + ["attach::tests::brand_new_ignored_cell"])
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "libtest-newcell"

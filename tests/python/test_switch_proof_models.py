@@ -879,6 +879,37 @@ class SwitchProofModelTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(CHECKER["_product_mem_write"](text), want)
 
+    def test_transfer_mem_write_table(self):
+        table = [
+            ("r9 = 0x0", None),
+            ("r9 = *(u64 *)(r10 - 0x8)", None),
+            ("if r9 != 0x0 goto +0x1", None),
+            ("call 0x1", None),
+            ("*(u64 *)(r10 - 0x8) = r9",
+             ("store", "64", "10", "-", "8", "r9")),
+            ("*(u32 *)(r10 - 0x8) = w9",
+             ("store", "32", "10", "-", "8", "w9")),
+            ("*(u64 *)(r1 - 0x8) = r9",
+             ("store", "64", "1", "-", "8", "r9")),
+            ("*(u32 *)(r6 + 0x60) = w1",
+             ("store", "32", "6", "+", "60", "w1")),
+            ("lock *(u64 *)(r1 + 0x0) += r2",
+             ("atomic", "64", "1", "+", "0", None)),
+            ("r0 = cmpxchg_64(r9 + 0x8, r0, r2)",
+             ("atomic", "64", "9", "+", "8", "r0")),
+            ("r0 = xchg_32(r1 + 0x0, r0)",
+             ("atomic", "32", "1", "+", "0", "r0")),
+            ("r2 = atomic_fetch_or((u64 *)(r0 + 0x10), r2)",
+             ("atomic", "64", "0", "+", "10", "r2")),
+            ("*(u64 *)(r1 + 0x0) = ", ("unknown", None)),
+            ("xadd_32(r1)", ("unknown", None)),
+            ("r0 = xadd_32(r1)", ("unknown", "r0")),
+            ("*(u64 *)(r1 + 0x0)", ("unknown", None)),
+        ]
+        for text, want in table:
+            with self.subTest(text=text):
+                self.assertEqual(CHECKER["_transfer_mem_write"](text), want)
+
     def test_base_resolver_table(self):
         consumer = consumer_of("r1 = r10", "exit")
         ident = ("uprobe", "synth")

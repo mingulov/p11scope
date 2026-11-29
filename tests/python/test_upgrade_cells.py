@@ -1943,6 +1943,40 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
     def test_inventory_validator_accepts_substantive_typed_document(self):
         self.assertEqual(self.validation.inventory_errors(substantive_inventory()), [])
 
+    def test_inventory_validator_accepts_candidate_era_keys(self):
+        # c11-era vocabulary in real producer shapes: the new budgets
+        # key plus notes[]/notes_suppressed validate against the
+        # shipped candidate-era schema (a key in output and in the
+        # candidate schema passes).
+        document = substantive_inventory()
+        document["budgets"].setdefault("native_departed", {}).update({
+            "exec_prune_overflow": 0,
+            "pair_dropped_base": 0,
+            "pair_dropped_rows": 0,
+            "pair_prune_overflow": 0,
+            "pair_fold_memory_overflow": 0,
+        })
+        document["notes"] = [{
+            "kind": "activation_unsettled",
+            "caller": "c0",
+            "module": None,
+            "pid": 4242,
+            "subject": "native owner activation refused",
+            "reason": "no settled expected native image",
+            "repeats": 1,
+        }]
+        document["notes_suppressed"] = 0
+        self.assertEqual(self.validation.inventory_errors(document), [])
+
+    def test_inventory_validator_rejects_undeclared_key(self):
+        # The real check: a key present in output but absent from the
+        # candidate schema stays a hard fail.
+        document = substantive_inventory()
+        document["not_a_key"] = 1
+        errors = self.validation.inventory_errors(document)
+        self.assertTrue(
+            any("not_a_key" in error for error in errors), errors)
+
     def test_inventory_validator_rejects_schema_only_document_typed_exactly(self):
         errors = self.validation.inventory_errors({"schema": "p11scope/inventory/v1"})
         self.assertEqual(errors[0], "inventory schema: $: required property 'budgets' is missing")
@@ -3125,6 +3159,72 @@ class UpgradeGate6PureTests(unittest.TestCase):
         changed["metadata"]["properties"][1]["value"] = "other"
         self.assertFalse(self.gate6.cbom_profile_markers_present(changed))
 
+    def _write_schema_dir(self, base, marker):
+        names = [
+            "observed-profile-v3.schema.json",
+            "inventory-v1-object-observations.schema.json",
+            "inventory-v1-object-observations-v2.schema.json",
+            "inventory-v1-object-observations-v3.schema.json",
+            "inventory-v1-object-observations-v4.schema.json",
+            "inventory-v1-object-observations-v5.schema.json",
+        ]
+        for name in names:
+            (base / name).write_text(json.dumps({"marker": marker}))
+        return names
+
+    def test_schema_dir_loaders_round_trip_era_sets(self):
+        # B2/B3 era inputs come from delivered dirs (git-less hosts):
+        # the loaders read the fixed 6-file layout per era, keyed by
+        # repo-relative name, without calling git.
+        with tempfile.TemporaryDirectory() as tmp:
+            old_dir = Path(tmp) / "old"
+            new_dir = Path(tmp) / "new"
+            old_dir.mkdir()
+            new_dir.mkdir()
+            self._write_schema_dir(old_dir, "old")
+            self._write_schema_dir(new_dir, "new")
+            old_obs, new_obs = self.gate6.load_object_observation_schemas(
+                old_dir, new_dir)
+            self.assertEqual(
+                set(old_obs),
+                {f"docs/schema/{name}" for name in (
+                    "inventory-v1-object-observations.schema.json",
+                    "inventory-v1-object-observations-v2.schema.json",
+                    "inventory-v1-object-observations-v3.schema.json",
+                    "inventory-v1-object-observations-v4.schema.json",
+                    "inventory-v1-object-observations-v5.schema.json")})
+            self.assertEqual(
+                old_obs["docs/schema/inventory-v1-object-observations.schema.json"],
+                {"marker": "old"})
+            self.assertEqual(
+                new_obs["docs/schema/inventory-v1-object-observations-v5.schema.json"],
+                {"marker": "new"})
+            old_prof, new_prof = self.gate6.load_profile_schemas(
+                old_dir, new_dir)
+            self.assertEqual(old_prof, {"marker": "old"})
+            self.assertEqual(new_prof, {"marker": "new"})
+
+    def test_schema_dir_loaders_refuse_typed(self):
+        # Missing dirs/files and bad JSON refuse (fail closed); the
+        # gate maps these to b2_schemas/b3_schemas check failures.
+        with tempfile.TemporaryDirectory() as tmp:
+            old_dir = Path(tmp) / "old"
+            new_dir = Path(tmp) / "new"
+            old_dir.mkdir()
+            new_dir.mkdir()
+            self._write_schema_dir(old_dir, "old")
+            self._write_schema_dir(new_dir, "new")
+            with self.assertRaises(OSError):
+                self.gate6.load_object_observation_schemas(
+                    Path(tmp) / "absent", new_dir)
+            (new_dir / "inventory-v1-object-observations.schema.json").write_text(
+                "{broken")
+            with self.assertRaises(json.JSONDecodeError):
+                self.gate6.load_object_observation_schemas(old_dir, new_dir)
+            (old_dir / "observed-profile-v3.schema.json").unlink()
+            with self.assertRaises(OSError):
+                self.gate6.load_profile_schemas(old_dir, new_dir)
+
 
 class UpgradeGate6LedgerTests(unittest.TestCase):
     @classmethod
@@ -4119,7 +4219,7 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
             ("diff_typed", {"fault": "diff-new-wrong-schema"}),
             ("diff_typed", {"fault": "diff-new-sparse"}),
             ("diff_churn_lifecycle", {"fault": "diff-new-lifecycle"}),
-            ("b1_schemas", {"bad_schema_path": True}),
+            ("inventory_reports_typed", {"bad_schema_path": True}),
             ("b1_no_removed", {"new_doc": removed}),
             ("b1_all_present", {"new_doc": missing_b1}),
             ("b1_exact", {"new_doc": unexpected}),
@@ -4147,6 +4247,65 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
         self.assertEqual(
             admission["folded_unmeasured"], {"old": 0, "new": 0})
         self.assertEqual(len(admission["both_measured"]), 10)
+
+    def test_candidate_schema_narrowing_flips_verdict(self):
+        # Anti-snapshot: the SAME new-era doc passes with the full
+        # delivered schema and fails with a narrowed delivered schema
+        # (one declared key removed), so the gate reads the run input,
+        # never a baked-in copy.
+        new_doc = self.harness.good_new_doc()
+        new_doc["budgets"].setdefault("native_departed", {})[
+            "pair_fold_memory_overflow"] = 0
+        full = json.loads(
+            (ROOT / "docs/schema/inventory-v1.schema.json").read_text())
+        narrowed = copy.deepcopy(full)
+        del narrowed["properties"]["budgets"]["properties"][
+            "native_departed"]["properties"]["pair_fold_memory_overflow"]
+        with tempfile.TemporaryDirectory() as tmp:
+            full_path = Path(tmp) / "full.json"
+            full_path.write_text(json.dumps(full))
+            narrow_path = Path(tmp) / "narrow.json"
+            narrow_path.write_text(json.dumps(narrowed))
+            code, _ = self.harness.execute(
+                new_doc=new_doc, new_inventory_schema=full_path)
+            self.assertEqual(code, 0)
+            result = self.assert_gate_failure(
+                "inventory_reports_typed", new_doc=new_doc,
+                new_inventory_schema=narrow_path)
+        self.assertIn(
+            "pair_fold_memory_overflow",
+            result["checks"]["inventory_reports_typed"]["detail"])
+
+    def test_b1_schemas_detail_records_delivered_schema(self):
+        # B1 reads the delivered run input: the check records its path
+        # and sha256, so the run shows which schema qualified it.
+        code, result = self.harness.execute()
+        self.assertEqual(code, 0)
+        detail = result["checks"]["b1_schemas"]["detail"]
+        self.assertIn("docs/schema/inventory-v1.schema.json", detail)
+        want = hashlib.sha256(
+            (ROOT / "docs/schema/inventory-v1.schema.json").read_bytes()
+        ).hexdigest()
+        self.assertIn(want, detail)
+
+    def test_missing_inventory_schema_input_refuses_typed(self):
+        # No schema input, no validation: a missing delivered schema
+        # refuses at first use with a typed reason, never a pass.
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "absent.json"
+            result = self.assert_gate_failure(
+                "inventory_reports_typed", new_inventory_schema=missing)
+        self.assertIn(
+            "schema",
+            result["checks"]["inventory_reports_typed"]["detail"])
+
+    def test_run_gate_reads_schema_dirs_unmocked(self):
+        # End-to-end wiring: with the schema-loader mocks off, run_gate
+        # reads the delivered era dirs and the positive flow passes
+        # (B2/B3 legs consume real files, git-less).
+        code, result = self.harness.execute(real_schema_dirs=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(result["status"], "pass")
 
     def test_run_gate_b1_vocab_removed_fires(self):
         prefix = "modules[0].unbound_use.reasons"
@@ -4407,6 +4566,38 @@ class UpgradeSchemaDeltaTests(unittest.TestCase):
             },
         )
         self.assertEqual(removed, set())
+
+    def test_extract_era_schema_dir_matches_tag(self):
+        # The delivery helper materializes the exact tag bytes for the
+        # gate's delivered file set; byte-compared against git show.
+        # History-dependent: lives here with the tag-comparison tests.
+        script = ROOT / "scripts/extract-era-schema-dir.sh"
+        names = [
+            "observed-profile-v3.schema.json",
+            "inventory-v1-object-observations.schema.json",
+            "inventory-v1-object-observations-v2.schema.json",
+            "inventory-v1-object-observations-v3.schema.json",
+            "inventory-v1-object-observations-v4.schema.json",
+            "inventory-v1-object-observations-v5.schema.json",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "v071"
+            completed = subprocess.run(
+                [str(script), "v0.7.1", str(out)],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertEqual(
+                sorted(path.name for path in out.iterdir()),
+                sorted(names))
+            for name in names:
+                with self.subTest(name=name):
+                    self.assertEqual(
+                        (out / name).read_bytes(),
+                        self.git_show("v0.7.1", f"docs/schema/{name}"))
+            bad = subprocess.run(
+                [str(script), "no-such-rev-xyz", str(Path(tmp) / "bad")],
+                capture_output=True, text=True, timeout=60)
+            self.assertNotEqual(bad.returncode, 0)
 
 
 class UpgradeWorkloadLoopTests(unittest.TestCase):

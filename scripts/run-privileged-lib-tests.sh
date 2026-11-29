@@ -544,6 +544,13 @@ inventory::privileged_tests::privileged_joint_promotion_a_to_b_lp64
 # minute); on builds that omit the journal the linked half asserts
 # the refusal instead. Prints KEY_OPS_LATCH lines.
 inventory::privileged_tests::privileged_joint_init_latches_producer_linkage
+# Gated guard-expiry cell: a Finish gates the lane, then a stalled
+# waiter set still expires through guard expiry and the finish
+# publishes, with the expired waiter staged as a typed unobserved
+# outcome. One System-scope capture over the owned live-joint
+# workload with the journal pair (about a minute or two). Root BPF
+# lane, serial. Prints KEY_OPS_GATEDEXP lines.
+inventory::privileged_tests::privileged_joint_gated_guard_expiry_expires_and_publishes
 # Linked key-operations cells: the live linked lane pumps discovery, a
 # malformed discovery record faults the pump without latching while the
 # next audited batch carries the coverage failure (its healthy linked

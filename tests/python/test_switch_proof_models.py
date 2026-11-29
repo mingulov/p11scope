@@ -1867,6 +1867,26 @@ class SwitchProofModelTests(unittest.TestCase):
         clobbers, _ = CHECKER["_gated_call_clobbers"](consumer, facts, 0)
         self.assertFalse(clobbers)
 
+    def test_bit8_update_noexist_pin(self):
+        """Bit-8 preservation fails START updates without NOEXIST."""
+        consumer = consumer_of(
+            "85 00 00 00 02 00 00 00 call 0x2",
+            "exit",
+        )
+        facts = {0: {"r1": ("map", "START"), "r4": ("constant", 0)}}
+        preserves, reasons = CHECKER["_bit8_preserve_consumer"](
+            consumer, facts)
+        self.assertFalse(preserves)
+        self.assertTrue(any("START overwrite without NOEXIST" in why
+                            for why in reasons),
+                        f"untyped refusal: {reasons}")
+        facts = {0: {"r1": ("map", "START"), "r4": ("constant", 1)}}
+        preserves, _ = CHECKER["_bit8_preserve_consumer"](consumer, facts)
+        self.assertTrue(preserves)
+        facts = {0: {"r1": ("map", "DESCRIPTORS"), "r4": ("constant", 0)}}
+        preserves, _ = CHECKER["_bit8_preserve_consumer"](consumer, facts)
+        self.assertTrue(preserves)
+
     def test_gated_call_footprint_bounds_walk(self):
         """A walker footprint misses below the word and hits inside it."""
         consumer = consumer_of(

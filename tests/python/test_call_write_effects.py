@@ -676,14 +676,34 @@ class TestCentralCallWriteEffects(unittest.TestCase):
         made = store_consumer("_OwnedCaller", "*(u64 *)(r0 + 0x0) = r1")
         made._flow = {0: {"r1": ("map", "START")}}
         state = {("stack", -8, 8): ("constant", 1),
+                 ("seed_marker", -8): True,
                  ("owned_word", 77, 0, 8): ("scalar", 6, 64),
                  "r0": ("result", 0), "r1": ("constant", 5),
                  "r10": ("stack", 0)}
         after = made.step(1, state)
         self.assertIn(("stack", -8, 8), after,
                       "result store killed the frame")
+        self.assertIn(("seed_marker", -8), after,
+                      "result store killed seed markers")
         self.assertNotIn(("owned_word", 77, 0, 8), after,
                          "START result kept owned rows")
+
+    def test_atomic_result_base_keeps_seed_markers(self):
+        # Pins the seed-marker atomic exemption: a result-base
+        # atomic keeps seed markers (map rows disjoint from the
+        # frame) while killing owned rows.
+        made = store_consumer(
+            "_OwnedCaller", "lock *(u64 *)(r0 + 0x0) += r1")
+        made._flow = {0: {"r1": ("map", "START")}}
+        state = {("seed_marker", -8): True,
+                 ("owned_word", 77, 0, 8): ("scalar", 6, 64),
+                 "r0": ("result", 0), "r1": ("constant", 5),
+                 "r10": ("stack", 0)}
+        after = made.step(1, state)
+        self.assertIn(("seed_marker", -8), after,
+                      "result atomic killed seed markers")
+        self.assertNotIn(("owned_word", 77, 0, 8), after,
+                         "START result atomic kept owned rows")
 
     def test_atomic_memory_result_base_keeps_frame(self):
         # Pins forget_atomic_memory: a result-base atomic keeps

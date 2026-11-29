@@ -10909,7 +10909,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Changed incl fold + watchdog claims",
     },
-    // CHANGELOG.md:230-233 on c13 (packaging bullet; absent pre-integration) [bullet]
+    // CHANGELOG.md:248-251 [bullet]
     KeyopsUnitRow {
         id: "cl-changed#u25",
         class: "F",
@@ -10922,7 +10922,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &[
             "- The `--version` first line names the build flavour in parentheses (`p11scope <semver> (full)`, or what a limited build cannot do), so the operator can tell which build they have; scripts must parse only the `p11scope <semver>` prefix.",
         ],
-        evidence: "lane:packaging-port; 8d3eee680 --version flavour bullet (green once both lanes are integrated)",
+        evidence: "8d3eee680 --version flavour bullet",
     },
     // CHANGELOG.md:161-164 [bullet]
     KeyopsUnitRow {

@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CHECKER = ROOT / "scripts" / "check-claim-attribution.py"
 TABLE = ROOT / "scripts" / "claim-attribution.json"
-TIP = "577fda009"
+TIP = "7379ea972"
 
 
 def run_checker(*args):
@@ -52,37 +52,17 @@ class ClaimAttribution(unittest.TestCase):
             self.assertIn(reason, proc.stdout, msg=proc.stdout[-2000:])
         return proc
 
-    def test_table_matches_ordered_state(self):
-        # Ordered integration staging: rows tagged with a lane (work not
-        # yet in the candidate) may fail ONLY with anticipatory reasons
-        # (not-yet-extracted unit, off-line SHA). Everything else must
-        # pass, the tagged set is pinned exactly, and the gap must stay
-        # visible (an empty failure set means the exception was weakened
-        # away, not resolved). Green pre- and post-integration at the
-        # pinned c12 tip; the integrator additionally runs --tip=<cand>.
+    def test_table_passes(self):
         proc = run_checker("--tip", TIP)
+        self.assertEqual(
+            proc.returncode,
+            0,
+            msg=(proc.stdout[-4000:] + "\n" + proc.stderr[-1000:]),
+        )
         verdict = json.loads(proc.stdout)
-        table = load_table()
-        tagged = {r["unit"] for r in table["rows"] if "lane" in r}
-        self.assertEqual(tagged, {"CHANGELOG:Changed:24"})
+        self.assertEqual(verdict["verdict"], "pass")
         self.assertEqual(verdict["units"]["missing"], [])
-        for unit in verdict["units"]["extra"]:
-            self.assertIn(unit, tagged, msg=f"untagged extra unit {unit}")
-        failed = [r for r in verdict["rows"] if r["verdict"] != "pass"]
-        self.assertNotEqual(failed, [], msg="ordered gap must stay visible")
-        for row in failed:
-            self.assertIn(row["unit"], tagged, msg=f"untagged row failed: {row['id']}")
-            for reason in row["reasons"]:
-                self.assertIn(
-                    "is not an extracted claim unit", reason, msg=f"non-anticipatory: {reason}"
-                )
-            for cite in row["commits"]:
-                if cite.get("verdict") == "fail":
-                    self.assertIn(
-                        "not an ancestor of tip",
-                        cite.get("reason", ""),
-                        msg=f"non-anticipatory: {cite}",
-                    )
+        self.assertEqual(verdict["units"]["extra"], [])
 
     def test_deleted_row_fails(self):
         data = self._mutated_table(lambda rows: rows.pop(0))

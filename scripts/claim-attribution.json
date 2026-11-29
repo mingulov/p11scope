@@ -2889,9 +2889,16 @@
   {
    "id": "CL-C-versionflavour",
    "unit": "CHANGELOG:Changed:24",
-   "site": "CHANGELOG.md:230 (c13 bullet; absent pre-integration)",
+   "site": "CHANGELOG.md:248",
    "claim": "--version names build flavour",
    "commits": [
+    {
+     "sha": "661864c44",
+     "symbols": [
+      "src/lib.rs:build_flavor",
+      "src/main.rs:build_flavor"
+     ]
+    },
     {
      "sha": "8d3eee680",
      "symbols": [
@@ -2902,8 +2909,7 @@
    ],
    "limits": [],
    "guard": "cl-changed#u25",
-   "lane": "packaging-port",
-   "measurement": "packaging-port lane bullet; keep only if that lane is in the candidate"
+   "measurement": "production 661864c44 (c12) + c13 packaging record 8d3eee680"
   }
  ]
 }

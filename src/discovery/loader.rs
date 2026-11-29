@@ -1353,6 +1353,20 @@ mod tests {
                 Some("monotonic 0 1000000000\n"),
                 Some(500),
             ),
+            // Out-of-range sub-second fields whose translation
+            // would stay in range: only the range check refuses.
+            (
+                Some(&ns),
+                Some(&ns),
+                Some("monotonic 0 1000000000\n"),
+                Some(2_000_000_000),
+            ),
+            (
+                Some(&ns),
+                Some(&ns),
+                Some("monotonic 0 -1000000000\n"),
+                Some(500),
+            ),
             // The clock itself failed, or the translation leaves
             // the host clock's range.
             (Some(&ns), Some(&ns), Some("monotonic 0 0\n"), None),

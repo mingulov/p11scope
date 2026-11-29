@@ -19220,35 +19220,50 @@ impl Engine {
     }
 
     /// The generation proof a refresh waiter carries: relief admits a
-    /// waiter, and refusal defers it, only on a live proof. A retained
-    /// view anchors the member's generation (only the same generation,
-    /// pin-verified, keeps its owed refresh); a viewless live pid
-    /// additionally loses to a recorded exit at or after the record's
-    /// hook. A bare pid or a dead view is not a waiter.
+    /// waiter, and refusal defers it, only on a live proof. An exact
+    /// retained owner is pin-checked itself (its pid, start time, and
+    /// generation binding come from its own pin): a dead or missing
+    /// owner is never rescued by a same-pid sibling, and a pin-live
+    /// owner wins even over a contradictory exit, which cannot belong
+    /// to the live generation. The exit-order check always runs, and
+    /// for pid-wide (viewless or missing-owner) work it decides before
+    /// view liveness, so a live sibling satisfies only work no exit
+    /// orders away from it. A bare pid or a dead view is not a waiter.
     fn waiter_proof(
         &self,
         pid: u32,
-        _owner: Option<ProcessViewId>,
+        owner: Option<ProcessViewId>,
         record_hook_ts_ns: Option<u64>,
     ) -> crate::discovery::refresh_queue::WaiterProof {
         use crate::discovery::refresh_queue::WaiterProof;
-        if self.views.iter().any(|view| view.pid() == pid) {
-            return if self
-                .views
-                .iter()
-                .any(|view| view.pid() == pid && view.still_the_same())
-            {
-                WaiterProof::LiveView
-            } else {
-                WaiterProof::DeadView
-            };
+        let exit_proven = record_hook_ts_ns
+            .is_some_and(|hook| self.recorded_exit_at_or_after(pid, hook));
+        if let Some(id) = owner {
+            match self.views.iter().find(|view| view.id() == id) {
+                Some(view) if view.still_the_same() => return WaiterProof::LiveView,
+                Some(_) if exit_proven => return WaiterProof::EndedGeneration,
+                Some(_) => return WaiterProof::DeadView,
+                None => {}
+            }
         }
-        if !self.proc_root.join(pid.to_string()).exists() {
+        if !self.views.iter().any(|view| view.pid() == pid)
+            && !self.proc_root.join(pid.to_string()).exists()
+        {
             return WaiterProof::Gone;
         }
-        match record_hook_ts_ns {
-            Some(hook) if self.recorded_exit_at_or_after(pid, hook) => WaiterProof::EndedGeneration,
-            _ => WaiterProof::LivePid,
+        if exit_proven {
+            return WaiterProof::EndedGeneration;
+        }
+        if self
+            .views
+            .iter()
+            .any(|view| view.pid() == pid && view.still_the_same())
+        {
+            WaiterProof::LiveView
+        } else if self.views.iter().any(|view| view.pid() == pid) {
+            WaiterProof::DeadView
+        } else {
+            WaiterProof::LivePid
         }
     }
 

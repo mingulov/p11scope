@@ -60598,10 +60598,11 @@ fn mixed_viewless_unordered_defers_without_victim() {
 }
 
 /// A missing owner degrades to the pid-wide proof: ordered before an
-/// exit it files loss; unordered it relieves like any live pid.
+/// exit it files loss; unordered (or hook-unknown) it relieves like
+/// any live pid.
 #[test]
 fn mixed_missing_owner_falls_back_to_pid_proof() {
-    for (hook, loss) in [(5_000u64, true), (7_000u64, false)] {
+    for (hook, loss) in [(5_000u64, true), (7_000u64, false), (0u64, false)] {
         let (mut engine, _proc) = relief_full_queue_engine();
         let (child, dead, live) = mixed_generation_views();
         let pid = live.pid();
@@ -60636,6 +60637,38 @@ fn mixed_missing_owner_falls_back_to_pid_proof() {
         };
         assert_eq!(r2_refusal(&engine, accepted), expected, "hook {hook}");
     }
+}
+
+/// Pid-wide proof with all dead views and a live pid: no live
+/// sibling exists to satisfy the work, so the dead views read dead
+/// and the refusal files the R2 loss.
+#[test]
+fn pid_wide_all_dead_views_read_dead() {
+    let (mut engine, proc_root) = relief_full_queue_engine();
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let dead = crate::process::reused_process_view_for_test(ProcessViewId(6_013), pid).unwrap();
+    engine.views.push(dead);
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let victim = FAKE_PID_FLOOR;
+    let accepted = engine.request_refresh_consumed(pid, Some(4_000_000));
+    child.close();
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&victim),
+        "relief skipped the dead views: the victim stays queued"
+    );
 }
 
 /// An engine past a matched exit, ready for a reuse refusal: a live

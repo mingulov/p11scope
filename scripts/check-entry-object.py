@@ -13,6 +13,7 @@ module cannot silently replace the complete source guards.
 
 import argparse
 from collections import Counter, deque
+import enum
 import json
 from pathlib import Path
 import re
@@ -32,6 +33,31 @@ LOAD = re.compile(r"([rw]\d+) = \*\(u(8|16|32|64) \*\)\(r(\d+) ([+-]) 0x([0-9a-f
 STORE = re.compile(r"\*\(u(8|16|32|64) \*\)\(r(\d+) ([+-]) 0x([0-9a-f]+)\) = ([rw]\d+|-?0x[0-9a-f]+)")
 ATOMIC_POINTER = re.compile(r"\(u(32|64) \*\)\(r(\d+) ([+-]) 0x([0-9a-f]+)\)")
 EXCHANGE_POINTER = re.compile(r"(?:cmpxchg|xchg)_(32|64)\(r(\d+) ([+-]) 0x([0-9a-f]+)")
+# Exact LLVM atomic spellings (grounded against clang-18 emission
+# plus llvm-objdump-18/-21 renderings; widths stay parametric).
+# Anything else memory/atomic-shaped is unknown and refuses.
+LOCK_ATOMIC = re.compile(r"lock \*\(u(32|64) \*\)\(r(\d+) ([+-]) 0x([0-9a-f]+)\) (\+=|&=|\|=|\^=) ([rw]\d+)")
+CMPXCHG_ATOMIC = re.compile(r"([rw]\d+) = cmpxchg_(32|64)\(r(\d+) ([+-]) 0x([0-9a-f]+), ([rw]\d+), ([rw]\d+)\)")
+XCHG_ATOMIC = re.compile(r"([rw]\d+) = xchg_(32|64)\(r(\d+) ([+-]) 0x([0-9a-f]+), ([rw]\d+)\)")
+FETCH_ATOMIC = re.compile(r"([rw]\d+) = atomic_(fetch_add|fetch_and|fetch_or|fetch_xor)\(\(u(32|64) \*\)\(r(\d+) ([+-]) 0x([0-9a-f]+)\), ([rw]\d+)\)")
+
+
+class RefusalReason(enum.Enum):
+    """Typed verdict reasons. Exact members, asserted by equality."""
+
+    UNKNOWN_MEM_WRITE = "unknown_mem_write"
+
+
+class RefusalError(RuntimeError):
+    """A refused program verdict as a typed record, not prose."""
+
+    def __init__(self, reason, section, name, pc, text):
+        super().__init__(f"{section}:{name}:{pc}: {reason.value} refused: {text}")
+        self.reason = reason
+        self.section = section
+        self.name = name
+        self.pc = pc
+        self.text = text
 
 
 def require(ok, message):
@@ -769,11 +795,11 @@ class Consumer:
             if kind == "unknown":
                 # Fail closed and loud: an unparseable memory
                 # write refuses the whole program with a typed
-                # reason (no state row could survive joins, so
+                # record (no state row could survive joins, so
                 # the verdict is raised, never recorded).
-                raise RuntimeError(
-                    self.label(pc) +
-                    f": unknown_mem_write refused: {text}")
+                raise RefusalError(
+                    RefusalReason.UNKNOWN_MEM_WRITE,
+                    self.section, self.name, pc, text)
             _kind, width, base, sign, offset, extra = mem
             pointer = address(state, base, sign, offset)
             base_fact = state.get("r" + base)
@@ -2757,11 +2783,15 @@ class _OwnedSinkProof(SinkProof):
 
     def transfer(self, consumer, pc, before, state):
         text, target = consumer.text[pc], consumer.calls.get(pc, "")
-        if "atomic" in text or "xchg" in text or text.startswith("lock "):
-            match = ATOMIC_POINTER.search(text) or EXCHANGE_POINTER.search(text)
-            pointer = address(before, *match.groups()[1:]) if match else None
+        mem = _transfer_mem_write(text)
+        if mem is not None and mem[0] in ("atomic", "unknown"):
+            if mem[0] == "atomic":
+                _kind, _width, base, sign, offset, _dst = mem
+                pointer = address(before, base, sign, offset)
+            else:
+                base, pointer = None, None
             require(pointer and pointer[0] in ("stack", "owned")
-                    or match and before.get("r"+match[2], (None,))[0] == "result",
+                    or base is not None and before.get("r"+base, (None,))[0] == "result",
                     self.fail(consumer, pc, "request publication unknown/side atomic output footprint"))
         frame = before.get(("publication_frame",))
         if frame and (match := re.fullmatch(r"([rw]\d+) \|= ([rw]\d+|-?0x[0-9a-f]+)", text)):
@@ -3401,11 +3431,15 @@ class _ReturnProof(SinkProof):
             pointer = address(before, match[2], match[3], match[4])
             require(pointer and pointer[0] in ("stack", "event")
                     or _before_result_clean(consumer, before, "r"+match[2]), error("unknown or immutable START/key/context write"))
-        if "atomic" in text or "xchg" in text or text.startswith("lock "):
-            match = ATOMIC_POINTER.search(text) or EXCHANGE_POINTER.search(text)
-            pointer = address(before, *match.groups()[1:]) if match else None
-            require(match and (pointer and pointer[0] in ("stack", "event")
-                    or _before_result_clean(consumer, before, "r"+match[2])), error("immutable or unknown atomic footprint"))
+        mem = _transfer_mem_write(text)
+        if mem is not None and mem[0] in ("atomic", "unknown"):
+            if mem[0] == "atomic":
+                _kind, _width, base, sign, offset, _dst = mem
+                pointer = address(before, base, sign, offset)
+                require(pointer and pointer[0] in ("stack", "event")
+                        or _before_result_clean(consumer, before, "r"+base), error("immutable or unknown atomic footprint"))
+            else:
+                require(False, error("immutable or unknown atomic footprint"))
         if match := LOAD.fullmatch(text):
             pointer = address(before, match[3], match[4], match[5])
             if pointer and pointer[0] in ("owned", "side"):
@@ -4769,12 +4803,16 @@ def _transfer_mem_write(text):
     ops, loads, control, calls); ("store", width, base,
     sign, offset, src) for a parsed store (width/src mirror
     STORE groups); ("atomic", width, base, sign, offset,
-    dst) for a parsed read-modify-write (lock-prefixed,
-    cmpxchg/xchg, atomic-fetch; dst is the result reg or
-    None); ("unknown", dst) for memory-shaped text that
-    does not parse (xadd spellings, malformed stores).
-    This is the one place instruction spelling is read
-    for write dispatch; transfers branch on its result.
+    dst) for a parsed read-modify-write; dst is the result
+    reg or None. Atomics come ONLY from the explicit
+    allowlist grammars (LOCK_ATOMIC with +=, &=, |=, ^=),
+    CMPXCHG_ATOMIC/XCHG_ATOMIC with exact arity,
+    FETCH_ATOMIC with fetch_add/and/or/xor verbs):
+    ("unknown", dst) for anything else memory-shaped
+    (xadd spellings, malformed stores/locks, unknown
+    verbs, smuggled substrings). This is the one place
+    instruction spelling is read for write dispatch;
+    transfers branch on its result.
     """
     if LOAD.fullmatch(text):
         return None
@@ -4782,21 +4820,18 @@ def _transfer_mem_write(text):
     if store:
         return ("store", store[1], store[2], store[3], store[4],
                 store[5])
-    lock = ATOMIC_POINTER.search(text)
-    if lock and text.lstrip().startswith("lock "):
+    lock = LOCK_ATOMIC.fullmatch(text)
+    if lock:
         return ("atomic", lock[1], lock[2], lock[3], lock[4],
                 None)
-    exchange = EXCHANGE_POINTER.search(text)
+    exchange = CMPXCHG_ATOMIC.fullmatch(text) or XCHG_ATOMIC.fullmatch(text)
     if exchange:
-        dst = re.match(r"([rw]\d+)\s", text)
-        return ("atomic", exchange[1], exchange[2], exchange[3],
-                exchange[4], dst[1] if dst else None)
-    fetch = re.search(r"atomic_(?:fetch_)?\w*\(\(u(32|64) \*\)\(r(\d+) ([+-]) 0x([0-9a-f]+)\)",
-                      text)
+        return ("atomic", exchange[2], exchange[3], exchange[4],
+                exchange[5], exchange[1])
+    fetch = FETCH_ATOMIC.fullmatch(text)
     if fetch:
-        dst = re.match(r"([rw]\d+)\s", text)
-        return ("atomic", fetch[1], fetch[2], fetch[3], fetch[4],
-                dst[1] if dst else None)
+        return ("atomic", fetch[3], fetch[4], fetch[5], fetch[6],
+                fetch[1])
     if "*(" in text or "atomic" in text or "xadd" in text or "xchg" in text \
             or text.lstrip().startswith("lock "):
         dst = re.match(r"([rw]\d+)\s", text)

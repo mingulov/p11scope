@@ -411,13 +411,15 @@ def _effect_size_valid(size):
             and 0 <= size[1] <= _EFFECT_SIZE_CAP)
 
 
-def _resolve_effect_base(fact):
+def _resolve_effect_base(fact, facts=None):
     """Domain routing for one resolved effect base.
 
     Returns (domain, base) where domain is "stack", "event",
     "owned", "clean" (proven disjoint or dead), or "unknown"
     (may address any domain). Owned bases carry (begin, off);
-    stack/event bases carry their absolute offset.
+    stack/event bases carry their absolute offset. Lookup
+    results resolve through the clean-map allowlist when
+    facts are available; without facts they fail closed.
     """
     tag = fact[0]
     if tag == "stack":
@@ -433,14 +435,17 @@ def _resolve_effect_base(fact):
         # entry-arg bases may be caller-passed rows.
         return ("clean", None) if _decode_arg_num(fact) == 0 else ("owned", None)
     if tag == "result":
-        # An unresolved map value may be START.
+        # A lookup result may hold owned rows unless its map is
+        # proven clean; without facts the map is unresolvable.
+        if facts is not None and _lookup_result_clean(facts, fact[1]):
+            return ("clean", None)
         return ("owned", None)
     if tag in _GATED_CLEANMAP_FACTS or tag in _GATED_SCALAR_FACTS:
         return ("clean", None)
     return ("unknown", None)
 
 
-def _resolve_effect(fact, lo, hi):
+def _resolve_effect(fact, lo, hi, facts=None):
     """Per-domain verdicts for one (base, lo, hi) effect.
 
     Returns (stack, event, owned) verdicts where each is "clean",
@@ -452,7 +457,7 @@ def _resolve_effect(fact, lo, hi):
     every token's row and disjointness comes only from exact
     intervals on one resolved base.
     """
-    domain, base = _resolve_effect_base(fact)
+    domain, base = _resolve_effect_base(fact, facts)
     if domain == "clean":
         return ("clean", "clean", "clean")
     if domain == "unknown":
@@ -509,7 +514,7 @@ def _listed_write_effects(consumer, state, pc, facts, effects):
         if fact is None:
             parts.append(_absent_arg_effects(consumer, facts, arg, pc))
         else:
-            parts.append(_resolve_effect(fact, lo, hi))
+            parts.append(_resolve_effect(fact, lo, hi, facts))
     return _join_effects(parts)
 
 
@@ -530,7 +535,7 @@ def _closed_write_effects(consumer, state, pc, facts, summary):
     fact = state.get(reg)
     if fact is None:
         return _absent_arg_effects(consumer, facts, reg, pc)
-    return _resolve_effect(fact, 0, size)
+    return _resolve_effect(fact, 0, size, facts)
 
 
 def _unlisted_write_effects(consumer, state, pc, facts):
@@ -551,7 +556,7 @@ def _memset_write_effects(consumer, state, pc, facts):
     base, size = state.get("r1"), state.get("r3")
     if base is None:
         return _absent_arg_effects(consumer, facts, "r1", pc)
-    domain, at = _resolve_effect_base(base)
+    domain, at = _resolve_effect_base(base, facts)
     if domain == "clean":
         return ("clean", "clean", "clean")
     if domain == "unknown":
@@ -621,7 +626,7 @@ def _buffer_write_effects(consumer, state, pc, facts):
     if base is None:
         stack, _, owned = _absent_arg_effects(consumer, facts, "r1", pc)
         return (stack, "unknown", owned)
-    domain, at = _resolve_effect_base(base)
+    domain, at = _resolve_effect_base(base, facts)
     if domain == "unknown":
         return ("unknown", "unknown", "unknown")
     if domain == "clean":
@@ -4756,6 +4761,10 @@ def _may_hold(consumer, facts, ref, pc, is_target, _seen=None, _returns=None,
             wtext = consumer.text[wpc]
             if wtext.startswith("call "):
                 if wpc in consumer.helper:
+                    if _owned_calls and wtext in ("call 0x1", "call 0x9c",
+                                                  "call 0x9e") \
+                            and not _lookup_result_clean(facts, wpc):
+                        return True
                     continue
                 if _owned_calls:
                     target = consumer.calls.get(wpc, "")
@@ -4913,14 +4922,18 @@ def _may_hold_owned(consumer, facts, reg, pc, begin, _seen=None):
     def owned_target(fact):
         if fact[0] == "owned" and (begin is None or fact[1] == begin):
             return True
+        if fact[0] == "result":
+            # Map-aware: a lookup result may hold owned rows
+            # unless its map is proven clean (copies and spills
+            # inherit through this rule).
+            return not _lookup_result_clean(facts, fact[1])
         # Proven scalars and disjoint domains: descriptor/object
         # fields, scalar payloads and loaded/masked flag words are
-        # words, never rows; every ("result", ...) shape is a map
-        # value (precise lookups and the joined map form).
+        # words, never rows.
         if fact[0] in ("map", "constant", "finite", "stack", "context", "event",
                        "descriptor", "side", "function_value", "external_key",
                        "object_descriptor", "field", "object_field", "scalar",
-                       "result", "stored_flag", "stored_flag_masked",
+                       "stored_flag", "stored_flag_masked",
                        "switch_flag", "scope_flags", "scope_flags_masked"):
             return False
         return None
@@ -5041,6 +5054,25 @@ def _result_offset_single_step(consumer, facts, reg, pc):
     return ("unknown",)
 
 
+def _result_base_site_offset(consumer, facts, reg, pc, base):
+    """(site, base-offset) for a result fact, or (None, None).
+
+    Precise ("result", site) is its lookup base plus zero; a
+    3-tuple carries its offset; diluted ("result", "map")
+    re-resolves one reaching definition (single step only).
+    Anything else is unknown (fail closed).
+    """
+    if len(base) == 3 and isinstance(base[1], int) \
+            and isinstance(base[2], int):
+        return (base[1], base[2])
+    if len(base) == 2 and isinstance(base[1], int):
+        return (base[1], 0)
+    stepped = _result_offset_single_step(consumer, facts, reg, pc)
+    if stepped[0] == "result":
+        return (stepped[1], stepped[2])
+    return (None, None)
+
+
 def _stack_rooted_single_step(consumer, facts, reg, pc):
     """Whether reg at pc derives from r10 via one reaching definition.
 
@@ -5106,6 +5138,42 @@ _GATED_CLEANMAP_FACTS = frozenset({
     "map", "descriptor", "side", "event", "function_value",
     "object_descriptor", "external_key",
 })
+
+# Maps proven to hold no owned rows. Owned rows are START map
+# entries by construction: (owned,) facts are manufactured
+# only by p11_owner_start_begin/get r0-installs, and those
+# callees touch START alone among row maps (pinned lookup
+# and NOEXIST-update inventory). Every other named map is a
+# distinct object holding non-row values, by category:
+# - counters/config/filters/state: scalar and flag values
+#   (COUNTERS, CONFIG, STATS, RV_COUNTS, PRODUCED,
+#   PAUSE_PIDS, PID_FILTER, PID_START_TICK, CGROUP_FILTER,
+#   SLOT_COUNT_ONLY, STACK_GUARD, STOP_GATE, TAIL_CALLS,
+#   PAIR_CALLS, DISCOVERY, DISCOVERY_STATE);
+# - descriptors/shapes: typed descriptor records, never rows
+#   (DESCRIPTORS, OBJECT_DESCRIPTORS, MECH_SHAPE,
+#   ATTR_BOOL_BITS, OBJECT_ZERO, ASYNC_FUNCTIONS);
+# - events/evidence: ring and event records
+#   (EVENTS, EVIDENCE);
+# - start/lifecycle state: start records, not (owned,) rows,
+#   which live only in START (OBJECT_START, EVIDENCE_START,
+#   INSTANCE_START, JOURNAL_START, JOURNAL_CLASSES,
+#   JOURNAL_CTL, JOURNAL_MARKER_CTL).
+# START itself, unresolved ".maps", and any unlisted name are
+# NOT clean: lookups there may hold owned rows (fail closed).
+# The relocation inventory test pins this set; a new map
+# fails loudly until classified.
+_CLEAN_NON_ROW_MAPS = frozenset({
+    "ASYNC_FUNCTIONS", "ATTR_BOOL_BITS", "CGROUP_FILTER", "CONFIG",
+    "COUNTERS", "DESCRIPTORS", "DISCOVERY", "DISCOVERY_STATE",
+    "EVENTS", "EVIDENCE", "EVIDENCE_START", "INSTANCE_START",
+    "JOURNAL_CLASSES", "JOURNAL_CTL", "JOURNAL_MARKER_CTL",
+    "JOURNAL_START", "MECH_SHAPE", "OBJECT_DESCRIPTORS",
+    "OBJECT_START", "OBJECT_ZERO", "PAIR_CALLS", "PAUSE_PIDS",
+    "PID_FILTER", "PID_START_TICK", "PRODUCED", "RV_COUNTS",
+    "SLOT_COUNT_ONLY", "STACK_GUARD", "STATS", "STOP_GATE",
+    "TAIL_CALLS",
+})
 _GATED_SCALAR_FACTS = frozenset({
     "constant", "finite", "scalar", "pid_tgid", "ktime_ns", "cookie",
     "low", "high", "low_shifted", "seed_value", "selector",
@@ -5131,6 +5199,19 @@ def _lookup_map_name(facts, site):
     if r1 is not None and r1[0] == "map" and isinstance(r1[1], str) and r1[1] != ".maps":
         return r1[1]
     return None
+
+
+def _lookup_result_clean(facts, site):
+    """Whether a lookup result provably holds no owned rows.
+
+    True only for a resolved site whose map is on the proven
+    clean-map allowlist. START, unresolved sites, ".maps",
+    joined/diluted forms, and unlisted names all fail closed
+    (may hold owned rows).
+    """
+    if not isinstance(site, int):
+        return False
+    return _lookup_map_name(facts, site) in _CLEAN_NON_ROW_MAPS
 
 
 def _classify_base(consumer, facts, ref, pc, width, store_off, shapes,
@@ -5721,16 +5802,23 @@ def _gated_store_class(consumer, facts, pc, text, begin):
     if addr is None:
         base = facts.get(pc, {}).get("r" + mbase)
         if base is not None and base[0] == "result":
-            # Map-aware result rows (same resolution as
-            # _classify_base): START may hold owned rows,
-            # proven non-START maps are disjoint, and unknown
-            # lookups fail closed. A may-aliased row can never
-            # satisfy exact counting.
-            name = _lookup_map_name(facts, base[1])
-            if name is not None and name != "START":
+            # Map-aware result rows with resolved offsets: a
+            # proven-clean map is disjoint by map identity
+            # regardless of offset; START or unresolved maps
+            # refuse unless a proven row-relative total is
+            # disjoint and in bounds (unknown/diluted offsets
+            # fail closed). May-aliased rows never count exact.
+            site, off0 = _result_base_site_offset(
+                consumer, facts, "r" + mbase, pc, base)
+            if site is not None and _lookup_result_clean(facts, site):
                 return ("skip",)
-            at = int(off, 16) * (1 if sign == "+" else -1)
-            if at >= 0x104 or 0x100 >= at + width:
+            if site is None or off0 is None:
+                return ("reject-unresolved",)
+            intoff = int(off, 16) * (1 if sign == "+" else -1)
+            total = off0 + intoff
+            if total < 0 or total + width > 0x204:
+                return ("reject-unresolved",)
+            if total >= 0x104 or 0x100 >= total + width:
                 return ("skip",)
             return ("reject-unresolved",)
         if _may_hold_owned(consumer, facts, "r" + mbase, pc, None):

@@ -4140,6 +4140,36 @@ class CentralEffectSoundnessTests(unittest.TestCase):
                             _start_updates_in_closure(blocks, calls, name),
                             [], f"{key} updates START transitively")
 
+    def test_clean_map_allowlist_covers_relocs(self):
+        """Every map relocation is classified clean or refused.
+
+        The clean-map allowlist names every map proven to hold
+        no owned rows; START, unresolved ".maps", and any
+        unlisted name fail closed. A new map fails loudly
+        until classified with its reason.
+        """
+        self.assertTrue(OBJECTS, "map inventory needs paired objects")
+        got = set()
+        for variant in OBJECTS:
+            split = CHECKER["sections"](OBJECTS[variant])
+            for section, text in split.items():
+                for _, kind, target in CHECKER["D"].relocation_targets(
+                        text.splitlines(keepends=True)):
+                    if kind == "64" and target not in (".maps", ".text"):
+                        got.add(target)
+        allowlist = set(CHECKER["_CLEAN_NON_ROW_MAPS"])
+        journal_only = {"EVIDENCE_START", "INSTANCE_START",
+                        "JOURNAL_CLASSES", "JOURNAL_CTL",
+                        "JOURNAL_MARKER_CTL", "JOURNAL_START"}
+        self.assertTrue(got, "no map relocations found")
+        self.assertEqual(got - allowlist - {"START"}, set(),
+                         f"unclassified maps: {got - allowlist - {'START'}}")
+        self.assertNotIn("START", allowlist, "START allowlisted")
+        self.assertEqual(
+            allowlist - got, journal_only,
+            f"allowlist drift: {allowlist - got - journal_only} "
+            f"missing: {journal_only - (allowlist - got)}")
+
     def test_direct_start_lookup_inventory_pins(self):
         """Direct START lookups stay inside callee bodies, pinned.
 

@@ -511,7 +511,7 @@ class SwitchProofModelTests(unittest.TestCase):
                 CHECKER["_gated_store_class"](
                     consumer, start, 1, "*(u32 *)(r0 + 0x100) = w2", 99),
                 ("reject-unresolved",))
-        other = {0: {"r1": ("map", "AUDIT")}, 1: {"r0": ("result", 0)}}
+        other = {0: {"r1": ("map", "DESCRIPTORS")}, 1: {"r0": ("result", 0)}}
         with self.subTest(lookup="non-START"):
             self.assertEqual(
                 CHECKER["_gated_store_class"](
@@ -636,7 +636,7 @@ class SwitchProofModelTests(unittest.TestCase):
             self.assertTrue(
                 CHECKER["_may_hold_owned"](consumer, facts, "r6", 2, None))
         with self.subTest(shape="copied-clean"):
-            facts = {0: {"r1": ("map", "AUDIT")},
+            facts = {0: {"r1": ("map", "DESCRIPTORS")},
                      1: {"r0": ("result", 0)}}
             self.assertFalse(
                 CHECKER["_may_hold_owned"](consumer, facts, "r6", 2, None))
@@ -2977,16 +2977,28 @@ class SwitchProofModelTests(unittest.TestCase):
         facts = {0: {"r1": ("descriptor", 99)}, 1: {"r7": ("scalar", 3, 32)}}
         self.assertFalse(CHECKER["_may_hold_owned"](consumer, facts, "r8", 2, 42))
 
-    def test_owned_walk_sanitizes_precise_helper_result(self):
-        """A ("result", pc) fact is a map value, never an owned row."""
+    def test_owned_walk_result_rows_map_aware(self):
+        """Copied lookup results inherit may-hold-owned by map.
+
+        Supersedes result-is-clean: a result may hold owned
+        rows unless its map is proven clean (copies inherit).
+        """
         consumer = consumer_of(
             "call 0x1",
             "r8 = r0",
             "exit",
             calls={},
         )
-        facts = {0: {"r1": ("owned", 42, 0)}, 1: {"r0": ("result", 0)}}
-        self.assertFalse(CHECKER["_may_hold_owned"](consumer, facts, "r8", 2, 42))
+        with self.subTest(lookup="START"):
+            facts = {0: {"r1": ("map", "START")},
+                     1: {"r0": ("result", 0)}}
+            self.assertTrue(
+                CHECKER["_may_hold_owned"](consumer, facts, "r8", 2, 42))
+        with self.subTest(lookup="clean"):
+            facts = {0: {"r1": ("map", "DESCRIPTORS")},
+                     1: {"r0": ("result", 0)}}
+            self.assertFalse(
+                CHECKER["_may_hold_owned"](consumer, facts, "r8", 2, 42))
 
     def test_stack_walk_sanitizes_descriptor_field(self):
         """A ("field", N) fact is a scalar, never a frame pointer."""

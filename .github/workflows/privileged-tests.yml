@@ -1667,7 +1667,10 @@ jobs:
                   "output_owner::symlink_and_mode_protections_hold_with_the_flag",
                   "output_owner::trace_stream_is_handed_over_and_reused_by_a_second_run",
                   "output_owner::inventory_scan_hands_the_report_over",
-                  "output_recovery_process::profile_enospc_recovery_is_one_stderr_line"}
+                  "output_recovery_process::profile_enospc_recovery_is_one_stderr_line",
+                  "output_recovery_process::profile_write_enospc_recovery_is_one_stderr_line",
+                  "output_recovery_process::metrics_write_enospc_recovery_is_one_stderr_line",
+                  "output_recovery_process::trace_write_enospc_recovery_is_one_stderr_line"}
           problems = sorted("missing cell " + name for name in need - set(cells))
           problems += sorted("extra cell " + name for name in set(cells) - need)
           for row in rows:

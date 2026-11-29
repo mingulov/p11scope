@@ -1458,6 +1458,22 @@ write_dynamic_selection
         self.assertIn("fn profile_enospc_recovery_is_one_stderr_line()", source)
         self.assertIn("P11SCOPE_TEST_BRANCH=positive", source)
 
+    def test_write_mode_legs_are_wired_end_to_end(self):
+        # The streamed write-mode legs (profile, metrics, trace) must each
+        # run as a mandatory privileged cell like the profile leg above:
+        # every wiring point below must name each leg, so removing one
+        # anywhere breaks this test.
+        runner = (ROOT / "scripts/ci/run-root-integration.sh").read_text(encoding="utf-8")
+        job = job_body(self.yml, "root-integration")
+        source = (ROOT / "tests/output_recovery_process.rs").read_text(encoding="utf-8")
+        for name in ("profile_write_enospc_recovery_is_one_stderr_line",
+                     "metrics_write_enospc_recovery_is_one_stderr_line",
+                     "trace_write_enospc_recovery_is_one_stderr_line"):
+            cell = f"output_recovery_process:{name}"
+            self.assertIn(f"    {cell}\n", runner)
+            self.assertIn(f'"{cell.replace(":", "::")}"', job)
+            self.assertIn(f"fn {name}()", source)
+
 
 class RealTypedWorkflowInvocationTests(unittest.TestCase):
     def setUp(self):

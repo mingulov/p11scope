@@ -762,9 +762,9 @@ pub(crate) fn attribute_unselected(
     let mut out = SweepAttribution::default();
     let prove = index.map_files_keys();
     for (pid, phase_one) in sweep {
-        if budget.has_collection_work() && !budget.poll_collection(2) {
-            break;
-        }
+        // No loop-level budget break: `attribute_one` accounts every
+        // pid it cannot reach as a named budget loss, so a stopped
+        // budget never leaves an uncounted tail behind it.
         attribute_one(
             &mut out,
             *pid,
@@ -797,14 +797,25 @@ pub(crate) fn attribute_one(
     probe: &mut dyn MemberProbe,
     budget: &mut CaptureWorkBudget,
 ) {
-    if budget.has_collection_work() && !budget.poll_collection(phase_one.len() as u64 + 1) {
-        return;
-    }
     if selected.contains(&pid) {
         return;
     }
     if unavailable.contains(&pid) {
         out.unavailable += 1;
+        return;
+    }
+    if budget.has_collection_work() && !budget.poll_collection(phase_one.len() as u64 + 1) {
+        // The pass stopped before this pid was reached: count it as a
+        // named budget loss (its phase-1 snapshot was never examined),
+        // never let it fall into the implicit examined-clean bucket a
+        // reached pid with no matches lands in.
+        let mut seen = BTreeSet::new();
+        out.note_loss(
+            pid,
+            AttributionLoss::Budget,
+            "the pass collection budget stopped before its mappings were examined".into(),
+            &mut seen,
+        );
         return;
     }
     let mut seen = BTreeSet::new();

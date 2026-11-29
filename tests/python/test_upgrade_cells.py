@@ -3383,6 +3383,83 @@ class UpgradeGate6PureTests(unittest.TestCase):
             self.assertEqual(old_prof, {"marker": "old"})
             self.assertEqual(new_prof, {"marker": "new"})
 
+    def test_b1_removed_skips_schema_allowed_omission(self):
+        # Ruling: a path is removed only when the candidate schema no
+        # longer allows it. Old-only occurrence content the schema
+        # still declares (unbound_use subtree) is not removal.
+        schema = json.loads(
+            (ROOT / "docs/schema/inventory-v1.schema.json").read_text())
+        old_only = {
+            "modules[0].unbound_use.entries",
+            "modules[0].unbound_use.executables[0].calls_at_least",
+            "modules[0].unbound_use.executables[0].dev",
+            "modules[0].unbound_use.executables[0].dev.major",
+            "modules[0].unbound_use.executables[0].exe",
+            "modules[0].unbound_use.images",
+            "modules[0].unbound_use.pids[0].pid_host",
+            "modules[0].unbound_use.rows",
+        }
+        vocabs, error = self.gate6.load_reason_vocabularies()
+        self.assertEqual(error, "")
+        delta = self.gate6.evaluate_b1_delta(
+            set(old_only), set(), vocabs, schema, None, new_values={})
+        self.assertEqual(delta["removed"], set())
+        self.assertEqual(delta["removed_unknown"], set())
+
+    def test_b1_removed_when_schema_withdraws_path(self):
+        # The kept tripwire direction: old-only paths the candidate
+        # schema no longer declares are still removed (fail).
+        schema = json.loads(
+            (ROOT / "docs/schema/inventory-v1.schema.json").read_text())
+        old_only = {
+            "modules[0].unbound_use.entries",
+            "modules[0].unbound_use.executables[0].calls_at_least",
+        }
+        narrowed = copy.deepcopy(schema)
+        del narrowed["properties"]["modules"]["items"]["properties"][
+            "unbound_use"]
+        vocabs, error = self.gate6.load_reason_vocabularies()
+        self.assertEqual(error, "")
+        delta = self.gate6.evaluate_b1_delta(
+            set(old_only), set(), vocabs, narrowed, None, new_values={})
+        self.assertEqual(delta["removed"], set(old_only))
+
+    def test_report_usage_totals_accounts_each_facet(self):
+        # Observed-use accounting per report: attributed row counts +
+        # departed-counted aggregate + unbound entries.
+        cases = [
+            ({"edges": [{"entries": {"count": 48}},
+                         {"entries": {"count": 0}}],
+              "modules": []},
+             {"attributed": 48, "departed": 0, "unbound": 0,
+              "total": 48}),
+            ({"edges": [],
+              "modules": [{"departed_use": {"entries": {"count": 486}}}]},
+             {"attributed": 0, "departed": 486, "unbound": 0,
+              "total": 486}),
+            ({"edges": [],
+              "modules": [{"unbound_use": {"entries": 82}}]},
+             {"attributed": 0, "departed": 0, "unbound": 82,
+              "total": 82}),
+            ({"edges": [{"entries": {"count": 50}}],
+              "modules": [{"departed_use": {"entries": {"count": 400}},
+                            "unbound_use": {"entries": 7}}]},
+             {"attributed": 50, "departed": 400, "unbound": 7,
+              "total": 457}),
+            ({"edges": [{"entries": {"count": True}},
+                         {"entries": {"count": "x"}},
+                         {"entries": {}}],
+              "modules": [{"departed_use": {"entries": {"count": None}}},
+                          {"unbound_use": {}},
+                          {}]},
+             {"attributed": 0, "departed": 0, "unbound": 0,
+              "total": 0}),
+        ]
+        for document, expected in cases:
+            with self.subTest(document=document):
+                self.assertEqual(
+                    self.gate6.report_usage_totals(document), expected)
+
     def test_schema_dir_loaders_refuse_typed(self):
         # Missing dirs/files and bad JSON refuse (fail closed); the
         # gate maps these to b2_schemas/b3_schemas check failures.
@@ -4611,6 +4688,77 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
             self.assert_gate_failure(
                 "diff_typed", fault="diff-new-lifecycle-prefold",
                 new_diff_schema=narrowed)
+
+    def _unbound_use_section(self, entries=82):
+        # Real-shaped unbound_use (fix18 r1 old report): valid under
+        # the shipped schema; reasons use a both-era vocab label.
+        return {
+            "entries": entries,
+            "executables": [{
+                "calls_at_least": 7,
+                "dev": {"major": 0, "minor": 37},
+                "exe": "/work/churn-child-python",
+                "first_call_ns": 326434902078187,
+                "identity_ambiguous": False,
+                "identity_candidates": ["/work/churn-child-python"],
+                "ino": 5563006,
+                "pid_host": 3789859,
+                "resolution": "proc_alive",
+            }],
+            "first_ns": 326434902078187,
+            "images": 1,
+            "images_saturated": False,
+            "pids": [{"first_call_ns": 326434902078187,
+                      "pid_host": 3789859}],
+            "pids_dropped": 0,
+            "reasons": {"no_live_caller": 1},
+            "rows": 1,
+        }
+
+    def test_occurrence_omission_with_held_totals_passes(self):
+        # Ruling: old-only occurrence content the schema still allows
+        # is not removal. Old carries unbound_use(82), new omits it
+        # but holds totals (600 >= 562): the full gate passes and both
+        # totals are recorded.
+        old_doc = self.harness.good_old_doc()
+        old_doc["modules"][0]["unbound_use"] = (
+            self._unbound_use_section())
+        new_doc = self.harness.good_new_doc()
+        for edge in new_doc["edges"]:
+            edge["entries"]["count"] = 60
+        code, result = self.harness.execute(
+            old_doc=old_doc, new_doc=new_doc)
+        self.assertEqual(code, 0, result["fail_reason"])
+        self.assertEqual(
+            result["notes"]["usage_totals"],
+            {"old": {"attributed": 480, "departed": 0, "unbound": 82,
+                     "total": 562},
+             "new": {"attributed": 600, "departed": 0, "unbound": 0,
+                     "total": 600}})
+
+    def test_usage_totals_shortfall_fails_by_name(self):
+        # The attribution-aware loss tripwire: new total below old
+        # total fails usage_totals with both totals recorded.
+        # Admission stays blind-pass (old rows unknown) so the
+        # tripwire, not admission, fires.
+        old_doc = self.harness.good_old_doc()
+        for edge in old_doc["edges"]:
+            edge["entries"]["observation"] = (
+                "unknown (usage observation unavailable)")
+        new_doc = self.harness.good_new_doc()
+        for edge in new_doc["edges"]:
+            edge["entries"]["count"] = 1
+        result = self.assert_gate_failure(
+            "usage_totals", old_doc=old_doc, new_doc=new_doc)
+        detail = result["checks"]["usage_totals"]["detail"]
+        self.assertIn("old_total=480", detail)
+        self.assertIn("new_total=10", detail)
+        self.assertEqual(
+            result["notes"]["usage_totals"],
+            {"old": {"attributed": 480, "departed": 0, "unbound": 0,
+                     "total": 480},
+             "new": {"attributed": 10, "departed": 0, "unbound": 0,
+                     "total": 10}})
 
     def test_run_gate_reads_schema_dirs_unmocked(self):
         # End-to-end wiring: with the schema-loader mocks off, run_gate

@@ -1510,15 +1510,32 @@ check_curation() {
         rm -rf "$workdir"
         return 1
     fi
+    # Feature-alternative cardinality: exactly one member of the pair
+    # exists per binary, counted independently of whether the set diff
+    # is empty. With both members present neither lands in missing_bin,
+    # so gating this on a nonempty diff would verify the inconsistent
+    # pair. The curated-but-absent tolerance below reuses this count.
+    local alt_present=0 aname
+    for aname in "${ALTERNATIVE_TESTS[@]}"; do
+        if grep -qxF "$aname" "$bin_list"; then
+            alt_present=$((alt_present+1))
+        elif [ "$?" -ne 1 ]; then
+            echo "$PROG: curation refused: cannot count feature alternatives in $bin" >&2
+            rm -rf "$workdir"
+            return 1
+        fi
+    done
+    if [ "$alt_present" -ne 1 ]; then
+        echo "$PROG: curation refused: $alt_present of ${#ALTERNATIVE_TESTS[@]} feature alternatives present in $bin (need exactly 1)" >&2
+        rm -rf "$workdir"
+        return 1
+    fi
     # Feature-alternative load gates: tolerate a curated-but-absent member
     # only when exactly one of the pair is present in the binary. A removed
     # or renamed member still fails: zero present keeps the absent member in
     # missing_bin, and a renamed member lands in missing_cur, never tolerated.
     if [ -n "$missing_bin" ]; then
-        local alt_present=0 aname rest=
-        for aname in "${ALTERNATIVE_TESTS[@]}"; do
-            if grep -qxF "$aname" "$bin_list"; then alt_present=$((alt_present+1)); fi
-        done
+        local rest=
         while IFS= read -r aname; do
             [ -z "$aname" ] && continue
             # Only the exact curated private group may be entirely absent.

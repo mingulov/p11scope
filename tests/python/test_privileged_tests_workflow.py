@@ -178,6 +178,9 @@ if sys.argv[1:] == ["--list", "--ignored", "--format", "terse"]:
     print("\\n".join(name + ": test" for name in NAMES))
     raise SystemExit(0)
 if len(sys.argv) >= 3 and sys.argv[1] == "--exact":
+    if sys.argv[2] not in NAMES:
+        print("test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s")
+        raise SystemExit(101)
     print("P11SCOPE_TEST_LOCALE_RECEIPT=" + os.environ.get("LC_ALL", ""), flush=True)
     if os.environ.get("FAKE_LIBTEST_MODE") == "fail-typed":
         sidecar = os.environ.get("P11SCOPE_TYPED_FAILURE_PATH")

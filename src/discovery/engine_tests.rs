@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 use super::session_fixture::ScriptedSession;
 use super::*;
+use crate::discovery::loader_outcome::{AuthorityMismatch, AuthorityOutcome, LoaderStepError};
 use crate::fixture_guard::DieWithParent as _;
 #[path = "async_global_tests.rs"]
 mod async_global;
@@ -32087,6 +32088,9 @@ fn fallback_scan_failure_without_exit_proof_stays_loss() {
 /// (F) the batch record arm (`dispatch_one_queued_record`) re-raises typed
 /// fatals (never a per-record gap) and settles everything else with its
 /// existing fail + generation check + counted gap.
+/// (G) authority callers match the whole tri-state outcome (no wildcard
+/// may swallow a proof), and every capture-failure exit seals in-flight
+/// scan evidence through the one seal helper before the fatal propagates.
 #[test]
 fn typed_per_process_boundary_is_mechanical() {
     let engine = include_str!("engine.rs");
@@ -32110,8 +32114,10 @@ fn typed_per_process_boundary_is_mechanical() {
             .unwrap_or_else(|| panic!("root {name} exists"));
         let signature = engine[start..].split_once('{').unwrap().0;
         assert!(
-            signature.contains("ObserverFatal") || signature.contains("LoaderStepError"),
-            "root {name} returns a typed error: {signature}"
+            signature.contains("ObserverFatal")
+                || signature.contains("LoaderStepError")
+                || signature.contains("AuthorityOutcome"),
+            "root {name} returns a typed outcome: {signature}"
         );
         assert!(
             !signature.contains("anyhow"),
@@ -32182,6 +32188,7 @@ fn typed_per_process_boundary_is_mechanical() {
         "classify_loader_step_error",
         "process_validated_loader_scan",
         "process_selection_lowering",
+        "loader_arm_scan_authority",
         "loop:discovery-pass",
         "loop:end-decision",
         "loop:drain-events",
@@ -32412,6 +32419,50 @@ fn typed_per_process_boundary_is_mechanical() {
         lift.contains("anyhow::Error::msg(per_process)"),
         "per-process failures become plain errors: {lift}"
     );
+
+    // (G) authority callers match every tri-state arm: a wildcard match
+    // would lack these variant paths and fail here (plus `unreachable`
+    // patterns fail the deny-warnings gate).
+    for name in ["service_loader_arm_scans", "process_validated_loader_scan"] {
+        let body = fn_body(engine, name, &["    fn "]);
+        for variant in [
+            "AuthorityOutcome::Proven",
+            "AuthorityOutcome::Mismatch",
+            "AuthorityOutcome::Failed",
+        ] {
+            assert!(
+                body.contains(variant),
+                "{name} matches the whole authority outcome: missing {variant}"
+            );
+        }
+    }
+    // (G) seal wiring: the fatal exits seal exactly here — inside the
+    // capture-error finish, and at every quiesce/with-finish call that
+    // takes a failed loop result. No other production call exists.
+    let run_production = run.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+    assert_eq!(
+        run_production
+            .matches("seal_inflight_scan_counters();")
+            .count(),
+        5,
+        "exactly the five wired seal call sites"
+    );
+    for marker in ["finish_quiesce_error(", "finish_capture_with("] {
+        let mut rest = run_production;
+        while let Some(at) = rest.find(marker) {
+            // Skip definitions (`fn finish_...(`); pin call sites only.
+            let is_def = rest[..at].ends_with("fn ");
+            let pos = run_production.len() - rest.len() + at;
+            if !is_def {
+                let window = &run_production[pos.saturating_sub(400)..pos];
+                assert!(
+                    window.contains("seal_inflight_scan_counters();"),
+                    "seal precedes {marker} at run.rs:{pos}"
+                );
+            }
+            rest = &rest[at + marker.len()..];
+        }
+    }
 }
 
 /// Method body extractor for the boundary test: from the named `fn` to the
@@ -72651,7 +72702,7 @@ fn loader_catchup_scan_internal_mismatch_stays_typed_fatal() {
         "the typed fatal names its site: {error:#}"
     );
     assert!(
-        format!("{error:#}").contains("TargetRead"),
+        format!("{error:#}").contains("ScanChannel"),
         "the typed fatal names its helper: {error:#}"
     );
 }
@@ -72710,6 +72761,366 @@ fn loader_authority_mismatch_stays_typed_fatal() {
         format!("{error:#}").contains("observer-fatal[classify_loader_step_error]"),
         "the typed fatal names its site: {error:#}"
     );
+}
+
+/// Post-scan authority per-process failure (fix4, Devin #3): the re-proof
+/// fails AFTER the pre-scan proof passed (armed via the after-scan hook,
+/// so this drives the post-scan re-check, not the pre-scan one). The scan
+/// ran, so its counters settle first; the unconfirmed scan gaps via the
+/// service and a later live catch-up still succeeds.
+#[test]
+fn loader_arm_post_scan_authority_failure_gaps_and_continues() {
+    fn arm(engine: &mut Engine) {
+        engine.fail_next_loader_arm_authority = true;
+        engine.fail_next_loader_arm_authority_reason_for_test =
+            Some("process generation exited during discovery");
+    }
+    let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
+    let attempts_before = engine.loader_memory_scan_attempts;
+    engine.loader_arm_scan_after_scan = Some(arm);
+    let outcome = engine
+        .with_live_frame(|engine| {
+            engine
+                .service_loader_arm_scans(
+                    engine.pending_loader_arm_scans.clone(),
+                    &mut session,
+                    &mut true,
+                    &mut PendingViewRetirements::new(),
+                    false,
+                )
+                .map_err(anyhow::Error::from)
+        })
+        .expect("a post-scan authority failure gaps, never fails");
+    assert_eq!(
+        engine.loader_memory_scan_attempts,
+        attempts_before + 1,
+        "the scan ran: this is the POST-scan arm, not the pre-scan one"
+    );
+    assert!(!outcome.required_complete());
+    assert!(engine.pending_loader_arm_scans.is_empty());
+    assert!(
+        engine.loader_memory_scan_attempts > 0,
+        "the scan ran before the re-proof failed"
+    );
+    assert_eq!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .filter(|skip| skip.reason == "the one-shot loader-arm catch-up scan did not complete")
+            .count(),
+        1,
+        "the typed catch-up gap record (exact equality)"
+    );
+    engine.queue_retirement(
+        key.view,
+        RetirementCause::ExpectedRemoval,
+        &mut PendingViewRetirements::new(),
+    );
+    apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
+    let (peer_pid, _) = fixture.spawn_peer("tabled-sibling");
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
+    let peer_position = engine
+        .views
+        .iter()
+        .position(|view| view.id() == ProcessViewId(1))
+        .expect("peer view index");
+    engine
+        .arm_loader_for_view(
+            peer_position,
+            &mut session,
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    let peer_context = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
+    engine
+        .pending_loader_arm_scans
+        .insert(PendingLoaderScanKey {
+            view: ProcessViewId(1),
+            context: peer_context,
+        });
+    let outcome = engine
+        .with_live_frame(|engine| {
+            engine
+                .service_loader_arm_scans(
+                    engine.pending_loader_arm_scans.clone(),
+                    &mut session,
+                    &mut true,
+                    &mut PendingViewRetirements::new(),
+                    false,
+                )
+                .map_err(anyhow::Error::from)
+        })
+        .unwrap();
+    assert!(outcome.required_complete());
+}
+
+/// Post-scan authority fatal failure (fix4, Devin #2/#3): the re-proof
+/// fails fatal AFTER the scan ran. The service propagates the typed fatal
+/// bare (nothing filed yet); the one seal point then files the stashed
+/// partial evidence. The capture ends, but the evidence survives.
+#[test]
+fn loader_arm_post_scan_authority_fatal_seals_counters_and_ends() {
+    fn arm(engine: &mut Engine) {
+        engine.fail_next_loader_arm_authority = true;
+        engine.fail_next_loader_arm_authority_reason_for_test =
+            Some("open /proc/42/exe: Too many open files (os error 24)");
+    }
+    let (_fixture, mut engine, mut session, _key) = loader_arm_catchup_route();
+    let ms_before = engine.counters.scan_ms;
+    engine.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
+        scan_ms: 5,
+        object_skips: vec![Skipped {
+            subject: "live loader memory discovery".into(),
+            reason: "fatal seal marker row".into(),
+        }],
+        ..DiscoveryCounters::default()
+    });
+    engine.loader_arm_scan_after_scan = Some(arm);
+    let error = engine
+        .with_live_frame(|engine| {
+            engine
+                .service_loader_arm_scans(
+                    engine.pending_loader_arm_scans.clone(),
+                    &mut session,
+                    &mut true,
+                    &mut PendingViewRetirements::new(),
+                    false,
+                )
+                .map_err(anyhow::Error::from)
+        })
+        .expect_err("an authority resource failure stays fatal");
+    assert!(
+        format!("{error:#}").contains("observer-fatal[classify_loader_step_error]"),
+        "the typed fatal names its site: {error:#}"
+    );
+    // Bare propagation: nothing filed yet by any site.
+    assert_eq!(
+        engine.counters.scan_ms, ms_before,
+        "no site seals on its own"
+    );
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| { skip.reason == "fatal seal marker row" }),
+        "no site seals on its own"
+    );
+    // The one seal point files the stashed evidence, idempotently.
+    engine.seal_inflight_scan_counters();
+    assert_eq!(
+        engine.counters.scan_ms,
+        ms_before.saturating_add(5),
+        "sealed telemetry keeps the partial scan"
+    );
+    assert!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| { skip.reason == "fatal seal marker row" }),
+        "sealed rows keep the partial scan: {:?}",
+        engine.counters.object_skips
+    );
+    engine.seal_inflight_scan_counters();
+    assert_eq!(
+        engine.counters.scan_ms,
+        ms_before.saturating_add(5),
+        "sealing is idempotent"
+    );
+}
+
+/// Silent discards clear the stash (fix4 item 2): a silently discarded
+/// scan must not leave rows for a later fatal to seal as current
+/// evidence. Phase 1 silently discards a scan with marker counters;
+/// phase 2 fatals with its own markers; the seal carries only phase 2.
+#[test]
+fn loader_silent_discard_clears_unsealed_counters() {
+    let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
+    let pid = engine
+        .views
+        .iter()
+        .find(|view| view.id() == key.view)
+        .expect("key view")
+        .pid();
+    engine.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
+        scan_ms: 3,
+        object_skips: vec![Skipped {
+            subject: "live loader memory discovery".into(),
+            reason: "stale victim marker row".into(),
+        }],
+        ..DiscoveryCounters::default()
+    });
+    engine.kill_pid_before_loader_scan_for_test = Some(pid);
+    let outcome = engine
+        .with_live_frame(|engine| {
+            engine
+                .service_loader_arm_scans(
+                    engine.pending_loader_arm_scans.clone(),
+                    &mut session,
+                    &mut true,
+                    &mut PendingViewRetirements::new(),
+                    false,
+                )
+                .map_err(anyhow::Error::from)
+        })
+        .expect("a pre-scan death stays silent");
+    let _ = fixture.child.wait();
+    assert!(outcome.required_complete());
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| { skip.reason == "stale victim marker row" }),
+        "the silent discard files nothing"
+    );
+    engine.queue_retirement(
+        key.view,
+        RetirementCause::ExpectedRemoval,
+        &mut PendingViewRetirements::new(),
+    );
+    apply_ordinary_batch(&mut engine, &mut session, vec![]).unwrap();
+    let (peer_pid, _) = fixture.spawn_peer("tabled-sibling");
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(1), peer_pid).unwrap());
+    let peer_position = engine
+        .views
+        .iter()
+        .position(|view| view.id() == ProcessViewId(1))
+        .expect("peer view index");
+    engine
+        .arm_loader_for_view(
+            peer_position,
+            &mut session,
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    let peer_context = engine.loader_registry.ids_for_view(ProcessViewId(1))[0];
+    engine
+        .pending_loader_arm_scans
+        .insert(PendingLoaderScanKey {
+            view: ProcessViewId(1),
+            context: peer_context,
+        });
+    fn arm(engine: &mut Engine) {
+        engine.fail_next_loader_arm_authority = true;
+        engine.fail_next_loader_arm_authority_reason_for_test =
+            Some("open /proc/42/exe: Too many open files (os error 24)");
+    }
+    let ms_before = engine.counters.scan_ms;
+    engine.inject_loader_scan_counters_for_test = Some(DiscoveryCounters {
+        scan_ms: 5,
+        object_skips: vec![Skipped {
+            subject: "live loader memory discovery".into(),
+            reason: "fatal seal marker row".into(),
+        }],
+        ..DiscoveryCounters::default()
+    });
+    engine.loader_arm_scan_after_scan = Some(arm);
+    engine
+        .with_live_frame(|engine| {
+            engine
+                .service_loader_arm_scans(
+                    engine.pending_loader_arm_scans.clone(),
+                    &mut session,
+                    &mut true,
+                    &mut PendingViewRetirements::new(),
+                    false,
+                )
+                .map_err(anyhow::Error::from)
+        })
+        .expect_err("the peer fatal propagates");
+    engine.seal_inflight_scan_counters();
+    assert_eq!(
+        engine.counters.scan_ms,
+        ms_before.saturating_add(5),
+        "only the fatal scan's telemetry seals (stale +3 absent)"
+    );
+    assert!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| { skip.reason == "fatal seal marker row" }),
+        "the fatal scan's rows seal"
+    );
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| { skip.reason == "stale victim marker row" }),
+        "the discarded scan's rows never seal"
+    );
+}
+
+/// Authority pin fstat failure (fix4, Devin #1): fstat on a HELD pin
+/// cannot fail from target behavior, so it is an explicit typed fatal —
+/// never a silent mismatch.
+#[test]
+fn loader_authority_pins_fstat_failure_is_typed_fatal() {
+    let (_fixture, mut engine, _session, key) = loader_arm_catchup_route();
+    let position = engine
+        .views
+        .iter()
+        .position(|view| view.id() == key.view)
+        .expect("key view index");
+    engine.fail_authority_pins_for_test = true;
+    match engine.loader_arm_scan_authority(position, key) {
+        AuthorityOutcome::Failed(LoaderStepError::Fatal(fatal)) => {
+            assert!(
+                format!("{fatal}").contains("observer-fatal[loader_arm_scan_authority]"),
+                "the typed fatal names its site: {fatal}"
+            );
+        }
+        other => panic!("fstat failure must be typed fatal, got {other:?}"),
+    }
+}
+
+/// Authority snapshot-read failure (fix4, Devin #1): same held-descriptor
+/// rule as the pin check — an explicit typed fatal, never a mismatch.
+#[test]
+fn loader_authority_snapshot_failure_is_typed_fatal() {
+    let (_fixture, mut engine, _session, key) = loader_arm_catchup_route();
+    let position = engine
+        .views
+        .iter()
+        .position(|view| view.id() == key.view)
+        .expect("key view index");
+    engine.fail_authority_snapshot_for_test = true;
+    match engine.loader_arm_scan_authority(position, key) {
+        AuthorityOutcome::Failed(LoaderStepError::Fatal(fatal)) => {
+            assert!(
+                format!("{fatal}").contains("observer-fatal[loader_arm_scan_authority]"),
+                "the typed fatal names its site: {fatal}"
+            );
+        }
+        other => panic!("snapshot failure must be typed fatal, got {other:?}"),
+    }
+}
+
+/// Authority mismatch proof (fix4 item 1): a tombstoned context proves a
+/// NAMED mismatch (never Failed, never silent-without-proof).
+#[test]
+fn loader_authority_tombstoned_context_proves_named_mismatch() {
+    let (_fixture, mut engine, _session, key) = loader_arm_catchup_route();
+    let position = engine
+        .views
+        .iter()
+        .position(|view| view.id() == key.view)
+        .expect("key view index");
+    engine.tombstone_loader_context_for_test(key.context);
+    match engine.loader_arm_scan_authority(position, key) {
+        AuthorityOutcome::Mismatch(AuthorityMismatch::Tombstoned) => {}
+        other => panic!("tombstoned context must prove Tombstoned, got {other:?}"),
+    }
 }
 
 #[test]
@@ -102660,7 +103071,7 @@ const CUSTODY_RECEIVING_CTORS: [(&str, &str, usize, &str); 2] = [
     (
         "SystemScopeChildGuard::new",
         "src/discovery/engine_tests.rs",
-        54189,
+        54240,
         "fn new(child: std::process::Child)",
     ),
     (
@@ -102954,7 +103365,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const EXEMPT: [(&str, usize, usize, &str, &str, &str); 29] = [
         (
             "src/discovery/engine_tests.rs",
-            13437,
+            13438,
             25,
             "std::process::Command::new(sh)",
             "spawn",
@@ -102962,7 +103373,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            45930,
+            45981,
             17,
             "std::process::Command::new(sleep)",
             "parked_sleep_has_a_stable_full_census",
@@ -102970,7 +103381,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            109548,
+            109959,
             22,
             "std::process::Command::new(sh)",
             "owned_tree_watch_exec_restarts_the_backoff_streak",
@@ -102994,7 +103405,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            20877,
+            20878,
             21,
             "std::process::Command::new(&runner)",
             "spawn_peer",
@@ -103002,7 +103413,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            21168,
+            21169,
             17,
             "std::process::Command::new(&runner)",
             "loaded_seed_provider_with_seed_table",
@@ -103010,7 +103421,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            31333,
+            31334,
             17,
             "std::process::Command::new(&runner)",
             "exit_loader_subject",
@@ -103018,7 +103429,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            27118,
+            27119,
             21,
             "std::process::Command::new(self.dir.path().join(\"tabled-runner\"))",
             "spawn_peer_library",
@@ -103026,7 +103437,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            27190,
+            27191,
             17,
             "std::process::Command::new(&runner)",
             "loaded_tabled_provider",
@@ -103034,7 +103445,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            11315,
+            11316,
             28,
             "std::process::Command::new(&fixtures.mapper)",
             "run_capture",
@@ -103042,7 +103453,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            11322,
+            11323,
             27,
             "std::process::Command::new(&fixtures.plain)",
             "run_capture",
@@ -103050,7 +103461,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            11328,
+            11329,
             30,
             "std::process::Command::new(&fixtures.threaded)",
             "run_capture",
@@ -103082,7 +103493,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            10522,
+            10523,
             21,
             "std::process::Command::new(sleep)",
             "exit_mapping_spawn_guards_reap_dropped_children",
@@ -103090,7 +103501,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            10584,
+            10585,
             21,
             "std::process::Command::new(sleep)",
             "exit_mapping_children_guard_reaps_remainder_after_mid_reap_panic",
@@ -103098,7 +103509,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            16063,
+            16064,
             17,
             "std::process::Command::new(sleep)",
             "initial_scan_zombie_member_is_silent_like_a_reaped_exit",
@@ -103106,7 +103517,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            16161,
+            16162,
             17,
             "std::process::Command::new(sleep)",
             "max_scan_pids_bounds_initial_scan_and_refresh",
@@ -103114,7 +103525,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            16406,
+            16407,
             17,
             "std::process::Command::new(sleep)",
             "zero_cap_refresh_short_circuits_the_sweep_to_empty",
@@ -103122,7 +103533,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            16507,
+            16508,
             17,
             "std::process::Command::new(sleep)",
             "ordinary_over_cap_refresh_performs_no_maps_sweep",
@@ -103130,7 +103541,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17189,
+            17190,
             17,
             "std::process::Command::new(sleep)",
             "reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor",
@@ -103138,7 +103549,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17579,
+            17580,
             17,
             "std::process::Command::new(sleep)",
             "reconcile_waiter_outside_slice_settles_within_one_sweep",
@@ -103146,7 +103557,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17691,
+            17692,
             17,
             "std::process::Command::new(sleep)",
             "reconcile_quantum_zero_defers_the_whole_slice",
@@ -103154,7 +103565,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17824,
+            17825,
             17,
             "std::process::Command::new(sleep)",
             "refresh_newcomer_zombie_is_silent_like_a_reaped_exit",
@@ -103162,7 +103573,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17918,
+            17919,
             17,
             "std::process::Command::new(sleep)",
             "refresh_requests_survive_allocation_exhaustion",
@@ -103170,7 +103581,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            67066,
+            67117,
             9,
             "std::process::Command::new(sleep)",
             "peer_census_alignment_respawns_a_mismatched_peer",
@@ -103178,7 +103589,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            33246,
+            33297,
             17,
             "std::process::Command::new(sleep)",
             "newcomer_dead_and_live_arrive_together_dead_silent_live_admitted",
@@ -103193,7 +103604,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const TRANSFER: [(&str, usize, usize, &str, &str, &str); 7] = [
         (
             "src/discovery/engine_tests.rs",
-            23879,
+            23880,
             19,
             "forget:self",
             "into_inner",
@@ -103201,7 +103612,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            35465,
+            35516,
             19,
             "forget:child",
             "fd_inheritor_dies_with_spawning_thread",
@@ -103209,7 +103620,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40289,
+            40340,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_keeping_a_grouped_slot_deactivates_it",
@@ -103217,7 +103628,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40394,
+            40445,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_closes_over_the_disturbed_group_only",
@@ -103225,7 +103636,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40483,
+            40534,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_retiring_nothing_keeps_every_grouped_slot",
@@ -103233,7 +103644,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            47033,
+            47084,
             19,
             "swap:&mut survivor",
             "a_foreign_exit_during_arming_requests_the_newcomer_it_left_unarmed",
@@ -103241,7 +103652,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            57529,
+            57580,
             23,
             "manuallydrop:first",
             "review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan",
@@ -103333,35 +103744,35 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     assert_eq!(
         received,
         [
-            ("src/discovery/engine_tests.rs".to_string(), 24022),
-            ("src/discovery/engine_tests.rs".to_string(), 34877),
-            ("src/discovery/engine_tests.rs".to_string(), 34895),
-            ("src/discovery/engine_tests.rs".to_string(), 77894),
-            ("src/discovery/engine_tests.rs".to_string(), 78367),
-            ("src/discovery/engine_tests.rs".to_string(), 78458),
-            ("src/discovery/engine_tests.rs".to_string(), 78638),
-            ("src/discovery/engine_tests.rs".to_string(), 78961),
-            ("src/discovery/engine_tests.rs".to_string(), 78995),
-            ("src/discovery/engine_tests.rs".to_string(), 79350),
-            ("src/discovery/engine_tests.rs".to_string(), 79662),
-            ("src/discovery/engine_tests.rs".to_string(), 79748),
-            ("src/discovery/engine_tests.rs".to_string(), 79822),
-            ("src/discovery/engine_tests.rs".to_string(), 79856),
-            ("src/discovery/engine_tests.rs".to_string(), 79987),
-            ("src/discovery/engine_tests.rs".to_string(), 80681),
-            ("src/discovery/engine_tests.rs".to_string(), 81035),
-            ("src/discovery/engine_tests.rs".to_string(), 81574),
-            ("src/discovery/engine_tests.rs".to_string(), 81830),
-            ("src/discovery/engine_tests.rs".to_string(), 82382),
-            ("src/discovery/engine_tests.rs".to_string(), 83073),
-            ("src/discovery/engine_tests.rs".to_string(), 84227),
+            ("src/discovery/engine_tests.rs".to_string(), 24023),
+            ("src/discovery/engine_tests.rs".to_string(), 34928),
+            ("src/discovery/engine_tests.rs".to_string(), 34946),
+            ("src/discovery/engine_tests.rs".to_string(), 78305),
+            ("src/discovery/engine_tests.rs".to_string(), 78778),
+            ("src/discovery/engine_tests.rs".to_string(), 78869),
+            ("src/discovery/engine_tests.rs".to_string(), 79049),
+            ("src/discovery/engine_tests.rs".to_string(), 79372),
+            ("src/discovery/engine_tests.rs".to_string(), 79406),
+            ("src/discovery/engine_tests.rs".to_string(), 79761),
+            ("src/discovery/engine_tests.rs".to_string(), 80073),
+            ("src/discovery/engine_tests.rs".to_string(), 80159),
+            ("src/discovery/engine_tests.rs".to_string(), 80233),
+            ("src/discovery/engine_tests.rs".to_string(), 80267),
+            ("src/discovery/engine_tests.rs".to_string(), 80398),
+            ("src/discovery/engine_tests.rs".to_string(), 81092),
+            ("src/discovery/engine_tests.rs".to_string(), 81446),
+            ("src/discovery/engine_tests.rs".to_string(), 81985),
+            ("src/discovery/engine_tests.rs".to_string(), 82241),
+            ("src/discovery/engine_tests.rs".to_string(), 82793),
+            ("src/discovery/engine_tests.rs".to_string(), 83484),
+            ("src/discovery/engine_tests.rs".to_string(), 84638),
         ],
         "unexpected received-transfer set: {received:?}"
     );
     // Exactly one release definition exists, at its pinned site.
     assert_eq!(
         transfer_defs,
-        [("src/discovery/engine_tests.rs".to_string(), 23874)],
+        [("src/discovery/engine_tests.rs".to_string(), 23875)],
         "unexpected release-definition set: {transfer_defs:?}"
     );
     // Each allowlisted constructor is defined where its entry says.
@@ -103385,9 +103796,9 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     assert_eq!(
         splits,
         [
-            ("src/discovery/engine_tests.rs".to_string(), 23493),
-            ("src/discovery/engine_tests.rs".to_string(), 23504),
-            ("src/discovery/engine_tests.rs".to_string(), 23854),
+            ("src/discovery/engine_tests.rs".to_string(), 23494),
+            ("src/discovery/engine_tests.rs".to_string(), 23505),
+            ("src/discovery/engine_tests.rs".to_string(), 23855),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 104),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 378),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 878),
@@ -103410,14 +103821,14 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const SPLIT_GUARDS: [(&str, usize, &str, usize, &[&str]); 5] = [
         (
             "src/discovery/engine_tests.rs",
-            23504,
+            23505,
             "child: Some(child),",
             12,
             &[],
         ),
         (
             "src/discovery/engine_tests.rs",
-            23854,
+            23855,
             "child: Some(child),",
             6,
             &[],

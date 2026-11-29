@@ -5190,6 +5190,11 @@ fn finish_capture_error(
     owned: Option<&mut Owned>,
     signals: &SignalState,
 ) -> anyhow::Error {
+    // Seal-then-propagate (fix4 item 2): a failed capture seals the evidence
+    // already collected for the pass (in-flight scan counters included)
+    // before the fatal propagates. Idempotent; setup-error callers have
+    // nothing pending.
+    engine.seal_inflight_scan_counters();
     let finish = match owned {
         Some(owned) => {
             let finish = owned.finish(engine, session, CaptureEnd::Error, signals);
@@ -10638,6 +10643,9 @@ fn capture_profile(
         Ok(outcome) => outcome,
         Err(error) => {
             poll_terminal_cancellation();
+            if loop_result.is_err() {
+                engine.seal_inflight_scan_counters();
+            }
             let mut settle_context = (&mut *engine, &mut *session, &mut owned);
             return Err(finish_quiesce_error(
                 error,
@@ -10737,6 +10745,9 @@ fn capture_profile(
     };
     let (quiesced, stop_quiescence) = quiesce_outcome;
     let k0_terminal_active = k0_window.is_some();
+    if loop_result.is_err() {
+        engine.seal_inflight_scan_counters();
+    }
     let mut finish_context = (&mut *engine, &mut *session, &mut owned);
     let outcome = finish_capture_with(
         &mut finish_context,
@@ -12424,6 +12435,9 @@ fn capture_trace(
         Ok(outcome) => outcome,
         Err(error) => {
             poll_terminal_cancellation();
+            if loop_result.is_err() {
+                engine.seal_inflight_scan_counters();
+            }
             let mut settle_context = (&mut *engine, &mut *session, &mut owned);
             return Err(finish_quiesce_error(
                 error,
@@ -12461,6 +12475,9 @@ fn capture_trace(
         }
     };
     let (quiesced, stop_quiescence) = quiesce_outcome;
+    if loop_result.is_err() {
+        engine.seal_inflight_scan_counters();
+    }
     let mut finish_context = (&mut *engine, &mut *session, &mut owned);
     let trace_outcome = finish_capture_with(
         &mut finish_context,

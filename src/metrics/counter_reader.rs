@@ -5178,6 +5178,7 @@ mod tests {
                 pre_copy_up: None,
                 path,
                 tables_scan_finished: false,
+                tables_decode_finished: false,
                 decoder_abi: Some(p11scope_manifest::elf::ElfAbi::Lp64),
                 exports: vec!["C_GetFunctionList".to_string()],
                 tables: vec![ScannedTable {

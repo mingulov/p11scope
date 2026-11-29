@@ -237,6 +237,7 @@ fn scan_identity_truncation_is_bounded_and_invalidates_the_journal() {
         },
         path: String::new(),
         tables_scan_finished: false,
+        tables_decode_finished: false,
         decoder_abi: None,
         exports: vec![],
         tables: vec![],

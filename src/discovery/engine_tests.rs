@@ -4451,6 +4451,7 @@ fn double_load_transition_keeps_its_hit_unresolved() {
         pre_copy_up: None,
         path: "/opt/p.so".into(),
         tables_scan_finished: false,
+        tables_decode_finished: false,
         decoder_abi: None,
         exports: vec![],
         tables: vec![],
@@ -4501,6 +4502,7 @@ fn same_file_load_count_change_keeps_its_hit_unresolved() {
         pre_copy_up: None,
         path: "/opt/p.so".into(),
         tables_scan_finished: false,
+        tables_decode_finished: false,
         decoder_abi: None,
         exports: vec![],
         tables: vec![],
@@ -4551,6 +4553,7 @@ fn stable_same_file_load_count_resolves_benignly() {
         pre_copy_up: None,
         path: "/opt/p.so".into(),
         tables_scan_finished: false,
+        tables_decode_finished: false,
         decoder_abi: None,
         exports: vec![],
         tables: vec![],
@@ -4598,6 +4601,7 @@ fn incomplete_loader_record_scan_keeps_its_hit_unresolved() {
         pre_copy_up: None,
         path: "/opt/p.so".into(),
         tables_scan_finished: false,
+        tables_decode_finished: false,
         decoder_abi: None,
         exports: vec![],
         tables: vec![],
@@ -6117,6 +6121,7 @@ fn capacity_lowering_and_growth_omission_keep_separate_high_water_marks() {
             scanned: ScannedModule {
                 table_decode_attempted: false,
                 tables_scan_finished: true,
+                tables_decode_finished: true,
                 tables: vec![ScannedTable {
                     version: (2, 40),
                     walk: "full",
@@ -40167,6 +40172,7 @@ fn a_finished_scan_keeps_a_mapped_getter_site() {
     let mut engine = discovered_from_inputs(vec![view], modules, pins, vec![input]);
     for module in &mut engine.modules {
         module.scanned.tables_scan_finished = true;
+        module.scanned.tables_decode_finished = true;
     }
     assert!(
         engine.modules.iter().any(|module| module
@@ -44160,6 +44166,7 @@ fn merge_scanned_modules_retains_names_and_exact_decoder_provenance() {
         },
         path: "/opt/p.so".into(),
         tables_scan_finished: false,
+        tables_decode_finished: false,
         decoder_abi,
         exports: vec![],
         tables: vec![ScannedTable {
@@ -44245,6 +44252,7 @@ fn live_union_preserves_finished_scan_without_new_static_table() {
         },
         path: "/opt/p.so".into(),
         tables_scan_finished: finished,
+        tables_decode_finished: finished,
         decoder_abi: None,
         exports: vec![],
         tables,
@@ -44313,6 +44321,7 @@ fn merge_scanned_module_caps_tables_per_module_with_counted_overflow() {
         },
         path: "/opt/p.so".into(),
         tables_scan_finished: true,
+        tables_decode_finished: true,
         decoder_abi: None,
         exports: vec![],
         tables,
@@ -44402,6 +44411,7 @@ fn merge_scanned_module_unions_the_decode_attempt() {
         },
         path: "/opt/p.so".into(),
         tables_scan_finished: true,
+        tables_decode_finished: true,
         decoder_abi: None,
         exports: vec![],
         tables: vec![],
@@ -44421,6 +44431,51 @@ fn merge_scanned_module_unions_the_decode_attempt() {
         merged[0].table_decode_attempted,
         "the union keeps a retained attempt"
     );
+}
+
+/// The decode gate unions like finished-ness: both scans must have
+/// cleared it. A stopped scan's exclusion survives a union with a
+/// clean scan either way around, and two clean scans keep it set.
+#[test]
+fn merge_scanned_module_ands_the_decode_gate() {
+    let module = |gate: bool| ScannedModule {
+        table_decode_attempted: true,
+        key_is_identity: false,
+        module_hint: None,
+        mapped_identity: None,
+        double_loaded: false,
+        same_file_loads: 1,
+        pre_copy_up: None,
+        view: ProcessViewId(0),
+        mount_namespace: crate::process::MountNamespaceId {
+            device: 1,
+            inode: 2,
+        },
+        key: ObjectKey {
+            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            inode: 42,
+        },
+        path: "/opt/p.so".into(),
+        tables_scan_finished: true,
+        tables_decode_finished: gate,
+        decoder_abi: None,
+        exports: vec![],
+        tables: vec![],
+        interfaces: vec![],
+    };
+    for (existing, incoming, expected) in [
+        (false, true, false),
+        (true, false, false),
+        (true, true, true),
+    ] {
+        let mut merged = vec![module(existing)];
+        merge_scanned_module(&mut merged, module(incoming));
+        assert_eq!(merged.len(), 1);
+        assert_eq!(
+            merged[0].tables_decode_finished, expected,
+            "existing {existing} union incoming {incoming}"
+        );
+    }
 }
 
 #[test]
@@ -44473,6 +44528,7 @@ fn merge_scanned_module_keeps_live_tables_past_the_merge_cap() {
         },
         path: "/opt/p.so".into(),
         tables_scan_finished: true,
+        tables_decode_finished: true,
         decoder_abi: None,
         exports: vec![],
         tables,
@@ -44599,6 +44655,7 @@ fn merge_scanned_module_bounds_live_tables_past_the_live_allowance() {
         },
         path: "/opt/p.so".into(),
         tables_scan_finished: true,
+        tables_decode_finished: true,
         decoder_abi: None,
         exports: vec![],
         tables,
@@ -44669,6 +44726,7 @@ fn merge_scanned_module_entry_bounds_live_tables_with_counted_overflow() {
         },
         path: "/opt/p.so".into(),
         tables_scan_finished: true,
+        tables_decode_finished: true,
         decoder_abi: None,
         exports: vec![],
         tables,
@@ -44747,6 +44805,7 @@ fn merge_scanned_module_keeps_the_proxy_live_table_in_arrival_order() {
         },
         path: "/opt/p.so".into(),
         tables_scan_finished: true,
+        tables_decode_finished: true,
         decoder_abi: None,
         exports: vec![],
         tables,
@@ -44824,6 +44883,7 @@ fn merge_tables_marked_counts_live_overflow_with_a_named_gap() {
         },
         path: "/opt/p.so".into(),
         tables_scan_finished: true,
+        tables_decode_finished: true,
         decoder_abi: None,
         exports: vec![],
         tables,
@@ -44902,6 +44962,7 @@ fn normalize_carried_modules_routes_live_overflow_through_the_choke() {
         },
         path: "/opt/p.so".into(),
         tables_scan_finished: true,
+        tables_decode_finished: true,
         decoder_abi: None,
         exports: vec![],
         tables,
@@ -45038,6 +45099,7 @@ fn rescan_same_table_new_address_unions_without_reopening_finished() {
         },
         path: "/opt/p.so".into(),
         tables_scan_finished: finished,
+        tables_decode_finished: finished,
         decoder_abi: None,
         exports: vec![],
         tables,
@@ -45124,6 +45186,7 @@ fn incomplete_rescan_preserves_double_load_detection() {
         },
         path: "/opt/p.so".into(),
         tables_scan_finished: false,
+        tables_decode_finished: false,
         decoder_abi: None,
         exports: vec![],
         tables: vec![],
@@ -45173,6 +45236,7 @@ fn incomplete_rescan_unions_the_extension_proof() {
         },
         path: "/opt/p.so".into(),
         tables_scan_finished: false,
+        tables_decode_finished: false,
         decoder_abi: None,
         exports: vec![],
         tables: vec![ScannedTable {
@@ -45276,6 +45340,7 @@ fn remapped_legacy_prefix_carries_only_the_fresh_extension_proof() {
         key,
         path: "/opt/p.so".into(),
         tables_scan_finished: true,
+        tables_decode_finished: true,
         decoder_abi: None,
         exports: vec![],
         tables,
@@ -45511,6 +45576,7 @@ fn remap_match_yields_to_the_exact_live_match() {
             key,
             path: "/opt/p.so".into(),
             tables_scan_finished: finished,
+            tables_decode_finished: finished,
             decoder_abi: None,
             exports: vec![],
             tables,
@@ -45609,6 +45675,7 @@ fn same_table_redecode_refuses_version_walk_and_hole_mismatches() {
         key,
         path: "/opt/p.so".into(),
         tables_scan_finished: true,
+        tables_decode_finished: true,
         decoder_abi: None,
         exports: vec![],
         tables: vec![table],
@@ -45725,6 +45792,7 @@ fn incomplete_rescan_preserves_highest_load_count() {
         },
         path: "/opt/p.so".into(),
         tables_scan_finished: false,
+        tables_decode_finished: false,
         decoder_abi: None,
         exports: vec![],
         tables: vec![],
@@ -48952,6 +49020,7 @@ fn scanned_manifest_replacement(paths: &[PathBuf], targets: &[u32]) -> ScannedMo
         key: facts[0].0,
         path: paths[0].display().to_string(),
         tables_scan_finished: false,
+        tables_decode_finished: false,
         decoder_abi: Some(ElfAbi::Lp64),
         exports: vec!["C_GetFunctionList".into()],
         tables: vec![ScannedTable {
@@ -50434,6 +50503,7 @@ fn stale_only_identity_mismatch_becomes_manifest_fallback_for_stable_scope() {
         key,
         path: path.clone(),
         tables_scan_finished: false,
+        tables_decode_finished: false,
         decoder_abi: Some(ElfAbi::Lp64),
         exports: vec!["C_GetFunctionList".into()],
         tables: vec![ScannedTable {
@@ -50678,6 +50748,7 @@ fn corroboration_marks_the_exact_reconciled_object_not_the_raw_key_peer() {
             key,
             path: path.into(),
             tables_scan_finished: false,
+            tables_decode_finished: false,
             decoder_abi: Some(ElfAbi::Lp64),
             exports: vec!["C_GetFunctionList".into()],
             tables: vec![ScannedTable {
@@ -50781,6 +50852,7 @@ fn pending_fallback_outcome_follows_the_final_overlay_canonical_id_without_autho
             key,
             path: path.into(),
             tables_scan_finished: false,
+            tables_decode_finished: false,
             decoder_abi: Some(ElfAbi::Lp64),
             exports: vec!["C_GetFunctionList".into()],
             tables: vec![ScannedTable {
@@ -50859,6 +50931,7 @@ fn pending_corroboration_rebuild_resolves_the_current_final_id() {
             key,
             path: "/stable-view.so".into(),
             tables_scan_finished: false,
+            tables_decode_finished: false,
             decoder_abi: Some(ElfAbi::Lp64),
             exports: vec!["C_GetFunctionList".into()],
             tables: vec![ScannedTable {
@@ -50948,6 +51021,7 @@ fn pinned_owned_fixture() -> (Vec<ScannedModule>, PinnedObjects) {
         key,
         path: object.display().to_string(),
         tables_scan_finished: false,
+        tables_decode_finished: false,
         decoder_abi: Some(if usize::BITS == 64 {
             ElfAbi::Lp64
         } else {
@@ -51012,6 +51086,7 @@ fn scanned_module_for(view: &ProcessView, path: &std::path::Path) -> ScannedModu
         key,
         path: path.display().to_string(),
         tables_scan_finished: false,
+        tables_decode_finished: false,
         decoder_abi: Some(if usize::BITS == 64 {
             ElfAbi::Lp64
         } else {
@@ -52101,6 +52176,7 @@ fn scan_view_does_not_choose_the_first_byte_identical_ordinary_file() {
             },
             path: path.display().to_string(),
             tables_scan_finished: false,
+            tables_decode_finished: false,
             decoder_abi: None,
             exports: vec![],
             tables: vec![],
@@ -52187,6 +52263,7 @@ fn byte_identical_distinct_entry_objects_conflict_and_attach_the_union() {
         key: key(module_mapping),
         path: module_path.display().to_string(),
         tables_scan_finished: false,
+        tables_decode_finished: false,
         decoder_abi: Some(ElfAbi::Lp64),
         exports: vec!["C_GetFunctionList".into()],
         tables: vec![ScannedTable {
@@ -52376,6 +52453,7 @@ fn retargeting_only_adopts_the_matched_scanned_object() {
         },
         path: "/opt/decoy.so".into(),
         tables_scan_finished: false,
+        tables_decode_finished: false,
         decoder_abi: None,
         exports: vec![],
         tables: vec![],
@@ -54450,6 +54528,7 @@ fn fully_examined_shape_covers_same_shape_sharing() {
             pre_copy_up: None,
             path: path.into(),
             tables_scan_finished: false,
+            tables_decode_finished: false,
             decoder_abi: None,
             exports: vec![],
             tables: vec![],
@@ -54624,6 +54703,7 @@ fn reviewed_unproved_provider_must_not_cover_key_collision() {
             pre_copy_up: None,
             path: path.into(),
             tables_scan_finished: false,
+            tables_decode_finished: false,
             decoder_abi: None,
             exports: vec![],
             tables: vec![],
@@ -58524,6 +58604,7 @@ fn loader_rescan_with_a_stale_generation_refuses_without_mutation() {
             },
             path: "/lib/provider.so".to_string(),
             tables_scan_finished: false,
+            tables_decode_finished: false,
             decoder_abi: None,
             exports: Vec::new(),
             tables: Vec::new(),
@@ -58617,6 +58698,7 @@ fn view_pin_revalidation_detects_replaced_files() {
         key,
         path: path.display().to_string(),
         tables_scan_finished: false,
+        tables_decode_finished: false,
         decoder_abi: None,
         exports: Vec::new(),
         tables: Vec::new(),
@@ -79392,6 +79474,7 @@ fn midfinal_res3_provider_module(view: ProcessViewId, offsets: &[u64]) -> Reconc
             key,
             path: "/provider.so".into(),
             tables_scan_finished: false,
+            tables_decode_finished: false,
             decoder_abi: Some(ElfAbi::Lp64),
             exports: vec!["C_GetFunctionList".into()],
             tables: vec![ScannedTable {
@@ -92523,6 +92606,7 @@ fn sole_table_module(
             key,
             path: OVERLAY_PATH.into(),
             tables_scan_finished: finished,
+            tables_decode_finished: finished,
             decoder_abi: Some(p11scope_manifest::elf::ElfAbi::Lp64),
             exports: vec!["C_GetFunctionList".into()],
             tables: vec![ScannedTable {
@@ -112894,6 +112978,7 @@ fn table_gap_predicate_matches_unproven_modules_only() {
         pre_copy_up: None,
         path: "/opt/p.so".into(),
         tables_scan_finished: true,
+        tables_decode_finished: true,
         decoder_abi: None,
         exports,
         tables,
@@ -112962,6 +113047,7 @@ fn owed_table_gap_retracts_only_its_own_absence_rows() {
         pre_copy_up: None,
         path: path.into(),
         tables_scan_finished: true,
+        tables_decode_finished: true,
         decoder_abi: None,
         exports,
         tables,
@@ -113322,6 +113408,7 @@ pub(crate) fn table_gap_backstop_engine(
             pre_copy_up: None,
             path: "/opt/p.so".into(),
             tables_scan_finished: true,
+            tables_decode_finished: true,
             decoder_abi: None,
             exports: if with_exports {
                 vec!["C_GetFunctionList".to_string()]
@@ -113420,6 +113507,36 @@ fn table_gap_backstop_names_rowless_empty_decodes() {
         ),
         vec![expected(false)],
         "a non-marker row for the module does not cover the table gap"
+    );
+}
+
+/// Table-gap backstop repeats the scan's exclusions: a module whose
+/// scan stopped, exhausted its I/O, read short or refused the decode
+/// keeps its stop row only — no 'table unavailable' row beside it.
+#[test]
+fn table_gap_backstop_skips_stopped_or_refused_decodes() {
+    let (_dir, mut engine) = table_gap_backstop_engine(true, false, true, false, vec![]);
+    engine.modules[0].scanned.tables_decode_finished = false;
+    assert!(
+        engine.table_gap_backstop_skips().is_empty(),
+        "a stopped or refused decode keeps its stop row only"
+    );
+}
+
+/// Table-gap backstop still names unproven decodes: a module whose
+/// scan finished its decode without tables — held, or carrying a
+/// re-prove debt — is owed the backstop row.
+#[test]
+fn table_gap_backstop_names_unproven_unstopped_decodes() {
+    let (_dir, engine) = table_gap_backstop_engine(true, false, true, false, vec![]);
+    assert!(
+        engine.modules[0].scanned.tables_decode_finished,
+        "the helper models an unstopped scan"
+    );
+    assert_eq!(
+        engine.table_gap_backstop_skips().len(),
+        1,
+        "an unproven unstopped decode is owed the backstop row"
     );
 }
 
@@ -113561,6 +113678,7 @@ fn metadata_restoration_carries_decode_attempt_provenance() {
         pre_copy_up: None,
         path: path.into(),
         tables_scan_finished: false,
+        tables_decode_finished: false,
         decoder_abi: None,
         exports: vec!["C_GetFunctionList".to_string()],
         tables: vec![],
@@ -113602,6 +113720,10 @@ fn reconciliation_pass_through_preserves_decode_attempt_provenance() {
         module.tables = vec![];
         module.interfaces = vec![];
         module.table_decode_attempted = attempted;
+        // This twin is about attempt provenance, not stops: the scan
+        // models an unstopped decode, so the backstop exclusion verdict
+        // stays set.
+        module.tables_decode_finished = true;
         let mut pins = overlay_pins(&[(module.key, OVERLAY_SHA, 1)]);
         own_all_raws(&mut pins);
         pins.prove_scanned_entries_for_test(std::slice::from_ref(&module));
@@ -117828,6 +117950,7 @@ fn mo_merge_module(
         key,
         path: path.into(),
         tables_scan_finished: true,
+        tables_decode_finished: true,
         decoder_abi: None,
         exports: vec![],
         tables,

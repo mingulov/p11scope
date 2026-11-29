@@ -11207,6 +11207,10 @@ fn capture_profile(
 /// materialized tree. Bytes are identical either way: the same pretty
 /// formatter over the same key order.
 fn write_json_report(file: &mut std::fs::File, report: &impl serde::Serialize) -> Result<()> {
+    #[cfg(test)]
+    if let Some(n) = fault_seam::take_armed() {
+        return write_json_report_seamed(file, report, n);
+    }
     file.set_len(0).context("truncating profile output")?;
     file.seek(SeekFrom::Start(0))
         .context("seeking profile output")?;
@@ -11217,6 +11221,86 @@ fn write_json_report(file: &mut std::fs::File, report: &impl serde::Serialize) -
     }
     file.flush().context("flushing profile output")?;
     file.sync_all().context("syncing profile output")
+}
+
+/// Test-only fault seam for streamed report writes: when armed, the
+/// next report write renders fully (capturing the complete emitted
+/// bytes), lands exactly the first N of them in the temp, then fails
+/// with `ENOSPC` — a deterministic temp-write failure at a chosen
+/// fault point, past setup (`set_len`/seek succeed on the healthy
+/// temp). Production builds compile the branch out entirely.
+#[cfg(test)]
+mod fault_seam {
+    use std::cell::{Cell, RefCell};
+
+    thread_local! {
+        static ARMED_N: Cell<Option<usize>> = const { Cell::new(None) };
+        static EMITTED: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+        static LANDED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Arms the next report write to fail after landing N bytes;
+    /// disarms on drop.
+    pub(crate) struct Guard;
+
+    pub(crate) fn arm(n: usize) -> Guard {
+        ARMED_N.with(|armed| armed.set(Some(n)));
+        EMITTED.with(|emitted| emitted.replace(Vec::new()));
+        LANDED.with(|landed| landed.set(0));
+        Guard
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            ARMED_N.with(|armed| armed.set(None));
+        }
+    }
+
+    pub(crate) fn take_armed() -> Option<usize> {
+        ARMED_N.with(|armed| armed.take())
+    }
+
+    /// The complete bytes the producer emitted on the faulted write.
+    pub(crate) fn emitted() -> Vec<u8> {
+        EMITTED.with(|emitted| emitted.borrow().clone())
+    }
+
+    pub(crate) fn record_emitted(bytes: &[u8]) {
+        EMITTED.with(|emitted| emitted.replace(bytes.to_vec()));
+    }
+
+    /// Bytes the faulted write landed before failing.
+    pub(crate) fn landed() -> usize {
+        LANDED.with(|landed| landed.get())
+    }
+
+    pub(crate) fn record_landed(n: usize) {
+        LANDED.with(|landed| landed.set(n));
+    }
+}
+
+/// Test-only seamed write: renders fully, captures the emitted bytes,
+/// lands the first N in the temp, then fails with `ENOSPC`.
+#[cfg(test)]
+fn write_json_report_seamed(
+    file: &mut std::fs::File,
+    report: &impl serde::Serialize,
+    n: usize,
+) -> Result<()> {
+    use std::io::{Seek as _, SeekFrom, Write as _};
+    let rendered = serde_json::to_vec_pretty(report).context("writing profile output")?;
+    fault_seam::record_emitted(&rendered);
+    file.set_len(0).context("truncating profile output")?;
+    file.seek(SeekFrom::Start(0))
+        .context("seeking profile output")?;
+    let cutoff = n.min(rendered.len());
+    file.write_all(&rendered[..cutoff])
+        .context("writing profile output")?;
+    fault_seam::record_landed(cutoff);
+    Err(
+        anyhow::Error::from(std::io::Error::from_raw_os_error(libc::ENOSPC))
+            .context("writing profile output"),
+    )
 }
 
 /// B2: the rescue `delivery` object, shared by the production rescue
@@ -18925,6 +19009,14 @@ mod tests {
                 "the routine lost its {hook} step: {body}"
             );
         }
+        // No direct report writes bypass the routine: the only
+        // `write_json_report(` callers are its definition and the
+        // routine body.
+        assert_eq!(
+            production.matches("write_json_report(").count(),
+            2,
+            "a new direct write site must go through the routine"
+        );
         // Trace line sites: both `-o` constructions wrap the file, and
         // no other buffered file sink feeds the trace emitters.
         assert_eq!(
@@ -33642,13 +33734,13 @@ int main(int argc, char **argv) {
         );
     }
 
-    /// The shared routine recovers an injected temp-write failure with
-    /// the typed note: a `/dev/full` temp fails every write, so the
-    /// complete render lands in the recovery dir byte-exact and the
-    /// error suppresses the stdout rescue. All four streamed sites
-    /// call this routine.
+    /// The shared routine recovers when temp setup fails: a
+    /// `/dev/full` temp fails at `set_len`, before any content write,
+    /// so the complete render lands in the recovery dir byte-exact
+    /// and the error suppresses the stdout rescue. All four streamed
+    /// sites call this routine.
     #[test]
-    fn streamed_routine_recovers_an_injected_temp_write_failure() {
+    fn streamed_routine_recovers_when_temp_setup_fails() {
         let json = serde_json::json!({"schema": "p11scope/observed-profile/v3", "n": 1});
         let dir = tempfile::tempdir().unwrap();
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -33680,11 +33772,11 @@ int main(int argc, char **argv) {
         );
     }
 
-    /// The shared routine stays plain when recovery is refused: the
-    /// double failure names both causes with `capture lost` and the
-    /// rescue gate stays open.
+    /// The shared routine stays plain when temp setup fails and
+    /// recovery is refused: the double failure names both causes with
+    /// `capture lost` and the rescue gate stays open.
     #[test]
-    fn streamed_routine_with_refused_recovery_stays_plain_for_the_rescue() {
+    fn streamed_routine_setup_failure_with_refused_recovery_stays_plain() {
         let json = serde_json::json!({"schema": "p11scope/observed-profile/v3", "n": 1});
         let dir = tempfile::tempdir().unwrap();
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -33725,6 +33817,70 @@ int main(int argc, char **argv) {
         let parsed: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&out_path).unwrap()).unwrap();
         assert_eq!(parsed["schema"], "p11scope/observed-profile/v3");
+    }
+
+    /// The streamed fault-point table: for N in {0, 1, middle, len-1}
+    /// the routine lands exactly N bytes, fails, and recovers the
+    /// complete emitted render byte-exact with the typed note and
+    /// suppression. All four streamed sites share this routine.
+    #[test]
+    fn streamed_routine_recovers_exact_bytes_at_every_fault_point() {
+        let doc = serde_json::json!({
+            "schema": "p11scope/observed-profile/v3",
+            "n": 1,
+            "pad": "0123456789abcdef".repeat(8),
+        });
+        let rendered = serde_json::to_vec_pretty(&doc).unwrap();
+        assert!(
+            rendered.len() > 8,
+            "the fixture must separate all four fault points"
+        );
+        let middle = rendered.len() / 2;
+        for n in [0usize, 1, middle, rendered.len() - 1] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+            let out_path = dir.path().join("observed.json");
+            let recovered_parent = tempfile::tempdir().unwrap();
+            let recovered_base = recovered_parent.path().join("p11scope-recovered");
+            let out_file = AtomicFile::create(&out_path).unwrap();
+            let _override = crate::output::hold_recovered_override(&recovered_base);
+            let _arm = fault_seam::arm(n);
+            let error = match write_streamed_report_with_recovery(out_file, &doc) {
+                Err(error) => error,
+                Ok(_) => panic!("N={n}: the armed seam must fail the write"),
+            };
+            let text = format!("{error:#}");
+            assert!(text.contains("capture saved to"), "N={n}: {text}");
+            assert!(
+                commit_saved_to_recovery(&error),
+                "N={n}: a saved capture suppresses the stdout rescue: {text}"
+            );
+            assert_eq!(
+                fault_seam::emitted(),
+                rendered,
+                "N={n}: the seam captured the complete emitted render"
+            );
+            let saved: Vec<std::path::PathBuf> = std::fs::read_dir(&recovered_base)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .collect();
+            assert_eq!(saved.len(), 1, "N={n}: one fallback file holds the capture");
+            assert_eq!(
+                std::fs::read(&saved[0]).unwrap(),
+                rendered,
+                "N={n}: the saved render equals the emitted bytes byte-exact"
+            );
+            assert_eq!(
+                fault_seam::landed(),
+                n.min(rendered.len()),
+                "N={n}: exactly N bytes landed before the fault"
+            );
+            assert_eq!(
+                std::fs::read_dir(dir.path()).unwrap().count(),
+                0,
+                "N={n}: the failed temp is unlinked, no litter"
+            );
+        }
     }
 
     /// A failing trace file saves its partial prefix with the typed

@@ -2971,18 +2971,137 @@ mod tests {
     }
 
     /// Trace recovery re-reads the live `-o` bytes from the held
-    /// descriptor, so the production stream open must grant read
-    /// access: write through the begun handle, read back from it.
+    /// descriptor, so every production stream open must grant read
+    /// access. The unnamed branch: write through the begun handle,
+    /// read back from it (skipped only where the kernel truly lacks
+    /// `O_TMPFILE`).
     #[test]
     fn private_stream_begun_handle_is_readable_for_recovery() {
         use std::os::unix::fs::FileExt as _;
         let dir = private_tempdir();
+        let dirfd = std::fs::File::open(dir.path()).unwrap();
+        match openat_tmpfile(&dirfd) {
+            Ok(_) => {}
+            Err(error)
+                if matches!(error.raw_os_error(), Some(code)
+                    if code == libc::EOPNOTSUPP || code == libc::EISDIR || code == libc::EINVAL) =>
+            {
+                let _ = crate::sink::try_stderr_line("skipped: this filesystem has no O_TMPFILE");
+                return;
+            }
+            Err(error) => panic!("unexpected tmpfile probe failure: {error}"),
+        }
         let path = dir.path().join("trace.log");
-        let mut file = create_private_stream(&path).unwrap().begin().unwrap();
+        let stream = create_private_stream(&path).unwrap();
+        assert_eq!(stream.origin, StreamOrigin::Unnamed);
+        let mut file = stream.begin().unwrap();
         std::io::Write::write_all(&mut file, b"line1\n").unwrap();
         let mut back = [0u8; 6];
         file.read_exact_at(&mut back, 0).unwrap();
         assert_eq!(&back, b"line1\n");
+    }
+
+    /// The created-at-name branch grants the same read access: force
+    /// the non-`O_TMPFILE` shape, write through the begun handle, read
+    /// back from it.
+    #[test]
+    fn private_stream_created_handle_is_readable_for_recovery() {
+        use std::os::unix::fs::FileExt as _;
+        let dir = private_tempdir();
+        let path = dir.path().join("trace.log");
+        let stream = create_private_stream_with(&path, false).unwrap();
+        assert_eq!(stream.origin, StreamOrigin::Created);
+        let mut file = stream.begin().unwrap();
+        std::io::Write::write_all(&mut file, b"line1\n").unwrap();
+        let mut back = [0u8; 6];
+        file.read_exact_at(&mut back, 0).unwrap();
+        assert_eq!(&back, b"line1\n");
+    }
+
+    /// The pre-existing-file branch grants the same read access: a
+    /// caller-owned regular file reuses its descriptor, truncated at
+    /// `begin`, then reads back what was written.
+    #[test]
+    fn private_stream_existing_handle_is_readable_for_recovery() {
+        use std::os::unix::fs::FileExt as _;
+        let dir = private_tempdir();
+        let path = dir.path().join("trace.log");
+        std::fs::write(&path, b"stale\n").unwrap();
+        let stream = create_private_stream(&path).unwrap();
+        assert_eq!(stream.origin, StreamOrigin::Existing);
+        let mut file = stream.begin().unwrap();
+        std::io::Write::write_all(&mut file, b"line1\n").unwrap();
+        let mut back = [0u8; 6];
+        file.read_exact_at(&mut back, 0).unwrap();
+        assert_eq!(&back, b"line1\n");
+    }
+
+    /// Read-write opens fail closed on unreadable files: a pre-existing
+    /// caller-owned `0200` file cannot back a recoverable stream (its
+    /// bytes could never be re-read), so it is refused at open with a
+    /// typed error instead of opening write-only. Root bypasses
+    /// permission checks, so this needs a non-root caller.
+    #[test]
+    fn private_stream_refuses_unreadable_existing_files() {
+        if unsafe { libc::geteuid() } == 0 {
+            let _ = crate::sink::try_stderr_line("skipped: needs a non-root caller");
+            return;
+        }
+        let dir = private_tempdir();
+        let path = dir.path().join("trace.log");
+        std::fs::write(&path, b"stale\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o200)).unwrap();
+        let error = create_private_stream(&path).unwrap_err();
+        assert!(
+            error.contains("opening output") && error.contains("Permission denied"),
+            "a typed refusal names the path and the cause: {error}"
+        );
+    }
+
+    /// Mechanical pin: every report-stream open in this module goes
+    /// through the read-write helpers. `O_WRONLY` may appear only in
+    /// the staging create (a write-once stream that is finished,
+    /// synced or unlinked, never re-read) and its rationale comment;
+    /// `OpenOptions` must not appear at all. A new write-only report
+    /// open fails here.
+    #[test]
+    fn report_stream_opens_are_read_write_only() {
+        let source = include_str!("output.rs");
+        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let lines: Vec<&str> = production.lines().collect();
+        let hits: Vec<usize> = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.contains("O_WRONLY"))
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(
+            hits.len(),
+            2,
+            "every O_WRONLY use must be classified: {hits:?}"
+        );
+        let mut rationale = false;
+        let mut staging = false;
+        for index in hits {
+            let line = lines[index].trim();
+            if line.starts_with("//") && line.contains("not O_WRONLY") {
+                rationale = true;
+            } else if line == "libc::O_WRONLY" {
+                let window = lines[index + 1..index + 5].join("\n");
+                assert!(
+                    window.contains("O_CREAT") && window.contains("O_EXCL"),
+                    "a bare O_WRONLY open must be the staging create shape"
+                );
+                staging = true;
+            } else {
+                panic!("unclassified O_WRONLY use: {line}");
+            }
+        }
+        assert!(rationale && staging, "both classified uses present");
+        assert!(
+            !production.contains("OpenOptions"),
+            "report opens use the openat helpers, not OpenOptions"
+        );
     }
 
     #[test]

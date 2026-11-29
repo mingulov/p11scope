@@ -1483,10 +1483,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
   # Dual-outcome integration tests as root with the positive branch
-  # required: run_lifecycle, pause, t2_cold_start, ux_journeys and
-  # output_owner cells plus the second-SIGINT report cell (19 rows,
-  # all qualified; the script judges the branch of each cell, not just
-  # its exit code). Root-required, consistent with the cell template.
+  # required: run_lifecycle, pause, t2_cold_start, ux_journeys,
+  # output_owner and output_recovery_process cells plus the
+  # second-SIGINT report cell (23 rows, all qualified; the script
+  # judges the branch of each cell, not just its exit code).
+  # Root-required, consistent with the cell template.
   root-integration:
     needs: release-build
     runs-on: ubuntu-26.04

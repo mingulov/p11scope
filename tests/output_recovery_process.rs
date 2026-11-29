@@ -282,6 +282,21 @@ fn cases(root: &Path) -> Vec<(String, Vec<String>, &'static str)> {
         ],
         "write",
     ));
+    let diff_out = root.join("diff-out");
+    private_output_dir(&diff_out);
+    cases.push((
+        "diff".to_string(),
+        vec![
+            "inventory".into(),
+            "diff".into(),
+            fixture.display().to_string(),
+            fixture.display().to_string(),
+            "--quiet".into(),
+            "-o".into(),
+            diff_out.join("diff.json").display().to_string(),
+        ],
+        "write",
+    ));
     cases
 }
 
@@ -309,8 +324,70 @@ fn run_recovery_case(name: &str, args: &[String], mode: &str, injector: &Path) {
     let recovered = guard.new_files();
     assert_eq!(recovered.len(), 1, "{name} leaves one recovery file");
     let bytes = std::fs::read(&recovered[0]).unwrap();
-    serde_json::from_slice::<serde_json::Value>(&bytes)
+    let document = serde_json::from_slice::<serde_json::Value>(&bytes)
         .unwrap_or_else(|error| panic!("{name} recovery is not complete JSON: {error}"));
+    assert!(
+        document.get("delivery").is_none(),
+        "{name} recovery stands in for -o unmarked"
+    );
+    let (output, _guard) = run_injected(args, &inject_dir, injector, mode, true);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{name} with closed stderr must exit 1, not panic with 101"
+    );
+}
+
+/// The text variant for trace `-o` (human lines, not JSON): same
+/// failure contract, but the oracle is the sound direction only: the
+/// recovery file must be a prefix of what reached stdout (every
+/// saved byte was really emitted), never exact-equality with final
+/// stdout — stdout keeps growing after the file failure, so the
+/// suffix is explicitly not compared. Byte-exactness against the
+/// handed sequence (durable prefix + tail + in-flight) is proven by
+/// the library write/flush x N table, whose seam observes handed
+/// bytes no subprocess can see. COUNT=0 boundary: the injector
+/// fails the first syscall before any byte lands (no torn kernel
+/// write), and the quiet sleep target keeps the first tick under
+/// the buffer, so the first failure is the explicit tick-end flush
+/// with every emitted line still buffered: the recovery must cover
+/// the complete first stdout line, so a truncated or empty save
+/// fails here.
+fn run_recovery_case_text_prefix(name: &str, args: &[String], mode: &str, injector: &Path) {
+    let inject_dir = PathBuf::from(args.last().unwrap())
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let (output, guard) = run_injected(args, &inject_dir, injector, mode, false);
+    let stderr = String::from_utf8(output.stderr).expect("stderr is UTF-8");
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{name} must fail the requested -o: {stderr}"
+    );
+    assert_eq!(
+        stderr.matches("capture saved to").count(),
+        1,
+        "{name} must print the recovery fact exactly once: {stderr}"
+    );
+    let recovered = guard.new_files();
+    assert_eq!(recovered.len(), 1, "{name} leaves one recovery file");
+    let bytes = std::fs::read(&recovered[0]).unwrap();
+    assert!(!bytes.is_empty(), "{name} recovery holds the prefix");
+    assert!(
+        output.stdout.starts_with(&bytes),
+        "{name} recovery must be a prefix of the emitted trace text"
+    );
+    let first_line_len = output
+        .stdout
+        .iter()
+        .position(|b| *b == b'\n')
+        .map(|pos| pos + 1)
+        .unwrap_or(output.stdout.len());
+    assert!(
+        bytes.len() >= first_line_len,
+        "{name} COUNT=0 recovery must cover the complete first stdout line"
+    );
     let (output, _guard) = run_injected(args, &inject_dir, injector, mode, true);
     assert_eq!(
         output.status.code(),
@@ -362,6 +439,106 @@ fn profile_enospc_recovery_is_one_stderr_line() {
     eprintln!("P11SCOPE_TEST_BRANCH=positive");
 }
 
+/// The profile temp-write leg (explicit `--mode profile`): a write
+/// failure in the events branch must recover through the same typed
+/// path as the commit failure above. Exactly selectable like it.
+#[test]
+fn profile_write_enospc_recovery_is_one_stderr_line() {
+    if !capture_available() {
+        require_capture_positive("profile write ENOSPC recovery");
+        eprintln!("P11SCOPE_TEST_BRANCH=unavailable");
+        return;
+    }
+    let temp = private_temp_root();
+    let injector = compile_injector(temp.path());
+    let target = SleepTarget::spawn();
+    let out = temp.path().join("profile-write-out");
+    private_output_dir(&out);
+    run_recovery_case(
+        "profile-write",
+        &[
+            "profile".to_string(),
+            "--pid".to_string(),
+            target.pid(),
+            "--duration".to_string(),
+            "1".to_string(),
+            "--mode".to_string(),
+            "profile".to_string(),
+            "-o".to_string(),
+            out.join("profile.json").display().to_string(),
+        ],
+        "write",
+        &injector,
+    );
+    eprintln!("P11SCOPE_TEST_BRANCH=positive");
+}
+
+/// The metrics temp-write leg (`--mode metrics`): the aggregate
+/// branch's write failures recover identically. Exactly selectable
+/// like the profile leg.
+#[test]
+fn metrics_write_enospc_recovery_is_one_stderr_line() {
+    if !capture_available() {
+        require_capture_positive("metrics write ENOSPC recovery");
+        eprintln!("P11SCOPE_TEST_BRANCH=unavailable");
+        return;
+    }
+    let temp = private_temp_root();
+    let injector = compile_injector(temp.path());
+    let target = SleepTarget::spawn();
+    let out = temp.path().join("metrics-write-out");
+    private_output_dir(&out);
+    run_recovery_case(
+        "metrics-write",
+        &[
+            "profile".to_string(),
+            "--pid".to_string(),
+            target.pid(),
+            "--duration".to_string(),
+            "1".to_string(),
+            "--mode".to_string(),
+            "metrics".to_string(),
+            "-o".to_string(),
+            out.join("metrics.json").display().to_string(),
+        ],
+        "write",
+        &injector,
+    );
+    eprintln!("P11SCOPE_TEST_BRANCH=positive");
+}
+
+/// The trace temp-write leg: a line-sink failure saves the partial
+/// prefix with the typed note instead of losing it. Exactly
+/// selectable like the profile leg.
+#[test]
+fn trace_write_enospc_recovery_is_one_stderr_line() {
+    if !capture_available() {
+        require_capture_positive("trace write ENOSPC recovery");
+        eprintln!("P11SCOPE_TEST_BRANCH=unavailable");
+        return;
+    }
+    let temp = private_temp_root();
+    let injector = compile_injector(temp.path());
+    let target = SleepTarget::spawn();
+    let out = temp.path().join("trace-write-out");
+    private_output_dir(&out);
+    run_recovery_case_text_prefix(
+        "trace-write",
+        &[
+            "trace".to_string(),
+            "--pid".to_string(),
+            target.pid(),
+            "--duration".to_string(),
+            "1".to_string(),
+            "-o".to_string(),
+            out.join("trace.jsonl").display().to_string(),
+        ],
+        "write",
+        &injector,
+    );
+    eprintln!("P11SCOPE_TEST_BRANCH=positive");
+}
+
 #[test]
 fn enospc_recovery_is_one_stderr_line_and_closed_stderr_still_exits_one() {
     let temp = private_temp_root();
@@ -369,8 +546,8 @@ fn enospc_recovery_is_one_stderr_line_and_closed_stderr_still_exits_one() {
     let cases = cases(temp.path());
     assert_eq!(
         cases.len(),
-        2,
-        "cbom and inventory legs (profile runs in its own positive-gated test)"
+        3,
+        "cbom, inventory and diff legs (profile runs in its own positive-gated test)"
     );
 
     for (name, args, mode) in &cases {

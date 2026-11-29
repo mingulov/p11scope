@@ -221,7 +221,61 @@ def privileged_runner_mirror(temp, runner_source):
     return root, script, fakebin
 
 
-def run_privileged_runner_with_fake_binary(temp, runner_source, selector, mode):
+def non_c_utf8_locale():
+    """A hosted non-C UTF-8 locale name, or None when the host has none.
+
+    Prefers en_US.UTF-8 (present on CI ubuntu runners and dev hosts);
+    otherwise takes the first non-C UTF-8 locale from `locale -a`. The
+    C locales (C, C.UTF-8, POSIX) collate in byte order, so they can
+    never exhibit the sort/comm collation divergence this guards.
+    """
+    try:
+        result = subprocess.run(["locale", "-a"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    names = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    for want in ("en_US.UTF-8", "en_US.utf8"):
+        if want in names:
+            return want
+    for name in sorted(names):
+        lowered = name.lower().replace("-", "")
+        if lowered in ("c", "c.utf8", "posix"):
+            continue
+        if "utf8" in lowered:
+            return name
+    return None
+
+
+def curation_list_block(source):
+    """The check_curation curated-list production pipeline, exactly as written.
+
+    Starts at the brace group that prints every curated array and ends at
+    the cur_list redirect, so the test executes the runner's own pipeline
+    instead of a copy: a structural change breaks the extraction loudly.
+    """
+    start_token = '    {\n        printf \'%s\\n\' "${DEFAULT_TESTS[@]}"'
+    start = source.index(start_token)
+    end_token = '>"$cur_list"'
+    end = source.index(end_token, start)
+    return source[start:end + len(end_token)]
+
+
+def run_curation_list_production(source, temp):
+    block = curation_list_block(source)
+    arrays = []
+    for name in ("DEFAULT_TESTS", "ALTERNATIVE_TESTS", "LONG_TESTS", "BTRFS_TESTS",
+                 "OVERLAY_TESTS", "EXPECTED_FAILURE_TESTS", "KNOWN_FAILING_TYPED_TESTS", "SKIP_TESTS"):
+        members = " ".join(shlex.quote(member) for member in shell_array(source, name))
+        arrays.append(f"{name}=({members})")
+    out = temp / "cur.txt"
+    harness = "set -u\n" + "\n".join(arrays) + "\ncur_list=" + shlex.quote(str(out)) + "\n" + block + "\n"
+    result = subprocess.run(["bash", "-c", harness], capture_output=True, text=True, timeout=30)
+    return result, out.read_text(encoding="utf-8").splitlines() if out.exists() else []
+
+
+def run_privileged_runner_with_fake_binary(temp, runner_source, selector, mode, extra_env=None):
     root, script, fakebin = privileged_runner_mirror(temp, runner_source)
     libtest = temp / "libtest-fake"
     write_fake_privileged_libtest(libtest, runner_source)
@@ -234,6 +288,8 @@ def run_privileged_runner_with_fake_binary(temp, runner_source, selector, mode):
         "P11SCOPE_KNOWN_FAILING_RESULTS": str(typed_output),
         "P11SCOPE_KNOWN_FAILING_HOST": "github",
     })
+    if extra_env:
+        env.update(extra_env)
     result = subprocess.run(
         ["bash", str(script), str(libtest), str(outdir), "--exact-selectors", selector],
         cwd=root, env=env, capture_output=True, text=True, timeout=60)
@@ -1593,6 +1649,33 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             document = json.loads(outcome["typed_output"].read_text(encoding="utf-8"))
             self.assertEqual(document["results"][0]["state"], "passed")
             self.assertIsNone(document["results"][0]["signature"])
+    def test_real_runner_pipeline_passes_the_checker_under_a_non_c_locale(self):
+        locale_name = non_c_utf8_locale()
+        if locale_name is None:
+            self.skipTest("no non-C UTF-8 locale on this host")
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                extra_env={"LC_ALL": locale_name})
+            self.assertEqual(outcome["run"].returncode, 0,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertNotIn("not in sorted order", outcome["run"].stderr)
+            document = json.loads(outcome["typed_output"].read_text(encoding="utf-8"))
+            self.assertEqual(document["results"][0]["state"], "passed")
+            self.assertIsNone(document["results"][0]["signature"])
+    def test_curation_comparison_pins_the_c_locale_on_sort_and_comm(self):
+        ignored = shell_function(self.source, "binary_ignored_list")
+        self.assertEqual(1, ignored.count("LC_ALL=C sort"))
+        curation = shell_function(self.source, "check_curation")
+        self.assertEqual(1, curation.count("LC_ALL=C sort"))
+        self.assertEqual(2, curation.count("LC_ALL=C comm"))
+    def test_curation_lists_carry_no_phantom_empty_lines(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            result, lines = run_curation_list_production(self.source, Path(temporary))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([], [line for line in lines if not line.strip()],
+                             "an empty curated array must not contribute a phantom empty line")
     def test_a_typed_row_selector_reaches_execution_instead_of_selector_refusal(self):
         typed_name = "attach::inventory::activation::privileged_tests::detailed_sweep_test!"
         for array in ("DEFAULT_TESTS", "ALTERNATIVE_TESTS", "LONG_TESTS", "BTRFS_TESTS",

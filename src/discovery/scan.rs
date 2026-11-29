@@ -29534,14 +29534,201 @@ int main(int argc, char **argv) {
         );
     }
 
+    /// Byte ranges of test-only regions: `#[test]` / `#[cfg(test)]`
+    /// items (including whole tests modules), brace-matched so
+    /// interspersed helpers are skipped like the tests mods
+    /// themselves. Only line-start attributes count (rustfmt puts
+    /// real attributes on their own lines), so markers quoted in
+    /// strings, comments, or other guards' patterns never match.
+    /// The exact-count pins below trip loudly on any skip drift in
+    /// either direction, so naive matching here fails closed.
+    fn test_only_ranges(source: &str) -> Vec<(usize, usize)> {
+        let mut ranges = Vec::new();
+        let mut offset = 0usize;
+        for raw in source.split_inclusive('\n') {
+            let line_start = offset;
+            offset += raw.len();
+            let trimmed = raw.trim_start();
+            if !trimmed.starts_with("#[test]") && !trimmed.starts_with("#[cfg(test)]") {
+                continue;
+            }
+            if in_test_ranges(&ranges, line_start) {
+                continue;
+            }
+            let after = &source[line_start..];
+            let semi = after.find(';').unwrap_or(usize::MAX);
+            let open = after.find('{').unwrap_or(usize::MAX);
+            if open >= semi {
+                ranges.push((line_start, line_start + semi + 1));
+                continue;
+            }
+            let mut depth = 0usize;
+            let mut end = source.len();
+            for (at, ch) in after[open..].char_indices() {
+                match ch {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = line_start + open + at + 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            ranges.push((line_start, end));
+        }
+        ranges
+    }
+
+    fn in_test_ranges(ranges: &[(usize, usize)], pos: usize) -> bool {
+        ranges.iter().any(|&(start, end)| pos >= start && pos < end)
+    }
+
+    /// Copy of `source` with the contents of every string, char
+    /// literal, and comment replaced by spaces (newlines and length
+    /// preserved, so line splits and byte offsets still apply).
+    /// Structural scans (region matching, literal bodies, shape
+    /// matching) run on this text so quoted code-like text can never
+    /// skew a match; content checks that need real text read the
+    /// original lines at the same offsets.
+    fn blank_strings_and_comments(source: &str) -> String {
+        fn blank_to(out: &mut [u8], from: usize, to: usize) {
+            for byte in &mut out[from..to] {
+                if *byte != b'\n' {
+                    *byte = b' ';
+                }
+            }
+        }
+        let bytes = source.as_bytes();
+        let mut out = bytes.to_vec();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            let rest = &bytes[i..];
+            // Line comment to end of line.
+            if rest.starts_with(b"//") {
+                let mut end = i;
+                while end < bytes.len() && bytes[end] != b'\n' {
+                    end += 1;
+                }
+                blank_to(&mut out, i, end);
+                i = end;
+                continue;
+            }
+            // Block comment, nesting like rustc.
+            if rest.starts_with(b"/*") {
+                let start = i;
+                let mut depth = 0usize;
+                while i < bytes.len() {
+                    if bytes[i..].starts_with(b"/*") {
+                        depth += 1;
+                        i += 2;
+                    } else if bytes[i..].starts_with(b"*/") {
+                        depth -= 1;
+                        i += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+                blank_to(&mut out, start, i);
+                continue;
+            }
+            // Raw string r#"..."# (any hash count).
+            if rest[0] == b'r' {
+                let mut hashes = 0usize;
+                while rest.get(1 + hashes) == Some(&b'#') {
+                    hashes += 1;
+                }
+                if rest.get(1 + hashes) == Some(&b'"') {
+                    let start = i;
+                    let mut close = Vec::with_capacity(1 + hashes);
+                    close.push(b'"');
+                    close.extend(std::iter::repeat_n(b'#', hashes));
+                    i += 1 + hashes + 1;
+                    while i < bytes.len() && !bytes[i..].starts_with(&close) {
+                        i += 1;
+                    }
+                    i = (i + close.len()).min(bytes.len());
+                    blank_to(&mut out, start, i);
+                    continue;
+                }
+            }
+            // Ordinary string with escapes.
+            if rest[0] == b'"' {
+                let start = i;
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                        continue;
+                    }
+                    if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+                blank_to(&mut out, start, i);
+                continue;
+            }
+            // Char literal ('x', escapes); a bare lifetime has no
+            // closing quote nearby and is left alone (it carries no
+            // braces or dots that matter here).
+            if rest[0] == b'\''
+                && let Some(end) = [3usize, 4, 5, 6]
+                    .into_iter()
+                    .map(|len| i + len)
+                    .find(|&end| {
+                        end <= bytes.len()
+                            && bytes[end - 1] == b'\''
+                            && !bytes[i + 1..end - 1].contains(&b'\'')
+                            && !bytes[i + 1..end - 1].contains(&b'\n')
+                    })
+            {
+                blank_to(&mut out, i, end);
+                i = end;
+                continue;
+            }
+            i += 1;
+        }
+        String::from_utf8(out).expect("blanking preserves UTF-8 boundaries")
+    }
+
+    /// Body of the braced item whose `{` sits at byte `open` (the
+    /// braces included). Runs to end-of-file when unbalanced; the
+    /// count pins below trip loudly if that ever hides a site.
+    fn brace_matched_body(source: &str, open: usize) -> &str {
+        let mut depth = 0usize;
+        for (at, ch) in source[open..].char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &source[open..open + at + 1];
+                    }
+                }
+                _ => {}
+            }
+        }
+        &source[open..]
+    }
+
     /// Decode-attempt provenance guard: `table_decode_attempted` fails
-    /// closed by construction. Every constructor defaults it to `false`;
+    /// closed by construction. Every constructor defaults it to `false`
+    /// (pinned per file — any other site writing the bit fails);
     /// exactly one production site originates `true` (the memory-backed
     /// sweep entry, marked `ATTEMPT-PRODUCER`); truth moves forward only
     /// through the enumerated propagations (replay restore, copy
-    /// inherit, merge OR, metadata-restoration carry). Any other
-    /// production write is a fail-open: a gap for a module that was
-    /// never decoded. Test staging is free but lives in tests modules.
+    /// inherit, merge OR, metadata-restoration carry); scanned modules
+    /// move into reconciled rows whole (no reconstruction, pinned
+    /// shapes). Any other production write is a fail-open: a gap for a
+    /// module that was never decoded. Test staging is free but lives in
+    /// test regions.
     #[test]
     fn table_decode_attempted_has_a_single_producer() {
         let mut violations: Vec<String> = Vec::new();
@@ -29550,38 +29737,53 @@ int main(int argc, char **argv) {
         let mut merges = 0usize;
         let mut copies = 0usize;
         let mut carries = 0usize;
+        let mut false_counts: std::collections::BTreeMap<&str, usize> =
+            std::collections::BTreeMap::new();
+        let mut move_shapes: Vec<String> = Vec::new();
         let mut walked = 0usize;
         for relative in [
             "discovery/scan.rs",
             "discovery/engine.rs",
             "discovery/identity.rs",
+            "attach.rs",
+            "inspect.rs",
+            "inspect_system.rs",
+            "plan.rs",
+            "render.rs",
+            "metrics.rs",
+            "metrics/counter_projection.rs",
+            "metrics/counter_reader.rs",
+            "discovery/inventory_attach_set.rs",
         ] {
             let source =
                 product_source(relative).unwrap_or_else(|| panic!("{relative} must be readable"));
-            // Production code only (staging lives in the tests mods):
-            // scan.rs and engine.rs declare it one way, identity.rs
-            // through its test fixture module.
-            let cut = [
-                "#[cfg(test)]\nmod tests {",
-                "#[cfg(test)]\n#[path",
-                "#[cfg(test)]\npub(crate) mod test_fixture {",
-            ]
-            .into_iter()
-            .filter_map(|pat| source.find(pat))
-            .min()
-            .unwrap_or(source.len());
-            let lines: Vec<&str> = source[..cut].lines().collect();
-            for (index, line) in lines.iter().enumerate() {
-                let trimmed = line.trim_start();
-                if trimmed.starts_with("//") || !line.contains("table_decode_attempted") {
+            // Structural scans (regions, literal bodies) run on the
+            // brace-blanked text; content checks read original lines.
+            let masked = blank_strings_and_comments(&source);
+            let ranges = test_only_ranges(&masked);
+            // Production lines with byte offsets (test regions cut out).
+            // Line splitting follows the original text; offsets match
+            // the masked text byte for byte.
+            let mut prod: Vec<(usize, &str)> = Vec::new();
+            let mut offset = 0usize;
+            for (number, raw) in source.split_inclusive('\n').enumerate() {
+                if !in_test_ranges(&ranges, offset) {
+                    prod.push((number + 1, raw.trim_end()));
+                }
+                offset += raw.len();
+            }
+            // Field writes.
+            for (index, (number, line)) in prod.iter().enumerate() {
+                if !line.contains("table_decode_attempted") {
                     continue;
                 }
                 walked += 1;
-                let here = format!("{relative}:{}", index + 1);
+                let here = format!("{relative}:{number}");
                 if line.contains("pub table_decode_attempted: bool,") {
                     continue;
                 }
                 if line.contains("table_decode_attempted: false,") {
+                    *false_counts.entry(relative).or_insert(0) += 1;
                     continue;
                 }
                 if line.contains("table_decode_attempted: true") {
@@ -29603,16 +29805,16 @@ int main(int argc, char **argv) {
                     continue;
                 }
                 if line.contains("table_decode_attempted = true") {
-                    let marked = lines[..index]
+                    let marked = prod[..index]
                         .iter()
                         .rev()
                         .take(10)
-                        .any(|prior| prior.contains("ATTEMPT-PRODUCER"));
-                    let restored = lines[..index]
+                        .any(|(_, prior)| prior.contains("ATTEMPT-PRODUCER"));
+                    let restored = prod[..index]
                         .iter()
                         .rev()
                         .take(10)
-                        .any(|prior| prior.contains("ATTEMPT-RESTORE"));
+                        .any(|(_, prior)| prior.contains("ATTEMPT-RESTORE"));
                     match (marked, restored) {
                         (true, false) => producers += 1,
                         (false, true) => restores += 1,
@@ -29627,6 +29829,53 @@ int main(int argc, char **argv) {
                 }
                 // else: a read (the backstop predicate) — free.
             }
+            // Reconstructed literals and pass-through moves, matched on
+            // blanked text so nesting (and only real nesting) sets the
+            // body bounds. Scanned-field shapes carry no braces, so the
+            // masked text reads them identically.
+            let mut pos = 0usize;
+            for raw in source.split_inclusive('\n') {
+                let line_start = pos;
+                pos += raw.len();
+                if in_test_ranges(&ranges, line_start) {
+                    continue;
+                }
+                let line = raw.trim_end();
+                // Declarations and signatures are not constructions.
+                let head = line.trim_start();
+                if head.starts_with("pub struct ")
+                    || head.starts_with("struct ")
+                    || head.starts_with("impl ")
+                    || line.contains("->")
+                {
+                    continue;
+                }
+                if let Some(open) = line.find("ScannedModule {") {
+                    let body =
+                        brace_matched_body(&masked, line_start + open + "ScannedModule ".len());
+                    for body_line in body.lines() {
+                        if body_line.trim_start().starts_with("..") {
+                            violations.push(format!(
+                                "{relative}: struct-update reconstruction of a scanned module is forbidden (move whole values)"
+                            ));
+                            break;
+                        }
+                    }
+                }
+                if let Some(open) = line.find("ReconciledModule {") {
+                    let body =
+                        brace_matched_body(&masked, line_start + open + "ReconciledModule ".len());
+                    for body_line in body.lines() {
+                        let field = body_line.trim();
+                        if field == "scanned,"
+                            || field.starts_with("scanned:")
+                            || field.starts_with("scanned =")
+                        {
+                            move_shapes.push(field.to_string());
+                        }
+                    }
+                }
+            }
         }
         for (name, count) in [
             ("ATTEMPT-PRODUCER", producers),
@@ -29638,6 +29887,38 @@ int main(int argc, char **argv) {
             if count != 1 {
                 violations.push(format!("expected exactly one {name} site, found {count}"));
             }
+        }
+        for (file, expected) in [
+            ("discovery/scan.rs", 1),
+            ("discovery/engine.rs", 4),
+            ("discovery/identity.rs", 0),
+            ("attach.rs", 0),
+            ("inspect.rs", 0),
+            ("inspect_system.rs", 0),
+            ("plan.rs", 0),
+            ("render.rs", 0),
+            ("metrics.rs", 0),
+            ("metrics/counter_projection.rs", 0),
+            ("metrics/counter_reader.rs", 0),
+            ("discovery/inventory_attach_set.rs", 0),
+        ] {
+            let found = false_counts.get(file).copied().unwrap_or(0);
+            if found != expected {
+                violations.push(format!(
+                    "{file}: expected {expected} default-false production site(s), found {found} (extend the guard and the site table after review)"
+                ));
+            }
+        }
+        move_shapes.sort();
+        let mut expected_moves = vec![
+            "scanned,".to_string(),
+            "scanned: self.module.take().ok_or(GraphRefusal::Identity)?,".to_string(),
+        ];
+        expected_moves.sort();
+        if move_shapes != expected_moves {
+            violations.push(format!(
+                "reconciled pass-through moves must be exactly the two pinned whole-value shapes, found {move_shapes:?}"
+            ));
         }
         if walked < 10 {
             violations.push(format!("the guard selected only {walked} field lines"));

@@ -109531,6 +109531,41 @@ fn metadata_restoration_carries_decode_attempt_provenance() {
     );
 }
 
+/// Production reconciliation passes decode-attempt provenance
+/// through untouched: an unattempted hook-export module stays
+/// unattempted (no backstop row), an attempted one stays
+/// attempted (row owed). Reconstructing the module in the
+/// binder instead of moving it fails this twin.
+#[test]
+fn reconciliation_pass_through_preserves_decode_attempt_provenance() {
+    for attempted in [false, true] {
+        let mut module = overlay_module(overlay_key(41));
+        module.exports = vec!["C_GetFunctionList".to_string()];
+        module.tables = vec![];
+        module.interfaces = vec![];
+        module.table_decode_attempted = attempted;
+        let mut pins = overlay_pins(&[(module.key, OVERLAY_SHA, 1)]);
+        own_all_raws(&mut pins);
+        pins.prove_scanned_entries_for_test(std::slice::from_ref(&module));
+        let (modules, _) = bind_scanned_modules(std::slice::from_ref(&module), &mut pins);
+        assert_eq!(modules.len(), 1, "attempted={attempted}: the module binds");
+        assert_eq!(
+            modules[0].scanned.table_decode_attempted, attempted,
+            "attempted={attempted}: reconciliation moves the bit untouched"
+        );
+        let mut engine = Engine::empty();
+        engine.plan = plan::build_from_reconciled_modules(&modules);
+        engine.plan.skipped = vec![];
+        engine.pinned = pins;
+        engine.modules = modules;
+        assert_eq!(
+            engine.table_gap_backstop_skips().len(),
+            usize::from(attempted),
+            "attempted={attempted}: the evidence shows the carried bit"
+        );
+    }
+}
+
 /// A 1 GiB child that touches every page, signals readiness, then sleeps
 /// until killed: its teardown after `SIGKILL` stays non-zombie with
 /// `PF_EXITING` and empty maps for ~160 ms (measured on 7.0.0-43), the

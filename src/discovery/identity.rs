@@ -29494,6 +29494,29 @@ mod tests {
         )
     }
 
+    /// The terminal scanned rebind preserves decode-attempt
+    /// provenance: an unattempted hook-export module rebinds
+    /// unattempted, an attempted one rebinds attempted.
+    /// Reconstructing the module in the graph instead of moving it
+    /// fails this twin.
+    #[test]
+    fn terminal_rebind_preserves_decode_attempt_provenance() {
+        let (_dir, source, modules) = conservative_cursor_fixture();
+        for attempted in [false, true] {
+            let mut module = modules[0].clone();
+            module.exports = vec!["C_GetFunctionList".to_string()];
+            module.tables = vec![];
+            module.interfaces = vec![];
+            module.table_decode_attempted = attempted;
+            let (_, _, actual, _) = rebind_equivalence(&source, std::slice::from_ref(&module));
+            assert_eq!(actual.len(), 1, "attempted={attempted}: the module rebinds");
+            assert_eq!(
+                actual[0].scanned.table_decode_attempted, attempted,
+                "attempted={attempted}: the rebind moves the bit untouched"
+            );
+        }
+    }
+
     /// Re-file provider-0's pin in `source` as the witness-proven
     /// pre-copy-up side: the absorb-time shape `mark_pre_copy_up`
     /// stages for one-object sets, located by its filed plain raw.

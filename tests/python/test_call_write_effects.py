@@ -487,6 +487,26 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                 self.assertNotIn(("event_slot",), after,
                                  f"{target}: scalar args kept event")
 
+    def test_central_result_bases_resolve_by_map(self):
+        # With facts, central resolves lookup-result bases by
+        # map: proven-clean maps are owned-clean, START and
+        # unresolved maps are owned-unknown. Without facts the
+        # map is unresolvable (fail closed).
+        made = consumer("_SeedCaller", "call 0x70")
+        state = {"r1": ("result", 0), "r2": ("constant", 8),
+                 "r10": ("stack", 0)}
+        clean_facts = {1: dict(state),
+                       0: {"r1": ("map", "DESCRIPTORS")}}
+        _, _, owned = CHECKER["_call_write_effects"](
+            made, state, 1, clean_facts)
+        self.assertEqual(owned, "clean", "clean map killed owned")
+        start_facts = {1: dict(state), 0: {"r1": ("map", "START")}}
+        _, _, owned = CHECKER["_call_write_effects"](
+            made, state, 1, start_facts)
+        self.assertEqual(owned, "unknown", "START result kept owned")
+        _, _, owned = CHECKER["_call_write_effects"](made, state, 1, None)
+        self.assertEqual(owned, "unknown", "facts-free result kept owned")
+
     def test_pure_and_resolved_shapes_keep_facts(self):
         # Controls: the fail-closed model keeps what it proves
         # disjoint (map lookup results, resolved memset footprints,

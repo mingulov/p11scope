@@ -1861,11 +1861,11 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertNotIn("RUN ", outcome["run"].stdout)
     def test_curation_refuses_a_whitespace_only_curated_member(self):
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
-        injected = self.source.replace("DEFAULT_TESTS=(\n", "DEFAULT_TESTS=(\n   \n", 1)
+        injected = self.source.replace("DEFAULT_TESTS=(\n", "DEFAULT_TESTS=(\n\"   \"\n", 1)
         self.assertNotEqual(injected, self.source)
         with tempfile.TemporaryDirectory() as temporary:
             outcome = run_privileged_runner_with_fake_binary(
-                Path(temporary), injected, selector, "pass")
+                Path(temporary), injected, selector, "pass", binary_missing=('"   "',))
             self.assertNotEqual(outcome["run"].returncode, 0)
             self.assertIn("curation drift", outcome["run"].stderr)
             self.assertNotIn("RUN ", outcome["run"].stdout)

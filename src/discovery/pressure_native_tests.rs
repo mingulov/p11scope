@@ -1783,35 +1783,12 @@ fn suffix_tick_census(
     let live_pids: BTreeMap<ProcessViewId, u32> =
         end.views.iter().map(|(id, pid, _)| (*id, *pid)).collect();
     // Second pass: net successful prepares, each validated. Eligible
-    // means a retired slot: vacant at tick start, the id removed in
-    // this slice, or the id tombstoned at tick start (in-place
-    // overwrite of the old incarnation, which `free_slot` allows). A
-    // view outside the start set trips the view-set check first; it
-    // counts here as occupied, deterministically.
-    for (view, ids) in &prepared {
-        let start_ids = start.per_view.get(view).cloned().unwrap_or_default();
-        let tombstoned_ids = start.tombstoned.get(view).cloned().unwrap_or_default();
-        for id in ids {
-            match live_pids.get(view) {
-                Some(pid) if owned.contains(pid) => {
-                    let retired_slot = start_ids.is_empty()
-                        || removed
-                            .get(view)
-                            .is_some_and(|retired| retired.contains(id))
-                        || tombstoned_ids.contains(id);
-                    if !(start.per_view.contains_key(view) && retired_slot) {
-                        occupied_prepares += 1;
-                    }
-                }
-                _ => foreign_prepares += 1,
-            }
-        }
-    }
-    // Per-view conservation: each start view's end ids must equal its
-    // retained ids plus its slice prepares, with no double-hold
-    // formed; views outside the start set must hold nothing. This
-    // catches cross-view compensation the global equation misses
-    // (conjure on one view, extra remove on another).
+    // means a vacated view: every start id removed or overwritten
+    // in this slice (retire-then-rearm may take a different slot than
+    // the one retired; a tombstoned start id overwritten in place
+    // also vacates, which `free_slot` allows). A view outside the
+    // start set trips the view-set check first; it counts here as
+    // occupied, deterministically.
     // Implicit retirements leave their start views: a tombstoned id
     // overwritten anywhere stops belonging to its start view.
     // Tombstoned sets are disjoint across views (each slot lives on
@@ -1825,6 +1802,29 @@ fn suffix_tick_census(
         }
     }
     let implicit_retires: usize = overwritten.values().map(BTreeSet::len).sum();
+    for (view, ids) in &prepared {
+        let start_ids = start.per_view.get(view).cloned().unwrap_or_default();
+        let vacated = start_ids.iter().all(|id| {
+            removed
+                .get(view)
+                .is_some_and(|retired| retired.contains(id))
+                || overwritten.get(view).is_some_and(|gone| gone.contains(id))
+        });
+        for _id in ids {
+            match live_pids.get(view) {
+                Some(pid) if owned.contains(pid) => {
+                    if !(start.per_view.contains_key(view) && vacated) {
+                        occupied_prepares += 1;
+                    }
+                }
+                _ => foreign_prepares += 1,
+            }
+        }
+    }
+    // Per-view conservation: each start view's end ids must equal
+    // its retained ids plus its net slice prepares, with no
+    // double-hold formed; views outside the start set must hold
+    // nothing.
     let mut views_balanced = true;
     for (view, start_ids) in &start.per_view {
         let end_ids = end.per_view.get(view).cloned().unwrap_or_default();
@@ -5951,7 +5951,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         minted_floor = minted_floor.min(census.minted_after);
         tick_start = suffix_tick_snapshot(&engine);
         println!(
-            "t8: {WHAT}: suffix tick {tick}: map={} views={} minted={} arms={} verdict={verdict:?} prepares={} removes={} implicit={} resident_events={} failed={} scans={} truncated={} dropped={}",
+            "t8: {WHAT}: suffix tick {tick}: map={} views={} minted={} arms={} verdict={verdict:?} prepares={} removes={} implicit={} resident_events={} failed={} scans={} truncated={} dropped={} head_pid={head_pid}",
             engine.refresh_queue.len(),
             engine.views.len(),
             census.minted_after,

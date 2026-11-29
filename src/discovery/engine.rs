@@ -19148,8 +19148,11 @@ impl Engine {
         let collected_finish = self.collected_finish_actions.is_some();
         // The waiter proof is owed only when relief or refusal can run
         // (a full queue without an entry): idempotent retries and roomy
-        // accepts cost no liveness read.
-        let waiter_proof = (self.refresh_queue.get(&pid).is_none()
+        // accepts cost no liveness read. Collected finish consumes no
+        // proof (the queue returns before relief and the refusal arm
+        // short-circuits to loss), so it spends none either.
+        let waiter_proof = (!collected_finish
+            && self.refresh_queue.get(&pid).is_none()
             && self.refresh_queue.len() >= MAX_PENDING_REFRESH)
             .then(|| self.waiter_proof(pid, owner, record_hook_ts_ns));
         match self.refresh_queue.request(

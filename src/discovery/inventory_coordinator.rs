@@ -43053,10 +43053,7 @@ exit 0
         let root = tempfile::tempdir().expect("empty proc root");
         let (active, children, offsets) = oracle_clock_inputs_under(root.path());
         assert!(
-            matches!(
-                (&active, &children, &offsets),
-                (Absent, Absent, Absent)
-            ),
+            matches!((&active, &children, &offsets), (Absent, Absent, Absent)),
             "an empty root reads all-absent: {active:?} {children:?} {offsets:?}"
         );
         assert!(

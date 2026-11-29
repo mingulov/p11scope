@@ -17516,10 +17516,7 @@ impl Engine {
                 record.kind,
                 DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
             ) {
-                self.record_all_leader_exit(
-                    (record.pid_tgid >> 32) as u32,
-                    record.hook_ts_ns,
-                );
+                self.record_all_leader_exit((record.pid_tgid >> 32) as u32, record.hook_ts_ns);
             }
         }
     }

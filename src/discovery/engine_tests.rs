@@ -59698,9 +59698,11 @@ fn same_batch_record_then_exit_refusal_counts_the_original_loss() {
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
     exit.pid_tgid = u64::from(pid) << 32;
     exit.hook_ts_ns = 3_000_000;
-    apply_ordinary_batch(&mut engine, &mut ScriptedSession::default(), vec![
-        exec, exit,
-    ])
+    apply_ordinary_batch(
+        &mut engine,
+        &mut ScriptedSession::default(),
+        vec![exec, exit],
+    )
     .unwrap();
     assert_eq!(
         r2_refusal(&engine, false),
@@ -59729,9 +59731,11 @@ fn same_batch_mappings_exit_refusal_counts_the_original_loss() {
     exit.kind = DISCOVERY_KIND_LEADER_EXIT_MAPPINGS;
     exit.pid_tgid = u64::from(pid) << 32;
     exit.hook_ts_ns = 3_000_000;
-    apply_ordinary_batch(&mut engine, &mut ScriptedSession::default(), vec![
-        exec, exit,
-    ])
+    apply_ordinary_batch(
+        &mut engine,
+        &mut ScriptedSession::default(),
+        vec![exec, exit],
+    )
     .unwrap();
     assert_eq!(
         r2_refusal(&engine, false),
@@ -59760,9 +59764,11 @@ fn same_batch_stale_exit_before_record_hook_still_defers_unfinished() {
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
     exit.pid_tgid = u64::from(pid) << 32;
     exit.hook_ts_ns = 2_000_000;
-    apply_ordinary_batch(&mut engine, &mut ScriptedSession::default(), vec![
-        exec, exit,
-    ])
+    apply_ordinary_batch(
+        &mut engine,
+        &mut ScriptedSession::default(),
+        vec![exec, exit],
+    )
     .unwrap();
     assert_eq!(
         r2_refusal(&engine, false),
@@ -59794,11 +59800,13 @@ fn backlog_quantum_record_then_exit_refusal_counts_the_original_loss() {
     exit.pid_tgid = u64::from(pid) << 32;
     exit.hook_ts_ns = 3_000_000;
     for record in [exec, exit] {
-        engine.pending_discovery_records.push(QueuedDiscoveryRecord {
-            record,
-            terminal_owner: None,
-            terminal_exports: Vec::new(),
-        });
+        engine
+            .pending_discovery_records
+            .push(QueuedDiscoveryRecord {
+                record,
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            });
     }
     engine
         .service_backlog_quantum(&mut ScriptedSession::default())
@@ -59830,11 +59838,13 @@ fn backlog_quantum_stale_exit_before_record_hook_still_defers_unfinished() {
     exit.pid_tgid = u64::from(pid) << 32;
     exit.hook_ts_ns = 2_000_000;
     for record in [exec, exit] {
-        engine.pending_discovery_records.push(QueuedDiscoveryRecord {
-            record,
-            terminal_owner: None,
-            terminal_exports: Vec::new(),
-        });
+        engine
+            .pending_discovery_records
+            .push(QueuedDiscoveryRecord {
+                record,
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            });
     }
     engine
         .service_backlog_quantum(&mut ScriptedSession::default())
@@ -59861,8 +59871,7 @@ fn backlog_quantum_stale_exit_before_record_hook_still_defers_unfinished() {
 #[test]
 fn same_batch_inline_exit_for_weak_zombie_owner_counts_the_original_loss() {
     let (mut engine, proc_root) = hg2_full_queue_engine();
-    let mut child =
-        ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
     wait_sleep_child_settled(pid);
     let view = ProcessViewId(6_031);
@@ -59883,9 +59892,11 @@ fn same_batch_inline_exit_for_weak_zombie_owner_counts_the_original_loss() {
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
     exit.pid_tgid = u64::from(pid) << 32;
     exit.hook_ts_ns = admitted + 2_000_000;
-    apply_ordinary_batch(&mut engine, &mut ScriptedSession::default(), vec![
-        exec, exit,
-    ])
+    apply_ordinary_batch(
+        &mut engine,
+        &mut ScriptedSession::default(),
+        vec![exec, exit],
+    )
     .unwrap();
     // The matched exec also issues its (hookless, non-counting) retry
     // signal, refused alongside: the established R9 dropped-plus-retry
@@ -59912,8 +59923,7 @@ fn same_batch_inline_exit_for_weak_zombie_owner_counts_the_original_loss() {
 #[test]
 fn same_batch_stale_inline_exit_for_weak_zombie_owner_still_defers_unfinished() {
     let (mut engine, proc_root) = hg2_full_queue_engine();
-    let mut child =
-        ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
     wait_sleep_child_settled(pid);
     let view = ProcessViewId(6_033);
@@ -59934,9 +59944,11 @@ fn same_batch_stale_inline_exit_for_weak_zombie_owner_still_defers_unfinished() 
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
     exit.pid_tgid = u64::from(pid) << 32;
     exit.hook_ts_ns = admitted + 1_000_000;
-    apply_ordinary_batch(&mut engine, &mut ScriptedSession::default(), vec![
-        exec, exit,
-    ])
+    apply_ordinary_batch(
+        &mut engine,
+        &mut ScriptedSession::default(),
+        vec![exec, exit],
+    )
     .unwrap();
     // The matched exec also issues its (hookless, non-counting) retry
     // signal, refused alongside: consumed and retry both defer.
@@ -59948,10 +59960,7 @@ fn same_batch_stale_inline_exit_for_weak_zombie_owner_still_defers_unfinished() 
             dropped: 0,
             dropped_unknown: 0,
             max_dropped_age_ms: None,
-            refresh_rows: vec![
-                R2_UNFINISHED.to_string(),
-                R2_RETRY_UNFINISHED.to_string(),
-            ],
+            refresh_rows: vec![R2_UNFINISHED.to_string(), R2_RETRY_UNFINISHED.to_string(),],
         }
     );
 }
@@ -59967,7 +59976,9 @@ fn collected_finish_refusal_computes_no_waiter_proof() {
     let child = spawn_execed_sleep();
     let pid = child.pid();
     let view = ProcessViewId(6_041);
-    engine.views.push(ProcessView::open(view, pid).expect("live view"));
+    engine
+        .views
+        .push(ProcessView::open(view, pid).expect("live view"));
     engine.next_view_id = 6_042;
     engine.collected_finish_actions = Some(1);
     let before = crate::process::generation_probe_test::count();
@@ -61005,8 +61016,7 @@ fn mixed_weak_owned_zombie_with_exit_files_loss() {
     );
     let victim = FAKE_PID_FLOOR;
     engine.all_leader_exit_events.insert((pid, 6_000));
-    let accepted =
-        engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
+    let accepted = engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
     assert_eq!(
         r2_refusal(&engine, accepted),
         R2Refusal {
@@ -61033,17 +61043,16 @@ fn mixed_weak_owned_zombie_without_victim_files_loss() {
     let pid = child.pid();
     wait_sleep_child_settled(pid);
     let view = ProcessViewId(6_021);
-    engine
-        .views
-        .push(crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view"));
+    engine.views.push(
+        crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view"),
+    );
     child
         .inner_mut()
         .kill()
         .expect("kill the owner without reaping it");
     wait_sleep_child_zombie(pid);
     engine.all_leader_exit_events.insert((pid, 6_000));
-    let accepted =
-        engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
+    let accepted = engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
     assert_eq!(
         r2_refusal(&engine, accepted),
         R2Refusal {
@@ -61067,16 +61076,15 @@ fn mixed_weak_live_owner_without_exit_still_admits() {
     let pid = child.pid();
     wait_sleep_child_settled(pid);
     let view = ProcessViewId(6_021);
-    engine
-        .views
-        .push(crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view"));
+    engine.views.push(
+        crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view"),
+    );
     assert!(
         !engine.views[0].retained_pin().has_pidfd(),
         "fixture precondition: the owner pin is a weak fallback"
     );
     let victim = FAKE_PID_FLOOR;
-    let accepted =
-        engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
+    let accepted = engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
     child.close();
     assert_eq!(
         r2_refusal(&engine, accepted),

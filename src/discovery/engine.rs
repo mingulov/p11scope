@@ -19228,11 +19228,15 @@ impl Engine {
     /// retained owner is pin-checked itself (its pid, start time, and
     /// generation binding come from its own pin): a dead or missing
     /// owner is never rescued by a same-pid sibling, and a pin-live
-    /// owner wins even over a contradictory exit, which cannot belong
-    /// to the live generation. The exit-order check always runs, and
-    /// for pid-wide (viewless or missing-owner) work it decides before
-    /// view liveness, so a live sibling satisfies only work no exit
-    /// orders away from it. A bare pid or a dead view is not a waiter.
+    /// owner wins even over a contradictory exit — but only on a
+    /// generation-strong (pidfd-backed) pin, which is death-sensitive;
+    /// a weak start-time-only pin cannot prove a generation alive (an
+    /// unreaped zombie still matches), so a recorded exit of the exact
+    /// identity always wins over it. The view id must name this pid.
+    /// The exit-order check always runs, and for pid-wide (viewless or
+    /// missing-owner) work it decides before view liveness, so a live
+    /// sibling satisfies only work no exit orders away from it. A bare
+    /// pid or a dead view is not a waiter.
     fn waiter_proof(
         &self,
         pid: u32,
@@ -19243,8 +19247,17 @@ impl Engine {
         let exit_proven =
             record_hook_ts_ns.is_some_and(|hook| self.recorded_exit_at_or_after(pid, hook));
         if let Some(id) = owner {
-            match self.views.iter().find(|view| view.id() == id) {
-                Some(view) if view.still_the_same() => return WaiterProof::LiveView,
+            match self
+                .views
+                .iter()
+                .find(|view| view.id() == id && view.pid() == pid)
+            {
+                Some(view) if view.still_the_same() => {
+                    if exit_proven && !view.retained_pin().has_pidfd() {
+                        return WaiterProof::EndedGeneration;
+                    }
+                    return WaiterProof::LiveView;
+                }
                 Some(_) if exit_proven => return WaiterProof::EndedGeneration,
                 Some(_) => return WaiterProof::DeadView,
                 None => {}

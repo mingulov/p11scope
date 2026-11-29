@@ -384,6 +384,7 @@ def write_match_failing_tool_fake(fakebin, tool, pattern, stdout_text=None, rc=2
         "#!/bin/sh\n"
         f'case "$*" in *{shlex.quote(pattern)}*)\n'
         f'    echo "fake {tool}: injected failure matching {shlex.quote(pattern)}" >&2\n'
+        "    [ -t 0 ] || cat >/dev/null\n"
         f"{emit}"
         f"    exit {rc};;\n"
         "esac\n"
@@ -1995,6 +1996,11 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
         # suppression fails this test until it is classified here with
         # its rationale. There are no `set +e` rows by design.
         suppressions = (
+            ("set +e # allowlist: pinned skip-print PIPESTATUS order", "the "
+             "pre-existing sweep pins this block byte-exact; the explicit "
+             "PIPESTATUS check below is the guard, -e would preempt it"),
+            ("set -e # allowlist: re-enable after pinned skip-print loop",
+             "restores fail-closed construction immediately after"),
             ("grep -F 'P11SCOPE_CELL_BRANCH='", "branch annotation only; "
              "verdict comes from rc and the result line"),
             ("command grep '^test result:'", "unparseable log fails the "
@@ -2052,7 +2058,8 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             outcome = run_privileged_runner_with_fake_binary(
                 Path(temporary), self.source, selector, "pass",
                 binary_extra=("zz::uncurated_extra",))
-            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertEqual(1, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
             self.assertIn("curation drift", outcome["run"].stderr)
             self.assertIn("zz::uncurated_extra", outcome["run"].stderr)
             self.assertNotIn("RUN ", outcome["run"].stdout)
@@ -2354,6 +2361,41 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertEqual(2, outcome["run"].returncode,
                              outcome["run"].stdout + outcome["run"].stderr)
             self.assertIn("candidate discovery failed", outcome["run"].stderr)
+            self.assertNotIn("verify:", outcome["run"].stdout)
+    def test_run_refuses_an_unreadable_uid(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                fake_tools={"id": 1})
+            self.assertEqual(2, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("cannot read uid", outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_list_refuses_a_malformed_verified_count(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_list_with_fake_binary(
+                Path(temporary), self.source,
+                match_fake_tools={"wc": ("-l", "not-a-count", 0)})
+            self.assertEqual(2, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("non-decimal", outcome["run"].stderr)
+    def test_list_refuses_a_failing_verified_count(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_list_with_fake_binary(
+                Path(temporary), self.source,
+                fake_tools={"wc": 1})
+            self.assertEqual(1, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("cannot count verified tests", outcome["run"].stderr)
+    def test_list_integration_refuses_a_failing_candidate_sort(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_list_integration_with_fake_binaries(
+                Path(temporary), self.source,
+                match_fake_tools={"sort": "candidates.sorted"})
+            self.assertEqual(2, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("candidate sort failed", outcome["run"].stderr)
             self.assertNotIn("verify:", outcome["run"].stdout)
     def test_run_selects_the_stub_only_alternative(self):
         alts = shell_array(self.source, "ALTERNATIVE_TESTS")

@@ -692,7 +692,7 @@ impl AtomicFile {
 /// re-rendered streamed reports, partial trace prefixes) reports
 /// through here, so the save line, the loss line, the kind and the
 /// saved path stay identical across sites.
-fn commit_failure_for_recovery_save(
+pub(crate) fn commit_failure_for_recovery_save(
     dest: &Path,
     write_error: String,
     saved: Result<PathBuf, RecoveryAttemptError>,
@@ -2432,6 +2432,48 @@ fn save_recovered_bytes(
     })
 }
 
+/// Serializes a report directly into a fresh recovery staging per
+/// chain root (bounded writer, no whole-document `Vec`),
+/// re-serializing per root attempted and finishing the first root
+/// that accepts the complete render. A serialization failure
+/// aborts that root's staging and falls through; deterministic
+/// render failures exhaust honestly. Same error shapes as
+/// [`save_stream_at`].
+pub(crate) fn save_serialized_report<T: ?Sized + serde::Serialize>(
+    dest: &Path,
+    report: &T,
+) -> Result<PathBuf, RecoveryAttemptError> {
+    let base = recovered_base_dir();
+    let chain = recovery_base_chain(&base);
+    save_over_chain(&chain, &mut |candidate| {
+        let mut staging = RecoveryStaging::create_exact(dest, candidate)?;
+        let name = staging
+            .path
+            .file_name()
+            .expect("generated recovery path has a name")
+            .to_string_lossy()
+            .into_owned();
+        let actual = staging.actual().to_path_buf();
+        if let Err(error) = serde_json::to_writer_pretty(&mut staging, report) {
+            drop(staging);
+            return Err(RecoveryAttemptError::new(
+                actual.clone(),
+                format!(
+                    "writing recovery file {name} in {} failed: {error}",
+                    actual.display()
+                ),
+            ));
+        }
+        match staging.finish() {
+            Ok(saved) => Ok(saved),
+            Err((staging, error)) => {
+                drop(staging);
+                Err(RecoveryAttemptError::new(actual, error))
+            }
+        }
+    })
+}
+
 /// A streaming recovery file: created up front in the held recovery
 /// dir (the base, or the fresh fallback sibling when the base is
 /// occupied) with the same names, `O_EXCL` and `0600` discipline as
@@ -2729,17 +2771,6 @@ impl RecoveryStaging {
         use std::io::{Seek as _, SeekFrom};
         self.file.seek(SeekFrom::Start(0)).map(|_| ())
     }
-
-    /// Reads up to `len` journaled bytes from the start for a chain
-    /// migration (rewinds first). The caller compares against its
-    /// watermark: a short read means a torn journal.
-    pub(crate) fn read_journal_prefix(&mut self, len: u64) -> std::io::Result<Vec<u8>> {
-        use std::io::Read as _;
-        self.rewind_for_replay()?;
-        let mut prefix = Vec::new();
-        (&mut *self).take(len).read_to_end(&mut prefix)?;
-        Ok(prefix)
-    }
 }
 
 impl std::io::Read for RecoveryStaging {
@@ -2950,22 +2981,69 @@ pub(crate) fn create_staging_over_chain(
     ))
 }
 
-/// Moves a failed staging's confirmed prefix plus the in-flight
-/// record across the chain: fills a fresh staging on the first root
-/// that accepts both, falling through with named reasons otherwise.
-/// Cancellation stops the chain with `None`, like the initial
-/// failover fill.
+/// Copies up to `limit` bytes in fixed 8 KiB passes, checking
+/// cancellation between passes. Returns the bytes copied; fewer
+/// than `limit` means the source ended early (a torn journal, never
+/// an error here — the caller compares against its watermark).
+/// Bounded heap by construction: the scratch is one fixed array no
+/// matter how large the journal is.
+fn copy_journal_chunked(
+    reader: &mut dyn std::io::Read,
+    writer: &mut dyn std::io::Write,
+    limit: u64,
+    cancelled: &dyn Fn() -> bool,
+) -> std::io::Result<u64> {
+    let mut scratch = [0u8; 8 * 1024];
+    let mut copied = 0u64;
+    while copied < limit {
+        if cancelled() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "recovery journal copy cancelled",
+            ));
+        }
+        let want = (limit - copied).min(scratch.len() as u64) as usize;
+        let n = loop {
+            match reader.read(&mut scratch[..want]) {
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                other => break other?,
+            }
+        };
+        if n == 0 {
+            break;
+        }
+        writer.write_all(&scratch[..n])?;
+        copied += n as u64;
+    }
+    Ok(copied)
+}
+
+/// Moves a failed staging's confirmed journal plus the in-flight
+/// record across the chain: streams the watermarked prefix from the
+/// old journal in bounded passes (never materialized) into a fresh
+/// staging on the first root that accepts both, falling through
+/// with named reasons otherwise. Cancellation stops the chain with
+/// `None`, like the initial failover fill.
 pub(crate) fn migrate_staging_over_chain(
     chain: &[(PathBuf, &'static str)],
     dest: &Path,
     cancelled: &dyn Fn() -> bool,
-    prefix: &[u8],
+    journal: &mut RecoveryStaging,
+    watermark: u64,
     record: &[u8],
 ) -> Result<Option<RecoveryStaging>, RecoveryAttemptError> {
     create_staging_over_chain(chain, dest, cancelled, &mut |staging| {
-        std::io::Write::write_all(staging, prefix)
-            .and_then(|()| std::io::Write::write_all(staging, record))
-            .map_err(|error| error.to_string())
+        journal
+            .rewind_for_replay()
+            .map_err(|error| format!("replaying staged journal failed: {error}"))?;
+        let copied = copy_journal_chunked(journal, staging, watermark, cancelled)
+            .map_err(|error| format!("replaying staged journal failed: {error}"))?;
+        if copied != watermark {
+            return Err(format!(
+                "recovery journal short read: replayed {copied} of {watermark} confirmed bytes"
+            ));
+        }
+        std::io::Write::write_all(staging, record).map_err(|error| error.to_string())
     })
 }
 
@@ -3732,6 +3810,76 @@ mod tests {
             0o600
         );
         drop(file);
+    }
+
+    /// Mechanical pin: the recovery copy paths never materialize a
+    /// whole report or journal — the chunked copier uses one fixed
+    /// scratch, migration streams through it, and serialized saves
+    /// write through a bounded streaming serializer. A whole-buffer
+    /// allocator in any of these bodies fails here.
+    #[test]
+    fn recovery_copy_paths_use_bounded_scratch_only() {
+        fn body_of<'a>(production: &'a str, name: &str) -> &'a str {
+            // No paren in the needle: generic signatures carry type
+            // parameters between the name and the argument list.
+            production
+                .split_once(&format!("fn {name}"))
+                .unwrap_or_else(|| panic!("{name} moved"))
+                .1
+                .split_once("\n}\n")
+                .unwrap_or_else(|| panic!("{name} end moved"))
+                .0
+        }
+        let source = include_str!("output.rs");
+        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let copy = body_of(production, "copy_journal_chunked");
+        assert!(
+            copy.contains("[0u8; 8 * 1024]"),
+            "the copy keeps its fixed scratch"
+        );
+        for name in [
+            "copy_journal_chunked",
+            "migrate_staging_over_chain",
+            "save_serialized_report",
+        ] {
+            let body = body_of(production, name);
+            for banned in [
+                "Vec::new",
+                "with_capacity",
+                "read_to_end",
+                "to_vec(",
+                "to_vec_pretty",
+                "read_to_string",
+                "collect::<Vec",
+            ] {
+                assert!(
+                    !body.contains(banned),
+                    "{name} must not materialize a whole buffer: found {banned}"
+                );
+            }
+        }
+        assert!(
+            body_of(production, "migrate_staging_over_chain").contains("copy_journal_chunked"),
+            "migration streams through the bounded copier"
+        );
+        assert!(
+            body_of(production, "save_serialized_report").contains("to_writer_pretty"),
+            "serialized saves stream through the bounded serializer"
+        );
+        let run = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/run.rs");
+        let run = std::fs::read_to_string(&run).unwrap();
+        let run = run.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let recover = body_of(run, "recover_failed_streamed_write");
+        assert!(
+            recover.contains("save_serialized_report"),
+            "the streamed routine saves through the bounded serializer"
+        );
+        for banned in ["to_vec_pretty", "to_vec("] {
+            assert!(
+                !recover.contains(banned),
+                "the streamed routine must not render whole: found {banned}"
+            );
+        }
     }
 
     /// Mechanical pin: every report-stream open in this module is
@@ -6272,6 +6420,61 @@ mod tests {
         assert_eq!(temp_litter(dir.path()), Vec::<String>::new());
     }
 
+    /// A streaming double failure on a squatted base names the
+    /// random fallback sibling actually attempted: the base is
+    /// refused, the staging falls back to a fresh sibling, and when
+    /// the finish retry also fails there, the loss line names that
+    /// sibling dir rather than the recomputed base.
+    #[test]
+    fn streaming_double_failure_on_a_squatted_base_names_the_fallback_sibling() {
+        let dir = private_tempdir();
+        let path = dir.path().join("observed.json");
+        let plant = private_tempdir();
+        let target = plant.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        let squatted = plant.path().join("p11scope-recovered");
+        std::os::unix::fs::symlink(&target, &squatted).unwrap();
+        let _override = hold_recovered_override(&squatted);
+        let _fallback = hold_recovery_fallback();
+        let mut staging = RecoveryStaging::create_exact(&path, &squatted).unwrap();
+        let actual = staging.actual().to_path_buf();
+        assert_ne!(
+            actual, squatted,
+            "the staging must sit on a fallback sibling, not the squatted base"
+        );
+        std::io::Write::write_all(&mut staging, b"{\"ok\":true}").unwrap();
+        // The first finish fails, and the retry's fresh staging
+        // fails its first write on the same dead root: the loss
+        // names the sibling actually attempted.
+        let _sync_fault = hold_staging_fail_next_sync(libc::EIO);
+        let _write_fault = hold_staging_fail_next_write(libc::ENOSPC);
+        let sink = AtomicFile::create(&path).unwrap();
+        let write_error = std::io::Error::from_raw_os_error(libc::ENOSPC).to_string();
+        let failure = sink.fail_streaming_write_with_recovery(staging, write_error.clone());
+        assert_eq!(failure.kind(), CommitFailureKind::RecoveryFailed);
+        assert!(
+            failure.saved_to_recovery().is_none(),
+            "a double failure saves nothing"
+        );
+        let message = failure.into_message();
+        let sibling_shape = format!("in {}/p11scope-recovered.", plant.path().display());
+        assert!(
+            message.contains(&sibling_shape),
+            "the loss names the random sibling actually attempted: {message}"
+        );
+        assert!(
+            message.contains("No space left on device"),
+            "the loss carries the fresh write cause: {message}"
+        );
+        assert!(message.contains("capture lost"), "{message}");
+        assert_eq!(
+            recovered_files(&target),
+            Vec::<String>::new(),
+            "nothing is written through the refused symlink"
+        );
+        assert_eq!(temp_litter(dir.path()), Vec::<String>::new());
+    }
+
     /// A buffered double failure with a pinned refused base names
     /// the base: no staging was ever held. The whole message, exact;
     /// `/` keeps the inner refusal deterministic.
@@ -7085,17 +7288,15 @@ mod tests {
         assert_eq!(std::fs::read(&saved).unwrap(), document);
     }
 
-    /// Streaming migration: after a staging fills on the first root,
-    /// that root goes unwritable, and the confirmed prefix plus the
-    /// in-flight record move to the next writable root whole. The
+    /// Streaming migration: a staging fills on the first root,
+    /// that root goes unwritable, and the confirmed journal plus the
+    /// in-flight record stream to the next writable root. The
     /// recovered file holds prefix plus record byte-exact; the dead
-    /// root is named in order, never retried forever.
+    /// root is named in order, never retried forever. The one-shot
+    /// fault (not permissions) kills the first root after the fill,
+    /// so the twin runs identically as root.
     #[test]
     fn staging_migration_uses_the_next_writable_root_after_early_roots_fail() {
-        use std::os::unix::fs::PermissionsExt as _;
-        if unsafe { libc::geteuid() } == 0 {
-            return;
-        }
         let first = private_tempdir();
         let second = private_tempdir();
         let chain = vec![
@@ -7105,17 +7306,18 @@ mod tests {
         let prefix = b"{\"kind\":\"prefix\"}\n";
         let record = b"{\"kind\":\"record\"}\n";
         let dest = Path::new("diagnostics.jsonl");
-        // The initial fill lands on the first root while healthy.
-        let mut staging = RecoveryStaging::create_exact(dest, &chain[0].0).unwrap();
-        std::io::Write::write_all(&mut staging, prefix).unwrap();
-        drop(staging);
-        // Then the first root goes unwritable (base and parent alike,
-        // so neither the dir nor a sibling fallback accepts writes).
-        std::fs::set_permissions(&chain[0].0, std::fs::Permissions::from_mode(0o555)).unwrap();
-        std::fs::set_permissions(first.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
-        let staging = migrate_staging_over_chain(&chain, dest, &|| false, prefix, record)
-            .expect("the second root accepts the migration")
-            .expect("not cancelled");
+        // The initial fill lands on the first root while healthy;
+        // the journal stays open for the migration replay.
+        let mut journal = RecoveryStaging::create_exact(dest, &chain[0].0).unwrap();
+        std::io::Write::write_all(&mut journal, prefix).unwrap();
+        // Then the first root goes unwritable for new files.
+        let _fault = hold_staging_fail_next_create(libc::ENOSPC);
+        let watermark = prefix.len() as u64;
+        let staging =
+            migrate_staging_over_chain(&chain, dest, &|| false, &mut journal, watermark, record)
+                .expect("the second root accepts the migration")
+                .expect("not cancelled");
+        drop(journal);
         let saved = staging.finish().expect("the migrated staging finishes");
         assert!(saved.starts_with(second.path()), "{saved:?}");
         let mut expected = prefix.to_vec();
@@ -7125,8 +7327,6 @@ mod tests {
             expected,
             "prefix plus in-flight record, byte-exact"
         );
-        std::fs::set_permissions(first.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        std::fs::set_permissions(&chain[0].0, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
 
     /// Streaming finish retry: a complete staging whose finish fails
@@ -7135,10 +7335,6 @@ mod tests {
     /// second root receives the complete export byte-exact.
     #[test]
     fn streaming_finish_failure_recovers_the_complete_export_on_the_next_root() {
-        use std::os::unix::fs::PermissionsExt as _;
-        if unsafe { libc::geteuid() } == 0 {
-            return;
-        }
         let first = private_tempdir();
         let second = private_tempdir();
         let chain = vec![
@@ -7149,12 +7345,12 @@ mod tests {
         let dest = Path::new("diagnostics.jsonl");
         let mut staging = RecoveryStaging::create_exact(dest, &chain[0].0).unwrap();
         std::io::Write::write_all(&mut staging, document).unwrap();
-        // The first root dies after the export completes, and the
-        // first finish attempt fails: the retry must land whole on
-        // the second root.
-        std::fs::set_permissions(&chain[0].0, std::fs::Permissions::from_mode(0o555)).unwrap();
-        std::fs::set_permissions(first.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
-        let _fault = hold_staging_fail_next_sync(libc::EIO);
+        // The first finish attempt fails, then the first root fails
+        // the fresh attempt too: the retry must land whole on the
+        // second root. One-shot faults (not permissions), so the
+        // twin runs identically as root.
+        let _sync_fault = hold_staging_fail_next_sync(libc::EIO);
+        let _create_fault = hold_staging_fail_next_create(libc::ENOSPC);
         let saved = finish_staging_over_chain(&chain, staging, dest)
             .expect("the second root finishes the replay");
         assert!(saved.starts_with(second.path()), "{saved:?}");
@@ -7163,30 +7359,172 @@ mod tests {
             document,
             "the complete staged export, byte-exact"
         );
-        std::fs::set_permissions(first.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        std::fs::set_permissions(&chain[0].0, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
 
-    /// The journal read honors the watermark: it returns exactly the
-    /// first `len` bytes after rewinding (never a torn tail past
-    /// it), and a short file yields a short read the caller must
-    /// refuse.
+    /// The chunked copy reads a large journal in bounded passes:
+    /// a metering reader proves no single read exceeds one 8 KiB
+    /// scratch no matter how large the journal is (a whole-buffer
+    /// `read_to_end` issues ever-larger reads and goes red here),
+    /// while the copied bytes stay exact.
     #[test]
-    fn journal_prefix_read_returns_exactly_the_watermarked_bytes() {
+    fn journal_copy_reads_a_large_journal_in_bounded_passes() {
+        struct Metered<R> {
+            inner: R,
+            max_read: usize,
+        }
+        impl<R: std::io::Read> std::io::Read for Metered<R> {
+            fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+                let n = self.inner.read(out)?;
+                self.max_read = self.max_read.max(n);
+                Ok(n)
+            }
+        }
+        let journal: Vec<u8> = (0u32..).take(1 << 20).map(|i| (i % 251) as u8).collect();
+        let mut metered = Metered {
+            inner: &journal[..],
+            max_read: 0,
+        };
+        let mut sink = Vec::new();
+        let copied = copy_journal_chunked(&mut metered, &mut sink, journal.len() as u64, &|| false)
+            .expect("a healthy copy succeeds");
+        assert_eq!(copied as usize, journal.len());
+        assert_eq!(sink, journal, "every journaled byte lands in order");
+        assert_eq!(
+            metered.max_read,
+            8 * 1024,
+            "no read exceeds one fixed scratch"
+        );
+    }
+
+    /// The chunked copy honors cancellation between passes: a flag
+    /// that fires mid-copy aborts the copy instead of running to the
+    /// watermark.
+    #[test]
+    fn journal_copy_aborts_when_cancelled_between_passes() {
+        let journal = vec![0xA5u8; 1 << 16];
+        let cancel_at = std::cell::Cell::new(2u32);
+        let passes = std::cell::Cell::new(0u32);
+        let mut sink = Vec::new();
+        let mut src: &[u8] = &journal;
+        let error = copy_journal_chunked(&mut src, &mut sink, journal.len() as u64, &|| {
+            let pass = passes.get() + 1;
+            passes.set(pass);
+            pass > cancel_at.get()
+        })
+        .expect_err("cancellation aborts the copy");
+        assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
+        assert!(
+            sink.len() < journal.len(),
+            "the copy stops early instead of running to the watermark"
+        );
+    }
+
+    /// A journal shorter than its watermark refuses with the
+    /// short-read text (not a silent truncation): the caller asked
+    /// for more confirmed bytes than the journal holds.
+    #[test]
+    fn journal_migration_refuses_a_short_journal_with_its_own_cause() {
         let dir = private_tempdir();
         let root = dir.path().join("base");
+        let chain = vec![(root, "the recovery parent")];
         let dest = Path::new("diagnostics.jsonl");
-        let mut staging = RecoveryStaging::create_exact(dest, &root).unwrap();
-        std::io::Write::write_all(&mut staging, b"0123456789").unwrap();
-        assert_eq!(
-            staging.read_journal_prefix(4).unwrap(),
-            b"0123",
-            "exactly the watermarked prefix"
+        let mut journal = RecoveryStaging::create_exact(dest, &chain[0].0).unwrap();
+        std::io::Write::write_all(&mut journal, b"0123").unwrap();
+        let error = migrate_staging_over_chain(&chain, dest, &|| false, &mut journal, 100, b"r")
+            .expect_err("a short journal must refuse the migration");
+        assert!(
+            error.message().contains("short read"),
+            "the cause names the short read: {error}"
         );
+        assert!(
+            error.message().contains("4 of 100"),
+            "the cause counts replayed vs confirmed: {error}"
+        );
+    }
+
+    /// A journal read error keeps its own cause (never the
+    /// short-read text): an unreadable journal reports the I/O
+    /// failure that actually happened.
+    #[test]
+    fn journal_migration_reports_a_read_error_with_its_own_cause() {
+        let dir = private_tempdir();
+        let root = dir.path().join("base");
+        let chain = vec![(root, "the recovery parent")];
+        let dest = Path::new("diagnostics.jsonl");
+        let mut journal = RecoveryStaging::create_exact(dest, &chain[0].0).unwrap();
+        std::io::Write::write_all(&mut journal, b"0123456789").unwrap();
+        let probe = CString::new(dir.path().as_os_str().as_bytes()).unwrap();
+        let probe_fd = unsafe { libc::open(probe.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
+        assert!(probe_fd >= 0, "an O_PATH probe must open");
+        journal.file = unsafe { std::fs::File::from_raw_fd(probe_fd) };
+        let error = migrate_staging_over_chain(&chain, dest, &|| false, &mut journal, 10, b"r")
+            .expect_err("an unreadable journal must refuse the migration");
+        let attempted = std::io::Error::from_raw_os_error(libc::EBADF).to_string();
+        assert!(
+            error.message().contains(&attempted),
+            "the cause is the I/O error, not a short read: {error}"
+        );
+        assert!(
+            !error.message().contains("short read"),
+            "no short-read text for an I/O error: {error}"
+        );
+    }
+
+    /// A serialized save on a single root reports its root's raw
+    /// error exactly (no chain wrapping): a create failure names
+    /// the fixed fault file in the held base.
+    #[test]
+    fn serialized_save_single_root_failure_reports_the_raw_error() {
+        let dir = private_tempdir();
+        let base = dir.path().join("p11scope-recovered");
+        let _override = hold_recovered_override(&base);
+        let dest = Path::new("observed.json");
+        let doc = serde_json::json!({"schema": "p11scope/observed-profile/v3"});
+        let _fault = hold_staging_fail_next_create(libc::ENOSPC);
+        let error = save_serialized_report(dest, &doc).unwrap_err();
+        assert_eq!(error.attempted(), base);
+        let cause = std::io::Error::from_raw_os_error(libc::ENOSPC).to_string();
         assert_eq!(
-            staging.read_journal_prefix(100).unwrap(),
-            b"0123456789",
-            "a short file yields a short read"
+            error.message(),
+            format!(
+                "creating recovery file p11scope-test-create-fault.json in {} failed: {cause}",
+                base.display()
+            )
+        );
+    }
+
+    /// A large journal migrates end to end: a 1 MiB staged prefix
+    /// streams to the next writable root byte-exact with its record.
+    /// The one-shot fault (not permissions) kills the first root, so
+    /// the twin runs identically as root.
+    #[test]
+    fn journal_migration_streams_a_large_journal_byte_exact() {
+        let first = private_tempdir();
+        let second = private_tempdir();
+        let chain = vec![
+            (first.path().join("base"), "/var/tmp"),
+            (second.path().join("base"), "$TMPDIR"),
+        ];
+        let prefix: Vec<u8> = (0u32..).take(1 << 20).map(|i| (i % 251) as u8).collect();
+        let record = b"{\"kind\":\"record\"}\n";
+        let dest = Path::new("diagnostics.jsonl");
+        let mut journal = RecoveryStaging::create_exact(dest, &chain[0].0).unwrap();
+        std::io::Write::write_all(&mut journal, &prefix).unwrap();
+        let _fault = hold_staging_fail_next_create(libc::ENOSPC);
+        let watermark = prefix.len() as u64;
+        let staging =
+            migrate_staging_over_chain(&chain, dest, &|| false, &mut journal, watermark, record)
+                .expect("the second root accepts the migration")
+                .expect("not cancelled");
+        drop(journal);
+        let saved = staging.finish().expect("the migrated staging finishes");
+        assert!(saved.starts_with(second.path()), "{saved:?}");
+        let mut expected = prefix;
+        expected.extend_from_slice(record);
+        assert_eq!(
+            std::fs::read(&saved).unwrap(),
+            expected,
+            "large prefix plus record, byte-exact"
         );
     }
 

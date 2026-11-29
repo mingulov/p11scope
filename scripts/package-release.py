@@ -547,7 +547,7 @@ def build_deb(staging: Path, observer: bytes, helper: bytes, docs,
                f"Priority: optional\nArchitecture: amd64\n"
                f"Depends: libc6 (>= 2.34)\nInstalled-Size: {installed_kib}\n"
                f"Maintainer: {SYSTEM_PACKAGE_MAINTAINER}\n"
-               f"Description: {system_package_description(capture_mode, version)}\n")
+               f"Description: {description}\n")
     files["DEBIAN/control"] = (control.encode(), 0o644)
     write_tree(root, files, epoch)
     output = staging / "p11scope.deb"

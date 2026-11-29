@@ -265,6 +265,56 @@ fn privileged_inventory_preparation_without_provider_info_loads_only_usage_progr
     ids.wait_for_release(None)
 }
 
+/// With `--provider-info` requested, an INFO program that fails
+/// to load degrades that lane alone end to end: preparation
+/// still succeeds with the named gap, activation attaches the
+/// roots and opens no INFO ring, and the usage object is whole.
+/// The failure is injected through the preparation observer at
+/// the INFO load step, which the sequencer treats exactly like
+/// a verifier refusal from the load itself.
+#[cfg(not(feature = "stub-object-attributes"))]
+#[test]
+#[ignore = "requires privileged BPF, vmlinux BTF, exact-object verifier and cleanup accounting"]
+fn privileged_inventory_preparation_info_load_failure_degrades_only_the_info_lane() -> Result<()> {
+    let prepared = PreparedInventory::prepare_inner(
+        Scope::System,
+        budget(576),
+        AttachBackend::Singles,
+        true,
+        |_, step| {
+            if let InventoryPreparation::LoadProgram(name, _) = step
+                && name == "p11_info_return"
+            {
+                bail!("injected info load failure");
+            }
+            Ok(())
+        },
+    )?;
+    anyhow::ensure!(prepared.provider_info());
+    let gap = prepared
+        .info_gap()
+        .context("the lane names its gap")?
+        .to_string();
+    anyhow::ensure!(gap.contains("p11_info_return"), "{gap}");
+    validate_runtime_inventory_maps(&prepared.ebpf, prepared.capacity)?;
+    let mut ids = OwnedIds::default();
+    ids.observe(&prepared.ebpf)?;
+    let active = prepared
+        .activate_roots(super::activation::InventoryTargets::for_capture(budget(576)))
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    anyhow::ensure!(
+        active.state().info_produced().is_none(),
+        "the degraded lane opened its ring"
+    );
+    anyhow::ensure!(
+        active.state().info_gap() == Some(gap.as_str()),
+        "the activation carries the same named cause"
+    );
+    anyhow::ensure!(active.state().live_links() == 2, "roots attach");
+    drop(active);
+    ids.wait_for_release(None)
+}
+
 #[repr(C)]
 struct MapElementAttr {
     map_fd: u32,

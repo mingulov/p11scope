@@ -1226,6 +1226,49 @@ pub(crate) fn inodes_name_one_file(f_type: u64, super_options: Option<&str>) -> 
     tmpfs_nonunique_kind(super_options).is_none()
 }
 
+/// The super-options field of the observer-visible tmpfs mount of
+/// superblock device (`major`, `minor`), or `None` when no row
+/// matches. Pure so the fallback is unit-testable without mounting.
+///
+/// A mount-namespace clone (or bind) mount shares its superblock —
+/// and its inode-number space — with the observer-visible mount of
+/// the same device, while carrying a mount ID the observer's table
+/// never names. Uniqueness for an fd opened through such a mount
+/// therefore reads the shared superblock's options here instead of
+/// failing closed as unresolvable; a genuinely foreign superblock
+/// has no same-device row and still misses. The row must read
+/// `tmpfs`: only there does one device name one inode space (btrfs
+/// subvolumes share a device with independent numbering, and never
+/// reach this tmpfs-only arm).
+pub(crate) fn mount_super_options_for_tmpfs_device(
+    mountinfo: &str,
+    major: u64,
+    minor: u64,
+) -> Option<&str> {
+    mountinfo
+        .lines()
+        .find_map(|line| tmpfs_row_super_options_for_device(line, major, minor))
+}
+
+/// One mountinfo row's super-options when the row is a tmpfs mount of
+/// superblock device (`major`, `minor`): strict shapes only, like
+/// [`mount_super_options`] — a malformed row never matches, it only
+/// fails this row while the scan continues.
+fn tmpfs_row_super_options_for_device(row: &str, major: u64, minor: u64) -> Option<&str> {
+    let fields: Vec<&str> = row.split_ascii_whitespace().collect();
+    let (row_major, row_minor) = fields.get(2)?.split_once(':')?;
+    if row_major.parse::<u64>().ok() != Some(major) || row_minor.parse::<u64>().ok() != Some(minor)
+    {
+        return None;
+    }
+    let separator = fields.iter().position(|field| *field == "-")?;
+    let after = &fields[separator + 1..];
+    if after.len() != 3 || after[0] != "tmpfs" {
+        return None;
+    }
+    Some(after[2])
+}
+
 /// The super-options field of mount `mnt_id` in a mountinfo table, or
 /// `None` when the mount is absent or its line is malformed. Pure so the
 /// table format is unit-testable.
@@ -1294,6 +1337,38 @@ fn filesystem_without_unique_inodes_metered(
         Ok(options) => options,
         Err(error) => return Some(Err(format!("reading mount table failed: {error}"))),
     };
+    let super_options = match super_options {
+        Some(options) => Some(options),
+        // The fd's mount ID names no observer-visible mount: a file
+        // opened through a mount-namespace clone (or bind) mount
+        // carries the clone's ID while sharing its superblock — and
+        // its inode-number space — with the observer-visible mount of
+        // the same device. Read that row's super-options instead of
+        // failing closed as unresolvable, or the learned pin for a
+        // private-mount provider cannot even match itself and its
+        // loader note never joins. A genuinely foreign superblock has
+        // no same-device row and still misses below.
+        None => {
+            let stat = match crate::process::metered_io::fstat(fd, admit)? {
+                Ok(stat) => stat,
+                Err(error) => {
+                    return Some(Err(format!(
+                        "fstat failed while resolving a foreign mount's superblock: {error}"
+                    )));
+                }
+            };
+            let device = Device::from_kdev(stat.st_dev as u64);
+            match metered_find_line("/proc/self/mountinfo", admit, |line| {
+                mount_super_options_for_tmpfs_device(line, device.major, device.minor)
+                    .map(str::to_owned)
+            })? {
+                Ok(options) => options,
+                Err(error) => {
+                    return Some(Err(format!("reading mount table failed: {error}")));
+                }
+            }
+        }
+    };
     Some(Ok(tmpfs_nonunique_kind(super_options.as_deref())))
 }
 
@@ -1313,8 +1388,10 @@ fn metered_find_line<T>(
 /// Whether identity decisions may treat this fd's `(st_dev, st_ino)` as
 /// naming one file: false on filesystems without unique inode numbers
 /// (FUSE, network filesystems, tmpfs mounted `inode32` or whose mount
-/// cannot be resolved) and when the classification itself fails.
-/// Fail-closed everywhere it is used.
+/// cannot be resolved — a mount-namespace clone or bind mount resolves
+/// through the observer-visible mount of the same superblock device)
+/// and when the classification itself fails. Fail-closed everywhere
+/// it is used.
 pub(crate) fn file_inodes_are_unique(file: &std::fs::File) -> bool {
     filesystem_without_unique_inodes(file.as_raw_fd()).is_ok_and(|kind| kind.is_none())
 }
@@ -28024,6 +28101,77 @@ mod tests {
         );
     }
 
+    #[test]
+    fn tmpfs_device_options_match_the_superblock_not_the_mount_id() {
+        // The clone mount's ID (90210) is absent; the observer-visible
+        // mount of the same tmpfs superblock (0:66) names the options.
+        let table = "100 45 8:3 / / rw,relatime shared:1 - ext4 /dev/sda3 rw\n\
+             555 45 0:66 / /mnt rw,relatime shared:44 - tmpfs tmpfs rw,inode64\n\
+             90210 44 0:66 / /mnt rw,relatime shared:45 - tmpfs tmpfs rw,inode64\n";
+        assert_eq!(
+            mount_super_options_for_tmpfs_device(table, 0, 66),
+            Some("rw,inode64"),
+            "the observer row answers for the clone's device"
+        );
+        // A row whose mount ID equals the minor is not a device match.
+        let decoy = "66 45 0:67 / /other rw,relatime shared:2 - tmpfs tmpfs rw,inode64\n";
+        assert_eq!(
+            mount_super_options_for_tmpfs_device(decoy, 0, 66),
+            None,
+            "mount IDs never satisfy a device match"
+        );
+        assert_eq!(
+            mount_super_options_for_tmpfs_device(table, 0, 67),
+            None,
+            "a genuinely foreign superblock still misses"
+        );
+    }
+
+    #[test]
+    fn tmpfs_device_options_require_a_tmpfs_row() {
+        // Same device, wrong filesystem type: btrfs subvolumes share a
+        // device with independent inode numbering, so only a tmpfs row
+        // may answer.
+        let table = "555 45 0:66 / /mnt rw,relatime shared:44 - btrfs /dev/sda3 rw\n";
+        assert_eq!(
+            mount_super_options_for_tmpfs_device(table, 0, 66),
+            None,
+            "a non-tmpfs row never answers for a tmpfs fd"
+        );
+        // The options verdict stays with `tmpfs_nonunique_kind`: the
+        // helper reports, never judges.
+        let inode32 = "555 45 0:66 / /mnt rw,relatime shared:44 - tmpfs tmpfs rw,inode32\n";
+        assert_eq!(
+            mount_super_options_for_tmpfs_device(inode32, 0, 66),
+            Some("rw,inode32")
+        );
+        assert_eq!(
+            tmpfs_nonunique_kind(mount_super_options_for_tmpfs_device(inode32, 0, 66)),
+            Some("tmpfs-inode32"),
+            "an inode32 same-superblock row still refuses"
+        );
+    }
+
+    #[test]
+    fn tmpfs_device_options_skip_malformed_rows() {
+        // Malformed rows never match, but they must not veto a valid
+        // row later in the table either.
+        let table = "555 45 0:66 / /mnt rw,relatime\n\
+             556 45 bogus / /mnt rw,relatime shared:44 - tmpfs tmpfs rw\n\
+             557 45 0:66 / /mnt rw,relatime shared:44 - tmpfs tmpfs\n\
+             558 45 0:66 / /mnt rw,relatime shared:44 - tmpfs tmpfs rw,seclabel\n";
+        assert_eq!(
+            mount_super_options_for_tmpfs_device(table, 0, 66),
+            Some("rw,seclabel"),
+            "only the well-formed tmpfs row answers"
+        );
+        assert_eq!(
+            mount_super_options_for_tmpfs_device("not a mountinfo row\n", 0, 66),
+            None,
+            "a table without rows never answers"
+        );
+    }
+
     /// The bounded procfs row reader refuses any row over 64 KiB before
     /// it reaches the match: a matching row of exactly 64 KiB whose
     /// newline lands in the next chunk is found, one byte longer is
@@ -28078,6 +28226,352 @@ mod tests {
         );
         assert_eq!(tmpfs_nonunique_kind(Some("rw,inode64")), None);
         assert_eq!(tmpfs_nonunique_kind(Some("rw,relatime")), None);
+    }
+
+    /// A tmpfs file opened through a mount-namespace clone mount keeps
+    /// unique inode numbers: the clone shares its superblock (and inode
+    /// space) with the observer-visible mount while carrying a mount ID
+    /// the observer's table never names. Uniqueness resolves through
+    /// the same-device observer row; without that fallback the learned
+    /// pin for a private-mount provider cannot even match itself and
+    /// its loader note never joins (the witness private-mount cell).
+    /// A file on a genuinely foreign superblock (no same-device row)
+    /// still fails closed. Needs root: tmpfs mounts plus a child in a
+    /// private mount namespace whose fds the parent reopens through
+    /// `/proc/<child>/fd`.
+    #[test]
+    #[ignore = "privileged: clone-mount tmpfs uniqueness resolves through the same superblock (root, mount, unshare)"]
+    fn privileged_clone_mount_tmpfs_file_keeps_unique_inodes() {
+        use std::os::unix::fs::MetadataExt as _;
+        use std::os::unix::io::AsRawFd as _;
+        // SAFETY: every libc call below checks its return; fds are
+        // owned exactly once (raw fds the child reports are opened
+        // fresh by the parent, never taken over).
+        assert_eq!(
+            unsafe { libc::geteuid() },
+            0,
+            "this cell mounts tmpfs: run as root"
+        );
+        let dir = tempfile::tempdir().expect("cell dir");
+        let mnt = dir.path().join("mnt");
+        let mnt2 = dir.path().join("mnt2");
+        std::fs::create_dir_all(&mnt).expect("mnt dir");
+        std::fs::create_dir_all(&mnt2).expect("twin mnt dir");
+        let file_path = mnt.join("provider.so");
+        let mnt_c = std::ffi::CString::new(mnt.to_str().expect("utf8 mnt")).expect("mnt cstr");
+        let mnt2_c = std::ffi::CString::new(mnt2.to_str().expect("utf8 mnt2")).expect("mnt2 cstr");
+        let file_c =
+            std::ffi::CString::new(file_path.to_str().expect("utf8 file")).expect("file cstr");
+        let twin_c =
+            std::ffi::CString::new(mnt2.join("twin.so").to_str().expect("utf8 twin").to_owned())
+                .expect("twin cstr");
+        assert_eq!(
+            unsafe {
+                libc::mount(
+                    c"tmpfs".as_ptr(),
+                    mnt_c.as_ptr(),
+                    c"tmpfs".as_ptr(),
+                    0,
+                    std::ptr::null(),
+                )
+            },
+            0,
+            "mount tmpfs: {}",
+            std::io::Error::last_os_error()
+        );
+        struct UnmountOnDrop<'a> {
+            path: &'a std::ffi::CStr,
+        }
+        impl Drop for UnmountOnDrop<'_> {
+            fn drop(&mut self) {
+                unsafe {
+                    libc::umount2(self.path.as_ptr(), 0);
+                }
+            }
+        }
+        let _mnt_guard = UnmountOnDrop { path: &mnt_c };
+        // The file lands on the tmpfs: writing before the mount would
+        // hide it under the mountpoint.
+        std::fs::write(&file_path, b"clone-mount-identity-bytes").expect("write tmpfs file");
+        let mut ready = [0 as libc::c_int; 2];
+        let mut done = [0 as libc::c_int; 2];
+        assert_eq!(unsafe { libc::pipe(ready.as_mut_ptr()) }, 0, "ready pipe");
+        assert_eq!(unsafe { libc::pipe(done.as_mut_ptr()) }, 0, "done pipe");
+        // SAFETY: single-threaded test binary (the runner passes
+        // `--test-threads=1`); the child runs syscalls only, then
+        // `_exit`, touching nothing the parent allocated after this.
+        let child = unsafe { libc::fork() };
+        assert!(child >= 0, "fork: {}", std::io::Error::last_os_error());
+        if child == 0 {
+            // Child: privatize (nothing we mount may leak back), enter
+            // a private mount namespace, open the shared file plus a
+            // file on a private twin tmpfs, report both fd numbers,
+            // then sleep until the parent is done.
+            unsafe {
+                libc::close(ready[0]);
+                libc::close(done[1]);
+            }
+            let fail = |code: libc::c_int| -> ! {
+                // SAFETY: terminal child exit; no cleanup runs here.
+                unsafe { libc::_exit(code) };
+            };
+            // Unshare first, then privatize inside the copy: the
+            // reverse order would flip propagation host-wide, and an
+            // unprivatized copy would leak the twin mount back to the
+            // parent through the shared peer.
+            if unsafe { libc::unshare(libc::CLONE_NEWNS) } != 0 {
+                fail(12);
+            }
+            if unsafe {
+                libc::mount(
+                    std::ptr::null(),
+                    c"/".as_ptr(),
+                    std::ptr::null(),
+                    libc::MS_PRIVATE | libc::MS_REC,
+                    std::ptr::null(),
+                )
+            } != 0
+            {
+                fail(11);
+            }
+            if unsafe {
+                libc::mount(
+                    c"tmpfs".as_ptr(),
+                    mnt2_c.as_ptr(),
+                    c"tmpfs".as_ptr(),
+                    0,
+                    std::ptr::null(),
+                )
+            } != 0
+            {
+                fail(13);
+            }
+            let twin_fd =
+                unsafe { libc::open(twin_c.as_ptr(), libc::O_CREAT | libc::O_WRONLY, 0o644) };
+            if twin_fd < 0 {
+                fail(14);
+            }
+            let bytes = b"twin-identity-bytes";
+            if unsafe { libc::write(twin_fd, bytes.as_ptr().cast(), bytes.len()) }
+                != bytes.len() as isize
+            {
+                fail(15);
+            }
+            unsafe {
+                libc::close(twin_fd);
+            }
+            let shared = unsafe { libc::open(file_c.as_ptr(), libc::O_RDONLY) };
+            if shared < 0 {
+                fail(16);
+            }
+            let twin = unsafe { libc::open(twin_c.as_ptr(), libc::O_RDONLY) };
+            if twin < 0 {
+                fail(17);
+            }
+            let numbers = (shared as u32).to_le_bytes();
+            let numbers2 = (twin as u32).to_le_bytes();
+            let mut report = [0u8; 8];
+            report[..4].copy_from_slice(&numbers);
+            report[4..].copy_from_slice(&numbers2);
+            if unsafe { libc::write(ready[1], report.as_ptr().cast(), 8) } != 8 {
+                fail(18);
+            }
+            let mut byte = [0u8; 1];
+            if unsafe { libc::read(done[0], byte.as_mut_ptr().cast(), 1) } != 1 {
+                fail(19);
+            }
+            unsafe {
+                libc::close(shared);
+                libc::close(twin);
+                libc::close(ready[1]);
+                libc::close(done[0]);
+                libc::_exit(0);
+            }
+        }
+        unsafe {
+            libc::close(ready[1]);
+            libc::close(done[0]);
+        }
+        let mut report = [0u8; 8];
+        let mut got = 0usize;
+        while got < 8 {
+            let step = unsafe { libc::read(ready[0], report[got..].as_mut_ptr().cast(), 8 - got) };
+            assert!(step > 0, "child must report two fd numbers");
+            got += step as usize;
+        }
+        unsafe {
+            libc::close(ready[0]);
+        }
+        let shared_no = u32::from_le_bytes(report[..4].try_into().unwrap());
+        let twin_no = u32::from_le_bytes(report[4..].try_into().unwrap());
+        // Reopen the child's fds through /proc: the kernel preserves
+        // the opening mount context, so these fds carry the clone and
+        // twin mount IDs the observer's table never names.
+        let shared = std::fs::File::open(format!("/proc/{child}/fd/{shared_no}"))
+            .expect("reopen the clone-mount fd");
+        let twin =
+            std::fs::File::open(format!("/proc/{child}/fd/{twin_no}")).expect("reopen twin fd");
+        let observer =
+            std::fs::File::open(&file_path).expect("open the same file in this namespace");
+        let mnt_id_of = |file: &std::fs::File| -> u64 {
+            let text = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", file.as_raw_fd()))
+                .expect("fdinfo");
+            text.lines()
+                .find_map(|line| line.strip_prefix("mnt_id:\t"))
+                .expect("mnt_id line")
+                .parse()
+                .expect("numeric mnt_id")
+        };
+        let table = std::fs::read_to_string("/proc/self/mountinfo").expect("observer table");
+        let shared_mid = mnt_id_of(&shared);
+        let twin_mid = mnt_id_of(&twin);
+        let observer_mid = mnt_id_of(&observer);
+        // Preconditions, or the verdicts below are vacuous: the clone
+        // and twin IDs are foreign, the observer's own is not, and the
+        // observer sees exactly the shared superblock (same device as
+        // the clone fd, absent for the twin).
+        assert!(
+            mount_super_options(&table, shared_mid).is_none(),
+            "the clone mount ID must be foreign: {shared_mid}"
+        );
+        assert!(
+            mount_super_options(&table, twin_mid).is_none(),
+            "the twin mount ID must be foreign: {twin_mid}"
+        );
+        assert!(
+            mount_super_options(&table, observer_mid).is_some(),
+            "the observer mount ID must resolve: {observer_mid}"
+        );
+        let shared_dev = Device::from_kdev(observer.metadata().expect("stat").dev());
+        assert!(
+            mount_super_options_for_tmpfs_device(&table, shared_dev.major, shared_dev.minor)
+                .is_some(),
+            "the observer must see the shared superblock"
+        );
+        let twin_stat = twin.metadata().expect("twin stat");
+        let twin_dev = Device::from_kdev(twin_stat.dev());
+        assert!(
+            mount_super_options_for_tmpfs_device(&table, twin_dev.major, twin_dev.minor).is_none(),
+            "no observer row may share the twin superblock"
+        );
+        // The verdicts: the clone-mount file keeps unique inodes
+        // through its shared superblock; the genuinely foreign twin
+        // still fails closed.
+        assert!(
+            file_inodes_are_unique(&shared),
+            "a clone-mount tmpfs file names one file per (device, inode)"
+        );
+        assert!(
+            file_inodes_are_unique(&observer),
+            "the observer-side open stays unique"
+        );
+        assert!(
+            !file_inodes_are_unique(&twin),
+            "a genuinely foreign superblock still fails closed"
+        );
+        // The veto inputs above the verdict: the clone-side pin matches
+        // itself (reflexivity the join's member check assumes) and
+        // merges with the observer-side pin of the same file.
+        let key = ObjectKey {
+            device: shared_dev,
+            inode: observer.metadata().expect("stat").ino(),
+        };
+        let spelling = file_path.to_str().expect("utf8 file").to_owned();
+        let pin_file = |file: std::fs::File, mount_id: u64, prearm: bool| -> Entry {
+            let metadata = file.metadata().expect("pin stat");
+            let raw = if prearm {
+                RawObjectInstance::prearm(key, spelling.clone()).expect("prearm raw")
+            } else {
+                RawObjectInstance::scanned(&module(key), key, &spelling).expect("scan raw")
+            };
+            Entry {
+                mapping: MappingFileKey {
+                    mount_id,
+                    device_major: shared_dev.major,
+                    device_minor: shared_dev.minor,
+                    inode: key.inode,
+                },
+                raw,
+                fd_dev: metadata.dev(),
+                pin: pin_of(&file).expect("pin"),
+                file: TableHandle::for_test(std::sync::Arc::new(file)),
+                mapped: None,
+                path: spelling.clone(),
+                sha256: "clone-mount-test-digest".to_owned(),
+                build_id: None,
+                abi: ElfAbi::Lp64,
+                exports: std::sync::Arc::from(Vec::new()),
+                function_starts: std::sync::Arc::from(Vec::new()),
+                getter_present: false,
+                witness_fault: false,
+                overlay: false,
+                pre_copy_up: false,
+                collapsed: false,
+                probed_maps_unproven: false,
+                probed_maps_key: None,
+                last_ok_ns: std::cell::Cell::new(None),
+                changed: std::cell::Cell::new(false),
+                detected_ns: std::cell::Cell::new(None),
+            }
+        };
+        let clone_pin = pin_file(shared, shared_mid, true);
+        assert!(
+            ordinary_identity_equal(&clone_pin, &clone_pin),
+            "a clone-mount pin matches itself"
+        );
+        let observer_pin = pin_file(observer, observer_mid, false);
+        assert!(
+            ordinary_identity_equal(&clone_pin, &observer_pin),
+            "the clone-mount pin merges with the observer-side pin"
+        );
+        let mut pins = PinnedObjects::empty();
+        let mut skipped = Vec::new();
+        let first = pins.insert_entry(clone_pin, &mut skipped);
+        assert!(first.is_some(), "the clone pin files");
+        let second = pins.insert_entry(observer_pin, &mut skipped);
+        assert!(second.is_some(), "the observer pin files, never rejects");
+        assert_eq!(
+            pins.by_id.len(),
+            1,
+            "same-file cross-mount pins merge into one object"
+        );
+        assert!(skipped.is_empty(), "the merge files no gap: {skipped:?}");
+        drop(pins);
+        // Release the child, then prove nothing leaked: it exits
+        // clean, the tmpfs unmounts, and the twin mount never escapes
+        // the child's namespace.
+        assert_eq!(
+            unsafe { libc::write(done[1], [1u8].as_ptr().cast(), 1) },
+            1,
+            "release the child"
+        );
+        unsafe {
+            libc::close(done[1]);
+        }
+        let mut status = 0 as libc::c_int;
+        assert_eq!(
+            unsafe { libc::waitpid(child, &mut status, 0) },
+            child,
+            "reap the child"
+        );
+        assert!(
+            libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+            "the child exits clean, status {status}"
+        );
+        drop(_mnt_guard);
+        let table = std::fs::read_to_string("/proc/self/mountinfo").expect("observer table");
+        let mnt_spelling = mnt.to_str().expect("utf8 mnt");
+        let mnt2_spelling = mnt2.to_str().expect("utf8 mnt2");
+        assert!(
+            !table
+                .lines()
+                .any(|line| line.split_whitespace().nth(4) == Some(mnt_spelling)),
+            "the tmpfs unmounts"
+        );
+        assert!(
+            !table.contains(mnt2_spelling),
+            "the twin mount never escapes the child namespace"
+        );
     }
 
     // Doc-accuracy pins (fs-identity r4): `docs/known-limitations.md`

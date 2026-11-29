@@ -1218,6 +1218,7 @@ fn attach_projection(n: u64, callers: usize, modules: usize, first_pid: u32) {
         Scope::System,
         budget,
         crate::attach::AttachBackend::Multi,
+        false,
     )
     .expect("the privileged lane prepares inventory attach at scale");
     assert_eq!(

@@ -368,10 +368,14 @@ fn inventory_preflight_check() -> Check {
             };
         }
     };
+    // The preflight proves the default inventory path: no
+    // `--provider-info`, so the opt-in INFO programs are not part
+    // of what this row certifies.
     match crate::attach::PreparedInventory::prepare(
         crate::attach::Scope::Pid(std::process::id()),
         budget,
         crate::attach::AttachBackend::Singles,
+        false,
     ) {
         Ok(prepared) => {
             drop(prepared);

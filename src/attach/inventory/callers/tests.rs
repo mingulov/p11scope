@@ -311,6 +311,7 @@ fn caller_preparation_initializes_and_freezes_native_maps_before_loading_any_pro
         caller_budget(),
         AttachBackend::Singles,
         (),
+        true,
         |_, step| {
             observed.push(step);
             Ok(())
@@ -366,6 +367,7 @@ fn caller_preparation_refuses_budget_substitution_before_any_kernel_operation() 
         caller_budget(),
         AttachBackend::Singles,
         (),
+        false,
         |_, _| {
             operations.set(operations.get() + 1);
             Ok(())
@@ -416,6 +418,7 @@ fn caller_preparation_each_native_step_failure_keeps_original_error_and_drops_cu
             Resources {
                 drops: drops.clone(),
             },
+            false,
             |_, step| {
                 seen.borrow_mut().push(step);
                 if step == failed {

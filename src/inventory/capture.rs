@@ -941,6 +941,8 @@ fn merge_tick_receipt(
         info_return_refused_hazard,
         info_revoked,
         info_revoke_failed,
+        info_lane_unavailable,
+        info_lane_reason,
         halt_closed_links,
         refused,
         custody,
@@ -979,6 +981,12 @@ fn merge_tick_receipt(
         .saturating_add(info_return_refused_hazard);
     buffer.info_revoked = buffer.info_revoked.saturating_add(info_revoked);
     buffer.info_revoke_failed = buffer.info_revoke_failed.saturating_add(info_revoke_failed);
+    buffer.info_lane_unavailable = buffer
+        .info_lane_unavailable
+        .saturating_add(info_lane_unavailable);
+    if buffer.info_lane_reason.is_none() {
+        buffer.info_lane_reason = info_lane_reason;
+    }
     buffer.halt_closed_links = buffer.halt_closed_links.saturating_add(halt_closed_links);
     if buffer.refused.is_none() {
         buffer.refused = refused;
@@ -1013,6 +1021,8 @@ fn tick_receipt_forwards(receipt: &ExtendReceipt) -> bool {
         info_return_refused_hazard,
         info_revoked,
         info_revoke_failed,
+        info_lane_unavailable,
+        info_lane_reason,
         halt_closed_links: _halt_closed_links,
         refused,
         custody: _custody,
@@ -1028,6 +1038,8 @@ fn tick_receipt_forwards(receipt: &ExtendReceipt) -> bool {
         || *info_return_refused_hazard > 0
         || *info_revoked > 0
         || *info_revoke_failed > 0
+        || *info_lane_unavailable > 0
+        || info_lane_reason.is_some()
         || *activated_roots
         || exec_coverage.is_some()
         || !deferred.endpoints.is_empty()
@@ -4945,6 +4957,7 @@ impl FacadeLane {
         scope: CaptureScope,
         endpoints: crate::capacity::InventoryBudget,
         selection: BackendSelection,
+        provider_info: bool,
     ) -> Result<Self> {
         let callers = default_caller_budget(endpoints)?;
         let (capture, backend) = prepare_scoped_on_backend(
@@ -4955,7 +4968,9 @@ impl FacadeLane {
                 MultiScopeProbe::General => multi_functional_probe(),
                 MultiScopeProbe::PidFilter => crate::attach::kernel_multi_pid_filter(),
             },
-            |attempt, backend| InventoryCapture::prepare(attempt, endpoints, callers, backend),
+            |attempt, backend| {
+                InventoryCapture::prepare(attempt, endpoints, callers, backend, provider_info)
+            },
         )?;
         Ok(Self {
             domain: capture.domain(),

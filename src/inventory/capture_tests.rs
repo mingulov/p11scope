@@ -3192,6 +3192,8 @@ fn merge_tick_receipt_carries_every_field() {
             at_ns: 10,
         }],
         info_return_deferred: 10,
+        info_lane_unavailable: 1,
+        info_lane_reason: Some("first lane cause".into()),
         refused: Some("first refusal".into()),
         custody: Some(ScopeCustody::PidHeld),
         attach_ns_total: 50,
@@ -3224,6 +3226,8 @@ fn merge_tick_receipt_carries_every_field() {
         info_return_refused_hazard: 2,
         info_revoked: 5,
         info_revoke_failed: 1,
+        info_lane_unavailable: 4,
+        info_lane_reason: Some("second lane cause".into()),
         halt_closed_links: 7,
         refused: Some("second refusal".into()),
         custody: Some(ScopeCustody::System),
@@ -3255,6 +3259,8 @@ fn merge_tick_receipt_carries_every_field() {
     assert_eq!(buffer.info_return_refused_hazard, 2);
     assert_eq!(buffer.info_revoked, 5);
     assert_eq!(buffer.info_revoke_failed, 1);
+    assert_eq!(buffer.info_lane_unavailable, 5);
+    assert_eq!(buffer.info_lane_reason.as_deref(), Some("first lane cause"));
     assert_eq!(buffer.halt_closed_links, 7);
     assert_eq!(buffer.refused.as_deref(), Some("first refusal"));
     assert_eq!(buffer.custody, Some(ScopeCustody::System));
@@ -8238,6 +8244,7 @@ mod backend_selection {
             budget,
             caller_budget(budget, 2).unwrap(),
             AttachBackend::Multi,
+            false,
         )
         .err()
         .expect("a PID-scoped Multi capture was prepared without the pid filter");

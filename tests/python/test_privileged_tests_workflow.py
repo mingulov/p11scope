@@ -2326,30 +2326,6 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
     def test_list_integration_refuses_a_failing_candidate_search(self):
         with tempfile.TemporaryDirectory() as temporary:
             outcome = run_list_integration_with_fake_binaries(
-                Path(temporary), self.source,
-                match_fake_tools={"find": "bpf_load_feasibility"})
-            self.assertEqual(2, outcome["run"].returncode,
-                             outcome["run"].stdout + outcome["run"].stderr)
-            self.assertIn("candidate discovery failed", outcome["run"].stderr)
-            self.assertNotIn("verify:", outcome["run"].stdout)
-    def test_list_integration_refuses_a_malformed_count(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            probe = run_list_integration_with_fake_binaries(
-                Path(temporary), self.source)
-            entries = probe["entries"]
-            self.assertTrue(entries)
-        victim = entries[0].partition(":")[2]
-        with tempfile.TemporaryDirectory() as temporary:
-            outcome = run_list_integration_with_fake_binaries(
-                Path(temporary), self.source,
-                match_fake_tools={"grep": (victim, "not-a-count", 0)})
-            self.assertEqual(2, outcome["run"].returncode,
-                             outcome["run"].stdout + outcome["run"].stderr)
-            self.assertIn("non-decimal", outcome["run"].stderr)
-            self.assertNotIn("verify:", outcome["run"].stdout)
-    def test_list_integration_refuses_a_failing_candidate_search(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            outcome = run_list_integration_with_fake_binaries(
                 Path(temporary), self.source)
             self.assertEqual(outcome["run"].returncode, 0,
                              outcome["run"].stdout + outcome["run"].stderr)

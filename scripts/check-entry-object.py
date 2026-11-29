@@ -763,46 +763,80 @@ class Consumer:
     def transfer(self, pc, incoming):
         state = incoming.copy()
         text = self.text[pc]
-        if "atomic" in text or "xchg" in text or text.startswith("lock "):
-            forget_atomic_memory(state, text)
-            if match := re.match(r"([rw]\d+)\s", text):
-                state.pop(reg(match[1]), None)
+        mem = _transfer_mem_write(text)
+        if mem is not None:
+            kind = mem[0]
+            if kind == "unknown":
+                # Fail closed: an unparseable memory write may
+                # hit anything writable. Owned rows die via the
+                # choke; stack/event die as in the old catch-all;
+                # the typed row records the refusal site so no
+                # unknown write ever passes silently.
+                _owned_write_effect(state, None, None, 0)
+                for key in list(state):
+                    if isinstance(key, tuple) and key[0] == "stack":
+                        del state[key]
+                state.pop(("event_slot",), None)
+                if mem[1] is not None:
+                    state.pop(reg(mem[1]), None)
+                state[("unknown_mem_write", pc)] = True
+                return state
+            _kind, width, base, sign, offset, extra = mem
+            pointer = address(state, base, sign, offset)
+            base_fact = state.get("r" + base)
+            # Owned rows route through the single write choke
+            # point (no-op here unless a subclass tracks them).
+            # The call is intentionally duplicated in
+            # _OwnedCaller.transfer: each layer guarantees its
+            # own postconditions, and the base call is the
+            # load-bearing one for every other subclass.
+            _owned_write_effect(state, base_fact, pointer,
+                                int(width) // 8,
+                                getattr(self, "_flow", None))
+            if kind == "store":
+                if pointer and pointer[0] == "stack":
+                    size = int(width) // 8
+                    forget_stack(state, pointer[1], size)
+                    fact = narrow(value(state, extra), int(width))
+                    if fact is not None:
+                        state[("stack", pointer[1], size)] = fact
+                elif pointer and pointer[0] == "event":
+                    forget_event_slot(state, pointer[1], int(width) // 8)
+                    if pointer[1] == 0x68 and width == "32":
+                        fact = narrow(value(state, extra), 32)
+                        if fact is not None:
+                            state[("event_slot",)] = fact
+                elif pointer is None:
+                    # An unresolved destination cannot preserve memory
+                    # provenance: unless the base is a map-helper result
+                    # (disjoint from the frame, as for atomics and the
+                    # seed/owned facts), every tracked stack slot may
+                    # have been clobbered.
+                    if base_fact is None or base_fact[0] != "result":
+                        for key in list(state):
+                            if isinstance(key, tuple) and key[0] == "stack":
+                                del state[key]
+                    state.pop(("event_slot",), None)
+            else:
+                # Atomic stack/event semantics match
+                # forget_atomic_memory exactly, without re-parsing.
+                if pointer and pointer[0] == "stack":
+                    forget_stack(state, pointer[1], int(width) // 8)
+                elif pointer and pointer[0] == "event":
+                    forget_event_slot(state, pointer[1], int(width) // 8)
+                elif not (pointer is None and base_fact is not None
+                           and base_fact[0] == "result"):
+                    for key in list(state):
+                        if isinstance(key, tuple) and key[0] == "stack":
+                            del state[key]
+                    state.pop(("event_slot",), None)
+                if extra is not None:
+                    state.pop(reg(extra), None)
             return state
         if pc in self.maps:
             match = re.match(r"([rw]\d+) =", text)
             require(match is not None, self.label(pc) + ": map load changed")
             state[reg(match[1])] = ("map", self.maps[pc])
-        elif match := STORE.fullmatch(text):
-            width, base, sign, offset, src = match.groups()
-            pointer = address(state, base, sign, offset)
-            # Owned rows route through the single write choke
-            # point (no-op here unless a subclass tracks them).
-            _owned_write_effect(state, state.get("r" + base), pointer,
-                                int(width) // 8,
-                                getattr(self, "_flow", None))
-            if pointer and pointer[0] == "stack":
-                size = int(width) // 8
-                forget_stack(state, pointer[1], size)
-                fact = narrow(value(state, src), int(width))
-                if fact is not None:
-                    state[("stack", pointer[1], size)] = fact
-            elif pointer and pointer[0] == "event":
-                forget_event_slot(state, pointer[1], int(width) // 8)
-                if pointer[1] == 0x68 and width == "32":
-                    fact = narrow(value(state, src), 32)
-                    if fact is not None:
-                        state[("event_slot",)] = fact
-            elif pointer is None:
-                # An unresolved destination cannot preserve memory
-                # provenance: unless the base is a map-helper result
-                # (disjoint from the frame, as for atomics and the
-                # seed/owned facts), every tracked stack slot may
-                # have been clobbered.
-                if state.get("r" + base, (None,))[0] != "result":
-                    for key in list(state):
-                        if isinstance(key, tuple) and key[0] == "stack":
-                            del state[key]
-                state.pop(("event_slot",), None)
         elif match := LOAD.fullmatch(text):
             dst, width, base, sign, offset = match.groups()
             pointer = address(state, base, sign, offset)
@@ -913,12 +947,6 @@ class Consumer:
                 state[reg(dst)] = fact
         elif match := re.match(r"[rw](\d+)\s", text):
             state.pop("r" + match[1], None)
-        elif "*(" in text or "atomic" in text or "cmpxchg" in text:
-            # Unsupported memory writes cannot preserve stack facts.
-            for key in list(state):
-                if isinstance(key, tuple) and key[0] == "stack":
-                    del state[key]
-            state.pop(("event_slot",), None)
         return state
 
     def proof_control_flow(self, start):
@@ -2210,8 +2238,9 @@ class _SeedCaller(Consumer):
         state = super().transfer(pc, incoming)
         text, target = self.text[pc], self.calls.get(pc, "")
         identity = (self.section, self.name)
-        if match := STORE.fullmatch(text):
-            width, base, sign, offset, source = match.groups()
+        mem = _transfer_mem_write(text)
+        if mem is not None and mem[0] == "store":
+            _kind, width, base, sign, offset, source = mem
             pointer = address(incoming, base, sign, offset)
             if pointer and pointer[0] == "stack":
                 size = int(width) // 8
@@ -2226,14 +2255,21 @@ class _SeedCaller(Consumer):
                 for key in list(state):
                     if isinstance(key, tuple) and key[0] == "seed_marker":
                         del state[key]
-        if "atomic" in text or "xchg" in text or text.startswith("lock "):
-            match = ATOMIC_POINTER.search(text) or EXCHANGE_POINTER.search(text)
-            pointer = address(incoming, *match.groups()[1:]) if match else None
-            disjoint = match and incoming.get("r"+match[2], (None,))[0] == "result"
+        if mem is not None and mem[0] == "atomic":
+            _kind, width, base, sign, offset, _dst = mem
+            pointer = address(incoming, base, sign, offset)
+            disjoint = incoming.get("r"+base, (None,))[0] == "result"
             for key in list(state):
                 if isinstance(key, tuple) and key[0] == "seed_marker" and not disjoint:
-                    if pointer is None or pointer[0] != "stack" or (key[1] < pointer[1]+int(match[1])//8 and pointer[1] < key[1]+8):
+                    if pointer is None or pointer[0] != "stack" or (key[1] < pointer[1]+int(width)//8 and pointer[1] < key[1]+8):
                         del state[key]
+        if mem is not None and mem[0] == "unknown":
+            # Fail closed beyond the old spelling gate (which only
+            # saw lock/xchg/atomic shapes): an unparseable memory
+            # write may hit the frame, so seed markers die.
+            for key in list(state):
+                if isinstance(key, tuple) and key[0] == "seed_marker":
+                    del state[key]
         # Seed-marker invalidation comes from the base transfer's
         # central stack verdict; only zeroing installs stay here.
         if target == "memset":
@@ -2270,8 +2306,9 @@ class _OwnedCaller(_SeedCaller):
     def transfer(self, pc, incoming):
         state = super().transfer(pc, incoming)
         text, target = self.text[pc], self.calls.get(pc, "")
-        if match := STORE.fullmatch(text):
-            width, base, sign, offset, src = match.groups()
+        mem = _transfer_mem_write(text)
+        if mem is not None and mem[0] == "store":
+            _kind, width, base, sign, offset, src = mem
             pointer = address(incoming, base, sign, offset)
             size = int(width)//8
             _owned_write_effect(state, incoming.get("r" + base), pointer,
@@ -2309,12 +2346,11 @@ class _OwnedCaller(_SeedCaller):
                     state[reg(match[1])] = ("object_field", pointer[1], pointer[2])
                 elif match[2] == "32" and pointer[2] == 0:
                     state[reg(match[1])] = ("object_function", pointer[1])
-        if "atomic" in text or "xchg" in text or text.startswith("lock "):
-            match = ATOMIC_POINTER.search(text) or EXCHANGE_POINTER.search(text)
-            pointer = address(incoming, *match.groups()[1:]) if match else None
-            base = incoming.get("r" + match[2]) if match else None
-            _owned_write_effect(state, base, pointer,
-                                int(match[1])//8 if match else 0,
+        if mem is not None and mem[0] == "atomic":
+            _kind, width, base, sign, offset, _dst = mem
+            pointer = address(incoming, base, sign, offset)
+            _owned_write_effect(state, incoming.get("r" + base), pointer,
+                                int(width)//8,
                                 getattr(self, "_flow", None))
             if pointer and pointer[0] == "owned":
                 # This row is disjoint from the caller's local frame. The
@@ -3221,28 +3257,36 @@ class _ReturnCaller(_SeedCaller):
                 fact = ("retained", pointer[2], int(match[2]))
             if fact:
                 state[reg(match[1])] = fact
-        if match := STORE.fullmatch(text):
-            pointer = address(incoming, match[2], match[3], match[4])
-            if pointer and pointer[0] == "stack" and match[1] == "64" and value(incoming, match[5]) == ("key_tail", self.identity):
+        mem = _transfer_mem_write(text)
+        if mem is not None and mem[0] == "store":
+            _kind, width, base, sign, offset, src = mem
+            pointer = address(incoming, base, sign, offset)
+            if pointer and pointer[0] == "stack" and width == "64" and value(incoming, src) == ("key_tail", self.identity):
                 state[("stack", pointer[1], 4)] = ("low", self.identity)
                 state[("stack", pointer[1]+4, 4)] = ("constant", 0)
-        if match := STORE.fullmatch(text):
-            pointer = address(incoming, match[2], match[3], match[4])
+        if mem is not None and mem[0] == "store":
+            _kind, width, base, sign, offset, src = mem
+            pointer = address(incoming, base, sign, offset)
             if pointer and pointer[0] == "event":
-                size = int(match[1])//8
+                size = int(width)//8
                 if pointer[1] < 0x74 and 0x70 < pointer[1]+size:
                     state.pop(("event_user_type",), None)
-                if pointer[1] == 0x70 and match[1] == "32":
-                    fact = narrow(value(incoming, match[5]), 32)
+                if pointer[1] == 0x70 and width == "32":
+                    fact = narrow(value(incoming, src), 32)
                     if fact is not None:
                         state[("event_user_type",)] = fact
             elif pointer is None:
                 state.pop(("event_user_type",), None)
-        if "atomic" in text or "xchg" in text or text.startswith("lock "):
-            match = ATOMIC_POINTER.search(text) or EXCHANGE_POINTER.search(text)
-            pointer = address(incoming, *match.groups()[1:]) if match else None
-            if pointer is None or pointer[0] == "event" and pointer[1] < 0x74 and 0x70 < pointer[1]+int(match[1])//8:
+        if mem is not None and mem[0] == "atomic":
+            _kind, width, base, sign, offset, _dst = mem
+            pointer = address(incoming, base, sign, offset)
+            if pointer is None or pointer[0] == "event" and pointer[1] < 0x74 and 0x70 < pointer[1]+int(width)//8:
                 state.pop(("event_user_type",), None)
+        if mem is not None and mem[0] == "unknown":
+            # An unparseable memory write may hit the user-type
+            # word; the old spelling gate already failed it
+            # closed for lock/xchg/atomic shapes.
+            state.pop(("event_user_type",), None)
         # User-type invalidation comes from the base transfer's
         # central event verdict; only result facts stay here.
         if target == "p11_owner_start_get":
@@ -4725,6 +4769,49 @@ def _normalize_callee(target):
     return re.sub(r"(Nt)[A-Za-z0-9]+_(?=\d)", r"\1_", out)
 
 
+def _transfer_mem_write(text):
+    """Single memory-write classifier for transfer dispatch.
+
+    Every instruction line goes through here before any
+    register/ALU fallback. None for non-writes (register
+    ops, loads, control, calls); ("store", width, base,
+    sign, offset, src) for a parsed store (width/src mirror
+    STORE groups); ("atomic", width, base, sign, offset,
+    dst) for a parsed read-modify-write (lock-prefixed,
+    cmpxchg/xchg, atomic-fetch; dst is the result reg or
+    None); ("unknown", dst) for memory-shaped text that
+    does not parse (xadd spellings, malformed stores).
+    This is the one place instruction spelling is read
+    for write dispatch; transfers branch on its result.
+    """
+    if LOAD.fullmatch(text):
+        return None
+    store = STORE.fullmatch(text)
+    if store:
+        return ("store", store[1], store[2], store[3], store[4],
+                store[5])
+    lock = ATOMIC_POINTER.search(text)
+    if lock and text.lstrip().startswith("lock "):
+        return ("atomic", lock[1], lock[2], lock[3], lock[4],
+                None)
+    exchange = EXCHANGE_POINTER.search(text)
+    if exchange:
+        dst = re.match(r"([rw]\d+)\s", text)
+        return ("atomic", exchange[1], exchange[2], exchange[3],
+                exchange[4], dst[1] if dst else None)
+    fetch = re.search(r"atomic_(?:fetch_)?\w*\(\(u(32|64) \*\)\(r(\d+) ([+-]) 0x([0-9a-f]+)\)",
+                      text)
+    if fetch:
+        dst = re.match(r"([rw]\d+)\s", text)
+        return ("atomic", fetch[1], fetch[2], fetch[3], fetch[4],
+                dst[1] if dst else None)
+    if "*(" in text or "atomic" in text or "xadd" in text or "xchg" in text \
+            or text.lstrip().startswith("lock "):
+        dst = re.match(r"([rw]\d+)\s", text)
+        return ("unknown", dst[1] if dst else None)
+    return None
+
+
 def _product_mem_write(text):
     """Memory-write target of one instruction, if any.
 
@@ -4733,28 +4820,18 @@ def _product_mem_write(text):
     ("resolve", base, sign, offset, width) for any other parsed
     memory write (non-r10 store, lock/atomic, cmpxchg/xchg);
     ("unknown",) for memory-shaped text that does not parse.
+    A thin map over _transfer_mem_write (the single
+    classifier); proof consumers keep this shape.
     """
-    if LOAD.fullmatch(text):
+    mem = _transfer_mem_write(text)
+    if mem is None:
         return None
-    store = STORE.fullmatch(text)
-    if store:
-        if store[2] == "10":
-            return ("r10",)
-        return ("resolve", store[2], store[3], store[4], int(store[1]) // 8)
-    lock = ATOMIC_POINTER.search(text)
-    if lock and text.lstrip().startswith("lock "):
-        return ("resolve", lock[2], lock[3], lock[4], int(lock[1]) // 8)
-    exchange = EXCHANGE_POINTER.search(text)
-    if exchange:
-        return ("resolve", exchange[2], exchange[3], exchange[4],
-                int(exchange[1]) // 8)
-    fetch = re.search(r"atomic_(?:fetch_)?\w*\(\(u(32|64) \*\)\(r(\d+) ([+-]) 0x([0-9a-f]+)\)",
-                      text)
-    if fetch:
-        return ("resolve", fetch[2], fetch[3], fetch[4], int(fetch[1]) // 8)
-    if "*(" in text or "atomic" in text or "xadd" in text or "xchg" in text:
+    if mem[0] == "unknown":
         return ("unknown",)
-    return None
+    kind, width, base, sign, off, _extra = mem
+    if kind == "store" and base == "10":
+        return ("r10",)
+    return ("resolve", base, sign, off, int(width) // 8)
 
 
 def _may_hold(consumer, facts, ref, pc, is_target, _seen=None, _returns=None,

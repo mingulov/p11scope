@@ -1006,7 +1006,7 @@ def shape_corpus():
 
 
 def corpus_consumer(cls, text):
-    """Three-instruction fixture; helper bytes for call shapes."""
+    """Four-instruction fixture (branch targets stay in range)."""
     if text.startswith("call "):
         code = "85 00 00 00 01 00 00 00"
     else:
@@ -1015,6 +1015,7 @@ def corpus_consumer(cls, text):
         "       0:\tb7 00 00 00 00 00 00 00\tr0 = 0x0",
         f"       1:\t{code}\t{text}",
         "       2:\t95 00 00 00 00 00 00 00\texit",
+        "       3:\t95 00 00 00 00 00 00 00\texit",
     ]
     if cls == "_SwitchConsumer":
         return CHECKER[cls]("uprobe", "synth", lines, {}, set(),
@@ -1315,13 +1316,28 @@ class TestSingleOwnedWritePath(unittest.TestCase):
     def test_no_spelling_based_write_dispatch(self):
         # No 3-arg transfer dispatches writes on instruction
         # spelling: no STORE/ATOMIC_POINTER/EXCHANGE_POINTER
-        # references and no write-substring If tests. LOAD
-        # matching stays (loads are not writes), as does the
-        # tiny leading-reg dst extraction. A Devin-style
-        # `elif "xadd" in text` branch fails here.
+        # references, and no If test matching a write
+        # fragment against the raw text. LOAD matching stays
+        # (loads are not writes), as does branching on the
+        # classifier's kind tags (no `text` name there). A
+        # Devin-style `elif "xadd" in text` branch fails here.
         spellings = {"STORE", "ATOMIC_POINTER", "EXCHANGE_POINTER"}
-        substrings = {"*(", "atomic", "xchg", "xadd", "cmpxchg",
-                      "lock "}
+        fragments = {"*(", "atomic", "xchg", "xadd", "cmpxchg",
+                     "lock "}
+
+        def hits(node):
+            names = {sub.id for sub in ast.walk(node)
+                     if isinstance(sub, ast.Name)}
+            names |= {sub.attr for sub in ast.walk(node)
+                      if isinstance(sub, ast.Attribute)}
+            if "text" not in names:
+                return set()
+            consts = {cell.value for cell in ast.walk(node)
+                      if isinstance(cell, ast.Constant)
+                      and isinstance(cell.value, str)}
+            return {frag for frag in fragments
+                    if any(frag in text for text in consts)}
+
         for node in ast.walk(self.tree):
             if not isinstance(node, ast.ClassDef):
                 continue
@@ -1338,10 +1354,7 @@ class TestSingleOwnedWritePath(unittest.TestCase):
                             f"{node.name}.transfer:{sub.lineno} "
                             f"dispatches on {sub.id}")
                     if isinstance(sub, ast.If):
-                        consts = {cell.value
-                                  for cell in ast.walk(sub.test)
-                                  if isinstance(cell, ast.Constant)}
-                        hit = substrings & consts
+                        hit = hits(sub.test)
                         self.assertFalse(
                             hit, f"{node.name}.transfer:"
                             f"{sub.lineno} dispatches on {hit}")

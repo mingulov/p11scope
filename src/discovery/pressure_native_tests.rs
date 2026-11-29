@@ -1654,20 +1654,22 @@ fn arm_outcome_failed(kind: ArmOutcomeKind) -> bool {
 /// `loader_registry_reuses_freed_slots_and_retires_contexts`,
 /// `loader_257th_arm_succeeds_after_one_retirement`; tombstoned slots
 /// are free per `LoaderRegistry::free_slot`): live minted counts
-/// before/after, view-log events in the tick slice, whether the
-/// resident view set (id, pid and allocation generation) is unchanged,
-/// failed rearm attempts (ledger refusals, rolled-back prepares and
-/// failed arm outcomes), successful prepares split into
-/// foreign/occupied/valid, successful removes, implicit retirements
-/// (tombstoned slots overwritten in place), whether every view's ids
-/// balance against the slice, and the widest per-view load. Read
-/// side-effect-free from the engine by [`suffix_tick_census`]; never
-/// from log text.
+/// before/after, resident view departures in the tick slice (releases
+/// or evictions naming a tick-start resident id; transient
+/// allocate/release pairs on never-resident ids are benign scheduling
+/// noise), whether the resident view set (id, pid and allocation
+/// generation) is unchanged, failed rearm attempts (ledger refusals,
+/// rolled-back prepares and failed arm outcomes), successful prepares
+/// split into foreign/occupied/valid, successful removes, implicit
+/// retirements (tombstoned slots overwritten in place), whether every
+/// view's ids balance against the slice, and the widest per-view load.
+/// Read side-effect-free from the engine by [`suffix_tick_census`];
+/// never from log text.
 #[derive(Debug, Clone, Copy)]
 struct SuffixTickCensus {
     minted_before: usize,
     minted_after: usize,
-    view_events: usize,
+    resident_view_events: usize,
     views_stable: bool,
     failed_attempts: usize,
     foreign_prepares: usize,
@@ -1848,10 +1850,24 @@ fn suffix_tick_census(
     }
     let minted_before: usize = start.per_view.values().map(BTreeSet::len).sum();
     let minted_after: usize = end.per_view.values().map(BTreeSet::len).sum();
+    // Resident departures: releases or evictions naming a tick-start
+    // resident id. Allocations are not counted (admissions surface in
+    // the identity check instead), and transient pairs on
+    // never-resident ids are benign scheduling noise.
+    let start_ids: BTreeSet<ProcessViewId> = start.per_view.keys().copied().collect();
+    let resident_view_events = engine.view_log()[start.viewlog_len..]
+        .iter()
+        .filter(|entry| {
+            matches!(
+                entry.kind,
+                super::ViewLogKind::Released | super::ViewLogKind::Evicted
+            ) && start_ids.contains(&entry.view)
+        })
+        .count();
     SuffixTickCensus {
         minted_before,
         minted_after,
-        view_events: engine.view_log()[start.viewlog_len..].len(),
+        resident_view_events,
         views_stable: end.views == start.views,
         failed_attempts,
         foreign_prepares,
@@ -1865,10 +1881,11 @@ fn suffix_tick_census(
 }
 
 /// Classify one suffix tick from its typed census, direct cause
-/// evidence before derived state: any view-log event fails first (no
-/// view churn is expected, so allocation, release or eviction of any
-/// view is the cause); then an unstable resident set (a lost view is
-/// not a retirement); failed rearm attempts fail (no silent loss);
+/// evidence before derived state: any resident view departure fails
+/// first (no resident churn is expected; transient pairs on
+/// never-resident ids are benign and uncounted); then an unstable
+/// resident set (a lost view is not a retirement); failed rearm
+/// attempts fail (no silent loss);
 /// foreign and occupied prepares fail (rearm is owned-only onto
 /// retired slots); the global conservation equation must hold exactly
 /// (every net-new context proven by a successful prepare, counting
@@ -1880,8 +1897,8 @@ fn suffix_tick_census(
 /// counterexample rows), with one table row pinning that it is
 /// evaluated.
 fn suffix_tick_verdict(census: SuffixTickCensus) -> Result<SuffixTickVerdict, &'static str> {
-    if census.view_events > 0 {
-        return Err("a view was allocated, released, or evicted during the suffix");
+    if census.resident_view_events > 0 {
+        return Err("a resident view was released or evicted during the suffix");
     }
     if !census.views_stable {
         return Err("the resident view set changed during the suffix");
@@ -2191,7 +2208,9 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             1,
             Err("the resident view set changed during the suffix"),
         ),
-        // View-log events fail before identity, single or paired.
+        // Resident departures fail before identity, single or paired.
+        // Transient pairs on never-resident ids are uncounted by the
+        // reader (scripted phase below), so they never reach this arm.
         (
             100,
             100,
@@ -2205,7 +2224,7 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             0,
             true,
             1,
-            Err("a view was allocated, released, or evicted during the suffix"),
+            Err("a resident view was released or evicted during the suffix"),
         ),
         (
             200,
@@ -2220,7 +2239,7 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             0,
             true,
             1,
-            Err("a view was allocated, released, or evicted during the suffix"),
+            Err("a resident view was released or evicted during the suffix"),
         ),
         // Check order: events over views, views over failed, failed
         // over foreign, foreign over occupied, occupied over
@@ -2238,7 +2257,7 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             0,
             false,
             2,
-            Err("a view was allocated, released, or evicted during the suffix"),
+            Err("a resident view was released or evicted during the suffix"),
         ),
         (
             100,
@@ -2319,7 +2338,7 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
     for (
         minted_before,
         minted_after,
-        view_events,
+        resident_view_events,
         views_stable,
         failed_attempts,
         foreign_prepares,
@@ -2336,7 +2355,7 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             suffix_tick_verdict(SuffixTickCensus {
                 minted_before,
                 minted_after,
-                view_events,
+                resident_view_events,
                 views_stable,
                 failed_attempts,
                 foreign_prepares,
@@ -2348,7 +2367,7 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
                 max_contexts_per_view: max_per_view,
             }),
             verdict,
-            "minted={minted_before}->{minted_after} events={view_events} stable={views_stable} failed={failed_attempts} \
+            "minted={minted_before}->{minted_after} events={resident_view_events} stable={views_stable} failed={failed_attempts} \
              foreign={foreign_prepares} occupied={occupied_prepares} p={prepares_ok} r={removes_ok} i={implicit_retires} \
              balanced={views_balanced} max_per_view={max_per_view}"
         );
@@ -2713,8 +2732,9 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
     // Same-id reuse through the real funnel: drop a view, release its
     // id, and readmit the same pid under the recycled numeric id. The
     // `(id, pid)` pair is identical and the pin still matches, but the
-    // allocation generation differs, so the census fails on the view
-    // events first.
+    // allocation generation differs, so the census fails on the
+    // resident departure first (the release names a start-resident
+    // id; the re-allocation is uncounted).
     let recycled = engine.allocate_view_id().unwrap();
     let view_f = recycled;
     engine
@@ -2732,12 +2752,29 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
     );
     engine.views.push(replacement);
     let census = suffix_tick_census(&engine, &owned, &start);
-    assert_eq!(census.view_events, 2);
+    assert_eq!(census.resident_view_events, 1);
     assert!(!census.views_stable);
     assert_eq!(
         suffix_tick_verdict(census),
-        Err("a view was allocated, released, or evicted during the suffix")
+        Err("a resident view was released or evicted during the suffix")
     );
+
+    // Transient pair on a never-resident id: allocate and release
+    // without ever pushing a view (the scheduling-noise shape
+    // ordinary service produces). Both entries are visible in the
+    // slice, but neither names a resident, so the tick proceeds.
+    let start = suffix_tick_snapshot(&engine);
+    let transient = engine.allocate_view_id().unwrap();
+    engine.release_view_id(transient);
+    assert_eq!(
+        engine.view_log()[start.viewlog_len..].len(),
+        2,
+        "{WHAT}: both transient entries are visible in the slice"
+    );
+    let census = suffix_tick_census(&engine, &owned, &start);
+    assert_eq!(census.resident_view_events, 0);
+    assert!(census.views_stable);
+    assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Steady));
 
     // Doubled identical gap failure: two `loader_arm_gap` losses with
     // the same constant reason file one deduped skip row but two
@@ -5885,7 +5922,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
             panic!(
                 "{WHAT}: suffix tick {tick}: {reason} \
                  (minted {}->{} prepares={} removes={} implicit={} failed={} foreign={} occupied={} \
-                 events={} stable={} balanced={} max_per_view={})",
+                 resident_events={} stable={} balanced={} max_per_view={})",
                 census.minted_before,
                 census.minted_after,
                 census.prepares_ok,
@@ -5894,7 +5931,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
                 census.failed_attempts,
                 census.foreign_prepares,
                 census.occupied_prepares,
-                census.view_events,
+                census.resident_view_events,
                 census.views_stable,
                 census.views_balanced,
                 census.max_contexts_per_view,
@@ -5903,14 +5940,14 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         minted_floor = minted_floor.min(census.minted_after);
         tick_start = suffix_tick_snapshot(&engine);
         println!(
-            "t8: {WHAT}: suffix tick {tick}: map={} minted={} arms={} verdict={verdict:?} prepares={} removes={} implicit={} events={} failed={} scans={} truncated={} dropped={}",
+            "t8: {WHAT}: suffix tick {tick}: map={} minted={} arms={} verdict={verdict:?} prepares={} removes={} implicit={} resident_events={} failed={} scans={} truncated={} dropped={}",
             engine.refresh_queue.len(),
             census.minted_after,
             engine.loader_arms,
             census.prepares_ok,
             census.removes_ok,
             census.implicit_retires,
-            census.view_events,
+            census.resident_view_events,
             census.failed_attempts,
             engine.deep_scans,
             engine.discovery_truncated,

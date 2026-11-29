@@ -1131,6 +1131,12 @@
       "cell": "privileged"
     },
     {
+      "file": "src/discovery/identity.rs",
+      "path": "discovery::identity::tests::privileged_clone_mount_tmpfs_file_keeps_unique_inodes",
+      "reason": "privileged: clone-mount tmpfs uniqueness resolves through the same superblock (root, mount, unshare)",
+      "cell": "privileged"
+    },
+    {
       "file": "src/discovery/scan.rs",
       "path": "discovery::scan::tests::privileged_cross_device_same_inode_alias_is_refused_on_scan_path",
       "reason": "requires a root-owned target with two private cross-device mounts; re-deferred to 0.8.0: root-owned target with two private cross-device mounts; run by hand",

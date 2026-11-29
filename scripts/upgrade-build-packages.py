@@ -93,9 +93,13 @@ def main() -> int:
             staging, observer, helper, docs, version, args.capture_mode, epoch,
             test_build=True
         )
+        # Test packages carry the first-party license only (no notice
+        # inventory exists for them); the helper derives it from the
+        # workspace manifests so it cannot drift.
+        rpm_license = PACKAGE.workspace_crate_licenses(ROOT)[ROOT / "Cargo.toml"][1]
         rpm_data = PACKAGE.build_rpm(
             staging, observer, helper, docs, version, args.capture_mode, epoch,
-            test_build=True
+            rpm_license, test_build=True
         )
     deb_name = f"p11scope_{version}_amd64.deb"
     rpm_name = f"p11scope-{version}-1.x86_64.rpm"

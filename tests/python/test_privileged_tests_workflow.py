@@ -192,10 +192,25 @@ def privileged_runner_mirror(temp, runner_source):
     script.chmod(0o755)
     for relative in ("scripts/check-known-failing.py", "scripts/check-ignored-tests.py",
                      "scripts/ci/privileged-lib-results.py",
-                     "tests/ignored-tests.json", "tests/known-failing.json"):
+                     "tests/ignored-tests.json", "tests/known-failing.json",
+                     # The ledger judgment validates the list against the
+                     # checkout before judging results: the typed issue
+                     # registry and the suite registry rows register in.
+                     "docs/known-limitations.md", "scripts/run-python-suites.py"):
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text((ROOT / relative).read_text(encoding="utf-8"), encoding="utf-8")
+    # Every known-failing row's target path must exist in the mirror or
+    # the ledger judgment refuses the checkout for missing paths. Rows
+    # change over time; stage exactly what the staged list names.
+    listed = json.loads((ROOT / "tests/known-failing.json").read_text(encoding="utf-8"))
+    for row in listed.get("rows", []):
+        source = ROOT / row["path"]
+        target = root / row["path"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(source.read_bytes())
+        if os.access(source, os.X_OK):
+            target.chmod(0o755)
     # The runner preflights its declared inputs before any setup; stage
     # the declaration and every input it names for the run mode.
     inputs_spec = importlib.util.spec_from_file_location(

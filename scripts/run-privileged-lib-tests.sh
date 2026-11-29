@@ -1271,8 +1271,10 @@ binary_ignored_list_raw() {
 }
 
 # Print the binary's ignored-test full paths, sorted unique, one per line.
+# The C locale keeps this order byte-exact so comm below (same locale)
+# compares what sort produced on every host.
 binary_ignored_list() {
-    binary_ignored_list_raw "$1" | sort -u
+    binary_ignored_list_raw "$1" | LC_ALL=C sort -u
 }
 
 # True when the binary's ignored set contains the exact full path.
@@ -1391,6 +1393,11 @@ check_curation() {
         rm -rf "$workdir"
         return 1
     fi
+    # An empty curated array would otherwise contribute a phantom empty
+    # line (printf prints its format once with no arguments); the binary
+    # side already strips blank lines, so strip them here too. Both sorts
+    # and both comm calls share the C locale so the comparison is exact
+    # on every host and comm implementation.
     {
         printf '%s\n' "${DEFAULT_TESTS[@]}"
         printf '%s\n' "${ALTERNATIVE_TESTS[@]}"
@@ -1400,9 +1407,9 @@ check_curation() {
         printf '%s\n' "${EXPECTED_FAILURE_TESTS[@]}"
         printf '%s\n' "${KNOWN_FAILING_TYPED_TESTS[@]}"
         printf '%s\n' "${SKIP_TESTS[@]}"
-    } | sort -u >"$cur_list"
-    missing_bin=$(comm -13 "$bin_list" "$cur_list" || true)
-    missing_cur=$(comm -23 "$bin_list" "$cur_list" || true)
+    } | LC_ALL=C sort -u | sed '/^[[:space:]]*$/d' >"$cur_list"
+    missing_bin=$(LC_ALL=C comm -13 "$bin_list" "$cur_list" || true)
+    missing_cur=$(LC_ALL=C comm -23 "$bin_list" "$cur_list" || true)
     # Feature-alternative load gates: tolerate a curated-but-absent member
     # only when exactly one of the pair is present in the binary. A removed
     # or renamed member still fails: zero present keeps the absent member in

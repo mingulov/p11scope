@@ -42957,6 +42957,35 @@ exit 0
         );
     }
 
+    /// The live clock test's oracle as a helper: identical namespaces
+    /// plus a zero monotonic offset read comparable, anything else
+    /// (or anything unreadable) reads unvalidated.
+    fn oracle_clock_verdict(
+        active: crate::attach::TimeNsRead<&std::path::PathBuf>,
+        children: crate::attach::TimeNsRead<&std::path::PathBuf>,
+        offsets: crate::attach::TimeNsRead<&str>,
+    ) -> bool {
+        use crate::attach::TimeNsRead::Present;
+        let (Present(active), Present(children), Present(offsets)) = (active, children, offsets)
+        else {
+            return false;
+        };
+        if active != children {
+            return false;
+        }
+        offsets
+            .lines()
+            .find_map(|line| {
+                let mut fields = line.split_whitespace();
+                if fields.next()? != "monotonic" {
+                    return None;
+                }
+                let (sec, nsec) = (fields.next()?, fields.next()?);
+                Some(sec.parse::<i64>().ok()? == 0 && nsec.parse::<i64>().ok()? == 0)
+            })
+            .unwrap_or(false)
+    }
+
     /// H6 stale attribution, clock comparability: the detector agrees
     /// with this process's ACTIVE time namespace — identical
     /// active/children namespaces plus a zero monotonic offset read
@@ -42989,6 +43018,113 @@ exit 0
             namespaces_match && offsets_zero,
             "the detector reads this process's active time namespace"
         );
+    }
+
+    /// hg#3: the live oracle and production agree on every
+    /// read-classification shape, including the all-absent
+    /// `CONFIG_TIME_NS=n` configuration. Offsets strings are
+    /// well-formed (as real kernels expose): adversarial-parse shapes
+    /// are excluded by design, since the oracle keeps its own lenient
+    /// scan as an independent cross-check of production's strict parse.
+    #[test]
+    fn clock_oracle_agrees_with_production_on_every_read_shape() {
+        use crate::attach::TimeNsRead::{Absent, Present, Unreadable};
+        let same: std::path::PathBuf = "time:[4026531834]".into();
+        let other: std::path::PathBuf = "time:[4026532900]".into();
+        let zero = "monotonic           0         0\nboottime            0         0\n";
+        let offset = "monotonic           5         0\nboottime            0         0\n";
+        let no_monotonic = "boottime            0         0\n";
+        let rows: Vec<(
+            &str,
+            crate::attach::TimeNsRead<&std::path::PathBuf>,
+            crate::attach::TimeNsRead<&std::path::PathBuf>,
+            crate::attach::TimeNsRead<&str>,
+            bool,
+        )> = vec![
+            ("all absent compare", Absent, Absent, Absent, true),
+            (
+                "unreadable active never compares",
+                Unreadable,
+                Present(&same),
+                Present(zero),
+                false,
+            ),
+            (
+                "unreadable children never compare",
+                Present(&same),
+                Unreadable,
+                Present(zero),
+                false,
+            ),
+            (
+                "unreadable offsets never compare",
+                Present(&same),
+                Present(&same),
+                Unreadable,
+                false,
+            ),
+            (
+                "partially absent active never compares",
+                Absent,
+                Present(&same),
+                Present(zero),
+                false,
+            ),
+            (
+                "partially absent children never compare",
+                Present(&same),
+                Absent,
+                Present(zero),
+                false,
+            ),
+            (
+                "partially absent offsets never compare",
+                Present(&same),
+                Present(&same),
+                Absent,
+                false,
+            ),
+            (
+                "identical namespaces with zero offsets compare",
+                Present(&same),
+                Present(&same),
+                Present(zero),
+                true,
+            ),
+            (
+                "differing namespaces never compare",
+                Present(&same),
+                Present(&other),
+                Present(zero),
+                false,
+            ),
+            (
+                "a nonzero offset never compares",
+                Present(&same),
+                Present(&same),
+                Present(offset),
+                false,
+            ),
+            (
+                "a missing monotonic line never compares",
+                Present(&same),
+                Present(&same),
+                Present(no_monotonic),
+                false,
+            ),
+        ];
+        for (name, active, children, offsets, expected) in rows {
+            assert_eq!(
+                oracle_clock_verdict(active, children, offsets),
+                expected,
+                "oracle verdict: {name}"
+            );
+            assert_eq!(
+                super::exit_clocks_comparable_with(active, children, offsets),
+                expected,
+                "production verdict: {name}"
+            );
+        }
     }
 
     /// H6 stale attribution, active time namespace (F7b): the offsets

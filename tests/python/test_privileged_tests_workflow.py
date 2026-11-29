@@ -1952,6 +1952,21 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertIn("membership probe failed", outcome["run"].stderr)
             self.assertIn(alts[0], outcome["run"].stderr)
             self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_run_refuses_a_failing_probe_temp_file(self):
+        alts = shell_array(self.source, "ALTERNATIVE_TESTS")
+        self.assertTrue(alts)
+        anchor = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        # Curation makes the first temp dir, so the second mktemp call is
+        # the first membership probe's listing file.
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, [alts[0], anchor], "pass",
+                fake_tools={"mktemp": 2})
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("membership probe failed", outcome["run"].stderr)
+            self.assertIn("cannot create temp file", outcome["run"].stderr)
+            self.assertIn(alts[0], outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
     def test_curation_refuses_an_empty_curated_member(self):
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
         injected = self.source.replace("DEFAULT_TESTS=(\n", "DEFAULT_TESTS=(\n\"\"\n", 1)
@@ -2000,6 +2015,7 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertNotEqual(outcome["run"].returncode, 0)
             self.assertIn("the 0.7.2 release needs the typed known-issue registry",
                           outcome["run"].stderr)
+            self.assertNotIn("no typed known-issue registry", outcome["run"].stderr)
     def test_pipeline_refuses_an_expired_ledger_row(self):
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
         listed = json.loads((ROOT / "tests/known-failing.json").read_text(encoding="utf-8"))

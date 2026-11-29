@@ -547,6 +547,100 @@ class SwitchProofModelTests(unittest.TestCase):
                 "*(u32 *)(r6 + 0x100) = w1", 0),
             ("reject-unresolved",))
 
+    def test_gated_store_diluted_result_offset_refuses(self):
+        """A diluted START offset overlapping +0x100 refuses.
+
+        Lookup-result offsets resolve before the overlap
+        decision: a forgotten +0x20 base plus a +0xe0
+        displacement hits row +0x100 and refuses, as does a
+        -0x20 base with +0x120 and a dynamic (register)
+        offset. A provably disjoint resolved total skips.
+        """
+        consumer = consumer_of(
+            "85 00 00 00 01 00 00 00 call 0x1",
+            "r0 += 0x20",
+            "r1 = 0x0",
+            "exit",
+        )
+        start = {0: {"r1": ("map", "START")},
+                 1: {"r0": ("result", 0)},
+                 2: {"r0": ("result", "map")}}
+        with self.subTest(offset="positive-overlap"):
+            self.assertEqual(
+                CHECKER["_gated_store_class"](
+                    consumer, start, 2, "*(u32 *)(r0 + 0xe0) = w1", 99),
+                ("reject-unresolved",))
+        consumer_neg = consumer_of(
+            "85 00 00 00 01 00 00 00 call 0x1",
+            "r0 -= 0x20",
+            "r1 = 0x0",
+            "exit",
+        )
+        with self.subTest(offset="negative-overlap"):
+            self.assertEqual(
+                CHECKER["_gated_store_class"](
+                    consumer_neg, start, 2,
+                    "*(u32 *)(r0 + 0x120) = w1", 99),
+                ("reject-unresolved",))
+        consumer_dyn = consumer_of(
+            "85 00 00 00 01 00 00 00 call 0x1",
+            "r0 += r1",
+            "r1 = 0x0",
+            "exit",
+        )
+        with self.subTest(offset="dynamic"):
+            self.assertEqual(
+                CHECKER["_gated_store_class"](
+                    consumer_dyn, start, 2,
+                    "*(u32 *)(r0 + 0xe0) = w1", 99),
+                ("reject-unresolved",))
+        with self.subTest(offset="resolved-disjoint"):
+            self.assertEqual(
+                CHECKER["_gated_store_class"](
+                    consumer, start, 2, "*(u32 *)(r0 + 0x40) = w1", 99),
+                ("skip",))
+
+    def test_may_hold_owned_result_rows_map_aware(self):
+        """Copied/spilled/joined START results may hold owned.
+
+        Lookup results inherit may-hold-owned through copies
+        and spills unless the map is proven clean: START and
+        unresolved/diluted results refuse; proven non-START
+        results stay clean.
+        """
+        consumer = consumer_of(
+            "85 00 00 00 01 00 00 00 call 0x1",
+            "r6 = r0",
+            "r0 = 0x0",
+            "exit",
+        )
+        with self.subTest(shape="copied-START"):
+            facts = {0: {"r1": ("map", "START")},
+                     1: {"r0": ("result", 0)}}
+            self.assertTrue(
+                CHECKER["_may_hold_owned"](consumer, facts, "r6", 2, None))
+        spilled = consumer_of(
+            "85 00 00 00 01 00 00 00 call 0x1",
+            "*(u64 *)(r10 - 0x8) = r0",
+            "r6 = *(u64 *)(r10 - 0x8)",
+            "r0 = 0x0",
+            "exit",
+        )
+        with self.subTest(shape="spilled-START"):
+            facts = {0: {"r1": ("map", "START")},
+                     1: {"r0": ("result", 0)}}
+            self.assertTrue(
+                CHECKER["_may_hold_owned"](spilled, facts, "r6", 3, None))
+        with self.subTest(shape="joined"):
+            facts = {2: {"r6": ("result", "map")}}
+            self.assertTrue(
+                CHECKER["_may_hold_owned"](consumer, facts, "r6", 2, None))
+        with self.subTest(shape="copied-clean"):
+            facts = {0: {"r1": ("map", "AUDIT")},
+                     1: {"r0": ("result", 0)}}
+            self.assertFalse(
+                CHECKER["_may_hold_owned"](consumer, facts, "r6", 2, None))
+
     def test_gated_store_cross_token_overlap_refuses(self):
         """A +0x100 overlap through another token refuses.
 

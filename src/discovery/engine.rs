@@ -19090,7 +19090,22 @@ impl Engine {
         now_ns: Option<u64>,
         owner: ProcessViewId,
     ) -> bool {
-        self.request_refresh_with(pid, now_ns, true, Some(owner), None)
+        self.request_refresh_consumed_for_matched(pid, now_ns, owner, 0)
+    }
+
+    /// A lifecycle-matched record's refresh: the matched owner plus the
+    /// record's kernel hook clock. The waiter proof checks the exact
+    /// owner (never a same-pid sibling) and always runs the exit-order
+    /// check. A zero hook is unknown, never proof.
+    fn request_refresh_consumed_for_matched(
+        &mut self,
+        pid: u32,
+        now_ns: Option<u64>,
+        owner: ProcessViewId,
+        hook_ts_ns: u64,
+    ) -> bool {
+        let hook = (hook_ts_ns != 0).then_some(hook_ts_ns);
+        self.request_refresh_with(pid, now_ns, true, Some(owner), hook)
     }
 
     fn request_refresh_with(
@@ -19107,7 +19122,7 @@ impl Engine {
         // accepts cost no liveness read.
         let waiter_proof = (self.refresh_queue.get(&pid).is_none()
             && self.refresh_queue.len() >= MAX_PENDING_REFRESH)
-            .then(|| self.waiter_proof(pid, record_hook_ts_ns));
+            .then(|| self.waiter_proof(pid, owner, record_hook_ts_ns));
         match self.refresh_queue.request(
             pid,
             now_ns,
@@ -19140,7 +19155,7 @@ impl Engine {
                 // service pass — is dropped work: count it as v0.7.1 did
                 // (truncation, the newcomer's dropped age, the live-loss
                 // row), never as unfinished (run-path audit R2).
-                if consumed && !self.refused_refresh_retryable(pid, record_hook_ts_ns) {
+                if consumed && !self.refused_refresh_retryable(pid, owner, record_hook_ts_ns) {
                     self.discovery_truncated = self.discovery_truncated.saturating_add(1);
                     // Diff-first arrivals retain their known dropped age.
                     let seen = self.newcomer_first_seen.get(&pid).copied().flatten();
@@ -19213,6 +19228,7 @@ impl Engine {
     fn waiter_proof(
         &self,
         pid: u32,
+        _owner: Option<ProcessViewId>,
         record_hook_ts_ns: Option<u64>,
     ) -> crate::discovery::refresh_queue::WaiterProof {
         use crate::discovery::refresh_queue::WaiterProof;
@@ -19240,9 +19256,14 @@ impl Engine {
     /// pass without a fresh record: some later service pass must run (not
     /// the collected finish), and the member must still be reachable —
     /// a live waiter proof. Fail-closed: anything else is dropped work.
-    fn refused_refresh_retryable(&self, pid: u32, record_hook_ts_ns: Option<u64>) -> bool {
+    fn refused_refresh_retryable(
+        &self,
+        pid: u32,
+        owner: Option<ProcessViewId>,
+        record_hook_ts_ns: Option<u64>,
+    ) -> bool {
         self.collected_finish_actions.is_none()
-            && self.waiter_proof(pid, record_hook_ts_ns).is_live()
+            && self.waiter_proof(pid, owner, record_hook_ts_ns).is_live()
     }
 
     fn clear_refresh_for_view(&mut self, view: ProcessViewId, pid: u32) {
@@ -33113,10 +33134,11 @@ impl Engine {
                 if let Some(admission) = self.admitted_cgroup_views.get_mut(&view) {
                     admission.closed_ns = None;
                 }
-                let accepted = self.request_refresh_consumed_for_view(
+                let accepted = self.request_refresh_consumed_for_matched(
                     pid,
                     crate::attach::monotonic_ns(),
                     view,
+                    record.hook_ts_ns,
                 );
                 if record.kind == DISCOVERY_KIND_EXEC {
                     if accepted {

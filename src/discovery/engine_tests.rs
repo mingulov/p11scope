@@ -60383,6 +60383,261 @@ fn relief_matched_exec_of_a_dead_view_files_loss() {
     );
 }
 
+/// A live process with mixed-generation retained views: the first
+/// names the dead original generation (scripted pin), the second the
+/// live successor (real pin), both under one pid. Models pid reuse
+/// without recycling real pids.
+fn mixed_generation_views() -> (ParkedSleep, ProcessView, ProcessView) {
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let dead = crate::process::reused_process_view_for_test(ProcessViewId(6_011), pid).unwrap();
+    assert!(
+        !dead.still_the_same(),
+        "fixture precondition: the original view is dead"
+    );
+    let live = ProcessView::open(ProcessViewId(6_012), pid).unwrap();
+    assert!(
+        live.still_the_same(),
+        "fixture precondition: the successor view is live"
+    );
+    (child, dead, live)
+}
+
+/// Killing twin: a refresh owned by the dead original is not rescued
+/// by its live successor sibling — the exact owner is pin-checked, so
+/// the refusal files the R2 loss (victimless queue).
+#[test]
+fn mixed_dead_owner_is_not_rescued_by_live_sibling() {
+    let (mut engine, _proc) = r2_full_queue_engine(Scope::System);
+    let (child, dead, live) = mixed_generation_views();
+    let pid = live.pid();
+    engine.views.push(dead);
+    engine.views.push(live);
+    let accepted = engine.request_refresh_consumed_for_view(pid, Some(4_000_000), ProcessViewId(6_011));
+    child.close();
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// Killing twin: same, with relief victims available — relief skips
+/// the dead owner (the victim stays queued) and the loss files.
+#[test]
+fn mixed_dead_owner_skips_relief_despite_victims() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let (child, dead, live) = mixed_generation_views();
+    let pid = live.pid();
+    engine.views.push(dead);
+    engine.views.push(live);
+    let victim = FAKE_PID_FLOOR;
+    let accepted = engine.request_refresh_consumed_for_view(pid, Some(4_000_000), ProcessViewId(6_011));
+    child.close();
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&victim),
+        "relief skipped the dead owner: the victim stays queued"
+    );
+}
+
+/// Killing twin: a viewless record ordered before the old generation's
+/// exit is not rescued by a live same-pid view — the exit-order check
+/// runs alongside view liveness, so the refusal files the R2 loss
+/// (victimless queue).
+#[test]
+fn mixed_viewless_hook_ordered_loss_despite_live_sibling() {
+    let (mut engine, _proc) = r2_full_queue_engine(Scope::System);
+    let (child, dead, live) = mixed_generation_views();
+    let pid = live.pid();
+    engine.views.push(dead);
+    engine.views.push(live);
+    engine.all_leader_exit_events.insert((pid, 6_000));
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
+    child.close();
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// Killing twin: same, with relief victims available — relief skips
+/// the ordered-dead record (the victim stays queued).
+#[test]
+fn mixed_viewless_hook_ordered_skips_relief_despite_victims() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let (child, dead, live) = mixed_generation_views();
+    let pid = live.pid();
+    engine.views.push(dead);
+    engine.views.push(live);
+    let victim = FAKE_PID_FLOOR;
+    engine.all_leader_exit_events.insert((pid, 6_000));
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
+    child.close();
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&victim),
+        "relief skipped the ordered-dead record: the victim stays queued"
+    );
+}
+
+/// Healthy twin: the live successor owner still relieves even beside
+/// a recorded exit for the pid — a pin-live exact owner wins over a
+/// contradictory exit (the exit cannot belong to the live generation).
+#[test]
+fn mixed_live_owner_with_proving_exit_still_admits() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let (child, dead, live) = mixed_generation_views();
+    let pid = live.pid();
+    engine.views.push(dead);
+    engine.views.push(live);
+    let victim = FAKE_PID_FLOOR;
+    engine.all_leader_exit_events.insert((pid, 6_000));
+    let accepted =
+        engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), ProcessViewId(6_012), 5_000);
+    child.close();
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: true,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![],
+        }
+    );
+    assert!(
+        !engine.refresh_queue.contains_key(&victim),
+        "relief admitted the live owner's refresh"
+    );
+}
+
+/// Healthy twin: a viewless record the exit does not order (hook past
+/// the exit) still relieves beside mixed views.
+#[test]
+fn mixed_viewless_unordered_still_admits() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let (child, dead, live) = mixed_generation_views();
+    let pid = live.pid();
+    engine.views.push(dead);
+    engine.views.push(live);
+    engine.all_leader_exit_events.insert((pid, 6_000));
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 7_000);
+    child.close();
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: true,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![],
+        }
+    );
+}
+
+/// Healthy twin: same, victimless — the unordered record defers as
+/// unfinished work.
+#[test]
+fn mixed_viewless_unordered_defers_without_victim() {
+    let (mut engine, _proc) = r2_full_queue_engine(Scope::System);
+    let (child, dead, live) = mixed_generation_views();
+    let pid = live.pid();
+    engine.views.push(dead);
+    engine.views.push(live);
+    engine.all_leader_exit_events.insert((pid, 6_000));
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 7_000);
+    child.close();
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![R2_UNFINISHED.to_string()],
+        }
+    );
+}
+
+/// A missing owner degrades to the pid-wide proof: ordered before an
+/// exit it files loss; unordered it relieves like any live pid.
+#[test]
+fn mixed_missing_owner_falls_back_to_pid_proof() {
+    for (hook, loss) in [(5_000u64, true), (7_000u64, false)] {
+        let (mut engine, _proc) = relief_full_queue_engine();
+        let (child, dead, live) = mixed_generation_views();
+        let pid = live.pid();
+        engine.views.push(dead);
+        engine.views.push(live);
+        engine.all_leader_exit_events.insert((pid, 6_000));
+        let accepted = engine.request_refresh_consumed_for_matched(
+            pid,
+            Some(4_000_000),
+            ProcessViewId(9_999),
+            hook,
+        );
+        child.close();
+        let expected = if loss {
+            R2Refusal {
+                accepted: false,
+                truncated: 1,
+                dropped: 0,
+                dropped_unknown: 1,
+                max_dropped_age_ms: None,
+                refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+            }
+        } else {
+            R2Refusal {
+                accepted: true,
+                truncated: 0,
+                dropped: 0,
+                dropped_unknown: 0,
+                max_dropped_age_ms: None,
+                refresh_rows: vec![],
+            }
+        };
+        assert_eq!(r2_refusal(&engine, accepted), expected, "hook {hook}");
+    }
+}
+
 /// An engine past a matched exit, ready for a reuse refusal: a live
 /// view admitted with a cgroup admission, a matched leader exit
 /// dispatched through the real funnel (closing the admission and

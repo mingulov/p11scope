@@ -161,6 +161,11 @@ def write_fake_privileged_libtest(path, runner_source, extra=(), missing=()):
     names = list(dict.fromkeys(names))
     dropped = set(missing)
     names = [name for name in names if name not in dropped]
+    # A real binary carries exactly one feature alternative; the fake
+    # models a default build (the first curated alternative) unless a
+    # twin overrides the shape through extra/missing.
+    alts = shell_array(runner_source, "ALTERNATIVE_TESTS")
+    names = [name for name in names if name not in set(alts[1:])]
     for name in extra:
         if name not in names:
             names.append(name)
@@ -394,10 +399,12 @@ def run_privileged_runner_with_fake_binary(temp, runner_source, selector, mode, 
     }
 
 
-def run_list_with_fake_binary(temp, runner_source, fake_tools=None):
+def run_list_with_fake_binary(temp, runner_source, fake_tools=None,
+                              binary_extra=(), binary_missing=()):
     root, script, fakebin = privileged_runner_mirror(temp, runner_source)
     libtest = temp / "libtest-fake"
-    write_fake_privileged_libtest(libtest, runner_source)
+    write_fake_privileged_libtest(libtest, runner_source, extra=binary_extra,
+                                  missing=binary_missing)
     for tool, fail_on in dict(fake_tools or {}).items():
         write_failing_tool_fake(fakebin, tool, fail_on)
     env = dict(os.environ)
@@ -1901,12 +1908,12 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertIn("pre-registry empty-list window", outcome["run"].stdout)
     def test_list_refuses_a_failing_membership_probe(self):
         alts = shell_array(self.source, "ALTERNATIVE_TESTS")
-        self.assertTrue(alts)
+        self.assertTrue(len(alts) >= 2)
         with tempfile.TemporaryDirectory() as temporary:
             healthy = run_list_with_fake_binary(Path(temporary), self.source)
             self.assertEqual(healthy["run"].returncode, 0, healthy["run"].stderr)
-            for alt in alts:
-                self.assertIn(alt, healthy["run"].stdout)
+            self.assertIn(alts[0], healthy["run"].stdout)
+            self.assertNotIn(alts[1], healthy["run"].stdout)
         # In --list mode the alternative probes run before the curation
         # footer, so the first sort call is the first membership probe.
         with tempfile.TemporaryDirectory() as temporary:
@@ -1955,6 +1962,64 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertIn("membership probe failed", outcome["run"].stderr)
             self.assertIn(alts[0], outcome["run"].stderr)
             self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_run_refuses_a_both_present_alternative_pair(self):
+        alts = shell_array(self.source, "ALTERNATIVE_TESTS")
+        self.assertTrue(len(alts) >= 2)
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                binary_extra=(alts[1],))
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("curation refused", outcome["run"].stderr)
+            self.assertIn(f"{len(alts)} of {len(alts)} feature alternatives present",
+                          outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_list_refuses_a_both_present_alternative_pair(self):
+        alts = shell_array(self.source, "ALTERNATIVE_TESTS")
+        self.assertTrue(len(alts) >= 2)
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_list_with_fake_binary(
+                Path(temporary), self.source, binary_extra=(alts[1],))
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("curation refused", outcome["run"].stderr)
+            self.assertIn(f"{len(alts)} of {len(alts)} feature alternatives present",
+                          outcome["run"].stderr)
+            self.assertNotIn("verify: curation matches", outcome["run"].stdout)
+    def test_run_refuses_a_zero_present_alternative_pair(self):
+        alts = shell_array(self.source, "ALTERNATIVE_TESTS")
+        self.assertTrue(len(alts) >= 2)
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                binary_missing=(alts[0],))
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("curation refused", outcome["run"].stderr)
+            self.assertIn(f"0 of {len(alts)} feature alternatives present",
+                          outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_run_omits_a_proven_absent_alternative(self):
+        alts = shell_array(self.source, "ALTERNATIVE_TESTS")
+        self.assertTrue(len(alts) >= 2)
+        anchor = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, [alts[1], anchor], "pass")
+            self.assertEqual(outcome["run"].returncode, 0,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertNotIn(alts[1], outcome["selection"])
+            self.assertIn(anchor, outcome["selection"])
+    def test_fake_libtest_rejects_an_unknown_exact_selector(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            libtest = Path(temporary) / "libtest-fake"
+            write_fake_privileged_libtest(libtest, self.source)
+            result = subprocess.run(
+                [str(libtest), "--exact",
+                 "attach::tests::not_a_curated_cell", "--ignored"],
+                capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("1 passed; 0 failed", result.stdout)
     def test_run_refuses_a_failing_probe_temp_file(self):
         alts = shell_array(self.source, "ALTERNATIVE_TESTS")
         self.assertTrue(alts)

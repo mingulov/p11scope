@@ -218,6 +218,10 @@ jobs:
           sha256sum "$RUNNER_TEMP/old-bin/p11scope" | tee "$RUNNER_TEMP/old-bin/official-v071.sha256"
           "$RUNNER_TEMP/old-bin/p11scope" --version
           "$RUNNER_TEMP/new-bin/p11scope" --version
+      - name: Extract v0.7.1 schema file set
+        run: |
+          set -euo pipefail
+          ./scripts/extract-era-schema-dir.sh v0.7.1 "$RUNNER_TEMP/v071-schema"
       - name: Gate 6 report compat
         run: |
           set -euo pipefail
@@ -227,7 +231,10 @@ jobs:
             --old-binary "$RUNNER_TEMP/old-bin/p11scope" \
             --new-binary "$RUNNER_TEMP/new-bin/p11scope" \
             --helper-binary "$RUNNER_TEMP/new-bin/p11scope-discover" \
-            --workdir "$RUNNER_TEMP/gate6"
+            --workdir "$RUNNER_TEMP/gate6" \
+            --new-inventory-schema docs/schema/inventory-v1.schema.json \
+            --old-schema-dir "$RUNNER_TEMP/v071-schema" \
+            --new-schema-dir docs/schema
       - name: Show Gate 6 result
         if: always()
         run: cat "$RUNNER_TEMP/gate6/gate6-result.json"

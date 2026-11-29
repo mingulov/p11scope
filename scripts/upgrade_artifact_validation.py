@@ -34,9 +34,27 @@ PROFILE_INPUT_NOTE = (
 )
 
 SCHEMA_ROOT = Path(__file__).resolve().parent.parent / "docs" / "schema"
-INVENTORY_SCHEMA_FILE = SCHEMA_ROOT / "inventory-v1.schema.json"
 DIFF_SCHEMA_FILE = SCHEMA_ROOT / "inventory-diff-v1.schema.json"
 CBOM_SCHEMA_FILE = SCHEMA_ROOT / "bom-1.6.schema.json"
+
+# Allowed inventory output vocabulary: a RUN INPUT, never a snapshot.
+# The gate sets it from --new-inventory-schema (the delivered
+# candidate-era schema file) before validating anything; unset means
+# no validation can run, so inventory_errors refuses instead of
+# passing. Versioned object-observation files stay tree-constant:
+# the artifact's own version selects them and both eras ship v1-v9.
+_INVENTORY_SCHEMA_INPUT: Path | None = None
+
+
+def set_inventory_schema_input(path) -> None:
+    """Bind the candidate-era inventory schema for this run."""
+    global _INVENTORY_SCHEMA_INPUT
+    _INVENTORY_SCHEMA_INPUT = Path(path)
+
+
+def inventory_schema_input() -> Path | None:
+    """The bound run-input schema, or None when unconfigured."""
+    return _INVENTORY_SCHEMA_INPUT
 
 CBOM_NUMERIC_PROPERTIES = (
     "p11scope:established_source_query",
@@ -363,7 +381,9 @@ def inventory_errors(document) -> list[str]:
     """Strict product-schema shape, versioned object observations, positive rule."""
     if not isinstance(document, dict):
         return [f"inventory root is {type_name(document)}, expected object"]
-    errors = product_schema_errors(document, INVENTORY_SCHEMA_FILE, "inventory")
+    if _INVENTORY_SCHEMA_INPUT is None:
+        return ["inventory schema input not configured: pass --new-inventory-schema"]
+    errors = product_schema_errors(document, _INVENTORY_SCHEMA_INPUT, "inventory")
     if not errors:
         errors.extend(object_observations_schema_errors(document.get("object_observations")))
     errors.extend(inventory_positive_errors(document))
@@ -596,15 +616,26 @@ def load_json(path: Path):
 
 def main(argv=None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    if len(args) != 2 or args[0] not in ("inventory", "diff"):
-        print("usage: upgrade_artifact_validation.py inventory|diff ARTIFACT.json", file=sys.stderr)
+    if args[:1] == ["inventory"] and len(args) == 3:
+        kind, artifact, schema = args
+    elif args[:1] == ["diff"] and len(args) == 2:
+        kind, artifact, schema = args[0], args[1], None
+    else:
+        print(
+            "usage: upgrade_artifact_validation.py inventory ARTIFACT.json SCHEMA.json | diff ARTIFACT.json",
+            file=sys.stderr,
+        )
         return 2
     try:
-        document = load_json(Path(args[1]))
+        document = load_json(Path(artifact))
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    errors = inventory_errors(document) if args[0] == "inventory" else diff_errors(document)
+    if kind == "inventory":
+        set_inventory_schema_input(schema)
+        errors = inventory_errors(document)
+    else:
+        errors = diff_errors(document)
     if errors:
         print(errors[0], file=sys.stderr)
         return 1

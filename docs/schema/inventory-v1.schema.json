@@ -405,6 +405,9 @@
             },
             "pair_prune_overflow": {
               "type": "integer"
+            },
+            "pair_fold_memory_overflow": {
+              "type": "integer"
             }
           },
           "additionalProperties": false,
@@ -2980,6 +2983,51 @@
           "unloaded_observed"
         ]
       }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "caller": {
+            "type": ["string", "null"]
+          },
+          "module": {
+            "type": ["string", "null"]
+          },
+          "pid": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          },
+          "subject": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "repeats": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "caller",
+          "module",
+          "pid",
+          "subject",
+          "reason",
+          "repeats"
+        ]
+      }
+    },
+    "notes_suppressed": {
+      "type": "integer",
+      "minimum": 0
     },
     "object_observations": {
       "type": "object",

@@ -1112,6 +1112,24 @@ class UpgradeGate6Harness:
         )
 
     @staticmethod
+    def write_schema_dirs(obs_names, old_dir, new_dir, old_schemas,
+                          new_schemas, old_profile, new_profile):
+        # Materialize delivered era dirs from the wiring doubles, so
+        # the real loaders (not mocks) can read them back.
+        for target, schemas, profile in (
+            (old_dir, old_schemas, old_profile),
+            (new_dir, new_schemas, new_profile),
+        ):
+            target = Path(target)
+            target.mkdir(parents=True, exist_ok=True)
+            payloads = list(schemas.values())
+            for index, name in enumerate(obs_names):
+                (target / Path(name).name).write_text(
+                    json.dumps(payloads[index]))
+            (target / "observed-profile-v3.schema.json").write_text(
+                json.dumps(profile))
+
+    @staticmethod
     def profile_schemas():
         # Wiring doubles only (explicitly open): strict shape is proven by
         # validator-level tests and the live gate on real schemas.
@@ -1363,6 +1381,10 @@ class UpgradeGate6Harness:
         old_ledger_spec=None,
         new_ledger_spec=None,
         bad_schema_path=False,
+        new_inventory_schema=None,
+        old_schema_dir=None,
+        new_schema_dir=None,
+        real_schema_dirs=False,
     ):
         gate6 = self.gate6
         old_doc = copy.deepcopy(old_doc) if old_doc is not None else self.good_old_doc()
@@ -1376,7 +1398,23 @@ class UpgradeGate6Harness:
             if not missing_old_binary:
                 write_executable(old_binary, "#!/bin/sh\nexit 2\n")
             write_executable(new_binary, "#!/bin/sh\nexit 2\n")
-            args = types.SimpleNamespace(old_binary=old_binary, new_binary=new_binary)
+            if new_inventory_schema is None:
+                new_inventory_schema = (
+                    ROOT / "docs/schema/inventory-v1.schema.json"
+                )
+            if bad_schema_path:
+                new_inventory_schema = base / "missing-schema.json"
+            if old_schema_dir is None:
+                old_schema_dir = base / "old-schema"
+            if new_schema_dir is None:
+                new_schema_dir = base / "new-schema"
+            args = types.SimpleNamespace(
+                old_binary=old_binary,
+                new_binary=new_binary,
+                new_inventory_schema=new_inventory_schema,
+                old_schema_dir=old_schema_dir,
+                new_schema_dir=new_schema_dir,
+            )
             result = gate6.initial_result()
             old_schemas, new_schemas = self.object_schema_sets(
                 old_live=object_old_live, new_live=object_new_live
@@ -1384,6 +1422,11 @@ class UpgradeGate6Harness:
             old_profile, new_profile = self.profile_schemas()
             if profile_schema_mutator:
                 old_profile, new_profile = profile_schema_mutator(old_profile, new_profile)
+            if real_schema_dirs:
+                self.write_schema_dirs(
+                    gate6.object_observation_schema_names(),
+                    old_schema_dir, new_schema_dir, old_schemas,
+                    new_schemas, old_profile, new_profile)
 
             def fake_generate(binary, output, module):
                 del module
@@ -1435,27 +1478,24 @@ class UpgradeGate6Harness:
                 mock.patch.object(gate6, "generate_scan_report", side_effect=fake_generate),
                 mock.patch.object(gate6, "generate_manifest", return_value=""),
                 mock.patch.object(gate6, "run", side_effect=fake_run),
-                mock.patch.object(
-                    gate6,
-                    "load_object_observation_schemas",
-                    return_value=(old_schemas, new_schemas),
-                ),
-                mock.patch.object(
-                    gate6,
-                    "load_profile_schemas",
-                    return_value=(old_profile, new_profile),
-                ),
                 mock.patch.object(gate6, "PROFILE_FIXTURE", fixture_path),
             ]
+            if not real_schema_dirs:
+                patches.extend([
+                    mock.patch.object(
+                        gate6,
+                        "load_object_observation_schemas",
+                        return_value=(old_schemas, new_schemas),
+                    ),
+                    mock.patch.object(
+                        gate6,
+                        "load_profile_schemas",
+                        return_value=(old_profile, new_profile),
+                    ),
+                ])
             if not verify_pins:
                 patches.append(
                     mock.patch.object(gate6, "verify_artifact_pin", return_value="")
-                )
-            if bad_schema_path:
-                patches.append(
-                    mock.patch.object(
-                        gate6, "INVENTORY_SCHEMA_PATH",
-                        base / "missing-schema.json")
                 )
             with contextlib.ExitStack() as stack:
                 for patcher in patches:
@@ -1940,6 +1980,13 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
     def setUpClass(cls):
         cls.validation = load_artifact_validation()
 
+    def setUp(self):
+        # Every test rebinds the run input: gate runs in other classes
+        # rebind the shared module global, so per-class binding would
+        # be order-dependent.
+        self.validation.set_inventory_schema_input(
+            ROOT / "docs/schema/inventory-v1.schema.json")
+
     def test_inventory_validator_accepts_substantive_typed_document(self):
         self.assertEqual(self.validation.inventory_errors(substantive_inventory()), [])
 
@@ -1976,6 +2023,20 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
         errors = self.validation.inventory_errors(document)
         self.assertTrue(
             any("not_a_key" in error for error in errors), errors)
+
+    def test_inventory_errors_refuses_when_unconfigured(self):
+        # Fail closed with no run input: unconfigured validation
+        # refuses, it never falls back to a snapshot. White-box on
+        # the module global (there is deliberately no unsetter).
+        module = self.validation
+        saved = module._INVENTORY_SCHEMA_INPUT
+        self.addCleanup(
+            setattr, module, "_INVENTORY_SCHEMA_INPUT", saved)
+        module._INVENTORY_SCHEMA_INPUT = None
+        self.assertEqual(
+            module.inventory_errors(substantive_inventory()),
+            ["inventory schema input not configured: pass "
+             "--new-inventory-schema"])
 
     def test_inventory_validator_rejects_schema_only_document_typed_exactly(self):
         errors = self.validation.inventory_errors({"schema": "p11scope/inventory/v1"})
@@ -2113,6 +2174,17 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
             self.validation.cbom_inventory_errors(bad_dependency, source),
             ["cbom schema: $.dependencies[0].ref: is integer, expected string"],
         )
+
+    def test_diff_validator_accepts_candidate_snapshot_key(self):
+        # c11-era diff vocabulary in the real producer shape: the
+        # before/after snapshots carry gap_links_dropped (0 in live
+        # output; always emitted by the candidate renderer).
+        before = substantive_inventory()
+        after = substantive_inventory()
+        document = valid_diff_document(before, after)
+        document["before"]["gap_links_dropped"] = 0
+        document["after"]["gap_links_dropped"] = 1
+        self.assertEqual(self.validation.diff_errors(document, before, after), [])
 
     def test_diff_validator_requires_ten_field_typed_document_and_consistency(self):
         before = substantive_inventory()
@@ -2548,9 +2620,21 @@ class UpgradeTagSchemaMatrixTests(unittest.TestCase):
     def setUpClass(cls):
         cls.gate6 = load_gate6()
         cls.validation = load_artifact_validation()
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
+        cls.v071_dir = Path(cls._tmp.name) / "v071"
+        completed = subprocess.run(
+            [str(ROOT / "scripts/extract-era-schema-dir.sh"),
+             "v0.7.1", str(cls.v071_dir)],
+            capture_output=True, text=True, timeout=60)
+        if completed.returncode != 0:
+            raise AssertionError(
+                f"era extract failed: {completed.stderr}")
+        cls.tree_schema_dir = ROOT / "docs/schema"
 
     def test_fixture_passes_tag_schema(self):
-        old_prof, _ = self.gate6.load_profile_schemas()
+        old_prof, _ = self.gate6.load_profile_schemas(
+            self.v071_dir, self.tree_schema_dir)
         document = json.loads(self.gate6.PROFILE_FIXTURE.read_text())
         errors = self.validation.json_schema.validate(
             document, old_prof,
@@ -2560,7 +2644,8 @@ class UpgradeTagSchemaMatrixTests(unittest.TestCase):
         self.assertEqual(errors, [])
 
     def test_tag_schema_refuses_wrongid_missing(self):
-        old_prof, _ = self.gate6.load_profile_schemas()
+        old_prof, _ = self.gate6.load_profile_schemas(
+            self.v071_dir, self.tree_schema_dir)
         validate = self.validation.json_schema.validate
         tag_path = Path("v0.7.1:docs/schema/observed-profile-v3.schema.json")
         document = json.loads(self.gate6.PROFILE_FIXTURE.read_text())
@@ -2572,7 +2657,8 @@ class UpgradeTagSchemaMatrixTests(unittest.TestCase):
         self.assertTrue(validate(missing, old_prof, tag_path, strict=False))
 
     def test_head_schema_expected_failure_shape(self):
-        _, new_prof = self.gate6.load_profile_schemas()
+        _, new_prof = self.gate6.load_profile_schemas(
+            self.v071_dir, self.tree_schema_dir)
         document = json.loads(self.gate6.PROFILE_FIXTURE.read_text())
         errors = self.validation.json_schema.validate(
             document, new_prof,
@@ -2601,7 +2687,8 @@ class UpgradeTagSchemaMatrixTests(unittest.TestCase):
         )
 
     def test_head_schema_refuses_wrongid_missing(self):
-        _, new_prof = self.gate6.load_profile_schemas()
+        _, new_prof = self.gate6.load_profile_schemas(
+            self.v071_dir, self.tree_schema_dir)
         validate = self.validation.json_schema.validate
         head_path = Path("docs/schema/observed-profile-v3.schema.json")
         document = json.loads(self.gate6.PROFILE_FIXTURE.read_text())
@@ -4325,10 +4412,30 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
     def test_run_gate_reads_schema_dirs_unmocked(self):
         # End-to-end wiring: with the schema-loader mocks off, run_gate
         # reads the delivered era dirs and the positive flow passes
-        # (B2/B3 legs consume real files, git-less).
+        # (B2/B3 legs consume real files, git-less). The run records
+        # every schema input with its digest.
         code, result = self.harness.execute(real_schema_dirs=True)
         self.assertEqual(code, 0)
         self.assertEqual(result["status"], "pass")
+        inputs = result["notes"]["schema_inputs"]
+        shipped = ROOT / "docs/schema/inventory-v1.schema.json"
+        self.assertEqual(
+            inputs["new_inventory_schema"]["path"], str(shipped))
+        self.assertEqual(
+            inputs["new_inventory_schema"]["sha256"],
+            hashlib.sha256(shipped.read_bytes()).hexdigest())
+        era_names = {
+            "observed-profile-v3.schema.json",
+            "inventory-v1-object-observations.schema.json",
+            "inventory-v1-object-observations-v2.schema.json",
+            "inventory-v1-object-observations-v3.schema.json",
+            "inventory-v1-object-observations-v4.schema.json",
+            "inventory-v1-object-observations-v5.schema.json",
+        }
+        self.assertEqual(
+            set(inputs["old_schema_dir"]["files"]), era_names)
+        self.assertEqual(
+            set(inputs["new_schema_dir"]["files"]), era_names)
 
     def test_run_gate_b1_vocab_removed_fires(self):
         prefix = "modules[0].unbound_use.reasons"

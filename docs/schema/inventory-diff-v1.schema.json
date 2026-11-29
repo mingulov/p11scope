@@ -2430,6 +2430,9 @@
         },
         "suppressed_gaps": {
           "type": "integer"
+        },
+        "gap_links_dropped": {
+          "type": "integer"
         }
       },
       "additionalProperties": false,
@@ -4430,6 +4433,9 @@
           "const": "unknown"
         },
         "suppressed_gaps": {
+          "type": "integer"
+        },
+        "gap_links_dropped": {
           "type": "integer"
         }
       },

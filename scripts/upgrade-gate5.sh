@@ -235,8 +235,8 @@ installed_version() {
 }
 
 validate_inventory_report() {
-  validator="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/upgrade_artifact_validation.py" || return 1
-  python3 "$validator" inventory "$1" 2>&1
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || return 1
+  python3 "$script_dir/upgrade_artifact_validation.py" inventory "$1" "$script_dir/../docs/schema/inventory-v1.schema.json" 2>&1
 }
 
 install_old() {

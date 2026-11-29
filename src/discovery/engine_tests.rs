@@ -104022,7 +104022,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            110092,
+            110592,
             22,
             "std::process::Command::new(sh)",
             "owned_tree_watch_exec_restarts_the_backoff_streak",
@@ -104222,7 +104222,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            67702,
+            68202,
             9,
             "std::process::Command::new(sleep)",
             "peer_census_alignment_respawns_a_mismatched_peer",
@@ -104371,7 +104371,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     // instead of passing green-to-green. Update deliberately with each
     // conversion (bare→guarded moves one unit from the exemption list
     // to the guarded count).
-    assert_eq!(guarded_total, 224, "guarded constructor occurrences");
+    assert_eq!(guarded_total, 230, "guarded constructor occurrences");
     assert_eq!(other, 53, "Other (allowlisted literal) occurrences");
     assert_eq!(waited, 4, "inline-waited occurrences");
     assert_eq!(
@@ -104380,25 +104380,25 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
             ("src/discovery/engine_tests.rs".to_string(), 24028),
             ("src/discovery/engine_tests.rs".to_string(), 34052),
             ("src/discovery/engine_tests.rs".to_string(), 34070),
-            ("src/discovery/engine_tests.rs".to_string(), 78104),
-            ("src/discovery/engine_tests.rs".to_string(), 78577),
-            ("src/discovery/engine_tests.rs".to_string(), 78668),
-            ("src/discovery/engine_tests.rs".to_string(), 78848),
-            ("src/discovery/engine_tests.rs".to_string(), 79171),
-            ("src/discovery/engine_tests.rs".to_string(), 79205),
-            ("src/discovery/engine_tests.rs".to_string(), 79560),
-            ("src/discovery/engine_tests.rs".to_string(), 79872),
-            ("src/discovery/engine_tests.rs".to_string(), 79958),
-            ("src/discovery/engine_tests.rs".to_string(), 80032),
-            ("src/discovery/engine_tests.rs".to_string(), 80066),
-            ("src/discovery/engine_tests.rs".to_string(), 80197),
-            ("src/discovery/engine_tests.rs".to_string(), 80891),
-            ("src/discovery/engine_tests.rs".to_string(), 81245),
-            ("src/discovery/engine_tests.rs".to_string(), 81807),
-            ("src/discovery/engine_tests.rs".to_string(), 82063),
-            ("src/discovery/engine_tests.rs".to_string(), 82615),
-            ("src/discovery/engine_tests.rs".to_string(), 83306),
-            ("src/discovery/engine_tests.rs".to_string(), 84460),
+            ("src/discovery/engine_tests.rs".to_string(), 78604),
+            ("src/discovery/engine_tests.rs".to_string(), 79077),
+            ("src/discovery/engine_tests.rs".to_string(), 79168),
+            ("src/discovery/engine_tests.rs".to_string(), 79348),
+            ("src/discovery/engine_tests.rs".to_string(), 79671),
+            ("src/discovery/engine_tests.rs".to_string(), 79705),
+            ("src/discovery/engine_tests.rs".to_string(), 80060),
+            ("src/discovery/engine_tests.rs".to_string(), 80372),
+            ("src/discovery/engine_tests.rs".to_string(), 80458),
+            ("src/discovery/engine_tests.rs".to_string(), 80532),
+            ("src/discovery/engine_tests.rs".to_string(), 80566),
+            ("src/discovery/engine_tests.rs".to_string(), 80697),
+            ("src/discovery/engine_tests.rs".to_string(), 81391),
+            ("src/discovery/engine_tests.rs".to_string(), 81745),
+            ("src/discovery/engine_tests.rs".to_string(), 82307),
+            ("src/discovery/engine_tests.rs".to_string(), 82563),
+            ("src/discovery/engine_tests.rs".to_string(), 83115),
+            ("src/discovery/engine_tests.rs".to_string(), 83806),
+            ("src/discovery/engine_tests.rs".to_string(), 84960),
         ],
         "unexpected received-transfer set: {received:?}"
     );

@@ -14069,7 +14069,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["Since: new in v0.7.2. Planned fix: 0.8.0."],
         evidence: "KI-30 retire window",
     },
-    // docs/known-limitations.md:345-345 [anchor]
+    // docs/known-limitations.md:362-362 [anchor]
     KeyopsUnitRow {
         id: "kl-ki31#u00",
         class: "K",
@@ -14082,7 +14082,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["<a id=\"ki-31\"></a>"],
         evidence: "KI-31 churn-attach zero calls",
     },
-    // docs/known-limitations.md:346-346 [head]
+    // docs/known-limitations.md:363-363 [head]
     KeyopsUnitRow {
         id: "kl-ki31#u01",
         class: "K",
@@ -14095,7 +14095,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["### KI-31: Captures under provider-file churn can show zero calls"],
         evidence: "KI-31 churn-attach zero calls",
     },
-    // docs/known-limitations.md:348-352 [para]
+    // docs/known-limitations.md:365-371 [para]
     KeyopsUnitRow {
         id: "kl-ki31#u02",
         class: "K",
@@ -14106,11 +14106,11 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 2,
         parts: &[
-            "A `run` capture can show zero calls when its provider file is replaced or touched while the observer attaches: the file-changed retry stages an identity the next scan has already moved past, so the file is rejected as changed and the provider never attaches. v0.7.1 attached in 2 of 6 runs in the same shape.",
+            "A `run` capture can show zero calls when its provider file is replaced or touched while the observer attaches: the file-changed retry stages an identity the next scan has already moved past, so the file is rejected as changed and the provider never attaches. Zero-call outcomes occurred on v0.7.1 as well: 16 of 60 attached there against 31 of 60 on the measured v0.7.2 tip (same session, N=60 per arm), with longer stop holds at the tip.",
         ],
         evidence: "KI-31 churn-attach zero calls",
     },
-    // docs/known-limitations.md:354-355 [para]
+    // docs/known-limitations.md:373-373 [para]
     KeyopsUnitRow {
         id: "kl-ki31#u03",
         class: "K",
@@ -14120,9 +14120,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-32\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &[
-            "Since: new in v0.7.2 (v0.7.1 attached in 2 of 6 runs in the same shape). Planned fix: 0.8.0.",
-        ],
+        parts: &["Since: v0.7.1 behaves the same or worse. Planned fix: 0.8.0."],
         evidence: "KI-31 churn-attach zero calls",
     },
     // docs/known-limitations.md:357-357 [anchor]

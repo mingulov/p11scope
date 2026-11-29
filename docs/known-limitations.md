@@ -56,7 +56,7 @@ then lists the proxy as skipped and reads PARTIAL. To count every call,
 point the tool at the real provider instead of the proxy, for example
 `pkcs11-tool --module /usr/lib64/pkcs11/libsofthsm2.so`.
 
-Since: v0.7.1 in some runs. Planned fix: the first update after 0.7.2.
+Since: v0.7.1 in some runs. Planned fix: 0.8.0.
 
 <a id="ki-02"></a>
 ### KI-02: A wrapper module loaded at run time can show zero calls
@@ -100,7 +100,7 @@ A run whose function counts are exact can show no mechanism rows. HMAC
 used through `C_Sign` never gets a mechanism row. Function counts are not
 affected.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
+Since: v0.7.1 behaves the same or worse. Planned fix: 0.8.0.
 
 <a id="ki-06"></a>
 ### KI-06: `inventory --system` undercounts a slow, long-running caller
@@ -256,7 +256,7 @@ from the old one. A missed admission may then not add to the gap count, a
 provider can be refused for the new process, and a late record can be
 credited to the old process. Shorter captures and `run` are not affected.
 
-Since: unknown; this comes from code review. Planned fix: 0.8.0.
+Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 
 <a id="ki-21"></a>
 ### KI-21: Calls completed just before stop can be missing on a very busy host
@@ -264,7 +264,7 @@ Since: unknown; this comes from code review. Planned fix: 0.8.0.
 Found in code review, not reproduced live. If the final sweep at stop runs
 out of time, rows from that sweep can be left out without a gap.
 
-Since: unknown; this comes from code review. Planned fix: 0.8.0.
+Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 
 <a id="ki-22"></a>
 ### KI-22: Counters miss calls made while a probe is being attached
@@ -273,7 +273,7 @@ Found in code review, not reproduced live. Calls made between the moment
 a probe is attached and the moment its counter table is committed are not
 counted and not named. The window is short.
 
-Since: unknown; this comes from code review. Planned fix: 0.8.0.
+Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 
 <a id="ki-23"></a>
 ### KI-23: `--provider-info` can drop unreadable facts without naming them
@@ -365,11 +365,12 @@ Since: new in v0.7.2. Planned fix: 0.8.0.
 A `run` capture can show zero calls when its provider file is replaced
 or touched while the observer attaches: the file-changed retry stages
 an identity the next scan has already moved past, so the file is
-rejected as changed and the provider never attaches. v0.7.1 attached
-in 2 of 6 runs in the same shape.
+rejected as changed and the provider never attaches. Zero-call outcomes
+occurred on v0.7.1 as well: 16 of 60 attached there against 31 of 60 on
+the measured v0.7.2 tip (same session, N=60 per arm), with longer stop
+holds at the tip.
 
-Since: new in v0.7.2 (v0.7.1 attached in 2 of 6 runs in the same
-shape). Planned fix: 0.8.0.
+Since: v0.7.1 behaves the same or worse. Planned fix: 0.8.0.
 
 <a id="ki-32"></a>
 ### KI-32: `departed_callers` can read children+1
@@ -410,8 +411,7 @@ finishes a discovery check. The report can then show a `process exited mid-fligh
 Treat that shape as a reporting artifact when no provider rows are
 expected.
 
-Since: unknown; no provider call is lost in this shape. Planned fix:
-0.8.0.
+Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 
 <a id="ki-36"></a>
 ### KI-36: A stop can drop the last inventory calls without counting them

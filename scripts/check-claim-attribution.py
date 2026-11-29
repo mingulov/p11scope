@@ -22,7 +22,9 @@ Usage:
   python3 -I scripts/check-claim-attribution.py [--base v0.7.1] [--tip HEAD]
       [--data scripts/claim-attribution.json]
 Prints one JSON verdict document to stdout, a human summary to stderr,
-and exits 0 only when every row passes.
+and exits 0 only when every row passes. The table shape itself is
+validated first: a row with no commits, or a citation with no SHA or
+no symbols, is a typed error (exit 2), never a pass.
 """
 
 import json
@@ -154,6 +156,45 @@ def check_symbols(sha, symbols):
     return (ok, missing)
 
 
+def validate_schema(table):
+    """Fail-closed shape check: every row must carry evidence.
+
+    Returns a list of typed issue strings (empty when valid). A row with
+    no commits, or a citation with no SHA or no symbols, can never pass:
+    without this gate such rows would validate vacuously.
+    """
+    issues = []
+    if not isinstance(table, dict) or not isinstance(table.get("rows"), list):
+        return ["table: top-level {rows: [...]} object required"]
+    for pos, row in enumerate(table["rows"]):
+        where = f"row[{pos}]"
+        if not isinstance(row, dict):
+            issues.append(f"{where}: row object required")
+            continue
+        rid = row.get("id", "?")
+        for field in ("id", "site", "claim", "guard"):
+            if not isinstance(row.get(field), str) or not row[field].strip():
+                issues.append(f"{where} ({rid}): non-empty string field {field!r} required")
+        commits = row.get("commits")
+        if not isinstance(commits, list) or not commits:
+            issues.append(f"{where} ({rid}): non-empty commits array required")
+            continue
+        for cpos, cite in enumerate(commits):
+            cwhere = f"{where} ({rid}) commits[{cpos}]"
+            if not isinstance(cite, dict):
+                issues.append(f"{cwhere}: citation object required")
+                continue
+            sha = cite.get("sha", "")
+            if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]+", sha):
+                issues.append(f"{cwhere}: non-empty hex sha required")
+            symbols = cite.get("symbols")
+            if not isinstance(symbols, list) or not symbols or not all(
+                isinstance(s, str) and s.strip() for s in symbols
+            ):
+                issues.append(f"{cwhere}: non-empty symbols array of non-empty strings required")
+    return issues
+
+
 def main(argv):
     base, tip, data = DEFAULT_BASE, "HEAD", DEFAULT_DATA
     args = list(argv)
@@ -172,6 +213,13 @@ def main(argv):
         table = json.loads(data.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         print(json.dumps({"verdict": "error", "reason": f"cannot load table: {exc}"}))
+        return 2
+    schema_issues = validate_schema(table)
+    if schema_issues:
+        print(json.dumps({"verdict": "error", "reason": "table shape invalid",
+                          "issues": schema_issues}))
+        print(f"claim-attribution: table shape invalid ({len(schema_issues)} issues)",
+              file=sys.stderr)
         return 2
     try:
         registry = (ROOT / "tests" / "artifact_contracts.rs").read_text(encoding="utf-8")

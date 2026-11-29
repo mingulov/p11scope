@@ -19236,8 +19236,8 @@ impl Engine {
         record_hook_ts_ns: Option<u64>,
     ) -> crate::discovery::refresh_queue::WaiterProof {
         use crate::discovery::refresh_queue::WaiterProof;
-        let exit_proven = record_hook_ts_ns
-            .is_some_and(|hook| self.recorded_exit_at_or_after(pid, hook));
+        let exit_proven =
+            record_hook_ts_ns.is_some_and(|hook| self.recorded_exit_at_or_after(pid, hook));
         if let Some(id) = owner {
             match self.views.iter().find(|view| view.id() == id) {
                 Some(view) if view.still_the_same() => return WaiterProof::LiveView,

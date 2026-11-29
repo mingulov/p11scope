@@ -60412,7 +60412,8 @@ fn mixed_dead_owner_is_not_rescued_by_live_sibling() {
     let pid = live.pid();
     engine.views.push(dead);
     engine.views.push(live);
-    let accepted = engine.request_refresh_consumed_for_view(pid, Some(4_000_000), ProcessViewId(6_011));
+    let accepted =
+        engine.request_refresh_consumed_for_view(pid, Some(4_000_000), ProcessViewId(6_011));
     child.close();
     assert_eq!(
         r2_refusal(&engine, accepted),
@@ -60437,7 +60438,8 @@ fn mixed_dead_owner_skips_relief_despite_victims() {
     engine.views.push(dead);
     engine.views.push(live);
     let victim = FAKE_PID_FLOOR;
-    let accepted = engine.request_refresh_consumed_for_view(pid, Some(4_000_000), ProcessViewId(6_011));
+    let accepted =
+        engine.request_refresh_consumed_for_view(pid, Some(4_000_000), ProcessViewId(6_011));
     child.close();
     assert_eq!(
         r2_refusal(&engine, accepted),
@@ -60525,8 +60527,12 @@ fn mixed_live_owner_with_proving_exit_still_admits() {
     engine.views.push(live);
     let victim = FAKE_PID_FLOOR;
     engine.all_leader_exit_events.insert((pid, 6_000));
-    let accepted =
-        engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), ProcessViewId(6_012), 5_000);
+    let accepted = engine.request_refresh_consumed_for_matched(
+        pid,
+        Some(4_000_000),
+        ProcessViewId(6_012),
+        5_000,
+    );
     child.close();
     assert_eq!(
         r2_refusal(&engine, accepted),

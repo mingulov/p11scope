@@ -124,67 +124,32 @@ def _ready(fd):
 
 #: The argv token identifying the member-stop watchdog re-exec
 #: (`WATCHDOG_ARG` in src/attach/member_stop/watchdog.rs, pinned by the
-#: canary suite). Owned runs always carry exactly one such observer child
-#: once the run-tree hooks start; the census below allows it, nothing else.
+#: canary suite).
 MEMBER_STOP_WATCHDOG_ARGV_MARKER = '--p11scope-internal-member-stop-watchdog'
+#: The watchdog's argv[0]: the product re-execs through this literal path.
+MEMBER_STOP_WATCHDOG_ARGV0 = '/proc/self/exe'
 #: Bound for one /proc/PID/cmdline read: the watchdog carries four short
 #: arguments, so anything past this is not the known child.
 _CMDLINE_MAX_BYTES = 65536
 
 
-def _cmdline_argv(pid, deadline):
-    return _read(f'/proc/{pid}/cmdline', _CMDLINE_MAX_BYTES, deadline).split(b'\0')
-
-
-def _is_member_stop_watchdog(observer_pid, pid, deadline):
+def is_owned_watchdog_child(observer_pid, pid, workload_pid, deadline):
     """Whether pid is the observer's member-stop watchdog re-exec.
 
-    Identity is the parent link plus the exact argv token at argv[1],
-    where the product places it. Executable-device comparison is
-    deliberately not part of it: (dev, ino) identity of exec'd files
-    is not stable on every host the harness runs on, while the marker
-    plus the parent link already identifies the known re-exec. Any
-    unreadable record refuses.
+    Exact shape only: the direct-child link plus argv[0] `/proc/self/exe`,
+    the marker at argv[1], absolute cgroup paths, and the workload PID as
+    the exempt argument. Executable-device comparison is deliberately not
+    part of it: (dev, ino) identity of exec'd files is not stable on every
+    host the harness runs on. OSError and deadline expiry propagate like
+    every /proc reader; only a shape mismatch returns False.
     """
-    try:
-        argv = _cmdline_argv(pid, deadline)
-    except (OSError, CustodyError):
+    if _stat(pid, deadline)[2] != observer_pid:
         return False
-    if len(argv) < 2 or argv[1] != MEMBER_STOP_WATCHDOG_ARGV_MARKER.encode():
-        return False
-    try:
-        _, _, parent = _stat(pid, deadline)
-    except (OSError, CustodyError):
-        return False
-    return parent == observer_pid
-
-
-def owned_observer_allowed_children(observer_pid, workload_pid, workload_generation, deadline):
-    """The child set an owned observer census must find: the workload plus
-    at most one verified member-stop watchdog.
-
-    A pre-scan only: callers pass the result to Group.children for the
-    strict double census, which fails closed on any membership change in
-    between. An unverified extra, a second watchdog, or a workload
-    mismatch all collapse to the workload-only set, so the strict census
-    reports the precise refusal at its usual site.
-    """
-    found = {}
-    for pid in _children(observer_pid, _tasks(observer_pid, deadline), deadline):
-        generation, _, parent = _stat(pid, deadline)
-        if parent != observer_pid:
-            raise CustodyError('child parent changed')
-        found[pid] = generation
-    if found.get(workload_pid) != workload_generation:
-        return {workload_pid: workload_generation}
-    allowed = {workload_pid: workload_generation}
-    for pid, generation in found.items():
-        if pid == workload_pid:
-            continue
-        if len(allowed) != 1 or not _is_member_stop_watchdog(observer_pid, pid, deadline):
-            return {workload_pid: workload_generation}
-        allowed[pid] = generation
-    return allowed
+    argv = _read(f'/proc/{pid}/cmdline', _CMDLINE_MAX_BYTES, deadline).split(b'\0')
+    return (len(argv) == 6 and argv[0] == MEMBER_STOP_WATCHDOG_ARGV0.encode()
+            and argv[1] == MEMBER_STOP_WATCHDOG_ARGV_MARKER.encode()
+            and argv[2][:1] == b'/' and argv[3][:1] == b'/'
+            and argv[4] == str(workload_pid).encode())
 
 
 def read_generation(pid, deadline, tid=None):
@@ -443,6 +408,8 @@ class Custody:
         self.helper_depth = 0
         self.handlers = {}
         self.old_subreaper = None
+        self.owned_watchdog = None
+        self.owned_watchdog_sealed = False
 
     def _record_signal(self, number, frame):
         if self.cancelled is None:
@@ -512,6 +479,73 @@ class Custody:
         return self._pin(pid, generation, role=role, wait_owner=wait_owner,
                          origin='external', deadline=deadline if deadline is not None else time.monotonic() + 1)
 
+    def _retain_owned_watchdog(self, pid, generation, deadline):
+        """Bind a verified watchdog pid to a pidfd and retain it.
+
+        The generation double-read binds the descriptor to the censused
+        identity (a reuse between the census and the open refuses); the
+        descriptor then pins the exact process across every later census.
+        Callers guarantee this runs at most once per scope.
+        """
+        fd = os.pidfd_open(pid)
+        try:
+            if _ready(fd):
+                raise CustodyError('owned watchdog exited')
+            if _stat(pid, deadline)[0] != generation:
+                raise CustodyError('owned watchdog identity changed')
+        except BaseException:
+            os.close(fd)
+            raise
+        self.owned_watchdog = {'pid': pid, 'generation': generation, 'fd': fd}
+        self.owned_watchdog_sealed = True
+
+    def allow_owned_observer_children(self, observer_pid, workload_pid, workload_generation,
+                                      deadline):
+        """The child set an owned observer census must find: the workload plus
+        at most one verified member-stop watchdog, retained by pidfd.
+
+        The first call retains a fully verified watchdog (or seals the
+        degraded no-watchdog state); every later call revalidates it, so a
+        loss, exit, or identity drift after any earlier census refuses with
+        a typed reason instead of collapsing silently. A late-appearing
+        watchdog is never adopted. Anything unverified collapses to the
+        workload-only set, so the strict double census still reports the
+        precise refusal at its usual site.
+        """
+        self._require_active()
+        self.check_cancelled()
+        already_sealed = self.owned_watchdog_sealed
+        self.owned_watchdog_sealed = True
+        found = {}
+        for pid in _children(observer_pid, _tasks(observer_pid, deadline), deadline):
+            generation, _, parent = _stat(pid, deadline)
+            if parent != observer_pid:
+                raise CustodyError('child parent changed')
+            found[pid] = generation
+        if found.get(workload_pid) != workload_generation:
+            return {workload_pid: workload_generation}
+        retained = self.owned_watchdog
+        if retained is not None and retained['pid'] not in found:
+            raise CustodyError('owned watchdog lost')
+        extras = [pid for pid in found if pid != workload_pid]
+        if not extras:
+            return {workload_pid: workload_generation}
+        if len(extras) != 1:
+            return {workload_pid: workload_generation}
+        pid = extras[0]
+        if retained is not None:
+            if _ready(retained['fd']):
+                raise CustodyError('owned watchdog exited')
+            if not is_owned_watchdog_child(observer_pid, pid, workload_pid, deadline):
+                raise CustodyError('owned watchdog identity changed')
+            return {workload_pid: workload_generation, pid: found[pid]}
+        if already_sealed:
+            return {workload_pid: workload_generation}
+        if not is_owned_watchdog_child(observer_pid, pid, workload_pid, deadline):
+            return {workload_pid: workload_generation}
+        self._retain_owned_watchdog(pid, found[pid], deadline)
+        return {workload_pid: workload_generation, pid: found[pid]}
+
     def retain_observer_child(self, observer, pid, generation, deadline):
         """Retain this scope's live observer's sole child without taking its wait."""
         self._require_active()
@@ -530,11 +564,12 @@ class Custody:
             raise CustodyError('invalid observer child identity')
         if any(group.pid == pid for group in self.groups):
             raise CustodyError('group already retained')
-        allowed = owned_observer_allowed_children(parent.pid, pid, generation, deadline)
-        parent.children(deadline, allowed=allowed)
+        parent.children(deadline, allowed=self.allow_owned_observer_children(
+            parent.pid, pid, generation, deadline))
         group = self._pin(pid, generation, role='workload', wait_owner='observer',
                           origin='observer-child', deadline=deadline)
-        parent.children(deadline, allowed=allowed)
+        parent.children(deadline, allowed=self.allow_owned_observer_children(
+            parent.pid, pid, generation, deadline))
         if any(record[2] != parent.pid for record in group.snapshot(deadline).values()):
             raise CustodyError('observer child parent changed')
         group.observer_parent = observer
@@ -775,6 +810,13 @@ class Custody:
                 group._close()
             except BaseException as error:
                 errors.append(error)
+        if self.owned_watchdog is not None:
+            try:
+                os.close(self.owned_watchdog['fd'])
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                self.owned_watchdog = None
         self._restore(errors)
         if self.cancelled is not None:
             errors.append(Cancelled(f'coordinator received signal {self.cancelled}'))

@@ -57,6 +57,16 @@ def generation(pid):
     return int(Path(f'/proc/{pid}/stat').read_text().rsplit(') ', 1)[1].split()[19])
 
 
+def assert_refusal(message, action):
+    """The action must refuse with exactly this CaptureError message."""
+    try:
+        action()
+    except capture.CaptureError as error:
+        assert str(error) == message, str(error)
+    else:
+        raise AssertionError(f'expected refusal: {message}')
+
+
 def _rust_watchdog_marker():
     """The member-stop watchdog argv token, parsed from the Rust source.
 
@@ -72,13 +82,26 @@ def _rust_watchdog_marker():
 
 #: A watchdog-shaped canary child: argv[1] carries the member-stop marker
 #: and the process pauses until signalled, like the real watchdog before
-#: its pipe closes. Compiled by setUpClass; the fake owned observer below
-#: spawns it so the coordinator censuses a two-child observer.
+#: its pipe closes. When P11SCOPE_WATCHDOG_EXEC_GATE names an existing
+#: file, it execs /bin/sleep instead (the post-scan exec twin).
+#: Compiled by setUpClass; the fake owned observer below spawns it so the
+#: coordinator censuses a two-child observer. Byte-identical to the stub
+#: in test_canary_process_custody.py (each suite stays standalone).
 WATCHDOG_STUB_C = r'''
+#define _DEFAULT_SOURCE
+#include <stdlib.h>
 #include <unistd.h>
 int main(int argc, char **argv) {
     (void)argc;
     (void)argv;
+    const char *gate = getenv("P11SCOPE_WATCHDOG_EXEC_GATE");
+    if (gate != NULL) {
+        while (access(gate, F_OK) != 0) {
+            usleep(5000);
+        }
+        execl("/bin/sleep", "sleep", "30", (char *)0);
+        _exit(99);
+    }
     for (;;) {
         pause();
     }
@@ -256,17 +279,37 @@ class FakeRing:
             os.close(self.fd)
 
 
-def _auxiliary_owned_rows():
-    """Exact-shape auxiliary rows a real owned observer carries: the five
-    preloaded witness identity maps plus the five run-tree hook maps."""
-    rows = []
-    for table, base in ((capture.IDENTITY_MAP_SHAPES, 4000),
-                        (capture.MEMBER_STOP_MAP_SHAPES, 5000)):
-        for index, (name, (kind, key, value, entries, accepted)) in enumerate(table.items()):
-            rows.append({'id': base + index, 'name': name, 'type': kind,
-                         'bytes_key': key, 'bytes_value': value, 'max_entries': entries,
-                         'map_flags': accepted[0], 'bytes_memlock': 64, 'frozen': 0, 'btf_id': 7})
-    return rows
+def _auxiliary_rows(table, base):
+    """Exact-shape auxiliary rows from one shape table, in table order."""
+    return [{'id': base + index, 'name': name, 'type': kind,
+             'bytes_key': key, 'bytes_value': value, 'max_entries': entries,
+             'map_flags': accepted[0], 'bytes_memlock': 64, 'frozen': 0, 'btf_id': 7}
+            for index, (name, (kind, key, value, entries, accepted)) in enumerate(table.items())]
+
+
+def _owned_watchdog_present(observer_pid, workload_pid):
+    """Whether the lane observer currently has a verified watchdog child.
+
+    Live census with the custody verification: hook maps are synthesized
+    only beside a real marker child, so a synthesized (maps, no watchdog)
+    mix can never go green quietly (the coordinator correlation would
+    refuse it regardless). Unreadable records mean absent here; the
+    coordinator's own census still fails closed on them.
+    """
+    deadline = time.monotonic() + 5
+    try:
+        children = c._children(observer_pid, c._tasks(observer_pid, deadline), deadline)
+    except (OSError, c.CustodyError):
+        return False
+    for pid in children:
+        if pid == workload_pid:
+            continue
+        try:
+            if c.is_owned_watchdog_child(observer_pid, pid, workload_pid, deadline):
+                return True
+        except (OSError, c.CustodyError):
+            continue
+    return False
 
 
 class FakeMaps(capture.LiveMaps):
@@ -275,6 +318,7 @@ class FakeMaps(capture.LiveMaps):
         self.fds, self.fd_by_id, self.rings = [], {}, {}
         self.opened_rings, self.closed_fds = [], []
         self.calls = []
+        self.inventory_ms_counts = []
         definitions = capture.live_expected_maps(config.variant)
         self.maps = [capture.dumper.normalize_map_metadata({
             'id': index + 100, 'name': name, 'type': capture.MAP_TYPES[row['type']],
@@ -290,11 +334,14 @@ class FakeMaps(capture.LiveMaps):
         maps = copy.deepcopy(self.maps)
         origin = 'owned' if self.config.lane in capture.OWNED_LANES else 'external'
         if origin == 'owned':
-            maps = _auxiliary_owned_rows() + maps
-        rows, _member_stop = capture.partition_member_stop_maps(maps, origin)
+            maps = _auxiliary_rows(capture.IDENTITY_MAP_SHAPES, 4000) + maps
+            if _owned_watchdog_present(group.pid, self.config.workload_pid):
+                maps = _auxiliary_rows(capture.MEMBER_STOP_MAP_SHAPES, 5000) + maps
+        rows, member_stop = capture.partition_member_stop_maps(maps, origin)
         kept, _identity = capture.partition_identity_maps(rows, origin)
         capture.validate_inventory(kept, self.config.variant)
-        return kept
+        self.inventory_ms_counts.append(len(member_stop))
+        return kept, member_stop
 
     def pin(self, maps, deadline):
         capture.remaining(deadline)
@@ -987,9 +1034,6 @@ def record(pid):
         stream.write(str(pid) + '\n')
 record(os.getpid())
 watchdog = None
-if case == 'capture_first_watchdog':
-    watchdog = subprocess.Popen([control['watchdog_stub'], control['watchdog_marker'], 'root', 'run', '0'])
-    record(watchdog.pid)
 if case == 'startup_threads':
     import threading
     while not (root / 'start-thread').exists():
@@ -1016,6 +1060,13 @@ if case == 'wrong_executable':
 else:
     child = subprocess.Popen(args[13:])
     record(child.pid)
+if case in ('capture_first_watchdog', 'watchdog_death', 'watchdog_death_late',
+              'watchdog_without_maps', 'inventory_ms_changed'):
+    watchdog = subprocess.Popen(
+        ['/proc/self/exe', control['watchdog_marker'], '/sys/fs/cgroup',
+         '/run-test', str(child.pid)],
+        executable=control['watchdog_stub'])
+    record(watchdog.pid)
 end = time.monotonic() + 3
 while not ready.exists():
     assert child.poll() is None and time.monotonic() < end
@@ -1041,9 +1092,6 @@ elif not case.startswith('capture_first'):
 while not done.exists():
     assert child.poll() is None
     time.sleep(.005)
-if watchdog is not None:
-    watchdog.terminate()
-    assert watchdog.wait(timeout=5) == -15, 'watchdog stub did not die on SIGTERM'
 if case == 'handoff_timeout':
     time.sleep(30)
 assert not finish.exists(), 'FINISH preceded observer finalization'
@@ -1060,6 +1108,9 @@ elif case == 'handoff_child_early_exit':
     child.wait()
 if case != 'handoff_missing':
     pathlib.Path(args[11]).write_text(json.dumps({'evidence': facts}))
+if watchdog is not None:
+    watchdog.terminate()
+    assert watchdog.wait(timeout=5) == -15, 'watchdog stub did not die on SIGTERM'
 sys.exit(7 if case == 'observer_bad_exit' else 0)
 '''
 
@@ -1095,6 +1146,7 @@ def owned_case(pid, directory, case, program, provider):
     source = FakeMaps(config)
     coordinator, owner = capture.Coordinator(config, source), c.Custody()
     handles, signals, waits, replays, readiness_deadlines = [], [], [], [], []
+    retained_states = []
     launch, retain, send = owner.launch, owner.retain_observer_child, signal.pidfd_send_signal
     check, frames, dump, refuse = coordinator.check, source.frames, source.dump, source.refuse
     check_alive = c.Group.check_alive
@@ -1142,6 +1194,16 @@ def owned_case(pid, directory, case, program, provider):
             send(observer.fd, signal.SIGKILL)
             assert select.select([observer.fd], [], [], 1)[0]
             raise capture.CaptureError('injected observer death after workload STOP')
+        if ((case == 'watchdog_death' and phase == 'observer-stopped')
+                or (case == 'watchdog_death_late' and phase == 'after-identities')):
+            stub = int(Path(directory, 'owned-pids').read_text().split()[2])
+            os.kill(stub, signal.SIGTERM)
+            end = time.monotonic() + 5
+            while True:
+                if Path(f'/proc/{stub}/stat').read_text().rsplit(') ', 1)[1].split()[0] == 'Z':
+                    break
+                assert time.monotonic() < end, 'watchdog stub did not become a zombie'
+                time.sleep(.005)
     def checked_alive(group, deadline):
         check_alive(group, deadline)
         if (case == 'missing_ready_liveness_deadline' and group.role == 'observer'
@@ -1234,6 +1296,36 @@ def owned_case(pid, directory, case, program, provider):
                     opened(*args)
                     source.rings['EVENTS'].rows = [fixtures.event_bytes(0)]
                 stack.enter_context(patch.object(source, 'open_rings', side_effect=event))
+            if case in ('maps_without_watchdog', 'watchdog_without_maps'):
+                real_inventory = source.inventory
+                def mixed_inventory(group, deadline):
+                    kept, member_stop = real_inventory(group, deadline)
+                    if case == 'maps_without_watchdog':
+                        assert member_stop == []
+                        return kept, _auxiliary_rows(capture.MEMBER_STOP_MAP_SHAPES, 5000)
+                    assert [row['name'] for row in member_stop] == [
+                        'MS_CFG', 'MS_CGROUP', 'MS_STOPS', 'MS_CLEARED', 'MS_COUNTS']
+                    return kept, []
+                stack.enter_context(patch.object(source, 'inventory', side_effect=mixed_inventory))
+            if case == 'capture_first_watchdog':
+                allow = owner.allow_owned_observer_children
+                def spying_allow(*args, **kwargs):
+                    result = allow(*args, **kwargs)
+                    retained_states.append(owner.owned_watchdog is not None)
+                    return result
+                stack.enter_context(patch.object(owner, 'allow_owned_observer_children',
+                                                 side_effect=spying_allow))
+            if case == 'inventory_ms_changed':
+                real_inventory = source.inventory
+                inventory_calls = []
+                def changing_inventory(group, deadline):
+                    kept, member_stop = real_inventory(group, deadline)
+                    inventory_calls.append(member_stop)
+                    if len(inventory_calls) == 1:
+                        assert len(member_stop) == 5
+                        return kept, member_stop
+                    return kept, []
+                stack.enter_context(patch.object(source, 'inventory', side_effect=changing_inventory))
             if bound_release is not None:
                 stack.enter_context(kernel_release(bound_release))
                 stack.enter_context(contextlib.redirect_stdout(bound_output))
@@ -1262,11 +1354,35 @@ def owned_case(pid, directory, case, program, provider):
             for group in owner.groups:
                 if group.role in ('observer', 'workload'):
                     assert (group.fd, signal.SIGSTOP) in signals and (group.fd, signal.SIGCONT) in signals
+            if case == 'capture_first_watchdog':
+                assert any(retained_states), 'watchdog was never retained'
+                assert 5 in source.inventory_ms_counts, 'hook maps never inventoried'
         else:
             assert not list(Path(directory).glob('mapdump_*'))
             assert not list(Path(directory).glob(f'.{config.lane}.*'))
         if case in ('death_unknown', 'death_stopped'):
             assert 'custody-close' in str(error), str(error)
+        if case == 'extra_child':
+            assert error.issues[0] == 'owned-readiness: CustodyError', error.issues
+            assert not config.go.exists(), 'acquisition reached GO'
+            assert not Path(str(config.prefix) + '.output').exists(), 'handoff output was written'
+        if case in ('watchdog_death', 'watchdog_death_late'):
+            want = ('watchdog-coherence: CustodyError' if case == 'watchdog_death'
+                    else 'after-identities: CustodyError')
+            assert error.issues[0] == want, error.issues
+            workload_group = next(group for group in owner.groups if group.role == 'workload')
+            assert workload_group.wait_owner == 'observer', 'handoff claimed the workload'
+        if case in ('maps_without_watchdog', 'watchdog_without_maps'):
+            want = ('owned member-stop maps without watchdog' if case == 'maps_without_watchdog'
+                    else 'owned watchdog without member-stop maps')
+            assert error.issues[0] == want, error.issues
+            workload_group = next(group for group in owner.groups if group.role == 'workload')
+            assert workload_group.wait_owner == 'observer', 'handoff claimed the workload'
+        if case == 'inventory_ms_changed':
+            assert error.issues[0] == 'member-stop map inventory changed during acquisition', \
+                error.issues
+            workload_group = next(group for group in owner.groups if group.role == 'workload')
+            assert workload_group.wait_owner == 'observer', 'handoff claimed the workload'
         if case.startswith('missing_ready') or case == 'missing_capture':
             assert 'phase deadline expired' in str(error), str(error)
             assert not config.go.exists() and not source.opened_rings
@@ -1611,6 +1727,94 @@ class IdentityMapPartitionTests(unittest.TestCase):
         self.assertEqual(len(identity), 5)
         self.assertEqual(kept, [duplicate])
 
+    def test_integer_fields_reject_bool_float_and_string(self):
+        fields = ('bytes_key', 'bytes_value', 'max_entries', 'map_flags')
+        for name in self.SHAPES:
+            for field in fields:
+                for value in (True, False, 1.0, 0.0, '1', '0'):
+                    with self.subTest(name=name, field=field, value=value):
+                        rows = [self.row(other) for other in self.SHAPES if other != name]
+                        bad = self.row(name)
+                        bad[field] = value
+                        rows.append(bad)
+                        # No ==-match skip: True == 1 and 1.0 == 1 must still
+                        # refuse (exact type), which is precisely the kill.
+                        assert_refusal(
+                            'owned lane requires the preloaded identity maps',
+                            lambda: capture.partition_identity_maps(rows, 'owned'))
+
+    def test_non_string_name_falls_through_to_capture(self):
+        for name in (True, 1.5, 5, None, ['config'], {'config': 1}):
+            with self.subTest(name=name):
+                row = self.row('config')
+                row['name'] = name
+                kept, identity = capture.partition_identity_maps([row], 'external')
+                self.assertEqual((kept, identity), ([row], []))
+
+    def test_conflicting_valid_flag_spellings_refuse(self):
+        rows = [self.row(name) for name in self.SHAPES if name != 'anchors']
+        conflicted = self.row('anchors')
+        conflicted['flags'] = 0
+        conflicted['map_flags'] = 16
+        rows.append(conflicted)
+        assert_refusal(
+            'owned lane requires the preloaded identity maps',
+            lambda: capture.partition_identity_maps(rows, 'owned'))
+
+    def test_shapes_track_identity_object(self):
+        """The identity partition shapes track vma_identity.c exactly.
+
+        Map names, BPF types, key/value widths, capacities and creation
+        flags are parsed from the object and header, so a one-sided
+        product change fails here instead of breaking live owned lanes
+        while this suite stays green. Live flags differ from creation
+        flags where the kernel does not echo them (WRONLY reads back 0).
+        """
+        native = ROOT / 'crates/ebpf/native'
+        header = (native / 'vma_identity.h').read_text()
+        source = (native / 'vma_identity.c').read_text()
+
+        def header_uint(macro):
+            matches = re.findall(rf'#define {macro} (\d+)', header)
+            assert len(matches) == 1, macro
+            return int(matches[0])
+
+        def static_sizeof(struct):
+            matches = re.findall(
+                rf'_Static_assert\(sizeof\(struct {struct}\) == (\d+)', header)
+            assert len(matches) == 1, struct
+            return int(matches[0])
+
+        entries = {'P11_IDENT_ANCHOR_SLOTS': header_uint('P11_IDENT_ANCHOR_SLOTS'),
+                   'P11_IDENT_SCOPE_WORDS': header_uint('P11_IDENT_SCOPE_WORDS')}
+        sizes = {'u32': 4, 'u64': 8,
+                 'struct p11_anchor_entry': static_sizeof('p11_anchor_entry'),
+                 'struct p11_identity_config': static_sizeof('p11_identity_config')}
+        bpf_types = {'P11_IDENT_MAP_HASH': 'hash', 'P11_IDENT_MAP_ARRAY': 'array'}
+        live_flags = {'P11_IDENT_F_WRONLY': (0, 16), 'P11_IDENT_F_MMAPABLE': (1024,)}
+        blocks = source.split('SEC(".maps")')
+        self.assertEqual(len(blocks), 6, 'identity object must define exactly five maps')
+        seen = {}
+        for block in blocks[:-1]:
+            name = re.findall(r'\} (\w+)$', block.strip().splitlines()[-1])
+            type_macro = re.findall(r'__uint\(type, (P11_IDENT_MAP_\w+)\)', block)
+            flag_macro = re.findall(r'__uint\(map_flags, (P11_IDENT_F_\w+)\)', block)
+            max_entries = re.findall(r'__uint\(max_entries, (\w+)\)', block)
+            key = re.findall(r'__type\(key, ([\w ]+)\)', block)
+            value = re.findall(r'__type\(value, ([\w ]+)\)', block)
+            self.assertEqual(
+                (len(name), len(type_macro), len(key), len(value), len(max_entries)),
+                (1, 1, 1, 1, 1), block)
+            self.assertLessEqual(len(flag_macro), 1, block)
+            want_entries = entries.get(max_entries[0], None)
+            if want_entries is None:
+                self.assertTrue(max_entries[0].isdecimal(), block)
+                want_entries = int(max_entries[0])
+            want_flags = live_flags[flag_macro[0]] if flag_macro else (0,)
+            seen[name[0]] = (bpf_types[type_macro[0]], sizes[key[0].strip()],
+                             sizes[value[0].strip()], want_entries, want_flags)
+        self.assertEqual(seen, capture.IDENTITY_MAP_SHAPES)
+
 
 class MemberStopPartitionTests(unittest.TestCase):
     """The owned run-tree hooks load five auxiliary maps beside capture.
@@ -1649,13 +1853,15 @@ class MemberStopPartitionTests(unittest.TestCase):
         rows = [self.row(name) for name in capture.MEMBER_STOP_MAP_SHAPES]
         for missing in capture.MEMBER_STOP_MAP_SHAPES:
             with self.subTest(missing=missing):
-                with self.assertRaises(capture.CaptureError):
-                    capture.partition_member_stop_maps(
-                        [row for row in rows if row['name'] != missing], 'owned')
+                assert_refusal(
+                    'owned lane carries a partial member-stop map set',
+                    lambda: capture.partition_member_stop_maps(
+                        [row for row in rows if row['name'] != missing], 'owned'))
         for only in capture.MEMBER_STOP_MAP_SHAPES:
             with self.subTest(only=only):
-                with self.assertRaises(capture.CaptureError):
-                    capture.partition_member_stop_maps([self.row(only)], 'owned')
+                assert_refusal(
+                    'owned lane carries a partial member-stop map set',
+                    lambda: capture.partition_member_stop_maps([self.row(only)], 'owned'))
 
     def test_owned_rejects_near_miss_shapes(self):
         fields = {'type': 'hash', 'bytes_key': 8, 'bytes_value': 16,
@@ -1669,35 +1875,63 @@ class MemberStopPartitionTests(unittest.TestCase):
                                if other != name]
                     bad = self.row(name, **{field: value})
                     mutated.append(bad)
-                    with self.assertRaises(capture.CaptureError):
-                        capture.partition_member_stop_maps(mutated, 'owned')
+                    assert_refusal(
+                        'owned lane carries a partial member-stop map set',
+                        lambda: capture.partition_member_stop_maps(mutated, 'owned'))
                     kept, _ = capture.partition_member_stop_maps([bad], 'external')
                     self.assertEqual(kept, [bad])
 
     def test_config_requires_readonly_prog_and_others_require_zero_flags(self):
         rows = [self.row(name) for name in capture.MEMBER_STOP_MAP_SHAPES if name != 'MS_CFG']
         rows.append(self.row('MS_CFG', flags=0))
-        with self.assertRaises(capture.CaptureError):
-            capture.partition_member_stop_maps(rows, 'owned')
+        assert_refusal(
+            'owned lane carries a partial member-stop map set',
+            lambda: capture.partition_member_stop_maps(rows, 'owned'))
         for name in capture.MEMBER_STOP_MAP_SHAPES:
             if name == 'MS_CFG':
                 continue
             rows = [self.row(other) for other in capture.MEMBER_STOP_MAP_SHAPES if other != name]
             rows.append(self.row(name, flags=128))
             with self.subTest(name=name):
-                with self.assertRaises(capture.CaptureError):
-                    capture.partition_member_stop_maps(rows, 'owned')
+                assert_refusal(
+                    'owned lane carries a partial member-stop map set',
+                    lambda: capture.partition_member_stop_maps(rows, 'owned'))
+
+    def test_flags_alias_matches_normalize(self):
+        rows = [self.row(name) for name in capture.MEMBER_STOP_MAP_SHAPES if name != 'MS_CFG']
+        aliased = self.row('MS_CFG')
+        aliased['flags'] = aliased.pop('map_flags')
+        rows.append(aliased)
+        _, member_stop = capture.partition_member_stop_maps(rows, 'owned')
+        self.assertEqual(len(member_stop), 5)
+        rows = [self.row(name) for name in capture.MEMBER_STOP_MAP_SHAPES if name != 'MS_STOPS']
+        conflicted = self.row('MS_STOPS')
+        conflicted['flags'] = 8
+        rows.append(conflicted)
+        assert_refusal(
+            'owned lane carries a partial member-stop map set',
+            lambda: capture.partition_member_stop_maps(rows, 'owned'))
+        rows = [self.row(name) for name in capture.MEMBER_STOP_MAP_SHAPES if name != 'MS_CFG']
+        conflicted = self.row('MS_CFG')
+        conflicted['flags'] = 128
+        conflicted['map_flags'] = 0
+        rows.append(conflicted)
+        assert_refusal(
+            'owned lane carries a partial member-stop map set',
+            lambda: capture.partition_member_stop_maps(rows, 'owned'))
 
     def test_external_requires_none(self):
         rows = [{'id': 2000, 'name': 'EVENTS', 'type': 'ringbuf'}]
         kept, member_stop = capture.partition_member_stop_maps(rows, 'external')
         self.assertEqual((kept, member_stop), (rows, []))
-        with self.assertRaises(capture.CaptureError):
-            capture.partition_member_stop_maps(rows + [self.row('MS_CFG')], 'external')
+        assert_refusal(
+            'unexpected member-stop maps on an external lane',
+            lambda: capture.partition_member_stop_maps(rows + [self.row('MS_CFG')], 'external'))
 
     def test_rejects_unknown_origin(self):
-        with self.assertRaises(capture.CaptureError):
-            capture.partition_member_stop_maps([], 'matrix')
+        assert_refusal(
+            "unknown workload origin 'matrix'",
+            lambda: capture.partition_member_stop_maps([], 'matrix'))
 
     def test_duplicate_shape_stays_in_capture(self):
         rows = [self.row(name) for name in capture.MEMBER_STOP_MAP_SHAPES]
@@ -1763,6 +1997,105 @@ class MemberStopPartitionTests(unittest.TestCase):
             seen[name[0]] = (bpf_types[type_macro[0]], sizes[key[0].strip()],
                              sizes[value[0].strip()], want_entries, want_flags)
         self.assertEqual(seen, capture.MEMBER_STOP_MAP_SHAPES)
+
+    def test_non_string_name_falls_through_to_capture(self):
+        for name in (True, 1.5, 5, None, ['MS_CFG'], {'MS_CFG': 1}):
+            with self.subTest(name=name):
+                row = self.row('MS_CFG')
+                row['name'] = name
+                kept, member_stop = capture.partition_member_stop_maps([row], 'owned')
+                self.assertEqual((kept, member_stop), ([row], []))
+
+    def test_integer_fields_reject_bool_float_and_string(self):
+        fields = ('bytes_key', 'bytes_value', 'max_entries', 'map_flags')
+        for name in capture.MEMBER_STOP_MAP_SHAPES:
+            for field in fields:
+                for value in (True, False, 1.0, 0.0, '1', '0'):
+                    with self.subTest(name=name, field=field, value=value):
+                        rows = [self.row(other) for other in capture.MEMBER_STOP_MAP_SHAPES
+                                if other != name]
+                        bad = self.row(name)
+                        bad[field] = value
+                        rows.append(bad)
+                        # No ==-match skip: True == 1 and 1.0 == 1 must still
+                        # refuse (exact type), which is precisely the kill.
+                        assert_refusal(
+                            'owned lane carries a partial member-stop map set',
+                            lambda: capture.partition_member_stop_maps(rows, 'owned'))
+
+
+class OwnedWatchdogMapCoherenceTests(unittest.TestCase):
+    """Child/map coherence accepts exactly two owned states.
+
+    A retained watchdog with exactly the five hook maps (healthy), or no
+    watchdog with zero maps (refused hook start); any mix refuses with a
+    typed reason. Each check first revalidates the retained watchdog, so a
+    loss or drift can never hide behind coherent-looking maps.
+    """
+
+    def coordinator_with(self, watchdog):
+        build = tempfile.TemporaryDirectory()
+        self.addCleanup(build.cleanup)
+        config = config_for(os.getpid(), build.name, lane='owned-default-metrics')
+        coordinator = capture.Coordinator(config, None)
+        calls = []
+
+        def allow(observer_pid, workload_pid, workload_generation, deadline):
+            calls.append((observer_pid, workload_pid, workload_generation, deadline))
+            return {}
+
+        coordinator.owner = SimpleNamespace(owned_watchdog=watchdog,
+                                            allow_owned_observer_children=allow,
+                                            check_cancelled=lambda: None)
+        return coordinator, calls
+
+    def run_check(self, watchdog, member_stop):
+        """Run coherence; return (revalidation calls, error or None)."""
+        coordinator, calls = self.coordinator_with(watchdog)
+        observer = SimpleNamespace(group=SimpleNamespace(pid=1111))
+        workload = SimpleNamespace(pid=2222, generation=3333)
+        deadline = time.monotonic() + 5
+        try:
+            coordinator.require_owned_watchdog_map_coherence(
+                observer, workload, member_stop, deadline)
+        except capture.CaptureError as error:
+            return calls, error
+        return calls, None
+
+    def test_healthy_watchdog_with_five_maps_passes(self):
+        rows = _auxiliary_rows(capture.MEMBER_STOP_MAP_SHAPES, 5000)
+        calls, error = self.run_check({'pid': 4444, 'generation': 5555, 'fd': 9}, rows)
+        self.assertIsNone(error)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][:3], (1111, 2222, 3333))
+
+    def test_refused_start_with_zero_maps_passes(self):
+        calls, error = self.run_check(None, [])
+        self.assertIsNone(error)
+        self.assertEqual(len(calls), 1)
+
+    def test_maps_without_watchdog_refuses_exactly(self):
+        rows = _auxiliary_rows(capture.MEMBER_STOP_MAP_SHAPES, 5000)
+        calls, error = self.run_check(None, rows)
+        self.assertEqual(str(error), 'owned member-stop maps without watchdog')
+        self.assertEqual(len(calls), 1)
+
+    def test_watchdog_without_maps_refuses_exactly(self):
+        calls, error = self.run_check({'pid': 4444, 'generation': 5555, 'fd': 9}, [])
+        self.assertEqual(str(error), 'owned watchdog without member-stop maps')
+        self.assertEqual(len(calls), 1)
+
+    def test_partial_maps_with_watchdog_refuses_exactly(self):
+        rows = _auxiliary_rows(capture.MEMBER_STOP_MAP_SHAPES, 5000)[:3]
+        calls, error = self.run_check({'pid': 4444, 'generation': 5555, 'fd': 9}, rows)
+        self.assertEqual(str(error), 'owned lane carries a partial member-stop map set')
+        self.assertEqual(len(calls), 1)
+
+    def test_partial_maps_without_watchdog_refuses_exactly(self):
+        rows = _auxiliary_rows(capture.MEMBER_STOP_MAP_SHAPES, 5000)[:3]
+        calls, error = self.run_check(None, rows)
+        self.assertEqual(str(error), 'owned lane carries a partial member-stop map set')
+        self.assertEqual(len(calls), 1)
 
 
 class StoppedCanaryCaptureTests(unittest.TestCase):
@@ -3102,10 +3435,97 @@ class SnapshotInventoryTests(unittest.TestCase):
                 with patch.object(capture.dumper, 'map_ids_from_fdinfo',
                                   return_value=list(ids)), \
                         patch.object(capture.dumper, 'run_json', side_effect=fake_run_json):
+                    maps, member_stop = source.inventory(group, time.monotonic() + 30)
+                    assert member_stop == []
+                    return maps
+            finally:
+                child.terminate()
+                child.wait(timeout=10)
+
+    def owned_capture_rows(self):
+        rows = self.canned_rows()
+        sizes = dict.fromkeys(('IMAGE_CONTINUITY', 'IMAGE_TGID_INDEX', 'IMAGE_QUERY_REQUESTS'), 1)
+        sizes['EVENTS'] = capture.AGGREGATE_ONLY_EVENTS_MAX_ENTRIES
+        for row in rows:
+            if row['name'] in sizes:
+                row['max_entries'] = sizes[row['name']]
+        return rows
+
+    def owned_aux_rows(self):
+        rows = []
+        for table, base in ((capture.IDENTITY_MAP_SHAPES, 4000),
+                            (capture.MEMBER_STOP_MAP_SHAPES, 5000)):
+            for index, (name, (kind, key, value, entries, accepted)) in enumerate(table.items()):
+                rows.append({'id': base + index, 'name': name, 'type': kind,
+                             'bytes_key': key, 'bytes_value': value, 'max_entries': entries,
+                             'flags': accepted[0], 'bytes_memlock': 64, 'frozen': 0, 'btf_id': 7})
+        return rows
+
+    def run_owned_inventory(self, canned, ids, calls, *, listing_error=None):
+        def fake_run_json(args, require_list=False, map_identity=None, *, timeout_seconds, max_bytes):
+            calls.append((list(args), require_list, timeout_seconds, max_bytes))
+            if list(args) == ['bpftool', '-j', 'map', 'show']:
+                if listing_error is not None:
+                    raise listing_error
+                return copy.deepcopy(canned)
+            if list(args)[:5] != ['bpftool', '-j', 'map', 'show', 'id']:
+                raise AssertionError(f'unexpected bpftool argv: {args}')
+            return copy.deepcopy(next(
+                (row for row in canned if isinstance(row, dict) and row.get('id') == int(args[5])), None))
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = config_for(os.getpid(), directory, lane='owned-default-metrics')
+            config.workload_origin = 'owned'
+            source = capture.LiveMaps(config)
+            source.owner = SimpleNamespace(helper_wait=contextlib.nullcontext)
+            ready = Path(directory) / 'sleeper.ready'
+            child = subprocess.Popen(
+                [sys.executable, '-c',
+                 'import sys, time; open(sys.argv[1], "w").close(); time.sleep(30)',
+                 str(ready)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                self.settle_child_fds(child.pid, ready)
+                group = SimpleNamespace(pid=child.pid, snapshot=lambda deadline: None)
+                with patch.object(capture.dumper, 'map_ids_from_fdinfo',
+                                  return_value=list(ids)), \
+                        patch.object(capture.dumper, 'run_json', side_effect=fake_run_json):
                     return source.inventory(group, time.monotonic() + 30)
             finally:
                 child.terminate()
                 child.wait(timeout=10)
+
+    def test_owned_inventory_strips_auxiliary_maps_from_listing(self):
+        capture_rows = self.owned_capture_rows()
+        canned = capture_rows + self.owned_aux_rows()
+        ids = [row['id'] for row in canned]
+        calls = []
+        maps, member_stop = self.run_owned_inventory(canned, ids, calls)
+        self.assertEqual([argv for argv, _, _, _ in calls], [['bpftool', '-j', 'map', 'show']])
+        self.assertEqual(maps, self.expected_maps(capture_rows))
+        self.assertEqual([row['name'] for row in member_stop],
+                         ['MS_CFG', 'MS_CGROUP', 'MS_STOPS', 'MS_CLEARED', 'MS_COUNTS'])
+
+    def test_owned_inventory_strips_auxiliary_maps_from_per_id_fallback(self):
+        capture_rows = self.owned_capture_rows()
+        canned = capture_rows + self.owned_aux_rows()
+        ids = [row['id'] for row in canned]
+        calls = []
+        maps, member_stop = self.run_owned_inventory(canned, ids, calls,
+                                                     listing_error=self.overflow_error())
+        self.assertEqual([argv for argv, _, _, _ in calls],
+                         [['bpftool', '-j', 'map', 'show']]
+                         + [['bpftool', '-j', 'map', 'show', 'id', str(map_id)] for map_id in ids])
+        self.assertEqual(maps, self.expected_maps(capture_rows))
+        self.assertEqual([row['name'] for row in member_stop],
+                         ['MS_CFG', 'MS_CGROUP', 'MS_STOPS', 'MS_CLEARED', 'MS_COUNTS'])
+
+    def test_external_inventory_refuses_member_stop_maps(self):
+        ms_cfg = [row for row in self.owned_aux_rows() if row['name'] == 'MS_CFG']
+        canned = self.canned_rows() + ms_cfg
+        ids = [row['id'] for row in canned]
+        assert_refusal('unexpected member-stop maps on an external lane',
+                       lambda: self.run_inventory(canned, ids, []))
 
     def test_inventory_takes_all_maps_from_one_snapshot_listing(self):
         canned = self.canned_rows()
@@ -3346,7 +3766,9 @@ for case in CASES:
     setattr(StoppedCanaryCaptureTests, 'test_' + case.replace(':', '_').replace('-', '_'), test)
 
 for case in ('ready_first', 'ready_first_515', 'ready_first_terminal_barrier', 'capture_first', 'capture_first_watchdog', 'ready_first_feature', 'capture_first_feature', 'startup_threads',
-             'death_unknown', 'death_stopped', 'wrong_executable', 'extra_child', 'stale_generation',
+             'death_unknown', 'death_stopped', 'wrong_executable', 'extra_child', 'watchdog_death',
+             'watchdog_death_late', 'maps_without_watchdog', 'watchdog_without_maps',
+             'inventory_ms_changed', 'stale_generation',
              'foreign_ready', 'unavailable_children', 'root_missing', 'root_invalid', 'root_control',
              'cookie', 'cookie_history', 'owner', 'start', 'events', 'observer_bad_exit',
              'handoff_missing', 'handoff_foreign', 'handoff_end', 'handoff_exited',

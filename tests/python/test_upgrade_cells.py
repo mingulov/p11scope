@@ -2545,12 +2545,20 @@ class UpgradeTagSchemaMatrixTests(unittest.TestCase):
             Path("docs/schema/observed-profile-v3.schema.json"),
             strict=False,
         )
+        self.assertEqual(errors, [])
+        partial = copy.deepcopy(document)
+        partial["evidence"]["coverage_retired_slots"] = 0
+        errors = self.validation.json_schema.validate(
+            partial, new_prof,
+            Path("docs/schema/observed-profile-v3.schema.json"),
+            strict=False,
+        )
         self.assertEqual(
             sorted(errors),
             sorted(
-                f"$.evidence: required property '{name}' is missing"
+                "$.evidence: property 'coverage_retired_slots' "
+                f"depends on missing '{name}'"
                 for name in (
-                    "coverage_retired_slots",
                     "pid_descendant_gaps_admitted",
                     "member_stop_attached",
                     "member_stop_unattached",
@@ -2923,8 +2931,23 @@ class UpgradeGate6PureTests(unittest.TestCase):
 
     def test_b1_vocabularies_match_across_eras(self):
         committed = json.loads(self.gate6.VOCABULARIES_MANIFEST.read_text())
+        # Legitimate v072 additions vs the v0.7.1 tag (live-binds refused
+        # when hook and admission clocks are incomparable). Any other
+        # drift still fails below.
+        known_added = {
+            "modules[0].unbound_use.reasons": {"clocks_incomparable"},
+            "observation.native_witnesses.unbound_reasons": {
+                "clocks_incomparable"
+            },
+        }
         for prefix, labels in committed["v072"].items():
-            self.assertEqual(sorted(labels), sorted(committed["v071"][prefix]))
+            self.assertEqual(
+                sorted(labels),
+                sorted(
+                    set(committed["v071"][prefix])
+                    | known_added.get(prefix, set())
+                ),
+            )
 
     def test_admission_parity_entries_shortfall_fails(self):
         old = ledgered_doc(edge_count=48)
@@ -4371,7 +4394,7 @@ class UpgradeSchemaDeltaTests(unittest.TestCase):
                 self.assertNotIn("live_joint_feed_absent", old_enum)
                 self.assertIn("live_joint_feed_absent", new_enum)
 
-    def test_b3_then_required_adds_exactly_three(self):
+    def test_b3_then_required_adds_exactly_four(self):
         old = json.loads(
             self.git_show("v0.7.1", "docs/schema/observed-profile-v3.schema.json")
         )
@@ -4385,6 +4408,7 @@ class UpgradeSchemaDeltaTests(unittest.TestCase):
                 "pid_descendant_gaps_admitted",
                 "member_stop_attached",
                 "member_stop_unattached",
+                "coverage_retired_slots",
             },
         )
 

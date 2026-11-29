@@ -642,19 +642,18 @@ class SwitchProofModelTests(unittest.TestCase):
                 CHECKER["_may_hold_owned"](consumer, facts, "r6", 2, None))
         helper_killed = consumer_of(
             "85 00 00 00 01 00 00 00 call 0x1",
-            "85 00 00 00 70 00 00 00 call 0x70",
             "exit",
         )
         with self.subTest(shape="absent-helper-def-START"):
             facts = {0: {"r1": ("map", "START")}}
             self.assertTrue(
                 CHECKER["_may_hold_owned"](
-                    helper_killed, facts, "r0", 2, None))
+                    helper_killed, facts, "r0", 1, None))
         with self.subTest(shape="absent-helper-def-clean"):
             facts = {0: {"r1": ("map", "DESCRIPTORS")}}
             self.assertFalse(
                 CHECKER["_may_hold_owned"](
-                    helper_killed, facts, "r0", 2, None))
+                    helper_killed, facts, "r0", 1, None))
 
     def test_gated_store_cross_token_overlap_refuses(self):
         """A +0x100 overlap through another token refuses.

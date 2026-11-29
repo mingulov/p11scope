@@ -5054,25 +5054,6 @@ def _result_offset_single_step(consumer, facts, reg, pc):
     return ("unknown",)
 
 
-def _result_base_site_offset(consumer, facts, reg, pc, base):
-    """(site, base-offset) for a result fact, or (None, None).
-
-    Precise ("result", site) is its lookup base plus zero; a
-    3-tuple carries its offset; diluted ("result", "map")
-    re-resolves one reaching definition (single step only).
-    Anything else is unknown (fail closed).
-    """
-    if len(base) == 3 and isinstance(base[1], int) \
-            and isinstance(base[2], int):
-        return (base[1], base[2])
-    if len(base) == 2 and isinstance(base[1], int):
-        return (base[1], 0)
-    stepped = _result_offset_single_step(consumer, facts, reg, pc)
-    if stepped[0] == "result":
-        return (stepped[1], stepped[2])
-    return (None, None)
-
-
 def _stack_rooted_single_step(consumer, facts, reg, pc):
     """Whether reg at pc derives from r10 via one reaching definition.
 
@@ -5802,23 +5783,17 @@ def _gated_store_class(consumer, facts, pc, text, begin):
     if addr is None:
         base = facts.get(pc, {}).get("r" + mbase)
         if base is not None and base[0] == "result":
-            # Map-aware result rows with resolved offsets: a
-            # proven-clean map is disjoint by map identity
-            # regardless of offset; START or unresolved maps
-            # refuse unless a proven row-relative total is
-            # disjoint and in bounds (unknown/diluted offsets
-            # fail closed). May-aliased rows never count exact.
-            site, off0 = _result_base_site_offset(
-                consumer, facts, "r" + mbase, pc, base)
-            if site is not None and _lookup_result_clean(facts, site):
-                return ("skip",)
-            if site is None or off0 is None:
-                return ("reject-unresolved",)
+            # Result rows reuse the established base classifier
+            # (same engine, not a parallel syntactic rule):
+            # proven-clean maps skip by map identity at any
+            # offset, START/unresolved rows refuse unless a
+            # proven row-relative total is disjoint and in
+            # bounds, and may-aliased rows never count exact.
+            # Shapes are empty (audit-return arms fail closed).
             intoff = int(off, 16) * (1 if sign == "+" else -1)
-            total = off0 + intoff
-            if total < 0 or total + width > 0x204:
-                return ("reject-unresolved",)
-            if total >= 0x104 or 0x100 >= total + width:
+            verdict = _classify_base(
+                consumer, facts, "r" + mbase, pc, width, intoff, {})
+            if verdict[0] == "clean":
                 return ("skip",)
             return ("reject-unresolved",)
         if _may_hold_owned(consumer, facts, "r" + mbase, pc, None):

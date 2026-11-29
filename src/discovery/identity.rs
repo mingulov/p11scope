@@ -1226,6 +1226,20 @@ pub(crate) fn inodes_name_one_file(f_type: u64, super_options: Option<&str>) -> 
     tmpfs_nonunique_kind(super_options).is_none()
 }
 
+/// Decode a userspace `st_dev` word (fstat) into the `(major, minor)`
+/// pair mountinfo text renders: the glibc layout, the exact inverse
+/// of `libc::makedev`. NEVER [`Device::from_kdev`] here: that decodes
+/// raw kernel kdev_t words (BPF/kernel records), and the two layouts
+/// agree only for major 0 with minor below 256 — a tmpfs minor at or
+/// past 256 would look up the wrong device (see the
+/// `device_domains_major_zero_layout_coincidence_is_pinned` guard).
+fn stat_dev_pair(st_dev: u64) -> Device {
+    Device {
+        major: u64::from(libc::major(st_dev)),
+        minor: u64::from(libc::minor(st_dev)),
+    }
+}
+
 /// The super-options field of the observer-visible tmpfs mount of
 /// superblock device (`major`, `minor`), or `None` when no row
 /// matches. Pure so the fallback is unit-testable without mounting.
@@ -1357,7 +1371,7 @@ fn filesystem_without_unique_inodes_metered(
                     )));
                 }
             };
-            let device = Device::from_kdev(stat.st_dev as u64);
+            let device = stat_dev_pair(stat.st_dev as u64);
             match metered_find_line("/proc/self/mountinfo", admit, |line| {
                 mount_super_options_for_tmpfs_device(line, device.major, device.minor)
                     .map(str::to_owned)
@@ -28172,6 +28186,65 @@ mod tests {
         );
     }
 
+    /// The `st_dev` bridge decodes the userspace layout: `makedev`
+    /// round-trips exactly, including past the raw-layout coincidence
+    /// (major 0 minor 256) and past major 255. A raw-word decoder
+    /// (`Device::from_kdev`) answers (1, 44) for `makedev(0, 300) and
+    /// would look up the wrong mountinfo row.
+    #[test]
+    fn stat_dev_pair_decodes_userspace_words_past_both_boundaries() {
+        for (major, minor) in [
+            (0u32, 66u32),
+            (0, 255),
+            (0, 256),
+            (0, 300),
+            (8, 1),
+            (259, 7),
+            (300, 5),
+        ] {
+            let word = libc::makedev(major, minor);
+            let decoded = stat_dev_pair(word);
+            assert_eq!(
+                (decoded.major, decoded.minor),
+                (u64::from(major), u64::from(minor)),
+                "makedev({major}, {minor}) must round-trip, got {decoded:?} from {word:#x}",
+            );
+        }
+    }
+
+    /// The trap this bridge exists to close: the raw decoder reads a
+    /// userspace tmpfs word as a different device once the minor
+    /// passes 255, so the same-superblock row is missed and uniqueness
+    /// fails closed wrongly. Pinned so a future "simplification" back
+    /// to `from_kdev` fails loudly here instead of shipping silent.
+    #[test]
+    fn stat_dev_pair_rejects_the_raw_word_decode() {
+        let word = libc::makedev(0, 300);
+        let raw = Device::from_kdev(word);
+        assert_eq!(
+            (raw.major, raw.minor),
+            (1, 44),
+            "the raw decoder misreads makedev(0, 300); the bridge must not use it"
+        );
+        let bridged = stat_dev_pair(word);
+        assert_eq!(
+            (bridged.major, bridged.minor),
+            (0, 300),
+            "the bridge answers the mountinfo pair"
+        );
+        let table = "555 45 0:300 / /mnt rw,relatime shared:44 - tmpfs tmpfs rw,inode64\n";
+        assert_eq!(
+            mount_super_options_for_tmpfs_device(table, bridged.major, bridged.minor),
+            Some("rw,inode64"),
+            "the bridged pair finds the high-minor row"
+        );
+        assert_eq!(
+            mount_super_options_for_tmpfs_device(table, raw.major, raw.minor),
+            None,
+            "the raw-decoded pair finds nothing"
+        );
+    }
+
     /// The bounded procfs row reader refuses any row over 64 KiB before
     /// it reaches the match: a matching row of exactly 64 KiB whose
     /// newline lands in the next chunk is found, one byte longer is
@@ -28236,9 +28309,11 @@ mod tests {
     /// pin for a private-mount provider cannot even match itself and
     /// its loader note never joins (the witness private-mount cell).
     /// A file on a genuinely foreign superblock (no same-device row)
-    /// still fails closed. Needs root: tmpfs mounts plus a child in a
-    /// private mount namespace whose fds the parent reopens through
-    /// `/proc/<child>/fd`.
+    /// still fails closed. The shared mount is driven to minor 256 or
+    /// past, past the userspace/raw layout coincidence, so a raw-word
+    /// decoder fails this cell instead of passing silently. Needs root:
+    /// tmpfs mounts plus a child in a private mount namespace whose fds
+    /// the parent reopens through `/proc/<child>/fd`.
     #[test]
     #[ignore = "privileged: clone-mount tmpfs uniqueness resolves through the same superblock (root, mount, unshare)"]
     fn privileged_clone_mount_tmpfs_file_keeps_unique_inodes() {
@@ -28253,43 +28328,79 @@ mod tests {
             "this cell mounts tmpfs: run as root"
         );
         let dir = tempfile::tempdir().expect("cell dir");
-        let mnt = dir.path().join("mnt");
         let mnt2 = dir.path().join("mnt2");
-        std::fs::create_dir_all(&mnt).expect("mnt dir");
         std::fs::create_dir_all(&mnt2).expect("twin mnt dir");
+        // Mount tmpfs instances until one lands at minor 256 or past:
+        // the userspace and raw device layouts agree below 256, so only
+        // a high minor distinguishes the decoders (the RED shape). The
+        // loop reads the minor from mountinfo text, never through the
+        // helper under test. Bounded: anonymous minors climb while
+        // mounts stay live.
+        let mut mounted: Vec<std::path::PathBuf> = Vec::new();
+        let mnt = loop {
+            if mounted.len() >= 600 {
+                panic!("no tmpfs minor past 255 within 600 mounts");
+            }
+            let next = dir.path().join(format!("spam{}", mounted.len()));
+            std::fs::create_dir_all(&next).expect("spam dir");
+            let next_c =
+                std::ffi::CString::new(next.to_str().expect("utf8 spam")).expect("spam cstr");
+            assert_eq!(
+                unsafe {
+                    libc::mount(
+                        c"tmpfs".as_ptr(),
+                        next_c.as_ptr(),
+                        c"tmpfs".as_ptr(),
+                        0,
+                        std::ptr::null(),
+                    )
+                },
+                0,
+                "mount tmpfs: {}",
+                std::io::Error::last_os_error()
+            );
+            mounted.push(next);
+            let spelling = mounted
+                .last()
+                .expect("just pushed")
+                .to_str()
+                .expect("utf8 spam");
+            let table = std::fs::read_to_string("/proc/self/mountinfo").expect("observer table");
+            let minor: u64 = table
+                .lines()
+                .find(|line| line.split_whitespace().nth(4) == Some(spelling))
+                .and_then(|line| line.split_whitespace().nth(2))
+                .and_then(|device| device.split_once(':').map(|(_, minor)| minor))
+                .and_then(|minor| minor.parse().ok())
+                .expect("the fresh mount names its minor");
+            if minor >= 256 {
+                break mounted.last().expect("just pushed").clone();
+            }
+        };
+        struct UnmountAllOnDrop {
+            paths: Vec<std::path::PathBuf>,
+        }
+        impl Drop for UnmountAllOnDrop {
+            fn drop(&mut self) {
+                for path in &self.paths {
+                    if let Some(spelling) = path.to_str()
+                        && let Ok(cstr) = std::ffi::CString::new(spelling)
+                    {
+                        unsafe {
+                            libc::umount2(cstr.as_ptr(), 0);
+                        }
+                    }
+                }
+            }
+        }
+        let _mnts_guard = UnmountAllOnDrop { paths: mounted };
         let file_path = mnt.join("provider.so");
-        let mnt_c = std::ffi::CString::new(mnt.to_str().expect("utf8 mnt")).expect("mnt cstr");
         let mnt2_c = std::ffi::CString::new(mnt2.to_str().expect("utf8 mnt2")).expect("mnt2 cstr");
         let file_c =
             std::ffi::CString::new(file_path.to_str().expect("utf8 file")).expect("file cstr");
         let twin_c =
             std::ffi::CString::new(mnt2.join("twin.so").to_str().expect("utf8 twin").to_owned())
                 .expect("twin cstr");
-        assert_eq!(
-            unsafe {
-                libc::mount(
-                    c"tmpfs".as_ptr(),
-                    mnt_c.as_ptr(),
-                    c"tmpfs".as_ptr(),
-                    0,
-                    std::ptr::null(),
-                )
-            },
-            0,
-            "mount tmpfs: {}",
-            std::io::Error::last_os_error()
-        );
-        struct UnmountOnDrop<'a> {
-            path: &'a std::ffi::CStr,
-        }
-        impl Drop for UnmountOnDrop<'_> {
-            fn drop(&mut self) {
-                unsafe {
-                    libc::umount2(self.path.as_ptr(), 0);
-                }
-            }
-        }
-        let _mnt_guard = UnmountOnDrop { path: &mnt_c };
         // The file lands on the tmpfs: writing before the mount would
         // hide it under the mountpoint.
         std::fs::write(&file_path, b"clone-mount-identity-bytes").expect("write tmpfs file");
@@ -28442,14 +28553,20 @@ mod tests {
             mount_super_options(&table, observer_mid).is_some(),
             "the observer mount ID must resolve: {observer_mid}"
         );
-        let shared_dev = Device::from_kdev(observer.metadata().expect("stat").dev());
+        let shared_dev = stat_dev_pair(observer.metadata().expect("stat").dev());
+        assert!(
+            shared_dev.minor >= 256,
+            "the shared mount must prove the high-minor shape, got {}:{}",
+            shared_dev.major,
+            shared_dev.minor
+        );
         assert!(
             mount_super_options_for_tmpfs_device(&table, shared_dev.major, shared_dev.minor)
                 .is_some(),
             "the observer must see the shared superblock"
         );
         let twin_stat = twin.metadata().expect("twin stat");
-        let twin_dev = Device::from_kdev(twin_stat.dev());
+        let twin_dev = stat_dev_pair(twin_stat.dev());
         assert!(
             mount_super_options_for_tmpfs_device(&table, twin_dev.major, twin_dev.minor).is_none(),
             "no observer row may share the twin superblock"
@@ -28558,16 +28675,17 @@ mod tests {
             libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
             "the child exits clean, status {status}"
         );
-        drop(_mnt_guard);
+        drop(_mnts_guard);
         let table = std::fs::read_to_string("/proc/self/mountinfo").expect("observer table");
-        let mnt_spelling = mnt.to_str().expect("utf8 mnt");
-        let mnt2_spelling = mnt2.to_str().expect("utf8 mnt2");
+        let spam_prefix = format!("{}/spam", dir.path().to_str().expect("utf8 cell dir"));
         assert!(
-            !table
-                .lines()
-                .any(|line| line.split_whitespace().nth(4) == Some(mnt_spelling)),
-            "the tmpfs unmounts"
+            !table.lines().any(|line| line
+                .split_whitespace()
+                .nth(4)
+                .is_some_and(|mount| mount.starts_with(&spam_prefix))),
+            "every spam tmpfs unmounts"
         );
+        let mnt2_spelling = mnt2.to_str().expect("utf8 mnt2");
         assert!(
             !table.contains(mnt2_spelling),
             "the twin mount never escapes the child namespace"

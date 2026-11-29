@@ -905,6 +905,7 @@ class SwitchProofModelTests(unittest.TestCase):
             ("xadd_32(r1)", ("unknown", None)),
             ("r0 = xadd_32(r1)", ("unknown", "r0")),
             ("*(u64 *)(r1 + 0x0)", ("unknown", None)),
+            ("lock garbage", ("unknown", None)),
         ]
         for text, want in table:
             with self.subTest(text=text):

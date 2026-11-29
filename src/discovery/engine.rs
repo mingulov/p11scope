@@ -24779,10 +24779,12 @@ impl Engine {
             // spent (observer failure is independent of both), and a failed
             // proof is never dropped by an earlier return.
             match self.loader_arm_scan_authority(position, key) {
-                AuthorityOutcome::Failed(fatal @ LoaderStepError::Fatal(_)) => {
-                    return Err(fatal);
+                // Same arm shapes as the service pre-check (pinned):
+                // rewrapping moves the classified values, no new gap.
+                AuthorityOutcome::Failed(LoaderStepError::Fatal(fatal)) => {
+                    return Err(LoaderStepError::Fatal(fatal));
                 }
-                AuthorityOutcome::Failed(per_process @ LoaderStepError::PerProcess(_)) => {
+                AuthorityOutcome::Failed(LoaderStepError::PerProcess(gap)) => {
                     // Post-scan re-proof failed for one process: the scan
                     // ran, so its counters settle first (kept evidence);
                     // the unconfirmed scan propagates typed to the service
@@ -24791,7 +24793,7 @@ impl Engine {
                     for skip in skipped {
                         self.mark_partial(&skip.subject, &skip.reason);
                     }
-                    return Err(per_process);
+                    return Err(LoaderStepError::PerProcess(gap));
                 }
                 AuthorityOutcome::Mismatch(proof) => {
                     // Superseded work is discarded by design (the

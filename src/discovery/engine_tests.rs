@@ -32426,15 +32426,17 @@ fn typed_per_process_boundary_is_mechanical() {
         "per-process failures become plain errors: {lift}"
     );
 
-    // (G) authority callers match every tri-state arm: a wildcard match
-    // would lack these variant paths and fail here (plus `unreachable`
-    // patterns fail the deny-warnings gate).
+    // (G) authority callers match every tri-state arm, including the
+    // Failed inner split (per-process settles, fatal propagates): a
+    // wildcard match would lack these variant paths and fail here (plus
+    // `unreachable` patterns fail the deny-warnings gate).
     for name in ["service_loader_arm_scans", "process_validated_loader_scan"] {
         let body = fn_body(engine, name, &["    fn "]);
         for variant in [
             "AuthorityOutcome::Proven",
             "AuthorityOutcome::Mismatch",
-            "AuthorityOutcome::Failed",
+            "AuthorityOutcome::Failed(LoaderStepError::PerProcess",
+            "AuthorityOutcome::Failed(LoaderStepError::Fatal",
         ] {
             assert!(
                 body.contains(variant),
@@ -32442,6 +32444,22 @@ fn typed_per_process_boundary_is_mechanical() {
             );
         }
     }
+    // (G) the service proof settles before the mid-loop deferral break:
+    // a failed proof is never dropped by it (fatal or gap, both decided
+    // at the match). The mid-loop break is the only one whose condition
+    // ends at `mutation_stopped()`; the loop-top break (which runs before
+    // any proof exists) lists more conditions after it.
+    let svc = fn_body(engine, "service_loader_arm_scans", &["    fn "]);
+    let matched = svc
+        .find("match self.loader_arm_scan_authority(position, key)")
+        .expect("the service matches the proof");
+    let deferred = svc
+        .find("session.mutation_stopped()\n            {\n                complete = false;")
+        .expect("the mid-loop deferral break exists");
+    assert!(
+        matched < deferred,
+        "the proof settles before the deferral break"
+    );
     // (G) seal wiring: the fatal exits seal exactly here — inside the
     // capture-error finish, and at every quiesce/with-finish call that
     // takes a failed loop result. No other production call exists.
@@ -73203,6 +73221,48 @@ fn loader_authority_tombstoned_context_proves_named_mismatch() {
     }
 }
 
+/// Authority gap despite a spent budget (fix4, hy4f F1): the proof settles
+/// BEFORE the deferral break, so a failed proof files its gap even when
+/// the budget stopped during re-proof. A reordered (break-first) mutant
+/// silently defers instead: no gap, key retained.
+#[test]
+fn loader_arm_authority_gap_files_despite_spent_budget() {
+    let (_fixture, mut engine, mut session, key) = loader_arm_catchup_route();
+    engine.budget = CaptureWorkBudget::new(crate::discovery::scan::ScanLimits {
+        per_object_bytes: 0,
+        total_bytes: 0,
+    });
+    let outcome = engine
+        .with_live_frame(|engine| {
+            engine
+                .service_loader_arm_scans(
+                    engine.pending_loader_arm_scans.clone(),
+                    &mut session,
+                    &mut true,
+                    &mut PendingViewRetirements::new(),
+                    false,
+                )
+                .map_err(anyhow::Error::from)
+        })
+        .expect("a failed proof gaps, never silently defers");
+    assert!(
+        outcome.required_complete(),
+        "a settled gap completes (like the named-skip path)"
+    );
+    assert!(
+        !engine.pending_loader_arm_scans.contains(&key),
+        "the failed key settles (not retained for retry)"
+    );
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "post-arm provider discovery"
+                && skip.reason.contains("authority re-proof")
+        }),
+        "the named authority gap is filed: {:?}",
+        engine.counters.object_skips
+    );
+}
+
 #[test]
 fn automatic_exec_loader_arm_catchup_changed_provider_keeps_scan_and_export_work() {
     let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
@@ -103176,7 +103236,7 @@ const CUSTODY_RECEIVING_CTORS: [(&str, &str, usize, &str); 2] = [
     (
         "SystemScopeChildGuard::new",
         "src/discovery/engine_tests.rs",
-        54240,
+        54258,
         "fn new(child: std::process::Child)",
     ),
     (
@@ -103478,7 +103538,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            45981,
+            45999,
             17,
             "std::process::Command::new(sleep)",
             "parked_sleep_has_a_stable_full_census",
@@ -103486,7 +103546,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            109959,
+            110019,
             22,
             "std::process::Command::new(sh)",
             "owned_tree_watch_exec_restarts_the_backoff_streak",
@@ -103686,7 +103746,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            67117,
+            67135,
             9,
             "std::process::Command::new(sleep)",
             "peer_census_alignment_respawns_a_mismatched_peer",
@@ -103694,7 +103754,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            33297,
+            33315,
             17,
             "std::process::Command::new(sleep)",
             "newcomer_dead_and_live_arrive_together_dead_silent_live_admitted",
@@ -103717,7 +103777,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            35516,
+            35534,
             19,
             "forget:child",
             "fd_inheritor_dies_with_spawning_thread",
@@ -103725,7 +103785,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40340,
+            40358,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_keeping_a_grouped_slot_deactivates_it",
@@ -103733,7 +103793,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40445,
+            40463,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_closes_over_the_disturbed_group_only",
@@ -103741,7 +103801,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40534,
+            40552,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_retiring_nothing_keeps_every_grouped_slot",
@@ -103749,7 +103809,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            47084,
+            47102,
             19,
             "swap:&mut survivor",
             "a_foreign_exit_during_arming_requests_the_newcomer_it_left_unarmed",
@@ -103757,7 +103817,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            57580,
+            57598,
             23,
             "manuallydrop:first",
             "review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan",
@@ -103850,27 +103910,27 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         received,
         [
             ("src/discovery/engine_tests.rs".to_string(), 24023),
-            ("src/discovery/engine_tests.rs".to_string(), 34928),
             ("src/discovery/engine_tests.rs".to_string(), 34946),
-            ("src/discovery/engine_tests.rs".to_string(), 78305),
-            ("src/discovery/engine_tests.rs".to_string(), 78778),
-            ("src/discovery/engine_tests.rs".to_string(), 78869),
-            ("src/discovery/engine_tests.rs".to_string(), 79049),
-            ("src/discovery/engine_tests.rs".to_string(), 79372),
-            ("src/discovery/engine_tests.rs".to_string(), 79406),
-            ("src/discovery/engine_tests.rs".to_string(), 79761),
-            ("src/discovery/engine_tests.rs".to_string(), 80073),
-            ("src/discovery/engine_tests.rs".to_string(), 80159),
-            ("src/discovery/engine_tests.rs".to_string(), 80233),
-            ("src/discovery/engine_tests.rs".to_string(), 80267),
-            ("src/discovery/engine_tests.rs".to_string(), 80398),
-            ("src/discovery/engine_tests.rs".to_string(), 81092),
-            ("src/discovery/engine_tests.rs".to_string(), 81446),
-            ("src/discovery/engine_tests.rs".to_string(), 81985),
-            ("src/discovery/engine_tests.rs".to_string(), 82241),
-            ("src/discovery/engine_tests.rs".to_string(), 82793),
-            ("src/discovery/engine_tests.rs".to_string(), 83484),
-            ("src/discovery/engine_tests.rs".to_string(), 84638),
+            ("src/discovery/engine_tests.rs".to_string(), 34964),
+            ("src/discovery/engine_tests.rs".to_string(), 78365),
+            ("src/discovery/engine_tests.rs".to_string(), 78838),
+            ("src/discovery/engine_tests.rs".to_string(), 78929),
+            ("src/discovery/engine_tests.rs".to_string(), 79109),
+            ("src/discovery/engine_tests.rs".to_string(), 79432),
+            ("src/discovery/engine_tests.rs".to_string(), 79466),
+            ("src/discovery/engine_tests.rs".to_string(), 79821),
+            ("src/discovery/engine_tests.rs".to_string(), 80133),
+            ("src/discovery/engine_tests.rs".to_string(), 80219),
+            ("src/discovery/engine_tests.rs".to_string(), 80293),
+            ("src/discovery/engine_tests.rs".to_string(), 80327),
+            ("src/discovery/engine_tests.rs".to_string(), 80458),
+            ("src/discovery/engine_tests.rs".to_string(), 81152),
+            ("src/discovery/engine_tests.rs".to_string(), 81506),
+            ("src/discovery/engine_tests.rs".to_string(), 82045),
+            ("src/discovery/engine_tests.rs".to_string(), 82301),
+            ("src/discovery/engine_tests.rs".to_string(), 82853),
+            ("src/discovery/engine_tests.rs".to_string(), 83544),
+            ("src/discovery/engine_tests.rs".to_string(), 84698),
         ],
         "unexpected received-transfer set: {received:?}"
     );

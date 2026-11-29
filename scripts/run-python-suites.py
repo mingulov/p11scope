@@ -252,6 +252,7 @@ DRIVEN = {
     "test_canary_process_custody.py": _ARTIFACT_CONTRACTS,
     "test_canary_workload.py": _ARTIFACT_CONTRACTS,
     "test_capability_prepared_dependencies.py": _ARTIFACT_CONTRACTS,
+    "test_capture_privacy_redaction.py": _ARTIFACT_CONTRACTS,
     "test_diagnostic_linkage.py": _ARTIFACT_CONTRACTS,
     "test_discovery_flow_object.py": _ARTIFACT_CONTRACTS,
     "test_dual_build_callers.py": _ARTIFACT_CONTRACTS,

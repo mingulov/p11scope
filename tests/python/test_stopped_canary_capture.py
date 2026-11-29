@@ -57,6 +57,36 @@ def generation(pid):
     return int(Path(f'/proc/{pid}/stat').read_text().rsplit(') ', 1)[1].split()[19])
 
 
+def _rust_watchdog_marker():
+    """The member-stop watchdog argv token, parsed from the Rust source.
+
+    Single source of truth for every watchdog-shaped test below; the pin
+    test ties the custody constant to the same literal, so a one-sided
+    rename fails loudly instead of silently testing the wrong token.
+    """
+    matches = re.findall(r'pub\(crate\) const WATCHDOG_ARG: &str = "([^"]+)";',
+                         (ROOT / 'src/attach/member_stop/watchdog.rs').read_text())
+    assert len(matches) == 1, matches
+    return matches[0]
+
+
+#: A watchdog-shaped canary child: argv[1] carries the member-stop marker
+#: and the process pauses until signalled, like the real watchdog before
+#: its pipe closes. Compiled by setUpClass; the fake owned observer below
+#: spawns it so the coordinator censuses a two-child observer.
+WATCHDOG_STUB_C = r'''
+#include <unistd.h>
+int main(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
+    for (;;) {
+        pause();
+    }
+    return 0;
+}
+'''
+
+
 def open_descriptors():
     descriptors = set()
     for entry in os.listdir('/proc/self/fd'):
@@ -226,6 +256,19 @@ class FakeRing:
             os.close(self.fd)
 
 
+def _auxiliary_owned_rows():
+    """Exact-shape auxiliary rows a real owned observer carries: the five
+    preloaded witness identity maps plus the five run-tree hook maps."""
+    rows = []
+    for table, base in ((capture.IDENTITY_MAP_SHAPES, 4000),
+                        (capture.MEMBER_STOP_MAP_SHAPES, 5000)):
+        for index, (name, (kind, key, value, entries, accepted)) in enumerate(table.items()):
+            rows.append({'id': base + index, 'name': name, 'type': kind,
+                         'bytes_key': key, 'bytes_value': value, 'max_entries': entries,
+                         'map_flags': accepted[0], 'bytes_memlock': 64, 'frozen': 0, 'btf_id': 7})
+    return rows
+
+
 class FakeMaps(capture.LiveMaps):
     def __init__(self, config):
         self.config, self.owner, self.cpus = config, None, [0]
@@ -245,8 +288,13 @@ class FakeMaps(capture.LiveMaps):
         group.snapshot(deadline)
         self.calls.append(('inventory', deadline))
         maps = copy.deepcopy(self.maps)
-        capture.validate_inventory(maps, self.config.variant)
-        return maps
+        origin = 'owned' if self.config.lane in capture.OWNED_LANES else 'external'
+        if origin == 'owned':
+            maps = _auxiliary_owned_rows() + maps
+        rows, _member_stop = capture.partition_member_stop_maps(maps, origin)
+        kept, _identity = capture.partition_identity_maps(rows, origin)
+        capture.validate_inventory(kept, self.config.variant)
+        return kept
 
     def pin(self, maps, deadline):
         capture.remaining(deadline)
@@ -938,6 +986,10 @@ def record(pid):
     with (root / 'owned-pids').open('a') as stream:
         stream.write(str(pid) + '\n')
 record(os.getpid())
+watchdog = None
+if case == 'capture_first_watchdog':
+    watchdog = subprocess.Popen([control['watchdog_stub'], control['watchdog_marker'], 'root', 'run', '0'])
+    record(watchdog.pid)
 if case == 'startup_threads':
     import threading
     while not (root / 'start-thread').exists():
@@ -989,6 +1041,9 @@ elif not case.startswith('capture_first'):
 while not done.exists():
     assert child.poll() is None
     time.sleep(.005)
+if watchdog is not None:
+    watchdog.terminate()
+    assert watchdog.wait(timeout=5) == -15, 'watchdog stub did not die on SIGTERM'
 if case == 'handoff_timeout':
     time.sleep(30)
 assert not finish.exists(), 'FINISH preceded observer finalization'
@@ -1017,7 +1072,9 @@ def owned_config(pid, directory, case, program, provider):
     executable.write_text('#!' + sys.executable + '\n' + OWNED_OBSERVER)
     executable.chmod(0o700)
     (directory / 'owned-control.json').write_text(json.dumps({'case': case,
-        'outside_pid': pid, 'outside_generation': generation(pid)}))
+        'outside_pid': pid, 'outside_generation': generation(pid),
+        'watchdog_marker': _rust_watchdog_marker(),
+        'watchdog_stub': str(Path(program).parent / 'watchdog-stub')}))
     (directory / 'matrix-manifest.json').write_text('{}')
     variant, mode, privacy, workload_mode = capture.LANES[lane]
     config = SimpleNamespace(lane=lane, variant=variant, mode=mode, privacy=privacy,
@@ -1555,6 +1612,159 @@ class IdentityMapPartitionTests(unittest.TestCase):
         self.assertEqual(kept, [duplicate])
 
 
+class MemberStopPartitionTests(unittest.TestCase):
+    """The owned run-tree hooks load five auxiliary maps beside capture.
+
+    The partition holds the five exact member-stop shapes out of capture
+    acquisition. Owned lanes carry all five when the hooks start, or none
+    when the start was refused (the backstop-gap path keeps the run, so
+    absence is valid); external lanes carry none (the hooks never start
+    outside `run`). Shapes mirror crates/ebpf/native/member_stop.c and
+    member_stop.h; flags are bpftool-observed live.
+    """
+
+    def row(self, name, flags=None, **override):
+        kind, key, value, entries, accepted = capture.MEMBER_STOP_MAP_SHAPES[name]
+        row = {'id': 3000 + len(name), 'name': name, 'type': kind,
+               'bytes_key': key, 'bytes_value': value, 'max_entries': entries,
+               'map_flags': accepted[0] if flags is None else flags,
+               'bytes_memlock': 64, 'frozen': 0, 'btf_id': 7}
+        row.update(override)
+        return row
+
+    def test_owned_accepts_exact_five_and_nothing_else(self):
+        rows = [self.row(name) for name in capture.MEMBER_STOP_MAP_SHAPES]
+        rows.append({'id': 2000, 'name': 'EVENTS', 'type': 'ringbuf'})
+        kept, member_stop = capture.partition_member_stop_maps(rows, 'owned')
+        self.assertEqual({row['name'] for row in member_stop},
+                         set(capture.MEMBER_STOP_MAP_SHAPES))
+        self.assertEqual([row['name'] for row in kept], ['EVENTS'])
+
+    def test_owned_accepts_none_for_a_refused_hook_start(self):
+        rows = [{'id': 2000, 'name': 'EVENTS', 'type': 'ringbuf'}]
+        kept, member_stop = capture.partition_member_stop_maps(rows, 'owned')
+        self.assertEqual((kept, member_stop), (rows, []))
+
+    def test_owned_requires_all_five_when_any_present(self):
+        rows = [self.row(name) for name in capture.MEMBER_STOP_MAP_SHAPES]
+        for missing in capture.MEMBER_STOP_MAP_SHAPES:
+            with self.subTest(missing=missing):
+                with self.assertRaises(capture.CaptureError):
+                    capture.partition_member_stop_maps(
+                        [row for row in rows if row['name'] != missing], 'owned')
+        for only in capture.MEMBER_STOP_MAP_SHAPES:
+            with self.subTest(only=only):
+                with self.assertRaises(capture.CaptureError):
+                    capture.partition_member_stop_maps([self.row(only)], 'owned')
+
+    def test_owned_rejects_near_miss_shapes(self):
+        fields = {'type': 'hash', 'bytes_key': 8, 'bytes_value': 16,
+                  'max_entries': 2048, 'map_flags': 8}
+        for name in capture.MEMBER_STOP_MAP_SHAPES:
+            for field, value in fields.items():
+                if self.row(name)[field] == value:
+                    continue
+                with self.subTest(name=name, field=field):
+                    mutated = [self.row(other) for other in capture.MEMBER_STOP_MAP_SHAPES
+                               if other != name]
+                    bad = self.row(name, **{field: value})
+                    mutated.append(bad)
+                    with self.assertRaises(capture.CaptureError):
+                        capture.partition_member_stop_maps(mutated, 'owned')
+                    kept, _ = capture.partition_member_stop_maps([bad], 'external')
+                    self.assertEqual(kept, [bad])
+
+    def test_config_requires_readonly_prog_and_others_require_zero_flags(self):
+        rows = [self.row(name) for name in capture.MEMBER_STOP_MAP_SHAPES if name != 'MS_CFG']
+        rows.append(self.row('MS_CFG', flags=0))
+        with self.assertRaises(capture.CaptureError):
+            capture.partition_member_stop_maps(rows, 'owned')
+        for name in capture.MEMBER_STOP_MAP_SHAPES:
+            if name == 'MS_CFG':
+                continue
+            rows = [self.row(other) for other in capture.MEMBER_STOP_MAP_SHAPES if other != name]
+            rows.append(self.row(name, flags=128))
+            with self.subTest(name=name):
+                with self.assertRaises(capture.CaptureError):
+                    capture.partition_member_stop_maps(rows, 'owned')
+
+    def test_external_requires_none(self):
+        rows = [{'id': 2000, 'name': 'EVENTS', 'type': 'ringbuf'}]
+        kept, member_stop = capture.partition_member_stop_maps(rows, 'external')
+        self.assertEqual((kept, member_stop), (rows, []))
+        with self.assertRaises(capture.CaptureError):
+            capture.partition_member_stop_maps(rows + [self.row('MS_CFG')], 'external')
+
+    def test_rejects_unknown_origin(self):
+        with self.assertRaises(capture.CaptureError):
+            capture.partition_member_stop_maps([], 'matrix')
+
+    def test_duplicate_shape_stays_in_capture(self):
+        rows = [self.row(name) for name in capture.MEMBER_STOP_MAP_SHAPES]
+        duplicate = self.row('MS_CFG')
+        duplicate['id'] = 4242
+        rows.append(duplicate)
+        kept, member_stop = capture.partition_member_stop_maps(rows, 'owned')
+        self.assertEqual(len(member_stop), 5)
+        self.assertEqual(kept, [duplicate])
+
+    def test_shapes_track_member_stop_object(self):
+        """The partition shapes track the member-stop object exactly.
+
+        Map names, BPF types, key/value widths, capacities and creation
+        flags are parsed from member_stop.c/h, so a one-sided product
+        change fails here instead of breaking live owned lanes while
+        this suite stays green.
+        """
+        native = ROOT / 'crates/ebpf/native'
+        header = (native / 'member_stop.h').read_text()
+        source = (native / 'member_stop.c').read_text()
+
+        def header_uint(macro):
+            matches = re.findall(rf'#define {macro} \(?(1U << \d+|\d+)U?\)?', header)
+            assert len(matches) == 1, macro
+            text = matches[0]
+            return 1 << int(text.split('<<')[1]) if '<<' in text else int(text)
+
+        def static_sizeof(struct):
+            matches = re.findall(rf'_Static_assert\(sizeof\(struct {struct}\) == (\d+)', header)
+            assert len(matches) == 1, struct
+            return int(matches[0])
+
+        entries = {'MS_STOP_ENTRIES': header_uint('MS_STOP_ENTRIES'),
+                   'MS_CLEARED_ENTRIES': header_uint('MS_CLEARED_ENTRIES'),
+                   'MS_COUNTERS': header_uint('MS_COUNTERS')}
+        sizes = {'u32': 4, 'u64': 8, 'u8': 1,
+                 'struct ms_cfg': static_sizeof('ms_cfg'),
+                 'struct ms_file': static_sizeof('ms_file'),
+                 'struct ms_stop': static_sizeof('ms_stop')}
+        bpf_types = {'MS_MAP_ARRAY': 'array', 'MS_MAP_CGROUP_ARRAY': 'cgroup_array',
+                     'MS_MAP_HASH': 'hash', 'MS_MAP_LRU_HASH': 'lru_hash',
+                     'MS_MAP_PERCPU_ARRAY': 'percpu_array'}
+        blocks = source.split('MS_SEC(".maps")')
+        self.assertEqual(len(blocks), 6, 'member-stop must define exactly five maps')
+        seen = {}
+        for block in blocks[:-1]:
+            name = re.findall(r'\} (MS_\w+)$', block.strip().splitlines()[-1])
+            type_macro = re.findall(r'MS_UINT\(type, (MS_MAP_\w+)\)', block)
+            key = re.findall(r'MS_TYPE\(key, ([\w ]+)\)', block)
+            value = re.findall(r'MS_TYPE\(value, ([\w ]+)\)', block)
+            max_entries = re.findall(r'MS_UINT\(max_entries, (\w+)\)', block)
+            flags = re.findall(r'MS_UINT\(map_flags, (MS_F_\w+)\)', block)
+            self.assertEqual(
+                (len(name), len(type_macro), len(key), len(value), len(max_entries)), (1, 1, 1, 1, 1),
+                block)
+            self.assertLessEqual(len(flags), 1, block)
+            want_entries = entries.get(max_entries[0], None)
+            if want_entries is None:
+                self.assertTrue(max_entries[0].isdecimal(), block)
+                want_entries = int(max_entries[0])
+            want_flags = (header_uint(flags[0]),) if flags else (0,)
+            seen[name[0]] = (bpf_types[type_macro[0]], sizes[key[0].strip()],
+                             sizes[value[0].strip()], want_entries, want_flags)
+        self.assertEqual(seen, capture.MEMBER_STOP_MAP_SHAPES)
+
+
 class StoppedCanaryCaptureTests(unittest.TestCase):
     def test_outside_epoch_sample_publishes_all_values_without_iterator_identities(self):
         self.probe('case:epoch_sample')
@@ -1697,6 +1907,12 @@ class StoppedCanaryCaptureTests(unittest.TestCase):
                      ["cc", "-m64", "-shared", "-fPIC", "-DPRIVACY_FIXTURE=1", "-DPRIVACY_BLOCKS=1",
                       "-o", str(cls.blocked), str(ROOT / 'crates/discover/tests/fixture/version_matrix.c')]):
             subprocess.run(argv, check=True, capture_output=True, timeout=20)
+        stub_source = Path(cls.build.name) / 'watchdog_stub.c'
+        stub_source.write_text(WATCHDOG_STUB_C)
+        cls.watchdog_stub = Path(cls.build.name) / 'watchdog-stub'
+        subprocess.run(["cc", "-m64", "-std=c11", "-O2", "-Wall", "-Wextra",
+                        "-o", str(cls.watchdog_stub), str(stub_source)],
+                       check=True, capture_output=True, timeout=20)
 
     @classmethod
     def tearDownClass(cls):
@@ -2205,6 +2421,16 @@ class StoppedCanaryCaptureTests(unittest.TestCase):
         for factor in matches[0].split("*"):
             rust_value *= int(factor.strip())
         self.assertEqual(capture.OWNED_DISCOVERY_MAX_ENTRIES, rust_value)
+
+    def test_owned_watchdog_marker_tracks_rust_watchdog_arg(self):
+        """The custody watchdog token tracks the product's WATCHDOG_ARG.
+
+        Owned runs always carry the member-stop watchdog child now; the
+        census allows it by this argv token. The literal is parsed from
+        the Rust source so a one-sided rename fails here instead of
+        refusing every live owned lane while this suite stays green.
+        """
+        self.assertEqual(c.MEMBER_STOP_WATCHDOG_ARGV_MARKER, _rust_watchdog_marker())
 
     def test_inventory_requires_the_exact_cgroup_filter_definition(self):
         """The checked-in ELF map list is the authority for CGROUP_FILTER too.
@@ -3119,7 +3345,7 @@ for case in CASES:
         self.probe('case:' + case)
     setattr(StoppedCanaryCaptureTests, 'test_' + case.replace(':', '_').replace('-', '_'), test)
 
-for case in ('ready_first', 'ready_first_515', 'ready_first_terminal_barrier', 'capture_first', 'ready_first_feature', 'capture_first_feature', 'startup_threads',
+for case in ('ready_first', 'ready_first_515', 'ready_first_terminal_barrier', 'capture_first', 'capture_first_watchdog', 'ready_first_feature', 'capture_first_feature', 'startup_threads',
              'death_unknown', 'death_stopped', 'wrong_executable', 'extra_child', 'stale_generation',
              'foreign_ready', 'unavailable_children', 'root_missing', 'root_invalid', 'root_control',
              'cookie', 'cookie_history', 'owner', 'start', 'events', 'observer_bad_exit',

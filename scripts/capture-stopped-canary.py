@@ -588,8 +588,9 @@ class LiveMaps:
                 fetched.append((map_id, listing[map_id]))
         else:
             fetched = []
-        kept, _ = partition_identity_maps(
+        rows, _member_stop = partition_member_stop_maps(
             [row for _, row in fetched], self.config.workload_origin)
+        kept, _ = partition_identity_maps(rows, self.config.workload_origin)
         held = {id(row) for row in kept}
         maps = [dumper.normalize_map_metadata(row, map_id)
                 for map_id, row in fetched if id(row) in held]
@@ -703,6 +704,16 @@ IDENTITY_MAP_SHAPES = {
     'config': ('array', 4, 40, 1, (0,)),
     'scope_bitmap': ('array', 4, 8, 65536, (1024,)),
 }
+#: The run-tree first-map stop hook maps (crates/ebpf/native/member_stop.c):
+#: auxiliary, never capture state. Shapes mirror the object (pinned by the
+#: canary suite); flags are bpftool-observed live (MS_CFG keeps RDONLY_PROG).
+MEMBER_STOP_MAP_SHAPES = {
+    'MS_CFG': ('array', 4, 8, 1, (128,)),
+    'MS_CGROUP': ('cgroup_array', 4, 4, 1, (0,)),
+    'MS_STOPS': ('hash', 4, 40, 1024, (0,)),
+    'MS_CLEARED': ('lru_hash', 16, 1, 16384, (0,)),
+    'MS_COUNTS': ('percpu_array', 4, 8, 4, (0,)),
+}
 
 
 def partition_identity_maps(rows, origin):
@@ -738,6 +749,43 @@ def partition_identity_maps(rows, origin):
     else:
         require(not matched, 'unexpected identity maps on an external lane')
     return capture, identity
+
+
+def partition_member_stop_maps(rows, origin):
+    """Split raw bpftool map rows into (rest, member_stop) rows.
+
+    The five run-tree hook maps are auxiliary (first-map stops), never
+    capture state; the origin gate keeps them out of acquisition without
+    weakening the exact capture inventory. Owned lanes carry all five
+    when the hooks start, or none when the start was refused (the
+    backstop-gap path keeps the run, so absence is valid but a partial
+    set is impossible); external lanes carry none (the hooks never start
+    outside `run`).
+    """
+    require(origin in ('owned', 'external'), f'unknown workload origin {origin!r}')
+    matched, rest = {}, []
+    for row in rows:
+        shape = MEMBER_STOP_MAP_SHAPES.get(row.get('name'))
+        if shape is not None and row['name'] in matched:
+            shape = None
+        if shape is not None:
+            if 'flags' in row and 'map_flags' in row and row['flags'] != row['map_flags']:
+                shape = None
+            elif not (row.get('type') == shape[0] and row.get('bytes_key') == shape[1]
+                      and row.get('bytes_value') == shape[2] and row.get('max_entries') == shape[3]
+                      and row.get('flags', row.get('map_flags')) in shape[4]):
+                shape = None
+        if shape is None:
+            rest.append(row)
+        else:
+            matched[row['name']] = row
+    member_stop = [matched[name] for name in MEMBER_STOP_MAP_SHAPES if name in matched]
+    if origin == 'owned':
+        require(not matched or set(matched) == set(MEMBER_STOP_MAP_SHAPES),
+                'owned lane carries a partial member-stop map set')
+    else:
+        require(not matched, 'unexpected member-stop maps on an external lane')
+    return rest, member_stop
 
 
 def live_expected_maps(variant):
@@ -1060,7 +1108,8 @@ class Coordinator:
             time.sleep(min(.01, remaining(deadline)))
 
     def owned_lineage(self, observer, workload, tasks, deadline):
-        observer.group.children(deadline, allowed={workload.pid: workload.generation})
+        observer.group.children(deadline, allowed=custody.owned_observer_allowed_children(
+            observer.group.pid, workload.pid, workload.generation, deadline))
         workload.children(deadline, allowed={})
         expected = {row['tid']: row['generation'] for row in tasks}
         before = workload.snapshot(deadline, expected=expected)
@@ -1090,7 +1139,11 @@ class Coordinator:
     def acquire(self, observer, workload, tasks):
         cfg, source, deadline = self.config, self.source, self.stopped_deadline
         owned = cfg.workload_origin == 'owned'
-        allowed_children = {workload.pid: workload.generation} if owned else {}
+        if owned:
+            allowed_children = custody.owned_observer_allowed_children(
+                observer.group.pid, workload.pid, workload.generation, deadline)
+        else:
+            allowed_children = {}
         if owned:
             self.owned_lineage(observer, workload, tasks, deadline)
         expected_members = {row['tid']: row['generation'] for row in tasks}

@@ -59731,9 +59731,7 @@ fn refresh_queue_full_consumed_retained_view_defers_unfinished() {
 #[test]
 fn refresh_queue_full_consumed_reused_pid_with_dead_view_files_live_loss() {
     let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
-    let mut command = std::process::Command::new("sleep");
-    command.arg("600");
-    let child = ParkedSleep::spawn_unparked(&mut command);
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     let pid = child.pid();
     wait_sleep_child_settled(pid);
     engine
@@ -103518,7 +103516,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            108282,
+            110086,
             22,
             "std::process::Command::new(sh)",
             "owned_tree_watch_exec_restarts_the_backoff_streak",
@@ -103718,7 +103716,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            66315,
+            67696,
             9,
             "std::process::Command::new(sleep)",
             "peer_census_alignment_respawns_a_mismatched_peer",
@@ -103867,7 +103865,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     // instead of passing green-to-green. Update deliberately with each
     // conversion (bare→guarded moves one unit from the exemption list
     // to the guarded count).
-    assert_eq!(guarded_total, 213, "guarded constructor occurrences");
+    assert_eq!(guarded_total, 224, "guarded constructor occurrences");
     assert_eq!(other, 53, "Other (allowlisted literal) occurrences");
     assert_eq!(waited, 4, "inline-waited occurrences");
     assert_eq!(
@@ -103876,25 +103874,25 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
             ("src/discovery/engine_tests.rs".to_string(), 24028),
             ("src/discovery/engine_tests.rs".to_string(), 34052),
             ("src/discovery/engine_tests.rs".to_string(), 34070),
-            ("src/discovery/engine_tests.rs".to_string(), 76612),
-            ("src/discovery/engine_tests.rs".to_string(), 77085),
-            ("src/discovery/engine_tests.rs".to_string(), 77176),
-            ("src/discovery/engine_tests.rs".to_string(), 77356),
-            ("src/discovery/engine_tests.rs".to_string(), 77679),
-            ("src/discovery/engine_tests.rs".to_string(), 77713),
-            ("src/discovery/engine_tests.rs".to_string(), 78068),
-            ("src/discovery/engine_tests.rs".to_string(), 78380),
-            ("src/discovery/engine_tests.rs".to_string(), 78466),
-            ("src/discovery/engine_tests.rs".to_string(), 78540),
-            ("src/discovery/engine_tests.rs".to_string(), 78574),
-            ("src/discovery/engine_tests.rs".to_string(), 78705),
-            ("src/discovery/engine_tests.rs".to_string(), 79399),
-            ("src/discovery/engine_tests.rs".to_string(), 79753),
-            ("src/discovery/engine_tests.rs".to_string(), 80315),
-            ("src/discovery/engine_tests.rs".to_string(), 80571),
-            ("src/discovery/engine_tests.rs".to_string(), 81123),
-            ("src/discovery/engine_tests.rs".to_string(), 81814),
-            ("src/discovery/engine_tests.rs".to_string(), 82968),
+            ("src/discovery/engine_tests.rs".to_string(), 78098),
+            ("src/discovery/engine_tests.rs".to_string(), 78571),
+            ("src/discovery/engine_tests.rs".to_string(), 78662),
+            ("src/discovery/engine_tests.rs".to_string(), 78842),
+            ("src/discovery/engine_tests.rs".to_string(), 79165),
+            ("src/discovery/engine_tests.rs".to_string(), 79199),
+            ("src/discovery/engine_tests.rs".to_string(), 79554),
+            ("src/discovery/engine_tests.rs".to_string(), 79866),
+            ("src/discovery/engine_tests.rs".to_string(), 79952),
+            ("src/discovery/engine_tests.rs".to_string(), 80026),
+            ("src/discovery/engine_tests.rs".to_string(), 80060),
+            ("src/discovery/engine_tests.rs".to_string(), 80191),
+            ("src/discovery/engine_tests.rs".to_string(), 80885),
+            ("src/discovery/engine_tests.rs".to_string(), 81239),
+            ("src/discovery/engine_tests.rs".to_string(), 81801),
+            ("src/discovery/engine_tests.rs".to_string(), 82057),
+            ("src/discovery/engine_tests.rs".to_string(), 82609),
+            ("src/discovery/engine_tests.rs".to_string(), 83300),
+            ("src/discovery/engine_tests.rs".to_string(), 84454),
         ],
         "unexpected received-transfer set: {received:?}"
     );

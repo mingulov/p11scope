@@ -5204,7 +5204,7 @@ def _classify_base(consumer, facts, ref, pc, width, store_off, shapes,
     (bounded def sets, mov/ALU/spill chains to depth 8 with a
     per-path visited set, no fixpoint, no memo): result rows resolve
     their lookup offset, stack roots clear by frame disjointness,
-    task/event and non-START rows clear by map, scalars are dead
+    task/event and proven-clean-map rows clear by map, scalars are dead
     arms, and anything unresolvable fails closed to gated. A
     shape-preserving load/op/store triple clears first
     (map-independent). Arg arms stay caller-side (the caller checks
@@ -5248,8 +5248,9 @@ def _classify_base(consumer, facts, ref, pc, width, store_off, shapes,
             continue
         _, amap, offs = arm
         if offs is None:
-            # Dynamic offset through a row: the map alone decides.
-            if amap is not None and amap != "START":
+            # Dynamic offset through a row: the map alone decides,
+            # and only a proven-clean allowlist map clears.
+            if amap in _CLEAN_NON_ROW_MAPS:
                 reasons.append(f"{ref}@{pc}: dynamic but map {amap}")
                 continue
             reasons.append(f"{ref}@{pc}: gated dynamic map={amap}")
@@ -5258,7 +5259,7 @@ def _classify_base(consumer, facts, ref, pc, width, store_off, shapes,
         for off in offs:
             total = off + store_off
             if total < 0 or total + width > 0x204:
-                if amap is not None and amap != "START":
+                if amap in _CLEAN_NON_ROW_MAPS:
                     reasons.append(f"{ref}@{pc}: range but map {amap}")
                     continue
                 reasons.append(f"{ref}@{pc}: gated range off={total:#x} map={amap}")
@@ -5266,7 +5267,7 @@ def _classify_base(consumer, facts, ref, pc, width, store_off, shapes,
                 continue
             if total >= 0x104 or 0x100 >= total + width:
                 continue
-            if amap is not None and amap != "START":
+            if amap in _CLEAN_NON_ROW_MAPS:
                 reasons.append(f"{ref}@{pc}: overlap but map {amap}")
                 continue
             reasons.append(f"{ref}@{pc}: gated overlap off={total:#x} map={amap}")

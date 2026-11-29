@@ -399,6 +399,10 @@ B3_FIELDS = (
     "member_stop_attached",
     "member_stop_unattached",
 )
+# The four v0.7.2 profile evidence fields the gate names: optional in
+# the accepted contract, coupled by dependentRequired (any one present
+# requires the other three).
+B3_COUPLED_FIELDS = frozenset(B3_FIELDS) | {"coverage_retired_slots"}
 BREAKING = ["departed_use", "live_joint_feed_absent", "profile_evidence_fields"]
 LIVE_JOINT_REASON = "live_joint_feed_absent"
 PROFILE_TEST_WINDOW = "2026-01-01T00:00:00Z..2026-01-01T00:00:01Z (capture wall clock)"
@@ -1128,7 +1132,7 @@ def profile_fixture_old_shape(document: dict) -> bool:
         and bool(document.get("functions"))
         and bool(document.get("mechanisms"))
         and evidence.get("completeness") == "COMPLETE"
-        and all(key not in evidence for key in (*B3_FIELDS, "coverage_retired_slots"))
+        and all(key not in evidence for key in B3_COUPLED_FIELDS)
     )
 
 
@@ -1154,15 +1158,46 @@ def required_evidence(schema):
 
 
 def then_required(schema):
-    """The profile-lane then evidence list (required plus all-or-none)."""
+    """The profile-lane then.required list (base set, four absent)."""
     for clause in schema.get("allOf", []):
         then = clause.get("then", {})
         props = then.get("properties", {}).get("evidence", {})
-        if props.get("required") or props.get("dependentRequired"):
-            return set(props.get("required", [])) | set(
-                props.get("dependentRequired", {})
-            )
+        if props.get("required"):
+            return set(props["required"])
     return set()
+
+
+def then_coupling(schema):
+    """The profile-lane then dependentRequired map, sets normalized.
+
+    Returns {field: {required others}} from the first then.evidence
+    clause that carries it, else {}.
+    """
+    for clause in schema.get("allOf", []):
+        then = clause.get("then", {})
+        props = then.get("properties", {}).get("evidence", {})
+        coupling = props.get("dependentRequired")
+        if coupling:
+            return {
+                field: set(others) for field, others in coupling.items()
+            }
+    return {}
+
+
+def fold_limitation_names(diff_schema: dict) -> set:
+    """pre_fold* limitation codes pinned from the delivered diff schema.
+
+    The family stem is fixed; the exact member names come only from the
+    schema's limitations enum (no full-name literal lives here).
+    """
+    items = (
+        diff_schema.get("properties", {}).get("limitations", {}).get("items", {})
+    )
+    return {
+        name
+        for name in items.get("enum", [])
+        if isinstance(name, str) and name.startswith("pre_fold")
+    }
 
 
 def load_json_file(path: Path):
@@ -1382,6 +1417,7 @@ def run_gate(args, workdir: Path, result: dict) -> int:
     # at first use, never passes). The run records every schema input
     # with its digest, so the result shows what qualified it.
     artifact_validation.set_inventory_schema_input(args.new_inventory_schema)
+    artifact_validation.set_diff_schema_input(args.new_diff_schema)
 
     def _digest(path):
         try:
@@ -1402,6 +1438,10 @@ def run_gate(args, workdir: Path, result: dict) -> int:
         "new_inventory_schema": {
             "path": str(args.new_inventory_schema),
             "sha256": _digest(args.new_inventory_schema),
+        },
+        "new_diff_schema": {
+            "path": str(args.new_diff_schema),
+            "sha256": _digest(args.new_diff_schema),
         },
         "old_schema_dir": {
             "path": str(args.old_schema_dir),
@@ -1657,22 +1697,30 @@ def run_gate(args, workdir: Path, result: dict) -> int:
     new_then = then_required(new_prof)
     then_added = new_then - old_then
     then_removed = old_then - new_then
+    coupling = then_coupling(new_prof)
+    expected_coupling = {
+        field: set(B3_COUPLED_FIELDS) - {field}
+        for field in B3_COUPLED_FIELDS
+    }
+    coupling_ok = coupling == expected_coupling
     check(
         result,
         "b3_then_exact",
-        then_added == set(B3_FIELDS) and not then_removed,
-        f"then_added={sorted(then_added)} then_removed={sorted(then_removed)}",
+        not then_added and not then_removed and coupling_ok,
+        f"then_added={sorted(then_added)} "
+        f"then_removed={sorted(then_removed)} "
+        f"coupling_ok={coupling_ok}",
     )
-    expected_added = set(B3_FIELDS) | {"coverage_retired_slots"}
     check(
         result,
         "b3_exact",
-        added == expected_added and not removed,
+        not added and not removed,
         f"added={sorted(added)} removed={sorted(removed)}",
     )
     result["notes"]["b3_coverage"] = (
-        "coverage_retired_slots is part of the exact full required delta but is "
-        "not one of the three upgrade-note run-gap fields; docs lane owns that note"
+        "the four v0.7.2 evidence fields are optional and coupled by "
+        "dependentRequired (accepted contract); upgrade notes must no "
+        "longer list B3 as breaking (docs item, gate 21)"
     )
 
     # New cbom still reads a real v0.7.1-generated profile (lenient reader).
@@ -1689,15 +1737,15 @@ def run_gate(args, workdir: Path, result: dict) -> int:
         "b3_fixture_old_shape",
         fixture_ok,
         "real v0.7.1 profile fixture with modules/evidence/functions/mechanisms "
-        "and without the new required evidence keys"
+        "and without the four coupled evidence keys"
         if fixture_ok
         else "fixture is not a substantive old-shaped v0.7.1 profile",
     )
 
     # Versioned-schema matrix: the v0.7.1 artifact is valid against the
-    # schema file shipped at tag v0.7.1.  Until lane v072-compat-071 lands,
-    # validating that same artifact against HEAD is a named expected failure,
-    # never a compatibility pass.
+    # schema file shipped at tag v0.7.1, and (accepted contract) also
+    # against the candidate schema, whose four evidence fields are
+    # optional and coupled instead of required.
     # Both era schemas come from delivered files (see extract-era-schema-dir.sh),
     # so the matrix runs on git-less hosts; the real paths anchor relative
     # $ref resolution (this schema has no external references, so a future
@@ -1730,27 +1778,48 @@ def run_gate(args, workdir: Path, result: dict) -> int:
         if not old_schema_errors
         else old_schema_errors[0],
     )
-    expected_names = sorted(set(B3_FIELDS) | {"coverage_retired_slots"})
-    missing_names = [
-        name
-        for name in expected_names
-        if any(f"required property '{name}' is missing" in error for error in head_schema_errors)
-    ]
-    expected_failure_ok = bool(head_schema_errors) and missing_names == expected_names
-    detail = (
-        "expected failure old-against-HEAD: missing " + ",".join(missing_names)
-        if expected_failure_ok
-        else f"unexpected old-against-HEAD validation outcome: {head_schema_errors[:2]!r}"
-    )
     check(
         result,
         "b3_old_against_head_expected_failure",
-        expected_failure_ok,
-        detail,
+        not head_schema_errors,
+        "old validates under candidate schema (accepted optional contract)"
+        if not head_schema_errors
+        else f"old rejected under candidate schema: {head_schema_errors[0]}",
     )
     result["notes"]["b3_schema_matrix"] = (
-        "old artifact/tag-v0.7.1 schema: valid; old artifact/HEAD schema: "
-        "expected failure until v072-compat-071, never counted as a pass"
+        "old artifact/tag-v0.7.1 schema: valid; old artifact/candidate "
+        "schema: valid under the accepted optional coupled contract"
+    )
+    try:
+        full_evidence = dict(profile_doc.get("evidence", {}))
+        for field in B3_COUPLED_FIELDS:
+            full_evidence[field] = 0
+        full_errors = artifact_validation.json_schema.validate(
+            dict(profile_doc, evidence=full_evidence),
+            new_prof,
+            new_schema_path,
+            strict=False,
+        )
+        unenforced = []
+        for field in sorted(B3_COUPLED_FIELDS):
+            single_evidence = dict(profile_doc.get("evidence", {}))
+            single_evidence[field] = 0
+            single_errors = artifact_validation.json_schema.validate(
+                dict(profile_doc, evidence=single_evidence),
+                new_prof,
+                new_schema_path,
+                strict=False,
+            )
+            if not single_errors:
+                unenforced.append(field)
+    except artifact_validation.json_schema.SchemaError as exc:
+        check(result, "b3_coupling_enforced", False, f"schema validation error: {exc}")
+    check(
+        result,
+        "b3_coupling_enforced",
+        not full_errors and not unenforced,
+        f"full_set_errors={len(full_errors)} "
+        f"unenforced_singles={unenforced}",
     )
 
     completed = run(
@@ -1861,15 +1930,21 @@ def run_gate(args, workdir: Path, result: dict) -> int:
         for row in diff_doc.get("application_changes", []):
             if isinstance(row, dict) and any("lifecycle" in str(change) for change in row.get("changes", [])):
                 lifecycle_rows.append(row)
-    pre_fold_present = (
-        isinstance(diff_doc, dict)
-        and "pre_fold_input" in diff_doc.get("limitations", [])
-    )
+    try:
+        accepted_folds = fold_limitation_names(
+            json.loads(Path(args.new_diff_schema).read_text())
+        )
+    except (OSError, ValueError):
+        accepted_folds = set()
+    limitations = diff_doc.get("limitations", []) if isinstance(diff_doc, dict) else []
+    pre_fold_present = any(name in accepted_folds for name in limitations)
     check(
         result,
         "diff_churn_lifecycle",
         not lifecycle_rows or pre_fold_present,
-        f"lifecycle_rows={len(lifecycle_rows)} pre_fold_input={pre_fold_present}",
+        f"lifecycle_rows={len(lifecycle_rows)} "
+        f"accepted_folds={sorted(accepted_folds)} "
+        f"present={pre_fold_present}",
     )
 
     result["status"] = "pass"
@@ -1890,6 +1965,7 @@ def main() -> int:
     parser.add_argument("--helper-binary", type=Path)
     parser.add_argument("--workdir", required=True, type=Path)
     parser.add_argument("--new-inventory-schema", required=True, type=Path)
+    parser.add_argument("--new-diff-schema", required=True, type=Path)
     parser.add_argument("--old-schema-dir", required=True, type=Path)
     parser.add_argument("--new-schema-dir", required=True, type=Path)
     args = parser.parse_args()

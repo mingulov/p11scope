@@ -1133,30 +1133,46 @@ class UpgradeGate6Harness:
     def profile_schemas():
         # Wiring doubles only (explicitly open): strict shape is proven by
         # validator-level tests and the live gate on real schemas.
-        old = {"properties": {"evidence": {"required": ["completeness"]}}, "allOf": [],
-               "additionalProperties": True}
+        old = {
+            "properties": {"evidence": {"required": ["completeness"]}},
+            "allOf": [
+                {
+                    "if": {"properties": {"lane": {"const": "profile"}}},
+                    "then": {
+                        "properties": {
+                            "evidence": {"required": ["completeness"]}
+                        }
+                    },
+                }
+            ],
+            "additionalProperties": True,
+        }
+        coupled = [
+            "coverage_retired_slots",
+            "pid_descendant_gaps_admitted",
+            "member_stop_attached",
+            "member_stop_unattached",
+        ]
         new = {
             "properties": {
                 "evidence": {
-                    "required": [
-                        "completeness",
-                        "coverage_retired_slots",
-                        "pid_descendant_gaps_admitted",
-                        "member_stop_attached",
-                        "member_stop_unattached",
-                    ]
+                    "required": ["completeness"]
                 }
             },
             "allOf": [
                 {
+                    "if": {"properties": {"lane": {"const": "profile"}}},
                     "then": {
                         "properties": {
                             "evidence": {
-                                "required": [
-                                    "pid_descendant_gaps_admitted",
-                                    "member_stop_attached",
-                                    "member_stop_unattached",
-                                ]
+                                "required": ["completeness"],
+                                "dependentRequired": {
+                                    field: [
+                                        other for other in coupled
+                                        if other != field
+                                    ]
+                                    for field in coupled
+                                },
                             }
                         }
                     }
@@ -1387,6 +1403,7 @@ class UpgradeGate6Harness:
         new_ledger_spec=None,
         bad_schema_path=False,
         new_inventory_schema=None,
+        new_diff_schema=None,
         old_schema_dir=None,
         new_schema_dir=None,
         real_schema_dirs=False,
@@ -1409,6 +1426,10 @@ class UpgradeGate6Harness:
                 )
             if bad_schema_path:
                 new_inventory_schema = base / "missing-schema.json"
+            if new_diff_schema is None:
+                new_diff_schema = (
+                    ROOT / "docs/schema/inventory-diff-v1.schema.json"
+                )
             if old_schema_dir is None:
                 old_schema_dir = base / "old-schema"
             if new_schema_dir is None:
@@ -1417,6 +1438,7 @@ class UpgradeGate6Harness:
                 old_binary=old_binary,
                 new_binary=new_binary,
                 new_inventory_schema=new_inventory_schema,
+                new_diff_schema=new_diff_schema,
                 old_schema_dir=old_schema_dir,
                 new_schema_dir=new_schema_dir,
             )
@@ -1986,11 +2008,13 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
         cls.validation = load_artifact_validation()
 
     def setUp(self):
-        # Every test rebinds the run input: gate runs in other classes
-        # rebind the shared module global, so per-class binding would
+        # Every test rebinds the run inputs: gate runs in other classes
+        # rebind the shared module globals, so per-class binding would
         # be order-dependent.
         self.validation.set_inventory_schema_input(
             ROOT / "docs/schema/inventory-v1.schema.json")
+        self.validation.set_diff_schema_input(
+            ROOT / "docs/schema/inventory-diff-v1.schema.json")
 
     def test_inventory_validator_accepts_substantive_typed_document(self):
         self.assertEqual(self.validation.inventory_errors(substantive_inventory()), [])
@@ -2042,6 +2066,20 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
             module.inventory_errors(substantive_inventory()),
             ["inventory schema input not configured: pass "
              "--new-inventory-schema"])
+
+    def test_diff_errors_refuses_when_unconfigured(self):
+        # Fail closed with no run input: unconfigured diff validation
+        # refuses, it never falls back to a snapshot.
+        module = self.validation
+        saved = module._DIFF_SCHEMA_INPUT
+        self.addCleanup(
+            setattr, module, "_DIFF_SCHEMA_INPUT", saved)
+        module._DIFF_SCHEMA_INPUT = None
+        before = substantive_inventory()
+        document = valid_diff_document(before, before)
+        self.assertEqual(
+            module.diff_errors(document, before, before),
+            ["diff schema input not configured: pass --new-diff-schema"])
 
     def test_inventory_validator_rejects_schema_only_document_typed_exactly(self):
         errors = self.validation.inventory_errors({"schema": "p11scope/inventory/v1"})
@@ -4298,6 +4336,7 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
                 "b3_fixture_old_shape",
                 "b3_old_schema_passes",
                 "b3_old_against_head_expected_failure",
+                "b3_coupling_enforced",
                 "b3_reader_accepts_old",
             },
         )
@@ -4330,14 +4369,14 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
         del thin_admission_new["edges"][1:]
         thin_admission_ledger = {"pids": list(good_pids)}
 
-        def then_missing(old, new):
+        def then_required_again(old, new):
             required = new["allOf"][0]["then"]["properties"]["evidence"]["required"]
-            required.remove("member_stop_attached")
+            required.append("member_stop_attached")
             return old, new
 
-        def full_missing(old, new):
+        def full_required_again(old, new):
             required = new["properties"]["evidence"]["required"]
-            required.remove("coverage_retired_slots")
+            required.append("coverage_retired_slots")
             return old, new
 
         scenarios = [
@@ -4369,8 +4408,8 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
             ("b2_new_present", {"object_new_live": False}),
             ("b2_reader_accepts", {"fault": "b2-wrong-render"}),
             ("b2_reader_accepts", {"fault": "b2-sparse-cbom"}),
-            ("b3_then_exact", {"profile_schema_mutator": then_missing}),
-            ("b3_exact", {"profile_schema_mutator": full_missing}),
+            ("b3_then_exact", {"profile_schema_mutator": then_required_again}),
+            ("b3_exact", {"profile_schema_mutator": full_required_again}),
             ("b3_fixture_old_shape", {"profile_fixture_shape_valid": False}),
             ("b3_reader_accepts_old", {"fault": "b3-wrong-render"}),
             ("b3_reader_accepts_old", {"fault": "b3-sparse-cbom"}),
@@ -4490,28 +4529,53 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
 
     def test_b3_coupling_dropped_fails(self):
         # Optional but uncoupled is not the accepted shape: without the
-        # dependentRequired rule the coupling leg must fail.
+        # dependentRequired rule the then-shape check must fail.
         def coupling_dropped(old, new):
-            four = [
-                "coverage_retired_slots",
-                "pid_descendant_gaps_admitted",
-                "member_stop_attached",
-                "member_stop_unattached",
-            ]
-            for required in (
-                new["properties"]["evidence"]["required"],
-                new["allOf"][0]["then"]["properties"]["evidence"]["required"],
-            ):
-                for field in four:
-                    if field in required:
-                        required.remove(field)
             new["allOf"][0]["then"]["properties"]["evidence"].pop(
                 "dependentRequired", None)
             return old, new
 
         self.assert_gate_failure(
-            "b3_coupling_enforced",
+            "b3_then_exact",
             profile_schema_mutator=coupling_dropped)
+
+    def test_b3_coupling_never_fires_fails(self):
+        # A coupling rule the fixture never triggers is dead: break the
+        # lane-gate `if` (coupling map itself intact, so the then-shape
+        # passes) and the enforcement leg must fail on the passing
+        # singles.
+        def gate_broken(old, new):
+            new["allOf"][0]["if"]["properties"]["lane"]["const"] = "other"
+            return old, new
+
+        self.assert_gate_failure(
+            "b3_coupling_enforced",
+            profile_schema_mutator=gate_broken)
+
+    def test_b3_full_required_again_fails(self):
+        # Full-set direction: one field back into full evidence.required
+        # fails the exact-delta check (then-shape passes first).
+        def full_required_again(old, new):
+            required = new["properties"]["evidence"]["required"]
+            required.append("coverage_retired_slots")
+            return old, new
+
+        self.assert_gate_failure(
+            "b3_exact", profile_schema_mutator=full_required_again)
+
+    def test_b3_inverse_rejects_old(self):
+        # The inverse refuses when the old artifact genuinely rejects
+        # under the candidate schema (here: a const the fixture breaks;
+        # required shape untouched so the delta checks pass first).
+        def const_breaking(old, new):
+            new["properties"]["evidence"]["properties"] = {
+                "completeness": {"const": "OTHER"}
+            }
+            return old, new
+
+        self.assert_gate_failure(
+            "b3_old_against_head_expected_failure",
+            profile_schema_mutator=const_breaking)
 
     def test_b3_gate_names_the_four_fields(self):
         # The gate names the four coupled fields explicitly.

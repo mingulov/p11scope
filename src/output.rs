@@ -383,47 +383,21 @@ impl AtomicFile {
     /// Saves a finished streaming export (already in `staging`) to
     /// the recovery dir after its `-o` write failed: the temp holds at
     /// most a partial write, so the fallback carries the staging's
-    /// complete bytes, never the temp. There is no retry — a full
-    /// destination stays full — the recovery dir on its own filesystem
-    /// is the retry. Consumes the sink and the staging; `Drop` unlinks
-    /// the partial temp. Reports the same typed failure as
-    /// `fail_write_with_recovery`: the saved line matches, while the
-    /// double-failure line names the staging's dir. The caller checks
-    /// cancellation before calling: a cancelled export aborts its
-    /// staging instead of finishing it.
+    /// complete bytes, never the temp. A failed finish replays those
+    /// bytes across the chain before declaring loss. Consumes the
+    /// sink and the staging; `Drop` unlinks the partial temp.
+    /// Reports through the shared typed constructor. The caller
+    /// checks cancellation before calling: a cancelled export aborts
+    /// its staging instead of finishing it.
     pub(crate) fn fail_streaming_write_with_recovery(
         self,
         staging: RecoveryStaging,
         write_error: String,
     ) -> CommitFailure {
-        // The dir actually attempted: the staging may have fallen
-        // back to a fresh sibling when the base was unusable, and
-        // the double-failure line must name that dir, not the base.
-        let actual = staging.actual().to_path_buf();
-        match staging.finish() {
-            Ok(saved) => {
-                let euid = unsafe { libc::geteuid() } as u32;
-                let note = recovery_saved_note(euid, account_name(euid).as_deref());
-                CommitFailure {
-                    message: format!(
-                        "writing {} failed: {write_error}; capture saved to {} {note}",
-                        self.final_path.display(),
-                        saved.display()
-                    ),
-                    kind: CommitFailureKind::SavedToRecovery,
-                    saved: Some(saved),
-                }
-            }
-            Err(e2) => CommitFailure {
-                message: format!(
-                    "writing {} failed: {write_error}; saving to {} also failed: {e2}; capture lost",
-                    self.final_path.display(),
-                    actual.display()
-                ),
-                kind: CommitFailureKind::RecoveryFailed,
-                saved: None,
-            },
-        }
+        let base = recovered_base_dir();
+        let chain = recovery_base_chain(&base);
+        let saved = finish_staging_over_chain(&chain, staging, &self.final_path);
+        commit_failure_for_recovery_save(&self.final_path, write_error, saved)
     }
 
     /// The final report path, for error and fallback lines naming it.
@@ -2465,6 +2439,7 @@ fn save_recovered_bytes(
 /// memory, then finished (`fsync` of the file and the dir) or
 /// aborted (unlinked). Dropping an unfinished staging unlinks it, so
 /// a cancelled export leaves no fallback file behind.
+#[derive(Debug)]
 pub(crate) struct RecoveryStaging {
     dir: std::fs::File,
     file: std::fs::File,
@@ -2500,10 +2475,13 @@ fn staging_candidate_name(ext: &str, timestamp: &str, pid: u32, seq: u32) -> Str
     }
 }
 
-/// Opens one candidate recovery file (`O_WRONLY|O_CREAT|O_EXCL|
-/// `O_NOFOLLOW`, `0600`). A test creation fault skips the syscall
-/// and fails with the injected errno instead, so faulted failures
-/// execute the same error construction as real ones.
+/// Opens one candidate recovery file (`O_RDWR|O_CREAT|O_EXCL|
+/// `O_NOFOLLOW`, `0600`). Read-write like every other report
+/// stream: the staging doubles as the recovery journal, so a later
+/// failure re-reads the confirmed prefix for the next root. A test
+/// creation fault skips the syscall and fails with the injected
+/// errno instead, so faulted failures execute the same error
+/// construction as real ones.
 fn open_candidate_file(dir: &std::fs::File, name: &CString) -> std::io::Result<std::fs::File> {
     #[cfg(test)]
     if let Some(errno) = test_staging_fail_create() {
@@ -2515,7 +2493,7 @@ fn open_candidate_file(dir: &std::fs::File, name: &CString) -> std::io::Result<s
         libc::openat(
             dir.as_raw_fd(),
             name.as_ptr(),
-            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
             0o600,
         )
     };
@@ -2647,14 +2625,29 @@ impl RecoveryStaging {
         &self.actual
     }
 
+    /// Test-only: fails later writes on this already-created staging
+    /// with `errno`, so migration twins can fail a tail write after
+    /// a healthy failover (creation-time faults cannot arm that
+    /// late).
+    #[cfg(test)]
+    pub(crate) fn set_fail_write_with(&mut self, errno: i32) {
+        self.fail_write_with = Some(errno);
+    }
+
     /// Finishes the staging: `fsync` of the file and the dir, then the
-    /// saved path. A failure unlinks the partial file again.
-    pub(crate) fn finish(mut self) -> Result<PathBuf, String> {
+    /// saved path. A failure unlinks the partial file again but
+    /// returns the staging alongside the cause, so the caller can
+    /// replay the complete staged bytes onto the next chain root
+    /// (the open handle still reads after the unlink).
+    pub(crate) fn finish(mut self) -> Result<PathBuf, (Self, String)> {
         let name = self
             .name
             .to_str()
             .expect("generated recovery name is UTF-8")
             .to_string();
+        // Cloned up front: the failure arms below move `self` into
+        // the returned pair, so the message cannot borrow it after.
+        let actual = self.actual.clone();
         #[cfg(test)]
         if let Some(errno) = TEST_STAGING_FAIL_NEXT_SYNC.with(|flag| flag.take()) {
             // One-shot sync fault, in the exact shape of a real file
@@ -2663,9 +2656,12 @@ impl RecoveryStaging {
             let error = std::io::Error::from_raw_os_error(errno);
             let _ = unlinkat(&self.dir, &self.name);
             self.finished = true;
-            return Err(format!(
-                "syncing recovery file {name} in {} failed: {error}",
-                self.actual.display()
+            return Err((
+                self,
+                format!(
+                    "syncing recovery file {name} in {} failed: {error}",
+                    actual.display()
+                ),
             ));
         }
         // Test-only sync fault: swap the targeted fd for an `O_PATH`
@@ -2690,9 +2686,12 @@ impl RecoveryStaging {
         if let Err(error) = self.file.sync_all() {
             let _ = unlinkat(&self.dir, &self.name);
             self.finished = true;
-            return Err(format!(
-                "syncing recovery file {name} in {} failed: {error}",
-                self.actual.display()
+            return Err((
+                self,
+                format!(
+                    "syncing recovery file {name} in {} failed: {error}",
+                    actual.display()
+                ),
             ));
         }
         if let Err(error) = self.dir.sync_all() {
@@ -2702,9 +2701,12 @@ impl RecoveryStaging {
             let unlink_dir = &self.dir;
             let _ = unlinkat(unlink_dir, &self.name);
             self.finished = true;
-            return Err(format!(
-                "syncing recovery directory {} failed: {error}",
-                self.actual.display()
+            return Err((
+                self,
+                format!(
+                    "syncing recovery directory {} failed: {error}",
+                    actual.display()
+                ),
             ));
         }
         self.finished = true;
@@ -2715,6 +2717,35 @@ impl RecoveryStaging {
     pub(crate) fn abort(mut self) {
         let _ = unlinkat(&self.dir, &self.name);
         self.finished = true;
+    }
+}
+
+impl RecoveryStaging {
+    /// Rewinds the staging file so a chain retry replays the
+    /// complete staged bytes from the start. Only used after a
+    /// failed finish, whose file still reads through the open
+    /// handle; fault hooks do not apply to replay reads.
+    pub(crate) fn rewind_for_replay(&mut self) -> std::io::Result<()> {
+        use std::io::{Seek as _, SeekFrom};
+        self.file.seek(SeekFrom::Start(0)).map(|_| ())
+    }
+
+    /// Reads up to `len` journaled bytes from the start for a chain
+    /// migration (rewinds first). The caller compares against its
+    /// watermark: a short read means a torn journal.
+    pub(crate) fn read_journal_prefix(&mut self, len: u64) -> std::io::Result<Vec<u8>> {
+        use std::io::Read as _;
+        self.rewind_for_replay()?;
+        let mut prefix = Vec::new();
+        (&mut *self).take(len).read_to_end(&mut prefix)?;
+        Ok(prefix)
+    }
+}
+
+impl std::io::Read for RecoveryStaging {
+    /// Sequential journal reads for chain replays (rewind first).
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        self.file.read(out)
     }
 }
 
@@ -2814,9 +2845,38 @@ fn save_stream_at(
             ),
         ));
     }
-    staging
-        .finish()
-        .map_err(|error| RecoveryAttemptError::new(actual, error))
+    staging.finish().map_err(|(staging, error)| {
+        drop(staging);
+        RecoveryAttemptError::new(actual, error)
+    })
+}
+
+/// Finishes a complete staging, retrying across the chain: the
+/// in-place finish first (no copy when healthy), then — on failure —
+/// a fresh staging per root fed from the complete staged bytes. The
+/// superseded staging unlinks on drop once its bytes land elsewhere
+/// (or the chain exhausts).
+fn finish_staging_over_chain(
+    chain: &[(PathBuf, &'static str)],
+    staging: RecoveryStaging,
+    dest: &Path,
+) -> Result<PathBuf, RecoveryAttemptError> {
+    match staging.finish() {
+        Ok(saved) => Ok(saved),
+        Err((mut staging, _first)) => {
+            let saved = save_over_chain(chain, &mut |candidate| {
+                staging.rewind_for_replay().map_err(|error| {
+                    RecoveryAttemptError::new(
+                        candidate.to_path_buf(),
+                        format!("reading staged export for recovery failed: {error}"),
+                    )
+                })?;
+                save_stream_at(&mut staging, dest, candidate)
+            });
+            drop(staging);
+            saved
+        }
+    }
 }
 
 /// Creates a staging on the first chain root that accepts the full
@@ -2888,6 +2948,25 @@ pub(crate) fn create_staging_over_chain(
         chain_attempted_dir(chain),
         format!("no writable recovery staging: {}", errors.join("; ")),
     ))
+}
+
+/// Moves a failed staging's confirmed prefix plus the in-flight
+/// record across the chain: fills a fresh staging on the first root
+/// that accepts both, falling through with named reasons otherwise.
+/// Cancellation stops the chain with `None`, like the initial
+/// failover fill.
+pub(crate) fn migrate_staging_over_chain(
+    chain: &[(PathBuf, &'static str)],
+    dest: &Path,
+    cancelled: &dyn Fn() -> bool,
+    prefix: &[u8],
+    record: &[u8],
+) -> Result<Option<RecoveryStaging>, RecoveryAttemptError> {
+    create_staging_over_chain(chain, dest, cancelled, &mut |staging| {
+        std::io::Write::write_all(staging, prefix)
+            .and_then(|()| std::io::Write::write_all(staging, record))
+            .map_err(|error| error.to_string())
+    })
 }
 
 /// Serializes tests that override the recovery directory: the override
@@ -3655,34 +3734,21 @@ mod tests {
         drop(file);
     }
 
-    /// Mechanical pin: every report-stream open in this module goes
-    /// through the read-write helpers. `O_WRONLY` may appear only in
-    /// comments and in the staging create (a write-once stream that
-    /// is finished, synced or unlinked, never re-read). A new
-    /// write-only report open fails here.
+    /// Mechanical pin: every report-stream open in this module is
+    /// read-write (recovery re-reads live bytes and staging journals
+    /// from their held descriptors). `O_WRONLY` may appear only in
+    /// comments. A new write-only report open fails here.
     #[test]
     fn report_stream_opens_are_read_write_only() {
         let source = include_str!("output.rs");
         let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
-        let lines: Vec<&str> = production.lines().collect();
-        let hits: Vec<usize> = lines
-            .iter()
-            .enumerate()
-            .filter(|(_, line)| line.contains("O_WRONLY") && !line.trim_start().starts_with('/'))
-            .map(|(index, _)| index)
+        let hits: Vec<&str> = production
+            .lines()
+            .filter(|line| line.contains("O_WRONLY") && !line.trim_start().starts_with('/'))
             .collect();
-        assert_eq!(
-            hits.len(),
-            1,
-            "every O_WRONLY use must be classified: {hits:?}"
-        );
-        let line = lines[hits[0]].trim();
-        let window = lines[hits[0]..lines.len().min(hits[0] + 5)].join("\n");
         assert!(
-            line.contains("libc::O_WRONLY")
-                && window.contains("O_CREAT")
-                && window.contains("O_EXCL"),
-            "a bare O_WRONLY open must be the staging create shape: {line}"
+            hits.is_empty(),
+            "a write-only report open bypasses recovery re-reads: {hits:?}"
         );
     }
 
@@ -6162,45 +6228,22 @@ mod tests {
         );
     }
 
-    /// A streaming double failure (the `-o` write failed, then the
-    /// recovery staging's finish failed) names the recovery dir
-    /// actually attempted: the staging fell back to a fresh sibling
-    /// when its base was refused, so the recomputed base is the
-    /// unusable path, not the failed save. Exact text: the whole
-    /// message, with the staging dir in the `saving to` slot.
+    /// A streaming double failure with an unreadable journal (the
+    /// `-o` write failed, then the recovery staging's finish failed
+    /// and its bytes cannot be replayed) names the retried root:
+    /// the finish retry walks the production chain, and the replay
+    /// read fails there too. Exact text: the whole message, with the
+    /// retried base in the `saving to` slot.
     #[test]
-    fn streaming_double_failure_names_the_staging_dir_not_the_recomputed_base() {
+    fn streaming_double_failure_with_unreadable_journal_names_the_retried_root() {
         let dir = private_tempdir();
         let path = dir.path().join("observed.json");
-        // The helper recomputes this base; the staging below is
-        // created for another (refused) base, so the two differ and
-        // the message must name the staging's dir.
-        let other_base = dir.path().join("other-recovered");
-        let _override = hold_recovered_override(&other_base);
-        let plant = private_tempdir();
-        let target = plant.path().join("target");
-        std::fs::create_dir(&target).unwrap();
-        let refused = plant.path().join("p11scope-recovered");
-        std::os::unix::fs::symlink(&target, &refused).unwrap();
-        let mut staging = RecoveryStaging::create_exact(&path, &refused).unwrap();
-        let actual = staging.actual().to_path_buf();
-        assert_ne!(
-            actual, other_base,
-            "the staging dir must differ from the recomputed base"
-        );
-        assert!(
-            actual.starts_with(plant.path()),
-            "the fallback sibling stays in the test dir: {actual:?}"
-        );
-        let name = staging
-            .path
-            .file_name()
-            .expect("a staging has a file name")
-            .to_string_lossy()
-            .into_owned();
-        // A deterministic finish failure: an O_PATH handle, whose
-        // fsync fails EBADF. Proved before the call, so the
-        // double-failure below cannot be vacuous.
+        let base = dir.path().join("p11scope-recovered");
+        let _override = hold_recovered_override(&base);
+        let mut staging = RecoveryStaging::create_exact(&path, &base).unwrap();
+        // A deterministic journal failure: an O_PATH handle, whose
+        // rewind and reads fail EBADF. Proved before the call, so
+        // the double-failure below cannot be vacuous.
         let probe = CString::new(dir.path().as_os_str().as_bytes()).unwrap();
         let probe_fd = unsafe { libc::open(probe.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
         assert!(probe_fd >= 0, "an O_PATH probe must open");
@@ -6219,21 +6262,13 @@ mod tests {
             "a double failure saves nothing"
         );
         let attempted = std::io::Error::from_raw_os_error(libc::EBADF).to_string();
-        let second = format!(
-            "syncing recovery file {name} in {} failed: {attempted}",
-            actual.display()
-        );
+        let second = format!("reading staged export for recovery failed: {attempted}");
         let expected = format!(
             "writing {} failed: {write_error}; saving to {} also failed: {second}; capture lost",
             path.display(),
-            actual.display()
+            base.display()
         );
         assert_eq!(failure.into_message(), expected);
-        assert_eq!(
-            recovered_files(&target),
-            Vec::<String>::new(),
-            "nothing is written through the refused symlink"
-        );
         assert_eq!(temp_litter(dir.path()), Vec::<String>::new());
     }
 
@@ -6641,43 +6676,34 @@ mod tests {
         assert_eq!(temp_litter(dir.path()), Vec::<String>::new());
     }
 
-    /// A streaming double failure with the base held names the base:
-    /// no fallback engaged, so the base is the attempted dir. The
-    /// whole message, exact.
+    /// A streaming double failure on a root that died after the
+    /// export names the fresh refusal: the first finish fails, the
+    /// single-root retry re-attempts the same root, and its refusal
+    /// (not the first error) is the reported cause. Exact text: the
+    /// whole message, with the base in the `saving to` slot.
     #[test]
-    fn streaming_double_failure_with_held_base_names_the_base() {
+    fn streaming_double_failure_on_an_unwritable_root_reports_the_fresh_cause() {
         let dir = private_tempdir();
         let path = dir.path().join("observed.json");
         let base = dir.path().join("p11scope-recovered");
         let _override = hold_recovered_override(&base);
         let mut staging = RecoveryStaging::create_exact(&path, &base).unwrap();
-        let actual = staging.actual().to_path_buf();
-        assert_eq!(
-            actual, base,
-            "the staging dir must be the held base (no fallback)"
-        );
-        let name = staging
-            .path
-            .file_name()
-            .expect("a staging has a file name")
-            .to_string_lossy()
-            .into_owned();
-        let probe = CString::new(dir.path().as_os_str().as_bytes()).unwrap();
-        let probe_fd = unsafe { libc::open(probe.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
-        assert!(probe_fd >= 0, "an O_PATH probe must open");
-        staging.file = unsafe { std::fs::File::from_raw_fd(probe_fd) };
-        assert_eq!(
-            staging.file.sync_all().unwrap_err().raw_os_error(),
-            Some(libc::EBADF),
-            "the O_PATH swap must fail the staging sync with EBADF"
-        );
+        std::io::Write::write_all(&mut staging, b"{\"ok\":true}").unwrap();
+        // The root dies after the export completes, and the first
+        // finish attempt fails: the single-root retry reports its
+        // fresh refusal, not the first attempt's error.
+        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let _fault = hold_staging_fail_next_sync(libc::EIO);
         let sink = AtomicFile::create(&path).unwrap();
         let write_error = std::io::Error::from_raw_os_error(libc::ENOSPC).to_string();
         let failure = sink.fail_streaming_write_with_recovery(staging, write_error.clone());
         assert_eq!(failure.kind(), CommitFailureKind::RecoveryFailed);
-        let attempted = std::io::Error::from_raw_os_error(libc::EBADF).to_string();
+        assert!(
+            failure.saved_to_recovery().is_none(),
+            "a double failure saves nothing"
+        );
         let second = format!(
-            "syncing recovery file {name} in {} failed: {attempted}",
+            "recovery directory {} has mode 0555 (group/other bits); refusing it",
             base.display()
         );
         let expected = format!(
@@ -6686,6 +6712,7 @@ mod tests {
             base.display()
         );
         assert_eq!(failure.into_message(), expected);
+        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(temp_litter(dir.path()), Vec::<String>::new());
     }
 
@@ -7056,6 +7083,111 @@ mod tests {
         let saved = staging.finish().expect("the second root finishes");
         assert!(saved.starts_with(second.path()), "{saved:?}");
         assert_eq!(std::fs::read(&saved).unwrap(), document);
+    }
+
+    /// Streaming migration: after a staging fills on the first root,
+    /// that root goes unwritable, and the confirmed prefix plus the
+    /// in-flight record move to the next writable root whole. The
+    /// recovered file holds prefix plus record byte-exact; the dead
+    /// root is named in order, never retried forever.
+    #[test]
+    fn staging_migration_uses_the_next_writable_root_after_early_roots_fail() {
+        use std::os::unix::fs::PermissionsExt as _;
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let first = private_tempdir();
+        let second = private_tempdir();
+        let chain = vec![
+            (first.path().join("base"), "/var/tmp"),
+            (second.path().join("base"), "$TMPDIR"),
+        ];
+        let prefix = b"{\"kind\":\"prefix\"}\n";
+        let record = b"{\"kind\":\"record\"}\n";
+        let dest = Path::new("diagnostics.jsonl");
+        // The initial fill lands on the first root while healthy.
+        let mut staging = RecoveryStaging::create_exact(dest, &chain[0].0).unwrap();
+        std::io::Write::write_all(&mut staging, prefix).unwrap();
+        drop(staging);
+        // Then the first root goes unwritable (base and parent alike,
+        // so neither the dir nor a sibling fallback accepts writes).
+        std::fs::set_permissions(&chain[0].0, std::fs::Permissions::from_mode(0o555)).unwrap();
+        std::fs::set_permissions(first.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let staging = migrate_staging_over_chain(&chain, dest, &|| false, prefix, record)
+            .expect("the second root accepts the migration")
+            .expect("not cancelled");
+        let saved = staging.finish().expect("the migrated staging finishes");
+        assert!(saved.starts_with(second.path()), "{saved:?}");
+        let mut expected = prefix.to_vec();
+        expected.extend_from_slice(record);
+        assert_eq!(
+            std::fs::read(&saved).unwrap(),
+            expected,
+            "prefix plus in-flight record, byte-exact"
+        );
+        std::fs::set_permissions(first.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&chain[0].0, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    /// Streaming finish retry: a complete staging whose finish fails
+    /// replays its bytes across the chain instead of declaring loss.
+    /// Here the first root dies after the export completes, so the
+    /// second root receives the complete export byte-exact.
+    #[test]
+    fn streaming_finish_failure_recovers_the_complete_export_on_the_next_root() {
+        use std::os::unix::fs::PermissionsExt as _;
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let first = private_tempdir();
+        let second = private_tempdir();
+        let chain = vec![
+            (first.path().join("base"), "/var/tmp"),
+            (second.path().join("base"), "$TMPDIR"),
+        ];
+        let document = b"{\"kind\":\"export\"}\n";
+        let dest = Path::new("diagnostics.jsonl");
+        let mut staging = RecoveryStaging::create_exact(dest, &chain[0].0).unwrap();
+        std::io::Write::write_all(&mut staging, document).unwrap();
+        // The first root dies after the export completes, and the
+        // first finish attempt fails: the retry must land whole on
+        // the second root.
+        std::fs::set_permissions(&chain[0].0, std::fs::Permissions::from_mode(0o555)).unwrap();
+        std::fs::set_permissions(first.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let _fault = hold_staging_fail_next_sync(libc::EIO);
+        let saved = finish_staging_over_chain(&chain, staging, dest)
+            .expect("the second root finishes the replay");
+        assert!(saved.starts_with(second.path()), "{saved:?}");
+        assert_eq!(
+            std::fs::read(&saved).unwrap(),
+            document,
+            "the complete staged export, byte-exact"
+        );
+        std::fs::set_permissions(first.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&chain[0].0, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    /// The journal read honors the watermark: it returns exactly the
+    /// first `len` bytes after rewinding (never a torn tail past
+    /// it), and a short file yields a short read the caller must
+    /// refuse.
+    #[test]
+    fn journal_prefix_read_returns_exactly_the_watermarked_bytes() {
+        let dir = private_tempdir();
+        let root = dir.path().join("base");
+        let dest = Path::new("diagnostics.jsonl");
+        let mut staging = RecoveryStaging::create_exact(dest, &root).unwrap();
+        std::io::Write::write_all(&mut staging, b"0123456789").unwrap();
+        assert_eq!(
+            staging.read_journal_prefix(4).unwrap(),
+            b"0123",
+            "exactly the watermarked prefix"
+        );
+        assert_eq!(
+            staging.read_journal_prefix(100).unwrap(),
+            b"0123456789",
+            "a short file yields a short read"
+        );
     }
 
     /// The single-root fast path reports its root's raw error

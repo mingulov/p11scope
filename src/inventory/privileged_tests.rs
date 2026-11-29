@@ -365,6 +365,7 @@ fn pid_probe(
         crate::attach::capture::CaptureScope::Pid(pin),
         coordinator.attach_set().budget(),
         crate::attach::BackendSelection::Auto,
+        coordinator.provider_info_requested(),
     )?))
 }
 
@@ -3738,6 +3739,7 @@ fn privileged_native_lane_system_many_endpoints_lp64() -> Result<()> {
         capture_scope,
         coordinator.attach_set().budget(),
         selection,
+        coordinator.provider_info_requested(),
     )?);
     let attached = Rc::clone(&probe.attached);
     let lane = NativeLane::start(probe, &mut coordinator, LaneWindows::PROVISIONAL, None)
@@ -4888,6 +4890,7 @@ fn drive_native_passes_until(
         crate::attach::capture::CaptureScope::System,
         coordinator.attach_set().budget(),
         crate::attach::BackendSelection::Auto,
+        coordinator.provider_info_requested(),
     )?);
     let lane = NativeLane::start(probe, coordinator, LaneWindows::PROVISIONAL, None)
         .map_err(|(_, reason)| anyhow::anyhow!("{reason}"))?;

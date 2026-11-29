@@ -5,8 +5,9 @@
 
 use super::{
     AttachBackend, BPF_F_RDONLY_PROG, ExactMapMetadata, InventoryBudget, InventoryMapKind,
-    InventoryPreparation, compare_map_metadata, inventory_capacity, inventory_map_data,
-    inventory_maps, map_metadata, prepare_inventory_with_kind, read_map_metadata,
+    InventoryPreparation, InventoryPreparationOutcome, compare_map_metadata, inventory_capacity,
+    inventory_map_data, inventory_maps, map_metadata, prepare_inventory_with_kind,
+    read_map_metadata,
 };
 use crate::capacity::CallerBudget;
 use crate::discovery::identity::PinnedObjectId;
@@ -118,12 +119,13 @@ pub(super) fn prepare_caller_inventory_with<T>(
     caller_budget: CallerBudget,
     backend: AttachBackend,
     state: T,
+    provider_info: bool,
     operation: impl FnMut(&mut T, InventoryPreparation) -> Result<()>,
-) -> Result<T> {
+) -> Result<InventoryPreparationOutcome<T>> {
     if endpoint_budget != caller_budget.endpoint_budget() {
         bail!("caller endpoint budget differs from Inventory budget");
     }
-    prepare_inventory_with_kind(backend, state, true, operation)
+    prepare_inventory_with_kind(backend, state, true, provider_info, operation)
 }
 
 pub(super) fn validate_runtime_caller_maps(ebpf: &Ebpf, budget: CallerBudget) -> Result<()> {

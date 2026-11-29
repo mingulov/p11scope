@@ -9106,6 +9106,10 @@ fn open_native_lane(
     scope: impl Into<Scope>,
     coordinator: &mut InventoryCoordinator<OsProcessSource>,
 ) -> Result<Option<NativeLane<FacadeLane>>> {
+    // The run's `--provider-info` request was recorded on the
+    // coordinator before this open: the lane loads (and opens)
+    // the INFO programs and ring only when it is set.
+    let provider_info = coordinator.provider_info_requested();
     open_native_lane_with(
         mode,
         attach_backend,
@@ -9116,7 +9120,7 @@ fn open_native_lane(
             if let Some(prepare) = native_preparation_test::take() {
                 return prepare(scope, budget, backend);
             }
-            FacadeLane::prepare(scope, budget, backend)
+            FacadeLane::prepare(scope, budget, backend, provider_info)
         },
     )
 }

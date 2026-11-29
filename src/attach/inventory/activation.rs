@@ -1499,8 +1499,14 @@ pub(super) struct InventoryState {
     links: Vec<InventoryLinked<KernelInventoryLink>>,
     discovery: Option<OwnedDiscoveryDrain>,
     /// Keymeta Task 7 (spec §17.4): the session's retained INFO
-    /// consumer (`None` in P0, whose object carries no INFO ring).
+    /// consumer (`None` in P0, whose object carries no INFO ring,
+    /// when `--provider-info` is off, and when the lane degraded).
     info: Option<OwnedInfoDrain>,
+    /// The INFO lane's failure when it was requested but could
+    /// not start (a program refused to load, or the ring refused
+    /// to open): the capture downgrades info endpoints to usage
+    /// entries under this named cause and usage capture continues.
+    info_gap: Option<String>,
     prepared: PreparedInventory,
     history: InventoryUsageHistory,
     malformed_discovery: u64,
@@ -1785,6 +1791,11 @@ impl InventoryState {
             .then(|| checked.last().map(|(object, _)| *object))
             .flatten();
         (checked, next)
+    }
+
+    /// The INFO lane's start failure, when requested but degraded.
+    pub(super) fn info_gap(&self) -> Option<&str> {
+        self.info_gap.as_deref()
     }
 
     pub(super) fn malformed_discovery(&self) -> u64 {
@@ -2444,6 +2455,26 @@ impl fmt::Debug for InventoryActivationFailure {
     }
 }
 
+/// Open the retained INFO consumer for one activation: only when
+/// `--provider-info` rides the preparation and its programs all
+/// loaded. A ring that refuses to open degrades the INFO lane
+/// alone under the named cause; the usage activation continues.
+fn open_info_drain(state: &mut InventoryState) {
+    #[cfg(not(feature = "stub-object-attributes"))]
+    if state.prepared.provider_info && state.info_gap.is_none() {
+        match OwnedInfoDrain::for_session(&state.prepared.ebpf) {
+            Ok(drain) => state.info = Some(drain),
+            Err(error) => {
+                state.info_gap = Some(format!(
+                    "provider-info ring failed to open: {error:#}"
+                ));
+            }
+        }
+    }
+    #[cfg(feature = "stub-object-attributes")]
+    let _ = state;
+}
+
 impl PreparedInventory {
     fn activate(
         self,
@@ -2461,11 +2492,13 @@ impl PreparedInventory {
         targets: InventoryTargets,
         #[cfg(test)] mut before_attach: impl FnMut(&InventoryAttachRequest<'_>) -> Result<()>,
     ) -> std::result::Result<ActiveInventory, InventoryActivationFailure> {
+        let info_gap = self.info_gap.clone();
         let mut state = InventoryState {
             history: InventoryUsageHistory::new(targets.allocated.clone()),
             links: vec![],
             discovery: None,
             info: None,
+            info_gap,
             prepared: self,
             targets,
             malformed_discovery: 0,
@@ -2486,12 +2519,10 @@ impl PreparedInventory {
                 &state.prepared.discovery_domain,
             )?);
             // Keymeta Task 7 (spec §17.4): the retained INFO
-            // consumer beside DISCOVERY. P0 objects carry no INFO
-            // ring, so the reader stays absent there.
-            #[cfg(not(feature = "stub-object-attributes"))]
-            {
-                state.info = Some(OwnedInfoDrain::for_session(&state.prepared.ebpf)?);
-            }
+            // consumer beside DISCOVERY, only for a requested,
+            // fully loaded INFO lane; a failed open degrades that
+            // lane alone instead of refusing the activation.
+            open_info_drain(&mut state);
             Ok(())
         })();
         if let Err(error) = ready {
@@ -2533,11 +2564,13 @@ impl PreparedInventory {
         self,
         targets: InventoryTargets,
     ) -> std::result::Result<ActiveInventory, InventoryActivationFailure> {
+        let info_gap = self.info_gap.clone();
         let mut state = InventoryState {
             history: InventoryUsageHistory::new(Vec::new()),
             links: vec![],
             discovery: None,
             info: None,
+            info_gap,
             prepared: self,
             targets,
             malformed_discovery: 0,
@@ -2558,12 +2591,10 @@ impl PreparedInventory {
                 &state.prepared.discovery_domain,
             )?);
             // Keymeta Task 7 (spec §17.4): the retained INFO
-            // consumer beside DISCOVERY. P0 objects carry no INFO
-            // ring, so the reader stays absent there.
-            #[cfg(not(feature = "stub-object-attributes"))]
-            {
-                state.info = Some(OwnedInfoDrain::for_session(&state.prepared.ebpf)?);
-            }
+            // consumer beside DISCOVERY, only for a requested,
+            // fully loaded INFO lane; a failed open degrades that
+            // lane alone instead of refusing the activation.
+            open_info_drain(&mut state);
             Ok(())
         })();
         if let Err(error) = ready {

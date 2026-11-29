@@ -33,6 +33,17 @@ pub(crate) struct PreparedInventory {
     backend: AttachBackend,
     scope: Scope,
     pid_pin: Option<PidPin>,
+    /// Whether `--provider-info` rides this preparation: the INFO
+    /// programs load (and their ring opens at activation) only
+    /// when set, so the default path verifies exactly the usage
+    /// set.
+    provider_info: bool,
+    /// The INFO lane's load-stage failure, when the lane was
+    /// requested but one of its programs refused to load. The
+    /// usage preparation still succeeded; activation opens no
+    /// INFO ring and the capture downgrades info endpoints to
+    /// usage entries under this named cause.
+    info_gap: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -46,11 +57,13 @@ impl PreparedInventory {
         scope: Scope,
         budget: InventoryBudget,
         backend: AttachBackend,
+        provider_info: bool,
     ) -> Result<Self> {
         Self::prepare_inner(
             scope,
             budget,
             backend,
+            provider_info,
             #[cfg(test)]
             |_, _| Ok(()),
         )
@@ -61,6 +74,7 @@ impl PreparedInventory {
         endpoint_budget: InventoryBudget,
         caller_budget: CallerBudget,
         backend: AttachBackend,
+        provider_info: bool,
     ) -> Result<Self> {
         Self::prepare_inner_flavor(
             scope,
@@ -68,6 +82,7 @@ impl PreparedInventory {
             endpoint_budget,
             backend,
             InventoryFlavor::Callers(caller_budget),
+            provider_info,
             #[cfg(test)]
             |_, _| Ok(()),
         )
@@ -81,6 +96,7 @@ impl PreparedInventory {
         endpoint_budget: InventoryBudget,
         caller_budget: CallerBudget,
         backend: AttachBackend,
+        provider_info: bool,
     ) -> Result<Self> {
         Self::prepare_inner_flavor(
             scope,
@@ -88,9 +104,21 @@ impl PreparedInventory {
             endpoint_budget,
             backend,
             InventoryFlavor::Callers(caller_budget),
+            provider_info,
             #[cfg(test)]
             |_, _| Ok(()),
         )
+    }
+
+    /// Whether `--provider-info` rides this preparation.
+    pub(crate) fn provider_info(&self) -> bool {
+        self.provider_info
+    }
+
+    /// The INFO lane's load-stage failure, when the lane was
+    /// requested but degraded (see the field).
+    pub(crate) fn info_gap(&self) -> Option<&str> {
+        self.info_gap.as_deref()
     }
 
     pub(crate) fn endpoint_capacity(&self) -> NonZeroU32 {
@@ -105,6 +133,7 @@ impl PreparedInventory {
         scope: Scope,
         budget: InventoryBudget,
         backend: AttachBackend,
+        provider_info: bool,
         #[cfg(test)] observe: impl FnMut(&PreparingInventory, InventoryPreparation) -> Result<()>,
     ) -> Result<Self> {
         Self::prepare_inner_flavor(
@@ -113,6 +142,7 @@ impl PreparedInventory {
             budget,
             backend,
             InventoryFlavor::Global,
+            provider_info,
             #[cfg(test)]
             observe,
         )
@@ -124,6 +154,7 @@ impl PreparedInventory {
         budget: InventoryBudget,
         backend: AttachBackend,
         flavor: InventoryFlavor,
+        provider_info: bool,
         #[cfg(test)] mut observe: impl FnMut(&PreparingInventory, InventoryPreparation) -> Result<()>,
     ) -> Result<Self> {
         let capacity = inventory_capacity(budget)?;
@@ -330,16 +361,23 @@ impl PreparedInventory {
             observe(state, step)?;
             Ok(())
         };
-        let mut prepared = match flavor {
-            InventoryFlavor::Global => prepare_inventory_with(backend, state, execute)?,
+        let outcome = match flavor {
+            InventoryFlavor::Global => {
+                prepare_inventory_with(backend, state, provider_info, execute)?
+            }
             InventoryFlavor::Callers(caller_budget) => callers::prepare_caller_inventory_with(
                 budget,
                 caller_budget,
                 backend,
                 state,
+                provider_info,
                 execute,
             )?,
         };
+        let InventoryPreparationOutcome {
+            state: mut prepared,
+            info_gap,
+        } = outcome;
         Ok(Self {
             ebpf: prepared
                 .ebpf
@@ -355,6 +393,8 @@ impl PreparedInventory {
             backend,
             scope,
             pid_pin,
+            provider_info,
+            info_gap,
         })
     }
 }
@@ -787,6 +827,33 @@ const INVENTORY_PROGRAMS: [(&str, InventoryProgramKind); 15] = {
     ]
 };
 
+/// The opt-in INFO programs inside [`INVENTORY_PROGRAMS`] (FULL
+/// only): the object always carries them, but a preparation loads
+/// (verifies) them only with `--provider-info`, like the journal
+/// length pair under `--key-sizes`.
+#[cfg(not(feature = "stub-object-attributes"))]
+const INFO_PROGRAMS: [&str; 3] = ["p11_info_entry_ia32", "p11_info_entry_lp64", "p11_info_return"];
+#[cfg(feature = "stub-object-attributes")]
+const INFO_PROGRAMS: [&str; 0] = [];
+
+fn is_info_program(name: &str) -> bool {
+    INFO_PROGRAMS.contains(&name)
+}
+
+/// Programs one preparation loads, in [`INVENTORY_PROGRAMS`]
+/// order: the usage set always, plus the INFO pair only with
+/// `--provider-info`. Aya verifies each program at its own load,
+/// so with the flag off the INFO code is never even verified.
+/// The object's program inventory itself is flag-independent and
+/// still validated exactly ([`validate_inventory_programs`]).
+fn inventory_load_programs(provider_info: bool) -> Vec<&'static str> {
+    INVENTORY_PROGRAMS
+        .into_iter()
+        .map(|(name, _)| name)
+        .filter(|name| provider_info || !is_info_program(name))
+        .collect()
+}
+
 fn validate_inventory_programs(actual: &BTreeMap<String, InventoryProgramKind>) -> Result<()> {
     let expected: BTreeMap<_, _> = INVENTORY_PROGRAMS
         .into_iter()
@@ -892,20 +959,32 @@ fn validate_inventory_owner_control(control: ThreadOwnerControl) -> Result<()> {
     Ok(())
 }
 
+/// One preparation's result: the threaded state plus the INFO
+/// lane's degradation cause when the lane was requested but one
+/// of its programs refused to load. Usage preparation succeeds
+/// either way; the gap rides along instead of aborting it.
+#[derive(Debug)]
+struct InventoryPreparationOutcome<T> {
+    state: T,
+    info_gap: Option<String>,
+}
+
 fn prepare_inventory_with<T>(
     backend: AttachBackend,
     state: T,
+    provider_info: bool,
     operation: impl FnMut(&mut T, InventoryPreparation) -> Result<()>,
-) -> Result<T> {
-    prepare_inventory_with_kind(backend, state, false, operation)
+) -> Result<InventoryPreparationOutcome<T>> {
+    prepare_inventory_with_kind(backend, state, false, provider_info, operation)
 }
 
 fn prepare_inventory_with_kind<T>(
     backend: AttachBackend,
     mut state: T,
     caller: bool,
+    provider_info: bool,
     mut operation: impl FnMut(&mut T, InventoryPreparation) -> Result<()>,
-) -> Result<T> {
+) -> Result<InventoryPreparationOutcome<T>> {
     use InventoryPreparation::*;
     let initial = [
         LoadObject,
@@ -939,9 +1018,26 @@ fn prepare_inventory_with_kind<T>(
                 .with_context(|| format!("preparing caller Inventory: {step:?}"))?;
         }
     }
-    for (name, _) in INVENTORY_PROGRAMS {
+    // The INFO lane is all-or-nothing beside the usage set: with
+    // the flag off its programs never load; with it on, the first
+    // INFO load failure degrades the lane alone (the remaining
+    // INFO programs are skipped and the named cause rides the
+    // outcome) while every usage load stays fatal on failure.
+    let mut info_gap = None;
+    for name in inventory_load_programs(provider_info) {
+        if info_gap.is_some() && is_info_program(name) {
+            continue;
+        }
         let step = LoadProgram(name, inventory_program_load(name, backend)?);
-        operation(&mut state, step).with_context(|| format!("preparing Inventory: {step:?}"))?;
+        if let Err(error) = operation(&mut state, step) {
+            if is_info_program(name) {
+                info_gap = Some(format!(
+                    "provider-info program {name} failed to load: {error:#}"
+                ));
+            } else {
+                return Err(error).with_context(|| format!("preparing Inventory: {step:?}"));
+            }
+        }
     }
     for step in [
         Freeze("CONFIG"),
@@ -951,7 +1047,7 @@ fn prepare_inventory_with_kind<T>(
     ] {
         operation(&mut state, step).with_context(|| format!("preparing Inventory: {step:?}"))?;
     }
-    Ok(state)
+    Ok(InventoryPreparationOutcome { state, info_gap })
 }
 
 fn require_inventory_custody_with(check: impl FnOnce() -> Result<bool>) -> Result<()> {

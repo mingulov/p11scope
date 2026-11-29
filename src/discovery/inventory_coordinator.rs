@@ -5187,6 +5187,28 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         for _ in 0..receipt.info_return_refused_hazard {
             self.info_join.note_return_refused_hazard();
         }
+        // A degraded INFO lane (requested, but its programs or
+        // ring never started) names its cause once and counts
+        // every endpoint it kept usage-only, per receipt like the
+        // revocation failures below.
+        if receipt.info_lane_reason.is_some() || receipt.info_lane_unavailable > 0 {
+            let cause = receipt
+                .info_lane_reason
+                .as_deref()
+                .unwrap_or("provider info lane unavailable");
+            self.registry.record_gap(RegistryGap {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: "provider info".into(),
+                reason: format!(
+                    "provider info unavailable: {cause}; {} info endpoint(s) kept usage entries only",
+                    receipt.info_lane_unavailable
+                ),
+                budget: None,
+                units: None,
+            });
+        }
         // Failed INFO_KIND revocation writes retry on the next
         // extend; each failure still reaches the operator (the stale
         // cell keeps authorizing probe reads until the retry lands).
@@ -55233,6 +55255,40 @@ int main(void) {
         );
         let (_, observations) = scene.coordinator.info_join.snapshot();
         assert_eq!(observations.gaps.return_refused_hazard, 3);
+    }
+
+    /// A degraded INFO lane rides its first receipt into one
+    /// named `provider info` gap carrying the cause and the
+    /// downgraded count; a receipt with neither stages nothing.
+    #[test]
+    fn note_extend_receipt_names_the_info_lane_gap() {
+        let mut scene = CaptureScene::new(2);
+        let before = scene.coordinator.registry.staged_scope_gaps_for_test().len();
+        scene.coordinator.note_extend_receipt(
+            &ExtendReceipt {
+                info_lane_unavailable: 2,
+                info_lane_reason: Some(
+                    "provider-info program p11_info_return failed to load: injected".into(),
+                ),
+                ..ExtendReceipt::default()
+            },
+            ReceiptKind::Pass,
+        );
+        let gaps = scene.coordinator.registry.staged_scope_gaps_for_test();
+        assert_eq!(gaps.len(), before + 1, "{gaps:?}");
+        let (subject, reason) = &gaps[before];
+        assert_eq!(subject, "provider info");
+        assert!(reason.contains("p11_info_return"), "{reason}");
+        assert!(reason.contains("2 info endpoint(s)"), "{reason}");
+        scene.coordinator.note_extend_receipt(
+            &ExtendReceipt::default(),
+            ReceiptKind::Pass,
+        );
+        assert_eq!(
+            scene.coordinator.registry.staged_scope_gaps_for_test().len(),
+            before + 1,
+            "an empty receipt stages no second gap"
+        );
     }
 
     /// Keymeta Task 7 attach-side gaps (spec §17.4): absorb outcomes

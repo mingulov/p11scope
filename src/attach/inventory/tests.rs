@@ -585,7 +585,10 @@ fn inventory_owner_readback_checks_all_seven_words_without_a_start_limit() {
     }
 }
 
-fn preparation_steps(backend: AttachBackend) -> Vec<InventoryPreparation> {
+fn preparation_steps(
+    backend: AttachBackend,
+    provider_info: bool,
+) -> Vec<InventoryPreparation> {
     use InventoryPreparation::*;
     use InventoryProgramLoad::{RawTracePoint, UProbe, UProbeMulti};
     let usage = if backend == AttachBackend::Multi {
@@ -623,7 +626,7 @@ fn preparation_steps(backend: AttachBackend) -> Vec<InventoryPreparation> {
     ];
     if cfg!(feature = "stub-object-attributes") {
         assert_eq!(program_fixture().len(), 12);
-    } else {
+    } else if provider_info {
         steps.extend([
             LoadProgram("p11_info_entry_ia32", usage),
             LoadProgram("p11_info_entry_lp64", usage),
@@ -663,34 +666,41 @@ impl Drop for OwnedPreparationResource {
 #[test]
 fn inventory_preparation_defers_config_freeze_and_retains_resources_only_on_success() {
     for backend in [AttachBackend::Singles, AttachBackend::Multi] {
-        let dropped = Rc::new(Cell::new(0));
-        let mut seen = Vec::new();
-        let prepared = prepare_inventory_with(
-            backend,
-            OwnedPreparationResource(dropped.clone()),
-            |_, step| {
-                seen.push(step);
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert_eq!(seen, preparation_steps(backend));
-        assert_eq!(dropped.get(), 0);
-        drop(prepared);
-        assert_eq!(dropped.get(), 1);
+        for provider_info in [false, true] {
+            let dropped = Rc::new(Cell::new(0));
+            let mut seen = Vec::new();
+            let outcome = prepare_inventory_with(
+                backend,
+                OwnedPreparationResource(dropped.clone()),
+                provider_info,
+                |_, step| {
+                    seen.push(step);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(seen, preparation_steps(backend, provider_info));
+            assert_eq!(outcome.info_gap, None);
+            assert_eq!(dropped.get(), 0);
+            drop(outcome.state);
+            assert_eq!(dropped.get(), 1);
+        }
     }
 }
 
 #[test]
 fn inventory_preparation_stops_at_each_failure_preserves_its_source_and_drops_resources() {
+    // With provider info off every step is fatal, exactly the
+    // pre-info contract; the info-on degradation has its own twin.
     for backend in [AttachBackend::Singles, AttachBackend::Multi] {
-        let expected = preparation_steps(backend);
+        let expected = preparation_steps(backend, false);
         for failed in 0..expected.len() {
             let dropped = Rc::new(Cell::new(0));
             let seen = RefCell::new(Vec::new());
             let error = prepare_inventory_with(
                 backend,
                 OwnedPreparationResource(dropped.clone()),
+                false,
                 |_, step| {
                     let mut seen = seen.borrow_mut();
                     seen.push(step);
@@ -705,6 +715,94 @@ fn inventory_preparation_stops_at_each_failure_preserves_its_source_and_drops_re
             assert_eq!(seen.into_inner(), expected[..=failed]);
             assert_eq!(dropped.get(), 1, "failure at {:?}", expected[failed]);
         }
+    }
+}
+
+/// Without `--provider-info` the preparation records zero INFO
+/// load steps on a FULL build: the opt-in programs are never
+/// verified on the default path, and every usage step still runs
+/// in order.
+#[test]
+fn inventory_preparation_without_provider_info_never_loads_info_programs() {
+    for backend in [AttachBackend::Singles, AttachBackend::Multi] {
+        let mut seen = Vec::new();
+        let outcome = prepare_inventory_with(backend, (), false, |_, step| {
+            seen.push(step);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(outcome.info_gap, None);
+        assert_eq!(seen, preparation_steps(backend, false));
+        for step in &seen {
+            if let InventoryPreparation::LoadProgram(name, _) = step {
+                assert!(
+                    !INFO_PROGRAMS.contains(name),
+                    "default preparation loaded {name}"
+                );
+            }
+        }
+    }
+}
+
+/// With `--provider-info`, a load failure on any one INFO program
+/// degrades that lane alone: preparation still succeeds, the
+/// remaining INFO programs are skipped, every usage step runs,
+/// and the gap names the failed program. A usage-program failure
+/// stays fatal.
+#[cfg(not(feature = "stub-object-attributes"))]
+#[test]
+fn inventory_preparation_info_load_failure_degrades_only_the_info_lane() {
+    for backend in [AttachBackend::Singles, AttachBackend::Multi] {
+        let full = preparation_steps(backend, true);
+        for failed_name in INFO_PROGRAMS {
+            let seen = RefCell::new(Vec::new());
+            let outcome = prepare_inventory_with(backend, (), true, |_, step| {
+                seen.borrow_mut().push(step);
+                if let InventoryPreparation::LoadProgram(name, _) = step
+                    && name == failed_name
+                {
+                    return Err(InjectedFailure(7).into());
+                }
+                Ok(())
+            })
+            .unwrap();
+            let gap = outcome.info_gap.expect("the info lane names its gap");
+            assert!(gap.contains(failed_name), "{gap}");
+            let seen = seen.into_inner();
+            // Every non-load step and every usage load ran, in the
+            // full order; INFO loads stop at (and include) the
+            // failed program.
+            let mut failed_seen = false;
+            let expected: Vec<InventoryPreparation> = full
+                .iter()
+                .copied()
+                .filter(|step| match step {
+                    InventoryPreparation::LoadProgram(name, _)
+                        if INFO_PROGRAMS.contains(name) =>
+                    {
+                        if failed_seen {
+                            false
+                        } else {
+                            failed_seen = *name == failed_name;
+                            true
+                        }
+                    }
+                    _ => true,
+                })
+                .collect();
+            assert_eq!(seen, expected, "failed {failed_name}");
+        }
+        // A usage-program failure with the flag on remains fatal.
+        let error = prepare_inventory_with(backend, (), true, |_, step| {
+            if let InventoryPreparation::LoadProgram(name, _) = step
+                && name == "p11_usage_entry_lp64"
+            {
+                return Err(InjectedFailure(9).into());
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(error.downcast_ref::<InjectedFailure>().unwrap().0, 9);
     }
 }
 

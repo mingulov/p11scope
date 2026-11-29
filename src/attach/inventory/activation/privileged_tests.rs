@@ -5769,7 +5769,7 @@ fn inventory_sweep_gate(n: u32, cell: Option<&'static str>) -> Result<()> {
     let budget =
         InventoryBudget::new(u64::from(n), 8 * u64::from(n)).map_err(anyhow::Error::msg)?;
     let prepare_start = Instant::now();
-    let prepared = PreparedInventory::prepare(Scope::System, budget, AttachBackend::Singles)?;
+    let prepared = PreparedInventory::prepare(Scope::System, budget, AttachBackend::Singles, true)?;
     let prepare_ms = prepare_start.elapsed().as_millis();
     let usage_data =
         super::super::inventory_map_data("USAGE", prepared.ebpf.map("USAGE").context("USAGE")?)?.1;
@@ -6429,6 +6429,7 @@ fn inventory_multi_prefix_case(with_over_budget: bool) -> Result<()> {
         budget,
         crate::attach::inventory::capture::caller_budget(budget, MULTI_PREFIX_PAIRS)?,
         AttachBackend::Multi,
+        true,
     )?;
     ensure!(
         capture.backend() == AttachBackend::Multi,
@@ -6748,6 +6749,7 @@ fn privileged_inventory_multi_n20480_default_lp64() -> Result<()> {
         budget,
         crate::attach::inventory::capture::caller_budget(budget, MULTI_PREFIX_PAIRS)?,
         AttachBackend::Multi,
+        true,
     )?;
     ensure!(
         capture.backend() == AttachBackend::Multi,
@@ -6905,7 +6907,7 @@ fn privileged_task4_inventory_physical_identity_controls() -> Result<()> {
     )?;
     evidence.fd_sample("baseline")?;
     eprintln!("TASK4_PROFILE name=default detailed_slots=512 rv_keys=4096 inventory_budget=2");
-    let prepared = PreparedInventory::prepare(Scope::System, budget, AttachBackend::Singles)?;
+    let prepared = PreparedInventory::prepare(Scope::System, budget, AttachBackend::Singles, true)?;
     let usage_meta = super::super::super::read_map_metadata(
         "USAGE",
         super::super::inventory_map_data("USAGE", prepared.ebpf.map("USAGE").context("USAGE")?)?.1,
@@ -10498,7 +10500,7 @@ fn system_gate(ia32: bool) -> Result<()> {
         .map_err(anyhow::Error::msg)?;
     phase("targets", started);
     let started = Instant::now();
-    let prepared = PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles)?;
+    let prepared = PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles, true)?;
     phase("prepare", started);
     let started = Instant::now();
     let mut ids = OwnedIds::prepared(&prepared)?;
@@ -10710,6 +10712,7 @@ fn caller_system_gate(ia32: bool) -> Result<()> {
         budget(),
         caller_budget(3),
         AttachBackend::Singles,
+        true,
     )?;
     let mut ids = OwnedIds::prepared(&prepared)?;
     let mut active = prepared
@@ -10971,6 +10974,7 @@ fn privileged_inventory_caller_cgroup_lp64() -> Result<()> {
         budget(),
         caller_budget(2),
         AttachBackend::Singles,
+        true,
     )?;
     let mut ids = OwnedIds::prepared(&prepared)?;
     let mut active = prepared
@@ -11066,6 +11070,7 @@ fn privileged_inventory_caller_partial_activation_lp64() -> Result<()> {
         budget(),
         caller_budget(2),
         AttachBackend::Singles,
+        true,
     )?;
     let mut ids = OwnedIds::prepared(&prepared)?;
     let mut ordinal = 0;
@@ -11288,7 +11293,7 @@ fn privileged_inventory_retirement_controlled_churn() -> Result<()> {
         std::env::var("P11SCOPE_I3A_RETIREMENT_NONCE")?,
     )?;
     let fixture = OwnedFixture::build(false)?;
-    let prepared = PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles)?;
+    let prepared = PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles, true)?;
     let mut ids = OwnedIds::prepared(&prepared)?;
     let mut active = prepared
         .activate(fixture.targets()?)
@@ -11394,7 +11399,7 @@ fn privileged_inventory_retirement_controlled_churn() -> Result<()> {
 #[ignore = "parent-owned BPF lane; bounded owned calls overlap producer stop, no quiescence claim"]
 fn privileged_inventory_activation_stop_with_owned_calls_in_progress() -> Result<()> {
     let fixture = OwnedFixture::build(false)?;
-    let prepared = PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles)?;
+    let prepared = PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles, true)?;
     let mut ids = OwnedIds::prepared(&prepared)?;
     let mut active = prepared
         .activate(fixture.targets()?)
@@ -11457,7 +11462,7 @@ fn privileged_inventory_activation_cgroup_separates_owned_callers() -> Result<()
     if let Scope::Cgroup { path, .. } = &mut scope {
         path.push("must-not-reopen");
     }
-    let prepared = PreparedInventory::prepare(scope, budget(), AttachBackend::Singles)?;
+    let prepared = PreparedInventory::prepare(scope, budget(), AttachBackend::Singles, true)?;
     let mut ids = OwnedIds::prepared(&prepared)?;
     let mut active = prepared
         .activate(fixture.targets()?)
@@ -11491,7 +11496,7 @@ fn privileged_inventory_activation_cgroup_separates_owned_callers() -> Result<()
 fn privileged_inventory_activation_failure_preserves_usage_and_releases_resources() -> Result<()> {
     let fixture = OwnedFixture::build(false)?;
     let mut caller = fixture.spawn()?;
-    let prepared = PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles)?;
+    let prepared = PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles, true)?;
     let mut ids = OwnedIds::prepared(&prepared)?;
     let mut ordinal = 0;
     let result = prepared.activate_inner(fixture.targets()?, |_| {
@@ -12228,7 +12233,7 @@ fn privileged_classic_pid_scope_forced_multi_names_the_target_or_refuses_lp64() 
 #[cfg(not(feature = "stub-object-attributes"))]
 #[ignore = "root-owned BPF lane; real INFO_START rows scrubbed on the loaded Inventory object"]
 fn info_stop_scrubs_real_info_start_and_leaves_the_map_empty() -> Result<()> {
-    let mut prepared = PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles)?;
+    let mut prepared = PreparedInventory::prepare(Scope::System, budget(), AttachBackend::Singles, true)?;
     {
         let mut table: HashMap<_, [u8; 16], [u8; 32]> =
             HashMap::try_from(prepared.ebpf.map_mut("INFO_START").context("INFO_START")?)?;

@@ -203,7 +203,7 @@ fn privileged_inventory_preparation_loads_runtime_capacity_and_zero_links() -> R
             crate::scope::cgroup(std::path::Path::new("/sys/fs/cgroup"))?,
         ];
         for scope in scopes {
-            let prepared = PreparedInventory::prepare(scope, budget(n), AttachBackend::Singles)?;
+            let prepared = PreparedInventory::prepare(scope, budget(n), AttachBackend::Singles, true)?;
             let ids = inspect_prepared(&prepared)?;
             drop(prepared);
             ids.wait_for_release(None)?;
@@ -215,8 +215,41 @@ fn privileged_inventory_preparation_loads_runtime_capacity_and_zero_links() -> R
 #[test]
 #[ignore = "requires privileged BPF and a kernel supporting the selected multi load backend"]
 fn privileged_inventory_preparation_loads_multi_without_links() -> Result<()> {
-    let prepared = PreparedInventory::prepare(Scope::System, budget(576), AttachBackend::Multi)?;
+    let prepared = PreparedInventory::prepare(Scope::System, budget(576), AttachBackend::Multi, true)?;
     let ids = inspect_prepared(&prepared)?;
+    drop(prepared);
+    ids.wait_for_release(None)
+}
+
+/// The default preparation (no `--provider-info`) verifies and
+/// loads exactly the 12 usage programs on a FULL build: the
+/// object still carries the three INFO programs (its exact
+/// inventory validates), but none of them reaches the verifier.
+#[test]
+#[ignore = "requires privileged BPF, vmlinux BTF, exact-object verifier and cleanup accounting"]
+fn privileged_inventory_preparation_without_provider_info_loads_only_usage_programs() -> Result<()>
+{
+    let prepared =
+        PreparedInventory::prepare(Scope::System, budget(576), AttachBackend::Singles, false)?;
+    anyhow::ensure!(!prepared.provider_info() && prepared.info_gap().is_none());
+    validate_runtime_inventory_maps(&prepared.ebpf, prepared.capacity)?;
+    validate_runtime_inventory_programs(&prepared.ebpf, false)?;
+    #[cfg(not(feature = "stub-object-attributes"))]
+    for name in INFO_PROGRAMS {
+        let program = prepared.ebpf.program(name).context("INFO program")?;
+        anyhow::ensure!(
+            matches!(program.info(), Err(ProgramError::NotLoaded)),
+            "default preparation loaded {name}"
+        );
+    }
+    let mut ids = OwnedIds::default();
+    ids.observe(&prepared.ebpf)?;
+    anyhow::ensure!(
+        ids.programs.len() == 12,
+        "default preparation loaded {} programs",
+        ids.programs.len()
+    );
+    ids.assert_no_links()?;
     drop(prepared);
     ids.wait_for_release(None)
 }
@@ -283,6 +316,7 @@ fn privileged_inventory_preparation_freezes_all_nine_protected_maps() -> Result<
         Scope::System,
         budget(1),
         AttachBackend::Singles,
+        true,
         |state, step| {
             if step == InventoryPreparation::ReadOwner {
                 let map = inventory_map_data(
@@ -387,6 +421,7 @@ fn privileged_inventory_preparation_failure_releases_owned_resources() -> Result
                 Scope::System,
                 budget(576),
                 AttachBackend::Singles,
+                true,
                 |state, step| {
                     ids.observe(state.ebpf()?)?;
                     if step == failed {
@@ -403,7 +438,7 @@ fn privileged_inventory_preparation_failure_releases_owned_resources() -> Result
         }
         let before = fd_count();
         let prepared =
-            PreparedInventory::prepare(Scope::System, budget(576), AttachBackend::Singles)?;
+            PreparedInventory::prepare(Scope::System, budget(576), AttachBackend::Singles, true)?;
         let ids = inspect_prepared(&prepared)?;
         drop(prepared);
         ids.wait_for_release(Some(before))?;
@@ -426,6 +461,7 @@ fn privileged_inventory_caller_preparation_freezes_native_maps_and_publishes_bin
         endpoint,
         caller,
         AttachBackend::Singles,
+        true,
     )?;
     callers::validate_runtime_caller_maps(&prepared.ebpf, caller)?;
     validate_runtime_inventory_programs(&prepared.ebpf, true)?;
@@ -546,6 +582,7 @@ fn privileged_inventory_caller_preparation_faults_release_exact_resources() -> R
             endpoint,
             AttachBackend::Singles,
             InventoryFlavor::Callers(caller),
+            true,
             |state, step| {
                 ids.observe(state.ebpf()?)?;
                 if step == failed {

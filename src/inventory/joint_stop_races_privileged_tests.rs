@@ -383,6 +383,7 @@ fn drive_native_passes_until(
         crate::attach::capture::CaptureScope::System,
         coordinator.attach_set().budget(),
         crate::attach::BackendSelection::Auto,
+        coordinator.provider_info_requested(),
     )?);
     let lane = NativeLane::start(probe, coordinator, LaneWindows::PROVISIONAL, None)
         .map_err(|(_, reason)| anyhow::anyhow!("{reason}"))?;

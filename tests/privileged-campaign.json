@@ -1,6 +1,6 @@
 {
   "schema": "p11scope/privileged-campaign/v1",
-  "default_floor": 289,
+  "default_floor": 290,
   "default_cells": [
     "attach::async_value_flags_tests::privileged_async_getid_null_output_sets_value_unreadable_ia32",
     "attach::async_value_flags_tests::privileged_async_getid_null_output_sets_value_unreadable_lp64",
@@ -109,6 +109,7 @@
     "attach::inventory::privileged_tests::privileged_inventory_preparation_freezes_all_nine_protected_maps",
     "attach::inventory::privileged_tests::privileged_inventory_preparation_loads_multi_without_links",
     "attach::inventory::privileged_tests::privileged_inventory_preparation_loads_runtime_capacity_and_zero_links",
+    "attach::inventory::privileged_tests::privileged_inventory_preparation_without_provider_info_loads_only_usage_programs",
     "attach::lifecycle_tests::exec_tests::privileged_detailed_failed_nonleader_exec_preserves_start_and_image",
     "attach::lifecycle_tests::exec_tests::privileged_detailed_nonleader_exec_cleans_old_tid_before_same_session_rebind",
     "attach::lifecycle_tests::privileged_detailed_nonleader_exit_preserves_same_slot_sibling_start",

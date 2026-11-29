@@ -231,26 +231,33 @@ pub(crate) fn entry_link_bound(backend: AttachBackend, endpoint_limit: u64) -> u
 }
 
 /// The descriptor preflight: the backend's entry-link bound + 2 roots +
-/// the DISCOVERY ring + the INFO ring + `FD_RESERVE` must fit what the
-/// soft limit leaves free. Info returns stay excluded from the hard
+/// the DISCOVERY ring + the INFO ring (only with `--provider-info` on
+/// a build that carries it) + `FD_RESERVE` must fit what the soft
+/// limit leaves free. Info returns stay excluded from the hard
 /// preflight (keymeta Task 7, spec §17.4 N4): they attach
 /// opportunistically and defer on EMFILE, never stopping the capture.
 fn fd_preflight(
     backend: AttachBackend,
     endpoint_limit: u64,
+    provider_info: bool,
     soft_limit: u64,
     in_use: u64,
 ) -> std::result::Result<(), CaptureCapacityLimited> {
     let links = entry_link_bound(backend, endpoint_limit);
-    let needed = links.saturating_add(4).saturating_add(FD_RESERVE);
+    let overhead = if provider_info && !cfg!(feature = "stub-object-attributes") {
+        4
+    } else {
+        3
+    };
+    let needed = links.saturating_add(overhead).saturating_add(FD_RESERVE);
     let free = soft_limit.saturating_sub(in_use);
     if needed > free {
         let what = match backend {
             AttachBackend::Singles => format!(
-                "N={endpoint_limit} entries need {needed} descriptors (N + 4 + {FD_RESERVE} reserve)"
+                "N={endpoint_limit} entries need {needed} descriptors (N + {overhead} + {FD_RESERVE} reserve)"
             ),
             AttachBackend::Multi => format!(
-                "N={endpoint_limit} entries in up to {links} attach-group links need {needed} descriptors ({links} + 4 + {FD_RESERVE} reserve)"
+                "N={endpoint_limit} entries in up to {links} attach-group links need {needed} descriptors ({links} + {overhead} + {FD_RESERVE} reserve)"
             ),
         };
         return Err(CaptureCapacityLimited {
@@ -838,6 +845,16 @@ pub(crate) struct ExtendReceipt {
     /// write failed this extend. Each retries on the next extend;
     /// usage attaches proceed regardless.
     pub info_revoke_failed: u64,
+    /// Info endpoints this extend downgraded to usage-only because
+    /// the INFO lane itself never started (its programs refused to
+    /// load, or its ring refused to open). The entries still link
+    /// and record; no return links and no `INFO_KIND` publish
+    /// happens for them.
+    pub info_lane_unavailable: u64,
+    /// The INFO lane's start failure, carried by the first receipt
+    /// after it became known (later receipts keep counting
+    /// downgrades without repeating the cause).
+    pub info_lane_reason: Option<String>,
     /// Multi: leaf links a halted group attach (EMFILE, or a kernel
     /// refusing uprobe-multi) had already created and then closed before
     /// they reached custody. Their members are deferred or failed with
@@ -1445,6 +1462,13 @@ struct CaptureBook {
     /// Production assesses through `uretprobe_hazard::admit`;
     /// tests inject scripted verdicts (see `set_info_return_gate`).
     info_return_gate: Box<InfoReturnGate>,
+    /// The INFO lane's start failure when it was requested but
+    /// degraded (a program refused to load at preparation, or the
+    /// ring refused to open at activation): every info endpoint
+    /// downgrades to its usage entry under this named cause.
+    info_lane_gap: Option<String>,
+    /// The lane cause already rode one receipt to the coordinator.
+    info_lane_gap_reported: bool,
 }
 
 /// Keymeta Task 7 (spec §17.4): one hazard assessment — the target
@@ -1591,11 +1615,20 @@ impl CaptureBook {
             return_probe_admission: None,
             info_return_refused: false,
             info_return_gate: Box::new(crate::uretprobe_hazard::admit),
+            info_lane_gap: None,
+            info_lane_gap_reported: false,
         }
     }
 
     fn with_backend(mut self, backend: AttachBackend) -> Self {
         self.backend = backend;
+        self
+    }
+
+    /// Record the prepared object's load-stage INFO failure, when
+    /// the requested lane degraded before activation.
+    fn with_info_lane_gap(mut self, gap: Option<String>) -> Self {
+        self.info_lane_gap = gap;
         self
     }
 
@@ -2537,6 +2570,25 @@ fn extend_entries_with<I: InventoryLinkIo>(
     // endpoint must not attach info state or retry a pending info
     // return in this same extend.
     revoke_info_kinds(io, book, &mut delta, receipt, window.deadline);
+    // A degraded INFO lane (requested, but its programs refused
+    // to load or its ring refused to open) downgrades every fresh
+    // info endpoint to usage-only before any hazard consult: the
+    // entries link and record, each downgrade counts, and the
+    // named cause rides the first receipt that can carry it. The
+    // stripped kind rides into the deferred backlog too, so a
+    // resubmitted endpoint is not counted twice.
+    if book.info_lane_gap.is_some() {
+        if !book.info_lane_gap_reported {
+            receipt.info_lane_reason.clone_from(&book.info_lane_gap);
+            book.info_lane_gap_reported = true;
+        }
+        for endpoint in &mut delta.endpoints {
+            if endpoint.info_kind.take().is_some() {
+                receipt.info_lane_unavailable =
+                    receipt.info_lane_unavailable.saturating_add(1);
+            }
+        }
+    }
     // Keymeta Task 7 (spec §17.4): the uretprobe-vs-seccomp admission
     // every other return-probe path takes, once per capture through
     // the retained approval. On refusal the fresh info endpoints
@@ -3367,12 +3419,14 @@ impl InventoryCapture {
         endpoints: InventoryBudget,
         callers: CallerBudget,
         backend: AttachBackend,
+        provider_info: bool,
     ) -> Result<Self> {
         Self::prepare_with_host(
             scope,
             endpoints,
             callers,
             backend,
+            provider_info,
             crate::attach::require_multi_capable_host(),
         )
     }
@@ -3384,12 +3438,14 @@ impl InventoryCapture {
         endpoints: InventoryBudget,
         callers: CallerBudget,
         backend: AttachBackend,
+        provider_info: bool,
     ) -> Result<Self> {
         Self::prepare_with_host(
             scope,
             endpoints,
             callers,
             backend,
+            provider_info,
             Ok(crate::attach::MultiCapableHost::for_test()),
         )
     }
@@ -3399,6 +3455,7 @@ impl InventoryCapture {
         endpoints: InventoryBudget,
         callers: CallerBudget,
         backend: AttachBackend,
+        provider_info: bool,
         host: crate::attach::MultiHostVerdict,
     ) -> Result<Self> {
         let _host = host?;
@@ -3417,19 +3474,27 @@ impl InventoryCapture {
             held_scope,
         } = scope.into_prepared_scope()?;
         // Every entry link costs a descriptor (the `Session::start`
-        // precedent): raise first, then prove the backend's link bound + 3
-        // + reserve fit.
+        // precedent): raise first, then prove the backend's link bound,
+        // the roots and rings this run opens, and the reserve fit.
         let soft_limit = crate::process::raise_nofile().context("reading RLIMIT_NOFILE")?;
         fd_preflight(
             backend,
             endpoints.endpoint_limit(),
+            provider_info,
             soft_limit as u64,
             fds_in_use()?,
         )?;
         // The seen set's bound IS the CALLER_USE capacity (pair precondition).
         let pair_limit = super::callers::seen_limit(callers)?;
-        let prepared =
-            PreparedInventory::prepare_callers_pinned(scope, pid_pin, endpoints, callers, backend)?;
+        let prepared = PreparedInventory::prepare_callers_pinned(
+            scope,
+            pid_pin,
+            endpoints,
+            callers,
+            backend,
+            provider_info,
+        )?;
+        let info_lane_gap = prepared.info_gap().map(str::to_owned);
         Ok(Self {
             state: CaptureState::Prepared(Box::new(prepared)),
             book: CaptureBook::new_scoped_with_domain(
@@ -3439,7 +3504,8 @@ impl InventoryCapture {
                 held_scope,
                 monotonic_ns(),
             )
-            .with_backend(backend),
+            .with_backend(backend)
+            .with_info_lane_gap(info_lane_gap),
         })
     }
 
@@ -3566,6 +3632,13 @@ impl InventoryCapture {
             };
             match prepared.activate_roots(InventoryTargets::for_capture(self.book.budget)) {
                 Ok(active) => {
+                    // A ring that refused to open degraded the INFO
+                    // lane at activation: the book downgrades under
+                    // the same named cause from this extend on.
+                    if self.book.info_lane_gap.is_none() {
+                        self.book.info_lane_gap =
+                            active.state().info_gap().map(str::to_owned);
+                    }
                     self.state = CaptureState::Active(Box::new(active));
                     receipt.activated_roots = true;
                     // Stamped after the roots are proven attached: an exec

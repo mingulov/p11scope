@@ -97,6 +97,7 @@ impl DiagnosticsDestination {
                 primary_failed: false,
                 primary_error: None,
                 staging: None,
+                staged_confirmed: 0,
                 attempted_dir: base.clone(),
                 staging_error: None,
                 cancel: &cancel,
@@ -281,6 +282,9 @@ struct LazyRecoveryWriter<'cell, 'signal> {
     primary_failed: bool,
     primary_error: Option<String>,
     staging: Option<crate::output::RecoveryStaging>,
+    /// Bytes confirmed in the current staging: the journal watermark
+    /// a later migration re-reads (never the torn tail past it).
+    staged_confirmed: u64,
     /// The recovery dir attempted so far: the base until a staging
     /// is held (possibly in a fallback sibling), then that dir;
     /// retained after the staging is dropped, and taken from the
@@ -325,6 +329,7 @@ impl LazyRecoveryWriter<'_, '_> {
             Ok(Some(staging)) => {
                 self.attempted_dir = staging.actual().to_path_buf();
                 self.staging = Some(staging);
+                self.staged_confirmed = self.confirmed + bytes.len() as u64;
                 Ok(bytes.len())
             }
             Ok(None) => Err(self.primary_io_error()),
@@ -407,20 +412,63 @@ impl LazyRecoveryWriter<'_, '_> {
         Ok(())
     }
 
-    /// Writes directly to the surviving staging after failover. A
-    /// staging failure drops it (unlinking the partial file) and
-    /// aborts the export with the primary cause; the recovery cause
-    /// stays in `staging_error` for the double-failure line.
+    /// Writes to the surviving staging after failover, migrating
+    /// the confirmed journal prefix plus the in-flight record across
+    /// the chain when this root fails. A migration failure drops
+    /// everything and aborts the export with the primary cause; the
+    /// recovery cause stays in `staging_error` for the
+    /// double-failure line.
     fn write_to_staging(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         let write_result = match self.staging.as_mut() {
             Some(staging) => std::io::Write::write_all(staging, bytes),
             None => return Err(self.primary_io_error()),
         };
         match write_result {
-            Ok(()) => Ok(bytes.len()),
+            Ok(()) => {
+                self.staged_confirmed += bytes.len() as u64;
+                Ok(bytes.len())
+            }
+            Err(_) => self.migrate_staging(bytes),
+        }
+    }
+
+    /// Moves the failed staging's confirmed prefix plus the
+    /// in-flight record across the chain: re-reads the journaled
+    /// bytes (never the torn tail past the watermark) and continues
+    /// the export on the first root that accepts them. Records the
+    /// cause and aborts with the primary error when no root does.
+    fn migrate_staging(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let mut prefix = Vec::new();
+        if let Some(mut old) = self.staging.take() {
+            let replayed = old.read_journal_prefix(self.staged_confirmed);
+            drop(old);
+            match replayed {
+                Ok(journal) if journal.len() as u64 == self.staged_confirmed => {
+                    prefix = journal;
+                }
+                _ => {
+                    self.staging_error = Some(
+                        "reading staged export for recovery failed: journal short read".to_string(),
+                    );
+                    return Err(self.primary_io_error());
+                }
+            }
+        }
+        let chain = crate::output::recovery_base_chain(&self.base);
+        let cancel = self.cancel;
+        let cancelled = || (*cancel.borrow_mut())();
+        let dest = self.dest.clone();
+        match crate::output::migrate_staging_over_chain(&chain, &dest, &cancelled, &prefix, bytes) {
+            Ok(Some(staging)) => {
+                self.attempted_dir = staging.actual().to_path_buf();
+                self.staging = Some(staging);
+                self.staged_confirmed = prefix.len() as u64 + bytes.len() as u64;
+                Ok(bytes.len())
+            }
+            Ok(None) => Err(self.primary_io_error()),
             Err(error) => {
-                self.staging_error = Some(error.to_string());
-                self.staging = None;
+                self.attempted_dir = error.attempted().to_path_buf();
+                self.staging_error = Some(error.message().to_string());
                 Err(self.primary_io_error())
             }
         }
@@ -1815,12 +1863,12 @@ mod tests {
         assert_no_temporary_files(directory.path());
     }
 
-    /// A primary write failure plus a failed recovery sync (EIO here)
-    /// reports both errors with `capture lost`: the staging was
-    /// completely written but its sync failed, so the export is lost
-    /// honestly and no unsynced file remains. This pins the residual
-    /// streaming-finish step: unlike the failover fill, the finished
-    /// staging is not re-seedable onto another root.
+    /// A primary write failure plus a persistently failing recovery
+    /// sync reports both errors with `capture lost`: the staging was
+    /// completely written but its sync failed on every attempt, so
+    /// the export is lost honestly and no unsynced file remains. A
+    /// one-shot sync failure instead retries across the chain (see
+    /// the finish-retry twin).
     #[test]
     fn diagnostics_recovery_sync_failure_reports_capture_lost() {
         let directory = private_directory();
@@ -1830,18 +1878,18 @@ mod tests {
         let mut destination = fixture_destination(&path, None, None);
         destination.output.set_fail_write_with(libc::ENOSPC);
         let _override = crate::output::hold_recovered_override(&recovered_base);
-        let _sync_fault = crate::output::hold_staging_fail_next_sync(libc::EIO);
+        let _sync_fault =
+            crate::output::hold_staging_fail_sync(crate::output::StagingSyncFault::File);
         let error = destination
             .deliver(finished(CaptureOutcome::Completed), &NoLabels, || false)
             .unwrap_err();
         let primary = std::io::Error::from_raw_os_error(libc::ENOSPC).to_string();
-        let recovery = std::io::Error::from_raw_os_error(libc::EIO).to_string();
         assert!(
             error.contains(&primary),
             "the error carries the primary cause, got: {error}"
         );
         assert!(
-            error.contains(&recovery),
+            error.contains("Bad file descriptor"),
             "the error carries the recovery cause, got: {error}"
         );
         assert!(
@@ -1864,18 +1912,17 @@ mod tests {
         assert_no_temporary_files(directory.path());
     }
 
-    /// A staging write after a successful failover aborts the export
-    /// with the primary cause and drops the staging (unlinked, no
-    /// retry): the tail records it held are lost with the honest
-    /// double-failure line. This pins the residual streaming-tail
-    /// step: the tail lives only in the failed staging, so no next
-    /// root can be seeded from it. The empty first write is the
-    /// deterministic trigger: the primary still fails on it (the
-    /// fault fires regardless of length), the failover fill writes
-    /// nothing (no confirmed prefix, an empty record), and the
-    /// one-shot write fault survives for the tail write.
+    /// A one-shot staging write failure after a successful failover
+    /// migrates the confirmed journal prefix plus the in-flight
+    /// record and continues the export there: the write succeeds and
+    /// the surviving staging holds the complete bytes. The empty
+    /// first write is the deterministic trigger: the primary still
+    /// fails on it (the fault fires regardless of length), the
+    /// failover fill writes nothing (no confirmed prefix, an empty
+    /// record), and the one-shot write fault survives for the tail
+    /// write.
     #[test]
-    fn staging_tail_failure_aborts_with_the_primary_cause() {
+    fn staging_tail_failure_migrates_and_continues_with_complete_bytes() {
         use std::io::Write as _;
         let directory = private_directory();
         let path = directory.path().join("diagnostics.jsonl");
@@ -1894,6 +1941,147 @@ mod tests {
             primary_failed: false,
             primary_error: None,
             staging: None,
+            staged_confirmed: 0,
+            attempted_dir: recovered_base.clone(),
+            staging_error: None,
+            cancel: &cancel,
+        };
+        let written = writer
+            .write(b"")
+            .expect("the failover fill writes nothing and succeeds");
+        assert_eq!(written, 0, "an empty write reports zero bytes");
+        assert!(
+            writer.staging.is_some(),
+            "the failover keeps its staging for the tail"
+        );
+        let written = writer
+            .write(b"tail record")
+            .expect("the one-shot tail failure migrates and continues");
+        assert_eq!(written, 11, "the migrated write reports full length");
+        assert!(
+            writer.staging.is_some(),
+            "the migration keeps its staging for the tail"
+        );
+        assert_eq!(
+            writer.staged_confirmed, 11,
+            "the watermark covers the migrated record"
+        );
+        let saved: Vec<std::path::PathBuf> = std::fs::read_dir(&recovered_base)
+            .map(|entries| entries.map(|entry| entry.unwrap().path()).collect())
+            .unwrap_or_default();
+        assert_eq!(saved.len(), 1, "one staging holds the migrated bytes");
+        assert_eq!(
+            std::fs::read(&saved[0]).unwrap(),
+            b"tail record",
+            "prefix plus in-flight record, byte-exact"
+        );
+        // A later successful tail write advances the watermark past
+        // the migration, so a second failure replays from the right
+        // boundary.
+        let written = writer.write(b"more").expect("the tail continues");
+        assert_eq!(written, 4);
+        assert_eq!(
+            writer.staged_confirmed, 15,
+            "the watermark covers both migrated records"
+        );
+        let saved: Vec<std::path::PathBuf> = std::fs::read_dir(&recovered_base)
+            .map(|entries| entries.map(|entry| entry.unwrap().path()).collect())
+            .unwrap_or_default();
+        assert_eq!(
+            std::fs::read(&saved[0]).unwrap(),
+            b"tail recordmore",
+            "journal order is preserved across the migration"
+        );
+    }
+
+    /// A tail failure after a nonempty journal migrates the confirmed
+    /// prefix plus the in-flight record: the surviving staging holds
+    /// the complete bytes in order. The journaled prefix is re-read
+    /// from the failed staging itself, not reconstructed.
+    #[test]
+    fn staging_tail_migration_replays_a_nonempty_confirmed_journal() {
+        use std::io::Write as _;
+        let directory = private_directory();
+        let path = directory.path().join("diagnostics.jsonl");
+        let recovered_base = directory.path().join("p11scope-recovered");
+        let mut destination = fixture_destination(&path, None, None);
+        let _override = crate::output::hold_recovered_override(&recovered_base);
+        let mut no_cancel = || false;
+        let cancel: RefCell<&mut dyn FnMut() -> bool> = RefCell::new(&mut no_cancel);
+        let mut writer = LazyRecoveryWriter {
+            output: &mut destination.output,
+            dest: path.clone(),
+            base: recovered_base.clone(),
+            confirmed: 0,
+            primary_failed: false,
+            primary_error: None,
+            staging: None,
+            staged_confirmed: 0,
+            attempted_dir: recovered_base.clone(),
+            staging_error: None,
+            cancel: &cancel,
+        };
+        // A healthy primary write confirms the journal prefix.
+        let written = writer.write(b"record-0001").expect("the primary writes");
+        assert_eq!(written, 11);
+        assert_eq!(writer.confirmed, 11);
+        // Then the primary fails and the failover journals the
+        // prefix; a later staging failure migrates prefix plus the
+        // in-flight record.
+        writer.output.set_fail_write_with(libc::ENOSPC);
+        let written = writer.write(b"").expect("the failover journals the prefix");
+        assert_eq!(written, 0, "an empty write reports zero bytes");
+        assert_eq!(writer.staged_confirmed, 11);
+        writer
+            .staging
+            .as_mut()
+            .unwrap()
+            .set_fail_write_with(libc::ENOSPC);
+        let written = writer
+            .write(b"tail record")
+            .expect("the tail failure migrates and continues");
+        assert_eq!(written, 11);
+        assert_eq!(
+            writer.staged_confirmed, 22,
+            "the watermark covers journal plus record"
+        );
+        let saved: Vec<std::path::PathBuf> = std::fs::read_dir(&recovered_base)
+            .map(|entries| entries.map(|entry| entry.unwrap().path()).collect())
+            .unwrap_or_default();
+        assert_eq!(saved.len(), 1, "one staging holds the migrated bytes");
+        assert_eq!(
+            std::fs::read(&saved[0]).unwrap(),
+            b"record-0001tail record",
+            "journal prefix plus in-flight record, byte-exact"
+        );
+    }
+
+    /// A persistently failing staging write after a successful
+    /// failover aborts the export with the primary cause and drops
+    /// every staging (unlinked, no retry left): the tail records are
+    /// lost with the honest double-failure line at the delivery
+    /// boundary.
+    #[test]
+    fn staging_tail_failure_with_no_writable_root_aborts_with_the_primary_cause() {
+        use std::io::Write as _;
+        let directory = private_directory();
+        let path = directory.path().join("diagnostics.jsonl");
+        let recovered_base = directory.path().join("p11scope-recovered");
+        let mut destination = fixture_destination(&path, None, None);
+        destination.output.set_fail_write_with(libc::ENOSPC);
+        let _override = crate::output::hold_recovered_override(&recovered_base);
+        let _fault = crate::output::hold_staging_fail_write(libc::ENOSPC);
+        let mut no_cancel = || false;
+        let cancel: RefCell<&mut dyn FnMut() -> bool> = RefCell::new(&mut no_cancel);
+        let mut writer = LazyRecoveryWriter {
+            output: &mut destination.output,
+            dest: path.clone(),
+            base: recovered_base.clone(),
+            confirmed: 0,
+            primary_failed: false,
+            primary_error: None,
+            staging: None,
+            staged_confirmed: 0,
             attempted_dir: recovered_base.clone(),
             staging_error: None,
             cancel: &cancel,
@@ -1908,7 +2096,7 @@ mod tests {
         );
         let error = writer
             .write(b"tail record")
-            .expect_err("the tail write fails on the armed fault");
+            .expect_err("no writable root aborts the tail write");
         let primary = std::io::Error::from_raw_os_error(libc::ENOSPC).to_string();
         assert!(
             error.to_string().contains(&primary),
@@ -1916,7 +2104,7 @@ mod tests {
         );
         assert!(
             writer.staging.is_none(),
-            "the failed staging is dropped, not retried"
+            "the failed migration keeps no staging"
         );
         let saved: Vec<std::path::PathBuf> = std::fs::read_dir(&recovered_base)
             .map(|entries| entries.map(|entry| entry.unwrap().path()).collect())
@@ -1949,6 +2137,7 @@ mod tests {
             primary_failed: false,
             primary_error: None,
             staging: None,
+            staged_confirmed: 0,
             attempted_dir: recovered_base.clone(),
             staging_error: None,
             cancel: &cancel,

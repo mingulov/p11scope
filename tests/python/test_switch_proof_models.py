@@ -2249,8 +2249,10 @@ class SwitchProofModelTests(unittest.TestCase):
         self.assertEqual(
             CHECKER["_resolve_cycles"](arms), (("unknown",),))
 
-    def test_spill_killed_by_unparseable_write(self):
-        """Memory-shaped text that does not parse poisons reloads."""
+    def test_unparseable_write_refuses_facts(self):
+        # Cont19 contract change (was: poison-and-continue):
+        # memory-shaped text that does not parse refuses the
+        # whole facts() with the typed reason.
         consumer = caller_of(
             "r1 = r10",
             "r1 += r4",
@@ -2259,11 +2261,12 @@ class SwitchProofModelTests(unittest.TestCase):
             "r2 = *(u64 *)(r10 - 0x8)",
             "exit",
         )
-        facts = consumer.facts()
-        arms = CHECKER["_classify_arms"](consumer, facts, "r2", 5, {}, 0,
-                                         frozenset(), True)
-        self.assertEqual(
-            CHECKER["_resolve_cycles"](arms), (("unknown",),))
+        with self.assertRaises(RuntimeError) as refused:
+            consumer.facts()
+        message = str(refused.exception)
+        self.assertIn("unknown_mem_write", message)
+        self.assertIn(":3:", message)
+        self.assertIn("*(u96 *)(r6 + 0x100) = w1", message)
 
     def test_spill_killed_by_unresolved_cmpxchg(self):
         """A cmpxchg through a may-frame base poisons later reloads."""

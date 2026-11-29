@@ -767,20 +767,13 @@ class Consumer:
         if mem is not None:
             kind = mem[0]
             if kind == "unknown":
-                # Fail closed: an unparseable memory write may
-                # hit anything writable. Owned rows die via the
-                # choke; stack/event die as in the old catch-all;
-                # the typed row records the refusal site so no
-                # unknown write ever passes silently.
-                _owned_write_effect(state, None, None, 0)
-                for key in list(state):
-                    if isinstance(key, tuple) and key[0] == "stack":
-                        del state[key]
-                state.pop(("event_slot",), None)
-                if mem[1] is not None:
-                    state.pop(reg(mem[1]), None)
-                state[("unknown_mem_write", pc)] = True
-                return state
+                # Fail closed and loud: an unparseable memory
+                # write refuses the whole program with a typed
+                # reason (no state row could survive joins, so
+                # the verdict is raised, never recorded).
+                raise RuntimeError(
+                    self.label(pc) +
+                    f": unknown_mem_write refused: {text}")
             _kind, width, base, sign, offset, extra = mem
             pointer = address(state, base, sign, offset)
             base_fact = state.get("r" + base)
@@ -2263,13 +2256,8 @@ class _SeedCaller(Consumer):
                 if isinstance(key, tuple) and key[0] == "seed_marker" and not disjoint:
                     if pointer is None or pointer[0] != "stack" or (key[1] < pointer[1]+int(width)//8 and pointer[1] < key[1]+8):
                         del state[key]
-        if mem is not None and mem[0] == "unknown":
-            # Fail closed beyond the old spelling gate (which only
-            # saw lock/xchg/atomic shapes): an unparseable memory
-            # write may hit the frame, so seed markers die.
-            for key in list(state):
-                if isinstance(key, tuple) and key[0] == "seed_marker":
-                    del state[key]
+        # Unknown shapes never reach this layer: the base
+        # transfer raises first, refusing the program.
         # Seed-marker invalidation comes from the base transfer's
         # central stack verdict; only zeroing installs stay here.
         if target == "memset":
@@ -3282,11 +3270,8 @@ class _ReturnCaller(_SeedCaller):
             pointer = address(incoming, base, sign, offset)
             if pointer is None or pointer[0] == "event" and pointer[1] < 0x74 and 0x70 < pointer[1]+int(width)//8:
                 state.pop(("event_user_type",), None)
-        if mem is not None and mem[0] == "unknown":
-            # An unparseable memory write may hit the user-type
-            # word; the old spelling gate already failed it
-            # closed for lock/xchg/atomic shapes.
-            state.pop(("event_user_type",), None)
+        # Unknown shapes never reach this layer: the base
+        # transfer raises first, refusing the program.
         # User-type invalidation comes from the base transfer's
         # central event verdict; only result facts stay here.
         if target == "p11_owner_start_get":

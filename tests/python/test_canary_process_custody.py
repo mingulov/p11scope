@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import select
 import signal
+import re
 import subprocess
 import sys
 import tempfile
@@ -947,6 +948,127 @@ os._exit(0 if statuses == [7] * {count} else 19)
                 os.close(fd)
 
 
+def _rust_watchdog_marker():
+    """The member-stop watchdog argv token, parsed from the Rust source."""
+    matches = re.findall(r'pub\(crate\) const WATCHDOG_ARG: &str = "([^"]+)";',
+                         (ROOT / 'src/attach/member_stop/watchdog.rs').read_text())
+    assert len(matches) == 1, matches
+    return matches[0]
+
+
+#: A watchdog-shaped child: argv[1] carries the member-stop marker and the
+#: process pauses until signalled. Compiled per probe; mirrors the stub in
+#: test_stopped_canary_capture.py (each suite stays standalone).
+WATCHDOG_STUB_C = r'''
+#include <unistd.h>
+int main(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
+    for (;;) {
+        pause();
+    }
+    return 0;
+}
+'''
+
+
+def _compile_watchdog_stub(directory):
+    src = Path(directory) / 'watchdog_stub.c'
+    out = Path(directory) / 'watchdog-stub'
+    src.write_text(WATCHDOG_STUB_C)
+    subprocess.run(['cc', '-m64', '-std=c11', '-O2', '-Wall', '-Wextra',
+                    '-o', str(out), str(src)],
+                   check=True, capture_output=True, timeout=20)
+    return out
+
+
+def retained_child_watchdog(kind, outside):
+    """Owned retention beside a marker-carrying observer child.
+
+    watchdog_ok keeps the one stub whose argv[1] is the product marker;
+    watchdog_wrong_position refuses the marker anywhere else; and
+    watchdog_duplicate refuses a second marker child. The observer reaps
+    every child before exiting, like the product's orderly watchdog end.
+    """
+    del outside
+    with tempfile.TemporaryDirectory() as directory:
+        ready, release, wait_gate, waited = [Path(directory) / name for name in ('ready', 'release', 'wait', 'waited')]
+        stub = _compile_watchdog_stub(directory)
+        marker = _rust_watchdog_marker()
+        if kind == 'watchdog_ok':
+            stub_argvs = [[str(stub), marker, 'root', 'run', '0']]
+        elif kind == 'watchdog_wrong_position':
+            stub_argvs = [[sys.executable, '-c', 'import time; time.sleep(30)', marker]]
+        elif kind == 'watchdog_duplicate':
+            stub_argvs = [[str(stub), marker, 'root', 'run', '0'],
+                          [str(stub), marker, 'root', 'run', '1']]
+        else:
+            raise AssertionError(kind)
+        code = f"""
+import subprocess
+pids = []
+pid = os.fork()
+if pid == 0:
+    while not os.path.exists({str(release)!r}):
+        time.sleep(.005)
+    os._exit(7)
+pids.append(pid)
+stubs = [subprocess.Popen(argv) for argv in {stub_argvs!r}]
+pids.extend(proc.pid for proc in stubs)
+open({str(ready)!r}, 'w').write(' '.join(map(str, pids)))
+while not os.path.exists({str(wait_gate)!r}):
+    time.sleep(.005)
+statuses = [os.waitstatus_to_exitcode(os.waitpid(pids[0], 0)[1])]
+for proc in stubs:
+    proc.terminate()
+    statuses.append(proc.wait(timeout=5))
+open({str(waited)!r}, 'w').write(str(statuses))
+os._exit(0 if statuses[0] == 7 and all(status == -15 for status in statuses[1:]) else 19)
+"""
+        owner, parent, test_handles = c.Custody(), None, []
+        owner.__enter__()
+        try:
+            parent = launch(owner, '\n' + code)
+            test_handles.append(os.dup(parent.group.fd))
+            until(lambda: ready.exists() and ready.read_text())
+            pids = list(map(int, ready.read_text().split()))
+            test_handles.extend(os.pidfd_open(pid) for pid in pids)
+            pid, gen = pids[0], identity(pids[0])
+            deadline = time.monotonic() + 2
+            if kind == 'watchdog_ok':
+                group = owner.retain_observer_child(parent, pid, gen, deadline)
+                assert group.pid == pid and group.wait_owner == 'observer'
+                assert group.origin == 'observer-child'
+            else:
+                raises(c.CustodyError, lambda: owner.retain_observer_child(parent, pid, gen, deadline))
+            release.touch()
+            wait_gate.touch()
+            assert parent.wait(time.monotonic() + 5) == 0
+            assert waited.read_text() == str([7] + [-15] * len(stub_argvs))
+            owner.close()
+            assert not owner.reaped_orphans
+            assert all(group.closed for group in owner.groups)
+            for fd in test_handles:
+                gone(fd)
+        finally:
+            for fd in test_handles:
+                try:
+                    signal.pidfd_send_signal(fd, signal.SIGCONT)
+                except ProcessLookupError:
+                    pass
+            release.touch()
+            wait_gate.touch()
+            if parent is not None and not parent.settled:
+                parent.wait(time.monotonic() + 2)
+            if owner.active:
+                try:
+                    owner.close()
+                except c.CleanupError:
+                    raise
+            for fd in test_handles:
+                os.close(fd)
+
+
 def handed_off_child_wait(observer, outside):
     for case in ('normal', 'nonzero', 'signal', 'deadline', 'parent_nonzero', 'child_early_exit'):
         with tempfile.TemporaryDirectory() as directory:
@@ -1103,6 +1225,16 @@ for kind in ('outside', 'stale', 'extra', 'unavailable', 'duplicate', 'dead',
     name = 'retained_child_' + kind
     def probe_case(observer, workload, kind=kind):
         retained_child_refusal(kind, workload)
+    globals()[name] = probe_case
+    def test(self, name=name):
+        self.probe(name)
+    setattr(ProcessCustodyTests, 'test_' + name, test)
+
+
+for kind in ('watchdog_ok', 'watchdog_wrong_position', 'watchdog_duplicate'):
+    name = 'retained_child_' + kind
+    def probe_case(observer, workload, kind=kind):
+        retained_child_watchdog(kind, workload)
     globals()[name] = probe_case
     def test(self, name=name):
         self.probe(name)

@@ -122,6 +122,71 @@ def _ready(fd):
     return bool(select.select([fd], [], [], 0)[0])
 
 
+#: The argv token identifying the member-stop watchdog re-exec
+#: (`WATCHDOG_ARG` in src/attach/member_stop/watchdog.rs, pinned by the
+#: canary suite). Owned runs always carry exactly one such observer child
+#: once the run-tree hooks start; the census below allows it, nothing else.
+MEMBER_STOP_WATCHDOG_ARGV_MARKER = '--p11scope-internal-member-stop-watchdog'
+#: Bound for one /proc/PID/cmdline read: the watchdog carries four short
+#: arguments, so anything past this is not the known child.
+_CMDLINE_MAX_BYTES = 65536
+
+
+def _cmdline_argv(pid, deadline):
+    return _read(f'/proc/{pid}/cmdline', _CMDLINE_MAX_BYTES, deadline).split(b'\0')
+
+
+def _is_member_stop_watchdog(observer_pid, pid, deadline):
+    """Whether pid is the observer's member-stop watchdog re-exec.
+
+    Identity is the parent link plus the exact argv token at argv[1],
+    where the product places it. Executable-device comparison is
+    deliberately not part of it: (dev, ino) identity of exec'd files
+    is not stable on every host the harness runs on, while the marker
+    plus the parent link already identifies the known re-exec. Any
+    unreadable record refuses.
+    """
+    try:
+        argv = _cmdline_argv(pid, deadline)
+    except (OSError, CustodyError):
+        return False
+    if len(argv) < 2 or argv[1] != MEMBER_STOP_WATCHDOG_ARGV_MARKER.encode():
+        return False
+    try:
+        _, _, parent = _stat(pid, deadline)
+    except (OSError, CustodyError):
+        return False
+    return parent == observer_pid
+
+
+def owned_observer_allowed_children(observer_pid, workload_pid, workload_generation, deadline):
+    """The child set an owned observer census must find: the workload plus
+    at most one verified member-stop watchdog.
+
+    A pre-scan only: callers pass the result to Group.children for the
+    strict double census, which fails closed on any membership change in
+    between. An unverified extra, a second watchdog, or a workload
+    mismatch all collapse to the workload-only set, so the strict census
+    reports the precise refusal at its usual site.
+    """
+    found = {}
+    for pid in _children(observer_pid, _tasks(observer_pid, deadline), deadline):
+        generation, _, parent = _stat(pid, deadline)
+        if parent != observer_pid:
+            raise CustodyError('child parent changed')
+        found[pid] = generation
+    if found.get(workload_pid) != workload_generation:
+        return {workload_pid: workload_generation}
+    allowed = {workload_pid: workload_generation}
+    for pid, generation in found.items():
+        if pid == workload_pid:
+            continue
+        if len(allowed) != 1 or not _is_member_stop_watchdog(observer_pid, pid, deadline):
+            return {workload_pid: workload_generation}
+        allowed[pid] = generation
+    return allowed
+
+
 def read_generation(pid, deadline, tid=None):
     """Public seam for one process/thread generation: /proc stat field 22.
 
@@ -465,7 +530,7 @@ class Custody:
             raise CustodyError('invalid observer child identity')
         if any(group.pid == pid for group in self.groups):
             raise CustodyError('group already retained')
-        allowed = {pid: generation}
+        allowed = owned_observer_allowed_children(parent.pid, pid, generation, deadline)
         parent.children(deadline, allowed=allowed)
         group = self._pin(pid, generation, role='workload', wait_owner='observer',
                           origin='observer-child', deadline=deadline)

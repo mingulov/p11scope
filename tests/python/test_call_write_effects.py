@@ -981,6 +981,8 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                 else:
                     self.assertNotIsInstance(
                         err, CHECKER["RefusalError"])
+                    self.assertIn(
+                        "unknown or immutable START", str(err))
 
     def test_flow_stash_clears_after_facts(self):
         # The flow table is live only during facts(): a stale

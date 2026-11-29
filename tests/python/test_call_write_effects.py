@@ -13,6 +13,7 @@ sizes are unknown size: they kill every overlapping fact.
 
 import ast
 from pathlib import Path
+import re
 import runpy
 import unittest
 
@@ -826,10 +827,20 @@ class TestCentralCallWriteEffects(unittest.TestCase):
         self.assertIn(("owned_word", 77, 0, 8), facts[2],
                       "clean result store killed owned words")
 
-    def test_xadd_spellings_kill_owned_and_record_row(self):
-        # Twins: xadd spellings (parsed nowhere) kill every
-        # reachable owned row and record a typed refusal row,
-        # while a non-memory register op keeps them.
+    def assert_refuses_unknown(self, made, state, text, pc=1):
+        # An unknown memory write refuses loudly: typed reason,
+        # instruction index, and text all travel in the error.
+        with self.assertRaises(RuntimeError) as refused:
+            made.step(pc, state)
+        message = str(refused.exception)
+        self.assertIn("unknown_mem_write", message)
+        self.assertIn(f":{pc}:", message)
+        self.assertIn(text, message)
+
+    def test_xadd_spellings_refuse_typed(self):
+        # Twins: xadd spellings (parsed nowhere) refuse with
+        # the typed reason, while a non-memory register op
+        # completes and keeps owned rows.
         words = {("owned_word", 77, 0x10, 8): ("scalar", 6, 64)}
         for text in ("xadd_32(r1)", "r0 = xadd_32(r1)"):
             with self.subTest(text=text):
@@ -838,12 +849,7 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                 state.update({"r0": ("owned", 77, 0),
                               "r1": ("owned", 77, 0x10),
                               "r10": ("stack", 0)})
-                after = made.step(1, state)
-                for word in words:
-                    self.assertNotIn(word, after,
-                                     f"{text} kept {word}")
-                self.assertIn(("unknown_mem_write", 1), after,
-                              f"{text} recorded no refusal row")
+                self.assert_refuses_unknown(made, state, text)
         with self.subTest(text="register-keep-twin"):
             made = store_consumer("_OwnedCaller", "r1 += 0x0")
             state = dict(words)
@@ -853,36 +859,28 @@ class TestCentralCallWriteEffects(unittest.TestCase):
             for word in words:
                 self.assertIn(word, after,
                               "register op killed owned rows")
-            self.assertNotIn(("unknown_mem_write", 1), after,
-                             "register op recorded a refusal row")
 
-    def test_unknown_write_kills_frame_markers_and_user_type(self):
-        # An unparseable memory write may hit the frame: seed
-        # markers die with it, and the return caller drops its
-        # user-type word. The destination register is popped.
+    def test_unknown_write_refuses_in_owned_and_return(self):
+        # The refusal fires in every layer that dispatches
+        # writes: the owned caller and the return caller both
+        # refuse unparseable memory text.
         made = store_consumer("_OwnedCaller", "r0 = xadd_32(r1)")
         state = {("seed_marker", -8): True,
                  ("owned_word", 77, 0x10, 8): ("scalar", 6, 64),
                  "r0": ("owned", 77, 0),
                  "r1": ("owned", 77, 0x10),
                  "r10": ("stack", 0)}
-        after = made.step(1, state)
-        self.assertNotIn(("seed_marker", -8), after,
-                         "unknown write kept seed markers")
-        self.assertNotIn("r0", after,
-                         "unknown write kept its dst reg")
+        self.assert_refuses_unknown(made, state, "r0 = xadd_32(r1)")
         made = store_consumer("_ReturnCaller", "xadd_32(r1)")
         state = {("event_user_type",): ("retained", 0x38, 32),
                  "r1": ("owned", 77, 0x10),
                  "r10": ("stack", 0)}
-        after = made.step(1, state)
-        self.assertNotIn(("event_user_type",), after,
-                         "unknown write kept user_type")
+        self.assert_refuses_unknown(made, state, "xadd_32(r1)")
 
-    def test_unsupported_and_malformed_store_text_kills(self):
-        # Twins: memory-shaped but unparseable texts kill every
-        # reachable owned row and record the typed row, while a
-        # parsed disjoint store keeps them.
+    def test_unsupported_and_malformed_store_text_refuses(self):
+        # Twins: memory-shaped but unparseable texts refuse
+        # with the typed reason, while a parsed disjoint
+        # store completes and keeps owned rows.
         words = {("owned_word", 77, 0x10, 8): ("scalar", 6, 64)}
         for text in ("*(u64 *)(r1 + 0x0)", "*(u64 *)(r1 + 0x0) = "):
             with self.subTest(text=text):
@@ -890,12 +888,7 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                 state = dict(words)
                 state.update({"r1": ("owned", 77, 0x10),
                               "r10": ("stack", 0)})
-                after = made.step(1, state)
-                for word in words:
-                    self.assertNotIn(word, after,
-                                     f"{text} kept {word}")
-                self.assertIn(("unknown_mem_write", 1), after,
-                              f"{text} recorded no refusal row")
+                self.assert_refuses_unknown(made, state, text)
         with self.subTest(text="parsed-disjoint-keep-twin"):
             made = store_consumer(
                 "_OwnedCaller", "*(u64 *)(r10 - 0x8) = r1")
@@ -906,6 +899,66 @@ class TestCentralCallWriteEffects(unittest.TestCase):
             for word in words:
                 self.assertIn(word, after,
                               "disjoint store killed owned rows")
+
+    def test_refused_branch_join_stays_refused(self):
+        # A join of a refused path with a clean bypass arm
+        # refuses: the unknown write on one diamond arm makes
+        # the whole facts() refuse. Healthy twin: a parsed
+        # disjoint store on the arm completes the join.
+        for text, healthy in (("xadd_32(r1)", False),
+                              ("*(u64 *)(r10 - 0x8) = r1", True)):
+            with self.subTest(text=text):
+                lines = [
+                    "       0:\tb7 00 00 00 00 00 00 00\t"
+                    "if r0 != 0x0 goto +0x2",
+                    f"       1:\tb7 00 00 00 00 00 00 00\t{text}",
+                    "       2:\tb7 00 00 00 00 00 00 00\t"
+                    "r2 = 0x0",
+                    "       3:\t95 00 00 00 00 00 00 00\t"
+                    "exit",
+                ]
+                made = CHECKER["_OwnedCaller"](
+                    "uprobe", "synth", lines, {})
+                initial = {"r10": ("stack", 0),
+                           "r0": ("constant", 0),
+                           "r1": ("owned", 77, 0x10)}
+                if healthy:
+                    made.facts(initial)
+                else:
+                    with self.assertRaises(RuntimeError) as refused:
+                        made.facts(initial)
+                    message = str(refused.exception)
+                    self.assertIn("unknown_mem_write", message)
+                    self.assertIn(":1:", message)
+                    self.assertIn(text, message)
+
+    def test_return_proof_refuses_unknown_write(self):
+        # Proof-level closing test (Devin cont18 probe): a
+        # return proof refuses xadd and malformed shapes with
+        # the typed reason, and still refuses the parsed
+        # START write for its own immutability reason.
+        for text, reason in (
+                ("xadd_32(r1)", "unknown_mem_write"),
+                ("*(u64 *)(r1 + 0x0) = ", "unknown_mem_write"),
+                ("*(u64 *)(r1 + 0x0) = r2",
+                 "unknown or immutable START")):
+            with self.subTest(text=text):
+                lines = [
+                    f"       0:\tb7 00 00 00 00 00 00 00\t{text}",
+                    "       1:\t95 00 00 00 00 00 00 00\t"
+                    "exit",
+                ]
+                made = CHECKER["_ReturnCaller"](
+                    "uretprobe", "synth", lines, {})
+                proof = CHECKER["_ReturnProof"](0, True, 7, "ordinary", {})
+                proof.submits.add(0)
+                initial = {"r10": ("stack", 0),
+                           ("retired",): True,
+                           ("settled",): True,
+                           ("reservation",): "disposed"}
+                with self.assertRaises(RuntimeError) as refused:
+                    made.facts(initial, proof)
+                self.assertIn(reason, str(refused.exception))
 
     def test_flow_stash_clears_after_facts(self):
         # The flow table is live only during facts(): a stale
@@ -918,13 +971,14 @@ class TestCentralCallWriteEffects(unittest.TestCase):
 
     def test_corpus_write_completeness_exact(self):
         # Every classifier write kills a pre-seeded owned row in
-        # every owned-managing transfer; only classifier
-        # non-writes keep it. Exact set equality: a dispatch
-        # branch that bypasses the classifier (an early return
-        # ahead of it, a spelling check that swallows a write
-        # shape) breaks the survivor set. _ClosedEffectsCaller
-        # is excluded: it needs an effect proof to run, and its
-        # memory path is Consumer.transfer via super(), covered.
+        # every owned-managing transfer (unknown writes refuse
+        # outright); only classifier non-writes keep it. Exact
+        # set equality: a dispatch branch that bypasses the
+        # classifier (an early return ahead of it, a spelling
+        # check that swallows a write shape) breaks the
+        # survivor set. _ClosedEffectsCaller is excluded: it
+        # needs an effect proof to run, and its memory path is
+        # Consumer.transfer via super(), covered.
         corpus = shape_corpus()
         classify = CHECKER["_transfer_mem_write"]
         survivors = set()
@@ -938,8 +992,12 @@ class TestCentralCallWriteEffects(unittest.TestCase):
                              "r10": ("stack", 0),
                              "r1": ("map", "EVIDENCE")}
                     mem = classify(text)
-                    if mem is not None and mem[0] in ("store",
-                                                     "atomic"):
+                    if mem is not None and mem[0] == "unknown":
+                        with self.assertRaises(RuntimeError,
+                                               msg=text):
+                            made.step(1, state)
+                        continue
+                    if mem is not None:
                         state["r" + mem[2]] = ("result", 0)
                     after = made.step(1, state)
                     if ("owned_word", 77, 0x10, 8) in after:
@@ -1000,30 +1058,36 @@ DEVIN_PROBE_STRINGS = (
 
 
 def shape_corpus():
-    """Pinned classifier-table texts plus the Devin probe strings.
+    """Union of both pinned classifier tables plus probes.
 
-    The table is read out of the models suite by AST (not
-    duplicated): new pinned shapes join the corpus
+    Both tables are read out of the models suite by AST
+    (not duplicated): new pinned shapes join the corpus
     automatically. Order-stable, deduplicated.
     """
     root = CHECKER_PATH.parents[1]
     tree = ast.parse((root / "tests/python/test_switch_proof_models.py"
                       ).read_text())
-    method = next(node for node in ast.walk(tree)
-                  if isinstance(node, ast.FunctionDef)
-                  and node.name == "test_mem_write_classifier_table")
-    assign = next(node for node in ast.walk(method)
-                  if isinstance(node, ast.Assign)
-                  and any(isinstance(target, ast.Name)
-                          and target.id == "table"
-                          for target in node.targets))
-    texts = [entry.elts[0].value for entry in assign.value.elts
-             if isinstance(entry, ast.Tuple) and entry.elts
-             and isinstance(entry.elts[0], ast.Constant)]
+
+    def table_texts(name):
+        method = next(node for node in ast.walk(tree)
+                      if isinstance(node, ast.FunctionDef)
+                      and node.name == name)
+        assign = next(node for node in ast.walk(method)
+                      if isinstance(node, ast.Assign)
+                      and any(isinstance(target, ast.Name)
+                              and target.id == "table"
+                              for target in node.targets))
+        return [entry.elts[0].value for entry in assign.value.elts
+                if isinstance(entry, ast.Tuple) and entry.elts
+                and isinstance(entry.elts[0], ast.Constant)]
+
+    texts = [*table_texts("test_mem_write_classifier_table"),
+             *table_texts("test_transfer_mem_write_table")]
     corpus = list(dict.fromkeys([*texts, *DEVIN_PROBE_STRINGS]))
-    assert len(texts) >= 14, "classifier table shrank?"
+    assert len(texts) >= 14, "classifier tables shrank?"
     assert "xadd_32(r1)" in corpus, "xadd row lost?"
     assert "*(u64 *)(r1 + 0x0) = " in corpus, "unknown row lost?"
+    assert "lock garbage" in corpus, "lock-prefix row lost?"
     assert all(probe in corpus for probe in DEVIN_PROBE_STRINGS)
     return corpus
 
@@ -1348,12 +1412,35 @@ class TestSingleOwnedWritePath(unittest.TestCase):
         fragments = {"*(", "atomic", "xchg", "xadd", "cmpxchg",
                      "lock "}
 
-        def hits(node):
+        def aliases(item):
+            # Local names bound to the raw instruction text
+            # (`s = text`, `s = self.text[pc]`): a spelling
+            # check through an alias is still spelling
+            # dispatch. Helper-function indirection stays
+            # covered by the behavioral corpus test.
+            found = set()
+            for sub in ast.walk(item):
+                if not isinstance(sub, ast.Assign):
+                    continue
+                if any(isinstance(cell, ast.Call)
+                       for cell in ast.walk(sub.value)):
+                    continue
+                values = {cell.id for cell in ast.walk(sub.value)
+                          if isinstance(cell, ast.Name)}
+                values |= {cell.attr for cell in ast.walk(sub.value)
+                           if isinstance(cell, ast.Attribute)}
+                if "text" in values:
+                    for target in sub.targets:
+                        if isinstance(target, ast.Name):
+                            found.add(target.id)
+            return found
+
+        def hits(node, aliased):
             names = {sub.id for sub in ast.walk(node)
                      if isinstance(sub, ast.Name)}
             names |= {sub.attr for sub in ast.walk(node)
                       if isinstance(sub, ast.Attribute)}
-            if "text" not in names:
+            if "text" not in names and not (aliased & names):
                 return set()
             consts = {cell.value for cell in ast.walk(node)
                       if isinstance(cell, ast.Constant)
@@ -1370,6 +1457,7 @@ class TestSingleOwnedWritePath(unittest.TestCase):
                         and [arg.arg for arg in item.args.args]
                         == ["self", "pc", "incoming"]):
                     continue
+                aliased = aliases(item)
                 for sub in ast.walk(item):
                     if (isinstance(sub, ast.Name)
                             and sub.id in spellings):
@@ -1377,7 +1465,7 @@ class TestSingleOwnedWritePath(unittest.TestCase):
                             f"{node.name}.transfer:{sub.lineno} "
                             f"dispatches on {sub.id}")
                     if isinstance(sub, ast.If):
-                        hit = hits(sub.test)
+                        hit = hits(sub.test, aliased)
                         self.assertFalse(
                             hit, f"{node.name}.transfer:"
                             f"{sub.lineno} dispatches on {hit}")

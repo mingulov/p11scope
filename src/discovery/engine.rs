@@ -1159,6 +1159,17 @@ pub struct Engine {
     /// the owed list bounded by the retained views.
     quantum_deferral_unsettled: bool,
     quantum_deferral_records: Vec<Skipped>,
+    /// Views whose export/getter attach filed the no-unique-loader-context
+    /// row and whose context has not attached since. The row announces an
+    /// arm that had not landed when the attach ran; once every filed view
+    /// attaches under a unique context the retry has landed and the row
+    /// is withdrawn at capture end (the late attach still shows in the
+    /// causal timing gap). Keyed by allocation like the quantum deferrals,
+    /// so a reused id never settles another view's row.
+    loader_context_gap_views: Vec<(ProcessViewId, ViewAdmission)>,
+    /// A filed view left before its context attached: its row can never
+    /// settle, so it stands for the rest of the capture.
+    loader_context_gap_unsettled: bool,
     retirement_intents: PendingViewRetirements,
     ready_expected_removals: BTreeSet<ProcessViewId>,
     // Original custody and exact Session endpoint proof survive only the
@@ -15438,6 +15449,8 @@ impl Engine {
             quantum_deferred_views: Vec::new(),
             quantum_deferral_unsettled: false,
             quantum_deferral_records: Vec::new(),
+            loader_context_gap_views: Vec::new(),
+            loader_context_gap_unsettled: false,
             retirement_intents: PendingViewRetirements::new(),
             ready_expected_removals: BTreeSet::new(),
             ended_pid_retirement: None,
@@ -29385,7 +29398,10 @@ impl Engine {
             return (false, complete, false, false);
         }
         let context = match self.manifest_getter_context(view) {
-            Ok(GetterOwner::Context(context)) => context,
+            Ok(GetterOwner::Context(context)) => {
+                self.note_loader_context_attached(view);
+                context
+            }
             Ok(GetterOwner::Ending) => {
                 self.invalidate_causal_timing();
                 return (false, complete, false, false);
@@ -29405,6 +29421,7 @@ impl Engine {
                 return (false, false, true, false);
             }
             Err(GetterNoOwner::NoUniqueContext) => {
+                self.note_loader_context_gap(view);
                 self.mark_partial(
                     "live manifest getter hook",
                     "a manifest getter's process had no unique attached loader context",
@@ -29513,6 +29530,7 @@ impl Engine {
                     return (false, false, true, false);
                 }
                 _ => {
+                    self.note_loader_context_gap(view);
                     self.mark_partial(
                         "live export hook",
                         "a refreshed provider had no unique attached loader context",
@@ -29521,6 +29539,7 @@ impl Engine {
                 }
             }
         };
+        self.note_loader_context_attached(view);
         let pinned = self.pinned.clone();
         let collected =
             self.collect_dynamic_export_work(*context, &modules, &pinned, session, false, &[]);
@@ -30727,6 +30746,7 @@ impl Engine {
         );
         self.withdraw_exited_counted_leader_exit_losses();
         self.withdraw_completed_quantum_deferrals();
+        self.withdraw_landed_loader_context_gaps();
         self.pending_leader_exit_order.clear();
         for view in pending_views {
             self.close_owned_selection_for_view(view);
@@ -30740,6 +30760,89 @@ impl Engine {
         };
         self.counters.object_skips.retain(|skip| *skip != announced);
         self.plan.skipped.retain(|skip| *skip != announced);
+    }
+
+    /// Records that `view`'s attach filed a no-unique-loader-context row:
+    /// its arm had not landed when the attach ran. A view no retained
+    /// allocation backs can never settle, exactly like a quantum deferral.
+    fn note_loader_context_gap(&mut self, view: ProcessViewId) {
+        let admission = self
+            .views
+            .iter()
+            .find(|candidate| candidate.id() == view)
+            .map(ProcessView::view_admission);
+        let Some(admission) = admission else {
+            self.loader_context_gap_unsettled = true;
+            return;
+        };
+        if !self
+            .loader_context_gap_views
+            .iter()
+            .any(|(owed, owed_admission)| {
+                *owed == view && owed_admission.same_allocation(&admission)
+            })
+        {
+            self.loader_context_gap_views.push((view, admission));
+        }
+    }
+
+    /// Records that `view` now attaches under a unique loader context (or
+    /// its view-owned getter owner): a row filed for it has landed.
+    fn note_loader_context_attached(&mut self, view: ProcessViewId) {
+        let admission = self
+            .views
+            .iter()
+            .find(|candidate| candidate.id() == view)
+            .map(ProcessView::view_admission);
+        if let Some(admission) = admission {
+            self.loader_context_gap_views
+                .retain(|(owed, owed_admission)| {
+                    !(*owed == view && owed_admission.same_allocation(&admission))
+                });
+        }
+    }
+
+    /// Capture end: a no-unique-loader-context row whose every filed view
+    /// later attached under a unique context announced a retry that
+    /// landed, so the row is withdrawn (the late attach still shows in
+    /// the causal timing gap). Any filed view still unattached — or gone
+    /// before attaching — keeps the row.
+    fn withdraw_landed_loader_context_gaps(&mut self) {
+        let views = &self.views;
+        let before = self.loader_context_gap_views.len();
+        self.loader_context_gap_views
+            .retain(|(owed, owed_admission)| {
+                views.iter().any(|view| {
+                    view.id() == *owed && view.view_admission().same_allocation(owed_admission)
+                })
+            });
+        if self.loader_context_gap_views.len() != before {
+            self.loader_context_gap_unsettled = true;
+        }
+        if self.loader_context_gap_unsettled || !self.loader_context_gap_views.is_empty() {
+            return;
+        }
+        for record in [
+            Skipped {
+                subject: "live export hook".into(),
+                reason: "a refreshed provider had no unique attached loader context".into(),
+            },
+            Skipped {
+                subject: "live manifest getter hook".into(),
+                reason: "a manifest getter's process had no unique attached loader context"
+                    .into(),
+            },
+        ] {
+            self.counters.object_skips.retain(|skip| *skip != record);
+            self.plan.skipped.retain(|skip| *skip != record);
+            for input in self.scan_inputs.values_mut() {
+                input.counters.object_skips.retain(|skip| *skip != record);
+            }
+            self.capture_facts
+                .visible_history_mut()
+                .losses
+                .remove(&scan_gap_key(&record));
+        }
     }
 
     /// Capture end: a tick-quantum deferral whose every deferred pid was

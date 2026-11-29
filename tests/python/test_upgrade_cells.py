@@ -18,6 +18,7 @@ and the exact B1/B2/B3 schema deltas from the tree alone.
 import ast
 import contextlib
 import copy
+import hashlib
 import importlib.util
 import io
 import json
@@ -115,6 +116,9 @@ LEDGER_CHILD_COUNT = 10
 
 LIVE_EXACT_PID = 4242
 LIVE_EXACT_COUNT = 504
+LIVE_EXACT_FIXTURE_SHA256 = (
+    "ad0b6e338a48b67f90eac7e194a6ad136a6b5c8eb235e6c5155ac2a4882b90b2"
+)
 
 
 def live_exact_entries():
@@ -3279,6 +3283,35 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
         self.assertEqual(
             usage_of(dark, 4244, "folded", post_stop=True),
             (False, None, "tier:folded"))
+
+    def test_source_linkage_resolves_each_pid_own_row(self):
+        # Source linkage: each ledger pid measures its OWN row's edge
+        # (ledger pid -> caller id -> edge caller), never a sibling's.
+        # Two exact rows with heterogeneous counts pin the lookup;
+        # a mislinked edge (caller id with no row) is unmeasured.
+        doc = ledgered_doc(n_rows=2)
+        doc["edges"][1]["entries"]["count"] = 96
+        usage_of = self.gate6.child_usage
+        self.assertEqual(
+            usage_of(doc, 4242, "row", post_stop=True), (True, 48, None))
+        self.assertEqual(
+            usage_of(doc, 4243, "row", post_stop=True), (True, 96, None))
+        mislinked = copy.deepcopy(doc)
+        mislinked["edges"][1]["caller"] = "c9"
+        self.assertEqual(
+            usage_of(mislinked, 4243, "row", post_stop=True),
+            (False, None, "edges"))
+
+    def test_live_exact_fixture_sha256_pinned(self):
+        # The "verbatim live v0.7.2 edge" provenance claim is a typed
+        # pin, not a docstring: these exact bytes hashed to this
+        # digest when committed (sha256sum of the fixture file).
+        data = (
+            ROOT / "tests/fixtures/upgrade/live-exact-entries.json"
+        ).read_bytes()
+        self.assertEqual(
+            hashlib.sha256(data).hexdigest(),
+            LIVE_EXACT_FIXTURE_SHA256)
 
     def test_measured_reads_live_in_one_function(self):
         # F1 class closure, mechanical: usage counts may be read only

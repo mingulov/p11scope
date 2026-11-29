@@ -9707,11 +9707,11 @@ int main(int argc, char **argv) {
             let mut collection = over_cap(&[]);
             let polls = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
             let seen = polls.clone();
-            collection.budget.set_collection_work(
-                crate::discovery::scan::CollectionWork::new(move |_| {
+            collection
+                .budget
+                .set_collection_work(crate::discovery::scan::CollectionWork::new(move |_| {
                     seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 8
-                }),
-            );
+                }));
             let catalog = catalog_of(collection, HashMap::new(), false);
             assert_eq!(catalog.scan_status, "partial", "{:?}", catalog.skipped);
             assert!(

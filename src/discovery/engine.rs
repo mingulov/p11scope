@@ -31778,8 +31778,7 @@ impl Engine {
             },
             Skipped {
                 subject: "live manifest getter hook".into(),
-                reason: "a manifest getter's process had no unique attached loader context"
-                    .into(),
+                reason: "a manifest getter's process had no unique attached loader context".into(),
             },
         ] {
             self.counters.object_skips.retain(|skip| *skip != record);

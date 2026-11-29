@@ -37,6 +37,9 @@ use crate::discovery::identity::{
     self_mapped_fallback_key, target_paths_equal,
 };
 use crate::discovery::loader::{LoaderContextId, LoaderContextSpec, LoaderRegistry};
+use crate::discovery::loader_outcome::{
+    LoaderHelper, LoaderStep, LoaderStepError, PerProcessGapReason, classify_loader_step_error,
+};
 use crate::discovery::noise::DiscoveryNoiseAggregator;
 use crate::discovery::refresh_queue::{
     RefreshIntake, RefreshQueue, RefreshRequest, RetirementProof, classify_retirement,
@@ -57,6 +60,7 @@ use crate::discovery::scheduler::{
 };
 use crate::discovery::sweep_shards;
 use crate::manifest_input::{read_manifest, selection_surface_usable, validate_structure};
+use crate::observer_fatal::ObserverFatal;
 use crate::process::{
     self, OriginalGenerationState, PidPin, ProcessView, ProcessViewId, ViewAdmission,
 };
@@ -1463,6 +1467,16 @@ pub struct Engine {
     /// fresh rebuild cannot use whatever the newcomers.
     #[cfg(test)]
     fail_full_candidate_rebuild_for_test: bool,
+    /// Test-only one-shot: the next live-candidate build fails, modelling
+    /// an internal candidate-construction failure inside per-process work.
+    /// Consumed on use. Drives observer-wide fatal coverage: the failure
+    /// must stay typed fatal, never degrade to a per-process gap.
+    #[cfg(test)]
+    fail_next_live_candidate_for_test: bool,
+    /// Replaces the injected candidate failure's text when set (fail-closed
+    /// coverage for unmarked build errors).
+    #[cfg(test)]
+    fail_next_live_candidate_reason_for_test: Option<&'static str>,
     /// Test-only: newcomer isolation trials allowed before the pass time
     /// budget counts as spent.
     #[cfg(test)]
@@ -1491,6 +1505,12 @@ pub struct Engine {
     /// Consumed on use. Drives view-to-scan race coverage deterministically.
     #[cfg(test)]
     kill_pid_before_loader_scan_for_test: Option<u32>,
+    /// Test-only one-shot: SIGKILL this pid and reap it immediately
+    /// before the next loader re-pin runs (after revalidation), modelling
+    /// a member that exits between the revalidation check and the re-pin.
+    /// Consumed on use. Drives re-pin race coverage deterministically.
+    #[cfg(test)]
+    kill_pid_between_revalidate_and_repin_for_test: Option<u32>,
     /// Test-only: teardown-deferral budget remaining observed by the last
     /// record-path `after_scan` probe.
     #[cfg(test)]
@@ -15516,6 +15536,10 @@ impl Engine {
             #[cfg(test)]
             fail_full_candidate_rebuild_for_test: false,
             #[cfg(test)]
+            fail_next_live_candidate_for_test: false,
+            #[cfg(test)]
+            fail_next_live_candidate_reason_for_test: None,
+            #[cfg(test)]
             isolation_trial_budget_for_test: None,
             #[cfg(test)]
             learned_unlink_before_pin_for_test: None,
@@ -15527,6 +15551,8 @@ impl Engine {
             loader_record_scan_after_scan: None,
             #[cfg(test)]
             kill_pid_before_loader_scan_for_test: None,
+            #[cfg(test)]
+            kill_pid_between_revalidate_and_repin_for_test: None,
             #[cfg(test)]
             loader_record_scan_teardown_remaining_for_test: None,
             #[cfg(test)]
@@ -19980,6 +20006,14 @@ impl Engine {
         retired: &BTreeSet<ProcessViewId>,
         pre_carriers: Option<&BTreeSet<PinnedObjectId>>,
     ) -> Result<LiveCandidate> {
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_next_live_candidate_for_test) {
+            let reason = self
+                .fail_next_live_candidate_reason_for_test
+                .take()
+                .unwrap_or("test-forced live candidate failure");
+            bail!("{reason}");
+        }
         self.live_candidate_with_pending(
             pinned,
             raw_modules,
@@ -23411,7 +23445,7 @@ impl Engine {
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
         subject: &str,
-    ) -> Result<DiscoveryRecordOutcome> {
+    ) -> Result<DiscoveryRecordOutcome, LoaderStepError> {
         self.note_publication_availability(subject, record, table.version, header_available);
         self.note_unowned_publication(subject, &table);
         if self.collected_finish_actions.is_some() {
@@ -23464,7 +23498,15 @@ impl Engine {
         // partial apply, never a double apply.
         let mut pinned = Vec::new();
         for module in &lowered {
-            let (pins, pin_skips) = self.pin_lowered_module(module, position, record.hook_ts_ns)?;
+            let (pins, pin_skips) = self
+                .pin_lowered_module(module, position, record.hook_ts_ns)
+                .map_err(|error| {
+                    classify_loader_step_error(
+                        LoaderStep::Pin,
+                        LoaderHelper::PinRevalidate,
+                        format!("{error:#}"),
+                    )
+                })?;
             if pins_waited_for_handles_budget(&pin_skips) {
                 return Ok(DiscoveryRecordOutcome::HandlesDeferred);
             }
@@ -23542,7 +23584,7 @@ impl Engine {
         session: &mut dyn EngineSession,
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
-    ) -> Result<DiscoveryRecordOutcome> {
+    ) -> Result<DiscoveryRecordOutcome, LoaderStepError> {
         if interface_list_is_truncated(record) {
             self.discovery_truncated = self.discovery_truncated.saturating_add(1);
             self.mark_live_loss(
@@ -23562,50 +23604,93 @@ impl Engine {
                 RecordRejection::ExportNoRetainedView,
             ));
         };
-        let (lowered, header_available) = {
+        // Export preparation (maps read/index/lower): failures propagate
+        // typed to the batch record arm (routing-guard and resource markers
+        // still escalate via the classifier). The closure keeps the `view`
+        // borrow local.
+        enum ExportPrep {
+            Ready(ScannedModule, bool),
+            Unowned(ScannedTable, bool),
+            Refused(&'static str),
+        }
+        let prep: ExportPrep = {
             let view = &self.views[position];
-            let maps = Self::read_maps(view, &mut self.budget)?;
-            let index =
-                index_maps_or_refuse(&maps, &mut self.budget).map_err(|error| anyhow!(error))?;
-            match lower_export_record(view, &index, &self.hooks, record, &mut self.budget) {
-                Err(error) => return Err(anyhow!(error)),
-                Ok(Some(module)) => module,
-                // The prefix path owns file-backed tables only; anything a
-                // factory published that it cannot own — heap wrappers,
-                // anonymous-BSS tables, bare list-element addresses —
-                // validates through the heap contract instead.
-                Ok(None) => match lower_heap_publication_record(
-                    view,
-                    &index,
-                    &self.hooks,
-                    record,
-                    &self.modules,
-                    &mut self.budget,
-                    None,
-                ) {
-                    Err(error) => return Err(anyhow!(error)),
-                    Ok(HeapLowerOutcome::Admitted(module, header_available)) => {
-                        (module, header_available)
+            (|| -> Result<ExportPrep, LoaderStepError> {
+                let maps = Self::read_maps(view, &mut self.budget).map_err(|error| {
+                    classify_loader_step_error(
+                        LoaderStep::Scan,
+                        LoaderHelper::TargetRead,
+                        format!("{error:#}"),
+                    )
+                })?;
+                let index = index_maps_or_refuse(&maps, &mut self.budget).map_err(|error| {
+                    classify_loader_step_error(
+                        LoaderStep::Scan,
+                        LoaderHelper::TargetParse,
+                        error.to_string(),
+                    )
+                })?;
+                match lower_export_record(view, &index, &self.hooks, record, &mut self.budget) {
+                    Err(error) => Err(classify_loader_step_error(
+                        LoaderStep::Scan,
+                        LoaderHelper::TargetParse,
+                        error,
+                    )),
+                    Ok(Some((module, header_available))) => {
+                        Ok(ExportPrep::Ready(module, header_available))
                     }
-                    Ok(HeapLowerOutcome::Unowned(table, header_available)) => {
-                        return self.apply_unowned_publication(
-                            table,
-                            header_available,
-                            position,
+                    // The prefix path owns file-backed tables only; anything
+                    // a factory published that it cannot own — heap wrappers,
+                    // anonymous-BSS tables, bare list-element addresses —
+                    // validates through the heap contract instead.
+                    Ok(None) => {
+                        match lower_heap_publication_record(
+                            view,
+                            &index,
+                            &self.hooks,
                             record,
-                            session,
-                            additions_allowed,
-                            pending_views,
-                            "live export discovery",
-                        );
+                            &self.modules,
+                            &mut self.budget,
+                            None,
+                        ) {
+                            Err(error) => Err(classify_loader_step_error(
+                                LoaderStep::Scan,
+                                LoaderHelper::TargetParse,
+                                error,
+                            )),
+                            Ok(HeapLowerOutcome::Admitted(module, header_available)) => {
+                                Ok(ExportPrep::Ready(module, header_available))
+                            }
+                            Ok(HeapLowerOutcome::Unowned(table, header_available)) => {
+                                Ok(ExportPrep::Unowned(table, header_available))
+                            }
+                            Ok(HeapLowerOutcome::Refused(reason)) => {
+                                Ok(ExportPrep::Refused(reason))
+                            }
+                        }
                     }
-                    Ok(HeapLowerOutcome::Refused(reason)) => {
-                        self.mark_live_loss("live export discovery", reason);
-                        return Ok(DiscoveryRecordOutcome::Rejected(
-                            RecordRejection::ExportNoLowerableOwner,
-                        ));
-                    }
-                },
+                }
+            })()?
+        };
+        let (lowered, header_available) = match prep {
+            ExportPrep::Ready(module, header_available) => (module, header_available),
+            ExportPrep::Unowned(table, header_available) => {
+                return self.apply_unowned_publication(
+                    table,
+                    header_available,
+                    position,
+                    record,
+                    session,
+                    additions_allowed,
+                    pending_views,
+                    "live export discovery",
+                );
+            }
+            ExportPrep::Refused(reason) => {
+                self.mark_live_loss("live export discovery", reason);
+                return Ok(DiscoveryRecordOutcome::Rejected(
+                    RecordRejection::ExportNoLowerableOwner,
+                ));
             }
         };
         self.note_publication_availability(
@@ -23668,7 +23753,7 @@ impl Engine {
         session: &mut dyn EngineSession,
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
-    ) -> Result<DiscoveryRecordOutcome> {
+    ) -> Result<DiscoveryRecordOutcome, LoaderStepError> {
         if self.collected_finish_actions.is_some() {
             self.mark_partial(
                 "live export discovery",
@@ -23676,7 +23761,15 @@ impl Engine {
             );
             return Ok(DiscoveryRecordOutcome::applied(false, false));
         }
-        let (pins, pin_skips) = self.pin_lowered_module(&lowered, position, hook_ts_ns)?;
+        let (pins, pin_skips) = self
+            .pin_lowered_module(&lowered, position, hook_ts_ns)
+            .map_err(|error| {
+                classify_loader_step_error(
+                    LoaderStep::Pin,
+                    LoaderHelper::PinRevalidate,
+                    format!("{error:#}"),
+                )
+            })?;
         if pins_waited_for_handles_budget(&pin_skips) {
             return Ok(DiscoveryRecordOutcome::HandlesDeferred);
         }
@@ -23708,7 +23801,7 @@ impl Engine {
         session: &mut dyn EngineSession,
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
-    ) -> Result<DiscoveryRecordOutcome> {
+    ) -> Result<DiscoveryRecordOutcome, LoaderStepError> {
         let mut candidate_pins = self.pinned.clone();
         let mut skipped = pin_skips;
         skipped.extend(candidate_pins.absorb(pins));
@@ -23730,7 +23823,7 @@ impl Engine {
         // rebuild snapshots its riding carriers itself.
         let observed_view = self.views[position].id();
         let fresh = BTreeSet::from([observed_view]);
-        let mut candidate = self.live_candidate_with_events(
+        let mut candidate = match self.live_candidate_with_events(
             candidate_pins,
             raw_modules,
             skipped,
@@ -23738,11 +23831,30 @@ impl Engine {
             &fresh,
             &BTreeSet::new(),
             None,
-        )?;
+        ) {
+            Ok(candidate) => candidate,
+            Err(error) => {
+                return Err(classify_loader_step_error(
+                    LoaderStep::Candidate,
+                    LoaderHelper::CandidateBuild,
+                    format!("{error:#}"),
+                ));
+            }
+        };
         candidate.views.insert(self.views[position].id());
         let observed = candidate_timing_keys(&candidate, std::slice::from_ref(&observed_module));
         self.observe_causal_timing(&observed, hook_ts_ns);
-        let outcome = self.apply_candidate(session, candidate, additions_allowed, false, &[])?;
+        let outcome = match self.apply_candidate(session, candidate, additions_allowed, false, &[])
+        {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                return Err(classify_loader_step_error(
+                    LoaderStep::Apply,
+                    LoaderHelper::CandidateApply,
+                    format!("{error:#}"),
+                ));
+            }
+        };
         self.record_apply_timing(&outcome);
         self.queue_apply_outcome(&outcome, pending_views);
         Ok(DiscoveryRecordOutcome::applied(
@@ -23765,7 +23877,7 @@ impl Engine {
         session: &mut dyn EngineSession,
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
-    ) -> Result<DiscoveryRecordOutcome> {
+    ) -> Result<DiscoveryRecordOutcome, LoaderStepError> {
         let (binding_view, hook_name, binding_owner) = self
             .selection_bindings
             .get(&record.binding_id)
@@ -23783,7 +23895,12 @@ impl Engine {
                         )
                     })
             })
-            .ok_or_else(|| anyhow!("selection lowering lost its attributed binding"))?;
+            .ok_or_else(|| {
+                LoaderStepError::Fatal(ObserverFatal::internal(
+                    "process_selection_lowering",
+                    "selection lowering lost its attributed binding".to_string(),
+                ))
+            })?;
         let pid = (record.pid_tgid >> 32) as u32;
         let Some(position) = self.views.iter().position(|view| {
             view.id() == binding_view && view.pid() == pid && view.still_the_same()
@@ -23797,62 +23914,105 @@ impl Engine {
                 RecordRejection::SelectionUnattributed,
             ));
         };
-        let (lowered, header_available) = {
+        // Selection preparation mirrors export preparation: failures
+        // propagate typed to the batch record arm.
+        enum SelectionPrep {
+            Ready(ScannedModule, bool),
+            Unowned(ScannedTable, bool),
+            Refused(&'static str),
+        }
+        let prep: SelectionPrep = {
             let view = &self.views[position];
-            let maps = Self::read_maps(view, &mut self.budget)?;
-            let index =
-                index_maps_or_refuse(&maps, &mut self.budget).map_err(|error| anyhow!(error))?;
-            let gi_hook = Some((hook_name.as_str(), HookAbi::Interface));
-            match lower_publication_record(
-                view,
-                &index,
-                &self.hooks,
-                record,
-                &mut self.budget,
-                gi_hook,
-            ) {
-                Err(error) => return Err(anyhow!(error)),
-                Ok(Some(module)) => module,
-                Ok(None) => match lower_heap_publication_record(
+            (|| -> Result<SelectionPrep, LoaderStepError> {
+                let maps = Self::read_maps(view, &mut self.budget).map_err(|error| {
+                    classify_loader_step_error(
+                        LoaderStep::Scan,
+                        LoaderHelper::TargetRead,
+                        format!("{error:#}"),
+                    )
+                })?;
+                let index = index_maps_or_refuse(&maps, &mut self.budget).map_err(|error| {
+                    classify_loader_step_error(
+                        LoaderStep::Scan,
+                        LoaderHelper::TargetParse,
+                        error.to_string(),
+                    )
+                })?;
+                let gi_hook = Some((hook_name.as_str(), HookAbi::Interface));
+                match lower_publication_record(
                     view,
                     &index,
                     &self.hooks,
                     record,
-                    &self.modules,
                     &mut self.budget,
                     gi_hook,
                 ) {
-                    Err(error) => return Err(anyhow!(error)),
-                    Ok(HeapLowerOutcome::Admitted(module, header_available)) => {
-                        (module, header_available)
+                    Err(error) => Err(classify_loader_step_error(
+                        LoaderStep::Scan,
+                        LoaderHelper::TargetParse,
+                        error,
+                    )),
+                    Ok(Some((module, header_available))) => {
+                        Ok(SelectionPrep::Ready(module, header_available))
                     }
-                    Ok(HeapLowerOutcome::Unowned(table, header_available)) => {
-                        if let Some((key, path)) = binding_owner
-                            .clone()
-                            .filter(|_| self.pinned.check_unchanged().unwrap_or(false))
-                        {
-                            (
-                                publication_module(view, record, &hook_name, key, path, table),
-                                header_available,
-                            )
-                        } else {
-                            return self.apply_unowned_publication(
-                                table,
-                                header_available,
-                                position,
-                                record,
-                                session,
-                                additions_allowed,
-                                pending_views,
-                                "live interface selection",
-                            );
+                    Ok(None) => {
+                        match lower_heap_publication_record(
+                            view,
+                            &index,
+                            &self.hooks,
+                            record,
+                            &self.modules,
+                            &mut self.budget,
+                            gi_hook,
+                        ) {
+                            Err(error) => Err(classify_loader_step_error(
+                                LoaderStep::Scan,
+                                LoaderHelper::TargetParse,
+                                error,
+                            )),
+                            Ok(HeapLowerOutcome::Admitted(module, header_available)) => {
+                                Ok(SelectionPrep::Ready(module, header_available))
+                            }
+                            Ok(HeapLowerOutcome::Unowned(table, header_available)) => {
+                                if let Some((key, path)) = binding_owner
+                                    .clone()
+                                    .filter(|_| self.pinned.check_unchanged().unwrap_or(false))
+                                {
+                                    Ok(SelectionPrep::Ready(
+                                        publication_module(
+                                            view, record, &hook_name, key, path, table,
+                                        ),
+                                        header_available,
+                                    ))
+                                } else {
+                                    Ok(SelectionPrep::Unowned(table, header_available))
+                                }
+                            }
+                            Ok(HeapLowerOutcome::Refused(reason)) => {
+                                Ok(SelectionPrep::Refused(reason))
+                            }
                         }
                     }
-                    Ok(HeapLowerOutcome::Refused(reason)) => {
-                        self.mark_live_loss("live interface selection", reason);
-                        return Ok(DiscoveryRecordOutcome::applied(false, true));
-                    }
-                },
+                }
+            })()?
+        };
+        let (lowered, header_available) = match prep {
+            SelectionPrep::Ready(module, header_available) => (module, header_available),
+            SelectionPrep::Unowned(table, header_available) => {
+                return self.apply_unowned_publication(
+                    table,
+                    header_available,
+                    position,
+                    record,
+                    session,
+                    additions_allowed,
+                    pending_views,
+                    "live interface selection",
+                );
+            }
+            SelectionPrep::Refused(reason) => {
+                self.mark_live_loss("live interface selection", reason);
+                return Ok(DiscoveryRecordOutcome::applied(false, true));
             }
         };
         self.note_publication_availability(
@@ -23891,6 +24051,11 @@ impl Engine {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Loader catch-up service (fix2): per-process step failures degrade
+    /// to the counted catch-up gap; only observer-wide/internal failures
+    /// return typed `Err(ObserverFatal)` (no `?` on the loader transaction:
+    /// `LoaderStepError` has no `From` impl, so bypassing the match below
+    /// fails to compile).
     fn service_loader_arm_scans(
         &mut self,
         due: BTreeSet<PendingLoaderScanKey>,
@@ -23898,7 +24063,7 @@ impl Engine {
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
         records_pending: bool,
-    ) -> Result<DiscoveryRecordOutcome> {
+    ) -> Result<DiscoveryRecordOutcome, ObserverFatal> {
         let mut changed = false;
         let mut complete = true;
         for key in due {
@@ -23983,7 +24148,7 @@ impl Engine {
             };
             self.pending_loader_arm_scans.remove(&key);
             self.unpaused_loader_views.insert(key.view);
-            let outcome = self.process_validated_loader_scan(
+            let outcome = match self.process_validated_loader_scan(
                 position,
                 key.context,
                 None,
@@ -23995,7 +24160,28 @@ impl Engine {
                 additions_allowed,
                 pending_views,
                 None,
-            )?;
+            ) {
+                Ok(outcome) => outcome,
+                Err(LoaderStepError::PerProcess { step, detail }) => {
+                    // Post-scan step failure (pin/apply; scan failures are
+                    // absorbed inside with the same gap): counted catch-up
+                    // gap, never fatal. The step rides on diagnostics.
+                    if crate::run::capture_diagnostics_on() {
+                        eprintln!(
+                            "p11scope: loader catch-up {step:?} failed (counted gap): {detail}"
+                        );
+                    }
+                    self.mark_partial(
+                        "live loader discovery",
+                        "the one-shot loader-arm catch-up scan did not complete",
+                    );
+                    complete = false;
+                    continue;
+                }
+                Err(LoaderStepError::Fatal(fatal)) => {
+                    return Err(fatal);
+                }
+            };
             if matches!(outcome, DiscoveryRecordOutcome::LoaderScanDeferred) {
                 // The table is full for every remaining key too: re-park
                 // this context, file one gap and end the service.
@@ -24157,6 +24343,36 @@ impl Engine {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Test-only kill-hook workhorse: SIGKILL `pid` and reap it (bounded
+    /// wait), modelling a member exit at an exact seam. The caller takes
+    /// the one-shot field; the test's `Child` handle tolerates the taken
+    /// wait status.
+    #[cfg(test)]
+    fn reap_pid_for_test_hook(pid: u32) {
+        // SAFETY: pid names the test's own fixture child, alive until
+        // this kill; the reap below owns its wait status.
+        unsafe {
+            libc::kill(pid as libc::pid_t, libc::SIGKILL);
+        }
+        let mut status = 0;
+        for _ in 0..500 {
+            // SAFETY: pid is the killed fixture child; WNOHANG never
+            // blocks and the status slot is a valid output.
+            let waited = unsafe { libc::waitpid(pid as libc::pid_t, &mut status, libc::WNOHANG) };
+            if waited == pid as libc::pid_t {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    /// Loader transaction choke (fix2): every fallible step routes through
+    /// [`classify_loader_step_error`]. Per-process failures return
+    /// `Err(LoaderStepError::PerProcess)` for the caller to file as that
+    /// path's counted gap; only observer-wide/internal failures return
+    /// `Err(LoaderStepError::Fatal)`. There is deliberately no `?` in this
+    /// body (pinned by `loader_transaction_has_no_bare_propagate`).
+    #[allow(clippy::too_many_arguments)]
     fn process_validated_loader_scan(
         &mut self,
         position: usize,
@@ -24170,32 +24386,21 @@ impl Engine {
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
         classify: Option<LoaderHitClass>,
-    ) -> Result<DiscoveryRecordOutcome> {
+    ) -> Result<DiscoveryRecordOutcome, LoaderStepError> {
         #[cfg(test)]
         if mode == LoaderScanMode::Memory {
             self.loader_memory_scan_attempts = self.loader_memory_scan_attempts.saturating_add(1);
             if std::mem::take(&mut self.fail_next_loader_memory_scan) {
-                return Err(anyhow!("test-forced loader memory scan failure"));
+                return Err(classify_loader_step_error(
+                    LoaderStep::Scan,
+                    LoaderHelper::TargetRead,
+                    "test-forced loader memory scan failure".to_string(),
+                ));
             }
         }
         #[cfg(test)]
         if let Some(pid) = self.kill_pid_before_loader_scan_for_test.take() {
-            // SAFETY: pid names the test's own fixture child, alive until
-            // this kill; the reap below owns its wait status.
-            unsafe {
-                libc::kill(pid as libc::pid_t, libc::SIGKILL);
-            }
-            let mut status = 0;
-            for _ in 0..500 {
-                // SAFETY: pid is the killed fixture child; WNOHANG never
-                // blocks and the status slot is a valid output.
-                let waited =
-                    unsafe { libc::waitpid(pid as libc::pid_t, &mut status, libc::WNOHANG) };
-                if waited == pid as libc::pid_t {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(2));
-            }
+            Self::reap_pid_for_test_hook(pid);
         }
         let broad_admit = self.broad_admit;
         let record_path = catchup_authority.is_none();
@@ -24285,7 +24490,11 @@ impl Engine {
                 for skip in skipped {
                     self.mark_partial(&skip.subject, &skip.reason);
                 }
-                return Err(error);
+                return Err(classify_loader_step_error(
+                    LoaderStep::Scan,
+                    LoaderHelper::TargetRead,
+                    format!("{error:#}"),
+                ));
             }
         };
         // Test-only: a one-shot incomplete verdict on the record path
@@ -24375,11 +24584,20 @@ impl Engine {
         } else {
             Vec::new()
         };
-        let loader = self
+        let Some(loader) = self
             .loader_registry
             .context(context_id)
             .map(|context| context.spec.loader)
-            .ok_or_else(|| anyhow!("loader context disappeared after record validation"))?;
+        else {
+            // Single-threaded re-lookup after validation: disappearance is an
+            // internal invariant breach (no retirement interleaves here).
+            // Direct fatal (no helper failed): allowlisted internal-breach
+            // construction site, named for triage.
+            return Err(LoaderStepError::Fatal(ObserverFatal::internal(
+                "process_validated_loader_scan",
+                "loader context disappeared after record validation".to_string(),
+            )));
+        };
         let view_id = self.views[position].id();
         // An incomplete scan is not proof that a provider disappeared: when
         // the memory rescan was bounded, this view's existing modules are
@@ -24491,6 +24709,10 @@ impl Engine {
                 .filter(|module| is_newly_observed_module(&retained, module))
                 .cloned()
                 .collect();
+            #[cfg(test)]
+            if let Some(pid) = self.kill_pid_between_revalidate_and_repin_for_test.take() {
+                Self::reap_pid_for_test_hook(pid);
+            }
             let pin_start = crate::attach::monotonic_ns();
             let pinned = pin_scanned_view_objects_with_table(
                 &self.views[position],
@@ -24506,7 +24728,16 @@ impl Engine {
                 pin_start,
                 crate::attach::monotonic_ns(),
             );
-            let (new_pins, pin_skips) = pinned.map_err(anyhow::Error::msg)?;
+            let (new_pins, pin_skips) = match pinned {
+                Ok(value) => value,
+                Err(error) => {
+                    return Err(classify_loader_step_error(
+                        LoaderStep::Pin,
+                        LoaderHelper::PinRevalidate,
+                        error,
+                    ));
+                }
+            };
             skipped.extend(pin_skips);
             skipped.extend(candidate_pins.absorb(new_pins));
             let mut raw_modules: Vec<_> = self
@@ -24584,6 +24815,10 @@ impl Engine {
                 .filter(|module| is_newly_observed_module(&retained, module))
                 .cloned()
                 .collect();
+            #[cfg(test)]
+            if let Some(pid) = self.kill_pid_between_revalidate_and_repin_for_test.take() {
+                Self::reap_pid_for_test_hook(pid);
+            }
             let pin_start = crate::attach::monotonic_ns();
             let pinned = pin_scanned_view_objects_with_table(
                 &self.views[position],
@@ -24599,7 +24834,16 @@ impl Engine {
                 pin_start,
                 crate::attach::monotonic_ns(),
             );
-            let (new_pins, pin_skips) = pinned.map_err(anyhow::Error::msg)?;
+            let (new_pins, pin_skips) = match pinned {
+                Ok(value) => value,
+                Err(error) => {
+                    return Err(classify_loader_step_error(
+                        LoaderStep::Pin,
+                        LoaderHelper::PinRevalidate,
+                        error,
+                    ));
+                }
+            };
             skipped.extend(pin_skips);
             skipped.extend(candidate_pins.absorb(new_pins));
             let mut raw_modules: Vec<_> = self
@@ -24674,7 +24918,7 @@ impl Engine {
         // and denies the latter (spec §3). No normalize runs here: the
         // rebuild snapshots its riding carriers itself.
         let fresh = BTreeSet::from([view_id]);
-        let mut candidate = self.live_candidate_with_events(
+        let mut candidate = match self.live_candidate_with_events(
             candidate_pins,
             raw_modules,
             skipped,
@@ -24682,7 +24926,16 @@ impl Engine {
             &fresh,
             &BTreeSet::new(),
             None,
-        )?;
+        ) {
+            Ok(candidate) => candidate,
+            Err(error) => {
+                return Err(classify_loader_step_error(
+                    LoaderStep::Candidate,
+                    LoaderHelper::CandidateBuild,
+                    format!("{error:#}"),
+                ));
+            }
+        };
         candidate.views.insert(self.views[position].id());
         let observed = candidate_timing_keys(&candidate, &export_modules);
         if let Some(hook_ts_ns) = hook_ts_ns {
@@ -24702,7 +24955,17 @@ impl Engine {
             &collected.count_only_seeds,
             collected.required_seed_complete,
         );
-        let outcome = self.apply_candidate(session, candidate, additions_allowed, false, &[])?;
+        let outcome = match self.apply_candidate(session, candidate, additions_allowed, false, &[])
+        {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                return Err(classify_loader_step_error(
+                    LoaderStep::Apply,
+                    LoaderHelper::CandidateApply,
+                    format!("{error:#}"),
+                ));
+            }
+        };
         self.record_apply_timing(&outcome);
         self.queue_apply_outcome(&outcome, pending_views);
         let changed = outcome.changed;
@@ -24768,18 +25031,20 @@ impl Engine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    /// Choke point (ruling 22:15): deferred loader scans never fail the
-    /// batch. Every scan failure degrades to a counted gap (exit-only on
-    /// proven exit, loss otherwise); the infallible return type makes a
-    /// `?` past this point a compile error. Pinned by
-    /// `deferred_fallback_service_is_infallible`.
+    /// Choke point (fix2, ruling 22:15): deferred loader scans never fail
+    /// the batch with a per-process error. Every scan/pin/apply failure
+    /// degrades to a counted gap (exit-only on proven exit, loss
+    /// otherwise); only observer-wide/internal failures return typed
+    /// `Err(ObserverFatal)` (a bare `?` on the loader transaction cannot
+    /// compile: no `From` impl exists). Pinned by
+    /// `loader_error_types_are_split_at_the_boundary`.
     fn service_pending_loader_scans(
         &mut self,
         due: BTreeSet<PendingLoaderScanKey>,
         session: &mut dyn EngineSession,
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
-    ) -> DiscoveryRecordOutcome {
+    ) -> Result<DiscoveryRecordOutcome, ObserverFatal> {
         let mut changed = false;
         let mut required_complete = true;
         for key in Self::order_loader_scans_freshest_first(&self.pending_loader_scans, &due) {
@@ -24851,7 +25116,7 @@ impl Engine {
                     changed |= outcome.changed();
                     required_complete &= outcome.required_complete();
                 }
-                Err(error) => {
+                Err(LoaderStepError::PerProcess { step, detail }) => {
                     // A fallback that failed after its process provably
                     // exited: the exit ended the loader observation the scan
                     // belonged to, so the unresolved scan is a counted
@@ -24861,28 +25126,39 @@ impl Engine {
                     // not proven), likewise never fatal: an error about one
                     // process must never end the capture (ruling 23:52). The
                     // predicate stays bare and honest (no exit claim without
-                    // proof); only the consequence changed. The scan error
-                    // rides on diagnostics for triage.
-                    if self.original_exited(key.view) {
-                        self.record_pending_loader_scan_end(
-                            "a deferred loader memory scan was unresolved at expected process exit",
-                        );
+                    // proof); only the consequence changed. The typed reason
+                    // and step detail ride on diagnostics for triage.
+                    let reason = if self.original_exited(key.view) {
+                        PerProcessGapReason::Exited
                     } else {
-                        if crate::run::capture_diagnostics_on() {
-                            eprintln!(
-                                "p11scope: deferred loader scan failed (counted loss): {error:#}"
+                        PerProcessGapReason::for_unproven(step)
+                    };
+                    match reason {
+                        PerProcessGapReason::Exited => {
+                            self.record_pending_loader_scan_end(
+                                "a deferred loader memory scan was unresolved at expected process exit",
                             );
                         }
-                        self.record_pending_loader_scan_loss(
-                            "a deferred loader memory scan remained unresolved after its one bounded fallback attempt",
-                        );
+                        _ => {
+                            if crate::run::capture_diagnostics_on() {
+                                eprintln!(
+                                    "p11scope: deferred loader scan failed (counted loss, {reason:?}): {detail}"
+                                );
+                            }
+                            self.record_pending_loader_scan_loss(
+                                "a deferred loader memory scan remained unresolved after its one bounded fallback attempt",
+                            );
+                        }
                     }
                     required_complete = false;
                     continue;
                 }
+                Err(LoaderStepError::Fatal(fatal)) => {
+                    return Err(fatal);
+                }
             }
         }
-        DiscoveryRecordOutcome::applied(changed, required_complete)
+        Ok(DiscoveryRecordOutcome::applied(changed, required_complete))
     }
 
     /// Arms kernel file-open learning for system scope: the fanotify
@@ -27365,7 +27641,7 @@ impl Engine {
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
         deferred_mismatches: &mut Vec<ProcessViewId>,
-    ) -> Result<DiscoveryRecordOutcome> {
+    ) -> Result<DiscoveryRecordOutcome, LoaderStepError> {
         let QueuedDiscoveryRecord {
             record,
             terminal_owner,
@@ -27415,11 +27691,32 @@ impl Engine {
             ));
         };
         let loader = context.spec.loader;
-        let maps = Self::read_maps(&self.views[position], &mut self.budget)?;
-        let index =
-            index_maps_or_refuse(&maps, &mut self.budget).map_err(|error| anyhow!(error))?;
         let view_id = self.views[position].id();
-        self.budget.spend(1).map_err(|reason| anyhow!(reason))?;
+        // Dispatch-time scan preparation (maps read/index/charge): failures
+        // propagate typed to the batch record arm (`dispatch_one_queued_record`),
+        // which owns the per-record settle (fail + generation check + counted
+        // gap) exactly as before; only the channel is typed now.
+        let maps = Self::read_maps(&self.views[position], &mut self.budget).map_err(|error| {
+            classify_loader_step_error(
+                LoaderStep::Scan,
+                LoaderHelper::TargetRead,
+                format!("{error:#}"),
+            )
+        })?;
+        let index = index_maps_or_refuse(&maps, &mut self.budget).map_err(|error| {
+            classify_loader_step_error(
+                LoaderStep::Scan,
+                LoaderHelper::TargetParse,
+                error.to_string(),
+            )
+        })?;
+        if let Err(reason) = self.budget.spend(1) {
+            return Err(classify_loader_step_error(
+                LoaderStep::Scan,
+                LoaderHelper::BudgetCharge,
+                reason.to_string(),
+            ));
+        }
         let Some(mapping) = index.containing(record.table_ptr) else {
             // The same exec transition the identity check below already
             // excuses, one step earlier: replacing the whole image usually
@@ -27531,32 +27828,49 @@ impl Engine {
                 pending_views,
                 Some(LoaderHitClass::Announced(record.announced_count)),
             );
-            if result.is_err() {
-                // A scan that failed while its process provably ended: the
-                // exit ended the loader observation the scan belonged to, so
-                // the unresolved scan counts exit-only (the process may well
-                // have run; only its scan outlived it).
-                let ended = self.original_exited(view_id);
-                self.settle_pending_loader_scan(
-                    key,
-                    "a deferred loader memory scan failed during export-hook preparation",
-                    ended,
-                );
-            } else if let Some(reason) = self.budget.stopped_now() {
-                self.settle_pending_loader_scan(
-                    key,
-                    &format!(
-                        "a deferred loader memory scan was unresolved at budget exhaustion: {reason}"
-                    ),
-                    false,
-                );
+            match result {
+                Ok(DiscoveryRecordOutcome::LoaderScanDeferred) => {
+                    // The key was already deferred above: nothing to re-park
+                    // (a re-insert would add it twice), just the counted gap.
+                    if let Some(reason) = self.budget.stopped_now() {
+                        self.settle_pending_loader_scan(
+                            key,
+                            &format!(
+                                "a deferred loader memory scan was unresolved at budget exhaustion: {reason}"
+                            ),
+                            false,
+                        );
+                    }
+                    self.file_handles_wait_gap();
+                    Ok(DiscoveryRecordOutcome::LoaderScanDeferred)
+                }
+                Ok(outcome) => {
+                    if let Some(reason) = self.budget.stopped_now() {
+                        self.settle_pending_loader_scan(
+                            key,
+                            &format!(
+                                "a deferred loader memory scan was unresolved at budget exhaustion: {reason}"
+                            ),
+                            false,
+                        );
+                    }
+                    Ok(outcome)
+                }
+                Err(per_process @ LoaderStepError::PerProcess { .. }) => {
+                    // The deferred key settles here (exit-only on proven
+                    // exit, loss otherwise); the record itself propagates
+                    // typed to the batch record arm, which owns the
+                    // per-record settle exactly as before.
+                    let ended = self.original_exited(view_id);
+                    self.settle_pending_loader_scan(
+                        key,
+                        "a deferred loader memory scan failed during export-hook preparation",
+                        ended,
+                    );
+                    Err(per_process)
+                }
+                Err(fatal @ LoaderStepError::Fatal(_)) => Err(fatal),
             }
-            // The key was already deferred above: nothing to re-park (a
-            // re-insert would add it twice), just the counted gap.
-            if matches!(&result, Ok(DiscoveryRecordOutcome::LoaderScanDeferred)) {
-                self.file_handles_wait_gap();
-            }
-            result
         } else {
             let resolving = self.pending_loader_scans.remove(&key);
             let resolving_pending = resolving.is_some();
@@ -27576,44 +27890,62 @@ impl Engine {
                     resolving: resolving_kind,
                 }),
             );
-            if resolving_pending && result.is_err() {
-                // A zero-state scan that failed after its process provably
-                // ended counts exit-only, but the RT_CONSISTENT code may
-                // have run, so the live loss is kept.
-                if self.original_exited(view_id) {
-                    self.record_pending_loader_scan_end_with_live_loss(
-                        "a zero-state opportunity did not complete its deferred loader memory scan",
-                    );
-                } else {
-                    self.record_pending_loader_scan_loss(
-                        "a zero-state opportunity did not complete its deferred loader memory scan",
-                    );
-                }
-            } else if resolving_pending && let Some(reason) = self.budget.stopped_now() {
-                self.record_pending_loader_scan_loss(&format!(
-                    "a deferred loader memory scan was unresolved at budget exhaustion: {reason}"
-                ));
-            }
-            if matches!(&result, Ok(DiscoveryRecordOutcome::LoaderScanDeferred)) {
-                // Re-park only this context: the resolving stamps when
-                // the scan took some, else the record itself for the
-                // next pass. Either way the work is preserved exactly
-                // once, with its counted gap.
-                match resolving {
-                    Some(stamps) => {
-                        self.pending_loader_scans.insert(key, stamps);
+            match result {
+                Ok(DiscoveryRecordOutcome::LoaderScanDeferred) => {
+                    if resolving_pending && let Some(reason) = self.budget.stopped_now() {
+                        self.record_pending_loader_scan_loss(&format!(
+                            "a deferred loader memory scan was unresolved at budget exhaustion: {reason}"
+                        ));
                     }
-                    None => {
-                        self.prepend_pending_records(vec![QueuedDiscoveryRecord {
-                            record: *record,
-                            terminal_owner,
-                            terminal_exports,
-                        }]);
+                    // Re-park only this context: the resolving stamps when
+                    // the scan took some, else the record itself for the
+                    // next pass. Either way the work is preserved exactly
+                    // once, with its counted gap.
+                    match resolving {
+                        Some(stamps) => {
+                            self.pending_loader_scans.insert(key, stamps);
+                        }
+                        None => {
+                            self.prepend_pending_records(vec![QueuedDiscoveryRecord {
+                                record: *record,
+                                terminal_owner,
+                                terminal_exports,
+                            }]);
+                        }
                     }
+                    self.file_handles_wait_gap();
+                    Ok(DiscoveryRecordOutcome::LoaderScanDeferred)
                 }
-                self.file_handles_wait_gap();
+                Ok(outcome) => {
+                    if resolving_pending && let Some(reason) = self.budget.stopped_now() {
+                        self.record_pending_loader_scan_loss(&format!(
+                            "a deferred loader memory scan was unresolved at budget exhaustion: {reason}"
+                        ));
+                    }
+                    Ok(outcome)
+                }
+                Err(per_process @ LoaderStepError::PerProcess { .. }) => {
+                    if resolving_pending {
+                        // A zero-state scan that failed after its process
+                        // provably ended counts exit-only, but the
+                        // RT_CONSISTENT code may have run, so the live loss
+                        // is kept. Anything else is a counted loss gap.
+                        if self.original_exited(view_id) {
+                            self.record_pending_loader_scan_end_with_live_loss(
+                                "a zero-state opportunity did not complete its deferred loader memory scan",
+                            );
+                        } else {
+                            self.record_pending_loader_scan_loss(
+                                "a zero-state opportunity did not complete its deferred loader memory scan",
+                            );
+                        }
+                    }
+                    // The record itself propagates typed to the batch record
+                    // arm (fail + generation check + counted gap).
+                    Err(per_process)
+                }
+                Err(fatal @ LoaderStepError::Fatal(_)) => Err(fatal),
             }
-            result
         }
     }
 
@@ -33393,6 +33725,21 @@ impl Engine {
         }
     }
 
+    /// Lifts a typed per-process dispatch result into the batch anyhow
+    /// channel: a fatal rides through as itself (the record arm re-raises
+    /// it via downcast); a per-process failure becomes a plain error the
+    /// record arm settles with its existing fail + generation check +
+    /// counted gap. No `.context(...)` on either: only the outermost error
+    /// downcasts.
+    fn lift_dispatch_outcome(
+        result: Result<DiscoveryRecordOutcome, LoaderStepError>,
+    ) -> Result<DiscoveryRecordOutcome> {
+        result.map_err(|error| match error {
+            LoaderStepError::Fatal(fatal) => anyhow::Error::from(fatal),
+            per_process => anyhow::Error::msg(per_process),
+        })
+    }
+
     fn dispatch_discovery_record(
         &mut self,
         queued: QueuedDiscoveryRecord,
@@ -33406,7 +33753,12 @@ impl Engine {
         self.note_group_record(&record);
         match record.kind {
             DISCOVERY_KIND_FUNCTION_LIST_RETURN | DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN => {
-                self.process_export_record(&record, session, additions_allowed, pending_views)
+                Self::lift_dispatch_outcome(self.process_export_record(
+                    &record,
+                    session,
+                    additions_allowed,
+                    pending_views,
+                ))
             }
             DISCOVERY_KIND_INTERFACE_RETURN => {
                 let outcome = self.process_selection_record_with_session(
@@ -33426,11 +33778,13 @@ impl Engine {
                     && queued.record.return_rv == 0
                     && queued.record.table_ptr != 0;
                 let lowering = if lower {
-                    Some(self.process_selection_lowering(
-                        &queued.record,
-                        session,
-                        additions_allowed,
-                        pending_views,
+                    Some(Self::lift_dispatch_outcome(
+                        self.process_selection_lowering(
+                            &queued.record,
+                            session,
+                            additions_allowed,
+                            pending_views,
+                        ),
                     )?)
                 } else {
                     None
@@ -33455,13 +33809,13 @@ impl Engine {
                     (outcome, _) => outcome,
                 })
             }
-            DISCOVERY_KIND_LOADER => self.process_loader_record(
+            DISCOVERY_KIND_LOADER => Self::lift_dispatch_outcome(self.process_loader_record(
                 queued,
                 session,
                 additions_allowed,
                 pending_views,
                 deferred_mismatches,
-            ),
+            )),
             DISCOVERY_KIND_EXEC
             | DISCOVERY_KIND_LEADER_EXIT
             | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS => {
@@ -33503,7 +33857,7 @@ impl Engine {
         terminal_selection_handoffs: &mut TerminalSelectionHandoffs,
         closure: &mut PauseClosure,
         changed: &mut bool,
-    ) -> Option<QueuedDiscoveryRecord> {
+    ) -> Result<Option<QueuedDiscoveryRecord>> {
         self.note_record_protection(&queued.record);
         let record = queued.record;
         let origin = (queued.record.pid_tgid >> 32) as u32;
@@ -33511,45 +33865,51 @@ impl Engine {
         // untouched, so it rides back verbatim. Cloned per dispatch;
         // the exports vec is empty on the live path, so no heap moves.
         let restore = queued.clone();
-        match self.dispatch_discovery_record(
-            queued,
-            session,
-            additions_allowed,
-            pending_views,
-            exec_refresh_views,
-            deferred_mismatches,
-        ) {
-            Ok(DiscoveryRecordOutcome::TerminalSelectionHandoff { view, owner }) => {
-                terminal_selection_handoffs
-                    .entry(owner.get())
-                    .or_default()
-                    .push(record);
-                self.queue_retirement(view, RetirementCause::GenerationLost, pending_views);
-                None
-            }
-            Ok(DiscoveryRecordOutcome::HandlesDeferred) => Some(restore),
-            Ok(outcome) => {
-                *changed |= outcome.changed();
-                if !outcome.required_complete() {
-                    closure.fail();
+        Ok(
+            match self.dispatch_discovery_record(
+                queued,
+                session,
+                additions_allowed,
+                pending_views,
+                exec_refresh_views,
+                deferred_mismatches,
+            ) {
+                Ok(DiscoveryRecordOutcome::TerminalSelectionHandoff { view, owner }) => {
+                    terminal_selection_handoffs
+                        .entry(owner.get())
+                        .or_default()
+                        .push(record);
+                    self.queue_retirement(view, RetirementCause::GenerationLost, pending_views);
+                    None
                 }
-                None
-            }
-            Err(_) => {
-                closure.fail();
-                if self.record_generation_ended(origin) {
-                    if record_could_publish_callable_code(&record) {
-                        self.invalidate_causal_timing();
+                Ok(DiscoveryRecordOutcome::HandlesDeferred) => Some(restore),
+                Ok(outcome) => {
+                    *changed |= outcome.changed();
+                    if !outcome.required_complete() {
+                        closure.fail();
                     }
-                } else {
-                    self.mark_live_loss(
-                        "live discovery record",
-                        "a structurally valid private record failed exact live resolution",
-                    );
+                    None
                 }
-                None
-            }
-        }
+                // A typed observer-fatal is never a per-record gap: re-raise it
+                // so the batch aborts and the capture ends loudly. Every other
+                // dispatch error settles below exactly as before.
+                Err(error) if error.is::<ObserverFatal>() => return Err(error),
+                Err(_) => {
+                    closure.fail();
+                    if self.record_generation_ended(origin) {
+                        if record_could_publish_callable_code(&record) {
+                            self.invalidate_causal_timing();
+                        }
+                    } else {
+                        self.mark_live_loss(
+                            "live discovery record",
+                            "a structurally valid private record failed exact live resolution",
+                        );
+                    }
+                    None
+                }
+            },
+        )
     }
 
     /// The live-tail library-handle wait gap: one counted row per
@@ -33827,7 +34187,7 @@ impl Engine {
                             &mut terminal_selection_handoffs,
                             closure,
                             &mut changed,
-                        ) {
+                        )? {
                             // Unreachable today (publication paths check
                             // the terminal stop before pinning), but a
                             // deferral here must restore like any other.
@@ -33944,7 +34304,7 @@ impl Engine {
                         &mut terminal_selection_handoffs,
                         closure,
                         &mut changed,
-                    ) {
+                    )? {
                         let rest: Vec<QueuedDiscoveryRecord> = batch.by_ref().collect();
                         self.restore_handles_deferred(deferred, rest);
                         break;
@@ -33962,7 +34322,7 @@ impl Engine {
                     &mut terminal_selection_handoffs,
                     closure,
                     &mut changed,
-                ) {
+                )? {
                     // A live publication waited for library handles: the
                     // untouched record plus the unprocessed rest restore
                     // at the head of the pending FIFO with one wait gap,
@@ -43344,14 +43704,15 @@ impl Engine {
         {
             changed |= terminal_changed;
         }
-        // Infallible choke (ruling 22:15): deferred scans degrade to gaps,
-        // never `?` (a `?` here fails to compile by return type).
+        // Typed choke (fix2): per-process failures gap inside the service;
+        // only a typed observer-fatal `?`s into the batch channel (no
+        // `.context(...)`: the loop boundary downcasts it back).
         let fallback = self.service_pending_loader_scans(
             fallback_due,
             session,
             &mut additions_allowed,
             &mut pending_views,
-        );
+        )?;
         changed |= fallback.changed();
         if !fallback.required_complete() {
             closure.fail();

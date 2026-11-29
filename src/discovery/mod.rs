@@ -30,6 +30,7 @@ pub(crate) mod loader_lifetime;
 // callers until activation; the driver is exercised by its own RED suite.
 #[allow(dead_code)]
 pub(crate) mod loader_ack;
+pub(crate) mod loader_outcome;
 pub(crate) mod native_binding;
 pub mod noise;
 pub(crate) mod overlay_witness;

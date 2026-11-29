@@ -19,6 +19,7 @@ use crate::discovery::engine::{Engine, EngineSession};
 use crate::discovery::pause::{
     ArmResult, PauseCoordinator, PauseError, PauseIo, PauseRefusal, PauseStatus, SessionPauseIo,
 };
+use crate::observer_fatal::ObserverFatal;
 use crate::output::AtomicFile;
 use crate::process::{PidPin, ProcessView, ProcessViewId};
 use crate::{metrics, process, render, scope, semantics, trace, uretprobe_hazard};
@@ -5183,7 +5184,7 @@ fn take_committed_handoff_note(
 }
 
 fn finish_capture_error(
-    error: anyhow::Error,
+    error: ObserverFatal,
     engine: &mut Engine,
     session: &mut Session,
     owned: Option<&mut Owned>,
@@ -5203,7 +5204,7 @@ fn finish_capture_error(
         || signals.second_sigint_seen(),
         terminal_diagnostics().as_mut(),
     );
-    combine_capture_failure(error, finish, detach)
+    combine_capture_failure(error.into_inner(), finish, detach)
 }
 
 /// Settles an owned-handoff failure (exec barrier release, post-release
@@ -6171,7 +6172,7 @@ fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Result<()> {
 }
 
 fn finish_capture_loop(
-    result: Result<CaptureEnd>,
+    result: Result<CaptureEnd, ObserverFatal>,
     engine: &mut Engine,
     session: &mut Session,
     mut owned: Option<&mut Owned>,
@@ -6231,7 +6232,7 @@ fn combine_quiesce_failure(
 
 fn finish_quiesce_error<C>(
     error: anyhow::Error,
-    loop_result: Result<CaptureEnd>,
+    loop_result: Result<CaptureEnd, ObserverFatal>,
     context: &mut C,
     loop_gap: impl FnOnce(&mut C),
     settle: impl FnOnce(&mut C, CaptureEnd) -> Result<()>,
@@ -6251,7 +6252,7 @@ fn finish_quiesce_error<C>(
             combine_quiesce_failure(error, finish, published, detach)
         }
         Err(loop_error) => {
-            let combined = also_failed(loop_error, error, "terminal quiescence");
+            let combined = also_failed(loop_error.into_inner(), error, "terminal quiescence");
             // The failed loop is a named gap in the sealed report, exactly
             // as on the `finish_capture_with` path: an unproven quiescence
             // alone would let the verdict read clean-but-unproven.
@@ -9433,12 +9434,18 @@ fn capture_tick_with<'state, C, T>(
     discovery: impl for<'tick> FnOnce(
         &'tick mut C,
         &mut CaptureConsumers<'state>,
-    ) -> Result<(bool, bool, &'tick crate::plan::AttachPlan)>,
-    end: impl FnOnce(&mut C) -> Result<Option<CaptureEnd>>,
-    drain: impl FnOnce(&mut C, &mut CaptureConsumers<'state>) -> Result<Option<CaptureEnd>>,
-    snapshot: impl FnOnce(&mut C, &mut CaptureConsumers<'state>) -> Result<T>,
-    check: impl FnOnce(&mut C) -> Result<()>,
-) -> Result<CaptureTick<T>> {
+    ) -> Result<
+        (bool, bool, &'tick crate::plan::AttachPlan),
+        ObserverFatal,
+    >,
+    end: impl FnOnce(&mut C) -> Result<Option<CaptureEnd>, ObserverFatal>,
+    drain: impl FnOnce(
+        &mut C,
+        &mut CaptureConsumers<'state>,
+    ) -> Result<Option<CaptureEnd>, ObserverFatal>,
+    snapshot: impl FnOnce(&mut C, &mut CaptureConsumers<'state>) -> Result<T, ObserverFatal>,
+    check: impl FnOnce(&mut C) -> Result<(), ObserverFatal>,
+) -> Result<CaptureTick<T>, ObserverFatal> {
     let paused = {
         let (plan_changed, paused, plan) = discovery(context, consumers)?;
         if plan_changed {
@@ -9601,9 +9608,9 @@ fn report_quiescence_unproven(waited: Duration, in_flight: u64) {
 
 fn finish_capture_with<C, T>(
     context: &mut C,
-    loop_result: Result<CaptureEnd>,
+    loop_result: Result<CaptureEnd, ObserverFatal>,
     loop_gap: impl FnOnce(&mut C),
-    finish: impl FnOnce(&mut C, Result<CaptureEnd>) -> Result<CaptureEnd>,
+    finish: impl FnOnce(&mut C, Result<CaptureEnd, ObserverFatal>) -> Result<CaptureEnd>,
     detach: impl FnOnce(&mut C) -> Result<()>,
     terminal: impl FnOnce(&mut C, CaptureEnd, bool) -> Result<T>,
 ) -> Result<T> {
@@ -9649,7 +9656,7 @@ fn finish_capture_with<C, T>(
     let published = terminal(context, CaptureEnd::Error, false).map(|_| ());
     let detach_result = detach(context);
     Err(combine_quiesce_failure(
-        loop_error,
+        loop_error.into_inner(),
         finish_result.map(|_| ()),
         Some(published),
         detach_result,
@@ -9776,7 +9783,10 @@ fn capture_profile(
         Ok(opened) => opened,
         Err(error) => {
             return Err(finish_capture_error(
-                anyhow::Error::new(error).context("opening capture stdout"),
+                ObserverFatal::new(
+                    "run:open-stdout",
+                    anyhow::Error::new(error).context("opening capture stdout"),
+                ),
                 engine,
                 session,
                 owned.as_deref_mut(),
@@ -9805,7 +9815,7 @@ fn capture_profile(
         && let Err(error) = load_mech_shapes(&mut state)
     {
         return Err(finish_capture_error(
-            error,
+            ObserverFatal::new("run:load-mech-shapes", error),
             engine,
             session,
             owned.as_deref_mut(),
@@ -10052,7 +10062,7 @@ fn capture_profile(
     #[cfg(test)]
     crate::first_use_probe::loop_started(&session.events_domain(), scheduling.loop_start_mono_ns);
     #[rustfmt::skip]
-    let loop_result = (|| -> Result<CaptureEnd> {
+    let loop_result = (|| -> Result<CaptureEnd, ObserverFatal> {
     loop {
         stdout.begin_tick(crate::sink::SINK_TICK_BUDGET);
         ticks += 1;
@@ -10123,27 +10133,40 @@ fn capture_profile(
                     let phase_start = Instant::now();
                     let counted = count_discovery_pass(frame_tick, pass);
                     let (plan_changed, paused) = match counted.pass {
+                        // Discovery passes drive the engine batch channel: a
+                        // typed fatal rides through, anything else is an
+                        // observer-side pass failure at this site.
                         DiscoveryPass::Frame => drain_discovery_tick(
                             context.0,
                             context.1,
                             context.2.as_deref_mut(),
                             interrupted,
                             counted.force_full,
-                        )?,
+                        )
+                        .map_err(|error| {
+                            ObserverFatal::lift_loop_error("loop:discovery-pass", error)
+                        })?,
                         DiscoveryPass::PendingStop => service_pending_stop(
                             context.0,
                             context.1,
                             context.2.as_deref_mut(),
                             interrupted,
-                        )?,
+                        )
+                        .map_err(|error| {
+                            ObserverFatal::lift_loop_error("loop:discovery-pass", error)
+                        })?,
                         DiscoveryPass::Backlog => {
                             // One bounded retained quantum, then yield: the
                             // outcome's dispatch flag is the same resync
                             // signal a frame carries. Only a pass that both
                             // progressed and left more work schedules a zero
                             // sleep; a stuck pass returns to the wait.
-                            let outcome =
-                                context.0.service_backlog_quantum(context.1)?;
+                            let outcome = context
+                                .0
+                                .service_backlog_quantum(context.1)
+                                .map_err(|error| {
+                                    ObserverFatal::lift_loop_error("loop:discovery-pass", error)
+                                })?;
                             consumers
                                 .scheduling
                                 .note_discovery_backlog(outcome.pending && outcome.progressed);
@@ -10167,7 +10190,8 @@ fn capture_profile(
                         interrupted,
                         elapsed,
                         duration,
-                    )?;
+                    )
+                    .map_err(|error| ObserverFatal::new("loop:end-decision", error))?;
                     if end == Some(CaptureEnd::Signal) {
                         context.1.stop_gate().request_stop();
                         observe_capture_cancel(interrupted, &cancellation, ticks, CancellationPhase::Capture);
@@ -10182,7 +10206,10 @@ fn capture_profile(
                             consumers.tracker,
                             consumers.scheduling,
                             EventsDrainBound::Live,
-                        )?;
+                        )
+                        .map_err(|error| {
+                            ObserverFatal::new("loop:drain-events", error)
+                        })?;
                         // Exit transfer after the EVENTS drain, inside the
                         // same gate: exits the discovery pass just tapped
                         // stamp the current producer position and retire on
@@ -10223,14 +10250,17 @@ fn capture_profile(
                             .add_phase(SchedulingPhase::Maps, phase_start.elapsed());
                         Ok(snapshot)
                     })
+                    .map_err(|error| ObserverFatal::new("loop:snapshot", error))
                 },
                 |context| {
                     let pinned = context.0.pinned();
                     if pin_gate.should_sweep(pinned.revision(), tick_frame.render) {
-                        pinned
-                            .check_unchanged()
-                            .map(|_| ())
-                            .map_err(anyhow::Error::msg)
+                        pinned.check_unchanged().map(|_| ()).map_err(|error| {
+                            ObserverFatal::new(
+                                "loop:pin-check",
+                                anyhow::Error::msg(error),
+                            )
+                        })
                     } else {
                         Ok(())
                     }
@@ -10306,8 +10336,10 @@ fn capture_profile(
                 state.logins(),
             );
             if let Some(bytes) = live_display.frame_bytes(&frame, false) {
-                write_stdout(stdout, &mut stdout_open, bytes.as_bytes())?;
-                flush_stdout(stdout, &mut stdout_open)?;
+                write_stdout(stdout, &mut stdout_open, bytes.as_bytes())
+                    .map_err(|error| ObserverFatal::new("loop:stdout", error))?;
+                flush_stdout(stdout, &mut stdout_open)
+                    .map_err(|error| ObserverFatal::new("loop:stdout", error))?;
             }
             // The frame freed its pin batch; hand the peak back before the
             // next frame allocates (see `reclaim_pass_heap`).
@@ -10353,7 +10385,8 @@ fn capture_profile(
         // poll share one allowance with what the Engine still holds (H5).
         // The session enforces the shared allowance structurally from
         // the same Engine-held count the quanta were sized from.
-        drain_discovery_rounds(session, engine.discovery_held_len())?;
+        drain_discovery_rounds(session, engine.discovery_held_len())
+            .map_err(|error| ObserverFatal::new("loop:drain-rounds", error))?;
         wait_until_ready(
             &session.readiness_fds_with_held(engine.discovery_held_len()),
             ready_sleep_duration(
@@ -11715,7 +11748,10 @@ fn capture_trace(
         Ok(out) => out,
         Err(error) => {
             return Err(finish_capture_error(
-                anyhow::Error::msg(error).context("creating trace output"),
+                ObserverFatal::new(
+                    "run:create-trace-output",
+                    anyhow::Error::msg(error).context("creating trace output"),
+                ),
                 engine,
                 session,
                 owned.as_deref_mut(),
@@ -11737,7 +11773,10 @@ fn capture_trace(
         Ok(opened) => opened,
         Err(error) => {
             return Err(finish_capture_error(
-                anyhow::Error::new(error).context("opening capture stdout"),
+                ObserverFatal::new(
+                    "run:open-stdout",
+                    anyhow::Error::new(error).context("opening capture stdout"),
+                ),
                 engine,
                 session,
                 owned.as_deref_mut(),
@@ -11764,7 +11803,7 @@ fn capture_trace(
         && let Err(error) = load_mech_shapes(&mut state)
     {
         return Err(finish_capture_error(
-            error,
+            ObserverFatal::new("run:load-mech-shapes", error),
             engine,
             session,
             owned.as_deref_mut(),
@@ -11870,7 +11909,7 @@ fn capture_trace(
     let header = trace::header(policy, engine.plan());
     if let Err(error) = emit_trace_line(&header, stdout, &mut stdout_open, out_file) {
         return Err(finish_capture_error(
-            error,
+            ObserverFatal::new("run:emit-trace-header", error),
             engine,
             session,
             owned.as_deref_mut(),
@@ -11898,7 +11937,7 @@ fn capture_trace(
         }
     }
     #[rustfmt::skip]
-    let loop_result = (|| -> Result<CaptureEnd> {
+    let loop_result = (|| -> Result<CaptureEnd, ObserverFatal> {
     loop {
         stdout.begin_tick(crate::sink::SINK_TICK_BUDGET);
         ticks += 1;
@@ -11980,27 +12019,40 @@ fn capture_trace(
                     let phase_start = Instant::now();
                     let counted = count_discovery_pass(frame_tick, pass);
                     let (plan_changed, paused) = match counted.pass {
+                        // Discovery passes drive the engine batch channel: a
+                        // typed fatal rides through, anything else is an
+                        // observer-side pass failure at this site.
                         DiscoveryPass::Frame => drain_discovery_tick(
                             context.0,
                             context.1,
                             context.2.as_deref_mut(),
                             interrupted,
                             counted.force_full,
-                        )?,
+                        )
+                        .map_err(|error| {
+                            ObserverFatal::lift_loop_error("loop:discovery-pass", error)
+                        })?,
                         DiscoveryPass::PendingStop => service_pending_stop(
                             context.0,
                             context.1,
                             context.2.as_deref_mut(),
                             interrupted,
-                        )?,
+                        )
+                        .map_err(|error| {
+                            ObserverFatal::lift_loop_error("loop:discovery-pass", error)
+                        })?,
                         DiscoveryPass::Backlog => {
                             // One bounded retained quantum, then yield: the
                             // outcome's dispatch flag is the same resync
                             // signal a frame carries. Only a pass that both
                             // progressed and left more work schedules a zero
                             // sleep; a stuck pass returns to the wait.
-                            let outcome =
-                                context.0.service_backlog_quantum(context.1)?;
+                            let outcome = context
+                                .0
+                                .service_backlog_quantum(context.1)
+                                .map_err(|error| {
+                                    ObserverFatal::lift_loop_error("loop:discovery-pass", error)
+                                })?;
                             consumers
                                 .scheduling
                                 .note_discovery_backlog(outcome.pending && outcome.progressed);
@@ -12019,7 +12071,8 @@ fn capture_trace(
                         interrupted,
                         elapsed,
                         duration,
-                    )?;
+                    )
+                    .map_err(|error| ObserverFatal::new("loop:end-decision", error))?;
                     if end == Some(CaptureEnd::Signal) {
                         context.1.stop_gate().request_stop();
                         observe_capture_cancel(interrupted, &cancellation, ticks, CancellationPhase::Capture);
@@ -12044,7 +12097,8 @@ fn capture_trace(
                                 || duration.is_some_and(|d| clock.elapsed() >= d)
                         },
                         EventsDrainBound::Live,
-                    )?;
+                    )
+                    .map_err(|error| ObserverFatal::new("loop:drain-events", error))?;
                     // Exit transfer after the EVENTS drain: exits the
                     // discovery pass just tapped stamp the current producer
                     // position and retire on the next drain (newly tapped
@@ -12071,7 +12125,8 @@ fn capture_trace(
                         context.5,
                         context.6,
                         context.7,
-                    );
+                    )
+                    .map_err(|error| ObserverFatal::new("loop:trace-loss", error));
                     // Last-good identity sample for the long-run
                     // verdict: the trace loop takes no snapshots, so
                     // the control read stands alone beside the loss
@@ -12089,16 +12144,23 @@ fn capture_trace(
                 |context| {
                     let pinned = context.0.pinned();
                     if pin_gate.should_sweep(pinned.revision(), false) {
-                        pinned
-                            .check_unchanged()
-                            .map(|_| ())
-                            .map_err(anyhow::Error::msg)
+                        pinned.check_unchanged().map(|_| ()).map_err(|error| {
+                            ObserverFatal::new(
+                                "loop:pin-check",
+                                anyhow::Error::msg(error),
+                            )
+                        })
                     } else {
                         Ok(())
                     }
                 },
+                // The trace-identity wrapper stays anyhow (its engine
+                // machinery is observer-side); the typed tick fatal rides
+                // through it and the lift below restores it exactly.
             )
-        })?;
+            .map_err(anyhow::Error::from)
+        })
+        .map_err(|error| ObserverFatal::lift_loop_error("loop:trace-tick", error))?;
         let paused = match tick {
             CaptureTick::Continue { paused, snapshot: () } => paused,
             CaptureTick::End(end) => break Ok(end),
@@ -12111,9 +12173,12 @@ fn capture_trace(
                 | engine.take_handles_freed_frame(),
             Instant::now,
         );
-        flush_stdout(stdout, &mut stdout_open)?;
+        flush_stdout(stdout, &mut stdout_open)
+            .map_err(|error| ObserverFatal::new("loop:stdout", error))?;
         if let Some(f) = out_file.as_mut() {
-            f.flush().context("flushing trace output file")?;
+            f.flush()
+                .context("flushing trace output file")
+                .map_err(|error| ObserverFatal::new("loop:trace-output", error))?;
         }
         if !stdout_open && out_file.is_none() {
             break Ok(CaptureEnd::Error);
@@ -12143,7 +12208,8 @@ fn capture_trace(
         // poll share one allowance with what the Engine still holds (H5).
         // The session enforces the shared allowance structurally from
         // the same Engine-held count the quanta were sized from.
-        drain_discovery_rounds(session, engine.discovery_held_len())?;
+        drain_discovery_rounds(session, engine.discovery_held_len())
+            .map_err(|error| ObserverFatal::new("loop:drain-rounds", error))?;
         wait_until_ready(
             &session.readiness_fds_with_held(engine.discovery_held_len()),
             ready_sleep_duration(
@@ -20894,8 +20960,8 @@ int main(int argc, char **argv) {
             let mut still_running = false;
             let mut detached = false;
             let published = std::cell::Cell::new(false);
-            let loop_result: Result<CaptureEnd> = if loop_failed {
-                Err(anyhow::anyhow!("loop failure"))
+            let loop_result: Result<CaptureEnd, ObserverFatal> = if loop_failed {
+                Err(ObserverFatal::for_test("loop failure".to_string()))
             } else {
                 Ok(CaptureEnd::DurationExpired)
             };
@@ -20976,7 +21042,7 @@ int main(int argc, char **argv) {
         let published = std::cell::Cell::new(false);
         let error = finish_quiesce_error(
             anyhow::anyhow!("terminal quiescence failed"),
-            Err(anyhow::anyhow!("loop failure")),
+            Err(ObserverFatal::for_test("loop failure".to_string())),
             &mut (),
             |_| gap.set(true),
             |_, _| Ok(()),
@@ -36171,6 +36237,7 @@ int main(int argc, char **argv) {
                     &mut context.3,
                     &mut context.4,
                 )
+                .map_err(ObserverFatal::lift_test)
             },
             |_| Ok(()),
         )

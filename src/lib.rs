@@ -109,6 +109,7 @@ pub mod manifest_input;
 pub mod mechanism_names;
 pub(crate) mod memory_counters;
 pub mod metrics;
+pub(crate) mod observer_fatal;
 pub mod output;
 pub mod pidns;
 pub mod plan;

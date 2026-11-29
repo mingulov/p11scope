@@ -22,6 +22,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -152,12 +153,17 @@ def minimal_setcap_call_sites(source):
             if re.fullmatch(r"[ \t]*write_dynamic_selection([ \t;].*)?", line)]
 
 
-def write_fake_privileged_libtest(path, runner_source):
+def write_fake_privileged_libtest(path, runner_source, extra=(), missing=()):
     names = []
     for array in ("DEFAULT_TESTS", "ALTERNATIVE_TESTS", "LONG_TESTS", "BTRFS_TESTS",
                   "OVERLAY_TESTS", "EXPECTED_FAILURE_TESTS", "KNOWN_FAILING_TYPED_TESTS", "SKIP_TESTS"):
         names.extend(shell_array(runner_source, array))
     names = list(dict.fromkeys(names))
+    dropped = set(missing)
+    names = [name for name in names if name not in dropped]
+    for name in extra:
+        if name not in names:
+            names.append(name)
     script = f"""#!/usr/bin/env python3
 import json
 import os
@@ -167,6 +173,7 @@ if sys.argv[1:] == ["--list", "--ignored", "--format", "terse"]:
     print("\\n".join(name + ": test" for name in NAMES))
     raise SystemExit(0)
 if len(sys.argv) >= 3 and sys.argv[1] == "--exact":
+    print("P11SCOPE_TEST_LOCALE_RECEIPT=" + os.environ.get("LC_ALL", ""), flush=True)
     if os.environ.get("FAKE_LIBTEST_MODE") == "fail-typed":
         sidecar = os.environ.get("P11SCOPE_TYPED_FAILURE_PATH")
         if not sidecar:
@@ -184,12 +191,22 @@ raise SystemExit(64)
     path.chmod(0o755)
 
 
-def privileged_runner_mirror(temp, runner_source):
+def privileged_runner_mirror(temp, runner_source, omit=(), ledger_rows=None, extra_files=None):
+    """A faithful miniature checkout for the real pipeline.
+
+    Every staged file is copied from the real checkout, never
+    synthesized: `omit` skips staging named paths and `ledger_rows`
+    replaces the staged known-failing rows, so negative twins can
+    reproduce a missing registry or an expired row instead of masking
+    it. `extra_files` writes explicit fixture bytes last, for states no
+    real file can supply (a final release document for a live target).
+    """
     root = temp / "mirror-root"
     script = root / "scripts/run-privileged-lib-tests.sh"
     script.parent.mkdir(parents=True)
     script.write_text(runner_source, encoding="utf-8")
     script.chmod(0o755)
+    staged_list = "tests/known-failing.json" not in omit
     for relative in ("scripts/check-known-failing.py", "scripts/check-ignored-tests.py",
                      "scripts/ci/privileged-lib-results.py",
                      "tests/ignored-tests.json", "tests/known-failing.json",
@@ -197,14 +214,34 @@ def privileged_runner_mirror(temp, runner_source):
                      # checkout before judging results: the typed issue
                      # registry and the suite registry rows register in.
                      "docs/known-limitations.md", "scripts/run-python-suites.py"):
+        if relative in omit:
+            continue
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text((ROOT / relative).read_text(encoding="utf-8"), encoding="utf-8")
+    # The release documents govern registry and row semantics (a final
+    # v0.7.2 requires the typed registry; rows expire at their final
+    # target), so the mirror stages the whole directory: omitting them
+    # would accept states the real checkout refuses.
+    for document in sorted((ROOT / "docs/releases").glob("*.md")):
+        relative = document.relative_to(ROOT).as_posix()
+        if relative in omit:
+            continue
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(document.read_bytes())
     # Every known-failing row's target path must exist in the mirror or
     # the ledger judgment refuses the checkout for missing paths. Rows
     # change over time; stage exactly what the staged list names.
     listed = json.loads((ROOT / "tests/known-failing.json").read_text(encoding="utf-8"))
+    if ledger_rows is not None and staged_list:
+        (root / "tests/known-failing.json").write_text(
+            json.dumps({"schema": listed["schema"], "rows": ledger_rows}, indent=2) + "\n",
+            encoding="utf-8")
+        listed = {"rows": ledger_rows}
     for row in listed.get("rows", []):
+        if row["path"] in omit:
+            continue
         source = ROOT / row["path"]
         target = root / row["path"]
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -228,6 +265,10 @@ def privileged_runner_mirror(temp, runner_source):
     workflow_target.mkdir(parents=True)
     for workflow in (ROOT / ".github/workflows").glob("*.yml"):
         (workflow_target / workflow.name).write_text(workflow.read_text(encoding="utf-8"), encoding="utf-8")
+    for relative, payload in dict(extra_files or {}).items():
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(payload)
     fakebin = temp / "fakebin"
     fakebin.mkdir()
     id_script = fakebin / "id"
@@ -242,7 +283,9 @@ def non_c_utf8_locale():
     Prefers en_US.UTF-8 (present on CI ubuntu runners and dev hosts);
     otherwise takes the first non-C UTF-8 locale from `locale -a`. The
     C locales (C, C.UTF-8, POSIX) collate in byte order, so they can
-    never exhibit the sort/comm collation divergence this guards.
+    never exhibit the sort/comm collation divergence this guards. A
+    candidate equal to ambient LC_ALL is only a last resort, so the
+    locale receipt proves the child was forced instead of inheriting it.
     """
     try:
         result = subprocess.run(["locale", "-a"], capture_output=True, text=True, timeout=30)
@@ -251,49 +294,78 @@ def non_c_utf8_locale():
     if result.returncode != 0:
         return None
     names = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    ordered = []
     for want in ("en_US.UTF-8", "en_US.utf8"):
         if want in names:
-            return want
+            ordered.append(want)
     for name in sorted(names):
         lowered = name.lower().replace("-", "")
         if lowered in ("c", "c.utf8", "posix"):
             continue
-        if "utf8" in lowered:
+        if "utf8" in lowered and name not in ordered:
+            ordered.append(name)
+    ambient = os.environ.get("LC_ALL", "")
+    for name in ordered:
+        if name != ambient:
             return name
-    return None
+    return ordered[0] if ordered else None
 
 
-def curation_list_block(source):
-    """The check_curation curated-list production pipeline, exactly as written.
+def require_non_c_utf8_locale():
+    """The locale the non-C pipeline test forces, failing closed without one.
 
-    Starts at the brace group that prints every curated array and ends at
-    the cur_list redirect, so the test executes the runner's own pipeline
-    instead of a copy: a structural change breaks the extraction loudly.
+    There is no skip path: a host without a non-C UTF-8 locale fails
+    with the available list attached instead of silently dropping the
+    regression guard.
     """
-    start_token = '    {\n        printf \'%s\\n\' "${DEFAULT_TESTS[@]}"'
-    start = source.index(start_token)
-    end_token = '>"$cur_list"'
-    end = source.index(end_token, start)
-    return source[start:end + len(end_token)]
+    name = non_c_utf8_locale()
+    if name is not None:
+        return name
+    try:
+        result = subprocess.run(["locale", "-a"], capture_output=True, text=True, timeout=30)
+        available = result.stdout if result.returncode == 0 else "<locale -a failed>"
+    except (OSError, subprocess.TimeoutExpired):
+        available = "<locale -a unavailable>"
+    raise AssertionError(
+        "required non-C UTF-8 locale unavailable on this host; "
+        f"locale -a: {available!r}")
 
 
-def run_curation_list_production(source, temp):
-    block = curation_list_block(source)
-    arrays = []
-    for name in ("DEFAULT_TESTS", "ALTERNATIVE_TESTS", "LONG_TESTS", "BTRFS_TESTS",
-                 "OVERLAY_TESTS", "EXPECTED_FAILURE_TESTS", "KNOWN_FAILING_TYPED_TESTS", "SKIP_TESTS"):
-        members = " ".join(shlex.quote(member) for member in shell_array(source, name))
-        arrays.append(f"{name}=({members})")
-    out = temp / "cur.txt"
-    harness = "set -u\n" + "\n".join(arrays) + "\ncur_list=" + shlex.quote(str(out)) + "\n" + block + "\n"
-    result = subprocess.run(["bash", "-c", harness], capture_output=True, text=True, timeout=30)
-    return result, out.read_text(encoding="utf-8").splitlines() if out.exists() else []
+def write_failing_tool_fake(fakebin, tool, fail_on):
+    """A PATH-shadow `tool` that fails its Nth (1-based) invocation only.
+
+    Earlier and later invocations pass through to the real tool, so one
+    twin can fail exactly the first or exactly the second call of a tool
+    the runner invokes twice. The real tool must exist; its absence is a
+    loud test error, never a vacuous pass.
+    """
+    real = shutil.which(tool)
+    if real is None:
+        raise AssertionError(f"no real {tool} on PATH to pass through to")
+    count = fakebin / f"{tool}-invocations"
+    script = fakebin / tool
+    script.write_text(
+        "#!/bin/sh\n"
+        f"count=$(cat {shlex.quote(str(count))} 2>/dev/null || echo 0)\n"
+        "count=$((count + 1))\n"
+        f"echo \"$count\" >{shlex.quote(str(count))}\n"
+        f'if [ "$count" = "{fail_on}" ]; then\n'
+        f'    echo "fake {tool}: injected failure on invocation $count" >&2\n'
+        "    exit 127\n"
+        "fi\n"
+        f"exec {shlex.quote(real)} \"$@\"\n", encoding="utf-8")
+    script.chmod(0o755)
 
 
-def run_privileged_runner_with_fake_binary(temp, runner_source, selector, mode, extra_env=None):
-    root, script, fakebin = privileged_runner_mirror(temp, runner_source)
+def run_privileged_runner_with_fake_binary(temp, runner_source, selector, mode, extra_env=None,
+                                           fake_tools=None, omit=(), ledger_rows=None,
+                                           extra_files=None, binary_extra=(), binary_missing=()):
+    root, script, fakebin = privileged_runner_mirror(
+        temp, runner_source, omit=omit, ledger_rows=ledger_rows, extra_files=extra_files)
     libtest = temp / "libtest-fake"
-    write_fake_privileged_libtest(libtest, runner_source)
+    write_fake_privileged_libtest(libtest, runner_source, extra=binary_extra, missing=binary_missing)
+    for tool, fail_on in dict(fake_tools or {}).items():
+        write_failing_tool_fake(fakebin, tool, fail_on)
     outdir = temp / "runner-out"
     typed_output = temp / "typed-results.json"
     env = dict(os.environ)
@@ -1681,9 +1753,7 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertEqual(document["results"][0]["state"], "passed")
             self.assertIsNone(document["results"][0]["signature"])
     def test_real_runner_pipeline_passes_the_checker_under_a_non_c_locale(self):
-        locale_name = non_c_utf8_locale()
-        if locale_name is None:
-            self.skipTest("no non-C UTF-8 locale on this host")
+        locale_name = require_non_c_utf8_locale()
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
         with tempfile.TemporaryDirectory() as temporary:
             outcome = run_privileged_runner_with_fake_binary(
@@ -1692,6 +1762,9 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertEqual(outcome["run"].returncode, 0,
                              outcome["run"].stdout + outcome["run"].stderr)
             self.assertNotIn("not in sorted order", outcome["run"].stderr)
+            log = (outcome["outdir"] / "logs"
+                   / (selector.rsplit("::", 1)[-1] + ".log")).read_text(encoding="utf-8")
+            self.assertIn(f"P11SCOPE_TEST_LOCALE_RECEIPT={locale_name}", log)
             document = json.loads(outcome["typed_output"].read_text(encoding="utf-8"))
             self.assertEqual(document["results"][0]["state"], "passed")
             self.assertIsNone(document["results"][0]["signature"])
@@ -1701,12 +1774,130 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
         curation = shell_function(self.source, "check_curation")
         self.assertEqual(1, curation.count("LC_ALL=C sort"))
         self.assertEqual(2, curation.count("LC_ALL=C comm"))
-    def test_curation_lists_carry_no_phantom_empty_lines(self):
+    def test_curation_comparison_refuses_comparator_errors(self):
+        curation = shell_function(self.source, "check_curation")
+        self.assertNotIn("|| true", curation)
+        self.assertEqual(4, curation.count("curation comparison refused"))
+        self.assertEqual(8, curation.count("print_array_or_nothing"))
+        shell_function(self.source, "print_array_or_nothing")
+    def test_curated_print_helper_emits_nothing_for_empty_arrays(self):
+        function = shell_function(self.source, "print_array_or_nothing")
+        harness = ("set -u\n" + function + "\nempty=()\n"
+                   "print_array_or_nothing empty\n"
+                   "filled=(alpha beta)\n"
+                   "print_array_or_nothing filled\n")
+        result = subprocess.run(["bash", "-c", harness], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual("alpha\nbeta\n", result.stdout)
+    def test_curation_refuses_an_extra_binary_entry(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
         with tempfile.TemporaryDirectory() as temporary:
-            result, lines = run_curation_list_production(self.source, Path(temporary))
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual([], [line for line in lines if not line.strip()],
-                             "an empty curated array must not contribute a phantom empty line")
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                binary_extra=("zz::uncurated_extra",))
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("curation drift", outcome["run"].stderr)
+            self.assertIn("zz::uncurated_extra", outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_curation_refuses_a_missing_curated_entry(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                binary_missing=(selector,))
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("curation drift", outcome["run"].stderr)
+            self.assertIn(selector, outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_curation_refuses_a_failing_first_sort(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                fake_tools={"sort": 1})
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("curation comparison refused", outcome["run"].stderr)
+            self.assertIn("ignored tests", outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_curation_refuses_a_failing_second_sort(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                fake_tools={"sort": 2})
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("curation comparison refused", outcome["run"].stderr)
+            self.assertIn("curated list", outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_curation_refuses_a_failing_first_comm(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                fake_tools={"comm": 1})
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("curation comparison refused", outcome["run"].stderr)
+            self.assertIn("comm -13", outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_curation_refuses_a_failing_second_comm(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                fake_tools={"comm": 2})
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("curation comparison refused", outcome["run"].stderr)
+            self.assertIn("comm -23", outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_curation_refusal_dominates_a_simultaneous_drift(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                fake_tools={"comm": 1}, binary_extra=("zz::uncurated_extra",))
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("curation comparison refused", outcome["run"].stderr)
+            self.assertNotIn("curation drift", outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_curation_refuses_a_whitespace_only_curated_member(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        injected = self.source.replace("DEFAULT_TESTS=(\n", "DEFAULT_TESTS=(\n   \n", 1)
+        self.assertNotEqual(injected, self.source)
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), injected, selector, "pass")
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("curation drift", outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_pipeline_refuses_a_missing_typed_registry(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                omit=("docs/known-limitations.md",))
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("no typed known-issue registry", outcome["run"].stderr)
+    def test_pipeline_refuses_a_missing_registry_with_an_empty_ledger(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                omit=("docs/known-limitations.md",), ledger_rows=[])
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("the 0.7.2 release needs the typed known-issue registry",
+                          outcome["run"].stderr)
+    def test_pipeline_refuses_an_expired_ledger_row(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        listed = json.loads((ROOT / "tests/known-failing.json").read_text(encoding="utf-8"))
+        self.assertTrue(listed["rows"], "the negative twin needs a real row to expire")
+        target = listed["rows"][0]["target"]
+        final = f"# v{target} (fixture: final)\nReleased; no draft marker.\n".encode()
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                extra_files={f"docs/releases/v{target}.md": final})
+            self.assertNotEqual(outcome["run"].returncode, 0)
+            self.assertIn("already released", outcome["run"].stderr)
     def test_a_typed_row_selector_reaches_execution_instead_of_selector_refusal(self):
         typed_name = "attach::inventory::activation::privileged_tests::detailed_sweep_test!"
         for array in ("DEFAULT_TESTS", "ALTERNATIVE_TESTS", "LONG_TESTS", "BTRFS_TESTS",

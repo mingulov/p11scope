@@ -856,6 +856,29 @@ class TestCentralCallWriteEffects(unittest.TestCase):
             self.assertNotIn(("unknown_mem_write", 1), after,
                              "register op recorded a refusal row")
 
+    def test_unknown_write_kills_frame_markers_and_user_type(self):
+        # An unparseable memory write may hit the frame: seed
+        # markers die with it, and the return caller drops its
+        # user-type word. The destination register is popped.
+        made = store_consumer("_OwnedCaller", "r0 = xadd_32(r1)")
+        state = {("seed_marker", -8): True,
+                 ("owned_word", 77, 0x10, 8): ("scalar", 6, 64),
+                 "r0": ("owned", 77, 0),
+                 "r1": ("owned", 77, 0x10),
+                 "r10": ("stack", 0)}
+        after = made.step(1, state)
+        self.assertNotIn(("seed_marker", -8), after,
+                         "unknown write kept seed markers")
+        self.assertNotIn("r0", after,
+                         "unknown write kept its dst reg")
+        made = store_consumer("_ReturnCaller", "xadd_32(r1)")
+        state = {("event_user_type",): ("retained", 0x38, 32),
+                 "r1": ("owned", 77, 0x10),
+                 "r10": ("stack", 0)}
+        after = made.step(1, state)
+        self.assertNotIn(("event_user_type",), after,
+                         "unknown write kept user_type")
+
     def test_unsupported_and_malformed_store_text_kills(self):
         # Twins: memory-shaped but unparseable texts kill every
         # reachable owned row and record the typed row, while a

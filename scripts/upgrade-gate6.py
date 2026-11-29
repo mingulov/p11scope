@@ -5,9 +5,9 @@
 
 Generates v0.7.1 inventory reports with the v0.7.1 binary, reads them with
 this tree's `inventory cbom` (report read) and `inventory diff` (diff), and
-proves the upgrade notes' three breaking items are exactly the differences.
+proves the upgrade notes' breaking items are exactly the differences.
 
-The three breaking items (docs/releases/v0.8.0.md upgrade notes):
+The breaking items (docs/releases/v0.7.2.md upgrade notes):
   B1 departed_use fold: proven-exited callers leave callers[]/edges[]/
      instances[] for per-module departed_use once rendered; new budgets
      counters account the fold. Consumers enumerating those arrays must
@@ -15,10 +15,11 @@ The three breaking items (docs/releases/v0.8.0.md upgrade notes):
   B2 live_joint_feed_absent: object-observations sections v1-v5 gained the
      live_joint_feed_absent status reason, so strict v0.7.1-era validators
      can reject new output.
-  B3 observed-profile v3 new required evidence fields:
-     pid_descendant_gaps_admitted, member_stop_attached,
-     member_stop_unattached under the same schema id; saved v0.7.1
-     profiles fail the new schema file.
+  B3 observed-profile v3 new evidence fields: pid_descendant_gaps_admitted,
+     member_stop_attached, member_stop_unattached and
+     coverage_retired_slots under the same schema id. Not breaking:
+     they stay optional, coupled all-or-none by dependentRequired, so
+     saved v0.7.1 profiles still validate against the new schema file.
 
 Typed checks (exit 0 only if all pass):
   1. Old inventory churn report generates with the v0.7.1 binary (rc 0,
@@ -45,9 +46,10 @@ Typed checks (exit 0 only if all pass):
   4. B2: v0.7.1 object-observations schemas v1-v5 (from tag v0.7.1) do not
      list live_joint_feed_absent in their reason enums; this tree's do;
      new cbom accepts a report carrying that reason and renders it through.
-  5. B3: v0.7.1 observed-profile-v3 schema (from tag) does not require the
-     three fields; this tree's does; new cbom still reads an old-shaped
-     profile and renders its typed profile markers.
+  5. B3: the v0.7.1 observed-profile-v3 schema (from tag) does not name
+     the four new fields; this tree's schema keeps them optional and
+     couples them all-or-none by dependentRequired; new cbom still reads
+     an old-shaped profile and renders its typed profile markers.
 
 Usage:
   python3 -I scripts/upgrade-gate6.py \
@@ -1752,9 +1754,9 @@ def run_gate(args, workdir: Path, result: dict) -> int:
         f"{reader_detail}, expected {expected_render!r}",
     )
 
-    # 4. B3: profile schema requires exactly the three new evidence fields
-    # in the profile-lane then.required and exactly those plus
-    # coverage_retired_slots in the full evidence-required delta.
+    # 4. B3: the profile schema keeps the four new evidence fields
+    # optional: no then.required or evidence-required delta, with the
+    # exact dependentRequired coupling over the four fields.
     try:
         old_prof, new_prof = load_profile_schemas(
             args.old_schema_dir, args.new_schema_dir

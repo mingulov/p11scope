@@ -10,11 +10,15 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Added
 
-- Finished `-o` reports survive destination I/O failures: a
+- Finished `-o` reports survive destination I/O failures: for the
+  buffered reports (inventory, diff, CBOM and diagnostics), a
   document-write failure (a full disk, a quota) saves the complete
-  in-memory bytes straight to the recovery dir, and a sync,
-  handover or rename failure retries the commit once, then saves the
-  finished capture there. The recovery dir is per-user
+  in-memory bytes straight to the recovery dir; for every report, a
+  sync, handover or rename failure retries the commit once, then
+  saves the finished capture there. Streamed profile and metrics
+  reports save there only on that commit failure; on a write-time
+  failure they fall back to the stdout rescue instead. The recovery
+  dir is per-user
   (`/var/tmp/p11scope-recovered-<euid>/`, created `0700`
   owner-only), so one user's fallback never blocks another's; when
   the base name is occupied by a foreign object, the save falls
@@ -159,7 +163,8 @@ versioned separately and are opaque, exact dispatch keys.
   a retire after the module's last window closed folds into the last
   one past the cap and counts in the record's `coverage_retired_folded`.
 - In inventory documents, recovered scoped activations report as typed
-  top-level `notes[]` rows (`activation_deferred`, `activation_unsettled`)
+  top-level `notes[]` rows (`activation_deferred`, `activation_unsettled`,
+  `member_demoted`, `fold_deferred_oversized`)
   instead of gaps; `notes_suppressed` counts notes dropped past the shared
   `--max-gaps` bound. Notes never count toward PARTIAL.
 - In inventory documents, departed native retention is accounted under
@@ -180,11 +185,11 @@ versioned separately and are opaque, exact dispatch keys.
   `skipped[].reason` values changed names (`process exited mid-flight`,
   `scan budget exhausted` and `no unique attached loader context`, all
   formerly `discovery unavailable` at their sites). The same vocabulary adds
-  ten reasons: two learned-table, three learned-note, one work-ceiling, two
-  pause-arm, one first-map-stop and the counting-coverage retirement.
+  ten new values: `capture discovery work ceiling reached; the interval's remaining work was deferred to the next interval`, `table learning reached its 32-module per-capture cap; further provider tables were not learned`, `a learned provider's tables lost their pinned identity; its calls were not observed`, `a learned loader note never joined a planned row; its file is listed unattached`, `a learned note key names more than one live file; the note is listed without file details`, `no live pin remains for a learned note key; the note is listed without file details`, `counting probes were retired mid-capture; calls in the retire window were not observed`, `the pause arm failed before the first epoch; the owned child ran without pause protection`, `the release after a failed pause arm could not be proven; the owned child may have waited stopped` and `the run first-map stop was unavailable; descendants ran without first-map protection`.
   `unobserved_windows` gains the `coverage_retired` reason. Consumers that
   match reason strings or pin the v0.7.1 reason vocabulary must update;
-  `discovery unavailable` itself stays for other sites.
+  `discovery unavailable` itself stays for other sites. Pin the 0.7.2
+  schema files; do not extend the v0.7.1 enum by hand.
 - The `pid_descendant_gaps` text now splits short-lived process gaps
   into seen-after-start and never-seen counts (`N short-lived process gaps (A seen after start, B never seen)`), backed by the
   new `pid_descendant_gaps_admitted`, `member_stop_attached` and
@@ -249,6 +254,16 @@ versioned separately and are opaque, exact dispatch keys.
   (`p11scope <semver> (full)`, or what a limited build cannot do),
   so the operator can tell which build they have; scripts must parse
   only the `p11scope <semver>` prefix.
+- With `--key-operations`, a Joint overload finish now exits 0 with a
+  typed cause and counted gaps when calls were observed (v0.7.1
+  exited nonzero).
+- When the return-value table exhausts, profile and metrics publish
+  endpoint-exact rows with `evidence.counter_collection.rv_lower_bound: true`
+  (per-return-value counts are a lower bound) and read PARTIAL with a
+  counter gap.
+- After a `--duration` end, the first Ctrl-C during the post-output
+  detach wait is counted and the report's exit code stands (v0.7.1
+  exited 128+signal); a further stop still exits 128+signal.
 
 ### Fixed
 
@@ -506,6 +521,7 @@ Known issues in 0.7.2 (details in [Known limitations in 0.7.2](docs/known-limita
 - [KI-34](docs/known-limitations.md#ki-34): a clean process exit can leave a counted discovery truncation.
 - [KI-35](docs/known-limitations.md#ki-35): Firefox without a PKCS#11 module can read PARTIAL under `run`.
 - [KI-36](docs/known-limitations.md#ki-36): a stop can drop the last inventory calls without counting them.
+- [KI-37](docs/known-limitations.md#ki-37): `inventory diff` marks every user of a module changed when one caller folds.
 
 Other limits retained from earlier releases include:
 

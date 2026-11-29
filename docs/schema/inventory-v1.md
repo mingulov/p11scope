@@ -4,6 +4,9 @@
 
 Answers "which module is used by whom" for one scope (`--pid`, `--cgroup`, or
 `--system`) over one snapshot pass or a `--duration` observation window.
+The companion `inventory-v1.schema.json` in this directory is
+non-normative: it is hand-maintained from this document for the upgrade
+gates and may lag it; this prose is the contract.
 Emitted by `p11scope inventory [--json | -o <out.json>]`.
 
 Consumers must dispatch on the exact `schema` string

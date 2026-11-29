@@ -2439,6 +2439,9 @@ changing capture behavior, it joins the table above and the `--help` list.
   (exit 0) unless the `/proc` listing itself fails.
 - `2` — a CLI usage error (unknown flag, missing value, mutually exclusive
   options, removed subcommand).
+- `130` — a second Ctrl-C abandoned observer cleanup, so `run`, `profile`,
+  `metrics` and `trace` exit without finishing it. `inventory` instead
+  exits `128+signal` on a further stop signal during the detach wait.
 
 ## Inventory diagnostics
 

@@ -33,7 +33,7 @@ Readiness bounds are disclosed harness parameters, never a cold-start SLA.
 ## Known limitations in 0.7.2
 
 <!-- p11scope-known-issues-v1
-{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":false},{"id":"KI-02","test":false},{"id":"KI-03","test":false},{"id":"KI-04","test":false},{"id":"KI-05","test":false},{"id":"KI-06","test":false},{"id":"KI-07","test":false},{"id":"KI-08","test":false},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":false},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false}]}
+{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":false},{"id":"KI-02","test":false},{"id":"KI-03","test":false},{"id":"KI-04","test":false},{"id":"KI-05","test":false},{"id":"KI-06","test":false},{"id":"KI-07","test":false},{"id":"KI-08","test":false},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":false},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false}]}
 -->
 
 The following limits are current for v0.7.2. Each entry says what you
@@ -254,10 +254,14 @@ Found in code review, not reproduced live. Export records match their
 process by pid only, so after pid reuse a late record can be credited
 to the wrong generation. Refusal marks no longer carry over: since
 0.7.2 a retiring view prunes its refusal marks, so a reused numeric id
-cannot contradict its successor's filings.
+cannot contradict its successor's filings. Also since 0.7.2, gap
+counting (a newcomer's gap closes at its exit, prune or finish sweep)
+never reuses an id whose generation still has a committed carried
+row.
 
 Since: the pid-only match behaves the same in v0.7.1; refusal-mark
-pruning is new in 0.7.2. Planned fix: 0.8.0 for the attribution half.
+pruning and carried-row id holding are new in 0.7.2. Planned fix: 0.8.0
+for the attribution half.
 
 <a id="ki-21"></a>
 ### KI-21: Calls completed just before stop can be missing on a very busy host
@@ -366,7 +370,8 @@ Since: new in v0.7.2. Planned fix: 0.8.0.
 A `run` capture can show zero calls when its provider file is replaced
 or touched while the observer attaches: the file-changed retry stages
 an identity the next scan has already moved past, so the file is
-rejected as changed and the provider never attaches. Zero-call outcomes
+rejected as changed and the provider never attaches. (Measured shape:
+continuous replacement during attach.) Zero-call outcomes
 occurred on v0.7.1 as well: 16 of 60 attached there against 31 of 60 on
 the measured v0.7.2 tip (same session, N=60 per arm), with longer stop
 holds at the tip.
@@ -425,6 +430,17 @@ abandoning the finish.
 
 Since: the inventory half behaves the same in v0.7.1; key-ops stop-loss
 counting is new in 0.7.2. Planned fix: 0.8.0 for the inventory half.
+
+<a id="ki-37"></a>
+### KI-37: `inventory diff` marks every user of a module changed when one caller folds
+
+When one application sharing a provider folds into that module's
+`departed_use` aggregate, the module-level aggregate changes, so
+`inventory diff` marks every application sharing the module as
+changed — not only the folded one. Read the module's `departed_use`
+rows to see which callers actually folded.
+
+Since: new with the departed-caller fold in v0.7.2. Planned fix: 0.8.0.
 
 
 ## Known limitations in 0.7.0

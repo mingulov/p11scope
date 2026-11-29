@@ -10519,7 +10519,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "- Finished `-o` reports survive destination I/O failures: a document-write failure (a full disk, a quota) saves the complete in-memory bytes straight to the recovery dir, and a sync, handover or rename failure retries the commit once, then saves the finished capture there. The recovery dir is per-user (`/var/tmp/p11scope-recovered-<euid>/`, created `0700` owner-only), so one user's fallback never blocks another's; when the base name is occupied by a foreign object, the save falls back to a fresh unique sibling with one warning naming both. Files are `0600` `p11scope-<yyyymmddThhmmssZ>-<pid>.<ext>`, with one stderr line naming the `-o` error and the saved path; the command exits 1 because the requested `-o` does not exist. When the recovery save fails too, one stderr line carries both errors with `capture lost` and the command exits 1. Before the capture, one advisory stderr line warns when the destination filesystem holds less than 1 MiB (`may not fit`); the capture still starts. Final-name security refusals still keep the temp beside the destination without a fallback.",
+            "- Finished `-o` reports survive destination I/O failures: for the buffered reports (inventory, diff, CBOM and diagnostics), a document-write failure (a full disk, a quota) saves the complete in-memory bytes straight to the recovery dir; for every report, a sync, handover or rename failure retries the commit once, then saves the finished capture there. Streamed profile and metrics reports save there only on that commit failure; on a write-time failure they fall back to the stdout rescue instead. The recovery dir is per-user (`/var/tmp/p11scope-recovered-<euid>/`, created `0700` owner-only), so one user's fallback never blocks another's; when the base name is occupied by a foreign object, the save falls back to a fresh unique sibling with one warning naming both. Files are `0600` `p11scope-<yyyymmddThhmmssZ>-<pid>.<ext>`, with one stderr line naming the `-o` error and the saved path; the command exits 1 because the requested `-o` does not exist. When the recovery save fails too, one stderr line carries both errors with `capture lost` and the command exits 1. Before the capture, one advisory stderr line warns when the destination filesystem holds less than 1 MiB (`may not fit`); the capture still starts. Final-name security refusals still keep the temp beside the destination without a fallback.",
         ],
         evidence: "0.7.2 Added contract claims",
     },
@@ -10924,6 +10924,51 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "8d3eee680 --version flavour bullet",
     },
+    // CHANGELOG.md:257-259 [bullet]
+    KeyopsUnitRow {
+        id: "cl-changed#u26",
+        class: "F",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Changed",
+        end: Some("### Fixed"),
+        shape_is_table: false,
+        index: 26,
+        parts: &[
+            "- With `--key-operations`, a Joint overload finish now exits 0 with a typed cause and counted gaps when calls were observed (v0.7.1 exited nonzero).",
+        ],
+        evidence: "3c595e333 Joint overload degrade",
+    },
+    // CHANGELOG.md:260-263 [bullet]
+    KeyopsUnitRow {
+        id: "cl-changed#u27",
+        class: "F",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Changed",
+        end: Some("### Fixed"),
+        shape_is_table: false,
+        index: 27,
+        parts: &[
+            "- When the return-value table exhausts, profile and metrics publish endpoint-exact rows with `evidence.counter_collection.rv_lower_bound: true` (per-return-value counts are a lower bound) and read PARTIAL with a counter gap.",
+        ],
+        evidence: "681065503 RV lower bound",
+    },
+    // CHANGELOG.md:264-266 [bullet]
+    KeyopsUnitRow {
+        id: "cl-changed#u28",
+        class: "F",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Changed",
+        end: Some("### Fixed"),
+        shape_is_table: false,
+        index: 28,
+        parts: &[
+            "- After a `--duration` end, the first Ctrl-C during the post-output detach wait is counted and the report's exit code stands (v0.7.1 exited 128+signal); a further stop still exits 128+signal.",
+        ],
+        evidence: "66f732dc2 first detach signal keeps report code",
+    },
     // CHANGELOG.md:161-164 [bullet]
     KeyopsUnitRow {
         id: "cl-changed#u07",
@@ -10935,7 +10980,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 7,
         parts: &[
-            "- In inventory documents, recovered scoped activations report as typed top-level `notes[]` rows (`activation_deferred`, `activation_unsettled`) instead of gaps; `notes_suppressed` counts notes dropped past the shared `--max-gaps` bound. Notes never count toward PARTIAL.",
+            "- In inventory documents, recovered scoped activations report as typed top-level `notes[]` rows (`activation_deferred`, `activation_unsettled`, `member_demoted`, `fold_deferred_oversized`) instead of gaps; `notes_suppressed` counts notes dropped past the shared `--max-gaps` bound. Notes never count toward PARTIAL.",
         ],
         evidence: "5700130bb typed notes[] rows (kind named fix1)",
     },
@@ -10995,7 +11040,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 12,
         parts: &[
-            "- JSON-consumer note: in profile and metrics documents, three `skipped[].reason` values changed names (`process exited mid-flight`, `scan budget exhausted` and `no unique attached loader context`, all formerly `discovery unavailable` at their sites). The same vocabulary adds ten reasons: two learned-table, three learned-note, one work-ceiling, two pause-arm, one first-map-stop and the counting-coverage retirement. `unobserved_windows` gains the `coverage_retired` reason. Consumers that match reason strings or pin the v0.7.1 reason vocabulary must update; `discovery unavailable` itself stays for other sites.",
+            "- JSON-consumer note: in profile and metrics documents, three `skipped[].reason` values changed names (`process exited mid-flight`, `scan budget exhausted` and `no unique attached loader context`, all formerly `discovery unavailable` at their sites). The same vocabulary adds ten new values: `capture discovery work ceiling reached; the interval's remaining work was deferred to the next interval`, `table learning reached its 32-module per-capture cap; further provider tables were not learned`, `a learned provider's tables lost their pinned identity; its calls were not observed`, `a learned loader note never joined a planned row; its file is listed unattached`, `a learned note key names more than one live file; the note is listed without file details`, `no live pin remains for a learned note key; the note is listed without file details`, `counting probes were retired mid-capture; calls in the retire window were not observed`, `the pause arm failed before the first epoch; the owned child ran without pause protection`, `the release after a failed pause arm could not be proven; the owned child may have waited stopped` and `the run first-map stop was unavailable; descendants ran without first-map protection`. `unobserved_windows` gains the `coverage_retired` reason. Consumers that match reason strings or pin the v0.7.1 reason vocabulary must update; `discovery unavailable` itself stays for other sites. Pin the 0.7.2 schema files; do not extend the v0.7.1 enum by hand.",
         ],
         evidence: "151320dfc renames + 13-string profile/metrics reason enum (set-diffed v0.7.1..c12)",
     },
@@ -12210,6 +12255,21 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 KI index",
     },
+    // CHANGELOG.md:524-524 [bullet]
+    KeyopsUnitRow {
+        id: "cl-index#u44",
+        class: "K",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Known limitations",
+        end: Some("### Qualification of this release"),
+        shape_is_table: false,
+        index: 36,
+        parts: &[
+            "- [KI-37](docs/known-limitations.md#ki-37): `inventory diff` marks every user of a module changed when one caller folds.",
+        ],
+        evidence: "0.7.2 KI index",
+    },
     // CHANGELOG.md:312-312 [para]
     KeyopsUnitRow {
         id: "cl-index#u34",
@@ -12219,7 +12279,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 36,
+        index: 37,
         parts: &["Other limits retained from earlier releases include:"],
         evidence: "0.7.2 KI index",
     },
@@ -12232,7 +12292,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 37,
+        index: 38,
         parts: &["- `run` member stops can still surface one `EINTR`."],
         evidence: "0.7.2 KI index",
     },
@@ -12245,7 +12305,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 38,
+        index: 39,
         parts: &["- Unproven mid-scan exits still file skips while call counts stay exact."],
         evidence: "0.7.2 KI index",
     },
@@ -12258,7 +12318,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 39,
+        index: 40,
         parts: &[
             "- A mid-load plan rebuild can still lose first calls in its replace window; disclosing that window is planned for 0.8.0.",
         ],
@@ -12273,7 +12333,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 40,
+        index: 41,
         parts: &["- Stub-pool provider manifests still cover one getter-call order."],
         evidence: "0.7.2 KI index",
     },
@@ -12286,7 +12346,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 41,
+        index: 42,
         parts: &["- Silent stderr diagnostics in three cases remain planned for 0.9."],
         evidence: "0.7.2 KI index",
     },
@@ -12299,7 +12359,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 42,
+        index: 43,
         parts: &[
             "- Exact per-call rows above 6,250 key operations/s need the independent event reader, now planned for 0.9 (was 0.8.0).",
         ],
@@ -12314,7 +12374,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 43,
+        index: 44,
         parts: &[
             "- The live `--key-sizes` sentinel canary covers LP64 only; see the assurance limit in the [known limitations](docs/known-limitations.md#key-sizes-canary-lp64-only).",
         ],
@@ -12604,7 +12664,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 12,
         parts: &[
-            "- `-o` reports survive destination I/O failures: the finished bytes are saved in the per-user recovery directory when the requested output cannot be committed.",
+            "- `-o` reports survive destination I/O failures: inventory, diff, CBOM and diagnostics reports save their finished bytes to the per-user recovery directory; streamed profile and metrics reports save there on commit failure and otherwise fall back to stdout.",
         ],
         evidence: "What's-new claim bullets",
     },
@@ -13389,6 +13449,21 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "release-notes KI index",
     },
+    // docs/releases/v0.7.2.md:82-82 [bullet]
+    KeyopsUnitRow {
+        id: "notes-index#u35",
+        class: "K",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        end: Some("Upgrade notes:"),
+        shape_is_table: false,
+        index: 35,
+        parts: &[
+            "- [KI-37](../known-limitations.md#ki-37): `inventory diff` marks every user of a module changed when one caller folds.",
+        ],
+        evidence: "release-notes KI index",
+    },
     // docs/releases/v0.7.2.md:84-84 [para]
     KeyopsUnitRow {
         id: "notes-upgrade#u00",
@@ -13593,9 +13668,39 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 17,
         parts: &[
-            "- Under constant provider-file churn, this release attaches to a changing provider more often than v0.7.1, but the target's stop pauses are longer (see KI-31 for the replace-while-attaching shape).",
+            "- Under constant provider-file churn (continuous replacement during attach), this release attaches to a changing provider more often than v0.7.1, but the target's stop pauses are longer (see KI-31 for the replace-while-attaching shape).",
         ],
         evidence: "cb3d18eca generation-pin rotation (c12 port of 9b3a31a6e); A/B 31/60 vs 16/60 per controller-answers 11-27 04:14; owner kept line",
+    },
+    // docs/releases/v0.7.2.md:104-104 [bullet]
+    KeyopsUnitRow {
+        id: "notes-upgrade#u18",
+        class: "S",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Upgrade notes:",
+        end: Some("Install:"),
+        shape_is_table: false,
+        index: 18,
+        parts: &[
+            "- JSON consumers: profile and metrics documents can carry `evidence.counter_collection.rv_lower_bound: true` when per-return-value counts are a lower bound past the RV-table bound.",
+        ],
+        evidence: "681065503 RV lower bound",
+    },
+    // docs/releases/v0.7.2.md:105-105 [bullet]
+    KeyopsUnitRow {
+        id: "notes-upgrade#u19",
+        class: "S",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Upgrade notes:",
+        end: Some("Install:"),
+        shape_is_table: false,
+        index: 19,
+        parts: &[
+            "- Exit codes: after a `--duration` end, the first Ctrl-C during the detach wait no longer exits 128+signal; the report's code stands.",
+        ],
+        evidence: "66f732dc2 first detach signal keeps report code",
     },
     // docs/releases/v0.7.2.md:93-93 [bullet]
     KeyopsUnitRow {
@@ -13638,7 +13743,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 4,
         parts: &[
-            "- JSON consumers: in inventory documents, recovered scoped activations report as typed top-level `notes[]` rows (`activation_deferred`, `activation_unsettled`) instead of gaps; `notes_suppressed` counts notes dropped past the shared `--max-gaps` bound. Notes never count toward PARTIAL.",
+            "- JSON consumers: in inventory documents, recovered scoped activations report as typed top-level `notes[]` rows (`activation_deferred`, `activation_unsettled`, `member_demoted`, `fold_deferred_oversized`) instead of gaps; `notes_suppressed` counts notes dropped past the shared `--max-gaps` bound. Notes never count toward PARTIAL.",
         ],
         evidence: "5700130bb typed notes[] rows (kind named fix1)",
     },
@@ -13653,7 +13758,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 12,
         parts: &[
-            "- JSON consumers: in profile and metrics documents, three `skipped[].reason` values changed names (`process exited mid-flight`, `scan budget exhausted` and `no unique attached loader context`, all formerly `discovery unavailable` at their sites). The same vocabulary adds ten reasons: two learned-table, three learned-note, one work-ceiling, two pause-arm, one first-map-stop and the counting-coverage retirement. `unobserved_windows` gains the `coverage_retired` reason. Consumers that match reason strings or pin the v0.7.1 reason vocabulary must update.",
+            "- JSON consumers: in profile and metrics documents, three `skipped[].reason` values changed names (`process exited mid-flight`, `scan budget exhausted` and `no unique attached loader context`, all formerly `discovery unavailable` at their sites). The same vocabulary adds ten new values: `capture discovery work ceiling reached; the interval's remaining work was deferred to the next interval`, `table learning reached its 32-module per-capture cap; further provider tables were not learned`, `a learned provider's tables lost their pinned identity; its calls were not observed`, `a learned loader note never joined a planned row; its file is listed unattached`, `a learned note key names more than one live file; the note is listed without file details`, `no live pin remains for a learned note key; the note is listed without file details`, `counting probes were retired mid-capture; calls in the retire window were not observed`, `the pause arm failed before the first epoch; the owned child ran without pause protection`, `the release after a failed pause arm could not be proven; the owned child may have waited stopped` and `the run first-map stop was unavailable; descendants ran without first-map protection`. `unobserved_windows` gains the `coverage_retired` reason. Consumers that match reason strings or pin the v0.7.1 reason vocabulary must update. Pin the 0.7.2 schema files; do not extend the v0.7.1 enum by hand.",
         ],
         evidence: "151320dfc renames + 13-string profile/metrics reason enum (set-diffed v0.7.1..c12)",
     },
@@ -13709,7 +13814,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "<!-- p11scope-known-issues-v1 {\"schema\":\"p11scope/known-issues/v1\",\"issues\":[{\"id\":\"KI-01\",\"test\":false},{\"id\":\"KI-02\",\"test\":false},{\"id\":\"KI-03\",\"test\":false},{\"id\":\"KI-04\",\"test\":false},{\"id\":\"KI-05\",\"test\":false},{\"id\":\"KI-06\",\"test\":false},{\"id\":\"KI-07\",\"test\":false},{\"id\":\"KI-08\",\"test\":false},{\"id\":\"KI-09\",\"test\":false},{\"id\":\"KI-11\",\"test\":false},{\"id\":\"KI-12\",\"test\":false},{\"id\":\"KI-13\",\"test\":false},{\"id\":\"KI-14\",\"test\":false},{\"id\":\"KI-15\",\"test\":false},{\"id\":\"KI-16\",\"test\":false},{\"id\":\"KI-17\",\"test\":false},{\"id\":\"KI-18\",\"test\":false},{\"id\":\"KI-19\",\"test\":false},{\"id\":\"KI-20\",\"test\":false},{\"id\":\"KI-21\",\"test\":false},{\"id\":\"KI-22\",\"test\":false},{\"id\":\"KI-23\",\"test\":false},{\"id\":\"KI-24\",\"test\":false},{\"id\":\"KI-25\",\"test\":true},{\"id\":\"KI-26\",\"test\":false},{\"id\":\"KI-27\",\"test\":false},{\"id\":\"KI-28\",\"test\":false},{\"id\":\"KI-30\",\"test\":false},{\"id\":\"KI-31\",\"test\":false},{\"id\":\"KI-32\",\"test\":false},{\"id\":\"KI-33\",\"test\":false},{\"id\":\"KI-34\",\"test\":false},{\"id\":\"KI-35\",\"test\":false},{\"id\":\"KI-36\",\"test\":false}]} -->",
+            "<!-- p11scope-known-issues-v1 {\"schema\":\"p11scope/known-issues/v1\",\"issues\":[{\"id\":\"KI-01\",\"test\":false},{\"id\":\"KI-02\",\"test\":false},{\"id\":\"KI-03\",\"test\":false},{\"id\":\"KI-04\",\"test\":false},{\"id\":\"KI-05\",\"test\":false},{\"id\":\"KI-06\",\"test\":false},{\"id\":\"KI-07\",\"test\":false},{\"id\":\"KI-08\",\"test\":false},{\"id\":\"KI-09\",\"test\":false},{\"id\":\"KI-11\",\"test\":false},{\"id\":\"KI-12\",\"test\":false},{\"id\":\"KI-13\",\"test\":false},{\"id\":\"KI-14\",\"test\":false},{\"id\":\"KI-15\",\"test\":false},{\"id\":\"KI-16\",\"test\":false},{\"id\":\"KI-17\",\"test\":false},{\"id\":\"KI-18\",\"test\":false},{\"id\":\"KI-19\",\"test\":false},{\"id\":\"KI-20\",\"test\":false},{\"id\":\"KI-21\",\"test\":false},{\"id\":\"KI-22\",\"test\":false},{\"id\":\"KI-23\",\"test\":false},{\"id\":\"KI-24\",\"test\":false},{\"id\":\"KI-25\",\"test\":true},{\"id\":\"KI-26\",\"test\":false},{\"id\":\"KI-27\",\"test\":false},{\"id\":\"KI-28\",\"test\":false},{\"id\":\"KI-30\",\"test\":false},{\"id\":\"KI-31\",\"test\":false},{\"id\":\"KI-32\",\"test\":false},{\"id\":\"KI-33\",\"test\":false},{\"id\":\"KI-34\",\"test\":false},{\"id\":\"KI-35\",\"test\":false},{\"id\":\"KI-36\",\"test\":false},{\"id\":\"KI-37\",\"test\":false}]} -->",
         ],
         evidence: "KI registry block",
     },
@@ -13925,7 +14030,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-36\"></a>",
-        end: Some("## Known limitations in 0.7.0"),
+        end: Some("<a id=\"ki-37\"></a>"),
         shape_is_table: false,
         index: 0,
         parts: &["<a id=\"ki-36\"></a>"],
@@ -13938,7 +14043,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-36\"></a>",
-        end: Some("## Known limitations in 0.7.0"),
+        end: Some("<a id=\"ki-37\"></a>"),
         shape_is_table: false,
         index: 1,
         parts: &["### KI-36: A stop can drop the last inventory calls without counting them"],
@@ -13951,7 +14056,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-36\"></a>",
-        end: Some("## Known limitations in 0.7.0"),
+        end: Some("<a id=\"ki-37\"></a>"),
         shape_is_table: false,
         index: 2,
         parts: &[
@@ -13966,13 +14071,69 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-36\"></a>",
-        end: Some("## Known limitations in 0.7.0"),
+        end: Some("<a id=\"ki-37\"></a>"),
         shape_is_table: false,
         index: 3,
         parts: &[
             "Since: the inventory half behaves the same in v0.7.1; key-ops stop-loss counting is new in 0.7.2. Planned fix: 0.8.0 for the inventory half.",
         ],
         evidence: "99eecc392 stop-loss counted (KI-36 fix1 rewrite)",
+    },
+    // docs/known-limitations.md:434-434 [anchor]
+    KeyopsUnitRow {
+        id: "kl-ki37#u00",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-37\"></a>",
+        end: Some("## Known limitations in 0.7.0"),
+        shape_is_table: false,
+        index: 0,
+        parts: &["<a id=\"ki-37\"></a>"],
+        evidence: "KI-37 diff fan-out",
+    },
+    // docs/known-limitations.md:435-435 [head]
+    KeyopsUnitRow {
+        id: "kl-ki37#u01",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-37\"></a>",
+        end: Some("## Known limitations in 0.7.0"),
+        shape_is_table: false,
+        index: 1,
+        parts: &[
+            "### KI-37: `inventory diff` marks every user of a module changed when one caller folds",
+        ],
+        evidence: "KI-37 diff fan-out",
+    },
+    // docs/known-limitations.md:437-441 [para]
+    KeyopsUnitRow {
+        id: "kl-ki37#u02",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-37\"></a>",
+        end: Some("## Known limitations in 0.7.0"),
+        shape_is_table: false,
+        index: 2,
+        parts: &[
+            "When one application sharing a provider folds into that module's `departed_use` aggregate, the module-level aggregate changes, so `inventory diff` marks every application sharing the module as changed — not only the folded one. Read the module's `departed_use` rows to see which callers actually folded.",
+        ],
+        evidence: "e0a3a0293 departed_module_fact fan-out",
+    },
+    // docs/known-limitations.md:443-443 [para]
+    KeyopsUnitRow {
+        id: "kl-ki37#u03",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-37\"></a>",
+        end: Some("## Known limitations in 0.7.0"),
+        shape_is_table: false,
+        index: 3,
+        parts: &["Since: new with the departed-caller fold in v0.7.2. Planned fix: 0.8.0."],
+        evidence: "KI-37 diff fan-out",
     },
     // docs/known-limitations.md:327-327 [anchor]
     KeyopsUnitRow {
@@ -14121,7 +14282,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 2,
         parts: &[
-            "A `run` capture can show zero calls when its provider file is replaced or touched while the observer attaches: the file-changed retry stages an identity the next scan has already moved past, so the file is rejected as changed and the provider never attaches. Zero-call outcomes occurred on v0.7.1 as well: 16 of 60 attached there against 31 of 60 on the measured v0.7.2 tip (same session, N=60 per arm), with longer stop holds at the tip.",
+            "A `run` capture can show zero calls when its provider file is replaced or touched while the observer attaches: the file-changed retry stages an identity the next scan has already moved past, so the file is rejected as changed and the provider never attaches. (Measured shape: continuous replacement during attach.) Zero-call outcomes occurred on v0.7.1 as well: 16 of 60 attached there against 31 of 60 on the measured v0.7.2 tip (same session, N=60 per arm), with longer stop holds at the tip.",
         ],
         evidence: "KI-31 churn-attach zero calls",
     },

@@ -367,24 +367,56 @@ def write_failing_tool_fake(fakebin, tool, fail_on):
     script.chmod(0o755)
 
 
-def write_match_failing_tool_fake(fakebin, tool, pattern):
-    """A PATH-shadow `tool` that fails with rc 2 when argv contains `pattern`.
+def write_match_failing_tool_fake(fakebin, tool, pattern, stdout_text=None, rc=2):
+    """A PATH-shadow `tool` that misbehaves when argv contains `pattern`.
 
     All other invocations pass through to the real tool, so one twin
-    can fail exactly the membership search for one member however many
-    other searches run. Exit code 2 is the true grep-error shape.
+    can fail exactly one shaped call however many other calls run. By
+    default the fake exits 2 silently (the true tool-error shape); pass
+    `stdout_text` and `rc` to emit malformed output with any status.
     """
     real = shutil.which(tool)
     if real is None:
         raise AssertionError(f"no real {tool} on PATH to pass through to")
     script = fakebin / tool
+    emit = f'    printf "%s\\n" {shlex.quote(stdout_text)}\n' if stdout_text is not None else ""
     script.write_text(
         "#!/bin/sh\n"
         f'case "$*" in *{shlex.quote(pattern)}*)\n'
         f'    echo "fake {tool}: injected failure matching {shlex.quote(pattern)}" >&2\n'
-        "    exit 2;;\n"
+        f"{emit}"
+        f"    exit {rc};;\n"
         "esac\n"
         f"exec {shlex.quote(real)} \"$@\"\n", encoding="utf-8")
+    script.chmod(0o755)
+
+
+def install_match_fakes(fakebin, match_fake_tools):
+    """Install match fakes; each value is a pattern or (pattern, stdout, rc)."""
+    for tool, spec in dict(match_fake_tools or {}).items():
+        if isinstance(spec, str):
+            write_match_failing_tool_fake(fakebin, tool, spec)
+        else:
+            pattern, stdout_text, rc = spec
+            write_match_failing_tool_fake(fakebin, tool, pattern, stdout_text, rc)
+
+
+def write_truncating_find_fake(fakebin):
+    """A PATH-shadow `find` emitting one real result, then failing.
+
+    Models a partial scan: the truncated output looks plausible, but
+    the nonzero status proves it is incomplete. Callers must refuse on
+    the status, never verify the partial output.
+    """
+    real = shutil.which("find")
+    if real is None:
+        raise AssertionError("no real find on PATH to pass through to")
+    script = fakebin / "find"
+    script.write_text(
+        "#!/bin/sh\n"
+        f'"{real}" "$@" 2>/dev/null | head -n 1\n'
+        'echo "fake find: truncated scan" >&2\n'
+        "exit 1\n", encoding="utf-8")
     script.chmod(0o755)
 
 
@@ -398,8 +430,7 @@ def run_privileged_runner_with_fake_binary(temp, runner_source, selector, mode, 
     write_fake_privileged_libtest(libtest, runner_source, extra=binary_extra, missing=binary_missing)
     for tool, fail_on in dict(fake_tools or {}).items():
         write_failing_tool_fake(fakebin, tool, fail_on)
-    for tool, pattern in dict(match_fake_tools or {}).items():
-        write_match_failing_tool_fake(fakebin, tool, pattern)
+    install_match_fakes(fakebin, match_fake_tools)
     outdir = temp / "runner-out"
     typed_output = temp / "typed-results.json"
     env = dict(os.environ)
@@ -432,7 +463,8 @@ _IGNORED = importlib.util.module_from_spec(_IGNORED_SPEC)
 _IGNORED_SPEC.loader.exec_module(_IGNORED)
 
 
-def run_list_integration_with_fake_binaries(temp, runner_source, match_fake_tools=None):
+def run_list_integration_with_fake_binaries(temp, runner_source, match_fake_tools=None,
+                                             truncate_find=False):
     root = temp / "mirror-root"
     script = root / "scripts/run-privileged-lib-tests.sh"
     script.parent.mkdir(parents=True, exist_ok=True)
@@ -440,8 +472,9 @@ def run_list_integration_with_fake_binaries(temp, runner_source, match_fake_tool
     script.chmod(0o755)
     fakebin = temp / "fakebin"
     fakebin.mkdir(exist_ok=True)
-    for tool, pattern in dict(match_fake_tools or {}).items():
-        write_match_failing_tool_fake(fakebin, tool, pattern)
+    install_match_fakes(fakebin, match_fake_tools)
+    if truncate_find:
+        write_truncating_find_fake(fakebin)
     deps = temp / "deps"
     deps.mkdir(exist_ok=True)
     by_stem = {}
@@ -466,8 +499,7 @@ def run_list_with_fake_binary(temp, runner_source, fake_tools=None,
                                   missing=binary_missing)
     for tool, fail_on in dict(fake_tools or {}).items():
         write_failing_tool_fake(fakebin, tool, fail_on)
-    for tool, pattern in dict(match_fake_tools or {}).items():
-        write_match_failing_tool_fake(fakebin, tool, pattern)
+    install_match_fakes(fakebin, match_fake_tools)
     env = dict(os.environ)
     env["PATH"] = str(fakebin) + os.pathsep + env.get("PATH", "")
     result = subprocess.run(["bash", str(script), "--list", *list_args, str(libtest)],
@@ -1974,6 +2006,53 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
         self.assertIsNone(
             re.search(r"(?m)^\s*wide=1\b", text),
             "wide mode reconnected: re-classify check_wide_curation")
+        # Allowed status/stderr suppressions. Every `|| true`,
+        # `2>/dev/null` and `set +e` line must match a row: a new
+        # suppression fails this test until it is classified here with
+        # its rationale. There are no `set +e` rows by design.
+        suppressions = (
+            ("grep -F 'P11SCOPE_CELL_BRANCH='", "branch annotation only; "
+             "verdict comes from rc and the result line"),
+            ("command grep '^test result:'", "unparseable log fails the "
+             "strict result checks, never passes"),
+            ('grep -cxF -- "$name" || true', "unreachable wide count; "
+             "expires with the wide row above"),
+            ("grep '^# opt-in: '", "stderr annotation; statement status unused"),
+            ("command grep -c 'test result:'", "count compared to exactly 1 "
+             "inside the strict conjunction"),
+            ("head -c 300 || true", "evidence excerpt after verdict decided"),
+            ('"$probe_list.err" 2>/dev/null', "best-effort detail relay; "
+             "verdict comes from the captured status"),
+            ('--list --ignored --format terse 2>/dev/null', "libtest binary "
+             "stderr suppressed; rc propagates via pipefail to checked callers"),
+            ('"$BTRFS_TEARDOWN_MNT" 2>/dev/null; then', "teardown probe; "
+             "rc branched into a warning, never a pass"),
+            ("ulimit -n 65536 2>/dev/null", "preflight probe; rc branched"),
+            ('-o "$tmpdir/m32-probe" 2>/dev/null', "preflight probe; rc branched"),
+            ("ctypes.CDLL('libp11-kit.so.0')\" 2>/dev/null", "preflight probe; "
+             "rc branched"),
+            ('truncate -s 8M "$probe_img" 2>/dev/null', "preflight probe; "
+             "rc branched"),
+            ('umount "$probe_mnt" 2>/dev/null || umount -l', "probe-mount "
+             "cleanup fallback; double failure exits via the ERR trap"),
+        )
+        for anchor, _rationale in suppressions:
+            self.assertTrue(anchor in text, f"stale suppression row: {anchor!r}")
+        pending_suppression = []
+        for lineno, line in enumerate(text.splitlines(), 1):
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if not re.search(r"set \+e|\|\| true|2>/dev/null", line):
+                continue
+            if not any(anchor in line for anchor, _rationale in suppressions):
+                pending_suppression.append(f"{lineno}: {stripped[:100]}")
+        shown_suppression = "\n".join(pending_suppression[:10])
+        if len(pending_suppression) > 10:
+            shown_suppression += f"\n... and {len(pending_suppression) - 10} more"
+        self.assertTrue(
+            not pending_suppression,
+            f"unclassified suppression (add allowlist rows):\n{shown_suppression}")
     def test_curated_print_helper_emits_nothing_for_empty_arrays(self):
         function = shell_function(self.source, "print_array_or_nothing")
         harness = ("set -u\n" + function + "\nempty=()\n"
@@ -2237,6 +2316,60 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertNotEqual(outcome["run"].returncode, 0)
             self.assertIn("count probe failed", outcome["run"].stderr)
             self.assertIn(victim, outcome["run"].stderr)
+            self.assertNotIn("verify:", outcome["run"].stdout)
+    def test_list_integration_refuses_a_malformed_count(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            probe = run_list_integration_with_fake_binaries(
+                Path(temporary), self.source)
+            entries = probe["entries"]
+            self.assertTrue(entries)
+        victim = entries[0].partition(":")[2]
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_list_integration_with_fake_binaries(
+                Path(temporary), self.source,
+                match_fake_tools={"grep": (victim, "not-a-count", 0)})
+            self.assertEqual(2, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("non-decimal", outcome["run"].stderr)
+            self.assertNotIn("verify:", outcome["run"].stdout)
+    def test_list_integration_refuses_a_failing_candidate_search(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_list_integration_with_fake_binaries(
+                Path(temporary), self.source,
+                match_fake_tools={"find": "bpf_load_feasibility"})
+            self.assertEqual(2, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("candidate discovery failed", outcome["run"].stderr)
+            self.assertNotIn("verify:", outcome["run"].stdout)
+    def test_list_integration_refuses_a_malformed_count(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            probe = run_list_integration_with_fake_binaries(
+                Path(temporary), self.source)
+            entries = probe["entries"]
+            self.assertTrue(entries)
+        victim = entries[0].partition(":")[2]
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_list_integration_with_fake_binaries(
+                Path(temporary), self.source,
+                match_fake_tools={"grep": (victim, "not-a-count", 0)})
+            self.assertEqual(2, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("non-decimal", outcome["run"].stderr)
+            self.assertNotIn("verify:", outcome["run"].stdout)
+    def test_list_integration_refuses_a_failing_candidate_search(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_list_integration_with_fake_binaries(
+                Path(temporary), self.source)
+            self.assertEqual(outcome["run"].returncode, 0,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("verify: integration curation selects exactly one test per entry",
+                          outcome["run"].stdout)
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_list_integration_with_fake_binaries(
+                Path(temporary), self.source, truncate_find=True)
+            self.assertEqual(2, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("candidate discovery failed", outcome["run"].stderr)
             self.assertNotIn("verify:", outcome["run"].stdout)
     def test_run_selects_the_stub_only_alternative(self):
         alts = shell_array(self.source, "ALTERNATIVE_TESTS")

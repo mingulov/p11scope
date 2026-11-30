@@ -3584,19 +3584,22 @@ impl CaptureFacts {
         insert_selection_loss(self.visible_history_mut(), reason);
     }
 
-    /// Observes heals for open omission windows against one merge's
+    /// Observes heals for open omission windows against committed
     /// plan and pins: records the first post-omission pinning of each
     /// baseline identity (file-bound timing match: any pin whose full
     /// opened identity equals the baseline, under whatever object id a
     /// remint or rebuild minted — numeric ids are never consulted, so
     /// id reuse cannot settle a window), refreshes the last-seen entry
     /// set while the row is still planned, latches any loss-surface
-    /// drift, and latches any module re-key. Runs at live merges,
-    /// projection merges, and once more at settle, so the final
-    /// committed state is always observed. Not run at initial build (no
-    /// window can predate the first merge) nor at start rollback (the
-    /// restored state is previously-swept state, and failed-attempt
-    /// windows are voided by the rollback itself).
+    /// drift, and latches any module re-key. Runs at live commits
+    /// (`finalize_candidate`, after the canonical swap), projection
+    /// merges over committed state, and once more at settle, so the
+    /// final committed state is always observed. Never at candidate
+    /// construction (the candidate store is uncommitted: refused,
+    /// deferred or trial candidates must leave no positive proof),
+    /// initial build (no window can predate the first merge), or start
+    /// rollback (the restored state is previously-swept state, and
+    /// failed-attempt windows are voided by the rollback itself).
     fn observe_pin_rejoins(&mut self, plan: &plan::AttachPlan, pinned: &PinnedObjects) {
         if self.pin_omission_windows.is_empty() {
             return;
@@ -21322,7 +21325,13 @@ impl Engine {
                 .entry((gap.subject.clone(), gap.reason.clone()))
                 .or_insert(gap);
         }
-        self.capture_facts.observe_pin_rejoins(&self.plan, &pinned);
+        // No rejoin sweep here: `pinned` is the candidate store, not
+        // committed state, and this candidate may yet be refused
+        // (stop/defer gate, stale generation, preflight) or dropped
+        // (trial/isolation). Positive proof is recorded only at the
+        // commit point (`finalize_candidate`), once canonical
+        // pins/plan/links hold the rejoin; a refused candidate leaves
+        // every loss in place. Filing above stays fail-closed by design.
         record_object_skips(
             &mut candidate_plan,
             &self.counters.object_skips,
@@ -23917,6 +23926,14 @@ impl Engine {
         // modules, and below corroboration and fallbacks) even when the plan
         // compares equal, so it dirties the inputs unconditionally.
         self.note_facts_mutated();
+        // Commit point for positive rejoin proof: canonical pins/plan now
+        // hold exactly what this candidate installed (post-retirement),
+        // so a sweep here observes committed truth. Every refusal path
+        // returns before `finalize_candidate`, and trial/isolation
+        // candidates never reach it, so an uncommitted rejoin can never
+        // be recorded.
+        self.capture_facts
+            .observe_pin_rejoins(&self.plan, &self.pinned);
         for binding in self.selection_bindings.values_mut() {
             if let Some(module) = self
                 .plan

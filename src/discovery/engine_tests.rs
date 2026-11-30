@@ -123151,7 +123151,7 @@ fn pin_omission_refiling_keeps_earliest_window() {
 
 /// Twin 8b (movement latch): a loss that arrives after the first filing
 /// and is withdrawn before settle still moved during the window — the
-/// sweep that observed it latches — so the skip stands.
+/// committed merge that observed it latches — so the skip stands.
 #[test]
 fn pin_omission_transient_loss_observed_mid_window_keeps_skip() {
     let (mut engine, victim) = omitted_victim_engine();
@@ -123170,11 +123170,8 @@ fn pin_omission_transient_loss_observed_mid_window_keeps_skip() {
             subject: "test entry".into(),
             reason: "test transient loss".into(),
         });
-    // A merge observes the drifted surface (and dedupes the re-filing).
-    let raw_b = overlay_module(overlay_key(87));
-    engine
-        .live_candidate(engine.pinned.clone(), vec![raw_b], Vec::new())
-        .expect("reconstruction admits the degraded candidate again");
+    // A committed projection merge observes the drifted surface.
+    engine.publish_current_capture_facts().unwrap();
     assert!(
         engine.capture_facts.pin_omission_windows[0].loss_moved,
         "the sweep latches the observed movement"
@@ -123283,25 +123280,44 @@ fn pin_omission_merge_render_path_settles_identically() {
     );
 }
 
-/// Twin 10 (rejoin suffices): a live merge observes the re-pin, then
-/// the pin is dropped again before settle (retirement); the recorded
-/// rejoin still proves the omission healed.
+/// Twin 10 (commit observes the rejoin): a live candidate carrying
+/// the healed pin records nothing at construction; once applied, the
+/// commit sweep observes the rejoin in canonical state. The pin dropped
+/// again before settle (retirement) still leaves the recorded rejoin
+/// proving the omission healed.
 #[test]
 fn pin_omission_rejoin_survives_later_pin_drop() {
     let (mut engine, victim) = omitted_victim_engine();
     heal_victim_pin(&mut engine, &victim);
-    let raw_b = overlay_module(overlay_key(87));
-    engine
-        .live_candidate(engine.pinned.clone(), vec![raw_b], Vec::new())
-        .expect("reconstruction admits the healed candidate");
-    let restored = engine
+    let healed_object = engine
         .plan
         .modules
         .iter()
         .find(|module| module.id == victim.id)
         .expect("restored row")
         .object;
-    engine.pinned.remove_pin_for_test(restored);
+    let raw_b = overlay_module(overlay_key(87));
+    let candidate = engine
+        .live_candidate(engine.pinned.clone(), vec![raw_b], Vec::new())
+        .expect("reconstruction admits the healed candidate");
+    assert!(
+        engine.capture_facts.pin_omission_windows[0]
+            .rejoined
+            .is_none(),
+        "construction records no rejoin"
+    );
+    let mut session = ScriptedSession::default();
+    let mut additions = true;
+    engine
+        .apply_candidate(&mut session, candidate, &mut additions, false, &[])
+        .expect("the healed candidate applies");
+    assert!(
+        engine.capture_facts.pin_omission_windows[0]
+            .rejoined
+            .is_some(),
+        "commit records the rejoin"
+    );
+    engine.pinned.remove_pin_for_test(healed_object);
     engine.settle_terminal_drain();
     assert!(
         victim_history_gaps(&engine, &victim.path).is_empty(),
@@ -123313,6 +123329,57 @@ fn pin_omission_rejoin_survives_later_pin_drop() {
         "one proof note"
     );
     assert_eq!(engine.settled_pin_omission_notes()[0].sha256, OVERLAY_SHA);
+}
+
+/// Twin 10b (commit carries the heal): the healing pin exists only in
+/// the candidate store, but this candidate COMMITS, so the commit sweep
+/// observes the rejoin in canonical state; the pin dropped before
+/// settle still leaves the recorded rejoin proving the heal. Isolates
+/// the finalize sweep from the settle sweep.
+#[test]
+fn pin_omission_committed_candidate_rejoin_survives_later_pin_drop() {
+    let (mut engine, victim) = omitted_victim_engine();
+    let mut candidate_pins = engine.pinned.clone();
+    let fresh = overlay_pins(&[(victim.key, OVERLAY_SHA, 1)]);
+    assert!(candidate_pins.absorb(fresh).is_empty());
+    let raw_b = overlay_module(overlay_key(87));
+    let candidate = engine
+        .live_candidate(candidate_pins, vec![raw_b], Vec::new())
+        .expect("construction admits the healing candidate");
+    assert!(
+        engine.capture_facts.pin_omission_windows[0]
+            .rejoined
+            .is_none(),
+        "construction records no rejoin"
+    );
+    let mut session = ScriptedSession::default();
+    let mut additions = true;
+    engine
+        .apply_candidate(&mut session, candidate, &mut additions, false, &[])
+        .expect("the healing candidate applies");
+    assert!(
+        engine.capture_facts.pin_omission_windows[0]
+            .rejoined
+            .is_some(),
+        "commit records the rejoin"
+    );
+    let committed = engine
+        .pinned
+        .pinned()
+        .find(|summary| summary.key == victim.key)
+        .map(|summary| summary.id)
+        .expect("healing pin committed");
+    engine.pinned.remove_pin_for_test(committed);
+    engine.settle_terminal_drain();
+    assert!(
+        victim_history_gaps(&engine, &victim.path).is_empty(),
+        "gap withdrawn"
+    );
+    assert_eq!(
+        engine.settled_pin_omission_notes().len(),
+        1,
+        "one proof note"
+    );
 }
 
 /// Twin 11 (projection rejoin): same, with the rejoin observed by a
@@ -123339,6 +123406,127 @@ fn pin_omission_projection_rejoin_survives_later_pin_drop() {
         engine.settled_pin_omission_notes().len(),
         1,
         "one proof note"
+    );
+}
+
+/// Twin U1 (Devin F1 probe): a healing pin that exists only in an
+/// uncommitted candidate's store is recorded by no sweep; the candidate
+/// refused at preflight leaves canonical pins/plan/links unchanged, so
+/// the gap stands and no note publishes.
+#[test]
+fn pin_omission_uncommitted_rejoin_candidate_does_not_settle() {
+    let (mut engine, victim) = omitted_victim_engine();
+    // The healing pin lands only in the candidate store: committed
+    // stays pinless for the victim key.
+    let mut candidate_pins = engine.pinned.clone();
+    let fresh = overlay_pins(&[(victim.key, OVERLAY_SHA, 1)]);
+    assert!(candidate_pins.absorb(fresh).is_empty());
+    assert!(
+        engine
+            .pinned
+            .pinned()
+            .all(|summary| summary.key != victim.key),
+        "victim still pinless in canonical pins"
+    );
+    let raw_b = overlay_module(overlay_key(87));
+    let candidate = engine
+        .live_candidate(candidate_pins, vec![raw_b], Vec::new())
+        .expect("construction admits the healing candidate");
+    assert!(
+        engine.capture_facts.pin_omission_windows[0]
+            .rejoined
+            .is_none(),
+        "construction records no rejoin"
+    );
+    let mut session = ScriptedSession::refusing_preflight();
+    let mut additions = true;
+    engine
+        .apply_candidate(&mut session, candidate, &mut additions, false, &[])
+        .expect("apply returns normally on refusal");
+    // Canonical-state assertions: the victim is still pinless and its
+    // row is still omitted — the candidate never committed.
+    assert!(
+        engine
+            .pinned
+            .pinned()
+            .all(|summary| summary.key != victim.key),
+        "victim still pinless after refusal"
+    );
+    assert!(
+        !engine
+            .plan
+            .modules
+            .iter()
+            .any(|module| module.id == victim.id),
+        "victim row still omitted after refusal"
+    );
+    engine.settle_terminal_drain();
+    assert_eq!(
+        victim_history_gaps(&engine, &victim.path).len(),
+        1,
+        "an uncommitted candidate rejoin never settles the gap"
+    );
+    assert!(
+        engine.settled_pin_omission_notes().is_empty(),
+        "no note without proof"
+    );
+}
+
+/// Twin U2 (stop/defer gate): the same uncommitted shape refused at the
+/// stop gate instead of preflight. The provider is already known (no
+/// newcomer views), so the refusal files no newcomer-loss mark — the
+/// pin gap stands on its own with no note.
+#[test]
+fn pin_omission_uncommitted_rejoin_stop_gate_does_not_settle() {
+    let (mut engine, victim) = omitted_victim_engine();
+    let mut candidate_pins = engine.pinned.clone();
+    let fresh = overlay_pins(&[(victim.key, OVERLAY_SHA, 1)]);
+    assert!(candidate_pins.absorb(fresh).is_empty());
+    let raw_b = overlay_module(overlay_key(87));
+    let candidate = engine
+        .live_candidate(candidate_pins, vec![raw_b], Vec::new())
+        .expect("construction admits the healing candidate");
+    assert!(
+        engine.capture_facts.pin_omission_windows[0]
+            .rejoined
+            .is_none(),
+        "construction records no rejoin"
+    );
+    // The stop/defer gate: same gate condition and refusal body as a
+    // stopped session (`continuity_deferred` disjunct), with no
+    // newcomer views to mark.
+    engine.continuity_deferred = true;
+    let mut session = ScriptedSession::default();
+    let mut additions = true;
+    engine
+        .apply_candidate(&mut session, candidate, &mut additions, false, &[])
+        .expect("apply returns normally on refusal");
+    assert!(
+        engine
+            .pinned
+            .pinned()
+            .all(|summary| summary.key != victim.key),
+        "victim still pinless after refusal"
+    );
+    assert!(
+        !engine
+            .plan
+            .skipped
+            .iter()
+            .any(|skip| skip.reason.contains("after the capture began stopping")),
+        "no newcomer-loss mark for an already-known provider"
+    );
+    // The refusal already happened; settle judges normally.
+    engine.continuity_deferred = false;
+    engine.settle_terminal_drain();
+    assert_eq!(
+        victim_history_gaps(&engine, &victim.path).len(),
+        1,
+        "a stop-gate-dropped rejoin never settles the gap"
+    );
+    assert!(
+        engine.settled_pin_omission_notes().is_empty(),
+        "no note without proof"
     );
 }
 

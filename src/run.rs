@@ -12159,7 +12159,7 @@ fn capture_trace(
                     emit_capture_diagnostic(&startup_hook_recount_line(hook_recount_ms));
                 }
             }
-    #[rustfmt::skip]
+            #[rustfmt::skip]
     let loop_result = (|| -> Result<CaptureEnd, ObserverFatal> {
     loop {
         stdout.begin_tick(crate::sink::SINK_TICK_BUDGET);
@@ -12809,7 +12809,9 @@ fn capture_trace(
                                 &mut terminal,
                             );
                             Ok(TerminalDiscoveryOutcome {
-                                plan_changed, plan: context.0.plan(), fatal,
+                                plan_changed,
+                                plan: context.0.plan(),
+                                fatal,
                             })
                         },
                         |context, consumers| {
@@ -32094,7 +32096,10 @@ int main(int argc, char **argv) {
             // The single outcome return carries the computed flag, the
             // live plan, and the fatal: hardcoding any field would
             // silently drop the sync, the plan, or the exit status.
-            let returned: String = terminal[plan..].chars().take(160).collect();
+            // Window: 160 for the flat profile shape plus 8 spaces for
+            // each of the two lines the trace-sink scoping closure adds
+            // ahead of the fatal field; a missing field still fails.
+            let returned: String = terminal[plan..].chars().take(176).collect();
             for field in ["plan_changed,", "plan: context.0.plan(),", "fatal,"] {
                 assert!(
                     returned.contains(field),

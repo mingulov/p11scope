@@ -105148,7 +105148,7 @@ const CUSTODY_RECEIVING_CTORS: [(&str, &str, usize, &str); 2] = [
     (
         "SystemScopeChildGuard::new",
         "src/discovery/engine_tests.rs",
-        54485,
+        53461,
         "fn new(child: std::process::Child)",
     ),
     (
@@ -105821,35 +105821,35 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     assert_eq!(
         received,
         [
-            ("src/discovery/engine_tests.rs".to_string(), 24034),
-            ("src/discovery/engine_tests.rs".to_string(), 35101),
-            ("src/discovery/engine_tests.rs".to_string(), 35119),
-            ("src/discovery/engine_tests.rs".to_string(), 79798),
-            ("src/discovery/engine_tests.rs".to_string(), 80271),
-            ("src/discovery/engine_tests.rs".to_string(), 80362),
-            ("src/discovery/engine_tests.rs".to_string(), 80542),
-            ("src/discovery/engine_tests.rs".to_string(), 80865),
-            ("src/discovery/engine_tests.rs".to_string(), 80899),
-            ("src/discovery/engine_tests.rs".to_string(), 81254),
-            ("src/discovery/engine_tests.rs".to_string(), 81566),
-            ("src/discovery/engine_tests.rs".to_string(), 81652),
-            ("src/discovery/engine_tests.rs".to_string(), 81726),
-            ("src/discovery/engine_tests.rs".to_string(), 81760),
-            ("src/discovery/engine_tests.rs".to_string(), 81891),
-            ("src/discovery/engine_tests.rs".to_string(), 82585),
-            ("src/discovery/engine_tests.rs".to_string(), 82939),
-            ("src/discovery/engine_tests.rs".to_string(), 83501),
-            ("src/discovery/engine_tests.rs".to_string(), 83757),
-            ("src/discovery/engine_tests.rs".to_string(), 84309),
-            ("src/discovery/engine_tests.rs".to_string(), 85000),
-            ("src/discovery/engine_tests.rs".to_string(), 86154),
+            ("src/discovery/engine_tests.rs".to_string(), 24053),
+            ("src/discovery/engine_tests.rs".to_string(), 34077),
+            ("src/discovery/engine_tests.rs".to_string(), 34095),
+            ("src/discovery/engine_tests.rs".to_string(), 76637),
+            ("src/discovery/engine_tests.rs".to_string(), 77110),
+            ("src/discovery/engine_tests.rs".to_string(), 77201),
+            ("src/discovery/engine_tests.rs".to_string(), 77381),
+            ("src/discovery/engine_tests.rs".to_string(), 77704),
+            ("src/discovery/engine_tests.rs".to_string(), 77738),
+            ("src/discovery/engine_tests.rs".to_string(), 78093),
+            ("src/discovery/engine_tests.rs".to_string(), 78405),
+            ("src/discovery/engine_tests.rs".to_string(), 78491),
+            ("src/discovery/engine_tests.rs".to_string(), 78565),
+            ("src/discovery/engine_tests.rs".to_string(), 78599),
+            ("src/discovery/engine_tests.rs".to_string(), 78730),
+            ("src/discovery/engine_tests.rs".to_string(), 79424),
+            ("src/discovery/engine_tests.rs".to_string(), 79778),
+            ("src/discovery/engine_tests.rs".to_string(), 80340),
+            ("src/discovery/engine_tests.rs".to_string(), 80596),
+            ("src/discovery/engine_tests.rs".to_string(), 81148),
+            ("src/discovery/engine_tests.rs".to_string(), 81839),
+            ("src/discovery/engine_tests.rs".to_string(), 82993),
         ],
         "unexpected received-transfer set: {received:?}"
     );
     // Exactly one release definition exists, at its pinned site.
     assert_eq!(
         transfer_defs,
-        [("src/discovery/engine_tests.rs".to_string(), 23886)],
+        [("src/discovery/engine_tests.rs".to_string(), 23905)],
         "unexpected release-definition set: {transfer_defs:?}"
     );
     // Each allowlisted constructor is defined where its entry says.
@@ -105873,9 +105873,9 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     assert_eq!(
         splits,
         [
-            ("src/discovery/engine_tests.rs".to_string(), 23505),
-            ("src/discovery/engine_tests.rs".to_string(), 23516),
-            ("src/discovery/engine_tests.rs".to_string(), 23866),
+            ("src/discovery/engine_tests.rs".to_string(), 23524),
+            ("src/discovery/engine_tests.rs".to_string(), 23535),
+            ("src/discovery/engine_tests.rs".to_string(), 23885),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 104),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 378),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 878),
@@ -105898,14 +105898,14 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const SPLIT_GUARDS: [(&str, usize, &str, usize, &[&str]); 5] = [
         (
             "src/discovery/engine_tests.rs",
-            23516,
+            23535,
             "child: Some(child),",
             12,
             &[],
         ),
         (
             "src/discovery/engine_tests.rs",
-            23866,
+            23885,
             "child: Some(child),",
             6,
             &[],

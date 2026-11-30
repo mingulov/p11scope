@@ -11,6 +11,7 @@ pass. One end-to-end test runs the real script on a fixture binary.
 """
 
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -18,6 +19,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_privileged_tests_workflow as WORKFLOW
@@ -63,6 +65,90 @@ def run_verdict(*argv, env=None):
 def record_of(path):
     with open(path, encoding="utf-8") as handle:
         return json.load(handle)
+
+
+class _BufferedStdioShim:
+    """A sys.std* stand-in exposing `.buffer`, `.write` and `.flush`."""
+
+    def __init__(self):
+        self.buffer = io.BytesIO()
+
+    def write(self, text):
+        self.buffer.write(text.encode("utf-8"))
+
+    def flush(self):
+        pass
+
+    def text(self):
+        return self.buffer.getvalue().decode("utf-8")
+
+
+def run_verdict_main(argv, fault=None, precreate_outdir=False, fail_open_write=None):
+    """Run privileged_verdict.main() in-process with one fault injected.
+
+    `fault` is an (attribute, exception) pair patched on the module's `os`;
+    `fail_open_write` is a path whose open-for-write raises EACCES
+    (euid-independent, unlike permission-bit tricks). `argv` may be a
+    callable taking the staging temp dir and returning the argv list;
+    then `fail_open_write` may likewise be a callable taking temp.
+    Returns (exit_code, stdout_text, stderr_text).
+    """
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import builtins
+
+    import privileged_verdict
+
+    real_open = builtins.open
+
+    with tempfile.TemporaryDirectory() as temporary:
+        temp = Path(temporary)
+        if precreate_outdir:
+            (temp / "campaign-out").mkdir()
+        if callable(argv):
+            resolved = argv(temp)
+            fail_path = fail_open_write(temp) if callable(fail_open_write) else None
+        else:
+            placeholders = (
+                "campaign-out",
+                os.path.join("nested", "campaign-out"),
+            )
+            resolved = [
+                str(temp / arg) if arg in placeholders else arg for arg in argv
+            ]
+            fail_path = fail_open_write
+
+        def guarded_open(path, mode="r", *args, **kwargs):
+            if (
+                fail_path is not None
+                and isinstance(mode, str)
+                and "w" in mode
+                and os.fspath(path) == fail_path
+            ):
+                raise OSError(13, "Permission denied")
+            return real_open(path, mode, *args, **kwargs)
+
+        out_shim, err_shim = _BufferedStdioShim(), _BufferedStdioShim()
+        patchers = [
+            mock.patch.object(sys, "stdout", out_shim),
+            mock.patch.object(sys, "stderr", err_shim),
+            mock.patch.object(builtins, "open", guarded_open),
+            mock.patch.dict(
+                os.environ, {"PRIVILEGED_VERDICT_NONCE": TEST_NONCE}
+            ),
+        ]
+        if fault is not None:
+            name, exc = fault
+            patchers.append(
+                mock.patch.object(privileged_verdict.os, name, side_effect=exc)
+            )
+        for patcher in patchers:
+            patcher.start()
+        try:
+            code = privileged_verdict.main(resolved)
+        finally:
+            for patcher in reversed(patchers):
+                patcher.stop()
+        return code, out_shim.text(), err_shim.text()
 
 
 TERSE_OK = b"alpha::one: test\nbeta::two: test\n"
@@ -1074,6 +1160,21 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 result.stdout,
             )
 
+    def test_integration_footer_refuses_a_missing_failures_file(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = run_verdict(
+                "judge-integration",
+                "--failures",
+                str(temp / "failures"),
+                "--total",
+                "3",
+                "--depsdir",
+                "/d",
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("cannot read integration failures", result.stderr)
+
     def test_integration_footer_refuses_with_the_failure_block(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
@@ -1368,6 +1469,122 @@ class PrivilegedVerdictTests(unittest.TestCase):
             )
             stored = self.assertRecordSchema(record, "judge-cell", "PASS", 0)
             self.assertEqual(stored["data"], {"rc": 0, "seconds": 5})
+
+    def test_cell_counters_write_failure_refuses_typed(self):
+        log = self.OK_LINE
+
+        def stage(temp):
+            (temp / "cell.log").write_bytes(log)
+            _out, _err, rc_path = write_record(temp, "cellrc", b"", b"", 0)
+            _sout, _serr, start_rc = write_record(temp, "start", b"100\n", b"", 0)
+            _eout, _eerr, end_rc = write_record(temp, "end", b"105\n", b"", 0)
+            return [
+                "judge-cell",
+                "--name",
+                "cell::a",
+                "--log",
+                str(temp / "cell.log"),
+                "--log-rc",
+                str(rc_path),
+                "--start-stdout",
+                str(temp / "start.stdout"),
+                "--start-rc",
+                str(start_rc),
+                "--end-stdout",
+                str(temp / "end.stdout"),
+                "--end-rc",
+                str(end_rc),
+                "--sidecar",
+                str(temp / "typed-failure.json"),
+                "--counters",
+                str(temp / "counters.json"),
+                "--verdicts",
+                str(temp / "verdicts.tsv"),
+                "--tee",
+                str(temp / "results.txt"),
+            ]
+
+        code, _, err = run_verdict_main(
+            stage, fail_open_write=lambda temp: str(temp / "counters.json")
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("cannot write campaign counters", err)
+
+    def test_cell_verdicts_write_failure_refuses_typed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            blocked = temp / "verdicts.tsv"
+            blocked.mkdir()
+            log_path = temp / "cell.log"
+            log_path.write_bytes(self.OK_LINE)
+            _out, _err, rc_path = write_record(temp, "cellrc", b"", b"", 0)
+            _sout, _serr, start_rc = write_record(temp, "start", b"100\n", b"", 0)
+            _eout, _eerr, end_rc = write_record(temp, "end", b"105\n", b"", 0)
+            result = run_verdict(
+                "judge-cell",
+                "--name",
+                "cell::a",
+                "--log",
+                str(log_path),
+                "--log-rc",
+                str(rc_path),
+                "--start-stdout",
+                str(temp / "start.stdout"),
+                "--start-rc",
+                str(start_rc),
+                "--end-stdout",
+                str(temp / "end.stdout"),
+                "--end-rc",
+                str(end_rc),
+                "--sidecar",
+                str(temp / "typed-failure.json"),
+                "--counters",
+                str(temp / "counters.json"),
+                "--verdicts",
+                str(blocked),
+                "--tee",
+                str(temp / "results.txt"),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("cannot append typed verdict", result.stderr)
+
+    def test_cell_results_tee_failure_refuses_typed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            blocked = temp / "results.txt"
+            blocked.mkdir()
+            log_path = temp / "cell.log"
+            log_path.write_bytes(self.OK_LINE)
+            _out, _err, rc_path = write_record(temp, "cellrc", b"", b"", 0)
+            _sout, _serr, start_rc = write_record(temp, "start", b"100\n", b"", 0)
+            _eout, _eerr, end_rc = write_record(temp, "end", b"105\n", b"", 0)
+            result = run_verdict(
+                "judge-cell",
+                "--name",
+                "cell::a",
+                "--log",
+                str(log_path),
+                "--log-rc",
+                str(rc_path),
+                "--start-stdout",
+                str(temp / "start.stdout"),
+                "--start-rc",
+                str(start_rc),
+                "--end-stdout",
+                str(temp / "end.stdout"),
+                "--end-rc",
+                str(end_rc),
+                "--sidecar",
+                str(temp / "typed-failure.json"),
+                "--counters",
+                str(temp / "counters.json"),
+                "--verdicts",
+                str(temp / "verdicts.tsv"),
+                "--tee",
+                str(blocked),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("cannot append results", result.stderr)
 
     def test_cell_failing_binary_fails(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1698,6 +1915,22 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "SUMMARY pass=2", (temp / "results.txt").read_text(encoding="utf-8")
             )
 
+    def test_render_summary_refuses_misshapen_counters(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            (temp / "counters.json").write_text('{"pass": 1}\n', encoding="utf-8")
+            result = run_verdict(
+                "render-summary",
+                "--counters",
+                str(temp / "counters.json"),
+                "--static-skipped",
+                "0",
+                "--tee",
+                str(temp / "results.txt"),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("cannot read campaign counters", result.stderr)
+
     def test_render_summary_refuses_corrupt_counters(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
@@ -2015,6 +2248,44 @@ class PrivilegedVerdictTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("cannot read run timestamp", result.stderr)
+
+    def test_render_header_refuses_an_unwritable_out_file(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp, "date", b"2026-11-30T00:00:00Z\n", b"", 0
+            )
+            blocked = temp / "results.txt"
+            blocked.mkdir()
+            result = run_verdict(
+                "render-header",
+                "--date-stdout",
+                str(out),
+                "--date-stderr",
+                str(err),
+                "--date-rc",
+                str(status),
+                "--binary",
+                "/b",
+                "--include-long",
+                "0",
+                "--include-btrfs",
+                "0",
+                "--include-overlay",
+                "0",
+                "--include-xfail",
+                "0",
+                "--wide",
+                "0",
+                "--exact",
+                "1",
+                "--selectors",
+                "<none>",
+                "--out",
+                str(blocked),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("cannot write results header", result.stderr)
 
     def test_render_header_refuses_a_malformed_stamp(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -2425,6 +2696,62 @@ class PrivilegedVerdictTests(unittest.TestCase):
             self.assertIn("curated but absent from the binary", result.stderr)
             self.assertIn("  cell::a", result.stderr)
             self.assertNotIn("ignored in the binary but not curated", result.stderr)
+
+    def test_probe_membership_refuses_a_failing_hash_tool(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(temp, "terse", TERSE_OK, b"", 0)
+            toolbin, _hout, _herr, _hrc = tool_with_hash(temp)
+            hout, herr, hrc = write_record(temp, "toolhash", b"", b"no hash", 1)
+            result = run_verdict(
+                "probe-membership",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                toolbin,
+                "--member",
+                "alpha::one",
+                "--hash-stdout",
+                str(hout),
+                "--hash-stderr",
+                str(herr),
+                "--hash-rc",
+                str(hrc),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("cannot hash", result.stderr)
+
+    def test_probe_membership_refuses_an_unreadable_subject(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(temp, "terse", TERSE_OK, b"", 0)
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
+            os.unlink(toolbin)
+            result = run_verdict(
+                "probe-membership",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                toolbin,
+                "--member",
+                "alpha::one",
+                "--hash-stdout",
+                str(hout),
+                "--hash-stderr",
+                str(herr),
+                "--hash-rc",
+                str(hrc),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("cannot re-read", result.stderr)
 
     def test_curation_refuses_a_short_proof_list(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -2847,6 +3174,23 @@ class PrivilegedVerdictTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(target.is_dir())
 
+    def test_fresh_outdir_parent_failure_refuses_typed(self):
+        code, _, err = run_verdict_main(
+            ["ensure-fresh-outdir", "--path", os.path.join("nested", "campaign-out")],
+            fault=("makedirs", OSError(13, "Permission denied")),
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("cannot create output parent", err)
+
+    def test_fresh_outdir_list_failure_refuses_typed(self):
+        code, _, err = run_verdict_main(
+            ["ensure-fresh-outdir", "--path", os.path.join("campaign-out")],
+            fault=("listdir", OSError(13, "Permission denied")),
+            precreate_outdir=True,
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("cannot inspect output directory", err)
+
     def test_overlap_follows_symlinked_input_paths(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
@@ -2882,6 +3226,41 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 str(link),
             )
             self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_fresh_outdir_leaf_failure_refuses_typed(self):
+        code, _, err = run_verdict_main(
+            ["ensure-fresh-outdir", "--path", os.path.join("campaign-out")],
+            fault=("mkdir", OSError(13, "Permission denied")),
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("cannot create output directory", err)
+
+    def test_fresh_outdir_chmod_failure_refuses_typed(self):
+        code, _, err = run_verdict_main(
+            ["ensure-fresh-outdir", "--path", os.path.join("campaign-out")],
+            fault=("chmod", OSError(1, "Operation not permitted")),
+            precreate_outdir=True,
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("cannot secure output directory", err)
+
+    def test_overlap_resolves_a_symlinked_outdir(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            real = temp / "real-out"
+            inner = real / "inner"
+            inner.mkdir(parents=True)
+            link = temp / "link-out"
+            link.symlink_to(real)
+            result = run_verdict(
+                "refuse-input-overlap",
+                "--outdir",
+                str(link),
+                "--input",
+                str(inner),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("overlaps the output directory", result.stderr)
 
     def test_overlap_accepts_disjoint_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:

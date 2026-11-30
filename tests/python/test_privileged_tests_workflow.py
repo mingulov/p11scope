@@ -23,6 +23,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -2100,6 +2101,23 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("at most one sidecar", result.stderr)
 
+    def test_record_typed_verdict_refuses_an_unwritable_verdicts_file(self):
+        function = shell_function(self.source, "record_typed_verdict")
+        with tempfile.TemporaryDirectory() as temporary:
+            verdicts = Path(temporary) / "verdicts.tsv"
+            verdicts.mkdir()
+            harness = (
+                "set -u\nPROG=run-privileged-lib-tests.sh\n"
+                f"TYPED_VERDICTS={shlex.quote(str(verdicts))}\n"
+                + function
+                + '\nrecord_typed_verdict "cell::a" FAIL\n'
+            )
+            result = subprocess.run(
+                ["bash", "-c", harness], capture_output=True, text=True, timeout=30
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("cannot append typed verdict", result.stderr)
+
     def test_static_skip_print_failure_fails_loudly(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
@@ -2123,6 +2141,51 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
         )
         self.assertIn("selector matches no curated test", block)
         self.assertTrue(block.rstrip().endswith("done"), block[-60:])
+
+    def test_static_skip_print_block_extracts_the_loop(self):
+        block = static_skip_print_block(self.source)
+        self.assertTrue(
+            block.startswith("    for i in ${selected_skipped[@]+"),
+            "extractor lost the loop header",
+        )
+        self.assertIn('echo "SKIP ${SKIP_TESTS[$i]}', block)
+        self.assertIn("PIPESTATUS", block)
+        self.assertEqual(1, block.count("\n    done"), block[-120:])
+        self.assertNotIn("selected_runnable", block)
+        self.assertTrue(block.rstrip().endswith("done"), block[-60:])
+
+    def test_selector_block_extraction_refuses_a_missing_marker(self):
+        broken = self.source.replace(
+            "\n" + SELECTOR_BLOCK_END_ANCHOR, "\n    # marker removed", 1
+        )
+        self.assertNotEqual(broken, self.source)
+        with self.assertRaises(AssertionError):
+            selector_validation_block(broken)
+
+    def test_selected_runs_empty_unconditionally_and_matches_otherwise(self):
+        matcher = shell_function(self.source, "selector_matches")
+        selected = shell_function(self.source, "selected")
+        harness = (
+            "set -u\n"
+            + matcher
+            + "\n"
+            + selected
+            + "\nprobe() { selected \"$1\"; echo \"rc=$?\"; }\n"
+            "SELECTORS=()\nEXACT_SELECTORS=0\n"
+            'probe "anything-at-all"\n'
+            'SELECTORS=("anchor_maps")\nEXACT_SELECTORS=0\n'
+            'probe "attach::identity_iter::tests::anchor_maps_validate_real_handles"\n'
+            'probe "unrelated::cell"\n'
+            "EXACT_SELECTORS=1\n"
+            'probe "attach::identity_iter::tests::anchor_maps_validate_real_handles"\n'
+        )
+        result = subprocess.run(
+            ["bash", "-c", harness], capture_output=True, text=True, timeout=30
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            ["rc=0", "rc=0", "rc=1", "rc=1"], result.stdout.strip().splitlines()
+        )
 
     def test_typed_known_tests_are_curated_selector_vocabulary(self):
         accepted = run_selector_validation(self.source, "typed-known-a")
@@ -2265,6 +2328,143 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
         result = subprocess.run(["bash", "-c", harness], capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual("alpha\nbeta\n", result.stdout)
+
+    def test_skip_alignment_check_returns_one_on_mismatch(self):
+        pair = shell_function(self.source, "check_pair_alignment")
+        skip = shell_function(self.source, "check_skip_alignment")
+        harness = (
+            "set -u\nPROG=test\n" + pair + "\n" + skip + "\n"
+            "SKIP_TESTS=(a)\nSKIP_REASONS=(ra rb)\n"
+            "EXPECTED_FAILURE_TESTS=()\nXFAIL_REASONS=()\n"
+            "XFAIL_SIGNATURES=()\nXFAIL_OWNERS=()\n"
+            "check_skip_alignment; echo \"rc=$?\"\n"
+        )
+        result = subprocess.run(
+            ["bash", "-c", harness], capture_output=True, text=True, timeout=30
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("rc=1", result.stdout)
+        self.assertIn("differ in length", result.stderr)
+    def test_record_tool_refuses_an_unwritable_status(self):
+        record = shell_function(self.source, "record_tool")
+        merged = shell_function(self.source, "record_tool_merged")
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            cases = (
+                ("record_tool", record, "out.log", "err.log", "status"),
+                ("record_tool_merged", merged, "merged.log", None, "status"),
+            )
+            for name, function, log, err, status in cases:
+                with self.subTest(function=name):
+                    missing = shlex.quote(str(temp / name / "status"))
+                    if err is None:
+                        invoke = (
+                            f"{name} {shlex.quote(str(temp / name) + '-ok.log')}"
+                            f" {missing} true"
+                        )
+                    else:
+                        invoke = (
+                            f"{name} {shlex.quote(str(temp / name) + '-ok.out')}"
+                            f" {shlex.quote(str(temp / name) + '-ok.err')}"
+                            f" {missing} true"
+                        )
+                    harness = (
+                        "set -u\nPROG=test\nPRIVILEGED_VERDICT_NONCE=nonce\n"
+                        + function
+                        + f"\n{invoke}\n"
+                    )
+                    result = subprocess.run(
+                        ["bash", "-c", harness],
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("cannot record a tool status", result.stderr)
+
+    def test_record_tool_refuses_an_unstampable_record(self):
+        record = shell_function(self.source, "record_tool")
+        merged = shell_function(self.source, "record_tool_merged")
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            cases = (
+                ("record_tool", record, True),
+                ("record_tool_merged", merged, False),
+            )
+            for name, function, split in cases:
+                with self.subTest(function=name):
+                    workdir = temp / name
+                    workdir.mkdir()
+                    (workdir / "status.nonce").mkdir()
+                    def quoted(leaf):
+                        return shlex.quote(str(workdir / leaf))
+                    if split:
+                        invoke = (
+                            f"{name} {quoted('out')} {quoted('err')}"
+                            f" {quoted('status')} true"
+                        )
+                    else:
+                        invoke = (
+                            f"{name} {quoted('log')}"
+                            f" {quoted('status')} true"
+                        )
+                    harness = (
+                        "set -u\nPROG=test\nPRIVILEGED_VERDICT_NONCE=nonce\n"
+                        + function
+                        + f"\n{invoke}\n"
+                    )
+                    result = subprocess.run(
+                        ["bash", "-c", harness],
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("cannot stamp a tool record", result.stderr)
+
+    def test_curation_serialization_refuses_an_unwritable_dir(self):
+        printer = shell_function(self.source, "print_array_or_nothing")
+        writer = shell_function(self.source, "write_verdict_arrays")
+        arrays = "\n".join(
+            f"{name}=()"
+            for name in (
+                "DEFAULT_TESTS",
+                "ALTERNATIVE_TESTS",
+                "LONG_TESTS",
+                "BTRFS_TESTS",
+                "OVERLAY_TESTS",
+                "EXPECTED_FAILURE_TESTS",
+                "KNOWN_FAILING_TYPED_TESTS",
+                "SKIP_TESTS",
+                "WIDE_ONLY_TESTS",
+                "PRIVATE_IMAGE_PROOF_NAMES",
+                "WIDE_DETAILED_2112_TESTS",
+            )
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            good = temp / "good"
+            good.mkdir()
+            harness = (
+                "set -u\nPROG=test\n"
+                + printer
+                + "\n"
+                + writer
+                + "\n"
+                + arrays
+                + "\nprobe() { write_verdict_arrays \"$1\"; echo \"rc=$?\"; }\n"
+                f"probe {shlex.quote(str(temp / 'missing'))}\n"
+                f"probe {shlex.quote(str(good))}\n"
+            )
+            result = subprocess.run(
+                ["bash", "-c", harness], capture_output=True, text=True, timeout=30
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                ["rc=1", "rc=0"], result.stdout.strip().splitlines()
+            )
+            self.assertTrue((good / "DEFAULT_TESTS.txt").is_file())
+
     def test_curation_refuses_an_extra_binary_entry(self):
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
         with tempfile.TemporaryDirectory() as temporary:
@@ -2790,6 +2990,69 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
                              outcome["run"].stdout + outcome["run"].stderr)
             self.assertIn(f"PASS {selector} rc=0", outcome["run"].stdout)
 
+    def test_run_selects_owned_cell_into_pinned_target_tmp(self):
+        selector = "metrics::counter_reader::tests::counter_cli_run_counts_with_owned_child_lp64"
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            old_umask = os.umask(0o022)
+            try:
+                outcome = run_privileged_runner_with_fake_binary(
+                    temp, self.source, selector, "pass")
+            finally:
+                os.umask(old_umask)
+            self.assertEqual(outcome["run"].returncode, 0,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            target_tmp = outcome["outdir"] / "target-tmp"
+            self.assertTrue(target_tmp.is_dir())
+            self.assertEqual(stat.S_IMODE(target_tmp.stat().st_mode), 0o700)
+
+    def test_run_hands_target_tmp_to_the_invoking_user(self):
+        selector = "metrics::counter_reader::tests::counter_cli_run_counts_with_owned_child_lp64"
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            root, script, fakebin = privileged_runner_mirror(temp, self.source)
+            libtest = temp / "libtest-fake"
+            write_fake_privileged_libtest(libtest, self.source)
+            sentinel = temp / "chown-args"
+            fake = fakebin / "chown"
+            fake.write_text(
+                "#!/bin/sh\n"
+                f"printf '%s\\n' \"$@\" >{shlex.quote(str(sentinel))}\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake.chmod(0o755)
+            outdir = temp / "runner-out"
+            env = dict(os.environ)
+            env.update({
+                "PATH": str(fakebin) + os.pathsep + env.get("PATH", ""),
+                "FAKE_LIBTEST_MODE": "pass",
+                "P11SCOPE_KNOWN_FAILING_RESULTS": str(temp / "typed-results.json"),
+                "P11SCOPE_KNOWN_FAILING_HOST": "github",
+                "SUDO_UID": "1234",
+                "SUDO_GID": "5678",
+            })
+            result = subprocess.run(
+                ["bash", str(script), str(libtest), str(outdir),
+                 "--exact-selectors", selector],
+                cwd=root, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(
+                ["1234:5678", str(outdir / "target-tmp")],
+                sentinel.read_text(encoding="utf-8").splitlines(),
+            )
+
+    def test_run_refuses_a_failing_target_tmp_handoff(self):
+        selector = "metrics::counter_reader::tests::counter_cli_run_counts_with_owned_child_lp64"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                fake_tools={"chown": 1},
+                extra_env={"SUDO_UID": "1234", "SUDO_GID": "5678"})
+            self.assertEqual(outcome["run"].returncode, 1,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+
     def test_run_refuses_a_prebuilt_input_inside_the_outdir(self):
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
         with tempfile.TemporaryDirectory() as temporary:
@@ -2832,6 +3095,60 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
                              result.stdout + result.stderr)
             self.assertIn("overlaps the output directory", result.stderr)
             self.assertNotIn("RUN ", result.stdout)
+
+    def test_fail_closed_exit_chains_are_pinned(self):
+        # Presence only (non-behavioral): each race-only or otherwise
+        # untriggerable `|| exit/return` arm below must keep its chain.
+        # Deleting a chain changes a typed refusal into an ERR-trap
+        # refusal (or silent continuation), so the count pins it.
+        # Triggerable arms have behavioral twins instead and are
+        # absent here (target-tmp, mktemp-indexed temp dirs, input
+        # guards, membership case arms), except where a pin's message
+        # is shared with a dead wide-curation duplicate that only the
+        # count guards.
+        pins = (
+            ('outdir=$(CDPATH=\'\' cd "$outdir" && pwd) || exit 1', 1),
+            ('} >"$TYPED_SELECTION" || exit 1', 1),
+            (': >"$TYPED_VERDICTS" || exit 1', 1),
+            ('mkdir -p "$logdir" "$eviddir" || exit 1', 1),
+            ('tmpdir=$(mktemp -d "$outdir/tmp.XXXXXXXX") || exit 1', 1),
+            ('chmod 0700 "$tmpdir" || exit 1', 1),
+            ('>"$tmpdir/m32-probe.c" || exit 1', 1),
+            ('cd "$REPO_ROOT" || exit 1', 1),
+            ("cannot read integration decision", 2),
+            ("cannot record integration failure", 2),
+            ("bad integration decision", 2),
+            ("cannot create $evdir", 1),
+            ("cannot read cell status", 1),
+            ("cannot read ledger gate decision", 1),
+            ("cannot format typed verdict for", 1),
+            ("cannot format typed verdict sidecar for", 1),
+            ("cannot create integration failures file", 1),
+            ("matches --include-long tests, skipped without the flag", 1),
+            ("matches --include-btrfs tests, skipped without the flag", 1),
+            ("matches --include-overlay tests, skipped without the flag", 1),
+            ("matches --include-expected-failures tests, skipped without the flag", 1),
+            ("wide-detailed-2112 is the default profile since v0.7.0", 2),
+            ("--include-* flags do not apply", 1),
+            ("cannot create temp dir", 3),
+            ("cannot serialize the curated list", 2),
+            ('[ "$mod_decision" = "proceed" ]', 1),
+        )
+        for anchor, count in pins:
+            with self.subTest(anchor=anchor[:50]):
+                self.assertEqual(count, self.source.count(anchor))
+        chained = re.findall(
+            r"(?m)^\s*print_array_or_nothing .* \|\| return 1$", self.source
+        )
+        self.assertEqual(11, len(chained), chained)
+
+    def test_class_closure_table_is_current(self):
+        result = subprocess.run(
+            [sys.executable, "-I",
+             str(ROOT / "scripts/dev/class_closure_table.py"),
+             "--check", "scripts/dev/class-closure-table.md"],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_direct_execution_guard_stays_present(self):
         # Presence only (non-behavioral): the -eE + ERR trap backstop
@@ -2960,6 +3277,43 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertIn("cannot create temp file", outcome["run"].stderr)
             self.assertIn(alts[0], outcome["run"].stderr)
             self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_run_refuses_a_failing_nonce_mint(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                fake_tools={"mktemp": 1})
+            self.assertEqual(outcome["run"].returncode, 2,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("cannot mint a run nonce", outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+
+    def test_run_refuses_a_failing_resolve_temp_dir(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        # mktemp #1 mints the run nonce, so #2 is the resolve records dir.
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                fake_tools={"mktemp": 2})
+            self.assertEqual(outcome["run"].returncode, 2,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("cannot create temp dir", outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+
+    def test_run_refuses_a_failing_curation_workdir(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        # mktemp #1 mints the run nonce and #2 stages resolve
+        # records, so #3 is the curation workdir.
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                fake_tools={"mktemp": 3})
+            self.assertEqual(outcome["run"].returncode, 1,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("cannot create temp dir", outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+            self.assertNotIn("verify: curation matches", outcome["run"].stdout)
+
     def test_curation_refuses_an_empty_curated_member(self):
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
         injected = self.source.replace("DEFAULT_TESTS=(\n", "DEFAULT_TESTS=(\n\"\"\n", 1)
@@ -3036,6 +3390,119 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
                 extra_files={f"docs/releases/v{target}.md": final})
             self.assertNotEqual(outcome["run"].returncode, 0)
             self.assertIn("already released", outcome["run"].stderr)
+    def test_substring_selector_runs_its_match_without_exact_selectors(self):
+        cell = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            root, script, fakebin = privileged_runner_mirror(temp, self.source)
+            libtest = temp / "libtest-fake"
+            write_fake_privileged_libtest(libtest, self.source)
+            outdir = temp / "runner-out"
+            env = dict(os.environ)
+            env.update({
+                "PATH": str(fakebin) + os.pathsep + env.get("PATH", ""),
+                "FAKE_LIBTEST_MODE": "pass",
+                "P11SCOPE_KNOWN_FAILING_RESULTS": str(temp / "typed-results.json"),
+                "P11SCOPE_KNOWN_FAILING_HOST": "github",
+            })
+            result = subprocess.run(
+                ["bash", str(script), str(libtest), str(outdir), "anchor_maps"],
+                cwd=root, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(f"PASS {cell} rc=0", result.stdout)
+
+    def test_exact_selectors_refuses_a_partial_name(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, "anchor_maps", "pass")
+            self.assertEqual(outcome["run"].returncode, 1,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("selector matches no curated test",
+                          outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+
+    def test_duplicate_selectors_run_the_cell_once(self):
+        cell = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, [cell, cell], "pass")
+            self.assertEqual(outcome["run"].returncode, 0,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertEqual(1, outcome["run"].stdout.count(f"RUN {cell}"))
+
+    def test_multi_array_membership_runs_the_cell_once(self):
+        cell = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        injected = self.source.replace("LONG_TESTS=(\n", f"LONG_TESTS=(\n{cell}\n", 1)
+        self.assertNotEqual(injected, self.source)
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), injected, cell, "pass",
+                extra_args=("--include-long",))
+            self.assertEqual(outcome["run"].returncode, 0,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertEqual(1, outcome["run"].stdout.count(f"RUN {cell}"))
+
+    def test_run_misalignment_refuses_with_rc_1(self):
+        marker = '"needs a P11SCOPE_SMALL_STATE_MAPS=1'
+        self.assertEqual(1, self.source.count(marker + " "))
+        broken = "\n".join(
+            line for line in self.source.splitlines(keepends=False)
+            if not line.strip().startswith(marker))
+        self.assertNotEqual(broken, self.source)
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), broken, selector, "pass")
+            self.assertEqual(1, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("differ in length", outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+
+    def test_run_selects_overlay_cells_with_the_flag(self):
+        cell = "discovery::sweep_attribution::tests::d4_overlay_cells::privileged_k1_deep_scan_fresh_upper_joins"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, cell, "pass",
+                extra_args=("--include-overlay",))
+            self.assertEqual(outcome["run"].returncode, 0,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn(f"PASS {cell} rc=0", outcome["run"].stdout)
+
+    def test_run_reports_xfail_pass_as_xpass_with_the_flag(self):
+        cell = "discovery::engine::tests::exit_loader_balanced_benign_transaction_needs_no_terminal_truncation"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, cell, "pass",
+                extra_args=("--include-expected-failures",))
+            self.assertEqual(outcome["run"].returncode, 1,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn(f"XPASS {cell} rc=0", outcome["run"].stdout)
+
+    def test_full512_flag_skips_wide_only_cells(self):
+        wide_only = tuple(shell_array(self.source, "WIDE_ONLY_TESTS"))
+        default = set(shell_array(self.source, "DEFAULT_TESTS"))
+        cell = next(name for name in wide_only if name in default)
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, cell, "pass",
+                extra_args=("--full-512",), binary_missing=wide_only)
+            combined = outcome["run"].stdout + outcome["run"].stderr
+            self.assertEqual(outcome["run"].returncode, 1, combined)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+            self.assertIn("selection is empty", combined)
+            self.assertNotIn("curation drift", combined)
+
+    def test_run_refuses_an_unknown_option(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                extra_args=("--bogus-option",))
+            self.assertEqual(2, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("unknown option", outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+
     def test_a_typed_row_selector_reaches_execution_instead_of_selector_refusal(self):
         typed_name = "attach::inventory::activation::privileged_tests::detailed_sweep_test!"
         for array in ("DEFAULT_TESTS", "ALTERNATIVE_TESTS", "LONG_TESTS", "BTRFS_TESTS",

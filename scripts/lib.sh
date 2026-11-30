@@ -9,10 +9,15 @@
 # Hand every path back to the caller before reading it. Recursive: a bare
 # top-dir chown leaves 0600 children unreadable. chmod first so the walk
 # can traverse mode-locked trees, then chown hands the tree over. Either
-# step failing fails the reclaim.
+# step failing fails the reclaim. Callers pass globs for
+# optionally-produced outputs, so unmatched expansions are skipped
+# instead of failing the reclaim.
 reclaim_root_output() {
-    sudo -n chmod -R u+rwX "$@" || return 1
-    sudo -n chown -R "$(id -u):$(id -g)" "$@"
+    for _p in "$@"; do
+        [ -e "$_p" ] || [ -L "$_p" ] || continue
+        sudo -n chmod -R u+rwX "$_p" || return 1
+        sudo -n chown -R "$(id -u):$(id -g)" "$_p" || return 1
+    done
 }
 
 require_non_root_caller() {

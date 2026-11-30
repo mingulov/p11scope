@@ -201,20 +201,6 @@ if len(sys.argv) >= 3 and sys.argv[1] == "--exact":
             output.write("\\n")
         print("test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s")
         raise SystemExit(101)
-    if os.environ.get("FAKE_LIBTEST_MODE") == "fail":
-        print("test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s")
-        raise SystemExit(101)
-    if os.environ.get("FAKE_LIBTEST_MODE") == "evidence":
-        evdir = os.environ.get("P11SCOPE_TASK4_EVIDENCE_DIR")
-        if not evdir:
-            raise SystemExit(65)
-        try:
-            fd = os.open(os.path.join(evdir, "proof.json"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-        except FileExistsError:
-            print("test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s")
-            raise SystemExit(101)
-        with os.fdopen(fd, "w", encoding="utf-8") as output:
-            json.dump({{"cell": "X"}}, output)
     print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 123 filtered out; finished in 0.01s")
     raise SystemExit(0)
 raise SystemExit(64)
@@ -2746,7 +2732,10 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
                           outcome["run"].stderr)
             self.assertNotIn("verify:", outcome["run"].stdout)
 
-    def test_run_counters_reset_on_outdir_reuse(self):
+    def test_run_refuses_a_reused_nonempty_outdir(self):
+        # A reused outdir can no longer contribute stale state: the
+        # second run is refused before reading anything, even with
+        # poisoned stale files planted in the first run's evidence.
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
@@ -2755,87 +2744,75 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
                 outdir_name="reuse-out")
             self.assertEqual(first["run"].returncode, 0,
                              first["run"].stdout + first["run"].stderr)
+            outdir = temp / "reuse-out"
+            poison = outdir / "evidence" / "0-anchor_maps_validate_real_handles"
+            poison.mkdir(parents=True, exist_ok=True)
+            (poison / "typed-failure.json").write_text(
+                '{"cell": "POISON"}', encoding="utf-8")
+            (poison / "proof.json").write_text("stale", encoding="utf-8")
             second = run_privileged_runner_with_fake_binary(
                 temp, self.source, selector, "pass",
                 outdir_name="reuse-out")
-            self.assertEqual(second["run"].returncode, 0,
+            self.assertEqual(second["run"].returncode, 2,
                              second["run"].stdout + second["run"].stderr)
-            self.assertIn("SUMMARY pass=1 fail=0 skipped=0 xfail=0 xpass=0",
-                          second["run"].stdout)
+            self.assertIn("exists and is not empty", second["run"].stderr)
+            self.assertNotIn("RUN ", second["run"].stdout)
+            self.assertNotIn("SUMMARY ", second["run"].stdout)
 
-    def test_run_reuse_resets_evidence_directories(self):
-        # A create_new evidence consumer must pass on a reused outdir:
-        # stale evidence files would fail its exclusive creation.
+    def test_run_adopts_an_empty_outdir(self):
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
-            first = run_privileged_runner_with_fake_binary(
-                temp, self.source, selector, "evidence",
-                outdir_name="reuse-out")
-            self.assertEqual(first["run"].returncode, 0,
-                             first["run"].stdout + first["run"].stderr)
-            self.assertIn(f"PASS {selector} rc=0", first["run"].stdout)
-            second = run_privileged_runner_with_fake_binary(
-                temp, self.source, selector, "evidence",
-                outdir_name="reuse-out")
-            self.assertEqual(second["run"].returncode, 0,
-                             second["run"].stdout + second["run"].stderr)
-            self.assertIn(f"PASS {selector} rc=0", second["run"].stdout)
-
-    def test_run_reuse_discards_a_stale_failure_sidecar(self):
-        # Fail then pass: the first run's typed sidecar must not fail
-        # the second run's passing cell as a protocol violation.
-        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
-        with tempfile.TemporaryDirectory() as temporary:
-            temp = Path(temporary)
-            first = run_privileged_runner_with_fake_binary(
-                temp, self.source, selector, "fail-typed",
-                outdir_name="reuse-out")
-            self.assertEqual(first["run"].returncode, 1,
-                             first["run"].stdout + first["run"].stderr)
-            self.assertIn(f"FAIL {selector} rc=101", first["run"].stdout)
-            second = run_privileged_runner_with_fake_binary(
+            (temp / "empty-out").mkdir()
+            outcome = run_privileged_runner_with_fake_binary(
                 temp, self.source, selector, "pass",
-                outdir_name="reuse-out")
-            self.assertEqual(second["run"].returncode, 0,
-                             second["run"].stdout + second["run"].stderr)
-            self.assertIn(f"PASS {selector} rc=0", second["run"].stdout)
+                outdir_name="empty-out")
+            self.assertEqual(outcome["run"].returncode, 0,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn(f"PASS {selector} rc=0", outcome["run"].stdout)
 
-    def test_run_reuse_reports_a_fresh_failure(self):
-        # Pass then fail: the second run must report its own failure,
-        # not inherit the first run's pass.
+    def test_run_refuses_a_prebuilt_input_inside_the_outdir(self):
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
-            first = run_privileged_runner_with_fake_binary(
+            outdir = temp / "runner-out"
+            staged = outdir / "prebuilt"
+            staged.mkdir(parents=True)
+            (staged / "workload").write_text("stale", encoding="utf-8")
+            outcome = run_privileged_runner_with_fake_binary(
                 temp, self.source, selector, "pass",
-                outdir_name="reuse-out")
-            self.assertEqual(first["run"].returncode, 0,
-                             first["run"].stdout + first["run"].stderr)
-            second = run_privileged_runner_with_fake_binary(
-                temp, self.source, selector, "fail",
-                outdir_name="reuse-out")
-            self.assertEqual(second["run"].returncode, 1,
-                             second["run"].stdout + second["run"].stderr)
-            self.assertIn(f"FAIL {selector} rc=101", second["run"].stdout)
+                extra_env={"P11SCOPE_DIAGNOSTICS_WRAP_PREBUILT_DIR": str(staged)})
+            self.assertEqual(outcome["run"].returncode, 2,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("overlaps the output directory", outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
 
-    def test_run_reuse_reports_a_fresh_pass(self):
-        # Fail then pass: the second run must report its own pass,
-        # not inherit the first run's failure.
-        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+    def test_run_refuses_a_binary_inside_the_outdir(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
-            first = run_privileged_runner_with_fake_binary(
-                temp, self.source, selector, "fail",
-                outdir_name="reuse-out")
-            self.assertEqual(first["run"].returncode, 1,
-                             first["run"].stdout + first["run"].stderr)
-            second = run_privileged_runner_with_fake_binary(
-                temp, self.source, selector, "pass",
-                outdir_name="reuse-out")
-            self.assertEqual(second["run"].returncode, 0,
-                             second["run"].stdout + second["run"].stderr)
-            self.assertIn(f"PASS {selector} rc=0", second["run"].stdout)
+            root, script, fakebin = privileged_runner_mirror(
+                temp, self.source)
+            outdir = temp / "runner-out"
+            nested = outdir / "nested"
+            nested.mkdir(parents=True)
+            libtest = nested / "libtest-fake"
+            write_fake_privileged_libtest(libtest, self.source)
+            env = dict(os.environ)
+            env.update({
+                "PATH": str(fakebin) + os.pathsep + env.get("PATH", ""),
+                "FAKE_LIBTEST_MODE": "pass",
+                "P11SCOPE_KNOWN_FAILING_RESULTS": str(temp / "typed-results.json"),
+                "P11SCOPE_KNOWN_FAILING_HOST": "github",
+            })
+            selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+            result = subprocess.run(
+                ["bash", str(script), str(libtest), str(outdir),
+                 "--exact-selectors", selector],
+                cwd=root, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 2,
+                             result.stdout + result.stderr)
+            self.assertIn("overlaps the output directory", result.stderr)
+            self.assertNotIn("RUN ", result.stdout)
 
     def test_direct_execution_guard_stays_present(self):
         # Presence only (non-behavioral): the -eE + ERR trap backstop

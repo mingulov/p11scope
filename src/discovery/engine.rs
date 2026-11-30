@@ -31798,13 +31798,15 @@ impl Engine {
     }
 
     /// Records that `view` now attaches under a unique loader context (or
-    /// its view-owned getter owner): its transient filings have landed.
-    /// Ambiguity filings are never cleared: a later collapse does not
-    /// rewrite the permanent row.
+    /// its view-owned getter owner) for one subject: that subject's
+    /// transient filings have landed. Ambiguity filings are never cleared:
+    /// a later collapse does not rewrite the permanent row. Subjects
+    /// settle independently: one subject's attach never withdraws
+    /// another subject's row.
     fn note_loader_context_attached(
         &mut self,
         view: ProcessViewId,
-        _subject: LoaderContextGapSubject,
+        subject: LoaderContextGapSubject,
     ) {
         let admission = self
             .views
@@ -31814,6 +31816,7 @@ impl Engine {
         if let Some(admission) = admission {
             self.loader_context_gap_views.retain(|owed| {
                 !(owed.view == view
+                    && owed.subject == subject
                     && owed.admission.same_allocation(&admission)
                     && owed.cause == LoaderContextGapCause::MissingContext)
             });

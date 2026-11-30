@@ -425,9 +425,20 @@ impl SweepWitness for NullWitness {
 /// members, and nothing disappears. Single-shard: worker shadow
 /// consults share the hook counter, so a multi-threaded stop boundary
 /// is timing-dependent by design (production too); accounting stays
-/// honest at every boundary, pinned here deterministically.
+/// honest at every boundary, pinned here deterministically. Both
+/// driver shapes run: retained segments and the retained==0 immediate
+/// path (each with its own admission gate).
 #[test]
 fn sharded_executor_collection_stop_counts_the_tail_and_keeps_finished_work() {
+    for policy in [
+        SegmentPolicy::from_headroom(12, 2, 60),
+        SegmentPolicy::from_headroom(4, 1, 60),
+    ] {
+        collection_stop_counts_the_tail(policy);
+    }
+}
+
+fn collection_stop_counts_the_tail(policy: SegmentPolicy) {
     let world = world(60);
     let sweep: Vec<(u32, Vec<p11scope_manifest::maps::MapEntry>)> = world
         .iter()
@@ -451,6 +462,11 @@ fn sharded_executor_collection_stop_counts_the_tail_and_keeps_finished_work() {
         .collect();
     // One worker: the caller thread admits, previews, commits,
     // proves and finishes in sweep order.
+    assert!(
+        policy.headroom >= 3,
+        "the test needs the segment/immediate paths, not the FD-resource path"
+    );
+    let retained = policy.retained;
     let shards = 1;
     let threads = Mutex::new(HashSet::new());
     let make_io = || FakeIo {
@@ -470,7 +486,6 @@ fn sharded_executor_collection_stop_counts_the_tail_and_keeps_finished_work() {
     budget.set_collection_work(CollectionWork::new(move |units| {
         units <= 1 || polls.fetch_add(1, Ordering::SeqCst) < 40
     }));
-        let policy = SegmentPolicy::from_headroom(12, 2, sweep.len());
         let owner = ReservationOwner::new(policy);
         let pins = PinnedObjects::empty();
         let mut witness = NullWitness { calls: 0 };
@@ -518,7 +533,7 @@ fn sharded_executor_collection_stop_counts_the_tail_and_keeps_finished_work() {
         // Both sides of the stop are exercised.
         assert!(
             !attribution.members.is_empty(),
-            "finished work kept: {attribution:?}"
+            "finished work kept (retained {retained}): {attribution:?}"
         );
         let budget_pids: Vec<u32> = attribution
             .member_losses
@@ -526,7 +541,10 @@ fn sharded_executor_collection_stop_counts_the_tail_and_keeps_finished_work() {
             .filter(|(_, (loss, _))| *loss == AttributionLoss::Budget)
             .map(|(pid, _)| *pid)
             .collect();
-        assert!(!budget_pids.is_empty(), "the stop bites: {attribution:?}");
+        assert!(
+            !budget_pids.is_empty(),
+            "the stop bites (retained {retained}): {attribution:?}"
+        );
         // Exactly one Budget loss per unreached pid.
         assert_eq!(
             attribution

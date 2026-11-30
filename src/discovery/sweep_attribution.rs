@@ -472,6 +472,15 @@ pub(crate) trait MemberProbe {
         ranges: &[(u64, u64)],
         budget: &mut CaptureWorkBudget,
     ) -> MappedIdentities;
+    /// A recorded failure, if this probe replays one: replay probes
+    /// drain their carried `Lost` confirmation here so the
+    /// no-usable-match early return files it instead of dropping it as
+    /// examined-clean. Live probes have nothing recorded and return
+    /// `None` without reading. A carried `Confirmed`/`Exited` is left
+    /// for the normal confirm path.
+    fn take_ready_loss(&mut self) -> Option<(AttributionLoss, String)> {
+        None
+    }
 }
 
 /// One object an unselected process was attributed to.
@@ -901,6 +910,12 @@ pub(crate) fn attribute_one(
         }
     }
     if unusable.len() == first.matches.len() && !first.pending_changed(&mapped) {
+        // A replayed failure still files: without this drain a Failed
+        // confirmation carried for an Idle snapshot (e.g., a stopped
+        // pid's admission refusal) would vanish as examined-clean.
+        if let Some((loss, detail)) = probe.take_ready_loss() {
+            out.note_loss(pid, loss, detail, &mut seen);
+        }
         for (key, loss) in &unusable {
             out.note_loss(
                 pid,

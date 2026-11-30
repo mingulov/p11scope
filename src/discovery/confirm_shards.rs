@@ -1250,6 +1250,15 @@ impl MemberProbe for FinishedProbe {
     ) -> MappedIdentities {
         std::mem::take(&mut self.mapped)
     }
+    fn take_ready_loss(&mut self) -> Option<(AttributionLoss, String)> {
+        match self.confirmation.take() {
+            Some(Confirmation::Lost(loss, detail)) => Some((loss, detail)),
+            other => {
+                self.confirmation = other;
+                None
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

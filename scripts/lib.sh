@@ -4,10 +4,15 @@
 # Shared helpers for the gate scripts: non-root caller check, cleanup traps,
 # container tar cap, root process pinning/signalling, capture-ready wait.
 
-# Observers run under sudo, so their published reports are root-owned 0600.
-# Hand them back to the caller before reading them.
+# Observers run under sudo, so their published reports are root-owned 0600;
+# `docker cp`/`podman cp` of a directory likewise lands 0700 root:root.
+# Hand every path back to the caller before reading it. Recursive: a bare
+# top-dir chown leaves 0600 children unreadable. chmod first so the walk
+# can traverse mode-locked trees, then chown hands the tree over. Either
+# step failing fails the reclaim.
 reclaim_root_output() {
-    sudo -n chown "$(id -u):$(id -g)" "$@"
+    sudo -n chmod -R u+rwX "$@" || return 1
+    sudo -n chown -R "$(id -u):$(id -g)" "$@"
 }
 
 require_non_root_caller() {

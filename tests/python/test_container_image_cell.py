@@ -238,6 +238,85 @@ class ContainerImageCellTests(unittest.TestCase):
             with self.subTest(marker=marker):
                 self.assertIn(marker, text)
 
+    def test_reclaim_before_read_opens_a_root_written_tree(self):
+        # Harness regression: `podman cp` lands 0700 root:root, and the
+        # recovery leg listed the tree before reclaiming it, so iterdir
+        # died with Permission denied. Unprivileged equivalent of another
+        # uid's 0700: a 0000 self-owned tree, unlistable and unreadable
+        # without the reclaim. Exercises the real reclaim_root_output
+        # from lib.sh with a recording sudo stub: without the reclaim the
+        # listing fails; with it the tree lists and reads, via u+rwX plus
+        # recursive chown (the live sm1 rerun proves the real chown half
+        # against actual root-owned output).
+        self.assertNotEqual(os.geteuid(), 0, "run the suite unprivileged")
+        rec = self.base / "recovered"
+        rec.mkdir()
+        (rec / "report.json").write_text('{"ok": true}')
+        os.chmod(rec / "report.json", 0o000)
+        os.chmod(rec, 0o000)
+        with self.assertRaises(PermissionError):
+            list(rec.iterdir())
+        bindir = self.base / "reclaim-bin"
+        bindir.mkdir()
+        calls = self.base / "sudo-calls.log"
+        write_executable(
+            bindir / "sudo",
+            '#!/bin/sh\necho "sudo $*" >>"$FAKE_CALLS"\n'
+            '[ "${1-}" = "-n" ] && shift\nexec "$@"\n')
+        env = os.environ.copy()
+        env.update({"PATH": str(bindir) + os.pathsep + env["PATH"],
+                    "FAKE_CALLS": str(calls)})
+        lib = self.fake / "scripts/lib.sh"
+        result = subprocess.run(
+            [self.bash, "-c", '. "$1"; reclaim_root_output "$2"',
+             "_", str(lib), str(rec)],
+            env=env, text=True, capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            [path.name for path in rec.iterdir()], ["report.json"])
+        self.assertEqual((rec / "report.json").read_text(), '{"ok": true}')
+        logged = calls.read_text().splitlines()
+        identity = f"{os.getuid()}:{os.getgid()}"
+        chmod_call = f"sudo -n chmod -R u+rwX {rec}"
+        chown_call = f"sudo -n chown -R {identity} {rec}"
+        self.assertIn(chmod_call, logged)
+        self.assertIn(chown_call, logged)
+        # chmod first: the recursive walk must traverse mode-locked trees.
+        self.assertLess(logged.index(chmod_call), logged.index(chown_call))
+
+    def test_every_leg_reclaims_root_written_output_before_reading_it(self):
+        # The site table: every `docker cp` output is root-owned through
+        # the sudo shim, so each leg's reclaim must precede its first read.
+        text = ENTRY.read_text()
+        sites = [
+            ("host-exact",
+             'reclaim_root_output "$OUT/host.json"',
+             'check-count-multiset.py "$OUT/host.json"'),
+            ("five-cap-exact",
+             'reclaim_root_output "$OUT/host-five.json"',
+             'check-count-multiset.py "$OUT/host-five.json"'),
+            ("container-exact",
+             'reclaim_root_output "$OUT/container.json"',
+             'classify_provider_tables "$OUT/container.json"'),
+            ("recovery-var-tmp",
+             'reclaim_root_output "$OUT/recovered-image"',
+             ".iterdir()"),
+        ]
+        for leg, reclaim, read in sites:
+            with self.subTest(leg=leg):
+                self.assertEqual(text.count(reclaim), 1, reclaim)
+                self.assertEqual(text.count(read), 1, read)
+                self.assertLess(text.index(reclaim), text.index(read),
+                                f"{leg} reads before reclaiming")
+        # The refusal legs and the recovery primary expect no report: their
+        # cp targets are never read, only the cp failure is asserted.
+        for target in ("$OUT/ref-pidns.json", "$OUT/ref-cap.json",
+                       "$OUT/recovery-primary.json"):
+            with self.subTest(target=target):
+                readers = [line for line in text.splitlines()
+                           if target in line and "docker cp" not in line]
+                self.assertEqual(readers, [])
+
     def test_observer_build_pulls_every_pinned_base(self):
         # The release Dockerfile runs FROM scratch with one digest-pinned
         # busybox stage; the cell must pull each unique digest-pinned base

@@ -438,6 +438,14 @@ kill_obs() {
     SPID=
 }
 
+# Root-written reads, by leg. Every `docker cp` output is root-owned when
+# docker resolves through the sudo shim (0600 files, 0700 trees), so each
+# leg reclaims through reclaim_root_output before its first read:
+#   host-exact        $OUT/host.json        reclaim before the multiset oracle
+#   five-cap-exact    $OUT/host-five.json   reclaim before the multiset oracle
+#   container-exact   $OUT/container.json   reclaim before classify_provider_tables
+#   recovery-var-tmp  $OUT/recovered-image/ reclaim the tree before listing it
+#   refusal-pidns/cap (no report: the cp is expected to fail; nothing to reclaim)
 leg_host() {
     echo "=== leg: host-exact ==="
     local name log hlog
@@ -733,6 +741,10 @@ leg_recovery_image() {
         return 1
     }
     docker rm -f "$name" >/dev/null 2>&1 || return 1
+    # The copy lands 0700 root:root through the sudo shim: reclaim the
+    # whole tree before the first read, or the listing below dies with
+    # Permission denied. The recursive reclaim covers the report file too.
+    reclaim_root_output "$OUT/recovered-image" || return 1
     recovered_dir="$OUT/recovered-image"
     recovered_report=$(python3 -I - "$recovered_dir" <<'PY' || return 1
 import pathlib, sys
@@ -742,7 +754,6 @@ print(files[0])
 PY
 )
     [ -n "$recovered_report" ] || return 1
-    reclaim_root_output "$recovered_report" || return 1
     python3 -I - "$recovered_report" >>"$OUT/recovery-oracle.log" 2>&1 <<'PY' || return 1
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as stream:

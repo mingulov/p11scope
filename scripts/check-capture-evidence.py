@@ -3128,7 +3128,7 @@ def exact_metrics_schema(document, *, run=False):
 def metrics_scope_rows(evidence):
     """Skipped rows filed under the metrics short-lived scope subject."""
     return [skip for skip in evidence.get("skipped", [])
-            if skip.get("name") == METRICS_SKIP_SUBJECT]
+            if isinstance(skip, dict) and skip.get("name") == METRICS_SKIP_SUBJECT]
 
 
 def exact_metrics_gap_counts(evidence, *, run=False):
@@ -3164,6 +3164,7 @@ def exact_metrics_gap_counts(evidence, *, run=False):
     if evidence["pid_descendant_gaps"] != 0:
         require(evidence["completeness"] == "PARTIAL", "descendant gaps cannot be COMPLETE")
     rows = metrics_scope_rows(evidence)
+    require(all(row == {"name": METRICS_SKIP_SUBJECT, "reason": METRICS_SHORT_LIVED_REASON} for row in rows), f"metrics scope row is not the finite row: {rows!r}")
     if run:
         require(not rows, "owned runs learn from their own tree: no metrics scope row")
     elif evidence["pid_descendant_gaps"] > 0:
@@ -11022,6 +11023,12 @@ def self_test():
         lambda d: d["evidence"].update(skipped=[]),
         lambda d: d["evidence"].update(
             skipped=[dict(scope_row), dict(scope_row)]),
+        lambda d: d["evidence"].update(skipped=[dict(
+            scope_row, reason="wrong reason with target-derived text")]),
+        lambda d: d["evidence"].update(skipped=[dict(scope_row, x=1)]),
+        lambda d: d["evidence"].update(
+            skipped=[{"name": METRICS_SKIP_SUBJECT}]),
+        lambda d: d["evidence"].update(skipped=["x"]),
     ):
         bad = copy.deepcopy(gapped)
         mutate(bad)

@@ -15,8 +15,12 @@ import copy
 import json
 import re
 import runpy
+import sys
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import reason_families
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECKER = runpy.run_path(str(ROOT / "scripts/check-capture-evidence.py"))
@@ -1448,6 +1452,13 @@ class SchemaOracleAgreement(unittest.TestCase):
         dupe = settled(2, [dict(row), dict(row)])
         with self.assertRaises(AssertionError):
             CHECKER["exact_metrics_schema"](dupe)
+        wrong = dict(row, reason="wrong reason with target-derived text")
+        for bad_rows in ([wrong], [dict(row, x=1)],
+                         [{"name": CHECKER["METRICS_SKIP_SUBJECT"]}], ["x"]):
+            with self.subTest(rows=bad_rows):
+                bad = settled(2, bad_rows)
+                with self.assertRaises(AssertionError):
+                    CHECKER["exact_metrics_schema"](bad)
         owned = settled(2, [dict(row)])
         owned["evidence"]["child_still_running"] = False
         owned["evidence"]["run_tree_handed_back"] = 0
@@ -1461,6 +1472,32 @@ class SchemaOracleAgreement(unittest.TestCase):
         owned_learned = CHECKER["settle_fixture_verdict"](owned_learned)
         owned_learned["evidence"]["completeness"] = "PARTIAL"
         CHECKER["exact_metrics_schema"](owned_learned, run=True)
+
+    def test_gapped_metrics_scope_row_satisfies_schema_and_oracle(self):
+        """A gapped v3-metrics document carrying the exact scope row
+        satisfies the schema's closed skipped shape (exact keys,
+        reason in the closed enum) and the oracle's exact metrics
+        gate."""
+        row = {"name": CHECKER["METRICS_SKIP_SUBJECT"],
+               "reason": CHECKER["METRICS_SHORT_LIVED_REASON"]}
+        base = CHECKER["evidence_fixture"]({})
+        base["pid_descendant_gaps"] = 2
+        base["skipped"] = [dict(row)]
+        doc = CHECKER["document_fixture"](
+            base, schema=CHECKER["METRICS_SCHEMA"],
+            mode="metrics", privacy="aggregate-only")
+        doc = CHECKER["settle_fixture_verdict"](doc)
+        doc["evidence"]["completeness"] = "PARTIAL"
+        skip_item = evidence_schema()["properties"]["skipped"]["items"]
+        self.assertFalse(skip_item["additionalProperties"])
+        self.assertEqual(set(skip_item["required"]), {"name", "reason"})
+        enum = set(skip_item["properties"]["reason"]["enum"])
+        rows = [skip for skip in doc["evidence"]["skipped"]
+                if skip["name"] == CHECKER["METRICS_SKIP_SUBJECT"]]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(set(rows[0]), {"name", "reason"})
+        self.assertIn(rows[0]["reason"], enum)
+        CHECKER["exact_metrics_schema"](doc)
 
     def test_metrics_verdict_recompute_gates_on_descendant_gaps(self):
         """Absolute placement pin (not mirror-relative): the recompute
@@ -1557,19 +1594,15 @@ class SchemaOracleAgreement(unittest.TestCase):
             set(props["p11scope_env"]["items"]["properties"]["name"]["enum"]),
             set(CHECKER["P11SCOPE_ENV_VARS"]),
         )
+        # The expected skipped vocabulary is derived, not transcribed:
+        # every reason family `bounded_skip` dispatches must appear in
+        # the schema enum, so a family added to the checker without a
+        # schema entry fails here instead of staying green.
         skip_reasons = set(
             props["skipped"]["items"]["properties"]["reason"]["enum"]
         )
         self.assertEqual(
-            skip_reasons,
-            set(CHECKER["ENTRY_REASONS"])
-            | set(CHECKER["DISCOVERY_REASONS"])
-            | set(CHECKER["RUN_TREE_REASONS"])
-            | set(CHECKER["LEARNED_SKIP_REASONS"])
-            | set(CHECKER["COVERAGE_RETIRED_REASONS"])
-            | set(CHECKER["PAUSE_ARM_FAILED_REASONS"])
-            | set(CHECKER["MEMBER_STOP_UNAVAILABLE_REASONS"])
-            | set(CHECKER["HANDOFF_REASONS"]),
+            skip_reasons, reason_families.dispatched_reason_union(CHECKER)
         )
 
     def test_handoff_partial_profile_validates(self):

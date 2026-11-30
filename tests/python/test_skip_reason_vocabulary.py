@@ -17,13 +17,18 @@ Run: python3 -I tests/python/test_skip_reason_vocabulary.py -v
 
 import re
 import runpy
+import sys
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import reason_families
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECKER = runpy.run_path(str(ROOT / "scripts/check-capture-evidence.py"))
 ORACLE = runpy.run_path(str(ROOT / "scripts/public-cli-oracle.py"))
 RENDER_RS = ROOT / "src" / "render.rs"
+RUN_RS = ROOT / "src" / "run.rs"
 SCHEMA_DOC = ROOT / "docs" / "schema" / "observed-profile-v2.md"
 
 # The named public-reason constants `capture_skipped_out` renders, plus the
@@ -88,18 +93,47 @@ PRODUCER_CONSTANTS = (
     # reason a metrics-lane capture files when it loses short-lived
     # processes, under its own subject.
     "METRICS_SHORT_LIVED_REASON",
+    # Counting-coverage, owned-pause and member-stop gaps: one
+    # counting reason, two pause reasons and one member-stop reason
+    # under their own subjects.
+    "COVERAGE_RETIRED_REASON",
+    "PAUSE_ARM_FAILED_REASON",
+    "PAUSE_RELEASE_UNPROVEN_REASON",
+    "MEMBER_STOP_UNAVAILABLE_REASON",
+)
+
+# Owned-handoff gap reasons live in src/run.rs beside the seals that
+# file them (HANDOFF_GAP_* are subjects, not reasons, and stay out).
+HANDOFF_PRODUCER_CONSTANTS = (
+    "HANDOFF_REASON_STEP_PROFILE",
+    "HANDOFF_REASON_STEP_TRACE",
+    "HANDOFF_REASON_IDENTITY",
+    "HANDOFF_REASON_TAIL_RETIRE",
+    "HANDOFF_REASON_TAIL_CANCELLED",
+    "HANDOFF_REASON_TAIL_DEADLINE",
+    "HANDOFF_REASON_TAIL_DRAIN",
+    "HANDOFF_REASON_EVENTS_DRAIN",
+    "HANDOFF_REASON_EVENTS_OPEN",
+    "HANDOFF_REASON_COUNTER",
+    "HANDOFF_REASON_RING_LOSS",
+    "HANDOFF_REASON_KERNEL",
 )
 
 
-def producer_constant(name):
-    """The exact string value of a `const NAME: &str = "..."` in render.rs."""
-    text = RENDER_RS.read_text(encoding="utf-8")
+def producer_constant_from(path, name):
+    """The exact string value of a `const NAME: &str = "..."` in a source file."""
+    text = Path(path).read_text(encoding="utf-8")
     match = re.search(
         r'const %s: &str =\s*\n?\s*"((?:[^"\\]|\\.)*)"' % re.escape(name),
         text,
     )
-    assert match is not None, f"producer constant {name} missing from render.rs"
+    assert match is not None, f"producer constant {name} missing from {path}"
     return match.group(1).replace('\\"', '"').replace("\\\\", "\\")
+
+
+def producer_constant(name):
+    """The exact string value of a `const NAME: &str = "..."` in render.rs."""
+    return producer_constant_from(RENDER_RS, name)
 
 
 def producer_subject(name):
@@ -114,15 +148,18 @@ def producer_subject(name):
 
 
 def producer_reasons():
-    """(entry_reasons, discovery_reasons, run_tree_reasons, learned_reasons,
-    metrics_reasons) as the producer defines them.
+    """(entry, discovery, run_tree, learned, metrics, coverage, pause,
+    member_stop, handoff) reason sets as the producer defines them.
 
     Entry granularity (function subjects and the one gated null) renders
     "null pointer" or ENTRY_UNAVAILABLE; discovery scope renders one of the
     twenty discovery reasons; the run-tree scope renders one of its three
     reasons under its own subject, the learned-file scope renders one
-    of its thirteen reasons under its own subject, and the metrics
-    short-lived scope renders its one reason under its own subject.
+    of its thirteen reasons under its own subject, the metrics
+    short-lived scope renders its one reason under its own subject,
+    counting coverage renders its one reason, owned pause renders its
+    two reasons, the member-stop scope renders its one reason, and
+    owned handoff renders its twelve reasons (from src/run.rs).
     The split mirrors `capture_skipped_out`'s branches; the strings
     themselves come from the source, never from a copy pasted into
     this test.
@@ -175,19 +212,38 @@ def producer_reasons():
         const["LEARNED_NOTE_UNPINNED_REASON"],
     }
     metrics = {const["METRICS_SHORT_LIVED_REASON"]}
+    coverage = {const["COVERAGE_RETIRED_REASON"]}
+    pause = {
+        const["PAUSE_ARM_FAILED_REASON"],
+        const["PAUSE_RELEASE_UNPROVEN_REASON"],
+    }
+    member_stop = {const["MEMBER_STOP_UNAVAILABLE_REASON"]}
+    handoff_const = {
+        name: producer_constant_from(RUN_RS, name)
+        for name in HANDOFF_PRODUCER_CONSTANTS
+    }
+    handoff = set(handoff_const.values())
     assert (
         len(entry) == 2
         and len(discovery) == 20
         and len(run_tree) == 3
         and len(learned) == 13
         and len(metrics) == 1
-    ), const
-    return entry, discovery, run_tree, learned, metrics
+        and len(coverage) == 1
+        and len(pause) == 2
+        and len(member_stop) == 1
+        and len(handoff) == 12
+    ), (const, handoff_const)
+    return (
+        entry, discovery, run_tree, learned, metrics,
+        coverage, pause, member_stop, handoff,
+    )
 
 
 class SkipReasonVocabularyTests(unittest.TestCase):
     def test_validator_accepts_exactly_the_producer_vocabulary(self):
-        entry, discovery, run_tree, learned, metrics = producer_reasons()
+        (entry, discovery, run_tree, learned, metrics, coverage,
+         pause, member_stop, handoff) = producer_reasons()
         # Two-way: a producer reason the validator rejects fails here, and
         # so does a validator reason the producer never emits.
         self.assertEqual(set(CHECKER["ENTRY_REASONS"]), entry)
@@ -195,6 +251,22 @@ class SkipReasonVocabularyTests(unittest.TestCase):
         self.assertEqual(set(CHECKER["RUN_TREE_REASONS"]), run_tree)
         self.assertEqual(set(CHECKER["LEARNED_SKIP_REASONS"]), learned)
         self.assertEqual(set(CHECKER["METRICS_SKIP_REASONS"]), metrics)
+        self.assertEqual(set(CHECKER["COVERAGE_RETIRED_REASONS"]), coverage)
+        self.assertEqual(set(CHECKER["PAUSE_ARM_FAILED_REASONS"]), pause)
+        self.assertEqual(set(CHECKER["MEMBER_STOP_UNAVAILABLE_REASONS"]), member_stop)
+        self.assertEqual(set(CHECKER["HANDOFF_REASONS"]), handoff)
+
+    def test_producer_extraction_covers_every_dispatched_family(self):
+        # Meta-closure: the producer extraction above must cover every
+        # reason family `bounded_skip` dispatches (derived mechanically
+        # from the checker's own dispatch), so a family added to the
+        # checker without extending the extraction fails here instead
+        # of staying green on both sides.
+        fams = producer_reasons()
+        produced = set().union(*fams)
+        self.assertEqual(
+            reason_families.dispatched_reason_union(CHECKER), produced
+        )
 
     def test_metrics_scope_subject_matches_the_producer(self):
         self.assertEqual(
@@ -203,7 +275,8 @@ class SkipReasonVocabularyTests(unittest.TestCase):
         )
 
     def test_every_producer_reason_passes_bounded_skip(self):
-        entry, discovery, run_tree, learned, metrics = producer_reasons()
+        (entry, discovery, run_tree, learned, metrics, coverage,
+         pause, member_stop, handoff) = producer_reasons()
         for reason in sorted(entry):
             item = {"name": "C_Initialize", "reason": reason}
             self.assertTrue(CHECKER["bounded_skip"](item), item)
@@ -219,6 +292,21 @@ class SkipReasonVocabularyTests(unittest.TestCase):
         for reason in sorted(metrics):
             item = {"name": CHECKER["METRICS_SKIP_SUBJECT"], "reason": reason}
             self.assertFalse(CHECKER["bounded_skip"](item), item)
+        for reason in sorted(coverage):
+            item = {"name": CHECKER["COVERAGE_RETIRED_SUBJECT"], "reason": reason}
+            self.assertFalse(CHECKER["bounded_skip"](item), item)
+        for reason in sorted(pause):
+            item = {"name": CHECKER["PAUSE_SKIP_SUBJECT"], "reason": reason}
+            self.assertFalse(CHECKER["bounded_skip"](item), item)
+        for reason in sorted(member_stop):
+            item = {"name": CHECKER["MEMBER_STOP_SKIP_SUBJECT"], "reason": reason}
+            self.assertFalse(CHECKER["bounded_skip"](item), item)
+        by_subject = CHECKER["HANDOFF_REASONS_BY_SUBJECT"]
+        for subject in sorted(by_subject):
+            for reason in sorted(by_subject[subject]):
+                self.assertIn(reason, handoff, (subject, reason))
+                item = {"name": subject, "reason": reason}
+                self.assertFalse(CHECKER["bounded_skip"](item), item)
 
     def test_gated_null_skip_matches_plan_subject(self):
         # The one entry-granularity skip whose subject is not a standard
@@ -232,7 +320,12 @@ class SkipReasonVocabularyTests(unittest.TestCase):
         self.assertTrue(CHECKER["bounded_skip"](dict(expected)))
 
     def test_schema_doc_names_every_public_reason(self):
-        entry, discovery, run_tree, learned, metrics = producer_reasons()
+        # The v2 vocabulary row documents five families; coverage,
+        # pause, member-stop and handoff reasons predate this lane
+        # and are still undocumented there (postponed: another lane
+        # must word their subject scoping, not this one).
+        (entry, discovery, run_tree, learned, metrics, _coverage,
+         _pause, _member_stop, _handoff) = producer_reasons()
         doc = SCHEMA_DOC.read_text(encoding="utf-8")
         for reason in sorted(entry | discovery | run_tree | learned | metrics):
             self.assertIn(reason, doc, f"schema doc omits {reason!r}")
@@ -244,7 +337,7 @@ class SkipReasonVocabularyTests(unittest.TestCase):
         # copies and the producer vocabulary would fail closed (safe)
         # but silently stop qualifying, so pin the rows to their
         # canonical subjects and reasons.
-        _, discovery, _, _, metrics = producer_reasons()
+        _, discovery, _, _, metrics, _, _, _, _ = producer_reasons()
         for key in ("DISCLOSABLE_DISCOVERY_SKIP", "EXIT_MID_FLIGHT_SKIP"):
             row = ORACLE[key]
             self.assertEqual(row["name"], CHECKER["DISCOVERY_SUBJECT"], key)

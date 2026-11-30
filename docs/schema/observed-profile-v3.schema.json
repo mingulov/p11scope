@@ -622,6 +622,7 @@
                   "a learned loader note never joined a planned row; its file is listed unattached",
                   "a learned note key names more than one live file; the note is listed without file details",
                   "no live pin remains for a learned note key; the note is listed without file details",
+                  "providers loaded only by short-lived processes are not attached in metrics mode (no file learning)",
                   "the owned startup step failed before the capture loop; the report holds what was captured up to the failure",
                   "the owned startup step failed before the capture loop; the trace holds what was captured up to the failure",
                   "the terminal identity recheck failed; provider sameness is unproven",

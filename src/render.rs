@@ -2797,6 +2797,30 @@ fn dropped_pass_gaps_project_to_a_schema_reason() {
     }
 }
 
+/// The metrics short-lived scope row projects to a reason the
+/// published schema accepts: producer, machine schema and release
+/// checker must agree on the finite row, so a reason the schema omits
+/// fails here instead of shipping a document no consumer can validate.
+#[cfg(test)]
+#[test]
+fn metrics_scope_row_projects_to_a_schema_reason() {
+    let projected = capture_skipped_out(&Skipped {
+        subject: METRICS_SHORT_LIVED_SUBJECT.into(),
+        reason: METRICS_SHORT_LIVED_REASON.into(),
+    });
+    assert_eq!(projected.name, METRICS_SHORT_LIVED_SUBJECT);
+    assert_eq!(projected.reason, METRICS_SHORT_LIVED_REASON);
+    let enums = schema_skip_reason_enums();
+    assert!(!enums.is_empty(), "the schema names its skip reasons");
+    for allowed in &enums {
+        assert!(
+            allowed.contains(&projected.reason),
+            "{:?} is not a schema skip reason",
+            projected.reason
+        );
+    }
+}
+
 impl Evidence {
     /// COMPLETE only when nothing was lost: every planned probe attached,
     /// nothing was skipped, no aliasing ambiguity, no call left in flight,

@@ -692,11 +692,12 @@ only on filesystems invisible to the observer's mount namespace (such
 as a container-private tmpfs): those stay unknown, never guessed.
 Wrap such tools in `sudo p11scope run --user $USER -- <tool>` (or
 pass `--prearm-module PATH`) when first-run coverage matters.
-`--mode metrics` never learns at all: providers mapped only by
-short-lived processes are never attached there, and a metrics
-capture that loses short-lived processes files the
-`metrics short-lived scope` gap row with its `pid_descendant_gaps`
-count (`PARTIAL`). Capture in profile mode instead, or pass
+File learning never runs under `--mode metrics`: outside an owned
+run, providers mapped only by short-lived processes are never
+attached there, and a metrics capture that loses short-lived
+processes files the `metrics short-lived scope` gap row with its
+`pid_descendant_gaps` count (`PARTIAL`). Owned runs may still learn
+through run-tree staging. Capture in profile mode instead, or pass
 `--prearm-module PATH` for each provider file — metrics with a
 prearmed provider counts every short-lived run exactly.
 

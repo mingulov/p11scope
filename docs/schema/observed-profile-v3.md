@@ -458,10 +458,11 @@ facts are complete; this disclaims attribute coverage instead of claiming it:
 `learned_staged_files`, `learned_event_loss`, and `learned_cap_skipped`
 are saturating u64 counts from kernel file-open learning (the fanotify
 drain, system scope, profile/trace lanes), always present on both the
-profile and metrics lanes and zero when nothing was learned. On the
-metrics lane the staged count always reads zero (file learning never
-arms there); the loss and cap counts can carry owned-run learning
-loss. `learned_staged_files` counts
+profile and metrics lanes and zero when nothing was learned. On
+non-owned metrics all three read zero (no owned proofs and no
+fanotify drain exist there); owned-run metrics may stage, lose and
+cap through run-tree learning, which is policy-independent.
+`learned_staged_files` counts
 provider files the drain proved on held bytes and staged for later runs;
 it is informational and never a verdict input. `learned_event_loss`
 counts queue overflows, lost drain tails, and unexpected drain deaths

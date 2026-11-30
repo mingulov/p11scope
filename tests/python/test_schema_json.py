@@ -1400,16 +1400,21 @@ class SchemaOracleAgreement(unittest.TestCase):
                     {"type": "integer", "minimum": 0})
 
     def test_metrics_gap_counts_are_exact(self):
-        """The v0.7.2 metrics disclosure exactness rules: nothing
-        stages in metrics, the admitted split never exceeds its
-        total, a descendant gap cannot be COMPLETE, and the scope
-        row files exactly when a non-owned metrics capture loses
-        short-lived processes."""
-        doc = self.metrics_document()
-        ev = doc["evidence"]
-        ev["learned_staged_files"] = 1
-        with self.assertRaises(AssertionError):
-            CHECKER["exact_metrics_schema"](doc)
+        """The v0.7.2 metrics disclosure exactness rules: non-owned
+        metrics stages, loses and caps nothing (all three learned
+        counts read zero); the admitted split never exceeds its
+        total; a descendant gap cannot be COMPLETE; the scope row
+        files exactly when a non-owned metrics capture loses
+        short-lived processes; and owned runs may carry nonzero
+        learned counts from policy-independent run-tree learning.
+        """
+        for field in ("learned_staged_files", "learned_event_loss",
+                      "learned_cap_skipped"):
+            with self.subTest(field=field):
+                doc = self.metrics_document()
+                doc["evidence"][field] = 1
+                with self.assertRaises(AssertionError):
+                    CHECKER["exact_metrics_schema"](doc)
         doc = self.metrics_document()
         doc["evidence"]["pid_descendant_gaps_admitted"] = 1
         with self.assertRaises(AssertionError):
@@ -1428,9 +1433,8 @@ class SchemaOracleAgreement(unittest.TestCase):
                 shaped["evidence"]["completeness"])
             return shaped
 
-        row = {"name": "metrics short-lived scope",
-               "reason": "providers loaded only by short-lived processes "
-                         "are not attached in metrics mode (no file learning)"}
+        row = {"name": CHECKER["METRICS_SKIP_SUBJECT"],
+               "reason": CHECKER["METRICS_SHORT_LIVED_REASON"]}
         gapped = settled(2, [dict(row)])
         CHECKER["exact_metrics_schema"](gapped)
         quiet = settled(0, [])
@@ -1449,6 +1453,28 @@ class SchemaOracleAgreement(unittest.TestCase):
         owned["evidence"]["run_tree_handed_back"] = 0
         with self.assertRaises(AssertionError):
             CHECKER["exact_metrics_schema"](owned, run=True)
+        owned_learned = settled(2, [])
+        owned_learned["evidence"].update(
+            learned_staged_files=2, learned_event_loss=1,
+            learned_cap_skipped=0, child_still_running=False,
+            run_tree_handed_back=0)
+        owned_learned = CHECKER["settle_fixture_verdict"](owned_learned)
+        owned_learned["evidence"]["completeness"] = "PARTIAL"
+        CHECKER["exact_metrics_schema"](owned_learned, run=True)
+
+    def test_metrics_verdict_recompute_gates_on_descendant_gaps(self):
+        """Absolute placement pin (not mirror-relative): the recompute
+        gates metrics documents on descendant gaps but stays blind
+        to selection state and rebuild gaps, mirroring the producer.
+        """
+        doc = self.metrics_document()
+        doc["evidence"]["pid_descendant_gaps"] = 2
+        doc["evidence"]["multi_rebuild_gaps"] = 1
+        classes = CHECKER["expected_gap_classes"](doc["evidence"])
+        self.assertIn("pid_descendant_gaps", classes["observation"]["causes"])
+        self.assertEqual(classes["observation"]["status"], "lossy")
+        self.assertNotIn("multi_rebuild_gaps", classes["observation"]["causes"])
+        self.assertNotIn("interface_selection", classes["observation"]["causes"])
 
     def test_function_row_identity_matches_oracle(self):
         """`functions[].target` and `.ordinals` keys and bounds match the

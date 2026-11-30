@@ -3134,14 +3134,16 @@ def metrics_scope_rows(evidence):
 def exact_metrics_gap_counts(evidence, *, run=False):
     """v0.7.2 metrics disclosure: the shared gap, member-stop, rebuild
     and learned counts are u64 in metrics documents too, the admitted
-    split never exceeds its total, nothing stages in metrics (file
-    learning never arms there), and a descendant gap cannot be
+    split never exceeds its total, and a descendant gap cannot be
     COMPLETE. Rebuild gaps stay selection-gated: they never force
-    PARTIAL here the way they do on the profile lane, and owned-run
-    learning loss rides the loss and cap counts without pinning
-    them to zero. The scope row files exactly when a non-owned
-    metrics capture loses short-lived processes: owned runs learn
-    from their own tree and never owe it.
+    PARTIAL here the way they do on the profile lane. Non-owned
+    metrics stages, loses and caps nothing (no owned proofs and no
+    fanotify drain exist there), so all three learned counts read
+    zero; owned runs learn from their own tree through
+    policy-independent staging and may carry nonzero counts. The
+    scope row files exactly when a non-owned metrics capture loses
+    short-lived processes: owned runs learn from their own tree
+    and never owe it.
     """
     for field in ("pid_descendant_gaps", "multi_rebuild_gaps",
                   "pid_descendant_gaps_admitted",
@@ -3154,10 +3156,11 @@ def exact_metrics_gap_counts(evidence, *, run=False):
         f"admitted gaps above the gap total: {evidence['pid_descendant_gaps_admitted']} "
         f"> {evidence['pid_descendant_gaps']}",
     )
-    require(
-        evidence["learned_staged_files"] == 0,
-        f"metrics staged a learned file: {evidence['learned_staged_files']}",
-    )
+    if not run:
+        for field in ("learned_staged_files", "learned_event_loss",
+                      "learned_cap_skipped"):
+            require(evidence[field] == 0,
+                    f"non-owned metrics learned count is nonzero: {field}")
     if evidence["pid_descendant_gaps"] != 0:
         require(evidence["completeness"] == "PARTIAL", "descendant gaps cannot be COMPLETE")
     rows = metrics_scope_rows(evidence)
@@ -11011,6 +11014,8 @@ def self_test():
     exact_metrics_schema(quiet)
     for mutate in (
         lambda d: d["evidence"].update(learned_staged_files=1),
+        lambda d: d["evidence"].update(learned_event_loss=1),
+        lambda d: d["evidence"].update(learned_cap_skipped=1),
         lambda d: d["evidence"].update(pid_descendant_gaps_admitted=3),
         lambda d: d["evidence"].update(pid_descendant_gaps_admitted=True),
         lambda d: d["evidence"].update(pid_descendant_gaps="2"),
@@ -11028,6 +11033,17 @@ def self_test():
     owned["evidence"]["child_still_running"] = False
     owned["evidence"]["run_tree_handed_back"] = 0
     rejected(lambda: exact_metrics_schema(owned, run=True))
+    # Owned runs learn from their own tree through policy-independent
+    # staging, so nonzero learned counts are valid there (without
+    # ever owing the scope row).
+    owned_learned = settled_metrics(2, [])
+    owned_learned["evidence"].update(
+        learned_staged_files=2, learned_event_loss=1,
+        learned_cap_skipped=0, child_still_running=False,
+        run_tree_handed_back=0)
+    owned_learned = settle_fixture_verdict(owned_learned)
+    owned_learned["evidence"]["completeness"] = "PARTIAL"
+    exact_metrics_schema(owned_learned, run=True)
     profiled = document_fixture(
         evidence_fixture({}), schema=PROFILE_SCHEMA, mode="profile",
         privacy="allowlisted")

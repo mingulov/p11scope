@@ -25,6 +25,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 ORACLE = ROOT / "scripts/public-cli-oracle.py"
+_ORACLE_MOD = runpy.run_path(str(ORACLE))
 SHELL = ROOT / "scripts/qualify-public-cli.sh"
 PIN = ROOT / "scripts/mapped-provider-pin.py"
 NAMES = ("C_GenerateRandom", "C_DigestInit", "C_Digest",
@@ -850,17 +851,17 @@ class RunnerNoiseTests(unittest.TestCase):
         self.assertEqual(result["qualification"], "owned-provider-counts")
 
     # v0.7.2 metrics disclosure: the fixed scope row a metrics-lane
-    # capture files when it loses short-lived processes. Pinned to
-    # the producer by test_skip_reason_vocabulary.py.
-    METRICS_SCOPE_ROW = {
-        "name": "metrics short-lived scope",
-        "reason": "providers loaded only by short-lived processes are not attached "
-                  "in metrics mode (no file learning)",
-    }
+    # capture files when it loses short-lived processes. Read from
+    # the oracle module itself (no test-local copy to drift); the
+    # oracle constant is pinned to the producer by
+    # test_skip_reason_vocabulary.py.
+    METRICS_SCOPE_ROW = dict(_ORACLE_MOD["METRICS_SHORT_LIVED_SKIP"])
 
     def test_mt_system_metrics_scope_row_passes_with_ambient_gaps(self):
         # The ambient shape plus the one fixed metrics row: exact
-        # owned counts with disclosed short-lived loss qualify.
+        # owned counts with disclosed short-lived loss qualify. The
+        # row is a companion: the named discovery skip carries the
+        # ambient evidence, as before.
         def mutate(d, l, r):
             d["evidence"]["pid_descendant_gaps"] = 2
             d["evidence"]["skipped"] = [
@@ -873,17 +874,78 @@ class RunnerNoiseTests(unittest.TestCase):
         result = self.run_case_mt_system(mutate, cell="mt-system-metrics")
         self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
 
-    def test_mt_system_metrics_scope_row_alone_passes(self):
-        # The row without any discovery skip: gaps alone still
-        # disclose through the ambient shape.
+    def test_mt_system_metrics_scope_row_alone_fails_with_multi_gap(self):
+        # Fix1: the row alone explains nothing beyond the counted
+        # short-lived gaps. Row-only with more than one gap has no
+        # discovery-skip or census evidence, so strict fails closed
+        # instead of calling it an honest ambient gap.
         def mutate(d, l, r):
             d["evidence"]["pid_descendant_gaps"] = 3
             d["evidence"]["skipped"] = [dict(self.METRICS_SCOPE_ROW)]
             d["evidence"]["gap_classes"]["observation"] = {
                 "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
             d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate, want=1, cell="mt-system-metrics")
+        self.assertIn("lossy or unknown observation gap class", result["detail"])
+
+    def test_mt_system_metrics_scope_row_alone_fails_with_many_gaps(self):
+        # Fix1 twin of the reviewer's synthetic case: row-only with
+        # 37 gaps must stay unexplained in strict mode.
+        def mutate(d, l, r):
+            d["evidence"]["pid_descendant_gaps"] = 37
+            d["evidence"]["skipped"] = [dict(self.METRICS_SCOPE_ROW)]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate, want=1, cell="mt-system-metrics")
+        self.assertIn("lossy or unknown observation gap class", result["detail"])
+
+    def test_mt_system_metrics_lone_gap_with_row_passes(self):
+        # Metrics twin of the exactly-one arm: the lone gap carries
+        # the mandatory row, so the causes name "skipped" too, but
+        # the stripped shape is the same row-less one-gap shape and
+        # the ceiling stays exactly one.
+        def mutate(d, l, r):
+            d["evidence"]["pid_descendant_gaps"] = 1
+            d["evidence"]["skipped"] = [dict(self.METRICS_SCOPE_ROW)]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
         result = self.run_case_mt_system(mutate, cell="mt-system-metrics")
         self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
+
+    def test_mt_system_metrics_row_with_midflight_skip_fails(self):
+        # Fix1 unrelated-gap twin (skip family): the row does not
+        # excuse a mid-flight row, which fails closed in every mode.
+        def mutate(d, l, r):
+            d["evidence"]["pid_descendant_gaps"] = 2
+            d["evidence"]["skipped"] = [
+                dict(self.METRICS_SCOPE_ROW),
+                {"name": "discovery subject", "reason": "process exited mid-flight"},
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate, want=1, cell="mt-system-metrics")
+        self.assertIn("lossy or unknown observation gap class", result["detail"])
+
+    def test_mt_system_metrics_row_with_loader_cause_fails(self):
+        # Fix1 unrelated-gap twin (cause family): the row does not
+        # excuse a loader-discovery gap; the cause set matches no
+        # arm and stays unexplained.
+        def mutate(d, l, r):
+            d["evidence"]["pid_descendant_gaps"] = 2
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                dict(self.METRICS_SCOPE_ROW),
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy",
+                "causes": ["skipped", "pid_descendant_gaps", "loader_discovery"]}
+            d["evidence"]["loader_discovery"]["strategies"]["unavailable"] = 1
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate, want=1, cell="mt-system-metrics")
+        self.assertIn("lossy or unknown observation gap class", result["detail"])
 
     def test_mt_system_metrics_scope_row_passes_relaxed(self):
         # The hosted runner-noise arm accepts the row the same way.
@@ -893,6 +955,21 @@ class RunnerNoiseTests(unittest.TestCase):
                 {"name": "discovery subject", "reason": "discovery unavailable"},
                 dict(self.METRICS_SCOPE_ROW),
             ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(
+            mutate, cell="mt-system-metrics", allow_pid_descendant_gaps=True)
+        self.assertEqual(result["qualification"], "owned-provider-counts-with-runner-noise")
+
+    def test_mt_system_metrics_scope_row_alone_passes_relaxed(self):
+        # Fix1: row-only multi-gap still qualifies under the explicit
+        # runner-noise flag. Relaxed acceptance depends on the flag
+        # (like the pre-existing ok_noise skipless shape), not on
+        # the row: the same shape fails strict above.
+        def mutate(d, l, r):
+            d["evidence"]["pid_descendant_gaps"] = 3
+            d["evidence"]["skipped"] = [dict(self.METRICS_SCOPE_ROW)]
             d["evidence"]["gap_classes"]["observation"] = {
                 "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
             d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
@@ -923,6 +1000,19 @@ class RunnerNoiseTests(unittest.TestCase):
                 dict(self.METRICS_SCOPE_ROW),
                 dict(self.METRICS_SCOPE_ROW),
             ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate, want=1, cell="mt-system-metrics")
+        self.assertIn("lossy or unknown observation gap class", result["detail"])
+
+    def test_mt_system_metrics_malformed_skipped_fails_clean(self):
+        # Fix1 hardening: a null skipped field fails closed at the
+        # gap gate with the finite reason, never with a harness
+        # traceback (the strip logic degrades a non-list to empty).
+        def mutate(d, l, r):
+            d["evidence"]["pid_descendant_gaps"] = 2
+            d["evidence"]["skipped"] = None
             d["evidence"]["gap_classes"]["observation"] = {
                 "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
             d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")

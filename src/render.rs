@@ -6707,10 +6707,11 @@ pub(crate) fn metrics_evidence_base_value(ev: &Evidence) -> serde_json::Value {
     // v0.7.2 metrics disclosure: the in-engine descendant-gap,
     // member-stop, rebuild-gap and learned-file counts ride the
     // v3-metrics evidence too, mirroring the profile builder —
-    // only selection state stays profile-only. The staged count
-    // reads zero in metrics (file learning never arms there); the
-    // loss and cap counts can carry owned-run learning loss, and
-    // the rest are live.
+    // only selection state stays profile-only. The learned counts
+    // read zero on non-owned metrics (no owned proofs and no
+    // fanotify drain exist there); owned-run metrics may stage via
+    // run-tree learning, which is policy-independent. The rest are
+    // live.
     object.insert("pid_descendant_gaps".into(), ev.pid_descendant_gaps.into());
     object.insert(
         "pid_descendant_gaps_admitted".into(),

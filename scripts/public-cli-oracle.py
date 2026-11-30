@@ -1021,25 +1021,31 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     # Owned counts stay exact (checked below), owned loss stays zero
     # (checked above) and any other class still fails.
     skip_entries = evidence.get("skipped", [])
-    # v0.7.2 metrics disclosure: a metrics-lane capture that loses
-    # short-lived processes files its one fixed scope row beside any
-    # discovery skips. The row rides metrics documents only, at most
-    # once; a profile document carrying it is a producer bug and
-    # still fails.
-    metrics_rows = [skip for skip in skip_entries
+    # v0.7.2 metrics disclosure (fix1): the scope row is an expected
+    # companion row, never ambient evidence. Strip at most one exact
+    # row before classifying; the remainder must satisfy the
+    # pre-existing strict rules unchanged, so the row explains only
+    # the short-lived gaps the producer counted beside it. The row
+    # rides metrics documents only, at most once; a profile
+    # document carrying it, or two rows, still fails (a leftover
+    # row fails every all-disclosable test below).
+    entries = skip_entries if isinstance(skip_entries, list) else []
+    metrics_rows = [skip for skip in entries
                     if isinstance(skip, dict) and skip == METRICS_SHORT_LIVED_SKIP]
     ok_metrics_row = (
         len(metrics_rows) <= 1
         and (not metrics_rows or mode == "metrics"))
+    stripped = list(entries)
+    if metrics_rows:
+        stripped.remove(METRICS_SHORT_LIVED_SKIP)
     ok_ambient = (
         scope == "system"
         and observation.get("status") == "lossy"
         and observation.get("causes") == ["skipped", "pid_descendant_gaps"]
         and isinstance(skip_entries, list)
-        and len(skip_entries) >= 1
+        and len(stripped) >= 1
         and ok_metrics_row
-        and all(skip == DISCLOSABLE_DISCOVERY_SKIP or skip == METRICS_SHORT_LIVED_SKIP
-                for skip in skip_entries)
+        and all(skip == DISCLOSABLE_DISCOVERY_SKIP for skip in stripped)
         and evidence.get("modules_skipped") == [])
     # Ambient-skip lane 2026-11-10 (extends the Round-2 mt-system-only
     # pin): quiet vng guests show the lone named discovery skip on any
@@ -1105,11 +1111,20 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     # any other cell, cause set, skip or gap count (zero, two or
     # more) still fails. The ceiling is exactly one, never nonzero:
     # two ambient exits are not a lone gap.
+    # Metrics twin (v0.7.2 disclosure, fix1): the lone gap carries
+    # the mandatory scope row, so the causes name "skipped" too; the
+    # stripped shape must be the same row-less one-gap shape, and a
+    # profile document carrying the row still fails via the lane gate.
     ok_lone_gap = (
         (cell == "system" or cell in MT_SYSTEM_CELLS)
         and observation.get("status") == "lossy"
-        and observation.get("causes") == ["pid_descendant_gaps"]
-        and skip_entries == []
+        and (
+            (observation.get("causes") == ["pid_descendant_gaps"]
+             and skip_entries == [])
+            or (mode == "metrics"
+                and observation.get("causes") == ["skipped", "pid_descendant_gaps"]
+                and skip_entries == [METRICS_SHORT_LIVED_SKIP])
+        )
         and evidence.get("modules_skipped") == []
         and type(evidence.get("pid_descendant_gaps", 0)) is int
         and evidence.get("pid_descendant_gaps", 0) == 1)
@@ -1218,13 +1233,13 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
             cell in MT_SYSTEM_CELLS
             and observation.get("status") == "lossy"
             and isinstance(observation.get("causes"), list)
+            and isinstance(skip_entries, list)
             and "skipped" in observation["causes"]
             and set(observation["causes"]) <= {"skipped", "pid_descendant_gaps"}
             and ok_metrics_row
             and all(skip == DISCLOSABLE_DISCOVERY_SKIP or
-                    skip == METRICS_SHORT_LIVED_SKIP or
                     (isinstance(skip, dict) and skip.get("reason") == "null pointer")
-                    for skip in evidence.get("skipped", [])))
+                    for skip in stripped))
         # No ok_multi_skip here: the multi-skip verdict is strict-only
         # (relaxed mode never parses the census), and ok_skip_family
         # above already subsumes its shape.

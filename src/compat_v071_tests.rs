@@ -57,10 +57,13 @@ fn v071_documents_validate_against_both_schemas() {
 }
 
 /// Real current documents validate against the current schema and
-/// fail the v0.7.1 schema with exactly the new-fields error: the old
-/// closed evidence object rejects the four newer fields on profiles
-/// and `coverage_retired_slots` on metrics. One-way break,
-/// documented in the changelog.
+/// fail the v0.7.1 schema with exactly the new-fields errors: the old
+/// closed evidence object rejects the four newer fields on both
+/// lanes. Metrics fails twice more precisely: the closed object
+/// rejects the four keys the old schema never declared, and the old
+/// metrics `not` branch fires on the gap/learned keys that v0.7.1
+/// declared profile-only but v0.7.2 shares with metrics (pinned
+/// present below). One-way break, documented in the changelog.
 #[test]
 fn v072_documents_fail_the_old_schema() {
     use jsonschema::error::ValidationErrorKind;
@@ -70,7 +73,7 @@ fn v072_documents_fail_the_old_schema() {
     let validator = jsonschema::options()
         .build(&old)
         .expect("the old schema builds");
-    for (name, bytes, unexpected) in [
+    for (name, bytes, unexpected, extra_not) in [
         (
             "profile",
             PROFILE072,
@@ -80,11 +83,18 @@ fn v072_documents_fail_the_old_schema() {
                 "member_stop_unattached",
                 "pid_descendant_gaps_admitted",
             ]),
+            false,
         ),
         (
             "metrics",
             METRICS072,
-            BTreeSet::from(["coverage_retired_slots"]),
+            BTreeSet::from([
+                "coverage_retired_slots",
+                "member_stop_attached",
+                "member_stop_unattached",
+                "pid_descendant_gaps_admitted",
+            ]),
+            true,
         ),
     ] {
         let document = document(bytes);
@@ -93,19 +103,52 @@ fn v072_documents_fail_the_old_schema() {
             "{name} validates against the current schema"
         );
         let errors: Vec<_> = validator.iter_errors(&document).collect();
-        assert_eq!(errors.len(), 1, "{name} fails with one error");
-        let error = &errors[0];
-        assert_eq!(error.instance_path().to_string(), "/evidence", "{name}");
-        match error.kind() {
-            ValidationErrorKind::AdditionalProperties { unexpected: got } => {
-                assert_eq!(
-                    got.iter().map(String::as_str).collect::<BTreeSet<_>>(),
-                    unexpected,
-                    "{name} unexpected set"
-                );
+        assert_eq!(
+            errors.len(),
+            if extra_not { 2 } else { 1 },
+            "{name} fails with the expected errors"
+        );
+        let mut saw_additional = false;
+        let mut saw_not = false;
+        for error in &errors {
+            assert_eq!(error.instance_path().to_string(), "/evidence", "{name}");
+            match error.kind() {
+                ValidationErrorKind::AdditionalProperties { unexpected: got } => {
+                    assert_eq!(
+                        got.iter().map(String::as_str).collect::<BTreeSet<_>>(),
+                        unexpected,
+                        "{name} unexpected set"
+                    );
+                    saw_additional = true;
+                }
+                ValidationErrorKind::Not { .. } if extra_not => {
+                    saw_not = true;
+                }
+                other => panic!("{name}: unexpected error kind {other:?}"),
             }
-            other => panic!("{name}: expected additionalProperties, got {other:?}"),
         }
+        assert!(saw_additional, "{name} names its unexpected set");
+        assert_eq!(saw_not, extra_not, "{name} old metrics `not` branch");
+    }
+    // The v0.7.2 metrics fixture carries the eight gap/learned
+    // counts the disclosure shares with the profile lane: the old
+    // `not` branch above fires on them (it cannot name which), so
+    // their presence is pinned here instead.
+    let metrics = document(METRICS072);
+    for key in [
+        "learned_cap_skipped",
+        "learned_event_loss",
+        "learned_staged_files",
+        "member_stop_attached",
+        "member_stop_unattached",
+        "multi_rebuild_gaps",
+        "pid_descendant_gaps",
+        "pid_descendant_gaps_admitted",
+    ] {
+        assert!(
+            metrics["evidence"].get(key).is_some(),
+            "v0.7.2 metrics fixture carries {key}"
+        );
     }
 }
 

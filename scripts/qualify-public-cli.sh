@@ -367,10 +367,12 @@ gated() {
   local gate=$OUT/$cell.gate gate2=$OUT/$cell.gate2 ext=json
   case "$cell" in trace-*|mt-trace|mt-system-trace) ext=txt;; esac
   rm -f -- "$gate" "$gate2" "$cell.$ext" "$cell.wl" "$cell.stderr" "$cell.stdout" "$cell.receipt.json" "$cell.eventlog.jsonl" \
-    "$cell.census.jsonl" "$cell.census.stop" "$cell.census.capturing" "$cell.census.settled" "$cell.census.ready" "$cell.census.stderr"
+    "$cell.census.jsonl" "$cell.census.stop" "$cell.census.capturing" "$cell.census.settled" "$cell.census.ready" "$cell.census.stderr" \
+    "$cell.barrier"
   local output; output=$(product_output "$cell.$ext")
   rm -f -- "$output"
   local before after gen='' readygen='' wl pp='' ready=0 capturing=0 released=0 observer_rc=125 workload_rc=125
+  local barrier=$OUT/$cell.barrier holder=''
   local poll=waitfor settle=finish release=touch
   if [ "$scope" = system ]; then poll=waitfor_quiet settle=finish_quiet release=touch_quiet; fi
   before=$(pin) || { result "$cell" 0 'provider pin failed' failed; return 1; }
@@ -382,7 +384,21 @@ gated() {
     mt-churn) asuser "$fixture" "$MODULE" 32 250 "$gate" churn 0 > "$cell.wl" 2>&1 & ;;
     mt-trace) asuser "$fixture" "$MODULE" 8 100 "$gate" sessions 0 > "$cell.wl" 2>&1 & ;;
     counter-latency-mt) asuser "$fixture" "$MODULE" 8 500 "$gate" sessions 0 > "$cell.wl" 2>&1 & ;;
-    mt-system|mt-system-metrics|mt-system-trace) asuser "$fixture" "$MODULE" 4 8 250 "$gate" 0 > "$cell.wl" 2>&1 & ;;
+    mt-system)
+      # Worker-exit barrier: the harness holds the fifo writer from
+      # setup (so every worker open succeeds immediately) and closes
+      # it only after the observer stopped and the census trailer is
+      # durable, so no worker exit can land in the capture window.
+      # The holder is one exec'd sleep: no grandchildren to leak the
+      # writer past the release; register it for the EXIT trap.
+      mkfifo "$barrier" || { result "$cell" 0 'barrier fifo failed' failed; return 1; }
+      (exec sleep 86400 9<>"$barrier") & holder=$!
+      if ! register "$holder"; then
+        wait "$holder" 2>/dev/null || true
+        result "$cell" 0 'barrier holder failed' failed; return 1
+      fi
+      MT_FORK_BARRIER=$barrier asuser "$fixture" "$MODULE" 4 8 250 "$gate" 0 > "$cell.wl" 2>&1 & ;;
+    mt-system-metrics|mt-system-trace) asuser "$fixture" "$MODULE" 4 8 250 "$gate" 0 > "$cell.wl" 2>&1 & ;;
     inventory-mt-pid) asuser "$fixture" "$MODULE" 8 1000 "$gate" sessions 0 > "$cell.wl" 2>&1 & ;;
     inventory-mt-system) asuser "$fixture" "$MODULE" 4 8 250 "$gate" 0 > "$cell.wl" 2>&1 & ;;
     inventory-provider-info-pid) asuser "$fixture" "$MODULE" "$gate" "$gate2" > "$cell.wl" 2>&1 & ;;
@@ -407,6 +423,7 @@ gated() {
       if ! waitfor "$cell.census.ready" "^ready$" "$census_pid" "$READY_TICKS"; then
         terminate "$census_pid" || true; census_pid=''
         terminate "$wl" || true
+        if [ -n "$holder" ]; then terminate "$holder" || true; fi
         result "$cell" 0 'census never became ready' failed; return 1
       fi
     fi
@@ -495,7 +512,11 @@ gated() {
   # any poll-quantum straggler out of the ambient join either way.
   if [ -n "$census_pid" ] && [ "$census_pid" != pending ]; then : >> "$cell.census.settled"; fi
   case "$cell" in
-    mt-exact|mt-metrics|mt-errors|mt-shared|mt-churn|mt-trace|counter-latency-mt|mt-system|mt-system-metrics|mt-system-trace)
+    mt-system)
+      # Barrier hold: mt-system workers stay alive past LEDGER and are
+      # reaped only after the census trailer below plus the release.
+      : ;;
+    mt-exact|mt-metrics|mt-errors|mt-shared|mt-churn|mt-trace|counter-latency-mt|mt-system-metrics|mt-system-trace)
       # The mt workloads self-exit after LEDGER; every other workload holds.
       if [ "$released" = 1 ] && finish "$wl" "$LEDGER_TICKS"; then
         workload_rc=$LAST_EXIT
@@ -517,6 +538,20 @@ gated() {
     if [ -n "$pp" ]; then printf '{"type": "observer", "pid": %d}\n' "$pp" >> "$cell.census.jsonl"; fi
     printf '{"type": "harness", "pid": %d}\n' "$$" >> "$cell.census.jsonl"
   fi
+  case "$cell" in
+    mt-system)
+      # Release only now: p11scope has stopped and the census trailer
+      # is durable, so no worker exit can land in the capture window;
+      # then reap the released workers like any self-exiting workload.
+      if [ -n "$holder" ]; then terminate "$holder" || true; fi
+      if [ "$released" = 1 ] && finish "$wl" "$LEDGER_TICKS"; then
+        workload_rc=$LAST_EXIT
+      elif [ "$released" = 1 ]; then
+        workload_rc=124
+      else
+        terminate "$wl"; workload_rc=$LAST_EXIT
+      fi ;;
+  esac
   after=$(pin) || after='null'
   receipt || { result "$cell" 0 'receipt publication failed' failed; return 1; }
   publish_output "$cell.$ext" || { result "$cell" 0 'output copy failed' failed; return 1; }

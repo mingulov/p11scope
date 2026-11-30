@@ -11,6 +11,8 @@ system-scope-measure.py.
 import json
 import os
 import re
+import selectors
+import signal
 import subprocess
 import sys
 import tempfile
@@ -1232,6 +1234,99 @@ class MtFixtureTests(unittest.TestCase):
         self.assertEqual(len(children), 2)
         check_mt_ledger(self, ledgers[0], int(ready[0].split("=")[1]), 2 * 4 * 25, 2 * 4 * 2)
         check_mt_scaffold(self, scaffolds, 2 * 4)
+
+    def fork_children(self, pid):
+        kids = set()
+        for task in Path("/proc/%d/task" % pid).iterdir():
+            kids.update((task / "children").read_text().split())
+        return kids
+
+    def await_ledger(self, proc, timeout=30):
+        """Drain stdout until LEDGER arrives; the barrier tests must see
+        the ledger while every worker is still alive. Raw fd reads
+        (never the buffered file object, which communicate owns)."""
+        out = b""
+        sel = selectors.DefaultSelector()
+        sel.register(proc.stdout, selectors.EVENT_READ)
+        end = time.time() + timeout
+        while b"LEDGER " not in out and proc.poll() is None:
+            if time.time() >= end:
+                break
+            for key, _ in sel.select(timeout=0.1):
+                chunk = os.read(key.fileobj.fileno(), 65536)
+                if chunk:
+                    out += chunk
+                else:
+                    break
+        sel.close()
+        return out.decode()
+
+    def test_fork_barrier_holds_workers_until_release(self):
+        # MT_FORK_BARRIER=<fifo>: after LEDGER every worker blocks
+        # reading the harness-held fifo to EOF, so no worker exits
+        # inside the capture window; closing the writer releases them
+        # to a clean reap with exact totals.
+        fifo = self.tmp / "barrier-hold"
+        os.mkfifo(fifo)
+        writer = os.open(fifo, os.O_RDWR)
+        env = dict(os.environ, MT_FORK_BARRIER=str(fifo))
+        proc = subprocess.Popen([str(self.tmp / "mt_fork"), str(self.module),
+                                 "4", "8", "25", str(self.gate), "0"],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, env=env)
+        try:
+            head = self.await_ledger(proc)
+            self.assertIn("LEDGER ", head, "no ledger before release")
+            self.assertIsNone(proc.poll(), "barrier parent exited before release")
+            self.assertEqual(len(self.fork_children(proc.pid)), 4,
+                             "barrier workers are not all alive: %s" % head)
+            os.close(writer)
+            writer = None
+            stdout, _ = proc.communicate(timeout=10)
+        finally:
+            if writer is not None:
+                os.close(writer)
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=10)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        _, ready, ledgers, scaffolds = parse_mt_output(head + stdout)
+        self.assertEqual(len(ledgers), 1)
+        check_mt_ledger(self, ledgers[0], int(ready[0].split("=")[1]), 4 * 8 * 25, 0)
+        check_mt_scaffold(self, scaffolds, 4 * 8)
+
+    def test_fork_barrier_early_exit_fails_loud(self):
+        # Killing test: a worker dying before the barrier release is
+        # an early exit, and the parent must refuse to reap it clean:
+        # LEDGER is already printed (the failure is post-ledger, in
+        # the barrier window) and the exit is nonzero, so the harness
+        # records workload_exit=1 and the strict oracle refuses.
+        fifo = self.tmp / "barrier-early"
+        os.mkfifo(fifo)
+        writer = os.open(fifo, os.O_RDWR)
+        env = dict(os.environ, MT_FORK_BARRIER=str(fifo))
+        proc = subprocess.Popen([str(self.tmp / "mt_fork"), str(self.module),
+                                 "4", "8", "25", str(self.gate), "0"],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, env=env)
+        try:
+            head = self.await_ledger(proc)
+            self.assertIn("LEDGER ", head, "no ledger before the early exit")
+            kids = sorted(self.fork_children(proc.pid))
+            self.assertEqual(len(kids), 4, "workers did not reach the barrier")
+            os.kill(int(kids[0]), signal.SIGTERM)
+            os.close(writer)
+            writer = None
+            stdout, _ = proc.communicate(timeout=10)
+        finally:
+            if writer is not None:
+                os.close(writer)
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=10)
+        self.assertIn("LEDGER ", head + stdout)
+        self.assertNotEqual(proc.returncode, 0,
+                            "early worker exit reaped as clean")
 
 
 class MtOracleTests(unittest.TestCase):

@@ -569,8 +569,13 @@ else:
             (self.repo / "scripts" / name).symlink_to(self.bin / "dispatch.py")
         sudo = self.bin / "sudo"
         sudo.unlink()
+        # The shim swallows the reclaim_root_output pair (chmod -R u+rwX,
+        # then chown): the fixture tree is already caller-readable, and
+        # anything else still execs for real.
         sudo.write_text('#!/bin/sh\n[ "${1-}" != -n ] || shift\n'
-                        '[ "${1-}" != chown ] || exit 0\nexec "$@"\n')
+                        '[ "${1-}" != chown ] || exit 0\n'
+                        '[ "${1-}" = chmod ] && [ "${2-}" = -R ] && [ "${3-}" = u+rwX ] && exit 0\n'
+                        'exec "$@"\n')
         sudo.chmod(0o755)
         boundary = '''import json, os, pathlib, sys, time
 config = json.loads(pathlib.Path(os.environ["P11SCOPE_DUAL_BUILD_CONFIG"]).read_text())

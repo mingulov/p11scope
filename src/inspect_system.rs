@@ -3229,6 +3229,12 @@ fn assemble(
     if let Some(note) = kernel_thread_absence_note(collection.budget.kernel_thread_absences()) {
         notes.push(note);
     }
+    // Scope of the note below: the live-enumerated set. A process that exits
+    // before a pass enumerates it leaves no member record, loss, or gap, so
+    // the note can hold while a caller the operator knew about went unseen
+    // (lane v072-live-misses, miss 1). Callers that need completeness over a
+    // pre-registered set must reckon liveness themselves; the C1b harness
+    // does so via `<cell>.liveness` (see scripts/qualify_c1b_judge.py).
     let attribution_complete = collection.cap_hit && !capped && lost == 0;
     if attribution_complete {
         notes.push(PidGap {

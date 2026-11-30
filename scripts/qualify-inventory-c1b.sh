@@ -16,7 +16,11 @@
 # `sleep` processes, all as RUNUID:RUNGID (default 1000:1000) under setpriv
 # --no-new-privs with a clean environment. The observer runs as root.
 #
-# Cells (the judge is the python block at the end; exit 0 = every cell held):
+# Cells (the judge is scripts/qualify_c1b_judge.py; exit 0 = every cell held).
+# Every cell writes <cell>.liveness after the inventory leg (post-observer
+# per-pid existence + enumerability); the judge excludes departed callers
+# from the universal claims as named records and requires live witnesses
+# for the non-attribution claims.
 #   cap      CALLERS=300 SoftHSM2 callers + IDLE=200 idle, --max-scan-pids 64:
 #            every caller pid registers with a mapped edge to the provider;
 #            no "discovery capped" loss, an "attribution complete" note.
@@ -178,6 +182,30 @@ if [ "${1:-}" = --inner ]; then
         --duration "$DURATION" -o "$OBS/$CELL.json" > "$OBS/$CELL.stdout" 2> "$OBS/$CELL.stderr"
     echo "inventory rc=$?" >> "$OBS/$CELL.rc"
     echo "$CELL: load at observer end: $(cat /proc/loadavg)" >> "$OBS/$CELL.load"
+    # Liveness reckoning (lane v072-live-misses, miss 1): probe every READY
+    # pid (and collide fake-mapper pid) NOW, while the namespace still
+    # holds the workload. A caller that exited mid-run is invisible to
+    # inventory (never enumerated: no record, no loss, no gap), so without
+    # this file the judge would read its absence as a caller miss. kill -0
+    # as root proves existence; a first maps byte proves enumerability (a
+    # zombie's maps read empty). comm spaces/tabs/`=` become `_` so the
+    # judge's tokenizer never chokes; the verdict only compares comms for
+    # equality with the fixture's, so the verdict is unaffected.
+    : > "$OBS/$CELL.liveness"
+    { sed -n 's/^READY pid=//p' "$READY"; [ -f "$OBS/$CELL.fake" ] && cat "$OBS/$CELL.fake"; } \
+        | sort -un | while read -r pid; do
+        if kill -0 "$pid" 2>/dev/null; then
+            comm=$(tr ' \t=' '___' < "/proc/$pid/comm" 2>/dev/null) || comm="?"
+            first=$(head -c 1 "/proc/$pid/maps" 2>/dev/null) || first=""
+            if [ -n "$first" ]; then
+                echo "pid=$pid alive=1 comm=${comm:-?} maps=1"
+            else
+                echo "pid=$pid alive=1 comm=${comm:-?} maps=0 evidence=alive_unmapped"
+            fi
+        else
+            echo "pid=$pid alive=0 evidence=esrch"
+        fi
+    done >> "$OBS/$CELL.liveness"
     exit 0  # pid 1 exits: the kernel reaps every process of the namespace
 fi
 
@@ -327,112 +355,6 @@ for cell in $CELLS; do
     [ "$cell" = overlay ] && umount "$WL/ovl/merged"
 done
 
-python3 -I - "$OBS" "$CELLS" <<'EOF'
-import json, re, sys, pathlib
-obs, cells = pathlib.Path(sys.argv[1]), sys.argv[2].split()
-failed = False
-def check(cell, ok, what):
-    global failed
-    failed |= not ok
-    print(f"  [{'ok' if ok else 'FAIL'}] {what}")
-for cell in cells:
-    print(f"cell {cell}: {(obs / f'{cell}.nprocs').read_text().strip()} processes in the namespace")
-    rc = (obs / f"{cell}.rc").read_text()
-    check(cell, "inventory rc=0" in rc, f"exit codes: {rc.split()}")
-    ready = {int(m) for m in re.findall(r"READY pid=(\d+)", (obs / f"{cell}.ready").read_text())}
-    paths = (obs / f"{cell}.paths").read_text().split()
-    doc = json.loads((obs / f"{cell}.json").read_text())
-    inspect = json.loads((obs / f"{cell}.inspect.json").read_text())
-    callers = {c["id"]: c for c in doc["callers"] if not c["retired"]}
-    modules = {m["id"]: m for m in doc["modules"]}
-    by_pid = {c["pid"]: cid for cid, c in callers.items()}
-    edges = {}
-    for e in doc["edges"]:
-        if e["caller"] in callers:
-            edges.setdefault(callers[e["caller"]]["pid"], []).append(e)
-    def provider_edge(pid):
-        return [e for e in edges.get(pid, ())
-                if e["mapping"]["state"] == "mapped"
-                and any(p in paths for p in modules[e["module"]]["paths"])]
-    gaps = doc["gaps"]
-    capped = [g for g in gaps if g["subject"] == "discovery capped"]
-    scan = inspect.get("scan", {})
-    print(f"  inspect scan: { {k: scan.get(k) for k in ('status', 'enumerated', 'limit', 'deep_scanned', 'maps_matched', 'unexamined', 'unexamined_objects', 'snapshots_unavailable')} }")
-    if scan.get("status") == "partial":
-        skipped = inspect.get("skipped") or []
-        print(f"  inspect skipped ({len(skipped)}): {[(entry.get('pid'), entry.get('subject'), (entry.get('reason') or '')[:160]) for entry in skipped[:25]]}")
-        members = inspect.get("processes") or []
-        tally = {}
-        for member in members:
-            tally[member.get("status")] = tally.get(member.get("status"), 0) + 1
-        print(f"  inspect member statuses: {tally}")
-        blamed = [(member.get("pid"), member.get("status"), (member.get("reason") or "")[:160]) for member in members if member.get("status") not in ("scanned", "maps_matched", "exited")]
-        print(f"  inspect unattributed members ({len(blamed)}): {blamed[:25]}")
-    print(f"  losses: {scan.get('attribution_losses')}")
-    last = [l for l in (obs / f"{cell}.stderr").read_text().splitlines() if "maps-matched" in l]
-    print(f"  last pass: {last[-1] if last else 'none'}")
-    for g in capped:
-        print(f"  gap: {g['subject']}: {g['reason'][:160]}")
-    if cell in ("cap", "bind"):
-        missing = sorted(pid for pid in ready if not provider_edge(pid))
-        check(cell, len(ready) >= 297, f"{len(ready)} fixture callers ready (want 300; at most 1% stragglers, named in the load log)")
-        check(cell, not missing, f"every fixture pid is a caller with a mapped provider edge (missing {len(missing)}: {missing[:10]})")
-        # A capped loss that names only processes outside the fixture (the
-        # namespace-init pid 1 mapping an object no deep scan examined that
-        # pass) is honest coverage disclosure, not a caller miss: tolerate
-        # it only when every fixture caller kept its mapped edge, no
-        # maps-attribution gap names a fixture pid, and no scope-level
-        # maps-attribution loss exists. The missing-caller and
-        # evidence-count checks above stay strict.
-        maps_pids = {g.get("pid") for g in gaps if g["subject"] == "maps attribution" and g.get("pid") is not None}
-        scope_maps_loss = any(g["subject"] == "maps attribution" and g.get("pid") is None for g in gaps)
-        complete = all(g["reason"].startswith("attribution complete") for g in capped) and capped
-        tolerated = (not missing and not (maps_pids & ready) and not scope_maps_loss and capped
-                     and not complete)
-        check(cell, complete or tolerated,
-              "discovery capped reads 'attribution complete' (no unexamined loss)"
-              + (" (only non-fixture pids unexamined)" if tolerated else ""))
-        check(cell, scan.get("status") == "complete", f"inspect scan status complete (got {scan.get('status')})")
-        check(cell, (scan.get("maps_matched") or 0) >= 290, f"inspect maps_matched >= 290 (got {scan.get('maps_matched')})")
-        evidence = [e["mapping"].get("evidence") for pid in ready for e in provider_edge(pid)]
-        check(cell, evidence.count("maps_match") >= 290, f"{evidence.count('maps_match')} edges by maps_match, {evidence.count('deep_scan')} by deep_scan")
-        if cell == "bind":
-            bound = [p for p in paths if "bindmnt" in p][0]
-            via_bind = [m for m in modules.values() if bound in m["paths"]]
-            check(cell, bool(via_bind) and all(paths[0] in m["paths"] for m in via_bind),
-                  "the bind path and the original path name one module (one dev/ino)")
-    if cell == "deleted":
-        kept = 100
-        have = sorted(pid for pid in ready if provider_edge(pid))
-        check(cell, len(ready) >= 149, f"{len(ready)} fixture callers ready (want 150)")
-        check(cell, len(have) == kept, f"{len(have)} callers registered with an edge to the surviving name (want {kept})")
-        # The doomed callers started last: the highest 50 READY pids.
-        doomed = sorted(ready)[kept:]
-        check(cell, not [pid for pid in doomed if pid in by_pid],
-              f"none of the {len(doomed)} callers mapping only the unlinked name registered")
-        losses = scan.get("attribution_losses") or {}
-        check(cell, losses.get("deleted_mapping") == 50, f"deleted_mapping losses {losses.get('deleted_mapping')} (want 50)")
-        check(cell, scan.get("status") != "complete", "scan status is not complete")
-        check(cell, any(g["subject"] == "maps attribution" and "deleted_mapping" in g["reason"] for g in gaps),
-              "a 'maps attribution' gap names deleted_mapping")
-    if cell == "overlay":
-        missing = sorted(pid for pid in ready if not provider_edge(pid))
-        check(cell, len(ready) >= 297, f"{len(ready)} fixture callers ready (want 300)")
-        check(cell, not missing, f"every ready caller through the overlay has a provider edge (missing {len(missing)}: {missing[:10]})")
-        losses = scan.get("attribution_losses") or {}
-        check(cell, not losses.get("identity_mismatch") and not losses.get("map_files_unavailable"),
-              f"no identity loss (identity_mismatch {losses.get('identity_mismatch')}, map_files_unavailable {losses.get('map_files_unavailable')})")
-        check(cell, (scan.get("maps_matched") or 0) >= len(ready) - 1, f"inspect maps_matched {scan.get('maps_matched')}")
-    if cell == "collide":
-        fake = {int(x) for x in (obs / "collide.fake").read_text().split()}
-        mapped = sorted(pid for pid in ready if provider_edge(pid))
-        check(cell, len(ready) >= 149, f"{len(ready)} fixture callers ready (want 150)")
-        check(cell, len(mapped) == len(ready), f"{len(mapped)} of {len(ready)} ready provider callers registered with an edge")
-        false_edges = sorted(pid for pid in fake if provider_edge(pid))
-        check(cell, not false_edges, f"no collision mapper has a provider edge (false: {false_edges[:10]})")
-        losses = scan.get("attribution_losses") or {}
-        check(cell, (losses.get("identity_mismatch") or 0) >= 149,
-              f"identity_mismatch losses {losses.get('identity_mismatch')} (want >= 149)")
-print("VERDICT:", "FAIL" if failed else "PASS")
-sys.exit(1 if failed else 0)
-EOF
+# The judge is scripts/qualify_c1b_judge.py (the exact production entry the
+# twins drive too); its exit code is this script's exit code.
+python3 -I "$REPO/scripts/qualify_c1b_judge.py" "$OBS" $CELLS

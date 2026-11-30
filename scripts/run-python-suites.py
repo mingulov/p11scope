@@ -204,6 +204,7 @@ RUN = [
     ("test_narrow_scope_oracle.py", []),
     ("test_nodata_matrix_oracle.py", []),
     ("test_noninterference_sigkill.py", []),
+    ("test_nullable_pairs.py", []),
     ("test_object_journal_qualification.py", []),
     ("test_object_observations.py", []),
     ("test_object_observations_v5.py", []),

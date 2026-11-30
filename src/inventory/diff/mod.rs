@@ -14,6 +14,9 @@ mod render;
 #[cfg(test)]
 mod render_tests;
 
+#[cfg(test)]
+mod nullable_pairs_tests;
+
 use anyhow::{Context as _, Result, ensure};
 use std::fs::File;
 use std::io::{self, Write};

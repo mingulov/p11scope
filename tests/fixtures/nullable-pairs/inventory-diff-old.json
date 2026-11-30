@@ -1,0 +1,1213 @@
+{
+  "after": {
+    "budgets": {
+      "callers": {
+        "limit": 4096,
+        "occupied": 3,
+        "refused": 0
+      },
+      "counters": {
+        "cap": 18446744073709551615,
+        "observed_edges": 3,
+        "saturated_edges": 0
+      },
+      "edges": {
+        "limit": 32768,
+        "occupied": 1,
+        "refused": 0
+      },
+      "endpoints": {
+        "limit": 1048576,
+        "occupied": 68,
+        "refused": 0
+      },
+      "inventory_attach_modules": {
+        "limit": 32768,
+        "occupied": 1,
+        "refused": 0
+      },
+      "inventory_endpoints": {
+        "limit": 32768,
+        "occupied": 68,
+        "refused": 0
+      },
+      "modules": {
+        "limit": 4096,
+        "occupied": 1,
+        "refused": 0
+      },
+      "native_preadmission": {
+        "limit": 4096,
+        "occupied": 0,
+        "pruned": 4,
+        "refused": 0
+      },
+      "retained_history": {
+        "limit": 8192,
+        "retained": 9,
+        "suppressed": 0
+      },
+      "semantic_state": {
+        "limit": 32768,
+        "occupied": 0,
+        "refused": 0,
+        "status": "withheld",
+        "unknown_edges": 5
+      }
+    },
+    "clock": {
+      "basis": "CLOCK_MONOTONIC",
+      "unit": "ns"
+    },
+    "evidence": {
+      "caller_occurrences": [
+        0,
+        1,
+        2
+      ],
+      "callers": [
+        {
+          "first_seen_ns": 31815693276478,
+          "image": {
+            "authority": "scan_pinned",
+            "exe": {
+              "dev": 1,
+              "ino": 100,
+              "mtime_nanos": 0,
+              "mtime_secs": 10,
+              "path": "/usr/bin/dash"
+            },
+            "exec_observed": true
+          },
+          "last_seen_ns": 31836354185569,
+          "lifecycle": "mapped",
+          "lifecycle_reason": null,
+          "pid": 4267,
+          "retired": false,
+          "start_time": 3181106,
+          "start_time_unit": "clock_ticks_since_boot"
+        },
+        {
+          "first_seen_ns": 31815693276478,
+          "image": {
+            "authority": "scan_pinned",
+            "exe": {
+              "dev": 1,
+              "ino": 101,
+              "mtime_nanos": 0,
+              "mtime_secs": 10,
+              "path": "/work/f2/bin/catalog-driver"
+            },
+            "exec_observed": true
+          },
+          "last_seen_ns": 31836354185569,
+          "lifecycle": "mapped",
+          "lifecycle_reason": null,
+          "pid": 4268,
+          "retired": false,
+          "start_time": 3181122,
+          "start_time_unit": "clock_ticks_since_boot"
+        },
+        {
+          "first_seen_ns": 31827661889434,
+          "image": {
+            "authority": "scan_pinned",
+            "exe": {
+              "dev": 1,
+              "ino": 102,
+              "mtime_nanos": 0,
+              "mtime_secs": 10,
+              "path": "/usr/bin/sleep"
+            },
+            "exec_observed": true
+          },
+          "last_seen_ns": 31836354185569,
+          "lifecycle": "mapped",
+          "lifecycle_reason": null,
+          "pid": 4269,
+          "retired": false,
+          "start_time": 3182741,
+          "start_time_unit": "clock_ticks_since_boot"
+        }
+      ],
+      "edge_occurrences": [
+        0
+      ],
+      "edges": [
+        {
+          "caller": 1,
+          "coverage": {
+            "detail": null,
+            "first_ns": null,
+            "lossy": null,
+            "reason": "scope_membership_unproven",
+            "since_ns": null,
+            "state": "unknown",
+            "until_ns": null
+          },
+          "entries": {
+            "cap": 18446744073709551615,
+            "count": 0,
+            "first_seen_ns": null,
+            "in_flight": false,
+            "last_seen_ns": null,
+            "observation": "unknown (usage observation unavailable)",
+            "saturated": false
+          },
+          "mapping": {
+            "evidence": "deep_scan",
+            "first_seen_ns": 31815693276478,
+            "interruptions": 0,
+            "last_seen_ns": 31836354185569,
+            "reason": null,
+            "state": "mapped"
+          },
+          "module": 0,
+          "semantics": "unknown (semantic capture withheld)"
+        }
+      ],
+      "module_occurrences": [
+        0
+      ],
+      "modules": [
+        {
+          "admission": {
+            "class": "corroborated",
+            "endpoints": 68,
+            "history": [],
+            "note": "scan-only admission: manifest corroboration was not consulted",
+            "reasons": [],
+            "state": "admitted"
+          },
+          "departed_use": {
+            "callers": 4,
+            "edges": 4,
+            "entries": {
+              "count": 51,
+              "counted": 3,
+              "forwarding": 0,
+              "in_flight": 0,
+              "logical": 51,
+              "lossy": 0,
+              "observation": {
+                "observed": 3,
+                "unknown (usage observation unavailable)": 1
+              },
+              "pid_exit": 0,
+              "saturated": 0,
+              "unknown": {
+                "caller_exited_before_match": 1
+              },
+              "watched_no_use": 0,
+              "witnessed": 0
+            },
+            "identities": [
+              {
+                "authority": "scan_pinned",
+                "caller": "c2",
+                "exe_dev": 1,
+                "exe_ino": 103,
+                "exe_path": "/work/f2/bin/shortlived-sign",
+                "exec_observed": true,
+                "incarnation": 0,
+                "lifecycle": "exited",
+                "lifecycle_reason": "process exited (pid names no live process)",
+                "metadata_status": null,
+                "pid": 4272,
+                "start_time": 3181536
+              },
+              {
+                "authority": "scan_pinned",
+                "caller": "c5",
+                "exe_dev": 1,
+                "exe_ino": 103,
+                "exe_path": "/work/f2/bin/shortlived-sign",
+                "exec_observed": true,
+                "incarnation": 0,
+                "lifecycle": "exited",
+                "lifecycle_reason": "process exited (pid names no live process)",
+                "metadata_status": null,
+                "pid": 4273,
+                "start_time": 3181937
+              },
+              {
+                "authority": "scan_pinned",
+                "caller": "c8",
+                "exe_dev": 1,
+                "exe_ino": 103,
+                "exe_path": "/work/f2/bin/shortlived-sign",
+                "exec_observed": true,
+                "incarnation": 0,
+                "lifecycle": "exited",
+                "lifecycle_reason": "process exited (pid names no live process)",
+                "metadata_status": null,
+                "pid": 4274,
+                "start_time": 3182339
+              },
+              {
+                "authority": "scan_pinned",
+                "caller": "c11",
+                "exe_dev": 1,
+                "exe_ino": 103,
+                "exe_path": "/work/f2/bin/shortlived-sign",
+                "exec_observed": true,
+                "incarnation": 0,
+                "lifecycle": "exited",
+                "lifecycle_reason": "process exited (pid names no live process)",
+                "metadata_status": null,
+                "pid": 4275,
+                "start_time": 3182741
+              }
+            ],
+            "identities_dropped": 0,
+            "identities_saturated": false,
+            "instances": {
+              "api_returns": 0,
+              "api_returns_saturated_rows": 0,
+              "folded": 0,
+              "historical_only_returns": 0,
+              "loss_reasons": {},
+              "lossy_rows": 0,
+              "null_reasons": 0,
+              "observed": 0,
+              "reasons": {},
+              "retired": 0,
+              "settled_live": 0,
+              "uncertain": 0
+            },
+            "mapping": {
+              "deep_scan": 4,
+              "ended": 4,
+              "interruptions": 0,
+              "mapped": 0,
+              "maps_match": 0,
+              "reasons": {
+                "process exited (pid names no live process)": 4
+              },
+              "reasons_overflow": 0,
+              "uncertain": 0
+            },
+            "mechanisms": [],
+            "mechs_overflow": 0,
+            "mechs_overflow_calls": 0,
+            "mechs_overflow_errors": 0,
+            "operations": null,
+            "semantic_labels": {
+              "unknown (semantic capture withheld)": 4
+            }
+          },
+          "identity": {
+            "build_id": "0000000000000000000000000000000000000001",
+            "device": {
+              "major": 8,
+              "minor": 1
+            },
+            "inode": 104,
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+            "source": "mountinfo"
+          },
+          "lifecycle": "mapped",
+          "paths": [
+            "/usr/lib/softhsm/libsofthsm2.so"
+          ],
+          "unbound_use": {
+            "entries": 52,
+            "executables": [
+              {
+                "calls_at_least": 3,
+                "dev": 8388610,
+                "exe": null,
+                "first_call_ns": 31816380969899,
+                "ino": 115,
+                "pid_host": 4272,
+                "resolution": "no_exec_record"
+              },
+              {
+                "calls_at_least": 18,
+                "dev": 8388609,
+                "exe": null,
+                "first_call_ns": 31817380466302,
+                "ino": 103,
+                "pid_host": 4276,
+                "resolution": "path_unknown"
+              },
+              {
+                "calls_at_least": 18,
+                "dev": 8388609,
+                "exe": null,
+                "first_call_ns": 31821391284524,
+                "ino": 103,
+                "pid_host": 4277,
+                "resolution": "path_unknown"
+              },
+              {
+                "calls_at_least": 13,
+                "dev": 8388609,
+                "exe": "/work/f2/bin/shortlived-sign",
+                "first_call_ns": 31825410854529,
+                "ino": 103,
+                "pid_host": 4278,
+                "resolution": "proc_alive"
+              }
+            ],
+            "first_ns": 31816380969899,
+            "images": 4,
+            "images_saturated": false,
+            "pids": [
+              {
+                "first_call_ns": 31816380969899,
+                "pid_host": 4272
+              },
+              {
+                "first_call_ns": 31817380466302,
+                "pid_host": 4276
+              },
+              {
+                "first_call_ns": 31821391284524,
+                "pid_host": 4277
+              },
+              {
+                "first_call_ns": 31825410854529,
+                "pid_host": 4278
+              }
+            ],
+            "pids_dropped": 0,
+            "reasons": {
+              "no_live_caller": 4
+            },
+            "rows": 4
+          },
+          "unloaded_observed": false
+        }
+      ]
+    },
+    "gap_links_dropped": 1,
+    "gaps": [
+      {
+        "budget": null,
+        "caller": 0,
+        "module": null,
+        "pid": 4267,
+        "reason": "no settled expected native image for this caller in the acquisition domain; scan-pinned fallback retained",
+        "repeats": 17,
+        "subject": "native owner activation refused"
+      },
+      {
+        "budget": null,
+        "caller": 1,
+        "module": null,
+        "pid": 4268,
+        "reason": "no settled expected native image for this caller in the acquisition domain; scan-pinned fallback retained",
+        "repeats": 17,
+        "subject": "native owner activation refused"
+      },
+      {
+        "budget": null,
+        "caller": 2,
+        "module": null,
+        "pid": 4269,
+        "reason": "no settled expected native image for this caller in the acquisition domain; scan-pinned fallback retained",
+        "repeats": 8,
+        "subject": "native owner activation refused"
+      },
+      {
+        "budget": null,
+        "caller": null,
+        "module": 0,
+        "pid": null,
+        "reason": "a demoted count placed post-demotion growth on this module (3 placements): each placed edge's count covers a workload segment starting at its base read, never the whole workload, so per-segment exactness is unverifiable and only the ledger window's upper bound applies",
+        "repeats": 1,
+        "subject": "demoted count placed"
+      },
+      {
+        "budget": null,
+        "caller": null,
+        "module": 0,
+        "pid": null,
+        "reason": "/usr/lib/softhsm/libsofthsm2.so: native witness rows of this module were not bound to a caller incarnation (first: no live caller incarnation held the tgid when the row was read); module-level positive use only, never attributed by pid",
+        "repeats": 1,
+        "subject": "used by an unidentified caller image"
+      },
+      {
+        "budget": null,
+        "caller": null,
+        "module": null,
+        "pid": 4270,
+        "reason": "original cgroup transaction custody could not be revalidated",
+        "repeats": 1,
+        "subject": "caller admission failed"
+      },
+      {
+        "budget": null,
+        "caller": null,
+        "module": null,
+        "pid": 4271,
+        "reason": "no settled expected native image for this caller in the acquisition domain; scan-pinned fallback retained",
+        "repeats": 1,
+        "subject": "native owner activation refused"
+      },
+      {
+        "budget": null,
+        "caller": null,
+        "module": null,
+        "pid": null,
+        "reason": "cgroup member generation could not be pinned or read",
+        "repeats": 1,
+        "subject": "cgroup scope transaction incomplete"
+      },
+      {
+        "budget": null,
+        "caller": null,
+        "module": null,
+        "pid": null,
+        "reason": "cgroup member scan was incomplete",
+        "repeats": 2,
+        "subject": "cgroup scope transaction incomplete"
+      }
+    ],
+    "loss_evidence": {
+      "lifecycle": {
+        "failed_quanta": 0,
+        "malformed": 0,
+        "records": 25,
+        "recovery_rescans": 0,
+        "ring_loss": 0
+      },
+      "native_witnesses": {
+        "bound": 3,
+        "identity_budget_exhausted": false,
+        "identity_unavailable": 0,
+        "integrity": 0,
+        "pending": 0,
+        "placement": {
+          "ambiguous": 0,
+          "edge": 3,
+          "module": 4,
+          "unresolved": 0
+        },
+        "rows": 7,
+        "unbound": 4,
+        "unbound_images": 4,
+        "unbound_images_saturated": false,
+        "unbound_reasons": {
+          "no_live_caller": 4
+        }
+      }
+    },
+    "observation": {
+      "attach": {
+        "fallback": null,
+        "mechanism": "uprobe-multi",
+        "scope_filter": "bpf-cgroup",
+        "selection": "auto"
+      },
+      "ended_ns": 31836951739466,
+      "lane": "native",
+      "lifecycle": {
+        "failed_quanta": 0,
+        "malformed": 0,
+        "records": 25,
+        "recovery_rescans": 0,
+        "ring_loss": 0
+      },
+      "native_witnesses": {
+        "bound": 3,
+        "identity_budget_exhausted": false,
+        "identity_unavailable": 0,
+        "integrity": 0,
+        "pending": 0,
+        "placement": {
+          "ambiguous": 0,
+          "edge": 3,
+          "module": 4,
+          "unresolved": 0
+        },
+        "rows": 7,
+        "unbound": 4,
+        "unbound_images": 4,
+        "unbound_images_saturated": false,
+        "unbound_reasons": {
+          "no_live_caller": 4
+        }
+      },
+      "passes": 18,
+      "retirement": "closed",
+      "settlement": "unsettled",
+      "started_ns": 31812894067847,
+      "usage_feed": false
+    },
+    "pid_namespace": {
+      "kernel_pids": "initial",
+      "observer": "initial",
+      "proc_pids": "observer"
+    },
+    "refusals": {
+      "budget_counters": {
+        "callers": 0,
+        "edges": 0,
+        "endpoints": 0,
+        "inventory_attach_modules": 0,
+        "inventory_endpoints": 0,
+        "modules": 0,
+        "native_preadmission": 0,
+        "semantic_state": 0
+      },
+      "reported_budget_gaps": 0
+    },
+    "reported_gaps": 9,
+    "scope": "cgroup",
+    "scope_completeness": "unknown",
+    "suppressed_gaps": 0
+  },
+  "application_changes": [],
+  "before": {
+    "budgets": {
+      "callers": {
+        "limit": 4096,
+        "occupied": 3,
+        "refused": 0
+      },
+      "counters": {
+        "cap": 18446744073709551615,
+        "observed_edges": 3,
+        "saturated_edges": 0
+      },
+      "edges": {
+        "limit": 32768,
+        "occupied": 1,
+        "refused": 0
+      },
+      "endpoints": {
+        "limit": 1048576,
+        "occupied": 68,
+        "refused": 0
+      },
+      "inventory_attach_modules": {
+        "limit": 32768,
+        "occupied": 1,
+        "refused": 0
+      },
+      "inventory_endpoints": {
+        "limit": 32768,
+        "occupied": 68,
+        "refused": 0
+      },
+      "modules": {
+        "limit": 4096,
+        "occupied": 1,
+        "refused": 0
+      },
+      "native_preadmission": {
+        "limit": 4096,
+        "occupied": 0,
+        "pruned": 4,
+        "refused": 0
+      },
+      "retained_history": {
+        "limit": 8192,
+        "retained": 9,
+        "suppressed": 0
+      },
+      "semantic_state": {
+        "limit": 32768,
+        "occupied": 0,
+        "refused": 0,
+        "status": "withheld",
+        "unknown_edges": 5
+      }
+    },
+    "clock": {
+      "basis": "CLOCK_MONOTONIC",
+      "unit": "ns"
+    },
+    "evidence": {
+      "caller_occurrences": [
+        0,
+        1,
+        2
+      ],
+      "callers": [
+        {
+          "first_seen_ns": 31815693276478,
+          "image": {
+            "authority": "scan_pinned",
+            "exe": {
+              "dev": 1,
+              "ino": 100,
+              "mtime_nanos": 0,
+              "mtime_secs": 10,
+              "path": "/usr/bin/dash"
+            },
+            "exec_observed": true
+          },
+          "last_seen_ns": 31836354185569,
+          "lifecycle": "mapped",
+          "lifecycle_reason": null,
+          "pid": 4267,
+          "retired": false,
+          "start_time": 3181106,
+          "start_time_unit": "clock_ticks_since_boot"
+        },
+        {
+          "first_seen_ns": 31815693276478,
+          "image": {
+            "authority": "scan_pinned",
+            "exe": {
+              "dev": 1,
+              "ino": 101,
+              "mtime_nanos": 0,
+              "mtime_secs": 10,
+              "path": "/work/f2/bin/catalog-driver"
+            },
+            "exec_observed": true
+          },
+          "last_seen_ns": 31836354185569,
+          "lifecycle": "mapped",
+          "lifecycle_reason": null,
+          "pid": 4268,
+          "retired": false,
+          "start_time": 3181122,
+          "start_time_unit": "clock_ticks_since_boot"
+        },
+        {
+          "first_seen_ns": 31827661889434,
+          "image": {
+            "authority": "scan_pinned",
+            "exe": {
+              "dev": 1,
+              "ino": 102,
+              "mtime_nanos": 0,
+              "mtime_secs": 10,
+              "path": "/usr/bin/sleep"
+            },
+            "exec_observed": true
+          },
+          "last_seen_ns": 31836354185569,
+          "lifecycle": "mapped",
+          "lifecycle_reason": null,
+          "pid": 4269,
+          "retired": false,
+          "start_time": 3182741,
+          "start_time_unit": "clock_ticks_since_boot"
+        }
+      ],
+      "edge_occurrences": [
+        0
+      ],
+      "edges": [
+        {
+          "caller": 1,
+          "coverage": {
+            "detail": null,
+            "first_ns": null,
+            "lossy": null,
+            "reason": "scope_membership_unproven",
+            "since_ns": null,
+            "state": "unknown",
+            "until_ns": null
+          },
+          "entries": {
+            "cap": 18446744073709551615,
+            "count": 0,
+            "first_seen_ns": null,
+            "in_flight": false,
+            "last_seen_ns": null,
+            "observation": "unknown (usage observation unavailable)",
+            "saturated": false
+          },
+          "mapping": {
+            "evidence": "deep_scan",
+            "first_seen_ns": 31815693276478,
+            "interruptions": 0,
+            "last_seen_ns": 31836354185569,
+            "reason": null,
+            "state": "mapped"
+          },
+          "module": 0,
+          "semantics": "unknown (semantic capture withheld)"
+        }
+      ],
+      "module_occurrences": [
+        0
+      ],
+      "modules": [
+        {
+          "admission": {
+            "class": "corroborated",
+            "endpoints": 68,
+            "history": [],
+            "note": "scan-only admission: manifest corroboration was not consulted",
+            "reasons": [],
+            "state": "admitted"
+          },
+          "departed_use": {
+            "callers": 4,
+            "edges": 4,
+            "entries": {
+              "count": 51,
+              "counted": 3,
+              "forwarding": 0,
+              "in_flight": 0,
+              "logical": 51,
+              "lossy": 0,
+              "observation": {
+                "observed": 3,
+                "unknown (usage observation unavailable)": 1
+              },
+              "pid_exit": 0,
+              "saturated": 0,
+              "unknown": {
+                "caller_exited_before_match": 1
+              },
+              "watched_no_use": 0,
+              "witnessed": 0
+            },
+            "identities": [
+              {
+                "authority": "scan_pinned",
+                "caller": "c2",
+                "exe_dev": 1,
+                "exe_ino": 103,
+                "exe_path": "/work/f2/bin/shortlived-sign",
+                "exec_observed": true,
+                "incarnation": 0,
+                "lifecycle": "exited",
+                "lifecycle_reason": "process exited (pid names no live process)",
+                "metadata_status": null,
+                "pid": 4272,
+                "start_time": 3181536
+              },
+              {
+                "authority": "scan_pinned",
+                "caller": "c5",
+                "exe_dev": 1,
+                "exe_ino": 103,
+                "exe_path": "/work/f2/bin/shortlived-sign",
+                "exec_observed": true,
+                "incarnation": 0,
+                "lifecycle": "exited",
+                "lifecycle_reason": "process exited (pid names no live process)",
+                "metadata_status": null,
+                "pid": 4273,
+                "start_time": 3181937
+              },
+              {
+                "authority": "scan_pinned",
+                "caller": "c8",
+                "exe_dev": 1,
+                "exe_ino": 103,
+                "exe_path": "/work/f2/bin/shortlived-sign",
+                "exec_observed": true,
+                "incarnation": 0,
+                "lifecycle": "exited",
+                "lifecycle_reason": "process exited (pid names no live process)",
+                "metadata_status": null,
+                "pid": 4274,
+                "start_time": 3182339
+              },
+              {
+                "authority": "scan_pinned",
+                "caller": "c11",
+                "exe_dev": 1,
+                "exe_ino": 103,
+                "exe_path": "/work/f2/bin/shortlived-sign",
+                "exec_observed": true,
+                "incarnation": 0,
+                "lifecycle": "exited",
+                "lifecycle_reason": "process exited (pid names no live process)",
+                "metadata_status": null,
+                "pid": 4275,
+                "start_time": 3182741
+              }
+            ],
+            "identities_dropped": 0,
+            "identities_saturated": false,
+            "instances": {
+              "api_returns": 0,
+              "api_returns_saturated_rows": 0,
+              "folded": 0,
+              "historical_only_returns": 0,
+              "loss_reasons": {},
+              "lossy_rows": 0,
+              "null_reasons": 0,
+              "observed": 0,
+              "reasons": {},
+              "retired": 0,
+              "settled_live": 0,
+              "uncertain": 0
+            },
+            "mapping": {
+              "deep_scan": 4,
+              "ended": 4,
+              "interruptions": 0,
+              "mapped": 0,
+              "maps_match": 0,
+              "reasons": {
+                "process exited (pid names no live process)": 4
+              },
+              "reasons_overflow": 0,
+              "uncertain": 0
+            },
+            "mechanisms": [],
+            "mechs_overflow": 0,
+            "mechs_overflow_calls": 0,
+            "mechs_overflow_errors": 0,
+            "operations": null,
+            "semantic_labels": {
+              "unknown (semantic capture withheld)": 4
+            }
+          },
+          "identity": {
+            "build_id": "0000000000000000000000000000000000000001",
+            "device": {
+              "major": 8,
+              "minor": 1
+            },
+            "inode": 104,
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+            "source": "mountinfo"
+          },
+          "lifecycle": "mapped",
+          "paths": [
+            "/usr/lib/softhsm/libsofthsm2.so"
+          ],
+          "unbound_use": {
+            "entries": 52,
+            "executables": [
+              {
+                "calls_at_least": 3,
+                "dev": 8388610,
+                "exe": null,
+                "first_call_ns": 31816380969899,
+                "ino": 115,
+                "pid_host": 4272,
+                "resolution": "no_exec_record"
+              },
+              {
+                "calls_at_least": 18,
+                "dev": 8388609,
+                "exe": null,
+                "first_call_ns": 31817380466302,
+                "ino": 103,
+                "pid_host": 4276,
+                "resolution": "path_unknown"
+              },
+              {
+                "calls_at_least": 18,
+                "dev": 8388609,
+                "exe": null,
+                "first_call_ns": 31821391284524,
+                "ino": 103,
+                "pid_host": 4277,
+                "resolution": "path_unknown"
+              },
+              {
+                "calls_at_least": 13,
+                "dev": 8388609,
+                "exe": "/work/f2/bin/shortlived-sign",
+                "first_call_ns": 31825410854529,
+                "ino": 103,
+                "pid_host": 4278,
+                "resolution": "proc_alive"
+              }
+            ],
+            "first_ns": 31816380969899,
+            "images": 4,
+            "images_saturated": false,
+            "pids": [
+              {
+                "first_call_ns": 31816380969899,
+                "pid_host": 4272
+              },
+              {
+                "first_call_ns": 31817380466302,
+                "pid_host": 4276
+              },
+              {
+                "first_call_ns": 31821391284524,
+                "pid_host": 4277
+              },
+              {
+                "first_call_ns": 31825410854529,
+                "pid_host": 4278
+              }
+            ],
+            "pids_dropped": 0,
+            "reasons": {
+              "no_live_caller": 4
+            },
+            "rows": 4
+          },
+          "unloaded_observed": false
+        }
+      ]
+    },
+    "gap_links_dropped": 1,
+    "gaps": [
+      {
+        "budget": null,
+        "caller": 0,
+        "module": null,
+        "pid": 4267,
+        "reason": "no settled expected native image for this caller in the acquisition domain; scan-pinned fallback retained",
+        "repeats": 17,
+        "subject": "native owner activation refused"
+      },
+      {
+        "budget": null,
+        "caller": 1,
+        "module": null,
+        "pid": 4268,
+        "reason": "no settled expected native image for this caller in the acquisition domain; scan-pinned fallback retained",
+        "repeats": 17,
+        "subject": "native owner activation refused"
+      },
+      {
+        "budget": null,
+        "caller": 2,
+        "module": null,
+        "pid": 4269,
+        "reason": "no settled expected native image for this caller in the acquisition domain; scan-pinned fallback retained",
+        "repeats": 8,
+        "subject": "native owner activation refused"
+      },
+      {
+        "budget": null,
+        "caller": null,
+        "module": 0,
+        "pid": null,
+        "reason": "a demoted count placed post-demotion growth on this module (3 placements): each placed edge's count covers a workload segment starting at its base read, never the whole workload, so per-segment exactness is unverifiable and only the ledger window's upper bound applies",
+        "repeats": 1,
+        "subject": "demoted count placed"
+      },
+      {
+        "budget": null,
+        "caller": null,
+        "module": 0,
+        "pid": null,
+        "reason": "/usr/lib/softhsm/libsofthsm2.so: native witness rows of this module were not bound to a caller incarnation (first: no live caller incarnation held the tgid when the row was read); module-level positive use only, never attributed by pid",
+        "repeats": 1,
+        "subject": "used by an unidentified caller image"
+      },
+      {
+        "budget": null,
+        "caller": null,
+        "module": null,
+        "pid": 4270,
+        "reason": "original cgroup transaction custody could not be revalidated",
+        "repeats": 1,
+        "subject": "caller admission failed"
+      },
+      {
+        "budget": null,
+        "caller": null,
+        "module": null,
+        "pid": 4271,
+        "reason": "no settled expected native image for this caller in the acquisition domain; scan-pinned fallback retained",
+        "repeats": 1,
+        "subject": "native owner activation refused"
+      },
+      {
+        "budget": null,
+        "caller": null,
+        "module": null,
+        "pid": null,
+        "reason": "cgroup member generation could not be pinned or read",
+        "repeats": 1,
+        "subject": "cgroup scope transaction incomplete"
+      },
+      {
+        "budget": null,
+        "caller": null,
+        "module": null,
+        "pid": null,
+        "reason": "cgroup member scan was incomplete",
+        "repeats": 2,
+        "subject": "cgroup scope transaction incomplete"
+      }
+    ],
+    "loss_evidence": {
+      "lifecycle": {
+        "failed_quanta": 0,
+        "malformed": 0,
+        "records": 25,
+        "recovery_rescans": 0,
+        "ring_loss": 0
+      },
+      "native_witnesses": {
+        "bound": 3,
+        "identity_budget_exhausted": false,
+        "identity_unavailable": 0,
+        "integrity": 0,
+        "pending": 0,
+        "placement": {
+          "ambiguous": 0,
+          "edge": 3,
+          "module": 4,
+          "unresolved": 0
+        },
+        "rows": 7,
+        "unbound": 4,
+        "unbound_images": 4,
+        "unbound_images_saturated": false,
+        "unbound_reasons": {
+          "no_live_caller": 4
+        }
+      }
+    },
+    "observation": {
+      "attach": {
+        "fallback": null,
+        "mechanism": "uprobe-multi",
+        "scope_filter": "bpf-cgroup",
+        "selection": "auto"
+      },
+      "ended_ns": 31836951739466,
+      "lane": "native",
+      "lifecycle": {
+        "failed_quanta": 0,
+        "malformed": 0,
+        "records": 25,
+        "recovery_rescans": 0,
+        "ring_loss": 0
+      },
+      "native_witnesses": {
+        "bound": 3,
+        "identity_budget_exhausted": false,
+        "identity_unavailable": 0,
+        "integrity": 0,
+        "pending": 0,
+        "placement": {
+          "ambiguous": 0,
+          "edge": 3,
+          "module": 4,
+          "unresolved": 0
+        },
+        "rows": 7,
+        "unbound": 4,
+        "unbound_images": 4,
+        "unbound_images_saturated": false,
+        "unbound_reasons": {
+          "no_live_caller": 4
+        }
+      },
+      "passes": 18,
+      "retirement": "closed",
+      "settlement": "unsettled",
+      "started_ns": 31812894067847,
+      "usage_feed": false
+    },
+    "pid_namespace": {
+      "kernel_pids": "initial",
+      "observer": "initial",
+      "proc_pids": "observer"
+    },
+    "refusals": {
+      "budget_counters": {
+        "callers": 0,
+        "edges": 0,
+        "endpoints": 0,
+        "inventory_attach_modules": 0,
+        "inventory_endpoints": 0,
+        "modules": 0,
+        "native_preadmission": 0,
+        "semantic_state": 0
+      },
+      "reported_budget_gaps": 0
+    },
+    "reported_gaps": 9,
+    "scope": "cgroup",
+    "scope_completeness": "unknown",
+    "suppressed_gaps": 0
+  },
+  "comparison": {
+    "application_paths": [
+      "/work/f2/bin/catalog-driver",
+      "/work/f2/bin/shortlived-sign"
+    ],
+    "boot_relation": "unknown",
+    "counter_relation": "independent_windows",
+    "host_relation": "unknown",
+    "physical_continuity": "unknown",
+    "process_continuity": "unknown",
+    "scope_relation": "same_recorded_label"
+  },
+  "limitations": [
+    "absence_is_not_removal",
+    "application_groups_use_recorded_paths",
+    "counts_are_independent_windows",
+    "host_boot_continuity_unknown",
+    "physical_continuity_unknown",
+    "process_continuity_unknown",
+    "scope_completeness_unknown",
+    "semantic_details_not_compared"
+  ],
+  "module_contents": [
+    {
+      "after": [
+        0
+      ],
+      "before": [
+        0
+      ],
+      "changes": [],
+      "key": {
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000002"
+      },
+      "presence": "both"
+    }
+  ],
+  "module_path_changes": [],
+  "schema": "p11scope/inventory-diff/v1",
+  "summary": {
+    "application_groups_changed": 0,
+    "application_groups_compared": 2,
+    "content_after_only": 0,
+    "content_before_only": 0,
+    "content_both": 1,
+    "module_paths_changed": 0,
+    "unresolved_observations": 4
+  },
+  "unresolved": [
+    {
+      "caller": 0,
+      "kind": "caller",
+      "module": null,
+      "observation": null,
+      "reasons": [
+        "no_module_observation"
+      ],
+      "side": "after"
+    },
+    {
+      "caller": 2,
+      "kind": "caller",
+      "module": null,
+      "observation": null,
+      "reasons": [
+        "no_module_observation"
+      ],
+      "side": "after"
+    },
+    {
+      "caller": 0,
+      "kind": "caller",
+      "module": null,
+      "observation": null,
+      "reasons": [
+        "no_module_observation"
+      ],
+      "side": "before"
+    },
+    {
+      "caller": 2,
+      "kind": "caller",
+      "module": null,
+      "observation": null,
+      "reasons": [
+        "no_module_observation"
+      ],
+      "side": "before"
+    }
+  ]
+}

@@ -1,0 +1,292 @@
+{
+  "budgets": {
+    "allocation_refused": false,
+    "encoded_bytes": 128,
+    "key_rows": {
+      "limit": 65536,
+      "occupied": 1,
+      "refused": 0
+    },
+    "object_rows": {
+      "limit": 65536,
+      "occupied": 1,
+      "refused": 0
+    },
+    "refusal_reason": "none",
+    "unknown_rows": {
+      "occupied": 0
+    }
+  },
+  "gaps": {
+    "rows": [
+      {
+        "reason": "same_thread_nested",
+        "repeats": 1,
+        "subject": "model"
+      }
+    ],
+    "suppressed": 0
+  },
+  "key_operations": [
+    {
+      "active": 0,
+      "cancelled": 0,
+      "category": "sign",
+      "completed": 0,
+      "failed": 0,
+      "inferred_family": {
+        "completions": 3,
+        "conflict_completions": 1,
+        "conflict_value": "ec",
+        "further_conflicts": 2,
+        "status": "conflicting",
+        "value": "rsa"
+      },
+      "inferred_size": {
+        "completions": 3,
+        "conflict_detail": {
+          "curve": "p256",
+          "evidence": "sign_output",
+          "kind": "ec",
+          "octets": 64
+        },
+        "detail": {
+          "evidence": "sign_output",
+          "kind": "rsa",
+          "modulus_bytes": 256,
+          "size_class": 2048
+        },
+        "further_conflicts": 1,
+        "status": "inferred"
+      },
+      "instance": "i0",
+      "key_join_lost": 0,
+      "metadata_at_use": "rsa_2048",
+      "object": 0,
+      "role": "key",
+      "started": 0,
+      "unit": "operations",
+      "unknown": 0
+    },
+    {
+      "active": 0,
+      "cancelled": 0,
+      "category": "sign",
+      "completed": 0,
+      "failed": 0,
+      "inferred_family": {
+        "completions": 1,
+        "status": "inferred",
+        "value": null
+      },
+      "inferred_size": {
+        "completions": 1,
+        "conflict_detail": {
+          "evidence": "sign_output",
+          "kind": "pqc_set",
+          "octets": 1088,
+          "parameter_set": "ml_kem_768"
+        },
+        "detail": {
+          "evidence": "sign_output",
+          "kind": "dsa_class",
+          "label": "dsa_2048_224",
+          "octets": 56
+        },
+        "status": "inferred"
+      },
+      "instance": "i1",
+      "key_join_lost": 0,
+      "metadata_at_use": "rsa_2048",
+      "object": 0,
+      "role": "key",
+      "started": 0,
+      "unit": "operations",
+      "unknown": 0
+    },
+    {
+      "active": 0,
+      "cancelled": 0,
+      "category": "sign",
+      "completed": 0,
+      "failed": 0,
+      "inferred_family": {
+        "completions": 1,
+        "status": "inferred",
+        "value": null
+      },
+      "inferred_size": {
+        "completions": 1,
+        "conflict_detail": {
+          "curve": "ed25519",
+          "evidence": "sign_output",
+          "kind": "eddsa",
+          "octets": 64
+        },
+        "detail": {
+          "about": "wrapped",
+          "evidence": "wrap_output",
+          "kind": "wrapped_material",
+          "material_octets": 32,
+          "octets": 64
+        },
+        "status": "inferred"
+      },
+      "instance": "i2",
+      "key_join_lost": 0,
+      "metadata_at_use": "rsa_2048",
+      "object": 0,
+      "role": "key",
+      "started": 0,
+      "unit": "operations",
+      "unknown": 0
+    }
+  ],
+  "objects": [
+    {
+      "accessing_sessions": 0,
+      "attribution": "valid",
+      "attribution_reason": "session_closed",
+      "birth": {
+        "end_ns": 4,
+        "start_ns": 3
+      },
+      "creation": "generate_pair",
+      "established": {
+        "class": {
+          "reason": null,
+          "source": null,
+          "status": "unknown",
+          "value": null
+        },
+        "ec_params": {
+          "reason": null,
+          "source": null,
+          "status": "unknown",
+          "value": null
+        },
+        "key_type": {
+          "reason": null,
+          "source": null,
+          "status": "unknown",
+          "value": null
+        },
+        "modulus_bits": {
+          "reason": null,
+          "source": null,
+          "status": "unknown",
+          "value": null
+        },
+        "parameter_set": {
+          "reason": null,
+          "source": null,
+          "status": "unknown",
+          "value": null
+        },
+        "token": {
+          "reason": null,
+          "source": null,
+          "status": "unknown",
+          "value": null
+        },
+        "value_len": {
+          "reason": null,
+          "source": null,
+          "status": "unknown",
+          "value": null
+        }
+      },
+      "label": "rsa_2048",
+      "lifetime": "live",
+      "lifetime_reason": "session_closed",
+      "object": 0,
+      "origin": "first_observed",
+      "queries": {
+        "class": "not_queried",
+        "ec_params": "not_queried",
+        "key_type": "not_queried",
+        "modulus_bits": "not_queried",
+        "parameter_set": "not_queried",
+        "token": "not_queried",
+        "value_len": "not_queried"
+      },
+      "requested": {
+        "class": {
+          "reason": null,
+          "source": null,
+          "status": "unknown",
+          "value": null
+        },
+        "ec_params": {
+          "reason": null,
+          "source": null,
+          "status": "unknown",
+          "value": null
+        },
+        "key_type": {
+          "reason": null,
+          "source": null,
+          "status": "unknown",
+          "value": null
+        },
+        "modulus_bits": {
+          "reason": null,
+          "source": null,
+          "status": "unknown",
+          "value": null
+        },
+        "parameter_set": {
+          "reason": null,
+          "source": null,
+          "status": "unknown",
+          "value": null
+        },
+        "token": {
+          "reason": null,
+          "source": null,
+          "status": "value",
+          "value": 1
+        },
+        "value_len": {
+          "reason": null,
+          "source": null,
+          "status": "unknown",
+          "value": null
+        }
+      },
+      "session": 7,
+      "successful_key_references": 0,
+      "successful_references": 0
+    }
+  ],
+  "reason": "none",
+  "revision": 1,
+  "sessions": [
+    {
+      "origin": "opened",
+      "session": 7,
+      "status": "live"
+    }
+  ],
+  "status": "populated",
+  "unattributed": [],
+  "unknown_key_operations": [
+    {
+      "active": 0,
+      "cancelled": 0,
+      "category": "sign",
+      "completed": 1,
+      "failed": 0,
+      "mechanisms": [
+        {
+          "mechanism": 4231,
+          "terminals": 1
+        }
+      ],
+      "reason": "metadata_unknown",
+      "unit": "operations",
+      "unknown": 0
+    }
+  ],
+  "version": 9
+}

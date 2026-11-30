@@ -1,0 +1,1303 @@
+{
+  "budgets": {
+    "callers": {
+      "late_refused": 0,
+      "limit": 4096,
+      "occupied": 3,
+      "refused": 0,
+      "retired": 0,
+      "retired_with_calls": 0
+    },
+    "counters": {
+      "cap": 18446744073709551615,
+      "observed_edges": 0,
+      "saturated_edges": 0
+    },
+    "departed_use": {
+      "identities_dropped": 0,
+      "mech_overflow": 0
+    },
+    "edges": {
+      "folded": 0,
+      "folded_entries": 0,
+      "limit": 32768,
+      "occupied": 6,
+      "refused": 0
+    },
+    "endpoints": {
+      "limit": 1048576,
+      "occupied": 6,
+      "refused": 0
+    },
+    "instance_negative_state": {
+      "exhausted": false,
+      "limit": 4096,
+      "occupied": 0,
+      "refused": 0
+    },
+    "instance_semantic_resources": {
+      "charged_bytes": 1049056,
+      "limit_bytes": 167772160,
+      "occupancy": {
+        "active_machines": 0,
+        "async_function_bytes": 0,
+        "async_function_capacity_bytes": 0,
+        "detached_calls": 0,
+        "mechanisms": 0,
+        "open_bindings": 0,
+        "operation_categories": 0,
+        "origin_capacity_elements": 0,
+        "origin_elements": 0,
+        "origin_vectors": 0,
+        "pending_calls": 0,
+        "provenance_function_bytes": 0,
+        "provenance_function_capacity_bytes": 0,
+        "provenance_functions": 0,
+        "provenance_returns": 0
+      },
+      "peak_charged_bytes": 1049056,
+      "refused": 0
+    },
+    "instance_semantic_state": {
+      "limit": 4096,
+      "occupied": 0,
+      "refused": 0,
+      "shared_limit": 32768,
+      "shared_occupied": 0,
+      "unknown_edges": 0
+    },
+    "instances": {
+      "folded": 0,
+      "limit": 4096,
+      "occupied": 0,
+      "refused": 0
+    },
+    "inventory_attach_modules": {
+      "limit": 32768,
+      "occupied": 0,
+      "refused": 0
+    },
+    "inventory_endpoints": {
+      "limit": 32768,
+      "occupied": 0,
+      "refused": 0
+    },
+    "modules": {
+      "limit": 4096,
+      "occupied": 3,
+      "refused": 0
+    },
+    "native_departed": {
+      "exec_prune_overflow": 0,
+      "pair_dropped_base": 0,
+      "pair_dropped_rows": 0,
+      "pair_fold_memory_overflow": 0,
+      "pair_prune_overflow": 0
+    },
+    "native_preadmission": {
+      "limit": 64,
+      "occupied": 1,
+      "pruned": 2,
+      "refused": 3
+    },
+    "retained_history": {
+      "limit": 8192,
+      "retained": 0,
+      "suppressed": 0
+    },
+    "semantic_state": {
+      "limit": 32768,
+      "occupied": 0,
+      "refused": 0,
+      "status": "withheld",
+      "unknown_edges": 6
+    }
+  },
+  "caller_metadata": {
+    "budget_refusals": "0",
+    "discarded": "0",
+    "historical": 0,
+    "mode": "cgroup",
+    "peak_retained_bytes": "0",
+    "pending": 0,
+    "refresh_failures": "0",
+    "retained_bytes": "0",
+    "sampled": 2,
+    "stale": 0,
+    "started": "0",
+    "unknown": 0
+  },
+  "callers": [
+    {
+      "app_hint": {
+        "source": "comm",
+        "value": "fixture0"
+      },
+      "first_seen_ns": 101,
+      "id": "c0",
+      "image": {
+        "authority": "scan_pinned",
+        "exe": {
+          "dev": 8,
+          "ino": 100,
+          "mtime_nanos": 20,
+          "mtime_secs": 10,
+          "path": "/usr/bin/fixture0"
+        },
+        "exec_id": null,
+        "exec_observed": true,
+        "task_cookie": null
+      },
+      "incarnation": 0,
+      "last_seen_ns": 202,
+      "launched_by": [
+        {
+          "exe": "/sbin/init",
+          "label": "init",
+          "pid": 1,
+          "start_time": 5
+        }
+      ],
+      "launched_by_gap": {
+        "reason": "fixture gap",
+        "subject": "fixture"
+      },
+      "launched_by_origin": "gap",
+      "launched_by_unit": "user@1000.service",
+      "lifecycle": "mapped",
+      "lifecycle_reason": "fixture reason",
+      "metadata": {
+        "cgroup": {
+          "directory_inode": null,
+          "mount_context": null,
+          "reason": "namespace_unresolved",
+          "source": "retained_proc_cgroup2_directory",
+          "status": "sampled"
+        },
+        "container": {
+          "id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "reason": null,
+          "runtime": "docker",
+          "source": "cgroup_path_pattern",
+          "status": "hint"
+        },
+        "pod": {
+          "reason": "unrecognized",
+          "source": null,
+          "status": "unknown",
+          "uid": null
+        },
+        "reason": null,
+        "revision": "7",
+        "sample_ended_ns": "21000020000",
+        "sample_started_ns": "21000000000",
+        "status": "sampled",
+        "validity": "endpoint_sample_only"
+      },
+      "pid": 91000,
+      "retired": false,
+      "start_time": 1000,
+      "start_time_unit": "clock_ticks_since_boot"
+    },
+    {
+      "app_hint": {
+        "source": "comm",
+        "value": "fixture1"
+      },
+      "first_seen_ns": 101,
+      "id": "c1",
+      "image": {
+        "authority": "scan_pinned",
+        "exe": {
+          "dev": 8,
+          "ino": 101,
+          "mtime_nanos": 20,
+          "mtime_secs": 10,
+          "path": "/usr/bin/fixture1"
+        },
+        "exec_id": null,
+        "exec_observed": true,
+        "task_cookie": null
+      },
+      "incarnation": 0,
+      "last_seen_ns": 202,
+      "launched_by": [
+        {
+          "exe": "/sbin/init",
+          "label": "init",
+          "pid": 1,
+          "start_time": 5
+        }
+      ],
+      "launched_by_gap": {
+        "reason": "fixture gap",
+        "subject": "fixture"
+      },
+      "launched_by_origin": "gap",
+      "launched_by_unit": "user@1000.service",
+      "lifecycle": "mapped",
+      "lifecycle_reason": "fixture reason",
+      "metadata": {
+        "cgroup": {
+          "directory_inode": null,
+          "mount_context": null,
+          "reason": "namespace_unresolved",
+          "source": "retained_proc_cgroup2_directory",
+          "status": "sampled"
+        },
+        "container": {
+          "id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "reason": null,
+          "runtime": "unknown",
+          "source": "cgroup_path_pattern",
+          "status": "hint"
+        },
+        "pod": {
+          "reason": null,
+          "source": "cgroup_path_pattern",
+          "status": "hint",
+          "uid": "12345678-1234-abcd-9876-1234567890ab"
+        },
+        "reason": null,
+        "revision": "8",
+        "sample_ended_ns": "21000020000",
+        "sample_started_ns": "21000000000",
+        "status": "sampled",
+        "validity": "endpoint_sample_only"
+      },
+      "pid": 91001,
+      "retired": false,
+      "start_time": 1001,
+      "start_time_unit": "clock_ticks_since_boot"
+    },
+    {
+      "app_hint": {
+        "source": "comm",
+        "value": "fixture2"
+      },
+      "first_seen_ns": 101,
+      "id": "c2",
+      "image": {
+        "authority": "scan_pinned",
+        "exe": {
+          "dev": 8,
+          "ino": 102,
+          "mtime_nanos": 20,
+          "mtime_secs": 10,
+          "path": "/usr/bin/fixture2"
+        },
+        "exec_id": null,
+        "exec_observed": true,
+        "task_cookie": null
+      },
+      "incarnation": 0,
+      "last_seen_ns": 202,
+      "launched_by": [
+        {
+          "exe": "/sbin/init",
+          "label": "init",
+          "pid": 1,
+          "start_time": 5
+        }
+      ],
+      "launched_by_gap": {
+        "reason": "fixture gap",
+        "subject": "fixture"
+      },
+      "launched_by_origin": "gap",
+      "launched_by_unit": "user@1000.service",
+      "lifecycle": "mapped",
+      "lifecycle_reason": "fixture reason",
+      "metadata": {
+        "cgroup": {
+          "directory_inode": null,
+          "mount_context": null,
+          "reason": null,
+          "source": null,
+          "status": "unknown"
+        },
+        "container": {
+          "id": null,
+          "reason": null,
+          "runtime": null,
+          "source": null,
+          "status": "unknown"
+        },
+        "pod": {
+          "reason": null,
+          "source": null,
+          "status": "unknown",
+          "uid": null
+        },
+        "reason": null,
+        "revision": "0",
+        "sample_ended_ns": null,
+        "sample_started_ns": null,
+        "status": "pending",
+        "validity": null
+      },
+      "pid": 91002,
+      "retired": false,
+      "start_time": 1002,
+      "start_time_unit": "clock_ticks_since_boot"
+    }
+  ],
+  "clock": {
+    "basis": "CLOCK_MONOTONIC",
+    "unit": "ns"
+  },
+  "edges": [
+    {
+      "caller": "c0",
+      "entries": {
+        "cap": 18446744073709551615,
+        "count": 0,
+        "coverage": {
+          "detail": "the PID target exited",
+          "first_ns": null,
+          "lossy": true,
+          "reason": null,
+          "since_ns": 100,
+          "state": "counted",
+          "until_ns": null
+        },
+        "first_seen_ns": 11,
+        "in_flight": false,
+        "last_seen_ns": 12,
+        "observation": "unknown (usage observation unavailable)",
+        "saturated": false
+      },
+      "mapping": {
+        "evidence": "deep_scan",
+        "first_seen_ns": 303,
+        "interruptions": 0,
+        "last_seen_ns": 404,
+        "reason": "fixture reason",
+        "state": "mapped"
+      },
+      "mechanisms": [
+        {
+          "calls": 2,
+          "errors": 0,
+          "evidence": {
+            "functions": [
+              "C_Sign"
+            ],
+            "returns": [
+              {
+                "name": "CKR_OK",
+                "rv": 0,
+                "rv_hex": "0x0"
+              }
+            ],
+            "truncated": false
+          },
+          "last_seen_ns": 9,
+          "mechanism": 4231,
+          "mechanism_hex": "0x1087",
+          "name": "AES-GCM",
+          "operations": [
+            "sign"
+          ]
+        }
+      ],
+      "module": "m0",
+      "operations": {
+        "active": [
+          {
+            "category": "sign",
+            "count": 1,
+            "state": "live"
+          }
+        ],
+        "calls": 2,
+        "cancelled": 0,
+        "completed": 1,
+        "dropped": 0,
+        "evidence": {
+          "async_duplicates": 0,
+          "async_evictions": 0,
+          "auth_state_ambiguities": 0,
+          "operation_state_imports": 0,
+          "semantic_capture_failures": 0,
+          "session_cancel_ambiguities": 0,
+          "session_cancel_unknown_flags": 0,
+          "state_reconciliations": 0,
+          "unmatched_closes": 0
+        },
+        "failed": 1,
+        "last_seen_ns": 9,
+        "orphans": 0,
+        "started": 2,
+        "unknown": 0
+      },
+      "semantics": "sign"
+    },
+    {
+      "caller": "c0",
+      "entries": {
+        "cap": 18446744073709551615,
+        "count": 0,
+        "coverage": {
+          "detail": null,
+          "first_ns": null,
+          "lossy": null,
+          "reason": null,
+          "since_ns": 50,
+          "state": "watched_no_use",
+          "until_ns": 200
+        },
+        "first_seen_ns": 11,
+        "in_flight": false,
+        "last_seen_ns": 12,
+        "observation": "unknown (usage observation unavailable)",
+        "saturated": false
+      },
+      "mapping": {
+        "evidence": "deep_scan",
+        "first_seen_ns": 303,
+        "interruptions": 0,
+        "last_seen_ns": 404,
+        "reason": "fixture reason",
+        "state": "mapped"
+      },
+      "mechanisms": null,
+      "module": "m1",
+      "operations": null,
+      "semantics": "unknown"
+    },
+    {
+      "caller": "c1",
+      "entries": {
+        "cap": 18446744073709551615,
+        "count": 0,
+        "coverage": {
+          "detail": null,
+          "first_ns": 60,
+          "lossy": null,
+          "reason": null,
+          "since_ns": null,
+          "state": "witnessed",
+          "until_ns": null
+        },
+        "first_seen_ns": 11,
+        "in_flight": false,
+        "last_seen_ns": 12,
+        "observation": "unknown (usage observation unavailable)",
+        "saturated": false
+      },
+      "mapping": {
+        "evidence": "deep_scan",
+        "first_seen_ns": 303,
+        "interruptions": 0,
+        "last_seen_ns": 404,
+        "reason": "fixture reason",
+        "state": "mapped"
+      },
+      "mechanisms": null,
+      "module": "m0",
+      "operations": null,
+      "semantics": "unknown"
+    },
+    {
+      "caller": "c1",
+      "entries": {
+        "cap": 18446744073709551615,
+        "count": 0,
+        "coverage": {
+          "detail": null,
+          "first_ns": null,
+          "lossy": null,
+          "reason": "scan_only",
+          "since_ns": null,
+          "state": "unknown",
+          "until_ns": null
+        },
+        "first_seen_ns": 11,
+        "in_flight": false,
+        "last_seen_ns": 12,
+        "observation": "unknown (usage observation unavailable)",
+        "saturated": false
+      },
+      "mapping": {
+        "evidence": "deep_scan",
+        "first_seen_ns": 303,
+        "interruptions": 0,
+        "last_seen_ns": 404,
+        "reason": "fixture reason",
+        "state": "mapped"
+      },
+      "mechanisms": null,
+      "module": "m2",
+      "operations": null,
+      "semantics": "unknown (semantic capture withheld)"
+    },
+    {
+      "caller": "c2",
+      "entries": {
+        "cap": 18446744073709551615,
+        "count": 0,
+        "coverage": {
+          "detail": null,
+          "first_ns": null,
+          "lossy": null,
+          "reason": "scan_only",
+          "since_ns": null,
+          "state": "unknown",
+          "until_ns": null
+        },
+        "first_seen_ns": 11,
+        "in_flight": false,
+        "last_seen_ns": 12,
+        "observation": "unknown (usage observation unavailable)",
+        "saturated": false
+      },
+      "mapping": {
+        "evidence": "deep_scan",
+        "first_seen_ns": 303,
+        "interruptions": 0,
+        "last_seen_ns": 404,
+        "reason": "fixture reason",
+        "state": "mapped"
+      },
+      "mechanisms": null,
+      "module": "m1",
+      "operations": null,
+      "semantics": "unknown (semantic capture withheld)"
+    },
+    {
+      "caller": "c2",
+      "entries": {
+        "cap": 18446744073709551615,
+        "count": 0,
+        "coverage": {
+          "detail": null,
+          "first_ns": null,
+          "lossy": null,
+          "reason": "scan_only",
+          "since_ns": null,
+          "state": "unknown",
+          "until_ns": null
+        },
+        "first_seen_ns": 11,
+        "in_flight": false,
+        "last_seen_ns": 12,
+        "observation": "unknown (usage observation unavailable)",
+        "saturated": false
+      },
+      "mapping": {
+        "evidence": "deep_scan",
+        "first_seen_ns": 303,
+        "interruptions": 0,
+        "last_seen_ns": 404,
+        "reason": "fixture reason",
+        "state": "mapped"
+      },
+      "mechanisms": null,
+      "module": "m2",
+      "operations": null,
+      "semantics": "unknown (semantic capture withheld)"
+    }
+  ],
+  "excluded_modules": [
+    {
+      "dev": 8,
+      "ino": 777,
+      "path": "/fixture/excluded.so",
+      "processes": 2
+    }
+  ],
+  "gaps": [
+    {
+      "budget": {
+        "limit": 64,
+        "requested": 65,
+        "resource": "callers"
+      },
+      "caller": "c0",
+      "module": "m0",
+      "pid": 91000,
+      "reason": "fixture reason",
+      "repeats": 2,
+      "subject": "fixture gap"
+    }
+  ],
+  "gaps_suppressed": 0,
+  "instance_reload_not_excluded": {
+    "continued_across_global": 1,
+    "identities": [
+      {
+        "instances": [
+          "i8"
+        ],
+        "module": "m0"
+      }
+    ],
+    "joined_across_global": 2
+  },
+  "instances": [
+    {
+      "caller": "c0",
+      "first_seen_ns": 13,
+      "id": "i8",
+      "last_seen_ns": 14,
+      "module": "m0",
+      "reason": "fixture reason",
+      "state": "observed"
+    },
+    {
+      "caller": "c1",
+      "first_seen_ns": 15,
+      "id": "i9",
+      "last_seen_ns": 16,
+      "module": "m1",
+      "reason": "fixture reason",
+      "state": "retired"
+    }
+  ],
+  "joint_audit_subjects": {
+    "audits": 2,
+    "marks": 1,
+    "refusals_after_first_rearm": 0,
+    "refusals_before_first_rearm": 0
+  },
+  "layer_totals": {
+    "forwarding_entries": 0,
+    "logical_entries": 51
+  },
+  "modules": [
+    {
+      "admission": {
+        "class": "fixture-class",
+        "endpoints": 9,
+        "history": [
+          {
+            "at_ns": 30,
+            "from": "unresolved",
+            "to": "admitted"
+          }
+        ],
+        "note": "scan-only admission: manifest corroboration was not consulted",
+        "reasons": [],
+        "state": "admitted"
+      },
+      "departed_use": null,
+      "id": "m0",
+      "identity": {
+        "build_id": "ab120",
+        "device": {
+          "major": 8,
+          "minor": 1
+        },
+        "inode": 100000,
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+        "source": "fixture probe"
+      },
+      "initialize": {
+        "already_initialized": 0,
+        "calls": 0,
+        "detail": "semantic lane unavailable",
+        "last_error_rv": {
+          "name": "CKR_DEVICE_ERROR",
+          "rv": 7,
+          "rv_hex": "0x7"
+        },
+        "ok": 0,
+        "status": "unknown"
+      },
+      "lifecycle": "mapped",
+      "paths": [
+        "/scale/m0.so"
+      ],
+      "provider_info": {
+        "cryptoki_major": 2,
+        "cryptoki_minor": 40,
+        "description": "SoftHSM v2",
+        "flags": 0,
+        "library_major": 2,
+        "library_minor": 6,
+        "manufacturer": "SoftHSM"
+      },
+      "unbound_use": {
+        "entries": 0,
+        "executables": [],
+        "first_ns": 0,
+        "images": 0,
+        "images_saturated": false,
+        "pids": [],
+        "pids_dropped": 0,
+        "reasons": {},
+        "rows": 0
+      },
+      "unloaded_observed": false
+    },
+    {
+      "admission": {
+        "class": "fixture-class",
+        "endpoints": 9,
+        "history": [
+          {
+            "at_ns": 30,
+            "from": "unresolved",
+            "to": "admitted"
+          }
+        ],
+        "note": "scan-only admission: manifest corroboration was not consulted",
+        "reasons": [],
+        "state": "admitted"
+      },
+      "departed_use": {
+        "callers": 1,
+        "edges": 1,
+        "entries": {
+          "count": 51,
+          "coverage": {
+            "counted": 1,
+            "first_min_ns": 25,
+            "lossy": 0,
+            "pid_exit": 0,
+            "since_min_ns": 23,
+            "unknown": {},
+            "until_max_ns": 24,
+            "watched_no_use": 0,
+            "witnessed": 0
+          },
+          "first_min_ns": 21,
+          "forwarding": 0,
+          "in_flight": 0,
+          "last_max_ns": 22,
+          "logical": 51,
+          "observation": {},
+          "saturated": 0
+        },
+        "first_ns": 10,
+        "folded_instances": [],
+        "folded_instances_dropped": 0,
+        "folded_instances_saturated": false,
+        "identities": [
+          {
+            "authority": "scan_pinned",
+            "caller": "c98",
+            "exe": {
+              "dev": 8,
+              "ino": 55,
+              "mtime_nanos": 0,
+              "mtime_secs": 0,
+              "path": null
+            },
+            "exec_observed": false,
+            "first_seen_ns": 11,
+            "incarnation": 1,
+            "last_seen_ns": 12,
+            "lifecycle": "mapped",
+            "lifecycle_reason": null,
+            "metadata_status": null,
+            "pid": 4243,
+            "start_time": null
+          },
+          {
+            "authority": "scan_pinned",
+            "caller": "c99",
+            "exe": null,
+            "exec_observed": false,
+            "first_seen_ns": 11,
+            "incarnation": 1,
+            "last_seen_ns": 12,
+            "lifecycle": "mapped",
+            "lifecycle_reason": null,
+            "metadata_status": null,
+            "pid": 4242,
+            "start_time": null
+          }
+        ],
+        "identities_dropped": 0,
+        "identities_saturated": false,
+        "instances": {
+          "api_returns": 0,
+          "api_returns_saturated_rows": 0,
+          "first_min_ns": 28,
+          "folded": 2,
+          "historical_only_returns": 0,
+          "last_max_ns": 29,
+          "loss_reasons": {},
+          "lossy_rows": 0,
+          "null_reasons": 0,
+          "observed": 2,
+          "reasons": {},
+          "retired": 0,
+          "settled_live": 2,
+          "uncertain": 0
+        },
+        "mapping": {
+          "evidence": {
+            "deep_scan": 0,
+            "maps_match": 1
+          },
+          "first_min_ns": 26,
+          "interruptions": 0,
+          "last_max_ns": 27,
+          "reasons": {},
+          "reasons_overflow": 0,
+          "state": {
+            "ended": 0,
+            "mapped": 1,
+            "uncertain": 0
+          }
+        },
+        "mechanisms": [
+          {
+            "calls": 4,
+            "errors": 1,
+            "evidence": {
+              "functions": [
+                "C_Sign"
+              ],
+              "returns": [
+                {
+                  "name": "CKR_OK",
+                  "rv": 0,
+                  "rv_hex": "0x0"
+                }
+              ],
+              "truncated": false
+            },
+            "last_seen_ns": 31,
+            "mechanism": 4231,
+            "mechanism_hex": "0x1087",
+            "name": "CKM_AES_GCM",
+            "operations": [
+              "sign"
+            ]
+          }
+        ],
+        "mechanisms_overflow": {
+          "calls": 0,
+          "errors": 0,
+          "mechs": 0
+        },
+        "operations": {
+          "active": [],
+          "calls": 2,
+          "cancelled": 0,
+          "completed": 1,
+          "dropped": 0,
+          "evidence": {
+            "async_duplicates": 0,
+            "async_evictions": 0,
+            "auth_state_ambiguities": 0,
+            "operation_state_imports": 0,
+            "semantic_capture_failures": 0,
+            "session_cancel_ambiguities": 0,
+            "session_cancel_unknown_flags": 0,
+            "state_reconciliations": 0,
+            "unmatched_closes": 0
+          },
+          "failed": 1,
+          "last_seen_ns": 9,
+          "orphans": 0,
+          "settled_active": [
+            {
+              "category": "sign",
+              "count": 1,
+              "state": "live"
+            }
+          ],
+          "settled_active_overflow": 0,
+          "settled_detached": 0,
+          "settled_machines": 1,
+          "settled_open": 0,
+          "settled_pending": 0,
+          "started": 2,
+          "unknown": 0
+        },
+        "semantics": {
+          "labels": {}
+        }
+      },
+      "id": "m1",
+      "identity": {
+        "build_id": "ab121",
+        "device": {
+          "major": 8,
+          "minor": 1
+        },
+        "inode": 100001,
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+        "source": "fixture probe"
+      },
+      "initialize": {
+        "already_initialized": 0,
+        "calls": 0,
+        "detail": "semantic lane unavailable",
+        "last_error_rv": {
+          "name": "CKR_DEVICE_ERROR",
+          "rv": 7,
+          "rv_hex": "0x7"
+        },
+        "ok": 0,
+        "status": "unknown"
+      },
+      "lifecycle": "mapped",
+      "paths": [
+        "/scale/m1.so"
+      ],
+      "provider_info": {
+        "cryptoki_major": 2,
+        "cryptoki_minor": 40,
+        "description": "SoftHSM v2",
+        "flags": 0,
+        "library_major": 2,
+        "library_minor": 6,
+        "manufacturer": "SoftHSM"
+      },
+      "unbound_use": {
+        "entries": 0,
+        "executables": [],
+        "first_ns": 0,
+        "images": 0,
+        "images_saturated": false,
+        "pids": [],
+        "pids_dropped": 0,
+        "reasons": {},
+        "rows": 0
+      },
+      "unloaded_observed": false
+    },
+    {
+      "admission": {
+        "class": "fixture-class",
+        "endpoints": 9,
+        "history": [
+          {
+            "at_ns": 30,
+            "from": "unresolved",
+            "to": "admitted"
+          }
+        ],
+        "note": "scan-only admission: manifest corroboration was not consulted",
+        "reasons": [],
+        "state": "admitted"
+      },
+      "departed_use": null,
+      "id": "m2",
+      "identity": {
+        "build_id": "ab122",
+        "device": {
+          "major": 8,
+          "minor": 1
+        },
+        "inode": 100002,
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+        "source": "fixture probe"
+      },
+      "initialize": {
+        "already_initialized": 0,
+        "calls": 0,
+        "detail": "semantic lane unavailable",
+        "last_error_rv": {
+          "name": "CKR_DEVICE_ERROR",
+          "rv": 7,
+          "rv_hex": "0x7"
+        },
+        "ok": 0,
+        "status": "unknown"
+      },
+      "lifecycle": "mapped",
+      "paths": [
+        "/scale/m2.so"
+      ],
+      "provider_info": {
+        "cryptoki_major": 2,
+        "cryptoki_minor": 40,
+        "description": "SoftHSM v2",
+        "flags": 0,
+        "library_major": 2,
+        "library_minor": 6,
+        "manufacturer": "SoftHSM"
+      },
+      "unbound_use": {
+        "entries": 0,
+        "executables": [],
+        "first_ns": 0,
+        "images": 0,
+        "images_saturated": false,
+        "pids": [],
+        "pids_dropped": 0,
+        "reasons": {},
+        "rows": 0
+      },
+      "unloaded_observed": false
+    }
+  ],
+  "notes": [
+    {
+      "caller": "c0",
+      "kind": "member_demoted",
+      "module": "m0",
+      "pid": 91000,
+      "reason": "fixture reason",
+      "repeats": 1,
+      "subject": "fixture note"
+    },
+    {
+      "caller": "c1",
+      "kind": "fold_deferred_oversized",
+      "module": "m1",
+      "pid": 91001,
+      "reason": "fixture reason",
+      "repeats": 3,
+      "subject": "fixture note"
+    }
+  ],
+  "notes_suppressed": 4,
+  "object_observations": {
+    "budgets": {
+      "allocation_refused": false,
+      "encoded_bytes": 409,
+      "key_rows": {
+        "limit": 65536,
+        "occupied": 0,
+        "refused": 0
+      },
+      "object_rows": {
+        "limit": 65536,
+        "occupied": 0,
+        "refused": 0
+      },
+      "refusal_reason": "none",
+      "unknown_rows": {
+        "occupied": 0
+      }
+    },
+    "gaps": {
+      "rows": [],
+      "suppressed": 0
+    },
+    "key_operations": [],
+    "objects": [],
+    "reason": "journal_unavailable",
+    "revision": 1,
+    "sessions": [],
+    "status": "unavailable",
+    "unknown_key_operations": [],
+    "version": 1
+  },
+  "observation": {
+    "attach": {
+      "fallback": "fixture: functional probe refused multi",
+      "mechanism": "per-offset",
+      "scope_filter": "perf-task+bpf",
+      "selection": "auto"
+    },
+    "ended_ns": 2000000,
+    "lane": "native",
+    "lifecycle": {
+      "failed_quanta": 0,
+      "malformed": 0,
+      "records": 12,
+      "recovery_rescans": 0,
+      "ring_loss": 0
+    },
+    "native_witnesses": {
+      "bound": 0,
+      "identity_budget_exhausted": false,
+      "identity_unavailable": 0,
+      "integrity": 0,
+      "pending": 0,
+      "placement": {
+        "ambiguous": 0,
+        "edge": 0,
+        "module": 0,
+        "unresolved": 0
+      },
+      "rows": 0,
+      "unbound": 0,
+      "unbound_images": 0,
+      "unbound_images_saturated": false,
+      "unbound_reasons": {}
+    },
+    "passes": 3,
+    "retirement": "unsettled",
+    "semantic_capture": {
+      "admitted_endpoints": 0,
+      "continuity_cuts": 0,
+      "events_lost": 0,
+      "final_drain": true,
+      "length_insert_failures": 0,
+      "length_stash_mismatches": 0,
+      "refused_endpoints": 0,
+      "status": "disabled",
+      "stop_quiescence": "not_requested",
+      "unrouted_returns": 0
+    },
+    "settlement": "unsettled",
+    "started_ns": 1000000,
+    "usage_feed": false
+  },
+  "pid_namespace": {
+    "kernel_pids": "initial",
+    "observer": "initial",
+    "proc_pids": "observer"
+  },
+  "prearm": [
+    {
+      "attached_at_ns": 123,
+      "identity": {
+        "device": {
+          "major": 8,
+          "minor": 1
+        },
+        "inode": 100,
+        "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "mapped": true,
+      "path": "/fixture/m0.so",
+      "unobserved_windows": [
+        {
+          "end_ns": 2,
+          "reason": "pre_attach",
+          "start_ns": 1
+        }
+      ],
+      "watch": {
+        "changed": {
+          "detected_ns": 72,
+          "last_ok_ns": 71,
+          "previous_ino": 99
+        },
+        "ended_by": "stop",
+        "since_ns": 70,
+        "state": "armed",
+        "until_ns": 80
+      }
+    }
+  ],
+  "provider_observations": {
+    "gaps": [],
+    "mechanisms": [
+      {
+        "caller": "c0",
+        "changes": 0,
+        "completions": 1,
+        "flags": 0,
+        "instance": "i8",
+        "max_key_size": 32,
+        "mechanism": 4231,
+        "min_key_size": 16,
+        "module": "m0",
+        "slot": 3
+      }
+    ],
+    "tokens": [
+      {
+        "caller": "c0",
+        "changes": 0,
+        "completions": 1,
+        "firmware_major": 2,
+        "firmware_minor": 6,
+        "flags": 0,
+        "hardware_major": 2,
+        "hardware_minor": 40,
+        "instance": "i8",
+        "manufacturer": "SoftHSM",
+        "model": "SoftHSM v2",
+        "module": "m0",
+        "pin_max_len": 255,
+        "pin_min_len": 4,
+        "slot": 3
+      }
+    ],
+    "version": 8
+  },
+  "schema": "p11scope/inventory/v1",
+  "scope": "pid:4242",
+  "semantic_edges": [
+    {
+      "api_returns": {
+        "count": 5,
+        "historical_only_returns": 1,
+        "saturated": false,
+        "unit": "api_returns"
+      },
+      "caller": "c0",
+      "coverage": {
+        "lossy": false,
+        "reasons": [
+          "fixture"
+        ]
+      },
+      "entries": {
+        "count": null,
+        "observation": "unavailable",
+        "unit": "api_entries"
+      },
+      "instance": "i8",
+      "mechanisms": [
+        {
+          "calls": 2,
+          "errors": 0,
+          "evidence": {
+            "functions": [
+              "C_Sign"
+            ],
+            "returns": [
+              {
+                "name": "CKR_OK",
+                "rv": 0,
+                "rv_hex": "0x0"
+              }
+            ],
+            "truncated": false
+          },
+          "last_seen_ns": 9,
+          "mechanism": 4231,
+          "mechanism_hex": "0x1087",
+          "name": "AES-GCM",
+          "operations": [
+            "sign"
+          ]
+        }
+      ],
+      "module": "m0",
+      "operations": {
+        "active": [
+          {
+            "category": "sign",
+            "count": 1,
+            "state": "live"
+          }
+        ],
+        "calls": 2,
+        "cancelled": 0,
+        "completed": 1,
+        "dropped": 0,
+        "evidence": {
+          "async_duplicates": 0,
+          "async_evictions": 0,
+          "auth_state_ambiguities": 0,
+          "operation_state_imports": 0,
+          "semantic_capture_failures": 0,
+          "session_cancel_ambiguities": 0,
+          "session_cancel_unknown_flags": 0,
+          "state_reconciliations": 0,
+          "unmatched_closes": 0
+        },
+        "failed": 1,
+        "last_seen_ns": 9,
+        "orphans": 0,
+        "started": 2,
+        "unknown": 0
+      },
+      "semantics": "sign"
+    }
+  ],
+  "unmatched_excludes": [
+    "fixture-exclude"
+  ],
+  "unmatched_forwarding": [
+    "fixture-forward"
+  ],
+  "unmatched_modules": [
+    "fixture-module"
+  ]
+}

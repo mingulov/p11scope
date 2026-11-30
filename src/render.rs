@@ -23226,6 +23226,219 @@ pub(crate) mod tests {
             );
         }
     }
+    fn nullable_check_pair(name: &str, value: &serde_json::Value) {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/nullable-pairs");
+        let path = dir.join(format!("{name}.json"));
+        let text = serde_json::to_string_pretty(value).expect("pair serializes") + "\n";
+        if std::env::var("BLESS").is_ok() {
+            std::fs::create_dir_all(&dir).expect("fixture dir");
+            std::fs::write(&path, &text).expect("write fixture");
+        } else {
+            let committed = std::fs::read_to_string(&path)
+                .expect("committed fixture exists; BLESS=1 to create");
+            assert_eq!(
+                committed, text,
+                "fixture drift for {name}; re-bless with BLESS=1"
+            );
+        }
+    }
+
+    fn nullable_evidence_none() -> Evidence {
+        use p11scope_manifest::manifest::{
+            SelectionNameClass as Name, SelectionVersionClass as Version,
+        };
+        let mut ev = evidence();
+        // evidence() carries unit-test placeholders here; use production
+        // values (verdict "PARTIAL", the fixed 64 KiB terminal bound).
+        ev.completeness = "PARTIAL";
+        ev.scheduling.terminal_drain_bound = 65536;
+        // Unknown ring accounts: both subsections omit their keys.
+        ev.ring_accounting = super::RingAccountingEvidence::unknown();
+        ev.p11scope_env = snapshot_env(|_| None);
+        ev.interface_selection.tuples = vec![SelectionTuple {
+            module: 0,
+            request: SelectionRequest {
+                name: Name::ExactStandard,
+                version: Version::V3_0,
+                flags: 0,
+            },
+            rv: 1,
+            result: None,
+            table_match: false,
+            inventory_matches: vec![],
+            authority: SelectionAuthority::None,
+            count: 1,
+        }];
+        ev.scheduling.resource.start = Default::default();
+        ev.scheduling.resource.readiness = Default::default();
+        ev.scheduling.resource.end = Default::default();
+        ev.scheduling.resource.last_periodic = Default::default();
+        ev.scheduling.resource.max_rss_kb = None;
+        ev
+    }
+
+    fn nullable_evidence_some() -> Evidence {
+        use p11scope_manifest::manifest::{
+            SelectionNameClass as Name, SelectionVersionClass as Version,
+        };
+        let mut ev = evidence();
+        ev.completeness = "COMPLETE";
+        ev.scheduling.terminal_drain_bound = 65536;
+        ev.p11scope_env = snapshot_env(|_| Some("1".to_string()));
+        let exact = SelectionRequest {
+            name: Name::ExactStandard,
+            version: Version::V3_0,
+            flags: 0,
+        };
+        ev.interface_selection.tuples = vec![SelectionTuple {
+            module: 0,
+            request: exact,
+            rv: 0,
+            result: Some(exact),
+            table_match: true,
+            inventory_matches: vec![SelectionMatch {
+                surface: 0,
+                name_agrees: true,
+                version_agrees: true,
+            }],
+            authority: SelectionAuthority::Inventory,
+            count: 1,
+        }];
+        for sample in [
+            &mut ev.scheduling.resource.start,
+            &mut ev.scheduling.resource.readiness,
+            &mut ev.scheduling.resource.end,
+            &mut ev.scheduling.resource.last_periodic,
+        ] {
+            sample.utime_ms = Some(11);
+            sample.stime_ms = Some(7);
+            sample.rss_kb = Some(1024);
+            sample.read_bytes = Some(4096);
+            sample.write_bytes = Some(2048);
+        }
+        ev.scheduling.resource.max_rss_kb = Some(2048);
+        ev.attach_gap_ms = Some(3);
+        ev.handoff_child_pid = Some(4242);
+        ev
+    }
+
+    fn nullable_caller_none() -> CaptureCaller {
+        CaptureCaller {
+            exe: None,
+            exe_unknown_reason: Some("fixture: exe unreadable"),
+            exe_id: None,
+            exec_to_exe: None,
+        }
+    }
+
+    fn nullable_caller_some(exec_to_exe: Option<String>) -> CaptureCaller {
+        CaptureCaller {
+            exe: Some("/opt/target/harness".to_string()),
+            exe_unknown_reason: None,
+            exe_id: Some((8, 42)),
+            exec_to_exe,
+        }
+    }
+
+    #[test]
+    fn profile_none_pair() {
+        let mut rows = reports_fixture();
+        rows[0].mode = p11scope_ebpf_common::CounterMode::Counts;
+        rows[0].module = None;
+        let mut second = report("C_Verify", 1, 0, false);
+        second.mode = p11scope_ebpf_common::CounterMode::Counts;
+        second.target_object = Some(crate::plan::TargetObject {
+            dev: (8, 1),
+            ino: 71,
+            sha256: None,
+        });
+        rows.push(second);
+        let mut capture = capture_fixture();
+        capture.caller = Some(nullable_caller_none());
+        let document = profile_json(
+            &rows,
+            VersionedEvidence::wrap(&nullable_evidence_none()),
+            &state_fixture(),
+            &capture,
+        );
+        assert!(
+            document["functions"][0]["latency_ns"].is_null(),
+            "counts mode renders null latency"
+        );
+        assert!(
+            document["capture"]["caller"]["exe"].is_null(),
+            "unreadable exe renders null"
+        );
+        nullable_check_pair("profile-none", &document);
+    }
+
+    #[test]
+    fn profile_some_pair() {
+        let mut rows = reports_fixture();
+        rows[0].mode = p11scope_ebpf_common::CounterMode::Latency;
+        rows[0].module = Some(crate::plan::ModuleId(8));
+        rows[0].target_object = Some(crate::plan::TargetObject {
+            dev: (8, 1),
+            ino: 71,
+            sha256: Some("3".repeat(64)),
+        });
+        rows[0].total_ns = 50;
+        rows[0].max_ns = 9;
+        rows[0].buckets[10] = 5;
+        rows[0].rv_counts.insert(0, 3);
+        let mut init_ok = report("C_Initialize", 2, 0, false);
+        init_ok.mode = p11scope_ebpf_common::CounterMode::Counts;
+        init_ok.rv_counts.insert(0, 2);
+        rows.push(init_ok);
+        let mut init_err = report("C_Initialize", 1, 0, false);
+        init_err.mode = p11scope_ebpf_common::CounterMode::Counts;
+        init_err.rv_counts.insert(0xDEAD, 1);
+        rows.push(init_err);
+        let mut capture = capture_fixture();
+        capture.caller = Some(nullable_caller_some(Some("/opt/target/execed".to_string())));
+        let document = profile_json(
+            &rows,
+            VersionedEvidence::wrap(&nullable_evidence_some()),
+            &state_fixture(),
+            &capture,
+        );
+        assert!(
+            document["functions"][0]["latency_ns"].is_object(),
+            "latency mode renders a latency object"
+        );
+        nullable_check_pair("profile-some", &document);
+    }
+
+    #[test]
+    fn metrics_none_pair() {
+        let mut rows = reports_fixture();
+        rows[0].mode = p11scope_ebpf_common::CounterMode::Counts;
+        rows[0].module = None;
+        let mut capture = capture_fixture();
+        capture.caller = None;
+        let document = super::json(&rows, &nullable_evidence_none(), &capture);
+        assert!(
+            document["capture"].get("caller").is_none(),
+            "missing caller omits the key"
+        );
+        nullable_check_pair("metrics-none", &document);
+    }
+
+    #[test]
+    fn metrics_some_pair() {
+        let mut rows = reports_fixture();
+        rows[0].mode = p11scope_ebpf_common::CounterMode::Timestamps;
+        rows[0].module = Some(crate::plan::ModuleId(8));
+        let mut capture = capture_fixture();
+        capture.caller = Some(nullable_caller_some(None));
+        let document = super::json(&rows, &nullable_evidence_some(), &capture);
+        assert!(
+            document["functions"][0]["latency_ns"]["p50"].is_null(),
+            "timestamps mode renders null percentiles"
+        );
+        nullable_check_pair("metrics-some", &document);
+    }
 }
 
 #[cfg(test)]

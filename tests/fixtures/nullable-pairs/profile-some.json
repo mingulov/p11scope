@@ -1,0 +1,536 @@
+{
+  "capture": {
+    "caller": {
+      "exe": "/opt/target/harness",
+      "exe_unknown_reason": null,
+      "exec_to_exe": "/opt/target/execed"
+    },
+    "drain_interval_ms": 1000,
+    "end": "t1",
+    "kernel": "6.8.0",
+    "mode": "profile",
+    "modules": [
+      {
+        "build_id": "aabb",
+        "dev": [
+          8,
+          1
+        ],
+        "ino": 11,
+        "path": "/opt/p11.so",
+        "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+      }
+    ],
+    "privacy_mode": "allowlisted",
+    "ring_bytes": 33554432,
+    "scope": "pid",
+    "start": "t0"
+  },
+  "cgroups": [],
+  "evidence": {
+    "abi_refusals": 0,
+    "active_slots": 68,
+    "aliased": [],
+    "async_duplicates": 0,
+    "async_evictions": 0,
+    "async_orphans": 0,
+    "async_target_failures": 0,
+    "attach_backend": {
+      "fallback": null,
+      "scope_filter": null,
+      "selection": "auto"
+    },
+    "attach_failures": [],
+    "attach_gap_ms": 3,
+    "attach_mechanisms": [],
+    "attached_probes": 136,
+    "auth_state_ambiguities": 0,
+    "authority": "hash-pinned",
+    "cgroup_scope_failures": 0,
+    "completeness": "COMPLETE",
+    "coverage_retired_slots": 0,
+    "discovery": [
+      {
+        "build_id": "aabb",
+        "corroborated": false,
+        "corroboration": [
+          "single_source"
+        ],
+        "dev": [
+          8,
+          1
+        ],
+        "ino": 11,
+        "interfaces": 1,
+        "objects": [
+          {
+            "build_id": "aabb",
+            "dev": [
+              8,
+              1
+            ],
+            "identity_source": "mountinfo",
+            "ino": 11,
+            "note": null,
+            "path": "/opt/p11.so",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+            "sources": [
+              "scan"
+            ]
+          }
+        ],
+        "path": "/opt/p11.so",
+        "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "skipped": [],
+        "sources": [
+          "scan"
+        ],
+        "tables": [
+          {
+            "entries": 68,
+            "exports_agreeing": 0,
+            "file_offset": null,
+            "linkage": "heuristic",
+            "source": "scan",
+            "version": [
+              2,
+              40
+            ]
+          }
+        ]
+      }
+    ],
+    "discovery_conflicts": 0,
+    "discovery_read_failures": 0,
+    "discovery_ring_loss": 0,
+    "discovery_state_failures": 0,
+    "discovery_truncated": 0,
+    "discovery_uncorroborated": 0,
+    "discovery_uncorroborated_candidates": 0,
+    "drain_proven": false,
+    "event_loss": 0,
+    "fork_state_ambiguities": 0,
+    "gap_classes": {
+      "attribution": {
+        "causes": [],
+        "status": "attested"
+      },
+      "observation": {
+        "causes": [],
+        "status": "exact"
+      },
+      "open_calls": 0,
+      "semantics": {
+        "causes": [],
+        "status": "complete"
+      },
+      "settlement": "unproven",
+      "stdout_data_sink": false
+    },
+    "handoff_child_pid": 4242,
+    "in_flight_at_end": 0,
+    "interface_list": "absent",
+    "interface_selection": {
+      "inventory_surfaces": [],
+      "providers": [],
+      "selection_truncated": false,
+      "standard_exports": [],
+      "tuples": [
+        {
+          "authority": "inventory",
+          "count": 1,
+          "inventory_matches": [
+            {
+              "name_agrees": true,
+              "surface": 0,
+              "version_agrees": true
+            }
+          ],
+          "module": 0,
+          "request": {
+            "flags": 0,
+            "name": "exact_standard",
+            "version": "v3_0"
+          },
+          "result": {
+            "flags": "zero",
+            "name": "exact_standard",
+            "version": "v3_0"
+          },
+          "rv": 0,
+          "table_match": true
+        }
+      ]
+    },
+    "kernel_control": {
+      "capture_halted": false,
+      "identity_budget_exhausted": false,
+      "identity_unavailable": 0,
+      "owner_admission_failures": 0,
+      "owner_poison": [],
+      "root_affiliation_failures": []
+    },
+    "learned_cap_skipped": 0,
+    "learned_event_loss": 0,
+    "learned_staged_files": 0,
+    "loader_discovery": {
+      "benign_hits": 0,
+      "dlopen_timing": {
+        "known_pre_relocation": 0,
+        "none": 0,
+        "pause_protected": 0,
+        "qualified_pre_constructor": 0,
+        "unproven": 0
+      },
+      "hits": 0,
+      "initial_set_capture": {
+        "eligible": 0,
+        "none": 0,
+        "pause_protected": 0
+      },
+      "initial_set_timing": {
+        "known_pre_relocation": 0,
+        "none": 0,
+        "pause_protected": 0,
+        "qualified_pre_constructor": 0,
+        "unproven": 0
+      },
+      "state_read_failures": 0,
+      "strategies": {
+        "debug_state_every_hit": 0,
+        "dlopen_return": 0,
+        "unavailable": 0
+      }
+    },
+    "malformed_records": 0,
+    "manifest_object_fallbacks": [],
+    "mechanism_id_overflow": 0,
+    "member_stop_attached": 0,
+    "member_stop_unattached": 0,
+    "module_ambiguous": 0,
+    "module_unresolved_slots": 0,
+    "modules_skipped": [],
+    "multi_rebuild_gaps": 0,
+    "object_capture": {
+      "available": true,
+      "reason": null
+    },
+    "operation_state_imports": 0,
+    "orphan_ops": 0,
+    "p11scope_env": [
+      {
+        "effect": "experiment-only broad provider admission; anything but exactly \"1\" keeps the narrow default",
+        "name": "P11SCOPE_BROAD_ADMIT",
+        "value": "1"
+      },
+      {
+        "effect": "p11scope-discover loader-environment marker; a forged value is rejected, never trusted",
+        "name": "P11SCOPE_LOADER_ENV_SANITIZED",
+        "value": "1"
+      },
+      {
+        "effect": "disables kernel file-open learning under --system; exactly \"1\" disables it, anything else keeps learning on",
+        "name": "P11SCOPE_DISABLE_FILE_LEARNING",
+        "value": "1"
+      }
+    ],
+    "pause": "none",
+    "pause_attempts": 0,
+    "pause_confirmed": 0,
+    "pause_engine_incomplete_retirements": 0,
+    "pause_partial": 0,
+    "pause_unavailable": 0,
+    "pending_at_end": 0,
+    "pid_descendant_gaps": 0,
+    "pid_descendant_gaps_admitted": 0,
+    "pid_namespace": {
+      "kernel_pids": "initial",
+      "observer": "initial",
+      "proc_pids": "observer"
+    },
+    "process_tracking_evictions": 0,
+    "process_tracking_failures": 0,
+    "process_tracking_fallbacks": 0,
+    "provider_changed": false,
+    "ring_accounting": {},
+    "rv_update_failures": 0,
+    "scan_ms": 0,
+    "scan_unavailable": null,
+    "scheduling": {
+      "capture_discovery_loss": 0,
+      "capture_event_loss": 0,
+      "detach_discovery_loss": 0,
+      "detach_event_loss": 0,
+      "discovery_deferrals": 0,
+      "drain_budget_exhaustions": 0,
+      "drain_repolls": 0,
+      "inter_drain_gap": {
+        "max_ms": null,
+        "p50_ms": null,
+        "p99_ms": null,
+        "samples": 0
+      },
+      "longest_op": {
+        "duration_ms": null,
+        "op": null,
+        "stage": null
+      },
+      "max_inter_drain_gap_ms": 0,
+      "newcomer_queue": {
+        "admitted": 0,
+        "admitted_unknown": 0,
+        "dropped": 0,
+        "dropped_unknown": 0,
+        "marks_dropped": 0,
+        "max_admitted_age_ms": null,
+        "max_dropped_age_ms": null,
+        "mean_admitted_age_ms": null,
+        "oldest_pending_age_ms": null,
+        "pending": 0
+      },
+      "phase_mono_ns": {
+        "attach_mono_ns": null,
+        "loop_end_mono_ns": null,
+        "loop_end_reason": "unstarted",
+        "loop_start_mono_ns": null
+      },
+      "phase_ms": {
+        "detach": 0,
+        "discovery": 0,
+        "discovery_terminal": 0,
+        "drain": 0,
+        "maps": 0,
+        "render": 0
+      },
+      "resource": {
+        "end": {
+          "read_bytes": 4096,
+          "rss_kb": 1024,
+          "stime_ms": 7,
+          "utime_ms": 11,
+          "write_bytes": 2048
+        },
+        "last_periodic": {
+          "read_bytes": 4096,
+          "rss_kb": 1024,
+          "stime_ms": 7,
+          "utime_ms": 11,
+          "write_bytes": 2048
+        },
+        "max_rss_kb": 2048,
+        "readiness": {
+          "read_bytes": 4096,
+          "rss_kb": 1024,
+          "stime_ms": 7,
+          "utime_ms": 11,
+          "write_bytes": 2048
+        },
+        "samples": 0,
+        "start": {
+          "read_bytes": 4096,
+          "rss_kb": 1024,
+          "stime_ms": 7,
+          "utime_ms": 11,
+          "write_bytes": 2048
+        }
+      },
+      "sink_dropped_bytes": 0,
+      "sink_policy": "bounded-wait-drop",
+      "sink_stall_ms": 0,
+      "sink_timeouts": 0,
+      "stage_invocations": {
+        "attach": 0,
+        "bind": 0,
+        "cleanup": 0,
+        "drain": 0,
+        "merge": 0,
+        "pin": 0,
+        "plan": 0,
+        "projection": 0,
+        "scan": 0
+      },
+      "stage_ms": {
+        "attach": 0,
+        "bind": 0,
+        "cleanup": 0,
+        "drain": 0,
+        "merge": 0,
+        "pin": 0,
+        "plan": 0,
+        "projection": 0,
+        "scan": 0
+      },
+      "stage_unknown_clock": 0,
+      "tail_publishes": 0,
+      "tail_skips": 0,
+      "terminal_drain_bound": 65536,
+      "terminal_drain_truncated": false
+    },
+    "semantic_capture_failures": 0,
+    "semantic_history_drops": 0,
+    "semantic_key_budget": 262144,
+    "semantic_state_drops": 0,
+    "semantic_unverified_slots": 0,
+    "session_cancel_ambiguities": 0,
+    "session_cancel_unknown_flags": 0,
+    "shape_decode_failures": 0,
+    "shape_decode_total_failures": 0,
+    "skipped": [],
+    "slots": 68,
+    "start_insert_failures": 0,
+    "state_reconciliations": 0,
+    "stop_quiescence": {
+      "post_q_discovery": false,
+      "post_q_events": false,
+      "state": "not_reached"
+    },
+    "surfaces": [
+      {
+        "acquisition": "ok",
+        "functions": 68,
+        "source": "legacy_function_list",
+        "walk": "full"
+      }
+    ],
+    "table_entries": 68,
+    "task_uprobe_link_losses": 0,
+    "template_tail_failures": 0,
+    "templates_truncated": false,
+    "unmatched_closes": 0,
+    "unmatched_returns": 0,
+    "unprotected_live_windows": 0,
+    "unpublished_mechanisms": 0,
+    "unregistered_mechanisms": 0,
+    "unregistered_standard_layout_mechanisms": 0,
+    "uretprobe_override": null,
+    "vendor_interfaces": 0,
+    "verdict_detail": "concrete_gap"
+  },
+  "functions": [
+    {
+      "aliased": false,
+      "calls": 1,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 9,
+        "p50": 512,
+        "p95": 512,
+        "p99": 512,
+        "total": 50
+      },
+      "module": null,
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_Sign"
+      ],
+      "ordinals": [],
+      "pending_returns": 0,
+      "rv_counts": {
+        "0x0000000000000000": 3
+      },
+      "rv_names": {
+        "0x0000000000000000": "CKR_OK"
+      },
+      "target": {
+        "file_offset": 0,
+        "object": {
+          "dev": [
+            8,
+            1
+          ],
+          "ino": 71,
+          "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 2,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "initialization": {
+        "outcome": "ok",
+        "potential_provider": true
+      },
+      "latency_ns": null,
+      "module": null,
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_Initialize"
+      ],
+      "ordinals": [],
+      "pending_returns": 0,
+      "rv_counts": {
+        "0x0000000000000000": 2
+      },
+      "rv_names": {
+        "0x0000000000000000": "CKR_OK"
+      },
+      "target": {
+        "file_offset": 0,
+        "object": null
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 1,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "initialization": {
+        "outcome": "error"
+      },
+      "latency_ns": null,
+      "module": null,
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_Initialize"
+      ],
+      "ordinals": [],
+      "pending_returns": 0,
+      "rv_counts": {
+        "0x000000000000dead": 1
+      },
+      "rv_names": {},
+      "target": {
+        "file_offset": 0,
+        "object": null
+      }
+    }
+  ],
+  "lane": "profile",
+  "layer_totals": {
+    "forwarding": {
+      "calls": 0,
+      "errors": 0,
+      "in_flight": 0
+    },
+    "logical": {
+      "calls": 4,
+      "errors": 0,
+      "in_flight": 0
+    }
+  },
+  "logins": {},
+  "mechanisms": [],
+  "schema": "p11scope/observed-profile/v3",
+  "sessions": {
+    "async_opened": 0,
+    "balance": 0,
+    "closed": 0,
+    "inherited": 0,
+    "opened": 0,
+    "peak_concurrent": 0
+  },
+  "templates": {
+    "note": "template capture was disabled by allowlisted capture policy; an empty operation list is not evidence that no template was used",
+    "operations": []
+  }
+}

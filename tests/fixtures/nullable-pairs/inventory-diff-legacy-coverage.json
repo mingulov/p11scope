@@ -1,0 +1,1426 @@
+{
+  "after": {
+    "budgets": {
+      "callers": {
+        "limit": 4096,
+        "occupied": 3,
+        "refused": 0
+      },
+      "counters": {
+        "cap": 18446744073709551615,
+        "observed_edges": 0,
+        "saturated_edges": 0
+      },
+      "edges": {
+        "limit": 32768,
+        "occupied": 6,
+        "refused": 0
+      },
+      "endpoints": {
+        "limit": 1048576,
+        "occupied": 6,
+        "refused": 0
+      },
+      "inventory_attach_modules": null,
+      "inventory_endpoints": null,
+      "modules": {
+        "limit": 4096,
+        "occupied": 3,
+        "refused": 0
+      },
+      "native_preadmission": null,
+      "retained_history": {
+        "limit": 8192,
+        "retained": 0,
+        "suppressed": 0
+      },
+      "semantic_state": {
+        "limit": 32768,
+        "occupied": 0,
+        "refused": 0,
+        "status": "withheld",
+        "unknown_edges": 6
+      }
+    },
+    "clock": {
+      "basis": "CLOCK_MONOTONIC",
+      "unit": "ns"
+    },
+    "evidence": {
+      "caller_occurrences": [
+        0,
+        1,
+        2
+      ],
+      "callers": [
+        {
+          "first_seen_ns": 101,
+          "image": {
+            "authority": "scan_pinned",
+            "exe": null,
+            "exec_observed": true
+          },
+          "last_seen_ns": 202,
+          "lifecycle": "mapped",
+          "lifecycle_reason": null,
+          "pid": 91000,
+          "retired": false,
+          "start_time": null,
+          "start_time_unit": "clock_ticks_since_boot"
+        },
+        {
+          "first_seen_ns": 101,
+          "image": {
+            "authority": "scan_pinned",
+            "exe": {
+              "dev": 8,
+              "ino": 100,
+              "mtime_nanos": 0,
+              "mtime_secs": 0,
+              "path": null
+            },
+            "exec_observed": true
+          },
+          "last_seen_ns": 202,
+          "lifecycle": "mapped",
+          "lifecycle_reason": null,
+          "pid": 91001,
+          "retired": false,
+          "start_time": null,
+          "start_time_unit": "clock_ticks_since_boot"
+        },
+        {
+          "first_seen_ns": 101,
+          "image": {
+            "authority": "scan_pinned",
+            "exe": null,
+            "exec_observed": true
+          },
+          "last_seen_ns": 202,
+          "lifecycle": "mapped",
+          "lifecycle_reason": null,
+          "pid": 91002,
+          "retired": false,
+          "start_time": null,
+          "start_time_unit": "clock_ticks_since_boot"
+        }
+      ],
+      "edge_occurrences": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "edges": [
+        {
+          "caller": 0,
+          "coverage": null,
+          "entries": {
+            "cap": 18446744073709551615,
+            "count": 0,
+            "first_seen_ns": null,
+            "in_flight": false,
+            "last_seen_ns": null,
+            "observation": "unknown (usage observation unavailable)",
+            "saturated": false
+          },
+          "mapping": {
+            "evidence": null,
+            "first_seen_ns": 303,
+            "interruptions": 0,
+            "last_seen_ns": 404,
+            "reason": null,
+            "state": "mapped"
+          },
+          "module": 0,
+          "semantics": "unknown (semantic capture withheld)"
+        },
+        {
+          "caller": 0,
+          "coverage": {
+            "detail": null,
+            "first_ns": null,
+            "lossy": false,
+            "reason": null,
+            "since_ns": 100,
+            "state": "counted",
+            "until_ns": null
+          },
+          "entries": {
+            "cap": 18446744073709551615,
+            "count": 0,
+            "first_seen_ns": null,
+            "in_flight": false,
+            "last_seen_ns": null,
+            "observation": "unknown (usage observation unavailable)",
+            "saturated": false
+          },
+          "mapping": {
+            "evidence": "deep_scan",
+            "first_seen_ns": 303,
+            "interruptions": 0,
+            "last_seen_ns": 404,
+            "reason": null,
+            "state": "mapped"
+          },
+          "module": 1,
+          "semantics": "unknown (semantic capture withheld)"
+        },
+        {
+          "caller": 1,
+          "coverage": {
+            "detail": null,
+            "first_ns": null,
+            "lossy": null,
+            "reason": null,
+            "since_ns": 50,
+            "state": "watched_no_use",
+            "until_ns": null
+          },
+          "entries": {
+            "cap": 18446744073709551615,
+            "count": 0,
+            "first_seen_ns": null,
+            "in_flight": false,
+            "last_seen_ns": null,
+            "observation": "unknown (usage observation unavailable)",
+            "saturated": false
+          },
+          "mapping": {
+            "evidence": "deep_scan",
+            "first_seen_ns": 303,
+            "interruptions": 0,
+            "last_seen_ns": 404,
+            "reason": null,
+            "state": "mapped"
+          },
+          "module": 0,
+          "semantics": "unknown (semantic capture withheld)"
+        },
+        {
+          "caller": 1,
+          "coverage": {
+            "detail": null,
+            "first_ns": null,
+            "lossy": null,
+            "reason": "scan_only",
+            "since_ns": null,
+            "state": "unknown",
+            "until_ns": null
+          },
+          "entries": {
+            "cap": 18446744073709551615,
+            "count": 0,
+            "first_seen_ns": null,
+            "in_flight": false,
+            "last_seen_ns": null,
+            "observation": "unknown (usage observation unavailable)",
+            "saturated": false
+          },
+          "mapping": {
+            "evidence": "deep_scan",
+            "first_seen_ns": 303,
+            "interruptions": 0,
+            "last_seen_ns": 404,
+            "reason": null,
+            "state": "mapped"
+          },
+          "module": 2,
+          "semantics": "unknown (semantic capture withheld)"
+        },
+        {
+          "caller": 2,
+          "coverage": {
+            "detail": null,
+            "first_ns": null,
+            "lossy": null,
+            "reason": "scan_only",
+            "since_ns": null,
+            "state": "unknown",
+            "until_ns": null
+          },
+          "entries": {
+            "cap": 18446744073709551615,
+            "count": 0,
+            "first_seen_ns": null,
+            "in_flight": false,
+            "last_seen_ns": null,
+            "observation": "unknown (usage observation unavailable)",
+            "saturated": false
+          },
+          "mapping": {
+            "evidence": "deep_scan",
+            "first_seen_ns": 303,
+            "interruptions": 0,
+            "last_seen_ns": 404,
+            "reason": null,
+            "state": "mapped"
+          },
+          "module": 1,
+          "semantics": "unknown (semantic capture withheld)"
+        },
+        {
+          "caller": 2,
+          "coverage": {
+            "detail": null,
+            "first_ns": null,
+            "lossy": null,
+            "reason": "scan_only",
+            "since_ns": null,
+            "state": "unknown",
+            "until_ns": null
+          },
+          "entries": {
+            "cap": 18446744073709551615,
+            "count": 0,
+            "first_seen_ns": null,
+            "in_flight": false,
+            "last_seen_ns": null,
+            "observation": "unknown (usage observation unavailable)",
+            "saturated": false
+          },
+          "mapping": {
+            "evidence": "deep_scan",
+            "first_seen_ns": 303,
+            "interruptions": 0,
+            "last_seen_ns": 404,
+            "reason": null,
+            "state": "mapped"
+          },
+          "module": 2,
+          "semantics": "unknown (semantic capture withheld)"
+        }
+      ],
+      "module_occurrences": [
+        0,
+        1,
+        2
+      ],
+      "modules": [
+        {
+          "admission": {
+            "class": null,
+            "endpoints": null,
+            "history": null,
+            "note": "scan-only admission: manifest corroboration was not consulted",
+            "reasons": [],
+            "state": "admitted"
+          },
+          "departed_use": {
+            "callers": 1,
+            "edges": 1,
+            "entries": {
+              "count": 51,
+              "counted": 1,
+              "forwarding": 0,
+              "in_flight": 0,
+              "logical": 51,
+              "lossy": 0,
+              "observation": {},
+              "pid_exit": 0,
+              "saturated": 0,
+              "unknown": {},
+              "watched_no_use": 0,
+              "witnessed": 0
+            },
+            "identities": [
+              {
+                "authority": "scan_pinned",
+                "caller": "c98",
+                "exe_dev": 8,
+                "exe_ino": 55,
+                "exe_path": null,
+                "exec_observed": false,
+                "incarnation": 1,
+                "lifecycle": "mapped",
+                "lifecycle_reason": null,
+                "metadata_status": null,
+                "pid": 4243,
+                "start_time": null
+              },
+              {
+                "authority": "scan_pinned",
+                "caller": "c99",
+                "exe_dev": null,
+                "exe_ino": null,
+                "exe_path": null,
+                "exec_observed": false,
+                "incarnation": 1,
+                "lifecycle": "mapped",
+                "lifecycle_reason": null,
+                "metadata_status": null,
+                "pid": 4242,
+                "start_time": null
+              }
+            ],
+            "identities_dropped": 0,
+            "identities_saturated": false,
+            "instances": {
+              "api_returns": 0,
+              "api_returns_saturated_rows": 0,
+              "folded": 2,
+              "historical_only_returns": 0,
+              "loss_reasons": {},
+              "lossy_rows": 0,
+              "null_reasons": 0,
+              "observed": 2,
+              "reasons": {},
+              "retired": 0,
+              "settled_live": 2,
+              "uncertain": 0
+            },
+            "mapping": {
+              "deep_scan": 0,
+              "ended": 0,
+              "interruptions": 0,
+              "mapped": 1,
+              "maps_match": 1,
+              "reasons": {},
+              "reasons_overflow": 0,
+              "uncertain": 0
+            },
+            "mechanisms": [],
+            "mechs_overflow": 0,
+            "mechs_overflow_calls": 0,
+            "mechs_overflow_errors": 0,
+            "operations": null,
+            "semantic_labels": {}
+          },
+          "identity": {
+            "build_id": null,
+            "device": {
+              "major": 8,
+              "minor": 1
+            },
+            "inode": 100000,
+            "sha256": null,
+            "source": null
+          },
+          "lifecycle": "mapped",
+          "paths": [
+            "/scale/m0.so"
+          ],
+          "unbound_use": null,
+          "unloaded_observed": false
+        },
+        {
+          "admission": {
+            "class": null,
+            "endpoints": null,
+            "history": [],
+            "note": "scan-only admission: manifest corroboration was not consulted",
+            "reasons": [],
+            "state": "admitted"
+          },
+          "departed_use": null,
+          "identity": {
+            "build_id": null,
+            "device": {
+              "major": 8,
+              "minor": 1
+            },
+            "inode": 100001,
+            "sha256": null,
+            "source": null
+          },
+          "lifecycle": "mapped",
+          "paths": [
+            "/scale/m1.so"
+          ],
+          "unbound_use": {
+            "entries": 0,
+            "executables": [],
+            "first_ns": 0,
+            "images": 0,
+            "images_saturated": false,
+            "pids": [],
+            "pids_dropped": 0,
+            "reasons": {},
+            "rows": 0
+          },
+          "unloaded_observed": false
+        },
+        {
+          "admission": {
+            "class": null,
+            "endpoints": null,
+            "history": [],
+            "note": "scan-only admission: manifest corroboration was not consulted",
+            "reasons": [],
+            "state": "admitted"
+          },
+          "departed_use": {
+            "callers": 1,
+            "edges": 1,
+            "entries": {
+              "count": 51,
+              "counted": 1,
+              "forwarding": 0,
+              "in_flight": 0,
+              "logical": 51,
+              "lossy": 0,
+              "observation": {},
+              "pid_exit": 0,
+              "saturated": 0,
+              "unknown": {},
+              "watched_no_use": 0,
+              "witnessed": 0
+            },
+            "identities": [],
+            "identities_dropped": 0,
+            "identities_saturated": false,
+            "instances": {
+              "api_returns": 0,
+              "api_returns_saturated_rows": 0,
+              "folded": 2,
+              "historical_only_returns": 0,
+              "loss_reasons": {},
+              "lossy_rows": 0,
+              "null_reasons": 0,
+              "observed": 2,
+              "reasons": {},
+              "retired": 0,
+              "settled_live": 2,
+              "uncertain": 0
+            },
+            "mapping": {
+              "deep_scan": 0,
+              "ended": 0,
+              "interruptions": 0,
+              "mapped": 1,
+              "maps_match": 1,
+              "reasons": {},
+              "reasons_overflow": 0,
+              "uncertain": 0
+            },
+            "mechanisms": [
+              {
+                "calls": 0,
+                "errors": 0,
+                "functions": [],
+                "mechanism": 3735928559,
+                "name": null,
+                "operations": [],
+                "returns": [
+                  57005
+                ],
+                "truncated": false
+              }
+            ],
+            "mechs_overflow": 0,
+            "mechs_overflow_calls": 0,
+            "mechs_overflow_errors": 0,
+            "operations": null,
+            "semantic_labels": {}
+          },
+          "identity": {
+            "build_id": null,
+            "device": {
+              "major": 8,
+              "minor": 1
+            },
+            "inode": 100002,
+            "sha256": null,
+            "source": null
+          },
+          "lifecycle": "mapped",
+          "paths": [
+            "/scale/m2.so"
+          ],
+          "unbound_use": null,
+          "unloaded_observed": false
+        }
+      ]
+    },
+    "gap_links_dropped": 0,
+    "gaps": [
+      {
+        "budget": null,
+        "caller": null,
+        "module": null,
+        "pid": null,
+        "reason": "fixture reason",
+        "repeats": 1,
+        "subject": "fixture gap"
+      }
+    ],
+    "loss_evidence": {
+      "lifecycle": {
+        "failed_quanta": 0,
+        "malformed": 0,
+        "records": 0,
+        "recovery_rescans": 0,
+        "ring_loss": 0
+      },
+      "native_witnesses": null
+    },
+    "observation": {
+      "attach": {
+        "fallback": null,
+        "mechanism": "uprobe-multi",
+        "scope_filter": null,
+        "selection": "auto"
+      },
+      "ended_ns": 2000000,
+      "lane": "native",
+      "lifecycle": {
+        "failed_quanta": 0,
+        "malformed": 0,
+        "records": 0,
+        "recovery_rescans": 0,
+        "ring_loss": 0
+      },
+      "native_witnesses": null,
+      "passes": 3,
+      "retirement": "unsettled",
+      "settlement": "unsettled",
+      "started_ns": 1000000,
+      "usage_feed": false
+    },
+    "pid_namespace": null,
+    "refusals": {
+      "budget_counters": {
+        "callers": 0,
+        "edges": 0,
+        "endpoints": 0,
+        "inventory_attach_modules": null,
+        "inventory_endpoints": null,
+        "modules": 0,
+        "native_preadmission": null,
+        "semantic_state": 0
+      },
+      "reported_budget_gaps": 0
+    },
+    "reported_gaps": 1,
+    "scope": "system",
+    "scope_completeness": "unknown",
+    "suppressed_gaps": 0
+  },
+  "application_changes": [],
+  "before": {
+    "budgets": {
+      "callers": {
+        "limit": 4096,
+        "occupied": 3,
+        "refused": 0
+      },
+      "counters": {
+        "cap": 18446744073709551615,
+        "observed_edges": 0,
+        "saturated_edges": 0
+      },
+      "edges": {
+        "limit": 32768,
+        "occupied": 6,
+        "refused": 0
+      },
+      "endpoints": {
+        "limit": 1048576,
+        "occupied": 6,
+        "refused": 0
+      },
+      "inventory_attach_modules": null,
+      "inventory_endpoints": null,
+      "modules": {
+        "limit": 4096,
+        "occupied": 3,
+        "refused": 0
+      },
+      "native_preadmission": null,
+      "retained_history": {
+        "limit": 8192,
+        "retained": 0,
+        "suppressed": 0
+      },
+      "semantic_state": {
+        "limit": 32768,
+        "occupied": 0,
+        "refused": 0,
+        "status": "withheld",
+        "unknown_edges": 6
+      }
+    },
+    "clock": {
+      "basis": "CLOCK_MONOTONIC",
+      "unit": "ns"
+    },
+    "evidence": {
+      "caller_occurrences": [
+        0,
+        1,
+        2
+      ],
+      "callers": [
+        {
+          "first_seen_ns": 101,
+          "image": {
+            "authority": "scan_pinned",
+            "exe": null,
+            "exec_observed": true
+          },
+          "last_seen_ns": 202,
+          "lifecycle": "mapped",
+          "lifecycle_reason": null,
+          "pid": 91000,
+          "retired": false,
+          "start_time": null,
+          "start_time_unit": "clock_ticks_since_boot"
+        },
+        {
+          "first_seen_ns": 101,
+          "image": {
+            "authority": "scan_pinned",
+            "exe": {
+              "dev": 8,
+              "ino": 100,
+              "mtime_nanos": 0,
+              "mtime_secs": 0,
+              "path": null
+            },
+            "exec_observed": true
+          },
+          "last_seen_ns": 202,
+          "lifecycle": "mapped",
+          "lifecycle_reason": null,
+          "pid": 91001,
+          "retired": false,
+          "start_time": null,
+          "start_time_unit": "clock_ticks_since_boot"
+        },
+        {
+          "first_seen_ns": 101,
+          "image": {
+            "authority": "scan_pinned",
+            "exe": null,
+            "exec_observed": true
+          },
+          "last_seen_ns": 202,
+          "lifecycle": "mapped",
+          "lifecycle_reason": null,
+          "pid": 91002,
+          "retired": false,
+          "start_time": null,
+          "start_time_unit": "clock_ticks_since_boot"
+        }
+      ],
+      "edge_occurrences": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "edges": [
+        {
+          "caller": 0,
+          "coverage": null,
+          "entries": {
+            "cap": 18446744073709551615,
+            "count": 0,
+            "first_seen_ns": null,
+            "in_flight": false,
+            "last_seen_ns": null,
+            "observation": "unknown (usage observation unavailable)",
+            "saturated": false
+          },
+          "mapping": {
+            "evidence": null,
+            "first_seen_ns": 303,
+            "interruptions": 0,
+            "last_seen_ns": 404,
+            "reason": null,
+            "state": "mapped"
+          },
+          "module": 0,
+          "semantics": "unknown (semantic capture withheld)"
+        },
+        {
+          "caller": 0,
+          "coverage": {
+            "detail": null,
+            "first_ns": null,
+            "lossy": false,
+            "reason": null,
+            "since_ns": 100,
+            "state": "counted",
+            "until_ns": null
+          },
+          "entries": {
+            "cap": 18446744073709551615,
+            "count": 0,
+            "first_seen_ns": null,
+            "in_flight": false,
+            "last_seen_ns": null,
+            "observation": "unknown (usage observation unavailable)",
+            "saturated": false
+          },
+          "mapping": {
+            "evidence": "deep_scan",
+            "first_seen_ns": 303,
+            "interruptions": 0,
+            "last_seen_ns": 404,
+            "reason": null,
+            "state": "mapped"
+          },
+          "module": 1,
+          "semantics": "unknown (semantic capture withheld)"
+        },
+        {
+          "caller": 1,
+          "coverage": {
+            "detail": null,
+            "first_ns": null,
+            "lossy": null,
+            "reason": null,
+            "since_ns": 50,
+            "state": "watched_no_use",
+            "until_ns": null
+          },
+          "entries": {
+            "cap": 18446744073709551615,
+            "count": 0,
+            "first_seen_ns": null,
+            "in_flight": false,
+            "last_seen_ns": null,
+            "observation": "unknown (usage observation unavailable)",
+            "saturated": false
+          },
+          "mapping": {
+            "evidence": "deep_scan",
+            "first_seen_ns": 303,
+            "interruptions": 0,
+            "last_seen_ns": 404,
+            "reason": null,
+            "state": "mapped"
+          },
+          "module": 0,
+          "semantics": "unknown (semantic capture withheld)"
+        },
+        {
+          "caller": 1,
+          "coverage": {
+            "detail": null,
+            "first_ns": null,
+            "lossy": null,
+            "reason": "scan_only",
+            "since_ns": null,
+            "state": "unknown",
+            "until_ns": null
+          },
+          "entries": {
+            "cap": 18446744073709551615,
+            "count": 0,
+            "first_seen_ns": null,
+            "in_flight": false,
+            "last_seen_ns": null,
+            "observation": "unknown (usage observation unavailable)",
+            "saturated": false
+          },
+          "mapping": {
+            "evidence": "deep_scan",
+            "first_seen_ns": 303,
+            "interruptions": 0,
+            "last_seen_ns": 404,
+            "reason": null,
+            "state": "mapped"
+          },
+          "module": 2,
+          "semantics": "unknown (semantic capture withheld)"
+        },
+        {
+          "caller": 2,
+          "coverage": {
+            "detail": null,
+            "first_ns": null,
+            "lossy": null,
+            "reason": "scan_only",
+            "since_ns": null,
+            "state": "unknown",
+            "until_ns": null
+          },
+          "entries": {
+            "cap": 18446744073709551615,
+            "count": 0,
+            "first_seen_ns": null,
+            "in_flight": false,
+            "last_seen_ns": null,
+            "observation": "unknown (usage observation unavailable)",
+            "saturated": false
+          },
+          "mapping": {
+            "evidence": "deep_scan",
+            "first_seen_ns": 303,
+            "interruptions": 0,
+            "last_seen_ns": 404,
+            "reason": null,
+            "state": "mapped"
+          },
+          "module": 1,
+          "semantics": "unknown (semantic capture withheld)"
+        },
+        {
+          "caller": 2,
+          "coverage": {
+            "detail": null,
+            "first_ns": null,
+            "lossy": null,
+            "reason": "scan_only",
+            "since_ns": null,
+            "state": "unknown",
+            "until_ns": null
+          },
+          "entries": {
+            "cap": 18446744073709551615,
+            "count": 0,
+            "first_seen_ns": null,
+            "in_flight": false,
+            "last_seen_ns": null,
+            "observation": "unknown (usage observation unavailable)",
+            "saturated": false
+          },
+          "mapping": {
+            "evidence": "deep_scan",
+            "first_seen_ns": 303,
+            "interruptions": 0,
+            "last_seen_ns": 404,
+            "reason": null,
+            "state": "mapped"
+          },
+          "module": 2,
+          "semantics": "unknown (semantic capture withheld)"
+        }
+      ],
+      "module_occurrences": [
+        0,
+        1,
+        2
+      ],
+      "modules": [
+        {
+          "admission": {
+            "class": null,
+            "endpoints": null,
+            "history": null,
+            "note": "scan-only admission: manifest corroboration was not consulted",
+            "reasons": [],
+            "state": "admitted"
+          },
+          "departed_use": {
+            "callers": 1,
+            "edges": 1,
+            "entries": {
+              "count": 51,
+              "counted": 1,
+              "forwarding": 0,
+              "in_flight": 0,
+              "logical": 51,
+              "lossy": 0,
+              "observation": {},
+              "pid_exit": 0,
+              "saturated": 0,
+              "unknown": {},
+              "watched_no_use": 0,
+              "witnessed": 0
+            },
+            "identities": [
+              {
+                "authority": "scan_pinned",
+                "caller": "c98",
+                "exe_dev": 8,
+                "exe_ino": 55,
+                "exe_path": null,
+                "exec_observed": false,
+                "incarnation": 1,
+                "lifecycle": "mapped",
+                "lifecycle_reason": null,
+                "metadata_status": null,
+                "pid": 4243,
+                "start_time": null
+              },
+              {
+                "authority": "scan_pinned",
+                "caller": "c99",
+                "exe_dev": null,
+                "exe_ino": null,
+                "exe_path": null,
+                "exec_observed": false,
+                "incarnation": 1,
+                "lifecycle": "mapped",
+                "lifecycle_reason": null,
+                "metadata_status": null,
+                "pid": 4242,
+                "start_time": null
+              }
+            ],
+            "identities_dropped": 0,
+            "identities_saturated": false,
+            "instances": {
+              "api_returns": 0,
+              "api_returns_saturated_rows": 0,
+              "folded": 2,
+              "historical_only_returns": 0,
+              "loss_reasons": {},
+              "lossy_rows": 0,
+              "null_reasons": 0,
+              "observed": 2,
+              "reasons": {},
+              "retired": 0,
+              "settled_live": 2,
+              "uncertain": 0
+            },
+            "mapping": {
+              "deep_scan": 0,
+              "ended": 0,
+              "interruptions": 0,
+              "mapped": 1,
+              "maps_match": 1,
+              "reasons": {},
+              "reasons_overflow": 0,
+              "uncertain": 0
+            },
+            "mechanisms": [],
+            "mechs_overflow": 0,
+            "mechs_overflow_calls": 0,
+            "mechs_overflow_errors": 0,
+            "operations": null,
+            "semantic_labels": {}
+          },
+          "identity": {
+            "build_id": null,
+            "device": {
+              "major": 8,
+              "minor": 1
+            },
+            "inode": 100000,
+            "sha256": null,
+            "source": null
+          },
+          "lifecycle": "mapped",
+          "paths": [
+            "/scale/m0.so"
+          ],
+          "unbound_use": null,
+          "unloaded_observed": false
+        },
+        {
+          "admission": {
+            "class": null,
+            "endpoints": null,
+            "history": [],
+            "note": "scan-only admission: manifest corroboration was not consulted",
+            "reasons": [],
+            "state": "admitted"
+          },
+          "departed_use": null,
+          "identity": {
+            "build_id": null,
+            "device": {
+              "major": 8,
+              "minor": 1
+            },
+            "inode": 100001,
+            "sha256": null,
+            "source": null
+          },
+          "lifecycle": "mapped",
+          "paths": [
+            "/scale/m1.so"
+          ],
+          "unbound_use": {
+            "entries": 0,
+            "executables": [],
+            "first_ns": 0,
+            "images": 0,
+            "images_saturated": false,
+            "pids": [],
+            "pids_dropped": 0,
+            "reasons": {},
+            "rows": 0
+          },
+          "unloaded_observed": false
+        },
+        {
+          "admission": {
+            "class": null,
+            "endpoints": null,
+            "history": [],
+            "note": "scan-only admission: manifest corroboration was not consulted",
+            "reasons": [],
+            "state": "admitted"
+          },
+          "departed_use": {
+            "callers": 1,
+            "edges": 1,
+            "entries": {
+              "count": 51,
+              "counted": 1,
+              "forwarding": 0,
+              "in_flight": 0,
+              "logical": 51,
+              "lossy": 0,
+              "observation": {},
+              "pid_exit": 0,
+              "saturated": 0,
+              "unknown": {},
+              "watched_no_use": 0,
+              "witnessed": 0
+            },
+            "identities": [],
+            "identities_dropped": 0,
+            "identities_saturated": false,
+            "instances": {
+              "api_returns": 0,
+              "api_returns_saturated_rows": 0,
+              "folded": 2,
+              "historical_only_returns": 0,
+              "loss_reasons": {},
+              "lossy_rows": 0,
+              "null_reasons": 0,
+              "observed": 2,
+              "reasons": {},
+              "retired": 0,
+              "settled_live": 2,
+              "uncertain": 0
+            },
+            "mapping": {
+              "deep_scan": 0,
+              "ended": 0,
+              "interruptions": 0,
+              "mapped": 1,
+              "maps_match": 1,
+              "reasons": {},
+              "reasons_overflow": 0,
+              "uncertain": 0
+            },
+            "mechanisms": [
+              {
+                "calls": 0,
+                "errors": 0,
+                "functions": [],
+                "mechanism": 3735928559,
+                "name": null,
+                "operations": [],
+                "returns": [
+                  57005
+                ],
+                "truncated": false
+              }
+            ],
+            "mechs_overflow": 0,
+            "mechs_overflow_calls": 0,
+            "mechs_overflow_errors": 0,
+            "operations": null,
+            "semantic_labels": {}
+          },
+          "identity": {
+            "build_id": null,
+            "device": {
+              "major": 8,
+              "minor": 1
+            },
+            "inode": 100002,
+            "sha256": null,
+            "source": null
+          },
+          "lifecycle": "mapped",
+          "paths": [
+            "/scale/m2.so"
+          ],
+          "unbound_use": null,
+          "unloaded_observed": false
+        }
+      ]
+    },
+    "gap_links_dropped": 0,
+    "gaps": [
+      {
+        "budget": null,
+        "caller": null,
+        "module": null,
+        "pid": null,
+        "reason": "fixture reason",
+        "repeats": 1,
+        "subject": "fixture gap"
+      }
+    ],
+    "loss_evidence": {
+      "lifecycle": {
+        "failed_quanta": 0,
+        "malformed": 0,
+        "records": 0,
+        "recovery_rescans": 0,
+        "ring_loss": 0
+      },
+      "native_witnesses": null
+    },
+    "observation": {
+      "attach": {
+        "fallback": null,
+        "mechanism": "uprobe-multi",
+        "scope_filter": null,
+        "selection": "auto"
+      },
+      "ended_ns": 2000000,
+      "lane": "native",
+      "lifecycle": {
+        "failed_quanta": 0,
+        "malformed": 0,
+        "records": 0,
+        "recovery_rescans": 0,
+        "ring_loss": 0
+      },
+      "native_witnesses": null,
+      "passes": 3,
+      "retirement": "unsettled",
+      "settlement": "unsettled",
+      "started_ns": 1000000,
+      "usage_feed": false
+    },
+    "pid_namespace": null,
+    "refusals": {
+      "budget_counters": {
+        "callers": 0,
+        "edges": 0,
+        "endpoints": 0,
+        "inventory_attach_modules": null,
+        "inventory_endpoints": null,
+        "modules": 0,
+        "native_preadmission": null,
+        "semantic_state": 0
+      },
+      "reported_budget_gaps": 0
+    },
+    "reported_gaps": 1,
+    "scope": "system",
+    "scope_completeness": "unknown",
+    "suppressed_gaps": 0
+  },
+  "comparison": {
+    "application_paths": [],
+    "boot_relation": "unknown",
+    "counter_relation": "independent_windows",
+    "host_relation": "unknown",
+    "physical_continuity": "unknown",
+    "process_continuity": "unknown",
+    "scope_relation": "same_recorded_label"
+  },
+  "limitations": [
+    "absence_is_not_removal",
+    "application_groups_use_recorded_paths",
+    "counts_are_independent_windows",
+    "host_boot_continuity_unknown",
+    "physical_continuity_unknown",
+    "process_continuity_unknown",
+    "scope_completeness_unknown",
+    "semantic_details_not_compared"
+  ],
+  "module_contents": [],
+  "module_path_changes": [],
+  "schema": "p11scope/inventory-diff/v1",
+  "summary": {
+    "application_groups_changed": 0,
+    "application_groups_compared": 0,
+    "content_after_only": 0,
+    "content_before_only": 0,
+    "content_both": 0,
+    "module_paths_changed": 0,
+    "unresolved_observations": 18
+  },
+  "unresolved": [
+    {
+      "caller": null,
+      "kind": "edge",
+      "module": null,
+      "observation": 0,
+      "reasons": [
+        "missing_executable_path",
+        "missing_module_digest"
+      ],
+      "side": "after"
+    },
+    {
+      "caller": null,
+      "kind": "edge",
+      "module": null,
+      "observation": 1,
+      "reasons": [
+        "missing_executable_path",
+        "missing_module_digest"
+      ],
+      "side": "after"
+    },
+    {
+      "caller": null,
+      "kind": "edge",
+      "module": null,
+      "observation": 2,
+      "reasons": [
+        "missing_executable_path",
+        "missing_module_digest"
+      ],
+      "side": "after"
+    },
+    {
+      "caller": null,
+      "kind": "edge",
+      "module": null,
+      "observation": 3,
+      "reasons": [
+        "missing_executable_path",
+        "missing_module_digest"
+      ],
+      "side": "after"
+    },
+    {
+      "caller": null,
+      "kind": "edge",
+      "module": null,
+      "observation": 4,
+      "reasons": [
+        "missing_executable_path",
+        "missing_module_digest"
+      ],
+      "side": "after"
+    },
+    {
+      "caller": null,
+      "kind": "edge",
+      "module": null,
+      "observation": 5,
+      "reasons": [
+        "missing_executable_path",
+        "missing_module_digest"
+      ],
+      "side": "after"
+    },
+    {
+      "caller": null,
+      "kind": "module",
+      "module": 0,
+      "observation": null,
+      "reasons": [
+        "missing_module_digest"
+      ],
+      "side": "after"
+    },
+    {
+      "caller": null,
+      "kind": "module",
+      "module": 1,
+      "observation": null,
+      "reasons": [
+        "missing_module_digest"
+      ],
+      "side": "after"
+    },
+    {
+      "caller": null,
+      "kind": "module",
+      "module": 2,
+      "observation": null,
+      "reasons": [
+        "missing_module_digest"
+      ],
+      "side": "after"
+    },
+    {
+      "caller": null,
+      "kind": "edge",
+      "module": null,
+      "observation": 0,
+      "reasons": [
+        "missing_executable_path",
+        "missing_module_digest"
+      ],
+      "side": "before"
+    },
+    {
+      "caller": null,
+      "kind": "edge",
+      "module": null,
+      "observation": 1,
+      "reasons": [
+        "missing_executable_path",
+        "missing_module_digest"
+      ],
+      "side": "before"
+    },
+    {
+      "caller": null,
+      "kind": "edge",
+      "module": null,
+      "observation": 2,
+      "reasons": [
+        "missing_executable_path",
+        "missing_module_digest"
+      ],
+      "side": "before"
+    },
+    {
+      "caller": null,
+      "kind": "edge",
+      "module": null,
+      "observation": 3,
+      "reasons": [
+        "missing_executable_path",
+        "missing_module_digest"
+      ],
+      "side": "before"
+    },
+    {
+      "caller": null,
+      "kind": "edge",
+      "module": null,
+      "observation": 4,
+      "reasons": [
+        "missing_executable_path",
+        "missing_module_digest"
+      ],
+      "side": "before"
+    },
+    {
+      "caller": null,
+      "kind": "edge",
+      "module": null,
+      "observation": 5,
+      "reasons": [
+        "missing_executable_path",
+        "missing_module_digest"
+      ],
+      "side": "before"
+    },
+    {
+      "caller": null,
+      "kind": "module",
+      "module": 0,
+      "observation": null,
+      "reasons": [
+        "missing_module_digest"
+      ],
+      "side": "before"
+    },
+    {
+      "caller": null,
+      "kind": "module",
+      "module": 1,
+      "observation": null,
+      "reasons": [
+        "missing_module_digest"
+      ],
+      "side": "before"
+    },
+    {
+      "caller": null,
+      "kind": "module",
+      "module": 2,
+      "observation": null,
+      "reasons": [
+        "missing_module_digest"
+      ],
+      "side": "before"
+    }
+  ]
+}

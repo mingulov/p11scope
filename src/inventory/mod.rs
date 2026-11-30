@@ -27027,6 +27027,9 @@ mod privileged_tests;
 mod joint_stop_races_privileged_tests;
 
 #[cfg(test)]
+mod nullable_pairs_tests;
+
+#[cfg(test)]
 #[path = "manifest_e2e_tests.rs"]
 mod manifest_e2e_tests;
 

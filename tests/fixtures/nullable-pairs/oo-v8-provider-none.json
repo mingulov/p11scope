@@ -1,0 +1,37 @@
+{
+  "gaps": [],
+  "mechanisms": [
+    {
+      "caller": "c0",
+      "changes": 0,
+      "completions": 1,
+      "flags": 0,
+      "max_key_size": 32,
+      "mechanism": 4231,
+      "min_key_size": 16,
+      "module": "m0",
+      "slot": 3
+    }
+  ],
+  "tokens": [
+    {
+      "caller": "c0",
+      "changes": 0,
+      "completions": 1,
+      "firmware_major": 2,
+      "firmware_minor": 6,
+      "flags": 0,
+      "hardware_major": 2,
+      "hardware_minor": 40,
+      "manufacturer": null,
+      "manufacturer_reason": "non_utf8_bytes",
+      "model": null,
+      "model_reason": "non_utf8_bytes",
+      "module": "m0",
+      "pin_max_len": 255,
+      "pin_min_len": 4,
+      "slot": 3
+    }
+  ],
+  "version": 8
+}

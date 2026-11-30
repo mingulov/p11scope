@@ -124,6 +124,54 @@ sys.exit(1 if failed else 0)
 CHECKPYEOF
 }
 
+# The typed inventory must join each caller program to the SoftHSM
+# module by an edge row. Expected names resolve from the same PATH
+# lookup that starts the callers (python3 can be python3.14 on disk),
+# so the join matches the exact started executables. This is the
+# production tail: the demo ends with its bare call at the file end,
+# so the verdict IS the demo's verdict, and --self-test drives this
+# same function with stub PATH tools and crafted outputs.
+verify_inventory_names() {
+    PYEXE=$(basename "$(readlink -f "$(command -v python3)")") \
+        || { echo "demo: cannot resolve the python3 executable" >&2; exit 2; }
+    TOOLEXE=$(basename "$(readlink -f "$(command -v pkcs11-tool)")") \
+        || { echo "demo: cannot resolve the pkcs11-tool executable" >&2; exit 2; }
+    SSLEXE=$(basename "$(readlink -f "$(command -v openssl)")") \
+        || { echo "demo: cannot resolve the openssl executable" >&2; exit 2; }
+    if ! check_inventory_names "$OUT/inventory.json" "$SSLEXE" "$TOOLEXE" "$PYEXE"; then
+        echo "demo: the SoftHSM line reads:" >&2
+        grep -F "libsofthsm2" "$OUT/inventory.txt" >&2 || true
+        echo "demo: $OUT holds inventory.json and the caller logs" >&2
+        exit 1
+    fi
+    echo "demo: PASS: inventory joins $SSLEXE, $TOOLEXE and $PYEXE to SoftHSM" >&2
+}
+
+# write_verify_case DIR ID...: self-test helper (not production) writing
+# one crafted OUT with the SoftHSM module, the three named callers and
+# edges for exactly the given caller ids.
+write_verify_case() {
+    vdir=$1; shift
+    mkdir -p "$vdir"
+    {
+        printf '{"modules": [{"id": "m0", "paths": ["/s/libsofthsm2.so"]}],\n'
+        printf ' "callers": [{"id": "c0", "image": {"exe": {"path": "/usr/bin/openssl"}}},\n'
+        printf '             {"id": "c1", "image": {"exe": {"path": "/usr/bin/pkcs11-tool"}}},\n'
+        printf '             {"id": "c2", "image": {"exe": {"path": "/usr/bin/%s"}}}],\n' \
+            "$PYEXE_RESOLVED"
+        printf ' "edges": ['
+        vsep=""
+        for vvid in c0 c1 c2; do
+            case " $* " in
+                *" $vvid "*) printf '%s{"caller": "%s", "module": "m0"}' "$vsep" "$vvid"; vsep=", ";;
+            esac
+        done
+        printf ']}\n'
+    } > "$vdir/inventory.json"
+    printf 'libsofthsm2.so: mapped by 3 applications (openssl, pkcs11-tool, %s); ok\n' \
+        "$PYEXE_RESOLVED" > "$vdir/inventory.txt"
+}
+
 self_test_units() {
     command -v pkill >/dev/null 2>&1 || { echo "self-test FAIL: pkill missing" >&2; return 1; }
     command -v pgrep >/dev/null 2>&1 || { echo "self-test FAIL: pgrep missing" >&2; return 1; }
@@ -236,6 +284,36 @@ JSON
         >/dev/null 2>&1; then
         echo "self-test FAIL: missing SoftHSM module accepted" >&2; return 1
     fi
+    # verify_inventory_names: the production tail with stub PATH tools.
+    # Each case runs in a subshell (verify exits on failure); the green
+    # case must pass and each single-unjoined-name case must refuse, so
+    # dropping any name argument or short-circuiting the guard fails.
+    stubbin=$work/stubbin; mkdir -p "$stubbin"
+    printf '#!/bin/sh\nexit 0\n' > "$stubbin/pkcs11-tool"
+    printf '#!/bin/sh\nexit 0\n' > "$stubbin/openssl"
+    chmod +x "$stubbin/pkcs11-tool" "$stubbin/openssl"
+    PATH_SAVED=$PATH; PATH="$stubbin:$PATH"; export PATH
+    PYEXE_RESOLVED=$(basename "$(readlink -f "$(command -v python3)")")
+    write_verify_case "$work/vgood" c0 c1 c2
+    OUT=$work/vgood
+    if ( verify_inventory_names ) >/dev/null 2>&1; then :; else
+        echo "self-test FAIL: verify green refused" >&2; return 1
+    fi
+    for vmiss in c0 c1 c2; do
+        vkeep=""
+        for vid in c0 c1 c2; do
+            [ "$vid" = "$vmiss" ] || vkeep="$vkeep $vid"
+        done
+        # shellcheck disable=SC2086
+        write_verify_case "$work/vbad-$vmiss" $vkeep
+        OUT=$work/vbad-$vmiss
+        if ( verify_inventory_names ) >/dev/null 2>&1; then
+            echo "self-test FAIL: verify accepted unjoined $vmiss" >&2
+            return 1
+        fi
+    done
+    PATH=$PATH_SAVED; export PATH
+    OUT=
     rm -rf "$work"
     trap - EXIT
     echo "demo self-test: OK"
@@ -510,20 +588,6 @@ if [ "$status" -ne 0 ]; then
     exit 1
 fi
 
-# The typed inventory must join each caller program to the SoftHSM
-# module by an edge row. Expected names resolve from the same PATH
-# lookup that starts the callers (python3 can be python3.14 on disk),
-# so the join matches the exact started executables.
-PYEXE=$(basename "$(readlink -f "$(command -v python3)")") \
-    || { echo "demo: cannot resolve the python3 executable" >&2; exit 2; }
-TOOLEXE=$(basename "$(readlink -f "$(command -v pkcs11-tool)")") \
-    || { echo "demo: cannot resolve the pkcs11-tool executable" >&2; exit 2; }
-SSLEXE=$(basename "$(readlink -f "$(command -v openssl)")") \
-    || { echo "demo: cannot resolve the openssl executable" >&2; exit 2; }
-if ! check_inventory_names "$OUT/inventory.json" "$SSLEXE" "$TOOLEXE" "$PYEXE"; then
-    echo "demo: the SoftHSM line reads:" >&2
-    grep -F "libsofthsm2" "$OUT/inventory.txt" >&2 || true
-    echo "demo: $OUT holds inventory.json and the caller logs" >&2
-    exit 1
-fi
-echo "demo: PASS: inventory joins $SSLEXE, $TOOLEXE and $PYEXE to SoftHSM" >&2
+# Production tail: the bare verify call IS the demo's verdict (its
+# exit status is the script's). Pinned exactly by the names suite.
+verify_inventory_names

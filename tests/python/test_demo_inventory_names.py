@@ -30,14 +30,29 @@ class DemoInventoryNamesTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
             self.assertIn("demo self-test: OK", proc.stdout)
 
-    def test_production_flow_calls_the_names_check(self):
-        # The self-test proves the check function refuses unjoined
-        # names; this pins the production call site itself, so the
-        # demo cannot silently stop calling it. (The full demo runs
-        # only in the privileged lane; see ci.yml.)
+    def test_production_tail_is_the_bare_verify_call(self):
+        # The self-test proves verify_inventory_names refuses unjoined
+        # names; this pins the production tail itself: the demo must
+        # end with exactly one bare verify call (its exit status is
+        # the demo's verdict), exactly one definition, and valid
+        # syntax — so the call cannot be dropped, duplicated,
+        # wrapped, or edited without failing here. (The full demo
+        # runs only in the privileged lane; see ci.yml.)
         text = SCRIPT.read_text()
-        self.assertIn('check_inventory_names "$OUT/inventory.json"',
-                      text)
+        lines = text.splitlines()
+        calls = [line for line in lines if line == "verify_inventory_names"]
+        self.assertEqual(len(calls), 1, calls)
+        defs = [line for line in lines
+                if line == "verify_inventory_names() {"]
+        self.assertEqual(len(defs), 1, defs)
+        substantive = [line for line in lines
+                       if line.strip()
+                       and not line.lstrip().startswith("#")]
+        self.assertEqual(substantive[-1], "verify_inventory_names")
+        proc = subprocess.run(
+            ["sh", "-n", str(SCRIPT)],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
 
 
 if __name__ == "__main__":

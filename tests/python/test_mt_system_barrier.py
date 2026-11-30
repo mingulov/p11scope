@@ -68,18 +68,22 @@ root = pathlib.Path(gate).parent
 (root / 'fixture.pid').write_text(str(os.getpid()))
 barrier = os.environ.get('MT_FORK_BARRIER')
 nkids = 3 if os.environ.get('CONTROL_FORK_THREE') == '1' else 4
+zombie = os.environ.get('CONTROL_FORK_ZOMBIE') == '1'
 names = ['C_GenerateRandom','C_DigestInit','C_DigestUpdate','C_DigestFinal',
  'C_FindObjectsInit','C_FindObjects','C_FindObjectsFinal','C_GetSessionInfo']
 dev, ino = mapped_identity(module)
 for i, name in enumerate(names):
  print('TARGET '+json.dumps({'name':name,'dev':dev,'ino':ino,'file_offset':4096+i*16}), flush=True)
 kids = []
-for _ in range(nkids):
+for n in range(nkids):
  pid = os.fork()
  if pid == 0:
   fd = os.open(barrier, os.O_RDONLY) if barrier else None
   while not pathlib.Path(gate).exists(): time.sleep(.02)
   if fd is None:
+   os._exit(0)
+  if zombie and n == 0:
+   os.close(fd)
    os._exit(0)
   while os.read(fd, 65536): pass
   os.close(fd)
@@ -329,8 +333,8 @@ class BarrierControlTests(unittest.TestCase):
                            if row.get("type") in ("baseline", "birth")
                            and row.get("pid") == holders[0]]
             self.assertEqual(len(holder_rows), 1, "holder has no census row")
-            self.assertGreaterEqual(holder_rows[0]["starttime"], roots[0]["starttime"],
-                                    "holder predates the workload root (consumes ambient)")
+            self.assertGreater(holder_rows[0]["starttime"], roots[0]["starttime"],
+                               "holder does not strictly postdate the workload root")
         except AssertionError as error:
             dest = save_failure_records(self, self.out)
             raise AssertionError("%s\nfailure records: %s" % (error, dest)) from error
@@ -445,6 +449,36 @@ class BarrierControlTests(unittest.TestCase):
                 proc.communicate(timeout=10)
             self.kill_recorded_tree()
 
+    def test_zombie_child_is_typed_refusal(self):
+        # A worker that exits 0 after the gate without draining stays
+        # an unreaped zombie through the release window: the children
+        # list still names it and the census records no exit row, so
+        # only a state-aware gate refuses loudly with the typed
+        # children reason.
+        env = dict(self.env, CONTROL_FORK_ZOMBIE="1")
+        proc = subprocess.Popen(
+            self.control_argv(), env=env, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            stdout, stderr = proc.communicate(timeout=90)
+            self.assertNotEqual(proc.returncode, 0, stdout + stderr)
+            rows = [json.loads(line) for line in
+                    (self.out / "results.jsonl").read_text().splitlines()]
+            self.assertEqual(len(rows), 1, rows)
+            self.assertFalse(rows[0]["pass"], rows)
+            self.assertEqual(rows[0]["detail"], "workload children died before release", rows)
+            wl = (self.out / "mt-system.wl").read_text().splitlines()
+            children = [int(line.split("=")[1]) for line in wl if line.startswith("CHILD ")]
+            launched = int([line for line in wl if line.startswith("READY pid=")][0].split("=")[1])
+            census = census_rows(self.out)
+            self.assertEqual(workload_exits(census, launched, children), [],
+                             "zombie unexpectedly produced census exit rows")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=10)
+            self.kill_recorded_tree()
+
     def test_holder_row_consumes_no_ambient_allowance(self):
         # The oracle side of the interaction: a holder-shaped row
         # before the root flips the multi-skip boundary (the bug the
@@ -482,4 +516,3 @@ class BarrierControlTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

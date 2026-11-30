@@ -1205,6 +1205,83 @@ class TaskStorageReaderTests(unittest.TestCase):
                     dumper.run_json_to_file(
                         ["true"], sink, timeout_seconds=1, max_bytes=1024)
 
+    def test_json_to_file_sink_is_private_from_first_byte_through_stream(self):
+        # The sink is created 0600 with O_EXCL|O_NOFOLLOW and never
+        # chmodded: a create-then-chmod implementation would show wider
+        # modes mid-stream, which this watcher would catch. Sampled by
+        # a subprocess (the acquisition requires a single thread).
+        dumper = load_dumper()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sink = root / "streamed.json"
+            seen = root / "modes.txt"
+            watcher = subprocess.Popen(
+                [sys.executable, "-I", "-c",
+                 "import os, time\n"
+                 f"sink = {str(sink)!r}\n"
+                 f"log = open({str(seen)!r}, 'w')\n"
+                 "for _ in range(200):\n"
+                 "    try:\n"
+                 "        mode = os.stat(sink).st_mode\n"
+                 "    except FileNotFoundError:\n"
+                 "        log.write('miss\\n')\n"
+                 "    else:\n"
+                 "        log.write(oct(mode) + '\\n')\n"
+                 "    log.flush()\n"
+                 "    time.sleep(0.02)\n"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            try:
+                old_umask = os.umask(0)
+                try:
+                    parsed = dumper.run_json_to_file(
+                        [sys.executable, "-I", "-c",
+                         "import sys, time; out = sys.stdout; "
+                         "out.write('['); out.flush(); "
+                         "[(time.sleep(0.1), out.write(f'{i},'), out.flush()) "
+                         "for i in range(9)]; "
+                         "out.write('9]'); out.flush()"],
+                        sink, require_list=True, timeout_seconds=8,
+                        max_bytes=4096)
+                finally:
+                    os.umask(old_umask)
+            finally:
+                _, watcher_stderr = watcher.communicate(timeout=30)
+            self.assertEqual(watcher.returncode, 0, watcher_stderr)
+            self.assertEqual(parsed, list(range(10)))
+            hits = [line.strip() for line in seen.read_text().splitlines()
+                    if line.strip() != "miss"]
+            self.assertGreaterEqual(len(hits), 5, "watcher never saw the live sink")
+            for mode in hits:
+                with self.subTest(mode=mode):
+                    self.assertEqual(int(mode, 8) & 0o777, 0o600)
+            self.assertEqual(sink.stat().st_mode & 0o777, 0o600)
+
+    def test_json_to_file_refuses_preexisting_symlink_and_stale_file(self):
+        # O_EXCL|O_NOFOLLOW: a planted symlink is refused, never
+        # followed; a stale temp from a crashed run is refused, never
+        # truncated. Refusal happens before the child spawns.
+        dumper = load_dumper()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "target.txt"
+            target.write_text("innocent")
+            link = root / "link.json"
+            link.symlink_to(target)
+            stale = root / "stale.json"
+            stale.write_text("stale-bytes")
+            for path in (link, stale):
+                with self.subTest(path=path.name):
+                    with mock.patch.object(
+                            dumper.subprocess, "Popen", side_effect=AssertionError(
+                                "spawned despite refused sink")):
+                        with self.assertRaises(FileExistsError):
+                            dumper.run_json_to_file(
+                                ["true"], path, timeout_seconds=1,
+                                max_bytes=1024)
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(target.read_text(), "innocent")
+            self.assertEqual(stale.read_text(), "stale-bytes")
+
     def test_map_show_bound_fits_a_maximal_row(self):
         dumper = load_dumper()
         row = [{"id": (1 << 32) - 1, "type": "percpu_array",

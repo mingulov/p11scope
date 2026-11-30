@@ -368,7 +368,9 @@ def run_json_to_file(args, sink_path, require_list=False, map_identity=None, *,
     enforces the same max_bytes mid-stream (a partial file is unlinked
     on any failure), and the file is parsed once, after the child is
     reaped. Acquisition memory stays flat in the output size; the parse
-    transiently holds the document, capped by the caller's bound.
+    transiently holds the document, capped by the caller's bound. The
+    sink is created 0600 with O_EXCL|O_NOFOLLOW from the first open
+    (see open_private_sink); pre-existing paths refuse before spawn.
     """
     _check_acquisition_bounds(timeout_seconds, max_bytes)
     sink_path = Path(sink_path)
@@ -389,7 +391,17 @@ def run_json_to_file(args, sink_path, require_list=False, map_identity=None, *,
 
 @contextlib.contextmanager
 def _raw_sink(out_dir, name):
-    """A private raw-dump temp file, unlinked on the way out (any exit)."""
+    """A private raw-dump temp file, unlinked on the way out (any exit).
+
+    Secrecy is enforced at the file, not the directory: the sink is
+    created 0600 with O_EXCL|O_NOFOLLOW (see open_private_sink), so it
+    matches the 0600 receipt contract from its first byte. The work
+    directory itself stays traversable on purpose — the caller-owned
+    0600 manifest beside it is read by unprivileged triage after sudo
+    runs, which a root-owned 0700 directory would break. Names and
+    sizes in the directory reveal nothing beyond what the manifest
+    already carries.
+    """
     path = Path(out_dir) / f".mapdump_{name}.raw.tmp"
     try:
         yield path
@@ -398,6 +410,27 @@ def _raw_sink(out_dir, name):
             path.unlink()
         except OSError:
             pass
+
+
+def open_private_sink(sink_path):
+    """Open a private evidence temp file: 0600 from the first byte.
+
+    O_CREAT with mode 0600 is umask-independent (a umask can only strip
+    bits, and 0600 grants none to group/other); O_EXCL refuses a stale
+    file rather than truncating it; O_NOFOLLOW refuses a planted
+    symlink rather than following it. The file is never chmodded: its
+    first open already carries the final mode. Same creation line as
+    write_receipt; unlike receipts, stale temps are refused instead of
+    unlinked first (receipts are re-writable across runs, temps are
+    single-run, so a stale temp means a crashed run worth surfacing).
+    """
+    fd = os.open(sink_path,
+                 os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        return os.fdopen(fd, "wb")
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 def _run_bounded_bytes(args, *, timeout_seconds, max_bytes, label,
@@ -414,7 +447,9 @@ def _run_bounded_bytes(args, *, timeout_seconds, max_bytes, label,
     same max_bytes enforced mid-stream; a partial file is unlinked on any
     failure) and the stdout result is the byte count, not the bytes, so
     acquisition memory stays flat in the output size. Without it, stdout
-    accumulates in a bytearray exactly as before.
+    accumulates in a bytearray exactly as before. The sink file is
+    created by open_private_sink (0600, O_EXCL, O_NOFOLLOW) before the
+    child spawns.
     """
     if (threading.current_thread() is not threading.main_thread()
             or threading.active_count() != 1
@@ -443,7 +478,7 @@ def _run_bounded_bytes(args, *, timeout_seconds, max_bytes, label,
         # transition steps. Cancellation is delivered after bounded cleanup;
         # callers testing that bound need an independent process watchdog.
         if sink_path is not None:
-            sink_file = open(sink_path, "wb")
+            sink_file = open_private_sink(sink_path)
         # The child must not inherit the temporary blocked mask.
         process = subprocess.Popen(
             args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

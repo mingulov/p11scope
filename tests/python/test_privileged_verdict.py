@@ -2496,6 +2496,269 @@ class PrivilegedVerdictTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("cannot list ignored tests", result.stderr)
 
+    # -- hash record strictness --
+
+    def run_probe_with_hash_record(self, temp, member, hash_bytes):
+        out, err, status = write_record(temp, "terse", TERSE_OK, b"", 0)
+        toolbin = temp / "toolbin"
+        toolbin.write_bytes(b"tool-binary-bytes")
+        hout, herr, hrc = write_record(temp, "toolhash", hash_bytes, b"", 0)
+        return run_verdict(
+            "probe-membership",
+            "--terse-stdout",
+            str(out),
+            "--terse-stderr",
+            str(err),
+            "--terse-rc",
+            str(status),
+            "--tool",
+            str(toolbin),
+            "--member",
+            member,
+            "--hash-stdout",
+            str(hout),
+            "--hash-stderr",
+            str(herr),
+            "--hash-rc",
+            str(hrc),
+        )
+
+    def test_hash_wrong_recorded_path_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            digest = hashlib.sha256(b"tool-binary-bytes").hexdigest()
+            result = self.run_probe_with_hash_record(
+                temp, "alpha::one", f"{digest}  /elsewhere/otherbin\n".encode()
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("does not match", result.stderr)
+
+    def test_hash_changed_subject_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            stale = hashlib.sha256(b"tool-binary-bytes-v1").hexdigest()
+            toolbin = temp / "toolbin"
+            toolbin.write_bytes(b"tool-binary-bytes-v2")
+            out, err, status = write_record(temp, "terse", TERSE_OK, b"", 0)
+            hout, herr, hrc = write_record(
+                temp, "toolhash", f"{stale}  {toolbin}\n".encode(), b"", 0
+            )
+            result = run_verdict(
+                "probe-membership",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                str(toolbin),
+                "--member",
+                "alpha::one",
+                "--hash-stdout",
+                str(hout),
+                "--hash-stderr",
+                str(herr),
+                "--hash-rc",
+                str(hrc),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("does not match", result.stderr)
+
+    def test_hash_extra_line_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            digest = hashlib.sha256(b"tool-binary-bytes").hexdigest()
+            toolbin = temp / "toolbin"
+            record = f"{digest}  {toolbin}\nextra garbage after hash\n".encode()
+            result = self.run_probe_with_hash_record(temp, "alpha::one", record)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("malformed hash record", result.stderr)
+
+    def test_hash_uppercase_hex_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            digest = hashlib.sha256(b"tool-binary-bytes").hexdigest().upper()
+            toolbin = temp / "toolbin"
+            record = f"{digest}  {toolbin}\n".encode()
+            result = self.run_probe_with_hash_record(temp, "alpha::one", record)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("malformed hash record", result.stderr)
+
+    def test_hash_truncated_digest_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            digest = hashlib.sha256(b"tool-binary-bytes").hexdigest()[:32]
+            toolbin = temp / "toolbin"
+            record = f"{digest}  {toolbin}\n".encode()
+            result = self.run_probe_with_hash_record(temp, "alpha::one", record)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("malformed hash record", result.stderr)
+
+    def test_hash_missing_path_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            digest = hashlib.sha256(b"tool-binary-bytes").hexdigest()
+            record = f"{digest}\n".encode()
+            result = self.run_probe_with_hash_record(temp, "alpha::one", record)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("malformed hash record", result.stderr)
+
+    def test_missing_nonce_environment_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(temp, "terse", TERSE_OK, b"", 0)
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
+            env = {
+                key: value
+                for key, value in os.environ.items()
+                if key != "PRIVILEGED_VERDICT_NONCE"
+            }
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    str(VERDICT),
+                    "probe-membership",
+                    "--terse-stdout",
+                    str(out),
+                    "--terse-stderr",
+                    str(err),
+                    "--terse-rc",
+                    str(status),
+                    "--tool",
+                    toolbin,
+                    "--member",
+                    "alpha::one",
+                    "--hash-stdout",
+                    str(hout),
+                    "--hash-stderr",
+                    str(herr),
+                    "--hash-rc",
+                    str(hrc),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                env=env,
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("verdict nonce not provided", result.stderr)
+
+    def test_probe_wrong_subject_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(temp, "terse", TERSE_OK, b"", 0)
+            toolbin = temp / "toolbin"
+            toolbin.write_bytes(b"this-binary")
+            other = temp / "otherbin"
+            other.write_bytes(b"another-binary")
+            digest = hashlib.sha256(b"another-binary").hexdigest()
+            hout, herr, hrc = write_record(
+                temp, "toolhash", f"{digest}  {other}\n".encode(), b"", 0
+            )
+            result = run_verdict(
+                "probe-membership",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                str(toolbin),
+                "--member",
+                "alpha::one",
+                "--hash-stdout",
+                str(hout),
+                "--hash-stderr",
+                str(herr),
+                "--hash-rc",
+                str(hrc),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("does not match", result.stderr)
+
+    def test_wide_wrong_subject_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(temp, "terse", b"w::m: test\n", b"", 0)
+            members = temp / "members.txt"
+            members.write_text("w::m\n", encoding="utf-8")
+            toolbin = temp / "toolbin"
+            toolbin.write_bytes(b"this-binary")
+            other = temp / "otherbin"
+            other.write_bytes(b"another-binary")
+            digest = hashlib.sha256(b"another-binary").hexdigest()
+            hout, herr, hrc = write_record(
+                temp, "toolhash", f"{digest}  {other}\n".encode(), b"", 0
+            )
+            result = run_verdict(
+                "verify-wide-curation",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                str(toolbin),
+                "--members",
+                str(members),
+                "--hash-stdout",
+                str(hout),
+                "--hash-stderr",
+                str(herr),
+                "--hash-rc",
+                str(hrc),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("does not match", result.stderr)
+
+    def test_count_wrong_subject_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp, "terse", b"path::cell: test\n", b"", 0
+            )
+            toolbin = temp / "toolbin"
+            toolbin.write_bytes(b"this-binary")
+            other = temp / "otherbin"
+            other.write_bytes(b"another-binary")
+            digest = hashlib.sha256(b"another-binary").hexdigest()
+            hout, herr, hrc = write_record(
+                temp, "toolhash", f"{digest}  {other}\n".encode(), b"", 0
+            )
+            decision = temp / "decision"
+            reason = temp / "reason"
+            result = run_verdict(
+                "count-integration-selects",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                str(toolbin),
+                "--entry",
+                "file.rs:path::cell",
+                "--path",
+                "path::cell",
+                "--decision",
+                str(decision),
+                "--reason-file",
+                str(reason),
+                "--hash-stdout",
+                str(hout),
+                "--hash-stderr",
+                str(herr),
+                "--hash-rc",
+                str(hrc),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("does not match", result.stderr)
+
     # -- end to end --
 
     def test_end_to_end_list_mode_verifies_a_fixture_binary(self):

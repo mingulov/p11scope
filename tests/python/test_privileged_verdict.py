@@ -286,6 +286,28 @@ class PrivilegedVerdictTests(unittest.TestCase):
             expected.stdout.splitlines(), privileged_verdict.csorted(lines)
         )
 
+    def test_write_reason_refuses_an_unwritable_file(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import privileged_verdict
+
+        with tempfile.TemporaryDirectory() as temporary:
+            missing = Path(temporary) / "missing-dir" / "reason"
+            with self.assertRaisesRegex(
+                privileged_verdict.Refusal, "cannot write verdict reason"
+            ):
+                privileged_verdict.write_reason(missing, b"skip\n")
+
+    def test_write_decision_refuses_an_unwritable_file(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import privileged_verdict
+
+        with tempfile.TemporaryDirectory() as temporary:
+            missing = Path(temporary) / "missing-dir" / "decision"
+            with self.assertRaisesRegex(
+                privileged_verdict.Refusal, "cannot write verdict decision"
+            ):
+                privileged_verdict.write_decision(missing, "ok")
+
     def test_probe_membership_present_is_zero(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
@@ -1102,6 +1124,19 @@ class PrivilegedVerdictTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(decision.read_text(encoding="utf-8"), "ok\n")
 
+    def test_count_ok_resets_a_stale_reason(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, _decision, reason = self.count_selects(temp, b"other: test\n")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(reason.read_bytes(), "the failed first call must stain")
+            result, decision, _reason = self.count_selects(
+                temp, b"path::cell: test\nother: test\n"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(decision.read_text(encoding="utf-8"), "ok\n")
+            self.assertEqual(reason.read_bytes(), b"")
+
     def test_count_zero_selects_a_named_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
@@ -1303,6 +1338,54 @@ class PrivilegedVerdictTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(decision.read_text(encoding="utf-8"), "ok\n")
 
+    def test_helper_ok_resets_a_stale_reason(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            fixtures = temp / "counter-fixtures"
+            fixtures.mkdir()
+            for name in (
+                "counter-bank-provider.so",
+                "counter-bank-driver",
+                "counter-bank-growth-provider.so",
+                "counter-bank-growth-driver",
+            ):
+                (fixtures / name).write_text("x", encoding="utf-8")
+            result, _decision, reason = self.judge_helper(
+                temp, "counter", 77, stdout=b"setup\ncc: missing\n"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(reason.read_bytes(), "the skip first call must stain")
+            result, decision, _reason = self.judge_helper(
+                temp, "counter", 0, stdout=b"built\n"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(decision.read_text(encoding="utf-8"), "ok\n")
+            self.assertEqual(reason.read_bytes(), b"")
+
+    def test_helper_wrap_without_workload_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, _decision, _reason = self.judge_helper(temp, "wrap", 0)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(
+                "fixture build reported success but workload is missing",
+                result.stderr,
+            )
+
+    def test_helper_wrap_with_workload_is_ok(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            fixtures = temp / "wrap-fixtures"
+            fixtures.mkdir()
+            workload = fixtures / "workload"
+            workload.write_text("x", encoding="utf-8")
+            workload.chmod(0o755)
+            result, decision, _reason = self.judge_helper(
+                temp, "wrap", 0, stdout=b"built\n"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(decision.read_text(encoding="utf-8"), "ok\n")
+
     def test_helper_btrfs_path_mismatch_fails(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
@@ -1362,6 +1445,17 @@ class PrivilegedVerdictTests(unittest.TestCase):
             self.assertIn(
                 "cannot load libp11-kit.so.0", reason.read_text(encoding="utf-8")
             )
+
+    def test_preflight_ok_resets_a_stale_reason(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, _decision, reason = self.judge_preflight(temp, "m32", probe=1)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(reason.read_bytes(), "the unavailable first call must stain")
+            result, decision, _reason = self.judge_preflight(temp, "m32", probe=0)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(decision.read_text(encoding="utf-8"), "ok\n")
+            self.assertEqual(reason.read_bytes(), b"")
 
     def test_preflight_ext4loop_names_the_missing_piece(self):
         with tempfile.TemporaryDirectory() as temporary:

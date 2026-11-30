@@ -2382,6 +2382,45 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 2, result.stderr)
                     self.assertIn("cannot record a tool status", result.stderr)
 
+    def test_read_mod_reason_refuses_a_missing_reason(self):
+        function = shell_function(self.source, "read_mod_reason")
+        with tempfile.TemporaryDirectory() as temporary:
+            missing = shlex.quote(str(Path(temporary) / "reason"))
+            harness = (
+                "set -u\nPROG=test\n"
+                f"mod_reason_file={missing}\n"
+                + function
+                + "\nread_mod_reason\n"
+            )
+            result = subprocess.run(
+                ["bash", "-c", harness],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("cannot read verdict reason", result.stderr)
+
+    def test_read_mod_reason_refuses_an_empty_reason(self):
+        function = shell_function(self.source, "read_mod_reason")
+        with tempfile.TemporaryDirectory() as temporary:
+            reason = Path(temporary) / "reason"
+            reason.write_bytes(b"")
+            harness = (
+                "set -u\nPROG=test\n"
+                f"mod_reason_file={shlex.quote(str(reason))}\n"
+                + function
+                + "\nread_mod_reason\n"
+            )
+            result = subprocess.run(
+                ["bash", "-c", harness],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("empty verdict reason", result.stderr)
+
     def test_record_tool_refuses_an_unstampable_record(self):
         record = shell_function(self.source, "record_tool")
         merged = shell_function(self.source, "record_tool_merged")
@@ -2464,6 +2503,57 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
                 ["rc=1", "rc=0"], result.stdout.strip().splitlines()
             )
             self.assertTrue((good / "DEFAULT_TESTS.txt").is_file())
+
+    def test_curation_serialization_refuses_each_unwritable_member(self):
+        printer = shell_function(self.source, "print_array_or_nothing")
+        writer = shell_function(self.source, "write_verdict_arrays")
+        arrays = (
+            "DEFAULT_TESTS",
+            "ALTERNATIVE_TESTS",
+            "LONG_TESTS",
+            "BTRFS_TESTS",
+            "OVERLAY_TESTS",
+            "EXPECTED_FAILURE_TESTS",
+            "KNOWN_FAILING_TYPED_TESTS",
+            "SKIP_TESTS",
+            "WIDE_ONLY_TESTS",
+            "PRIVATE_IMAGE_PROOF_NAMES",
+            "WIDE_DETAILED_2112_TESTS",
+        )
+        array_defs = "\n".join(f"{name}=()" for name in arrays)
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            for index, name in enumerate(arrays):
+                with self.subTest(member=name):
+                    workdir = temp / f"case-{index}"
+                    workdir.mkdir()
+                    (workdir / f"{name}.txt").mkdir()
+                    harness = (
+                        "set -u\nPROG=test\n"
+                        + printer
+                        + "\n"
+                        + writer
+                        + "\n"
+                        + array_defs
+                        + "\nprobe() { write_verdict_arrays \"$1\"; echo \"rc=$?\"; }\n"
+                        f"probe {shlex.quote(str(workdir))}\n"
+                    )
+                    result = subprocess.run(
+                        ["bash", "-c", harness],
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("rc=1", result.stdout)
+                    # A dropped chain would continue into later members;
+                    # the last chain is covered only by the static pin
+                    # (its failure already sets the function status).
+                    for later in arrays[index + 1 :]:
+                        self.assertFalse(
+                            (workdir / f"{later}.txt").exists(),
+                            f"continued past failed {name}",
+                        )
 
     def test_curation_refuses_an_extra_binary_entry(self):
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
@@ -3133,6 +3223,14 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             ("cannot create temp dir", 3),
             ("cannot serialize the curated list", 2),
             ('[ "$mod_decision" = "proceed" ]', 1),
+            ("cannot read preflight decision", 3),
+            ("cannot read helper decision", 3),
+            ("bad preflight decision", 1),
+            ("bad helper decision", 3),
+            ('[ "$mod_decision" = "ok" ]', 2),
+            ('write_verdict_arrays "$workdir" || {', 2),
+            ('record_tool "$workdir/hash.stdout" "$workdir/hash.stderr" \\', 2),
+            ('record_tool "$workdir/terse.stdout" "$workdir/terse.stderr" \\', 2),
         )
         for anchor, count in pins:
             with self.subTest(anchor=anchor[:50]):
@@ -3141,6 +3239,24 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             r"(?m)^\s*print_array_or_nothing .* \|\| return 1$", self.source
         )
         self.assertEqual(11, len(chained), chained)
+
+    def test_closure_table_covers_every_anchor_occurrence(self):
+        # Controller rule: no occurrence selection. Every occurrence of
+        # every table anchor must be a row: the generator assigns each
+        # row its occurrence in row order and fails unless row count
+        # equals grep count per anchor. A partial pick (or a new
+        # unrowed occurrence after a production edit) fails here with
+        # the anchor, the row ids, and the grep lines.
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "class_closure_table", ROOT / "scripts/dev/class_closure_table.py"
+        )
+        table = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(table)
+        checked = table.validate_anchor_coverage()
+        self.assertGreater(checked, 0, "no anchors validated")
+        self.assertGreater(len(table.ROWS), 0, "no rows validated")
 
     def test_class_closure_table_is_current(self):
         result = subprocess.run(

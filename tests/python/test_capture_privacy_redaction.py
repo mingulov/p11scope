@@ -1,19 +1,26 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Uploaded-log privacy: a canary failure emits exactly one fixed message.
+"""Uploaded-log privacy: one guard site collapses every failure to fixed text.
 
 When any privacy canary fails, nothing derived from the capture is
 uploaded or printed: no diagnostics, no keys, no counts objects, no event
-text. Every checker CLI routes all failure output through the single
-emit_privacy_failure() function, which prints exactly
-'privacy canary failed: <N> hits in <M> files; diagnostics withheld'
-with code-formatted integers and exits nonzero. Pass output is audited
-print by print (see the emit-site pin test); nothing else may write.
-These tests plant the real fixture PIN/identity bytes as a value, an
-unexpected key, a nested key path, rv_counts keys, non-ASCII text and a
-digit string, run the production checkers exactly as the workflow does,
-and byte-search every produced log file for zero hits.
+text. Every checker/qualify CLI entry point is exactly
+'raise SystemExit(guarded_main(main))'; guarded_main (in _canary_emit.py)
+catches every exception, including AssertionError and message-carrying
+SystemExit, and prints only 'privacy canary failed: <N> hits in <M>
+files; diagnostics withheld' with code-formatted integers. Validator
+messages still carry raw content in-process (disk verdicts need it); the
+CLI boundary is the single collapse point, pinned structurally below.
+
+Guard assertions (fixed message, zero planted bytes on stdout/stderr)
+run the REAL scripts as subprocesses, never runpy, and the test never
+catches the script's exception: a test-side try/except would mask a
+bypassed guard (Devin fix5 #1). Detection assertions (the scan finds the
+planted sentinel) call the scan functions directly and assert they raise;
+they assert nothing about output. Each guard test has a committed mutant
+proof: the same plant under Devin's exact mutant ('main()' outside the
+guard) must leak the planted bytes to stderr.
 """
 import ast
 import copy
@@ -74,30 +81,93 @@ def run_canary_cli(lane, document, directory, tag):
     return result.returncode, stdout_log.read_bytes(), stderr_log.read_bytes()
 
 
-def run_scan_cli(artifact, directory, tag):
-    """Run the final artifact privacy scan through the production emit path."""
+def run_hostile_cli(manifest, log, directory, tag):
+    """Run check-canary-evidence --hostile-starts as a real subprocess."""
     stdout_log = directory / f"{tag}.stdout.log"
     stderr_log = directory / f"{tag}.stderr.log"
-    driver = (
-        "import runpy, sys\n"
-        "sys.path.insert(0, 'scripts')\n"
-        "module = runpy.run_path('scripts/check-canary-evidence.py')\n"
-        "module['initialize'](64)\n"
-        "from _canary_emit import emit_privacy_failure\n"
-        "try:\n"
-        "    module['assert_final_artifact_privacy']([sys.argv[1]])\n"
-        "except Exception:\n"
-        "    emit_privacy_failure()\n"
-    )
     with open(stdout_log, "wb") as out, open(stderr_log, "wb") as err:
         result = subprocess.run(
-            [sys.executable, "-I", "-c", driver, str(artifact)],
+            [sys.executable, "-I",
+             str(ROOT / "scripts/check-canary-evidence.py"),
+             "--hostile-starts", str(manifest), str(log), "4242", "64"],
+            stdout=out, stderr=err, cwd=ROOT)
+    return result.returncode, stdout_log.read_bytes(), stderr_log.read_bytes()
+
+
+def run_qualify_verify_cli(artifacts, directory, tag):
+    """Run qualify-e16-surfaces verify as a real subprocess."""
+    stdout_log = directory / f"{tag}.stdout.log"
+    stderr_log = directory / f"{tag}.stderr.log"
+    with open(stdout_log, "wb") as out, open(stderr_log, "wb") as err:
+        result = subprocess.run(
+            [sys.executable, "-I",
+             str(ROOT / "scripts/qualify-e16-surfaces.py"),
+             "verify", "--artifacts", str(artifacts)],
+            stdout=out, stderr=err, cwd=ROOT)
+    return result.returncode, stdout_log.read_bytes(), stderr_log.read_bytes()
+
+
+# Extra tree files each mutant copy needs beside the script itself: the
+# scripts resolve sibling inputs relative to __file__, so the mutant runs
+# in a tmpdir with its import closure staged next to it. _canary_emit.py
+# is always staged; a missing sibling fails the mutant proof loudly (no
+# leak without the plant reaching the raise), never silently.
+_MUTANT_CLOSURE = {
+    "scripts/check-capture-evidence.py": [],
+    "scripts/check-canary-evidence.py": [
+        "scripts/check-bpf-map-defs.py",
+        "scripts/fixtures/canary_workload.c",
+        "scripts/fixtures/privacy-stack-workload.c",
+    ],
+    "scripts/qualify-e16-surfaces.py": [
+        "scripts/_loader.py",
+        "scripts/system-scope-receipt.py",
+        "scripts/system-scope-measure.py",
+        "scripts/check-capture-evidence.py",
+    ],
+}
+_GUARD_LINE = "raise SystemExit(guarded_main(main))"
+_MUTANT_LINE = "raise SystemExit(main())"
+
+
+def run_mutant_cli(rel, argv, directory, tag):
+    """Run Devin's exact mutant: the same script with main() unguarded.
+
+    Copies the script plus its import closure into a directory, rewrites
+    exactly the guard entry line to a direct main() call, and runs the
+    real CLI there. The plant must leak to stderr: if the guard test
+    cannot see the leak under this mutant, it cannot see a bypass.
+    """
+    import shutil
+
+    stage = directory / f"{tag}-mutant"
+    stage.mkdir()
+    src = (ROOT / rel).read_text()
+    old = f"    {_GUARD_LINE}\n"
+    assert src.count(old) == 1, f"{rel}: guard entry line is not unique"
+    (stage / Path(rel).name).write_text(src.replace(old, f"    {_MUTANT_LINE}\n"))
+    shutil.copy(ROOT / "scripts/_canary_emit.py", stage / "_canary_emit.py")
+    for extra in _MUTANT_CLOSURE[rel]:
+        target = stage / Path(extra).name
+        if extra.startswith("scripts/fixtures/"):
+            (stage / "fixtures").mkdir(exist_ok=True)
+            target = stage / "fixtures" / Path(extra).name
+        shutil.copy(ROOT / extra, target)
+    stdout_log = directory / f"{tag}.mutant.stdout.log"
+    stderr_log = directory / f"{tag}.mutant.stderr.log"
+    with open(stdout_log, "wb") as out, open(stderr_log, "wb") as err:
+        result = subprocess.run(
+            [sys.executable, "-I", str(stage / Path(rel).name), *argv],
             stdout=out, stderr=err, cwd=ROOT)
     return result.returncode, stdout_log.read_bytes(), stderr_log.read_bytes()
 
 
 class CapturePrivacyRedactionTests(unittest.TestCase):
     maxDiff = 4096
+
+    @classmethod
+    def setUpClass(cls):
+        canary_checker.initialize(64)
 
     # -- The single emit function: exact message, integer-only counts. --
 
@@ -187,15 +257,21 @@ class CapturePrivacyRedactionTests(unittest.TestCase):
                 "default-safe-profile", document, Path(directory), "key-leak")
         self.assert_fixed_failure(code, stdout, stderr, [pin])
 
-    def test_key_path_leak_absent_from_logs(self):
+    # -- Detection: the scan finds each planted shape (direct calls). --
+    #
+    # These assert the scan RAISES on the plant; they assert nothing about
+    # output. Guard behavior (fixed message, zero bytes) is asserted only
+    # by the real-CLI tests below: a test-side catch around output
+    # assertions would mask a bypassed guard.
+
+    def test_key_path_leak_detected(self):
         pin = canary_checker.fixture_sentinels()["PIN"]
         with tempfile.TemporaryDirectory() as directory:
-            directory = Path(directory)
-            artifact = directory / "evil-path.output"
+            artifact = Path(directory) / "evil-path.output"
             artifact.write_bytes(
                 json.dumps({"outer": {"pause_" + pin.decode("ascii"): 1}}).encode() + b"\n")
-            code, stdout, stderr = run_scan_cli(artifact, directory, "key-path")
-        self.assert_fixed_failure(code, stdout, stderr, [pin])
+            with self.assertRaises(AssertionError):
+                canary_checker.assert_final_artifact_privacy([artifact])
 
     def test_rv_counts_key_leak_absent_from_logs(self):
         pin = canary_checker.fixture_sentinels()["PIN"]
@@ -226,34 +302,131 @@ class CapturePrivacyRedactionTests(unittest.TestCase):
                 "default-safe-profile", document, Path(directory), "digit-key")
         self.assert_fixed_failure(code, stdout, stderr, [secret.encode()])
 
-    def test_surface_pin_absent_from_logs(self):
+    def test_surface_pin_detected(self):
         pin = canary_checker.fixture_sentinels()["PIN"]
         with tempfile.TemporaryDirectory() as directory:
-            directory = Path(directory)
-            artifact = directory / "evil.json"
+            artifact = Path(directory) / "evil.json"
             artifact.write_bytes(b'{"note": "prefix-' + pin + b'-suffix"}\n')
-            code, stdout, stderr = run_scan_cli(artifact, directory, "surface-pin")
-        self.assert_fixed_failure(code, stdout, stderr, [pin])
+            with self.assertRaises(AssertionError):
+                canary_checker.assert_final_artifact_privacy([artifact])
 
-    def test_identity_absent_from_logs(self):
+    def test_identity_detected(self):
         identities = canary_checker.LOADER_PAUSE_IDENTITIES
         value = str(identities["child_pid"]).encode()
         with tempfile.TemporaryDirectory() as directory:
-            directory = Path(directory)
-            artifact = directory / "evil-id.json"
+            artifact = Path(directory) / "evil-id.json"
             artifact.write_bytes(b'{"note": "pad-' + value + b'-pad"}\n')
-            code, stdout, stderr = run_scan_cli(artifact, directory, "identity")
-        self.assert_fixed_failure(code, stdout, stderr, [value])
+            with self.assertRaises(AssertionError):
+                canary_checker.assert_final_artifact_privacy([artifact])
 
-    def test_trace_line_leak_absent_from_logs(self):
+    def test_trace_line_leak_detected(self):
+        pin = canary_checker.fixture_sentinels()["PIN"]
+        with tempfile.TemporaryDirectory() as directory:
+            line = b"GARBAGE-" + pin + b"-LINE\n"
+            artifact = Path(directory) / "evil.output"
+            artifact.write_bytes(b"CAPTURE privacy=allowlisted\n" + line)
+            with self.assertRaises(AssertionError):
+                canary_checker.assert_final_artifact_privacy([artifact])
+
+    # -- Guard: real CLI, planted content, fixed message, zero bytes. --
+    #
+    # Each plant trips a validator that interpolates capture content into
+    # its message; the exception escapes main() (no inner catch-all) and
+    # the __main__ guard collapses it. The paired mutant proof reruns the
+    # identical plant under Devin's exact mutant and must observe the leak.
+
+    def test_capture_cli_schema_plant_collapses(self):
+        pin = canary_checker.fixture_sentinels()["PIN"]
+        secret = "WRONG-" + pin.decode("ascii")
+        with tempfile.TemporaryDirectory() as directory:
+            code, stdout, stderr = run_canary_cli(
+                "default-safe-profile",
+                {"schema": secret, "lane": "x", "evidence": {}},
+                Path(directory), "schema-plant")
+        self.assert_fixed_failure(code, stdout, stderr, [pin])
+
+    def test_capture_cli_mutant_leaks_schema_plant(self):
+        pin = canary_checker.fixture_sentinels()["PIN"]
+        secret = "WRONG-" + pin.decode("ascii")
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            output = directory / "evil.output"
+            output.write_text(json.dumps(
+                {"schema": secret, "lane": "x", "evidence": {}}))
+            code, stdout, stderr = run_mutant_cli(
+                "scripts/check-capture-evidence.py",
+                ["canary", "default-safe-profile", str(output), "64"],
+                directory, "schema-plant")
+        self.assertNotEqual(code, 0)
+        self.assertIn(pin, stderr)
+        self.assertNotEqual(stderr, (FIXED_FAILURE + "\n").encode())
+
+    def _hostile_plant(self, directory, pin):
+        entries = directory / "entries.json"
+        entries.write_text("[]")
+        manifest = directory / "manifest.json"
+        manifest.write_text(json.dumps([{
+            "name": "START", "oracle": "dump", "type": "hash",
+            "file": str(entries)}]))
+        log = directory / "workload.log"
+        log.write_text(
+            'P11SCOPE_POINTERS {"a": 1}\n'
+            f'P11SCOPE_POINTERS {{"evil": "{pin.decode("ascii")}"}}\n')
+        return manifest, log
+
+    def test_canary_cli_hostile_plant_collapses(self):
         pin = canary_checker.fixture_sentinels()["PIN"]
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
-            line = b"GARBAGE-" + pin + b"-LINE\n"
-            artifact = directory / "evil.output"
-            artifact.write_bytes(b"CAPTURE privacy=allowlisted\n" + line)
-            code, stdout, stderr = run_scan_cli(artifact, directory, "trace-line")
+            manifest, log = self._hostile_plant(directory, pin)
+            code, stdout, stderr = run_hostile_cli(
+                manifest, log, directory, "hostile-plant")
         self.assert_fixed_failure(code, stdout, stderr, [pin])
+
+    def test_canary_cli_mutant_leaks_hostile_plant(self):
+        pin = canary_checker.fixture_sentinels()["PIN"]
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            manifest, log = self._hostile_plant(directory, pin)
+            code, stdout, stderr = run_mutant_cli(
+                "scripts/check-canary-evidence.py",
+                ["--hostile-starts", str(manifest), str(log),
+                 "4242", "64"],
+                directory, "hostile-plant")
+        self.assertNotEqual(code, 0)
+        self.assertIn(pin, stderr)
+        self.assertNotEqual(stderr, (FIXED_FAILURE + "\n").encode())
+
+    def _qualify_plant(self, directory, pin):
+        artifacts = directory / "artifacts"
+        (artifacts / "observer").mkdir(parents=True)
+        (artifacts / "e16-record.json").write_text(json.dumps({
+            "schema": "p11scope/e16-qualification/v2",
+            "campaign": "hinted-" + pin.decode("ascii")}))
+        (artifacts / "observer" / "p11scope").write_bytes(b"")
+        return artifacts
+
+    def test_qualify_cli_campaign_plant_collapses(self):
+        pin = canary_checker.fixture_sentinels()["PIN"]
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            artifacts = self._qualify_plant(directory, pin)
+            code, stdout, stderr = run_qualify_verify_cli(
+                artifacts, directory, "campaign-plant")
+        self.assert_fixed_failure(code, stdout, stderr, [pin])
+
+    def test_qualify_cli_mutant_leaks_campaign_plant(self):
+        pin = canary_checker.fixture_sentinels()["PIN"]
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            artifacts = self._qualify_plant(directory, pin)
+            code, stdout, stderr = run_mutant_cli(
+                "scripts/qualify-e16-surfaces.py",
+                ["verify", "--artifacts", str(artifacts)],
+                directory, "campaign-plant")
+        self.assertNotEqual(code, 0)
+        self.assertIn(pin, stderr)
+        self.assertNotEqual(stderr, (FIXED_FAILURE + "\n").encode())
 
     @staticmethod
     def _detail_fragment(rv_counts):
@@ -270,8 +443,8 @@ class CapturePrivacyRedactionTests(unittest.TestCase):
     # log line echoing capture content, or a bypassed emit call cannot land
     # without explicitly extending this pin (with a documented rationale).
     # Validator *messages* need no pinning: they are never printed, since
-    # both checkers' __main__ handlers emit only the fixed message (pinned
-    # structurally below), which the byte-search tests above verify.
+    # every guarded __main__ block is exactly the guard call (pinned
+    # structurally below), which the real-CLI byte-search tests verify.
 
     def test_emit_sites_pinned(self):
         for rel, expected in _EMIT_PIN.items():
@@ -280,14 +453,14 @@ class CapturePrivacyRedactionTests(unittest.TestCase):
         with self.subTest(rel="scripts/check-capture-evidence.py"):
             self.assertEqual(_capture_print_shapes(), [])
 
-    def test_handlers_emit_only_fixed_message(self):
-        for rel in ("scripts/check-capture-evidence.py",
-                    "scripts/check-canary-evidence.py"):
+    def test_entry_point_is_exact_guard_call(self):
+        for rel in _GUARDED_SCRIPTS:
             with self.subTest(rel=rel):
-                self.assertEqual(_handler_violations(rel), [])
+                self.assertEqual(_entry_violations(rel), [])
 
     def test_no_traceback_or_raw_stream_writes(self):
-        for rel in _EMIT_PIN:
+        for rel in list(_EMIT_PIN) + [r for r in _GUARDED_SCRIPTS
+                                      if r not in _EMIT_PIN]:
             with self.subTest(rel=rel):
                 self.assertEqual(_bypass_violations(rel), [])
 
@@ -370,8 +543,8 @@ _EMIT_PIN = {
         ("main", "print", 'print(f"positive control OK: scanner found PIN in {control}")'): 1,
         # Pass summary: a lane count plus static text.
         ("main", "print", 'print(f"canary matrix OK: {len(all_lanes)} lanes; no ordinary or safe-policy alias leak")'): 1,
-        # Exit codes only (0 pass, 2 usage); failures exit via emit_privacy_failure.
-        ("<module>", "exit", "SystemExit(code)"): 1,
+        # The single CLI entry: failures collapse inside guarded_main.
+        ("<module>", "exit", "SystemExit(guarded_main(main))"): 1,
     }),
     "scripts/capture-stopped-canary.py": Counter({
         # Trusted code locations (fixed script names + line numbers).
@@ -396,6 +569,35 @@ _EMIT_PIN = {
         ("emit_privacy_failure", "print",
          "print(render_privacy_failure(hits=hits, files=files), file=sys.stderr)"): 1,
         ("emit_privacy_failure", "exit", "SystemExit(1)"): 1,
+    }),
+    "scripts/qualify-e16-surfaces.py": Counter({
+        # The single CLI entry: failures collapse inside guarded_main.
+        ("<module>", "exit", "SystemExit(guarded_main(main))"): 1,
+        # Pre-capture root refusal: constant operator instructions plus
+        # the OPERATOR_COMMAND constant; exits via the integer below.
+        ("command_run", "print", 'print("run needs root; use: " + " ".join(OPERATOR_COMMAND) + " ...", file=sys.stderr)'): 1,
+        ("command_run", "exit", "SystemExit(1)"): 1,
+        # Pass-only summaries (printed after verify_record succeeds, so
+        # every cell verdict is PASS and every reasons list is empty).
+        ("command_run", "print", 'print(json.dumps({**summary, "record": str(private.path / "e16-record.json")}, sort_keys=True))'): 1,
+        ("command_verify", "print", "print(json.dumps(summary, sort_keys=True))"): 1,
+        # Provenance publisher output: operator path, source revision and
+        # observer digest labels.
+        ("command_provenance", "print", 'print(json.dumps({"provenance": str(out), "revision": manifest["source"]["revision"], "observer_sha256": manifest["observer"]["sha256"]}, sort_keys=True))'): 1,
+        # Provenance file newline (operator --out, O_EXCL manifest JSON).
+        ("command_provenance", "write", 'stream.write("\\n")'): 1,
+        # Self-test pass labels; synthetic fixtures only.
+        ("self_test", "print", 'print("qualify-e16-surfaces self-test")'): 1,
+        ("self_test", "print", 'print("qualify-e16-surfaces self-test: PASS")'): 1,
+        ("self_test_model", "print", 'print(" model: identity/offset reduction, foreign and refusal binding ok")'): 1,
+        ("self_test_fixtures", "print", 'print(" fixtures: six drivers, hold protocol, pre-GO receipts and ledgers ok")'): 1,
+        # Self-test child driving: single synthetic control bytes.
+        ("self_test_fixtures", "write", 'process.stdin.write(b"G")'): 1,
+        ("self_test_fixtures", "write", 'process.stdin.write(b"X")'): 1,
+        # Runtime fixture control byte to a held child stdin pipe.
+        ("send", "write", "self.process.stdin.write(byte)"): 1,
+        # Private-root file bytes (mode 0o600).
+        ("write_bytes", "write", "os.write(fd, view)"): 1,
     }),
 }
 
@@ -461,32 +663,41 @@ def _capture_print_shapes():
     return problems
 
 
-def _handler_violations(rel):
-    """Both checkers' __main__ must emit only via emit_privacy_failure."""
-    tree = ast.parse((ROOT / rel).read_text())
+_GUARDED_SCRIPTS = (
+    "scripts/check-capture-evidence.py",
+    "scripts/check-canary-evidence.py",
+    "scripts/qualify-e16-surfaces.py",
+)
+
+
+def _entry_violations(rel):
+    """__main__ must be exactly `raise SystemExit(guarded_main(main))`."""
+    src = (ROOT / rel).read_text()
+    tree = ast.parse(src)
     problems = []
-    for node in ast.walk(tree):
-        if not (isinstance(node, ast.If) and len(node.body) >= 1):
-            continue
-        test = node.test
-        if not (isinstance(test, ast.Compare) and isinstance(test.left, ast.Name)
-                and test.left.id == "__name__"):
-            continue
-        for stmt in ast.walk(node):
-            if isinstance(stmt, ast.Call) and isinstance(stmt.func, ast.Name) \
-                    and stmt.func.id == "print":
-                problems.append(f"{rel}: print in __main__ handler")
-        found_emit = any(
-            isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name)
-            and sub.func.id == "emit_privacy_failure"
-            for sub in ast.walk(node))
-        if not found_emit:
-            problems.append(f"{rel}: __main__ never calls emit_privacy_failure")
-        handlers = [n for n in ast.walk(node) if isinstance(n, ast.ExceptHandler)]
-        for handler in handlers:
-            if handler.type is not None and not (
-                    isinstance(handler.type, ast.Name) and handler.type.id == "Exception"):
-                problems.append(f"{rel}: __main__ catches non-Exception")
+    blocks = [node for node in ast.walk(tree)
+              if isinstance(node, ast.If)
+              and isinstance(node.test, ast.Compare)
+              and isinstance(node.test.left, ast.Name)
+              and node.test.left.id == "__name__"]
+    if len(blocks) != 1:
+        return [f"{rel}: want exactly one __main__ block, got {len(blocks)}"]
+    block = blocks[0]
+    if block.orelse:
+        problems.append(f"{rel}: __main__ block has an else branch")
+    if len(block.body) != 1:
+        problems.append(
+            f"{rel}: __main__ body has {len(block.body)} statements, want 1")
+    else:
+        got = " ".join(ast.get_source_segment(src, block.body[0]).split())
+        if got != _GUARD_LINE:
+            problems.append(f"{rel}: __main__ body is {got!r}")
+    imported = any(
+        isinstance(node, ast.ImportFrom) and node.module == "_canary_emit"
+        and any(alias.name == "guarded_main" for alias in node.names)
+        for node in ast.walk(tree))
+    if not imported:
+        problems.append(f"{rel}: guarded_main is not imported from _canary_emit")
     return problems
 
 

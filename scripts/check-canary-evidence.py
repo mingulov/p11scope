@@ -19,7 +19,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.dont_write_bytecode = True
-from _canary_emit import emit_privacy_failure
+from _canary_emit import guarded_main
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 
@@ -3647,10 +3647,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    try:
-        code = main()
-    except Exception:
-        # Every failure, whatever its cause, emits only the fixed message:
-        # no diagnostics, no keys, no counts objects, no event text.
-        emit_privacy_failure()
-    raise SystemExit(code)
+    raise SystemExit(guarded_main(main))

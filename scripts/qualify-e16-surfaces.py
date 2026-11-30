@@ -70,6 +70,7 @@ SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 import _loader  # noqa: E402
+from _canary_emit import guarded_main  # noqa: E402
 
 SCHEMA = "p11scope/e16-qualification/v2"
 PROVENANCE_SCHEMA = "p11scope/e16-observer-provenance/v1"
@@ -1430,7 +1431,12 @@ def freeze_observer(private, observer_bytes):
 
 def command_run(args):
     if os.geteuid() != 0:
-        raise Unknown("run needs root; use: " + " ".join(OPERATOR_COMMAND) + " ...")
+        # Pre-capture system refusal: static operator instructions, printed
+        # directly so the CLI guard (which collapses every message-bearing
+        # failure) keeps passing the integer exit through.
+        print("run needs root; use: " + " ".join(OPERATOR_COMMAND) + " ...",
+              file=sys.stderr)
+        raise SystemExit(1)
     require(0 < args.calls < args.foreign_calls <= 100000, "call counts are invalid")
     manifest = json.loads(Path(args.provenance).read_text(encoding="utf-8"))
     observer_bytes = resolve_observer(args.observer).read_bytes()
@@ -1652,20 +1658,16 @@ def parse_args(argv):
 
 def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
-    try:
-        if args.self_test:
-            self_test()
-        elif args.command == "provenance":
-            command_provenance(args)
-        elif args.command == "run":
-            command_run(args)
-        else:
-            command_verify(args)
-    except (Unknown, OSError, json.JSONDecodeError, subprocess.SubprocessError) as error:
-        print(f"E16 UNKNOWN: {error}", file=sys.stderr)
-        return 1
+    if args.self_test:
+        self_test()
+    elif args.command == "provenance":
+        command_provenance(args)
+    elif args.command == "run":
+        command_run(args)
+    else:
+        command_verify(args)
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(guarded_main(main))

@@ -40,7 +40,8 @@ _CI = ("scripts/ci/build-counter-fixtures.sh", "scripts/ci/build-wrap-fixtures.s
 _LEDGER = ("scripts/check-known-failing.py", "scripts/ci/privileged-lib-results.py",
            "scripts/check-ignored-tests.py")
 _LIB = _CI + _COUNTER + _WRAP + _LEDGER + ("scripts/privileged_verdict.py",)
-_PUBLIC = ("scripts/public-cli-oracle.py", "scripts/check-capture-evidence.py", "scripts/system-scope-measure.py",
+_PUBLIC = ("scripts/public-cli-oracle.py", "scripts/check-capture-evidence.py", "scripts/_canary_emit.py",
+           "scripts/system-scope-measure.py",
            "scripts/qualify_records.py", "scripts/release-matrix-contract.py", _PIN,
            "scripts/inventory-mt-oracle.py", "scripts/system-cell-census.py", "scripts/inventory-mt-gate.py",
            "scripts/inventory-provider-info-oracle.py", "scripts/ci/result_row.py",
@@ -64,6 +65,7 @@ _MATRIX_STAGE = tuple(dict.fromkeys(_MATRIX_RUNNERS + _PUBLIC + _NATIVE + _LIB))
 # --object-input (sources, runtime sources, producer sources).
 CANARY_SOURCE_FILES = ("scripts/verify-canaries.sh", "scripts/product-build.sh", "scripts/lib.sh",
     "scripts/lane-lib-oracle-1.py", "scripts/cleanup-traps.sh", "scripts/_loader.py",
+    "scripts/_canary_emit.py",
     "scripts/capture-stopped-canary.py", "scripts/canary_process_custody.py",
     "scripts/check-canary-evidence.py", "scripts/check-capture-evidence.py", "scripts/check-bpf-map-defs.py",
     "scripts/dump-owned-bpf-maps.py", "scripts/qualify-task-storage-canary.py", ".release-rust-version",
@@ -79,7 +81,7 @@ _MATRIX_HOST = (".release-rust-version", "scripts/cargo.sh", "scripts/prepare-de
 # --self-test runs the contract suite strictly, in a copy of these inputs:
 # it and every file it or its children load, read or run.
 _MATRIX_SELF_TEST = (
-    _STRICT, "scripts/_loader.py", "scripts/canary_process_custody.py",
+    _STRICT, "scripts/_loader.py", "scripts/_canary_emit.py", "scripts/canary_process_custody.py",
     "tests/python/json_signal_lifetime_probe.py",
     "tests/python/test_release_matrix_contract.py", "tests/python/test_canary_evidence.py",
     "tests/python/test_canary_object.py", "tests/python/test_canary_workload.py",

@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.dont_write_bytecode = True
-from _canary_emit import emit_privacy_failure
+from _canary_emit import guarded_main
 
 
 COUNTERS = (
@@ -11065,7 +11065,10 @@ def self_test():
     print("self-test: OK")
 
 
-def main(argv):
+def main(argv=None):
+    # Guard-compatible entry: argv defaults from the real command line so the
+    # module entry point stays exactly `raise SystemExit(guarded_main(main))`.
+    argv = sys.argv[1:] if argv is None else list(argv)
     if argv == ["--self-test"]:
         self_test()
         return
@@ -11117,9 +11120,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    try:
-        main(sys.argv[1:])
-    except Exception:
-        # Every failure, whatever its cause, emits only the fixed message:
-        # no diagnostics, no keys, no counts objects, no event text.
-        emit_privacy_failure()
+    raise SystemExit(guarded_main(main))

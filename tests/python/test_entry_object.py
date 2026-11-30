@@ -1572,12 +1572,46 @@ class EntryObjectTests(unittest.TestCase):
                             stepped = consumer.step(seed_store, {"r10": ("stack", 0)})
                             self.assertNotIn(("seed_marker", marker_off), stepped)
                     # Turn a real pre-construction policy-mask instruction into
-                    # a genuine user-read helper. Seed fields and guards survive;
-                    # only the private-read boundary must reject this mutation.
+                    # a genuine user-read helper whose destination is a proven
+                    # null scalar, so the probe writes no caller memory: seed
+                    # fields and guards survive, and only the private-read
+                    # boundary must reject this mutation. A bare inserted call
+                    # (operands absent) kills the key/padding facts first and
+                    # trips an earlier gate instead of the boundary it claims.
                     marker_call = next(pc for pc, target in consumer.calls.items() if target.endswith("object_marker_for"))
                     pc, old = next((pc, text) for pc, text in reversed(insns)
                                    if report["witness"] < pc < marker_call and re.fullmatch(r"r\d+ &= 0x4", text))
-                    changed = mutate(disassembly, name, pc, old, "call 0x70", helper_call=True)
+                    entry_pc = insns[0][0]
+                    setup, setup_old = next((at, text) for at, text in reversed(insns)
+                                            if at < pc and re.fullmatch(r"r8 = 0x[0-9a-f]+", text)
+                                            and CHECKER["_dominates"](consumer, entry_pc, at, pc))
+                    self.assertFalse(any(text.startswith("call ") or re.match(r"r1 (=|\+=)", text)
+                                         for other, text in insns if setup < other < pc),
+                                     f"{name}:{setup} flows r1 intact to the probe at {pc}")
+                    changed = mutate(disassembly, name, setup, setup_old, "r1 = 0x0")
+                    changed = mutate(changed, name, pc, old, "call 0x70", helper_call=True)
+                    # Isolation preconditions, pinned loudly: the probe
+                    # destination is a proven scalar (the central call
+                    # model keeps every fact) and the probe sits on the
+                    # pre-construction path (boundary membership).
+                    probe_split = CHECKER["sections"](changed)
+                    probe_calls = CHECKER["D"].internal_call_targets(
+                        CHECKER["joined"](probe_split, "uprobe", ".text"))
+                    probe = CHECKER["_SeedCaller"](
+                        "uprobe", name,
+                        CHECKER["D"].function_blocks(probe_split["uprobe"])[name],
+                        {at: target for caller, _, at, target in probe_calls
+                         if caller == name and target is not None})
+                    probe_facts = probe.facts()
+                    self.assertEqual(probe_facts.get(pc, {}).get("r1"), ("constant", 0),
+                                     f"{name}:{pc} probes from a proven scalar")
+                    probe_begin = next(at for at, target in probe.calls.items()
+                                       if target == "p11_owner_start_begin")
+                    probe_entry = probe.insns[0][0]
+                    probe_before = CHECKER["D"].reachable(
+                        probe.graph, [probe_entry], blocked={probe_begin})
+                    self.assertIn(pc, probe_before)
+                    self.assertIn(probe_begin, CHECKER["D"].reachable(probe.graph, [pc]))
                     with self.assertRaisesRegex(RuntimeError, "private read before construction"):
                         CHECKER["seeded_start_contract"](changed)
         # Count-only join rejection pins (variant-independent): the 1051

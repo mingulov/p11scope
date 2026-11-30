@@ -988,12 +988,60 @@ def render_cell_skip(args, judge):
     return judge.finish("SKIP", 0, line)
 
 
-def init_counters(args, judge):
-    """Reset the campaign counters so a reused outdir cannot accumulate."""
-    store_counters(
-        args.counters, {"pass": 0, "fail": 0, "skipped": 0, "xfail": 0, "xpass": 0}
-    )
-    return judge.finish("initialized", 0, "campaign counters reset")
+def ensure_fresh_outdir(args, judge):
+    """The output directory must be fresh: create it or adopt it empty.
+
+    Creates missing parents and the leaf itself (mode 0700); an
+    existing path must be an empty directory, anything else refuses.
+    With no reused directory, no stale artifact can be read back.
+    """
+    path = args.path
+    parent = os.path.dirname(path) or "."
+    try:
+        os.makedirs(parent, exist_ok=True)
+    except OSError as exc:
+        raise Refusal(
+            f"refused: cannot create output parent: {parent}: {exc.strerror or exc}"
+        )
+    try:
+        os.mkdir(path)
+    except FileExistsError:
+        pass
+    except OSError as exc:
+        raise Refusal(
+            f"refused: cannot create output directory: {path}: {exc.strerror or exc}"
+        )
+    if not os.path.isdir(path):
+        raise Refusal(f"refused: output path is not a directory: {path}")
+    try:
+        entries = os.listdir(path)
+    except OSError as exc:
+        raise Refusal(
+            f"refused: cannot inspect output directory: {path}: {exc.strerror or exc}"
+        )
+    if entries:
+        raise Refusal(f"refused: output directory exists and is not empty: {path}")
+    try:
+        os.chmod(path, 0o700)
+    except OSError as exc:
+        raise Refusal(
+            f"refused: cannot secure output directory: {path}: {exc.strerror or exc}"
+        )
+    return judge.finish("fresh", 0, "output directory is fresh")
+
+
+def refuse_input_overlap(args, judge):
+    """Inputs must resolve outside the output directory (realpath check)."""
+    base = os.path.realpath(args.outdir)
+    for raw in args.input:
+        if not raw:
+            continue
+        resolved = os.path.realpath(raw)
+        if resolved == base or resolved.startswith(base + os.sep):
+            message = f"refused: input overlaps the output directory: {raw}"
+            judge.warn(f"{judge.prog}: {message}")
+            return judge.finish("overlap", 2, message)
+    return judge.finish("disjoint", 0, "inputs are outside the output")
 
 
 def render_summary(args, judge):
@@ -1348,10 +1396,16 @@ def build_parser():
     skip.add_argument("--tee", required=True)
     skip.set_defaults(func=render_cell_skip)
 
-    init = sub.add_parser("init-counters")
-    add_common(init)
-    init.add_argument("--counters", required=True)
-    init.set_defaults(func=init_counters)
+    fresh = sub.add_parser("ensure-fresh-outdir")
+    add_common(fresh)
+    fresh.add_argument("--path", required=True)
+    fresh.set_defaults(func=ensure_fresh_outdir)
+
+    overlap = sub.add_parser("refuse-input-overlap")
+    add_common(overlap)
+    overlap.add_argument("--outdir", required=True)
+    overlap.add_argument("--input", action="append", default=[])
+    overlap.set_defaults(func=refuse_input_overlap)
 
     summary = sub.add_parser("render-summary")
     add_common(summary)

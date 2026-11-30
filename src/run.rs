@@ -5457,11 +5457,15 @@ fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> Result<()> 
             changed
         }
         Err(error) => {
-            deferred_fatal = Some(terminal_discovery_fatal_after_gap(
+            // The seal wrapper only errs fatals, so this downcast
+            // cannot fail in practice; a non-fatal here stops instead
+            // of being mislabeled deferred.
+            let fatal = error.downcast::<ObserverFatal>()?;
+            deferred_fatal = Some(anyhow::Error::from(terminal_discovery_fatal_after_gap(
                 context.engine,
                 terminal_gap_due,
-                error,
-            ));
+                fatal,
+            )));
             true
         }
     };
@@ -6340,24 +6344,24 @@ fn seal_terminal_discovery_or_gap(
     }
 }
 
-/// Consume a terminal seal error after the gap flag: file the named
-/// terminal-discovery-failure row when due (counted once), name a typed
+/// Consume a terminal typed fatal after the gap flag: file the named
+/// terminal-discovery-failure row when due (counted once), name the
 /// fatal in the report, and hand the fatal back so the caller returns
 /// it after publication. All three production seal sites (owned
 /// handoff, profile drain, trace drain) route fatal propagation
-/// through here, so none can skip the naming.
+/// through here, so none can skip the naming. Taking `ObserverFatal`
+/// (not `anyhow::Error`) keeps untyped errors out of the defer path:
+/// only a downcast-proven fatal is ever deferred past publication.
 fn terminal_discovery_fatal_after_gap(
     engine: &mut Engine,
     gap_due: bool,
-    error: anyhow::Error,
-) -> anyhow::Error {
+    fatal: ObserverFatal,
+) -> ObserverFatal {
     if gap_due {
         engine.note_terminal_discovery_failure();
     }
-    if error.is::<ObserverFatal>() {
-        engine.note_terminal_observer_fatal(&error);
-    }
-    error
+    engine.note_terminal_observer_fatal(&fatal);
+    fatal
 }
 
 /// Seals a terminal read from the last good value when the final read
@@ -9726,6 +9730,20 @@ fn finish_capture_with<C, T>(
     ))
 }
 
+/// Typed terminal-discovery outcome: one sequence for every outcome.
+/// The discovery phase always returns its partial progress — whether the
+/// plan changed, the plan to synchronize — plus an optional typed fatal.
+/// A fatal never takes a separate early path: the wrapper synchronizes
+/// the committed plan, root/event draining and publication run from
+/// partial state, and the fatal returns only after publication. Only a
+/// non-fatal (generic) discovery error stops the terminal, per the owner
+/// 2026-11-09 ruling.
+struct TerminalDiscoveryOutcome<'a> {
+    plan_changed: bool,
+    plan: &'a crate::plan::AttachPlan,
+    fatal: Option<ObserverFatal>,
+}
+
 // Explicit phase callbacks keep the terminal sequence visible at each caller.
 #[allow(clippy::too_many_arguments)]
 fn drain_capture_terminal_with<'state, C, T>(
@@ -9737,7 +9755,7 @@ fn drain_capture_terminal_with<'state, C, T>(
         &'phase mut C,
         &mut CaptureConsumers<'state>,
         Option<TerminalQuiescence>,
-    ) -> Result<(bool, &'phase crate::plan::AttachPlan)>,
+    ) -> Result<TerminalDiscoveryOutcome<'phase>>,
     root: impl FnOnce(
         &mut C,
         &mut CaptureConsumers<'state>,
@@ -9747,27 +9765,21 @@ fn drain_capture_terminal_with<'state, C, T>(
     drain_gap: impl FnOnce(&mut C),
     snapshot_and_publish: impl FnOnce(&mut C, &mut CaptureConsumers<'state>) -> Result<T>,
 ) -> Result<T> {
-    // A TYPED observer-fatal from terminal discovery still seals:
-    // root/event draining and publication run from partial state, and
-    // the fatal returns after publication so the run exits nonzero.
-    // The seal site already filed and named the gap. Generic discovery
-    // failures keep stopping the terminal (owner ruling 2026-11-09:
-    // only discovery stops; root/drain seal).
-    let mut discovery_error = None;
-    match discovery(context, consumers, quiesced) {
-        Ok((plan_changed, plan)) => {
-            if plan_changed {
-                consumers.state.sync_plan(plan);
-                if let Some(tracer) = consumers.tracer.as_deref_mut() {
-                    tracer.sync_plan(plan);
-                }
-            }
+    // One sequence for every outcome: the committed plan (possibly
+    // changed by earlier terminal quanta) always synchronizes before
+    // root/event draining and publication, and a typed fatal returns
+    // only after publication so the run exits nonzero. The seal site
+    // already filed and named the gap. Generic discovery failures keep
+    // stopping the terminal (owner ruling 2026-11-09: only discovery
+    // stops; root/drain seal).
+    let outcome = discovery(context, consumers, quiesced)?;
+    if outcome.plan_changed {
+        consumers.state.sync_plan(outcome.plan);
+        if let Some(tracer) = consumers.tracer.as_deref_mut() {
+            tracer.sync_plan(outcome.plan);
         }
-        Err(error) if error.is::<ObserverFatal>() => {
-            discovery_error = Some(error);
-        }
-        Err(error) => return Err(error),
     }
+    let discovery_error = outcome.fatal;
     let (root_result, mut root_write_error) = root(context, consumers);
     let root_result = root_result
         .map_err(|error| combine_trace_errors(Err(error), root_write_error.take()).unwrap_err());
@@ -9824,10 +9836,12 @@ fn drain_capture_terminal_with<'state, C, T>(
     };
     match (sealed, discovery_error) {
         (result, None) => result,
-        (Ok(_), Some(error)) => Err(error),
-        (Err(sealed_error), Some(discovery)) => {
-            Err(also_failed(discovery, sealed_error, "terminal seal"))
-        }
+        (Ok(_), Some(fatal)) => Err(anyhow::Error::from(fatal)),
+        (Err(sealed_error), Some(fatal)) => Err(also_failed(
+            anyhow::Error::from(fatal),
+            sealed_error,
+            "terminal seal",
+        )),
     }
 }
 
@@ -10876,7 +10890,7 @@ fn capture_profile(
                     let phase_start = Instant::now();
                     let mut post_q_discovery = false;
                     let mut terminal_gap_due = false;
-                    let plan_changed = match match quiesced {
+                    let outcome = match match quiesced {
                         Some(q) if k0_terminal_active => seal_terminal_discovery_or_gap(
                             || terminal_gap_due = true,
                             || {
@@ -10913,19 +10927,25 @@ fn capture_profile(
                             if terminal_gap_due {
                                 context.0.note_terminal_discovery_failure();
                             }
-                            changed
+                            (changed, None)
                         }
-                        // A typed fatal still files its gap and name, then
-                        // propagates: the drain wrapper defers it past
-                        // root/event draining and publication.
+                        // One sequence: a typed fatal is named, the plan is
+                        // conservatively marked changed (earlier quanta may
+                        // already have committed), and the same accounting
+                        // below runs before the outcome (fatal included)
+                        // returns. A non-fatal error still stops the
+                        // terminal.
                         Err(error) => {
-                            return Err(terminal_discovery_fatal_after_gap(
+                            let fatal = error.downcast::<ObserverFatal>()?;
+                            let fatal = terminal_discovery_fatal_after_gap(
                                 context.0,
                                 terminal_gap_due,
-                                error,
-                            ));
+                                fatal,
+                            );
+                            (true, Some(fatal))
                         }
                     };
+                    let (plan_changed, fatal) = outcome;
                     note_post_q_record(
                         &mut consumers.stop_quiescence.post_q_discovery,
                         "DISCOVERY",
@@ -10937,7 +10957,11 @@ fn capture_profile(
                     consumers
                         .scheduling
                         .add_phase(SchedulingPhase::DiscoveryTerminal, phase_start.elapsed());
-                    Ok((plan_changed, context.0.plan()))
+                    Ok(TerminalDiscoveryOutcome {
+                        plan_changed,
+                        plan: context.0.plan(),
+                        fatal,
+                    })
                 },
                 |context, consumers| {
                     poll_terminal_cancellation();
@@ -12617,7 +12641,7 @@ fn capture_trace(
                     let phase_start = Instant::now();
                     let mut post_q_discovery = false;
                     let mut terminal_gap_due = false;
-                    let plan_changed = match match quiesced {
+                    let outcome = match match quiesced {
                         Some(q) => seal_terminal_discovery_or_gap(
                             || terminal_gap_due = true,
                             || {
@@ -12637,19 +12661,25 @@ fn capture_trace(
                             if terminal_gap_due {
                                 context.0.note_terminal_discovery_failure();
                             }
-                            changed
+                            (changed, None)
                         }
-                        // A typed fatal still files its gap and name, then
-                        // propagates: the drain wrapper defers it past
-                        // root/event draining and publication.
+                        // One sequence: a typed fatal is named, the plan is
+                        // conservatively marked changed (earlier quanta may
+                        // already have committed), and the same accounting
+                        // below runs before the outcome (fatal included)
+                        // returns. A non-fatal error still stops the
+                        // terminal.
                         Err(error) => {
-                            return Err(terminal_discovery_fatal_after_gap(
+                            let fatal = error.downcast::<ObserverFatal>()?;
+                            let fatal = terminal_discovery_fatal_after_gap(
                                 context.0,
                                 terminal_gap_due,
-                                error,
-                            ));
+                                fatal,
+                            );
+                            (true, Some(fatal))
                         }
                     };
+                    let (plan_changed, fatal) = outcome;
                     note_post_q_record(
                         &mut consumers.stop_quiescence.post_q_discovery,
                         "DISCOVERY",
@@ -12661,8 +12691,16 @@ fn capture_trace(
                     consumers
                         .scheduling
                         .add_phase(SchedulingPhase::DiscoveryTerminal, phase_start.elapsed());
+                    // Trace identity servicing runs on the fatal path too:
+                    // it only touches engine/session/identity state, never
+                    // the discovery result, so skipping it would lose
+                    // identity evidence the terminal still owes.
                     service_trace_identity_terminal(context.0, context.1, context.8, &mut terminal);
-                    Ok((plan_changed, context.0.plan()))
+                    Ok(TerminalDiscoveryOutcome {
+                        plan_changed,
+                        plan: context.0.plan(),
+                        fatal,
+                    })
                 },
                 |context, consumers| {
                     poll_terminal_cancellation();
@@ -21628,14 +21666,14 @@ int main(int argc, char **argv) {
     #[test]
     fn terminal_discovery_fatal_after_gap_names_and_counts_once() {
         let mut engine = crate::discovery::engine::Engine::empty_for_test();
-        let error = terminal_discovery_fatal_after_gap(
+        let fatal = terminal_discovery_fatal_after_gap(
             &mut engine,
             true,
-            anyhow::Error::from(ObserverFatal::for_test("naming probe".to_string())),
+            ObserverFatal::for_test("naming probe".to_string()),
         );
         assert!(
-            error.is::<ObserverFatal>(),
-            "the handed-back error stays typed: {error:#}"
+            format!("{fatal:#}").contains("naming probe"),
+            "the handed-back fatal keeps its identity: {fatal:#}"
         );
         let skips = engine.object_skips_for_test();
         assert_eq!(skips.len(), 2, "gap row plus fatal row: {skips:?}");
@@ -21652,22 +21690,54 @@ int main(int argc, char **argv) {
         );
     }
 
-    /// Terminal pipeline twin (fix6): an injected terminal fatal after
-    /// N captured calls still drains and publishes the report with
-    /// those N calls, then returns the fatal (nonzero exit unchanged).
-    /// Root drain, event drain, and publication all run after the
-    /// failed discovery phase.
+    /// Terminal pipeline twin (fix6, strengthened fix7): an injected
+    /// terminal fatal after N captured calls still drains and publishes
+    /// the report with those N calls, then returns the fatal (nonzero
+    /// exit unchanged). Root drain, event drain, and publication all
+    /// run after the failed discovery phase.
+    ///
+    /// Fix7 strengthens the discovery phase: the failing quantum
+    /// returns the COMMITTED plan (slot 0, gone from the new plan)
+    /// alongside the fatal, and the publish closure proves the wrapper
+    /// synchronized that plan first — the slot-0 aggregates are purged
+    /// before the report seals. Deleting the sync (or syncing a stale
+    /// plan) leaves the aggregates behind and fails here.
     #[test]
     fn terminal_fatal_drains_publishes_then_returns_fatal() {
         struct Ctx {
             calls: u64,
             order: Vec<&'static str>,
             published_calls: Option<u64>,
+            synced_at_publish: Option<bool>,
+            committed: crate::plan::AttachPlan,
         }
-        let plan = crate::plan::AttachPlan::from_slots(vec![]);
+        let plan_v1 = crate::plan::AttachPlan::from_slots(vec![crate::plan::Slot {
+            index: 0,
+            descriptor_index: crate::kinds::function_id("C_OpenSession").unwrap() + 1,
+            object: crate::plan::TEST_PINNED_OBJECT,
+            object_path: "/opt/p11.so".into(),
+            file_offset: 0x10,
+            names: vec!["C_OpenSession".into()],
+            aliased: false,
+            semantics: crate::kinds::descriptor("C_OpenSession").unwrap(),
+            semantic_authorized: true,
+            semantic_ambiguous: false,
+            fork_safe: true,
+            module_ids: vec![crate::plan::ModuleId(0)],
+        }]);
+        // The committed plan: earlier quanta dropped slot 0.
+        let plan_v2 = crate::plan::AttachPlan::from_slots(vec![]);
+        let mut state = semantics::State::new(&plan_v1);
+        let probe = p11scope_ebpf_common::Event {
+            cgroup_id: 41,
+            ..Default::default()
+        };
+        state.observe_process(semantics::ProcessKey::from_pid(100), &probe);
+        assert!(
+            state.cgroups().contains_key(&41),
+            "setup: the aggregate exists before the terminal"
+        );
         let domain = crate::events::EventsDomain::test_standin(1);
-        let mut state =
-            semantics::State::for_capture(&plan, CapturePolicy::Allowlisted, domain.clone());
         let mut tracker = process::Tracker::for_producer(domain, process::PRODUCER_HISTORY_LIMIT);
         let mut malformed_records: u64 = 0;
         let mut scheduling = SchedulingAccumulator::default();
@@ -21683,6 +21753,8 @@ int main(int argc, char **argv) {
             calls: 7,
             order: Vec::new(),
             published_calls: None,
+            synced_at_publish: None,
+            committed: plan_v2,
         };
         let mut diagnostics: Vec<u8> = Vec::new();
         let result: Result<&'static str> = drain_capture_terminal_with(
@@ -21692,9 +21764,13 @@ int main(int argc, char **argv) {
             &mut diagnostics,
             |ctx, _consumers, _quiesced| {
                 ctx.order.push("discovery");
-                Err(anyhow::Error::from(ObserverFatal::for_test(
-                    "injected terminal fatal".to_string(),
-                )))
+                Ok(TerminalDiscoveryOutcome {
+                    plan_changed: true,
+                    plan: &ctx.committed,
+                    fatal: Some(ObserverFatal::for_test(
+                        "injected terminal fatal".to_string(),
+                    )),
+                })
             },
             |ctx, _consumers| {
                 ctx.order.push("root");
@@ -21706,9 +21782,10 @@ int main(int argc, char **argv) {
                 Ok(())
             },
             |_| panic!("no drain gap on a clean event drain"),
-            |ctx, _consumers| {
+            |ctx, consumers| {
                 ctx.order.push("publish");
                 ctx.published_calls = Some(ctx.calls);
+                ctx.synced_at_publish = Some(consumers.state.cgroups().is_empty());
                 Ok("report")
             },
         );
@@ -21730,6 +21807,95 @@ int main(int argc, char **argv) {
             Some(7),
             "the report publishes with the N captured calls"
         );
+        assert_eq!(
+            ctx.synced_at_publish,
+            Some(true),
+            "the committed plan synchronized before publication"
+        );
+    }
+
+    /// Healthy twin: the same committed-plan change without a fatal
+    /// syncs, publishes, and returns Ok. Guards the one-sequence
+    /// refactor against changing healthy behavior.
+    #[test]
+    fn terminal_healthy_plan_change_syncs_and_publishes() {
+        let plan_v1 = crate::plan::AttachPlan::from_slots(vec![crate::plan::Slot {
+            index: 0,
+            descriptor_index: crate::kinds::function_id("C_OpenSession").unwrap() + 1,
+            object: crate::plan::TEST_PINNED_OBJECT,
+            object_path: "/opt/p11.so".into(),
+            file_offset: 0x10,
+            names: vec!["C_OpenSession".into()],
+            aliased: false,
+            semantics: crate::kinds::descriptor("C_OpenSession").unwrap(),
+            semantic_authorized: true,
+            semantic_ambiguous: false,
+            fork_safe: true,
+            module_ids: vec![crate::plan::ModuleId(0)],
+        }]);
+        let plan_v2 = crate::plan::AttachPlan::from_slots(vec![]);
+        let mut state = semantics::State::new(&plan_v1);
+        let probe = p11scope_ebpf_common::Event {
+            cgroup_id: 41,
+            ..Default::default()
+        };
+        state.observe_process(semantics::ProcessKey::from_pid(100), &probe);
+        assert!(state.cgroups().contains_key(&41));
+        let domain = crate::events::EventsDomain::test_standin(1);
+        let mut tracker = process::Tracker::for_producer(domain, process::PRODUCER_HISTORY_LIMIT);
+        let mut malformed_records: u64 = 0;
+        let mut scheduling = SchedulingAccumulator::default();
+        let mut consumers = CaptureConsumers {
+            state: &mut state,
+            tracker: &mut tracker,
+            tracer: None,
+            malformed_records: &mut malformed_records,
+            scheduling: &mut scheduling,
+            stop_quiescence: render::StopQuiescence::default(),
+        };
+        struct Ctx {
+            order: Vec<&'static str>,
+            committed: crate::plan::AttachPlan,
+        }
+        let mut ctx = Ctx {
+            order: Vec::new(),
+            committed: plan_v2,
+        };
+        let mut diagnostics: Vec<u8> = Vec::new();
+        let result: Result<&'static str> = drain_capture_terminal_with(
+            &mut ctx,
+            &mut consumers,
+            None,
+            &mut diagnostics,
+            |ctx, _consumers, _quiesced| {
+                ctx.order.push("discovery");
+                Ok(TerminalDiscoveryOutcome {
+                    plan_changed: true,
+                    plan: &ctx.committed,
+                    fatal: None,
+                })
+            },
+            |ctx, _consumers| {
+                ctx.order.push("root");
+                (Ok(OriginalRootDrain::Absent), None)
+            },
+            |_| panic!("no root gap on a clean root drain"),
+            |ctx, _consumers| {
+                ctx.order.push("drain");
+                Ok(())
+            },
+            |_| panic!("no drain gap on a clean event drain"),
+            |ctx, consumers| {
+                ctx.order.push("publish");
+                assert!(
+                    consumers.state.cgroups().is_empty(),
+                    "the committed plan synchronized before publication"
+                );
+                Ok("report")
+            },
+        );
+        assert_eq!(result.unwrap(), "report");
+        assert_eq!(ctx.order, ["discovery", "root", "drain", "publish"]);
     }
 
     /// An exec failure names the errno in words, so a script the
@@ -30932,10 +31098,10 @@ int main(int argc, char **argv) {
             );
             let terminal = &tail[terminal..];
             let discovery = terminal
-                .find("let plan_changed = match match quiesced {")
+                .find("let outcome = match match quiesced {")
                 .expect("quiescence-aware terminal discovery");
             let plan = terminal
-                .find("Ok((plan_changed, context.0.plan()))")
+                .find("Ok(TerminalDiscoveryOutcome {")
                 .expect("actual engine plan handoff");
             let discovery = &terminal[discovery..plan];
             let (_, after_match) = discovery.split_once("match match quiesced {").unwrap();
@@ -30987,6 +31153,39 @@ int main(int argc, char **argv) {
                 !discovery.contains(")?,"),
                 "{function}: no arm propagates past the gap consumer"
             );
+            // One sequence: the fatal arm marks the plan changed and
+            // falls through to the shared accounting + outcome return
+            // instead of returning early — otherwise post-quiescence
+            // evidence, scheduling phases, and trace identity would be
+            // skipped and the wrapper would sync a stale plan.
+            assert!(
+                discovery.contains("(true, Some(fatal))"),
+                "{function}: the fatal arm marks the committed plan changed"
+            );
+            let named = discovery
+                .find("terminal_discovery_fatal_after_gap(")
+                .expect("fatal naming");
+            let accounted = discovery
+                .find("note_post_q_record(")
+                .expect("shared accounting");
+            assert!(
+                named < accounted,
+                "{function}: the fatal is named before shared accounting runs"
+            );
+            assert!(
+                !discovery.contains("return "),
+                "{function}: the discovery sequence must fall through to accounting, not return early"
+            );
+            // The single outcome return carries the computed flag, the
+            // live plan, and the fatal: hardcoding any field would
+            // silently drop the sync, the plan, or the exit status.
+            let returned: String = terminal[plan..].chars().take(160).collect();
+            for field in ["plan_changed,", "plan: context.0.plan(),", "fatal,"] {
+                assert!(
+                    returned.contains(field),
+                    "{function}: the outcome return carries {field:?}"
+                );
+            }
             // A failed loop behind a quiesce failure also seals, so it
             // must file the same named gap before its publication.
             let quiesce_head: String = body
@@ -31005,6 +31204,42 @@ int main(int argc, char **argv) {
         assert!(
             profile.contains("&& end != CaptureEnd::Error,"),
             "the K0 close must not claim a clean window behind an error end"
+        );
+    }
+
+    /// Owned-handoff terminal-fatal shape: the seal takes a fatal into
+    /// `deferred_fatal` and returns it only from the post-publication
+    /// matches (file commit, then stdout frame). Restoring a `?` on the
+    /// seal call would reintroduce report suppression with no test
+    /// failing, so the shape is pinned here.
+    #[test]
+    fn owned_handoff_defers_terminal_fatal_past_publication() {
+        let source = include_str!("run.rs");
+        let body = source
+            .split_once("fn seal_owned_handoff_profile(")
+            .unwrap()
+            .1
+            .split_once("\nfn ")
+            .unwrap()
+            .0;
+        let stored = body
+            .find("deferred_fatal = Some(")
+            .expect("the seal captures the fatal for deferral");
+        let commit = body
+            .find("match (commit, deferred_fatal)")
+            .expect("the fatal returns after the file commit");
+        assert!(
+            stored < commit,
+            "deferral is captured before, returned after publication"
+        );
+        assert!(
+            body.contains("match (stdout_result, deferred_fatal)"),
+            "the stdout frame also returns the deferred fatal"
+        );
+        assert_eq!(
+            body.matches("deferred_fatal").count(),
+            4,
+            "let + store + file-commit match + stdout match, nothing else"
         );
     }
 

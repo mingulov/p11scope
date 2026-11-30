@@ -10,6 +10,7 @@ refuses, rc 77 becomes a typed skip with its reason, and healthy inputs
 pass. One end-to-end test runs the real script on a fixture binary.
 """
 
+import hashlib
 import json
 import os
 import subprocess
@@ -25,19 +26,29 @@ ROOT = WORKFLOW.ROOT
 VERDICT = ROOT / "scripts/privileged_verdict.py"
 
 
-def write_record(directory, name, stdout=b"", stderr=b"", rc=0):
-    """One recorded tool invocation: stdout, stderr and status files."""
+TEST_NONCE = "test-run-nonce"
+
+
+def write_record(directory, name, stdout=b"", stderr=b"", rc=0, nonce=TEST_NONCE):
+    """One recorded tool invocation: stdout, stderr and status files.
+
+    Stamps the status sibling with `nonce` (None leaves it missing,
+    a malformed record).
+    """
     out = directory / f"{name}.stdout"
     err = directory / f"{name}.stderr"
     status = directory / f"{name}.rc"
     out.write_bytes(stdout)
     err.write_bytes(stderr)
     status.write_text(f"{rc}\n", encoding="utf-8")
+    if nonce is not None:
+        (directory / f"{name}.rc.nonce").write_text(nonce, encoding="utf-8")
     return out, err, status
 
 
 def run_verdict(*argv, env=None):
     merged = dict(os.environ)
+    merged["PRIVILEGED_VERDICT_NONCE"] = TEST_NONCE
     if env:
         merged.update(env)
     return subprocess.run(
@@ -55,6 +66,17 @@ def record_of(path):
 
 
 TERSE_OK = b"alpha::one: test\nbeta::two: test\n"
+
+
+def tool_with_hash(temp, content=b"fake-tool-binary"):
+    """A tool binary plus its recorded sha256sum triple."""
+    path = temp / "toolbin"
+    path.write_bytes(content)
+    digest = hashlib.sha256(content).hexdigest()
+    out, err, status = write_record(
+        temp, "toolhash", f"{digest}  {path}\n".encode("utf-8"), b"", 0
+    )
+    return str(path), str(out), str(err), str(status)
 
 
 class PrivilegedVerdictTests(unittest.TestCase):
@@ -89,6 +111,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
             temp = Path(temporary)
             out, err, status = write_record(temp, "terse", TERSE_OK, b"", 0)
             record = temp / "record.json"
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "probe-membership",
                 "--terse-stdout",
@@ -98,7 +121,13 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--terse-rc",
                 str(status),
                 "--tool",
-                "bin",
+                toolbin,
+                "--hash-stdout",
+                hout,
+                "--hash-stderr",
+                herr,
+                "--hash-rc",
+                hrc,
                 "--member",
                 "alpha::one",
                 "--record",
@@ -175,6 +204,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
             temp = Path(temporary)
             out, err, status = write_record(temp, "terse", TERSE_OK, b"", 0)
             record = temp / "record.json"
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "probe-membership",
                 "--terse-stdout",
@@ -184,7 +214,13 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--terse-rc",
                 str(status),
                 "--tool",
-                "bin",
+                toolbin,
+                "--hash-stdout",
+                hout,
+                "--hash-stderr",
+                herr,
+                "--hash-rc",
+                hrc,
                 "--member",
                 "beta::two",
                 "--record",
@@ -199,6 +235,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
             out, err, status = write_record(temp, "terse", TERSE_OK, b"", 0)
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "probe-membership",
                 "--terse-stdout",
@@ -208,7 +245,13 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--terse-rc",
                 str(status),
                 "--tool",
-                "bin",
+                toolbin,
+                "--hash-stdout",
+                hout,
+                "--hash-stderr",
+                herr,
+                "--hash-rc",
+                hrc,
                 "--member",
                 "missing::cell",
             )
@@ -225,6 +268,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 temp, "terse", TERSE_OK, b"listing exploded\n", 2
             )
             record = temp / "record.json"
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "probe-membership",
                 "--terse-stdout",
@@ -234,7 +278,13 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--terse-rc",
                 str(status),
                 "--tool",
-                "bin",
+                toolbin,
+                "--hash-stdout",
+                hout,
+                "--hash-stderr",
+                herr,
+                "--hash-rc",
+                hrc,
                 "--member",
                 "alpha::one",
                 "--record",
@@ -252,6 +302,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
             out, err, status = write_record(
                 temp, "terse", b"alpha::one: test\nGARBAGE LINE\n", b"", 0
             )
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "probe-membership",
                 "--terse-stdout",
@@ -261,7 +312,13 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--terse-rc",
                 str(status),
                 "--tool",
-                "bin",
+                toolbin,
+                "--hash-stdout",
+                hout,
+                "--hash-stderr",
+                herr,
+                "--hash-rc",
+                hrc,
                 "--member",
                 "alpha::one",
             )
@@ -275,6 +332,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
             out, err, status = write_record(
                 temp, "terse", b"\nalpha::one: test\n\n", b"", 0
             )
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "probe-membership",
                 "--terse-stdout",
@@ -284,7 +342,13 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--terse-rc",
                 str(status),
                 "--tool",
-                "bin",
+                toolbin,
+                "--hash-stdout",
+                hout,
+                "--hash-stderr",
+                herr,
+                "--hash-rc",
+                hrc,
                 "--member",
                 "alpha::one",
             )
@@ -293,6 +357,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
     def test_probe_membership_refuses_an_unreadable_record(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "probe-membership",
                 "--terse-stdout",
@@ -302,7 +367,13 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--terse-rc",
                 str(temp / "nope.rc"),
                 "--tool",
-                "bin",
+                toolbin,
+                "--hash-stdout",
+                hout,
+                "--hash-stderr",
+                herr,
+                "--hash-rc",
+                hrc,
                 "--member",
                 "alpha::one",
             )
@@ -375,6 +446,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
             )
             proof, wide = self.write_proof_and_wide(temp)
             record = temp / "record.json"
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-curation",
                 "--terse-stdout",
@@ -384,7 +456,13 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--terse-rc",
                 str(status),
                 "--tool",
-                "bin",
+                toolbin,
+                "--hash-stdout",
+                hout,
+                "--hash-stderr",
+                herr,
+                "--hash-rc",
+                hrc,
                 "--flavor",
                 "default",
                 *arrays,
@@ -419,6 +497,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 SKIP_TESTS=list(self.PROOFS),
             )
             proof, wide = self.write_proof_and_wide(temp)
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-curation",
                 "--terse-stdout",
@@ -428,7 +507,13 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--terse-rc",
                 str(status),
                 "--tool",
-                "bin",
+                toolbin,
+                "--hash-stdout",
+                hout,
+                "--hash-stderr",
+                herr,
+                "--hash-rc",
+                hrc,
                 "--flavor",
                 "default",
                 *arrays,
@@ -462,6 +547,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 SKIP_TESTS=list(self.PROOFS),
             )
             proof, wide = self.write_proof_and_wide(temp)
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-curation",
                 "--terse-stdout",
@@ -471,7 +557,13 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--terse-rc",
                 str(status),
                 "--tool",
-                "bin",
+                toolbin,
+                "--hash-stdout",
+                hout,
+                "--hash-stderr",
+                herr,
+                "--hash-rc",
+                hrc,
                 "--flavor",
                 "default",
                 *arrays,
@@ -489,6 +581,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
             out, err, status = write_record(temp, "terse", b"", b"", 0)
             arrays = self.write_arrays(temp, LONG_TESTS=["ok", ""])
             proof, wide = self.write_proof_and_wide(temp)
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-curation",
                 "--terse-stdout",
@@ -498,7 +591,13 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--terse-rc",
                 str(status),
                 "--tool",
-                "bin",
+                toolbin,
+                "--hash-stdout",
+                hout,
+                "--hash-stderr",
+                herr,
+                "--hash-rc",
+                hrc,
                 "--flavor",
                 "default",
                 *arrays,
@@ -507,7 +606,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--wide-only",
                 str(wide),
             )
-            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("curation refused: empty member in LONG_TESTS", result.stderr)
 
     def test_curation_failing_list_tool_refuses(self):
@@ -518,6 +617,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
             )
             arrays = self.write_arrays(temp)
             proof, wide = self.write_proof_and_wide(temp)
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-curation",
                 "--terse-stdout",
@@ -527,7 +627,13 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--terse-rc",
                 str(status),
                 "--tool",
-                "bin",
+                toolbin,
+                "--hash-stdout",
+                hout,
+                "--hash-stderr",
+                herr,
+                "--hash-rc",
+                hrc,
                 "--flavor",
                 "default",
                 *arrays,
@@ -536,7 +642,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--wide-only",
                 str(wide),
             )
-            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn(
                 "curation comparison refused: cannot list ignored tests in bin",
                 result.stderr,
@@ -550,6 +656,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
             )
             arrays = self.write_arrays(temp)
             proof, wide = self.write_proof_and_wide(temp)
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-curation",
                 "--terse-stdout",
@@ -559,7 +666,13 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--terse-rc",
                 str(status),
                 "--tool",
-                "bin",
+                toolbin,
+                "--hash-stdout",
+                hout,
+                "--hash-stderr",
+                herr,
+                "--hash-rc",
+                hrc,
                 "--flavor",
                 "default",
                 *arrays,
@@ -568,7 +681,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--wide-only",
                 str(wide),
             )
-            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn(
                 "curation comparison refused: cannot parse ignored-test listing in bin",
                 result.stderr,
@@ -587,6 +700,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 SKIP_TESTS=list(self.PROOFS),
             )
             proof, wide = self.write_proof_and_wide(temp, wide=["cell::wide"])
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-curation",
                 "--terse-stdout",
@@ -596,7 +710,13 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--terse-rc",
                 str(status),
                 "--tool",
-                "bin",
+                toolbin,
+                "--hash-stdout",
+                hout,
+                "--hash-stderr",
+                herr,
+                "--hash-rc",
+                hrc,
                 "--flavor",
                 "full512",
                 *arrays,
@@ -624,11 +744,12 @@ class PrivilegedVerdictTests(unittest.TestCase):
             )
             arrays = self.write_arrays(
                 temp,
-                DEFAULT_TESTS=["cell::a"],
+                DEFAULT_TESTS=["cell::a", "cell::wide"],
                 ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
                 SKIP_TESTS=list(self.PROOFS),
             )
             proof, wide = self.write_proof_and_wide(temp, wide=["cell::wide"])
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-curation",
                 "--terse-stdout",
@@ -638,7 +759,13 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--terse-rc",
                 str(status),
                 "--tool",
-                "bin",
+                toolbin,
+                "--hash-stdout",
+                hout,
+                "--hash-stderr",
+                herr,
+                "--hash-rc",
+                hrc,
                 "--flavor",
                 "full512",
                 *arrays,
@@ -659,6 +786,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
             )
             members = temp / "members.txt"
             members.write_text("w::m\n", encoding="utf-8")
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-wide-curation",
                 "--terse-stdout",
@@ -668,7 +796,13 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--terse-rc",
                 str(status),
                 "--tool",
-                "bin",
+                toolbin,
+                "--hash-stdout",
+                hout,
+                "--hash-stderr",
+                herr,
+                "--hash-rc",
+                hrc,
                 "--members",
                 str(members),
             )
@@ -682,6 +816,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
             out, err, status = write_record(temp, "terse", b"w::m: test\n", b"", 0)
             members = temp / "members.txt"
             members.write_text("w::m\n", encoding="utf-8")
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-wide-curation",
                 "--terse-stdout",
@@ -691,7 +826,13 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--terse-rc",
                 str(status),
                 "--tool",
-                "bin",
+                toolbin,
+                "--hash-stdout",
+                hout,
+                "--hash-stderr",
+                herr,
+                "--hash-rc",
+                hrc,
                 "--members",
                 str(members),
                 "--total",
@@ -716,6 +857,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
         sort_rc=0,
         sort_err=b"",
         drop_sorted=False,
+        raw_sorted=None,
     ):
         raw_out, raw_err_path, raw_rc_path = write_record(
             temp, "raw", raw, raw_err, raw_rc
@@ -725,7 +867,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
         )
         sorted_path = temp / "candidates.sorted"
         if not drop_sorted:
-            sorted_path.write_bytes(raw)
+            sorted_path.write_bytes(raw if raw_sorted is None else raw_sorted)
         return (
             raw_out,
             raw_err_path,
@@ -836,6 +978,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
         out, err, status = write_record(temp, "terse", listing, b"", rc)
         decision = temp / "decision"
         reason = temp / "reason"
+        toolbin, hout, herr, hrc = tool_with_hash(temp)
         result = run_verdict(
             "count-integration-selects",
             "--terse-stdout",
@@ -845,7 +988,13 @@ class PrivilegedVerdictTests(unittest.TestCase):
             "--terse-rc",
             str(status),
             "--tool",
-            "bin",
+            toolbin,
+            "--hash-stdout",
+            hout,
+            "--hash-stderr",
+            herr,
+            "--hash-rc",
+            hrc,
             "--entry",
             "file.rs:path::cell",
             "--path",
@@ -2019,6 +2168,335 @@ class PrivilegedVerdictTests(unittest.TestCase):
             self.assertEqual(miss.returncode, 1)
             empty = run_verdict("match-xfail", "--log", str(log), "--sig", "")
             self.assertEqual(empty.returncode, 1)
+
+    # -- artifact binding --
+
+    def test_resolve_rejects_sorted_store_mismatching_raw(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, _decision, _reason = self.resolve(
+                temp, raw=b"/d/stem-2\0", raw_sorted=b"/d/stem-1\0"
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("sorted store does not match discovery", result.stderr)
+
+    def test_resolve_accepts_reordered_sorted_store(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, decision, _reason = self.resolve(
+                temp,
+                raw=b"/d/stem-2\0/d/stem-1\0",
+                raw_sorted=b"/d/stem-1\0/d/stem-2\0",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(decision.read_text(encoding="utf-8"), "many\n")
+
+    def test_probe_membership_refuses_a_foreign_nonce(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp, "terse", TERSE_OK, b"", 0, nonce="another-run"
+            )
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
+            result = run_verdict(
+                "probe-membership",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                toolbin,
+                "--member",
+                "alpha::one",
+                "--hash-stdout",
+                str(hout),
+                "--hash-stderr",
+                str(herr),
+                "--hash-rc",
+                str(hrc),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("nonce", result.stderr)
+
+    def test_probe_membership_refuses_a_missing_nonce(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(temp, "terse", TERSE_OK, b"", 0, nonce=None)
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
+            result = run_verdict(
+                "probe-membership",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                toolbin,
+                "--member",
+                "alpha::one",
+                "--hash-stdout",
+                str(hout),
+                "--hash-stderr",
+                str(herr),
+                "--hash-rc",
+                str(hrc),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("nonce", result.stderr)
+
+    def test_curation_rejects_listing_for_another_binary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp, "terse", b"cell::a: test\ncell::alt_a: test\n", b"", 0
+            )
+            arrays = self.write_arrays(
+                temp,
+                DEFAULT_TESTS=["cell::a"],
+                ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
+                SKIP_TESTS=list(self.PROOFS),
+            )
+            proof, wide = self.write_proof_and_wide(temp)
+            toolbin = temp / "toolbin"
+            toolbin.write_bytes(b"this-binary")
+            other = temp / "otherbin"
+            other.write_bytes(b"another-binary")
+            digest = hashlib.sha256(b"another-binary").hexdigest()
+            hout, herr, hrc = write_record(
+                temp, "toolhash", f"{digest}  {other}\n".encode(), b"", 0
+            )
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
+            result = run_verdict(
+                "verify-curation",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                str(toolbin),
+                "--flavor",
+                "default",
+                *arrays,
+                "--proof-names",
+                str(proof),
+                "--wide-only",
+                str(wide),
+                "--hash-stdout",
+                str(hout),
+                "--hash-stderr",
+                str(herr),
+                "--hash-rc",
+                str(hrc),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("does not match", result.stderr)
+
+    def test_curation_accepts_matching_binary_hash(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp, "terse", b"cell::a: test\ncell::alt_a: test\n", b"", 0
+            )
+            arrays = self.write_arrays(
+                temp,
+                DEFAULT_TESTS=["cell::a"],
+                ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
+                SKIP_TESTS=list(self.PROOFS),
+            )
+            proof, wide = self.write_proof_and_wide(temp)
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
+            result = run_verdict(
+                "verify-curation",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                toolbin,
+                "--flavor",
+                "default",
+                *arrays,
+                "--proof-names",
+                str(proof),
+                "--wide-only",
+                str(wide),
+                "--verify-label",
+                "default",
+                "--hash-stdout",
+                str(hout),
+                "--hash-stderr",
+                str(herr),
+                "--hash-rc",
+                str(hrc),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("verify: curation matches the binary", result.stdout)
+
+    def test_curation_refuses_an_extra_binary_entry_only(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp,
+                "terse",
+                b"cell::a: test\ncell::alt_a: test\ncell::uninvited: test\n",
+                b"",
+                0,
+            )
+            arrays = self.write_arrays(
+                temp,
+                DEFAULT_TESTS=["cell::a"],
+                ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
+                SKIP_TESTS=list(self.PROOFS),
+            )
+            proof, wide = self.write_proof_and_wide(temp)
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
+            result = run_verdict(
+                "verify-curation",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                toolbin,
+                "--flavor",
+                "default",
+                *arrays,
+                "--proof-names",
+                str(proof),
+                "--wide-only",
+                str(wide),
+                "--hash-stdout",
+                str(hout),
+                "--hash-stderr",
+                str(herr),
+                "--hash-rc",
+                str(hrc),
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("ignored in the binary but not curated", result.stderr)
+            self.assertNotIn("curated but absent", result.stderr)
+
+    def test_curation_refuses_a_missing_default_entry_only(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp, "terse", b"cell::alt_a: test\n", b"", 0
+            )
+            arrays = self.write_arrays(
+                temp,
+                DEFAULT_TESTS=["cell::a"],
+                ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
+                SKIP_TESTS=list(self.PROOFS),
+            )
+            proof, wide = self.write_proof_and_wide(temp)
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
+            result = run_verdict(
+                "verify-curation",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                toolbin,
+                "--flavor",
+                "default",
+                *arrays,
+                "--proof-names",
+                str(proof),
+                "--wide-only",
+                str(wide),
+                "--hash-stdout",
+                str(hout),
+                "--hash-stderr",
+                str(herr),
+                "--hash-rc",
+                str(hrc),
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("curated but absent from the binary", result.stderr)
+            self.assertIn("  cell::a", result.stderr)
+            self.assertNotIn("ignored in the binary but not curated", result.stderr)
+
+    def test_curation_refuses_a_short_proof_list(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp, "terse", b"cell::a: test\ncell::alt_a: test\n", b"", 0
+            )
+            arrays = self.write_arrays(
+                temp,
+                DEFAULT_TESTS=["cell::a"],
+                ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
+                SKIP_TESTS=list(self.PROOFS)[:13],
+            )
+            proof, wide = self.write_proof_and_wide(temp)
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
+            result = run_verdict(
+                "verify-curation",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                toolbin,
+                "--flavor",
+                "default",
+                *arrays,
+                "--proof-names",
+                str(proof),
+                "--wide-only",
+                str(wide),
+                "--hash-stdout",
+                str(hout),
+                "--hash-stderr",
+                str(herr),
+                "--hash-rc",
+                str(hrc),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("all 14 private image-proof names", result.stderr)
+
+    def test_wide_curation_failing_list_tool_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(temp, "terse", b"", b"nope\n", 1)
+            members = temp / "members.txt"
+            members.write_text("w::m\n", encoding="utf-8")
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
+            result = run_verdict(
+                "verify-wide-curation",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                toolbin,
+                "--members",
+                str(members),
+                "--hash-stdout",
+                str(hout),
+                "--hash-stderr",
+                str(herr),
+                "--hash-rc",
+                str(hrc),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("cannot list ignored tests", result.stderr)
 
     # -- end to end --
 

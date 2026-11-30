@@ -221,7 +221,7 @@ def privileged_runner_mirror(temp, runner_source, omit=(), ledger_rows=None, ext
     """
     root = temp / "mirror-root"
     script = root / "scripts/run-privileged-lib-tests.sh"
-    script.parent.mkdir(parents=True)
+    script.parent.mkdir(parents=True, exist_ok=True)
     script.write_text(runner_source, encoding="utf-8")
     script.chmod(0o755)
     staged_list = "tests/known-failing.json" not in omit
@@ -282,7 +282,7 @@ def privileged_runner_mirror(temp, runner_source, omit=(), ledger_rows=None, ext
         if inputs_module.executable(relative):
             target.chmod(0o755)
     workflow_target = root / ".github/workflows"
-    workflow_target.mkdir(parents=True)
+    workflow_target.mkdir(parents=True, exist_ok=True)
     for workflow in (ROOT / ".github/workflows").glob("*.yml"):
         (workflow_target / workflow.name).write_text(workflow.read_text(encoding="utf-8"), encoding="utf-8")
     for relative, payload in dict(extra_files or {}).items():
@@ -292,7 +292,7 @@ def privileged_runner_mirror(temp, runner_source, omit=(), ledger_rows=None, ext
         if relative.endswith(".sh"):
             target.chmod(0o755)
     fakebin = temp / "fakebin"
-    fakebin.mkdir()
+    fakebin.mkdir(exist_ok=True)
     id_script = fakebin / "id"
     id_script.write_text("#!/bin/sh\nif [ \"$1\" = -u ]; then echo 0; exit 0; fi\nexec /usr/bin/id \"$@\"\n", encoding="utf-8")
     id_script.chmod(0o755)
@@ -414,6 +414,30 @@ def install_match_fakes(fakebin, match_fake_tools):
             write_match_failing_tool_fake(fakebin, tool, pattern, stdout_text, rc)
 
 
+def write_pass_then_noop_sort_fake(fakebin, pass_count):
+    """A PATH-shadow `sort` that passes the first calls through, then
+    exits 0 without writing anything (a lying zero-status tool). The
+    runner must refuse the resulting stale store, never verify it."""
+    real = shutil.which("sort")
+    if real is None:
+        raise AssertionError("no real sort on PATH to pass through to")
+    counter = fakebin / "sort-invocations"
+    script = fakebin / "sort"
+    script.write_text(
+        "#!/bin/sh\n"
+        f'count=$(cat "{counter}" 2>/dev/null || echo 0)\n'
+        "count=$((count + 1))\n"
+        f'echo "$count" >"{counter}"\n'
+        f'if [ "$count" -le {pass_count} ]; then\n'
+        f'    exec "{real}" "$@"\n'
+        "fi\n"
+        'echo "fake sort: stale store (no-op)" >&2\n'
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+
+
 def write_truncating_find_fake(fakebin):
     """A PATH-shadow `find` emitting one NUL record, then failing.
 
@@ -440,7 +464,8 @@ def run_privileged_runner_with_fake_binary(temp, runner_source, selector, mode, 
                                            fake_tools=None, match_fake_tools=None,
                                            omit=(), ledger_rows=None,
                                            extra_files=None, binary_extra=(), binary_missing=(),
-                                           list_fail_on=0, extra_args=()):
+                                           list_fail_on=0, extra_args=(),
+                                           outdir_name="runner-out"):
     root, script, fakebin = privileged_runner_mirror(
         temp, runner_source, omit=omit, ledger_rows=ledger_rows, extra_files=extra_files)
     libtest = temp / "libtest-fake"
@@ -450,7 +475,7 @@ def run_privileged_runner_with_fake_binary(temp, runner_source, selector, mode, 
     for tool, fail_on in dict(fake_tools or {}).items():
         write_failing_tool_fake(fakebin, tool, fail_on)
     install_match_fakes(fakebin, match_fake_tools)
-    outdir = temp / "runner-out"
+    outdir = temp / outdir_name
     typed_output = temp / "typed-results.json"
     env = dict(os.environ)
     env.update({
@@ -485,7 +510,7 @@ _IGNORED_SPEC.loader.exec_module(_IGNORED)
 
 def run_list_integration_with_fake_binaries(temp, runner_source, match_fake_tools=None,
                                              truncate_find=False, fake_tools=None,
-                                             deps_extra=()):
+                                             deps_extra=(), noop_sort_after=None):
     root = temp / "mirror-root"
     script = root / "scripts/run-privileged-lib-tests.sh"
     script.parent.mkdir(parents=True, exist_ok=True)
@@ -498,6 +523,8 @@ def run_list_integration_with_fake_binaries(temp, runner_source, match_fake_tool
     install_match_fakes(fakebin, match_fake_tools)
     if truncate_find:
         write_truncating_find_fake(fakebin)
+    if noop_sort_after is not None:
+        write_pass_then_noop_sort_fake(fakebin, noop_sort_after)
     for tool, fail_on in dict(fake_tools or {}).items():
         write_failing_tool_fake(fakebin, tool, fail_on)
     deps = temp / "deps"
@@ -2371,6 +2398,36 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertIn("candidate discovery failed", outcome["run"].stderr)
             self.assertNotIn("verify:", outcome["run"].stdout)
 
+    def test_list_integration_refuses_a_stale_sorted_store(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            probe = run_list_integration_with_fake_binaries(
+                Path(temporary), self.source)
+            entries = probe["entries"]
+            self.assertTrue(entries)
+        first_stem = Path(entries[0].partition(":")[0]).stem
+        leading = 0
+        for entry in entries:
+            if Path(entry.partition(":")[0]).stem != first_stem:
+                break
+            leading += 1
+        self.assertTrue(leading > 0)
+        # Overlap device: the first stem's binary lists every path, so a
+        # stale store verifies the wrong binaries instead of merely
+        # failing their counts.
+        everything = sorted({entry.partition(":")[2] for entry in entries})
+        overlap = "".join(f"echo '{path}: test'\n" for path in everything)
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_list_integration_with_fake_binaries(
+                Path(temporary), self.source,
+                noop_sort_after=leading,
+                deps_extra=((f"{first_stem}-0123456789abcdef",
+                             "#!/bin/sh\n" + overlap),))
+            self.assertEqual(2, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("sorted store does not match discovery",
+                          outcome["run"].stderr)
+            self.assertNotIn("verify:", outcome["run"].stdout)
+
     def test_truncating_find_fake_emits_one_nul_record(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
@@ -2581,6 +2638,23 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
                           outcome["run"].stderr)
             self.assertNotIn("verify:", outcome["run"].stdout)
 
+    def test_run_counters_reset_on_outdir_reuse(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            first = run_privileged_runner_with_fake_binary(
+                temp, self.source, selector, "pass",
+                outdir_name="reuse-out")
+            self.assertEqual(first["run"].returncode, 0,
+                             first["run"].stdout + first["run"].stderr)
+            second = run_privileged_runner_with_fake_binary(
+                temp, self.source, selector, "pass",
+                outdir_name="reuse-out")
+            self.assertEqual(second["run"].returncode, 0,
+                             second["run"].stdout + second["run"].stderr)
+            self.assertIn("SUMMARY pass=1 fail=0 skipped=0 xfail=0 xpass=0",
+                          second["run"].stdout)
+
     def test_direct_execution_guard_stays_present(self):
         # Presence only (non-behavioral): the -eE + ERR trap backstop
         # must not be silently deleted. No verdict depends on it.
@@ -2622,7 +2696,7 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             outcome = run_list_integration_with_fake_binaries(
                 Path(temporary), self.source,
-                match_fake_tools={"sort": "candidates.sorted"})
+                match_fake_tools={"sort": "candidates"})
             self.assertEqual(2, outcome["run"].returncode,
                              outcome["run"].stdout + outcome["run"].stderr)
             self.assertIn("candidate sort failed", outcome["run"].stderr)
@@ -2639,7 +2713,7 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             outcome = run_list_integration_with_fake_binaries(
                 Path(temporary), self.source,
-                match_fake_tools={"sort": ("candidates.sorted", "", 0)})
+                match_fake_tools={"sort": ("candidates", "", 0)})
             self.assertEqual(2, outcome["run"].returncode,
                              outcome["run"].stdout + outcome["run"].stderr)
             self.assertIn("cannot read sorted candidates", outcome["run"].stderr)

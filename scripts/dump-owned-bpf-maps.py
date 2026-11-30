@@ -3,6 +3,7 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 """Dump only BPF maps whose fds are owned by one observer process."""
 
+import contextlib
 import ctypes
 import glob
 import json
@@ -149,32 +150,51 @@ DIAGNOSTIC_MARKER_BUDGET = 64
 DIAGNOSTIC_HEAD = (DIAGNOSTIC_LIMIT - DIAGNOSTIC_MARKER_BUDGET) // 2
 DIAGNOSTIC_TAIL = DIAGNOSTIC_LIMIT - DIAGNOSTIC_MARKER_BUDGET - DIAGNOSTIC_HEAD
 JSON_TIMEOUT_SECONDS = 8
-JSON_OUTPUT_MAX_BYTES = TASK_STORAGE_MAX_BYTES
-JSON_OUTPUT_SANITY_MAX_BYTES = 1024 * 1024 * 1024
+
+# A single-row `bpftool -j map show id` record: fixed keys plus a
+# 15-byte name, a type word and uint32 geometry, about 200 bytes on the
+# wire. 4 KiB is 20x headroom for bpftool field growth; a row past it
+# is refused loudly, never truncated.
+_MAP_SHOW_JSON_BOUND = 4096
 
 # bpftool -j renders every map byte as "0xNN" plus separators in one
 # compact line: at most 7 bytes of JSON per dumped byte, 128 bytes of
 # structure per entry, 48 bytes per per-CPU value object
 # ({"cpu":N,"value":[...]}), 4 KiB of top-level slack. A per-map dump
-# bound derived from live geometry (validated exact before acquisition)
-# scales with entries, value width and CPU count instead of refusing
-# large-but-legitimate maps on wide hosts. Measured on um790: a full
-# frozen STATS dump (2112 x 296 B x 16 CPUs) is 70,809,026 bytes
-# against a 71,972,608 bound.
+# bound derived from live kernel geometry scales with entries, value
+# width and CPU count instead of refusing large-but-legitimate maps on
+# wide hosts. Measured on um790: a full frozen STATS dump
+# (2112 x 296 B x 16 CPUs) is 70,809,026 bytes against a 71,972,608
+# bound. The normalized receipt uses the same "0xNN" rendering, so it
+# fits the same bound; there is no second ceiling above it.
 _JSON_BYTES_PER_BYTE = 7
 _JSON_BYTES_PER_ENTRY = 128
 _JSON_BYTES_PER_CPU_VALUE = 48
 _JSON_SLACK_BYTES = 4096
 
+# One retained refused-lookup cell, compact JSON, exact:
+# {"key":["0x00","0x00","0x00","0x00"],"errno":524} is 49 bytes
+# (8 + 4x6 + 3 + 10 + 3 + 1: the key/value geometry is pinned (4, 4)
+# and the errno is pinned ENOTSUPP=524 by normalize_refused_lookup).
+_REFUSED_CELL_BYTES = 49
+
 
 def map_dump_json_bound(item, ncpu):
     """Upper bound on bpftool -j bytes for one map dump, from geometry.
 
-    item carries live bytes_key/bytes_value/max_entries (exact-matched
-    against the pinned map definition before acquisition); percpu maps
-    repeat the value per possible CPU. The bound is a safe over-estimate:
-    real dumps land well under it, and the aggregate below still caps
-    total retained bytes.
+    item carries live bytes_key/bytes_value/max_entries from the kernel
+    (START and task-storage maps are additionally exact-matched against
+    their pinned definitions before acquisition); percpu maps repeat the
+    value per possible CPU. The bound covers the complete accepted cell
+    grammar ({key,value} / {key,values}) by construction: the normalizer
+    rejects a "formatted" cell outright, so no formatted term exists and
+    a BTF-bearing map would refuse loudly instead of overflowing this
+    bound. bpftool emits formatted output only for maps carrying BTF
+    type IDs (verified live: a populated BTF-less map dumps with no
+    formatted key), and owned-map creation passes no BTF
+    (MapData::create(..., None) at the native sites). The bound is a
+    safe over-estimate: real dumps land well under it, and the aggregate
+    below still caps total retained bytes.
     """
     if "percpu" in item["type"]:
         values_per_key = ncpu
@@ -200,29 +220,60 @@ def ring_retain_bound(item):
     return item["max_entries"] + records * 8
 
 
+def refused_lookup_json_bound(item):
+    """Exact retained bytes for one refused-lookup receipt, from geometry.
+
+    The normalizer pins every cell to {"key": 4 x "0xNN", "errno": 524}
+    and requires exactly max_entries cells; the receipt is the compact
+    array plus a newline. No slack: the size is computed, not estimated
+    (the empty array still costs its three bytes "[]\n").
+    """
+    cells = item["max_entries"] * (_REFUSED_CELL_BYTES + 1)
+    return max(3, cells + 2)
+
+
 def map_dump_budget(maps, ncpu):
     """Aggregate byte budget for one acquisition's map dumps.
 
-    The sum of per-map geometry bounds, never below the historical flat
-    aggregate: small hosts behave exactly as before, wide hosts with
-    large frozen maps get the capacity their geometry requires.
+    The pure sum of per-map geometry bounds: every retained dump file
+    fits its own term (raw and normalized share the "0xNN" rendering),
+    so the sum needs no flat floor above the geometry.
     """
-    return max(
-        TASK_STORAGE_MAX_BYTES,
-        sum(map_dump_json_bound(item, ncpu)
-            for item in maps if item["oracle"] == "dump"))
+    return sum(map_dump_json_bound(item, ncpu)
+               for item in maps if item["oracle"] == "dump")
 
 
 def acquisition_budget(maps, ncpu):
-    """Total retained-byte budget: dumps, rings, frames allowance, slack.
+    """Total retained-byte budget: dumps, rings, refused cells, values.
 
-    Task-storage frames carry their own flat cap (the reader enforces
-    it); the allowance keeps them independent of map-dump consumption.
+    Every term is derived: per-map dump bounds, per-ring retain bounds,
+    exact refused-lookup receipts, and the task-storage value-bytes cap
+    (the .bin surfaces carry exactly the parsed values, which the
+    parser caps at TASK_STORAGE_MAX_BYTES). No flat slack remains.
     """
     rings = sum(ring_retain_bound(item) for item in maps
                 if "ringbuf" in item["type"])
-    return (map_dump_budget(maps, ncpu) + rings
-            + TASK_STORAGE_MAX_BYTES + (1 << 20))
+    refused = sum(refused_lookup_json_bound(item) for item in maps
+                  if item["oracle"] == "refused-lookup")
+    return (map_dump_budget(maps, ncpu) + rings + refused
+            + TASK_STORAGE_MAX_BYTES)
+
+
+def map_dump_acquisition_bound(item, *, possible_cpus):
+    """The exact bound the dump call sites pass: no other limit applies.
+
+    percpu maps repeat the value per possible CPU, so they need the
+    same possible-CPU set the normalizer validates against; other maps
+    ignore the CPU count. Callers pass this value as max_bytes, which
+    makes the geometry-derived bound the only acquisition limit.
+    """
+    if "percpu" in item["type"]:
+        if possible_cpus is None:
+            raise RuntimeError("per-CPU dump bound needs the possible-CPU set")
+        ncpu = len(possible_cpus)
+    else:
+        ncpu = 1
+    return map_dump_json_bound(item, ncpu)
 
 
 
@@ -280,17 +331,24 @@ def bounded_diagnostic(value):
     return text[:DIAGNOSTIC_HEAD] + dropped_marker(dropped) + text[-DIAGNOSTIC_TAIL:]
 
 
-def run_json(args, require_list=False, map_identity=None, *,
-             timeout_seconds=JSON_TIMEOUT_SECONDS, max_bytes=JSON_OUTPUT_MAX_BYTES):
-    """Acquire JSON under the caller preconditions of _run_bounded_bytes."""
-    # Callers pass explicit bounds (inventory constant, task record/byte
-    # caps, geometry-derived map bounds); the ceiling here is a sanity cap
-    # against unbounded callers, not the acquisition budget itself.
+def _check_acquisition_bounds(timeout_seconds, max_bytes):
     if (type(timeout_seconds) not in (int, float) or not math.isfinite(timeout_seconds)
             or not 0 < timeout_seconds <= JSON_TIMEOUT_SECONDS
-            or not snapshot_uint(max_bytes, 63, positive=True)
-            or max_bytes > JSON_OUTPUT_SANITY_MAX_BYTES):
+            or not snapshot_uint(max_bytes, 63, positive=True)):
         raise RuntimeError("bpftool JSON acquisition has invalid bounds")
+
+
+def run_json(args, require_list=False, map_identity=None, *,
+             timeout_seconds=JSON_TIMEOUT_SECONDS, max_bytes):
+    """Acquire small JSON in memory under _run_bounded_bytes preconditions.
+
+    max_bytes is required and caller-derived (a show-row bound, a
+    geometry bound): there is no default and no second ceiling above
+    the caller, so the caller's bound is the only acquisition limit.
+    Dumps too large to hold use run_json_to_file, which streams the
+    same bounded bytes to a file instead of a bytearray.
+    """
+    _check_acquisition_bounds(timeout_seconds, max_bytes)
     returncode, output, diagnostic = _run_bounded_bytes(
         args, timeout_seconds=timeout_seconds, max_bytes=max_bytes,
         label="bpftool JSON acquisition",
@@ -302,7 +360,48 @@ def run_json(args, require_list=False, map_identity=None, *,
     )
 
 
-def _run_bounded_bytes(args, *, timeout_seconds, max_bytes, label):
+def run_json_to_file(args, sink_path, require_list=False, map_identity=None, *,
+                     timeout_seconds=JSON_TIMEOUT_SECONDS, max_bytes):
+    """Acquire JSON by streaming bounded chunks to sink_path, then parse it.
+
+    Byte-identical to run_json for outputs that fit: the chunk writer
+    enforces the same max_bytes mid-stream (a partial file is unlinked
+    on any failure), and the file is parsed once, after the child is
+    reaped. Acquisition memory stays flat in the output size; the parse
+    transiently holds the document, capped by the caller's bound.
+    """
+    _check_acquisition_bounds(timeout_seconds, max_bytes)
+    sink_path = Path(sink_path)
+    returncode, byte_count, diagnostic = _run_bounded_bytes(
+        args, timeout_seconds=timeout_seconds, max_bytes=max_bytes,
+        label="bpftool JSON acquisition", sink_path=sink_path,
+    )
+    with open(sink_path, "rb") as handle:
+        output = handle.read(byte_count + 1)
+    if len(output) != byte_count:
+        raise RuntimeError("bpftool JSON acquisition changed its sink file")
+    return checked_json(
+        args, returncode, output.decode("utf-8", "replace"),
+        diagnostic.decode("utf-8", "replace"), require_list=require_list,
+        map_identity=map_identity,
+    )
+
+
+@contextlib.contextmanager
+def _raw_sink(out_dir, name):
+    """A private raw-dump temp file, unlinked on the way out (any exit)."""
+    path = Path(out_dir) / f".mapdump_{name}.raw.tmp"
+    try:
+        yield path
+    finally:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def _run_bounded_bytes(args, *, timeout_seconds, max_bytes, label,
+                         sink_path=None):
     """Collect bounded bytes and reap only this acquisition's direct child.
 
     Callers validate their own timeout and output limits before entering here.
@@ -310,12 +409,20 @@ def _run_bounded_bytes(args, *, timeout_seconds, max_bytes, label):
     retention and no competing waiters (including signal handlers or native
     threads). Keep those conditions unchanged until this call returns. They
     preserve direct-child ownership if pidfd acquisition itself fails.
+
+    With sink_path, stdout chunks stream to that file as they arrive (the
+    same max_bytes enforced mid-stream; a partial file is unlinked on any
+    failure) and the stdout result is the byte count, not the bytes, so
+    acquisition memory stays flat in the output size. Without it, stdout
+    accumulates in a bytearray exactly as before.
     """
     if (threading.current_thread() is not threading.main_thread()
             or threading.active_count() != 1
             or signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL):
         raise RuntimeError(f"{label} requires one main thread and default SIGCHLD")
     output = bytearray()
+    sink_file = None
+    output_len = 0
     diagnostic = bytearray()
     diagnostic_dropped = 0
     streams = None
@@ -335,6 +442,8 @@ def _run_bounded_bytes(args, *, timeout_seconds, max_bytes, label):
         # Keep handlers deferred through acquisition AND all cleanup entry/
         # transition steps. Cancellation is delivered after bounded cleanup;
         # callers testing that bound need an independent process watchdog.
+        if sink_path is not None:
+            sink_file = open(sink_path, "wb")
         # The child must not inherit the temporary blocked mask.
         process = subprocess.Popen(
             args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -358,10 +467,20 @@ def _run_bounded_bytes(args, *, timeout_seconds, max_bytes, label):
                     continue
                 target = key.data
                 if target is output:
-                    target.extend(chunk[:max_bytes + 1 - len(target)])
-                    if len(target) > max_bytes:
-                        failure = OutputBoundExceeded(label, max_bytes)
-                        break
+                    if sink_file is None:
+                        target.extend(chunk[:max_bytes + 1 - len(target)])
+                        if len(target) > max_bytes:
+                            failure = OutputBoundExceeded(label, max_bytes)
+                            break
+                    else:
+                        # Chunked file write: the running count, not the
+                        # file size, enforces the bound mid-stream.
+                        allowed = max_bytes + 1 - output_len
+                        sink_file.write(chunk[:allowed])
+                        output_len += min(len(chunk), allowed)
+                        if output_len > max_bytes:
+                            failure = OutputBoundExceeded(label, max_bytes)
+                            break
                 else:
                     # stderr: retain a bounded head and a bounded tail, and
                     # count the middle as dropped. Stopping at the first
@@ -423,6 +542,10 @@ def _run_bounded_bytes(args, *, timeout_seconds, max_bytes, label):
 
         if process is not None and returncode is None:
             cleanup(terminate_child)
+        if sink_file is not None:
+            cleanup(sink_file.close)
+            if primary_error is not None:
+                cleanup(lambda: os.unlink(sink_path))
         if streams is not None:
             cleanup(streams.close)
         if process is not None:
@@ -446,6 +569,8 @@ def _run_bounded_bytes(args, *, timeout_seconds, max_bytes, label):
         diagnostic = (diagnostic[:DIAGNOSTIC_HEAD]
                       + dropped_marker(diagnostic_dropped).encode("ascii")
                       + diagnostic[DIAGNOSTIC_HEAD:])
+    if sink_file is not None:
+        return returncode, output_len, bytes(diagnostic)
     return returncode, bytes(output), bytes(diagnostic)
 
 
@@ -544,7 +669,15 @@ def possible_cpu_ids(path=Path("/sys/devices/system/cpu/possible")):
 
 
 def normalize_map_dump(entries, metadata, *, possible_cpus=None):
-    """Retain complete raw bpftool cells while discarding validated BTF formatting."""
+    """Retain complete raw bpftool cells; BTF formatting is refused.
+
+    bpftool emits "formatted" output only for maps carrying BTF type
+    IDs, which owned maps do not have (creation passes no BTF); a
+    formatted cell is therefore foreign output, and accepting it would
+    leave the geometry bound — which has no formatted term — incomplete.
+    Refusal here is what makes map_dump_json_bound a safe upper bound
+    on the complete accepted grammar.
+    """
     snapshot_map_metadata(metadata)
     if metadata["oracle"] != "dump" or not isinstance(entries, list):
         raise RuntimeError("raw map dump: invalid map or result")
@@ -564,11 +697,12 @@ def normalize_map_dump(entries, metadata, *, possible_cpus=None):
     keys = set()
     for entry in entries:
         expected_fields = {"key", "values" if per_cpu else "value"}
-        if not isinstance(entry, dict) or set(entry) not in (expected_fields,
-                                                             expected_fields | {"formatted"}):
+        if not isinstance(entry, dict) or set(entry) != expected_fields:
+            if isinstance(entry, dict) and "formatted" in entry:
+                raise RuntimeError(
+                    "raw map dump: formatted BTF output is not in the "
+                    "acquisition grammar (owned maps carry no BTF)")
             raise RuntimeError("raw map dump: malformed cell")
-        if "formatted" in entry and not isinstance(entry["formatted"], dict):
-            raise RuntimeError("raw map dump: malformed formatted metadata")
         key = _raw_bytes(entry["key"], metadata["bytes_key"])
         identity = tuple(key)
         if identity in keys:
@@ -1392,6 +1526,51 @@ def self_test():
     print("dump-owned-bpf-maps self-test: OK")
 
 
+def dump_one_map(item, out_dir, *, possible_cpus, acquire=None):
+    """Acquire one map dump under its exact geometry bound.
+
+    The raw dump streams to a private temp file in bounded chunks (the
+    temp is unlinked on the way out); the returned entries are
+    normalized from the parsed file. `acquire` is injectable so tests
+    can capture the exact bound passed at this seam (None resolves to
+    run_json_to_file at call time so module patching keeps working).
+    """
+    if acquire is None:
+        acquire = run_json_to_file
+    bound = map_dump_acquisition_bound(item, possible_cpus=possible_cpus)
+    with _raw_sink(out_dir, item["name"]) as sink:
+        entries = acquire(
+            ["bpftool", "-j", "map", "dump", "id", str(item["id"])],
+            sink, require_list=True, map_identity=item, max_bytes=bound,
+        )
+    return normalize_map_dump(entries, item, possible_cpus=possible_cpus)
+
+
+def poll_start_entries(start, out_dir, *, min_start, deadline_s=8,
+                       acquire=None, sleep=time.sleep,
+                       monotonic=time.monotonic):
+    """Poll the START map until min_start entries, under its exact bound.
+
+    START is pinned hash, so no possible-CPU set is needed. Returns the
+    normalized entries of the first dump reaching min_start.
+    """
+    if acquire is None:
+        acquire = run_json_to_file
+    deadline = monotonic() + deadline_s
+    while True:
+        entries = dump_one_map(start, out_dir, possible_cpus=None,
+                               acquire=acquire)
+        if len(entries) >= min_start:
+            return entries
+        if monotonic() >= deadline:
+            raise RuntimeError(
+                f"START map id={start['id']} name=START type={start.get('type')} "
+                f"never reached {min_start} live entries; "
+                f"last dump had {len(entries)}"
+            )
+        sleep(0.05)
+
+
 def main():
     if sys.argv[1:] == ["--self-test"]:
         self_test()
@@ -1433,7 +1612,8 @@ def main():
     maps = []
     for map_id in ids:
         info = normalize_map_metadata(
-            one(run_json(["bpftool", "-j", "map", "show", "id", str(map_id)])),
+            one(run_json(["bpftool", "-j", "map", "show", "id", str(map_id)],
+                         max_bytes=_MAP_SHOW_JSON_BOUND)),
             map_id,
         )
         maps.append(info)
@@ -1453,24 +1633,7 @@ def main():
         )
 
     if min_start:
-        deadline = time.monotonic() + 8
-        while True:
-            entries = normalize_map_dump(
-                run_json(
-                    ["bpftool", "-j", "map", "dump", "id", str(start["id"])],
-                    require_list=True, map_identity=start,
-                ),
-                start,
-            )
-            if len(entries) >= min_start:
-                break
-            if time.monotonic() >= deadline:
-                raise RuntimeError(
-                    f"START map id={start['id']} name=START type={start.get('type')} "
-                    f"never reached {min_start} live entries; "
-                    f"last dump had {len(entries)}"
-                )
-            time.sleep(0.05)
+        poll_start_entries(start, out_dir, min_start=min_start)
 
     suffix = f"_{label}" if label else ""
     manifest = []
@@ -1493,13 +1656,7 @@ def main():
             task_records.append((item, record))
         if record["oracle"] == "dump":
             output = out_dir / f"mapdump_{name}{suffix}.json"
-            dumped = normalize_map_dump(
-                run_json(
-                    ["bpftool", "-j", "map", "dump", "id", str(item["id"])],
-                    require_list=True, map_identity=item,
-                ),
-                item, possible_cpus=possible_cpus,
-            )
+            dumped = dump_one_map(item, out_dir, possible_cpus=possible_cpus)
             write_receipt(output, json.dumps(dumped, separators=(",", ":")) + "\n")
             record["file"] = str(output)
         elif record["oracle"] == "refused-lookup":

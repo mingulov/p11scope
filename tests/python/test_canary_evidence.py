@@ -601,13 +601,12 @@ class TaskStorageReaderTests(unittest.TestCase):
                         f"pathlib.Path({str(argvfile)!r}).write_text(json.dumps(sys.argv[1:]))\n"
                         f"sys.stdout.buffer.write({stream!r})\n", encoding="utf-8")
                     reader.chmod(0o700)
-                    # Native framing may exceed the JSON caller's limit. This
-                    # small independent limit detects accidental shared caps.
-                    with mock.patch.object(dumper, "JSON_OUTPUT_MAX_BYTES", 32):
-                        actual = dumper.run_task_storage_reader(
-                            reader, obj, (1 << 32) - 1, list(reversed(self.MAPS)),
-                            timeout_seconds=timeout, max_records=maximum_records,
-                            max_bytes=maximum_bytes)
+                    # The reader takes explicit record/byte limits and derives
+                    # its own output cap from them; no JSON default is shared.
+                    actual = dumper.run_task_storage_reader(
+                        reader, obj, (1 << 32) - 1, list(reversed(self.MAPS)),
+                        timeout_seconds=timeout, max_records=maximum_records,
+                        max_bytes=maximum_bytes)
                     self.assertIs(type(actual), bytes)
                     self.assertEqual(actual, stream)
                     self.assertEqual(json.loads(argvfile.read_text()), [
@@ -683,8 +682,10 @@ class TaskStorageReaderTests(unittest.TestCase):
                       "bytes_value": 288, "max_entries": 16384, "map_flags": 0}, *self.MAPS]
 
         def fake_json(args, **_kwargs):
-            if args[2:4] == ["map", "show"]:
-                return [next(dict(item) for item in inventory if item["id"] == int(args[-1]))]
+            self.assertEqual(args[2:4], ["map", "show"])
+            return [next(dict(item) for item in inventory if item["id"] == int(args[-1]))]
+
+        def fake_dump(args, _sink, **_kwargs):
             self.assertEqual(args[2:], ["map", "dump", "id", "99"])
             return []
 
@@ -727,6 +728,7 @@ class TaskStorageReaderTests(unittest.TestCase):
                                 mock.patch.object(dumper.glob, "glob", return_value=[]), \
                                 mock.patch.object(dumper, "map_ids_from_fdinfo", return_value=[99, 101, 102, 103]), \
                                 mock.patch.object(dumper, "run_json", side_effect=fake_json), \
+                                mock.patch.object(dumper, "run_json_to_file", side_effect=fake_dump), \
                                 mock.patch.object(dumper, "TASK_STORAGE_TIMEOUT_SECONDS", reader_timeout), \
                                 mock.patch.object(dumper, "TASK_STORAGE_MAX_RECORDS", 8), \
                                 mock.patch.object(dumper, "TASK_STORAGE_MAX_BYTES", 4096), \
@@ -810,6 +812,7 @@ class TaskStorageReaderTests(unittest.TestCase):
             reader.chmod(0o700)
             obj.write_bytes(b"object")
             commands = []
+            dumped_bounds = {}
             inventory = [
                 {"name": "CGROUP_FILTER", "id": 96, "type": "cgroup_array", "bytes_key": 4,
                  "bytes_value": 4, "max_entries": 1, "flags": 0},
@@ -827,26 +830,26 @@ class TaskStorageReaderTests(unittest.TestCase):
                  "name": "ROOT_AFFILIATIO", "flags": self.MAPS[2]["map_flags"]},
             ]
 
-            def fake_json(args, require_list=False, map_identity=None):
+            def fake_json(args, require_list=False, map_identity=None, **_kwargs):
                 commands.append(tuple(args))
-                if args[2:4] == ["map", "show"]:
-                    map_id = int(args[-1])
-                    return [next(dict(item) for item in inventory if item["id"] == map_id)]
-                if args[2:4] == ["map", "dump"]:
-                    if int(args[-1]) == 97:
-                        return [{"key": ["0x00"] * 4, "value": ["0x00"] * 56,
-                                 "formatted": {"key": 0, "value": {"limit": 0}}}]
-                    if int(args[-1]) == 98:
-                        planted = bytearray(296)
-                        planted[100:100 + len(subject.SENTINELS["PIN"])] = subject.SENTINELS["PIN"]
-                        return [{"key": ["0x00"] * 4,
-                                 "values": [{"cpu": 0, "value": ["0x00"] * 296},
-                                            {"cpu": 1, "value": [
-                                                byte for byte in planted
-                                            ]}],
-                                 "formatted": {"key": 0, "values": [1, 2]}}]
-                    return []
-                raise AssertionError(f"unexpected bpftool command: {args}")
+                self.assertEqual(args[2:4], ["map", "show"])
+                map_id = int(args[-1])
+                return [next(dict(item) for item in inventory if item["id"] == map_id)]
+
+            def fake_dump(args, sink, require_list=False, map_identity=None, **kwargs):
+                commands.append(tuple(args))
+                dumped_bounds[int(args[-1])] = kwargs["max_bytes"]
+                if int(args[-1]) == 97:
+                    return [{"key": ["0x00"] * 4, "value": ["0x00"] * 56}]
+                if int(args[-1]) == 98:
+                    planted = bytearray(296)
+                    planted[100:100 + len(subject.SENTINELS["PIN"])] = subject.SENTINELS["PIN"]
+                    return [{"key": ["0x00"] * 4,
+                             "values": [{"cpu": 0, "value": ["0x00"] * 296},
+                                        {"cpu": 1, "value": [
+                                            byte for byte in planted
+                                        ]}]}]
+                return []
 
             argv = [
                 "dump-owned-bpf-maps.py", "55", str(root), "case", "0", "16384",
@@ -866,6 +869,7 @@ class TaskStorageReaderTests(unittest.TestCase):
                                    return_value=[96, 97, 98, 99, 101, 102, 103]), \
                     mock.patch.object(dumper.glob, "glob", return_value=[]), \
                     mock.patch.object(dumper, "run_json", side_effect=fake_json), \
+                    mock.patch.object(dumper, "run_json_to_file", side_effect=fake_dump), \
                     mock.patch.object(dumper, "probe_refused_lookup", side_effect=fake_probe), \
                     mock.patch.object(dumper, "possible_cpu_ids", return_value=(0, 1)), \
                     mock.patch.object(dumper, "run_task_storage_reader",
@@ -875,6 +879,13 @@ class TaskStorageReaderTests(unittest.TestCase):
             dumped_ids = [int(command[-1]) for command in commands
                           if command[2:5] == ("map", "dump", "id")]
             self.assertEqual(dumped_ids, [97, 98, 99], commands)
+            # The geometry-derived bound is the only acquisition limit:
+            # each dump passes its exact bound, nothing else.
+            bounds = {item["id"]: dumper.map_dump_acquisition_bound(
+                {**item, "oracle": "dump"}, possible_cpus=(0, 1))
+                for item in inventory if item["id"] in dumped_ids}
+            self.assertEqual(bounds[97], 4644)
+            self.assertEqual(dumped_bounds, bounds)
             self.assertEqual(probes, [(96, None)])
             manifest = json.loads((root / "mapdump_manifest_case.json").read_text())
             refused = next(item for item in manifest if item["name"] == "CGROUP_FILTER")
@@ -888,7 +899,7 @@ class TaskStorageReaderTests(unittest.TestCase):
             self.assertTrue(all(Path(item["file"]).is_file() for item in task_items))
             stats = next(item for item in manifest if item["name"] == "PERCPU_TEST")
             cells = json.loads(Path(stats["file"]).read_text())
-            self.assertNotIn("formatted", cells[0])
+            self.assertEqual(set(cells[0]), {"key", "values"})
             self.assertEqual([row["cpu"] for row in cells[0]["values"]], [0, 1])
             self.assertEqual(len(cells[0]["values"][1]["value"]), 296)
             self.assertTrue(all(re.fullmatch(r"0x[0-9a-f]{2}", byte)
@@ -896,7 +907,65 @@ class TaskStorageReaderTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "pointer canaries leaked"):
                 subject.assert_final_artifact_privacy([Path(stats["file"])])
             owner_control = next(item for item in manifest if item["name"] == "OWNER_CTL")
-            self.assertNotIn("formatted", json.loads(Path(owner_control["file"]).read_text())[0])
+            self.assertEqual(
+                json.loads(Path(owner_control["file"]).read_text()),
+                [{"key": ["0x00"] * 4, "value": ["0x00"] * 56}])
+
+    def test_main_refuses_formatted_btf_cells(self):
+        """A formatted cell is foreign output: the run fails, loudly.
+
+        bpftool emits "formatted" only for maps carrying BTF type IDs,
+        which owned maps do not have. Refusal here is what keeps the
+        geometry bound (which has no formatted term) a safe upper
+        bound. Partial failure is precise: earlier receipts stay, the
+        refused map leaves no dump file, and no manifest is written.
+        """
+        dumper = load_dumper()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reader = root / "reader"
+            obj = root / "reader.bpf.o"
+            reader.write_bytes(b"reader")
+            reader.chmod(0o700)
+            obj.write_bytes(b"object")
+            inventory = [
+                {"name": "CGROUP_FILTER", "id": 96, "type": "cgroup_array", "bytes_key": 4,
+                 "bytes_value": 4, "max_entries": 1, "flags": 0},
+                {"name": "OWNER_CTL", "id": 97, "type": "array", "bytes_key": 4,
+                 "bytes_value": 56, "max_entries": 1, "flags": 0},
+                {"name": "START", "id": 99, "type": "hash", "bytes_key": 8,
+                 "bytes_value": 288, "max_entries": 16384, "flags": 0},
+            ]
+
+            def fake_json(args, **_kwargs):
+                return [next(dict(item) for item in inventory
+                            if item["id"] == int(args[-1]))]
+
+            def fake_dump(args, _sink, **_kwargs):
+                return [{"key": ["0x00"] * 4, "value": ["0x00"] * 56,
+                         "formatted": {"key": 0, "value": {"limit": 0}}}]
+
+            def fake_probe(item, *, fd=None):
+                return [{"key": list(index.to_bytes(item["bytes_key"], "little")),
+                         "errno": dumper.ENOTSUPP}
+                        for index in range(item["max_entries"])]
+
+            argv = ["dump-owned-bpf-maps.py", "55", str(root), "case", "0", "16384",
+                   str(reader.resolve()), str(obj.resolve())]
+            with mock.patch.object(dumper, "map_ids_from_fdinfo",
+                                   return_value=[96, 97, 99]), \
+                    mock.patch.object(dumper.glob, "glob", return_value=[]), \
+                    mock.patch.object(dumper, "run_json", side_effect=fake_json), \
+                    mock.patch.object(dumper, "run_json_to_file", side_effect=fake_dump), \
+                    mock.patch.object(dumper, "probe_refused_lookup", side_effect=fake_probe), \
+                    mock.patch.object(sys, "argv", argv):
+                with self.assertRaisesRegex(RuntimeError, "formatted BTF output"):
+                    dumper.main()
+            self.assertTrue((root / "mapdump_CGROUP_FILTER_case.json").is_file())
+            self.assertEqual(list(root.glob("mapdump_OWNER_CTL*")), [])
+            self.assertEqual(list(root.glob("mapdump_START*")), [])
+            self.assertFalse((root / "mapdump_manifest_case.json").exists())
+            self.assertEqual(list(root.glob(".mapdump_*.raw.tmp")), [])
 
     def test_main_refuses_to_publish_an_invented_cgroup_array_value(self):
         """A refusal the kernel did not give is never written to disk.
@@ -913,8 +982,11 @@ class TaskStorageReaderTests(unittest.TestCase):
         ]
 
         def fake_json(args, **_kwargs):
-            if args[2:4] == ["map", "show"]:
-                return [next(dict(row) for row in inventory if row["id"] == int(args[-1]))]
+            self.assertEqual(args[2:4], ["map", "show"])
+            return [next(dict(row) for row in inventory if row["id"] == int(args[-1]))]
+
+        def fake_dump(args, _sink, **_kwargs):
+            self.assertEqual(args[2:], ["map", "dump", "id", "99"])
             return []
 
         for case, cells in (
@@ -933,6 +1005,7 @@ class TaskStorageReaderTests(unittest.TestCase):
                 with mock.patch.object(dumper, "map_ids_from_fdinfo", return_value=[96, 99]), \
                         mock.patch.object(dumper.glob, "glob", return_value=[]), \
                         mock.patch.object(dumper, "run_json", side_effect=fake_json), \
+                        mock.patch.object(dumper, "run_json_to_file", side_effect=fake_dump), \
                         mock.patch.object(dumper, "probe_refused_lookup", return_value=cells), \
                         mock.patch.object(sys, "argv", argv):
                     with self.assertRaisesRegex(RuntimeError, "stopped map refusal"):
@@ -970,23 +1043,30 @@ class TaskStorageReaderTests(unittest.TestCase):
                         dumper.main()
                 self.assertFalse((root / "mapdump_manifest_case.json").exists())
 
-    def test_raw_dump_normalization_rejects_formatted_only_and_preserves_percpu(self):
+    def test_raw_dump_normalization_refuses_formatted_and_preserves_percpu(self):
         dumper = load_dumper()
         metadata = {"id": 7, "name": "COUNTERS", "type": "percpu_array",
                     "oracle": "dump", "bytes_key": 4, "bytes_value": 8,
                     "max_entries": 1, "map_flags": 0}
         cell = {"key": ["0x00"] * 4,
                 "values": [{"cpu": 0, "value": ["0x01"] * 8},
-                           {"cpu": 1, "value": ["0x02"] * 8}],
-                "formatted": {"key": 0, "values": [1, 2]}}
+                           {"cpu": 1, "value": ["0x02"] * 8}]}
         normalized = dumper.normalize_map_dump([cell], metadata, possible_cpus=(0, 1))
         self.assertEqual(normalized, [{"key": cell["key"], "values": cell["values"]}])
         reversed_cell = {**cell, "values": list(reversed(cell["values"]))}
         self.assertEqual(dumper.normalize_map_dump(
             [reversed_cell], metadata, possible_cpus=(0, 1)), normalized)
+        # "formatted" is foreign output (owned maps carry no BTF): any cell
+        # carrying it refuses, whatever else it holds. Refusal here is what
+        # keeps the geometry bound — which has no formatted term — complete.
+        for formatted in ({"key": 0, "values": [1, 2]}, {}, {"x": "y" * 8192}):
+            with self.subTest(formatted=str(formatted)[:24]):
+                with self.assertRaisesRegex(RuntimeError, "formatted BTF output"):
+                    dumper.normalize_map_dump(
+                        [{**cell, "formatted": formatted}], metadata,
+                        possible_cpus=(0, 1))
         mutations = [
-            {"key": cell["key"], "formatted": {}},
-            {**cell, "formatted": []},
+            {"key": cell["key"]},
             {**cell, "value": ["0x00"] * 8},
             {**cell, "values": [cell["values"][0], dict(cell["values"][0])]},
             {**cell, "values": [{"cpu": 0, "value": ["0x01"] * 7}]},
@@ -998,7 +1078,7 @@ class TaskStorageReaderTests(unittest.TestCase):
                     dumper.normalize_map_dump([mutation], metadata, possible_cpus=(0, 1))
         control = {"id": 8, "name": "OWNER_CTL", "type": "array", "oracle": "dump",
                    "bytes_key": 4, "bytes_value": 56, "max_entries": 1, "map_flags": 0}
-        with self.assertRaisesRegex(RuntimeError, "raw map dump"):
+        with self.assertRaisesRegex(RuntimeError, "formatted BTF output"):
             dumper.normalize_map_dump([{"formatted": {"key": 0, "value": {}}}], control)
         for invalid_byte in (True, -1, 256):
             with self.subTest(invalid_byte=invalid_byte):
@@ -1064,16 +1144,133 @@ class TaskStorageReaderTests(unittest.TestCase):
             unrelated.terminate()
             unrelated.wait()
         for timeout, maximum in ((0, 1024), (float("inf"), 1024), (1, 0),
-                                 (1, dumper.JSON_OUTPUT_SANITY_MAX_BYTES + 1)):
+                                 (1, -5), (1, 1 << 63), (1, True)):
             with self.subTest(timeout=timeout, maximum=maximum):
                 with self.assertRaisesRegex(RuntimeError, "invalid bounds"):
                     dumper.run_json([sys.executable, "-c", "print('[]')"],
                                     timeout_seconds=timeout, max_bytes=maximum)
-        # Geometry-derived map bounds legitimately exceed the old flat
-        # ceiling; the sanity cap only stops unbounded callers.
-        dumper.run_json([sys.executable, "-c", "print('[]')"],
-                        timeout_seconds=1,
-                        max_bytes=dumper.JSON_OUTPUT_MAX_BYTES + 1)
+        # The caller's bound is the only limit: no default, no ceiling.
+        # A geometry bound past the old 1 GiB flat cap is accepted, and a
+        # missing bound is a TypeError, not a silent flat default.
+        huge = dumper.map_dump_json_bound(
+            {"type": "hash", "bytes_key": 1 << 16, "bytes_value": 1 << 16,
+             "max_entries": (1 << 32) - 1, "oracle": "dump"}, 1)
+        self.assertGreater(huge, 1 << 30)
+        self.assertEqual(
+            dumper.run_json([sys.executable, "-c", "print('[]')"],
+                            timeout_seconds=1, max_bytes=huge), [])
+        with self.assertRaises(TypeError):
+            dumper.run_json([sys.executable, "-c", "print('[]')"],
+                            timeout_seconds=1)
+
+    def test_json_to_file_streams_byte_exact_chunks(self):
+        dumper = load_dumper()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            payload = b"[" + b",".join(b'{"k":%d}' % index for index in range(20000)) + b"]"
+            self.assertGreater(len(payload), 65536)
+            feed = root / "feed.json"
+            feed.write_bytes(payload)
+            sink = root / "streamed.json"
+            parsed = dumper.run_json_to_file(
+                [sys.executable, "-c",
+                 "import sys; "
+                 f"data = open({str(feed)!r}, 'rb').read(); "
+                 "out = sys.stdout.buffer; "
+                 "[out.write(data[offset:offset + 7000]) "
+                 "for offset in range(0, len(data), 7000)]"],
+                sink, require_list=True, timeout_seconds=5, max_bytes=len(payload))
+            self.assertEqual(parsed, [{"k": index} for index in range(20000)])
+            self.assertEqual(sink.read_bytes(), payload)
+
+    def test_json_to_file_enforces_the_bound_midstream_and_unlinks_partial(self):
+        dumper = load_dumper()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sink = root / "partial.json"
+            with self.assertRaises(dumper.OutputBoundExceeded):
+                dumper.run_json_to_file(
+                    [sys.executable, "-c", "print('x' * 100000)"],
+                    sink, timeout_seconds=5, max_bytes=1024)
+            self.assertFalse(sink.exists())
+
+    def test_json_to_file_refuses_a_changed_sink(self):
+        dumper = load_dumper()
+        with tempfile.TemporaryDirectory() as directory:
+            sink = Path(directory) / "swapped.json"
+            sink.write_bytes(b"[1, 2]")
+            with mock.patch.object(dumper, "_run_bounded_bytes",
+                                   return_value=(0, 7, b"")):
+                with self.assertRaisesRegex(RuntimeError, "changed its sink file"):
+                    dumper.run_json_to_file(
+                        ["true"], sink, timeout_seconds=1, max_bytes=1024)
+
+    def test_map_show_bound_fits_a_maximal_row(self):
+        dumper = load_dumper()
+        row = [{"id": (1 << 32) - 1, "type": "percpu_array",
+                "name": "A" * 15, "flags": (1 << 32) - 1,
+                "bytes_key": (1 << 32) - 1, "bytes_value": (1 << 32) - 1,
+                "max_entries": (1 << 32) - 1,
+                "map_flags": (1 << 32) - 1,
+                "extra_future_field": "x" * 512}]
+        document = (json.dumps(row) + "\n").encode()
+        self.assertLessEqual(len(document), dumper._MAP_SHOW_JSON_BOUND)
+        self.assertEqual(dumper._MAP_SHOW_JSON_BOUND, 4096)
+
+    def test_dump_one_map_passes_its_exact_geometry_bound(self):
+        dumper = load_dumper()
+        item = {"id": 7, "name": "COUNTERS", "type": "percpu_array",
+                "oracle": "dump", "bytes_key": 4, "bytes_value": 8,
+                "max_entries": 1, "map_flags": 0}
+        calls = []
+
+        def acquire(args, sink, require_list=False, map_identity=None, **kwargs):
+            calls.append((list(args), Path(sink).name, kwargs["max_bytes"]))
+            self.assertTrue(Path(sink).parent.is_dir())
+            return [{"key": ["0x00"] * 4,
+                     "values": [{"cpu": 0, "value": ["0x01"] * 8},
+                                {"cpu": 1, "value": ["0x02"] * 8}]}]
+
+        with tempfile.TemporaryDirectory() as directory:
+            entries = dumper.dump_one_map(
+                item, Path(directory), possible_cpus=(0, 1), acquire=acquire)
+            self.assertEqual(len(entries), 1)
+            self.assertEqual(list(Path(directory).glob(".mapdump_*.raw.tmp")), [])
+        expected = dumper.map_dump_json_bound(item, 2)
+        self.assertEqual(calls, [
+            (["bpftool", "-j", "map", "dump", "id", "7"],
+             ".mapdump_COUNTERS.raw.tmp", expected)])
+        with self.assertRaisesRegex(RuntimeError, "possible-CPU set"):
+            dumper.dump_one_map(item, Path(directory), possible_cpus=None,
+                                acquire=acquire)
+
+    def test_poll_start_entries_passes_the_exact_bound_and_times_out(self):
+        dumper = load_dumper()
+        start = {"id": 99, "name": "START", "type": "hash",
+                 "oracle": "dump", "bytes_key": 8, "bytes_value": 288,
+                 "max_entries": 16384, "map_flags": 0}
+        calls = []
+
+        def acquire(args, sink, **kwargs):
+            calls.append(kwargs["max_bytes"])
+            return [{"key": ["0x%02x" % index] + ["0x00"] * 7,
+                     "value": ["0x00"] * 288}
+                    for index in range(len(calls))]
+
+        with tempfile.TemporaryDirectory() as directory:
+            entries = dumper.poll_start_entries(
+                start, Path(directory), min_start=2, acquire=acquire,
+                sleep=lambda _seconds: None)
+            self.assertEqual(len(entries), 2)
+        expected = dumper.map_dump_json_bound(start, 1)
+        self.assertEqual(calls, [expected, expected])
+        with tempfile.TemporaryDirectory() as directory:
+            monotonic = iter([0.0, 100.0])
+            with self.assertRaisesRegex(RuntimeError, "never reached 5"):
+                dumper.poll_start_entries(
+                    start, Path(directory), min_start=5, acquire=acquire,
+                    sleep=lambda _seconds: None,
+                    monotonic=lambda: next(monotonic))
 
     def test_json_acquisition_deadline_includes_exit_after_pipe_eof(self):
         dumper = load_dumper()
@@ -1562,7 +1759,8 @@ class TaskStorageReaderTests(unittest.TestCase):
                     with mock.patch.object(dumper.subprocess, "Popen", side_effect=AssertionError(
                             "spawned with unsupported child wait ownership")):
                         with self.assertRaisesRegex(RuntimeError, "SIGCHLD"):
-                            dumper.run_json([sys.executable, "-c", "print('[]')"])
+                            dumper.run_json([sys.executable, "-c", "print('[]')"],
+                                            timeout_seconds=1, max_bytes=1024)
                 finally:
                     signal.signal(signal.SIGCHLD, previous)
 
@@ -1652,7 +1850,8 @@ class TaskStorageReaderTests(unittest.TestCase):
             with mock.patch.object(dumper.subprocess, "Popen", side_effect=AssertionError(
                     "spawned with concurrent thread")):
                 with self.assertRaisesRegex(RuntimeError, "one main thread"):
-                    dumper.run_json([sys.executable, "-c", "print('[]')"])
+                    dumper.run_json([sys.executable, "-c", "print('[]')"],
+                                    timeout_seconds=1, max_bytes=1024)
         finally:
             release.set()
             worker.join(timeout=1)

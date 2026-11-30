@@ -14700,7 +14700,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "text-row rendering incl refusals",
     },
-    // docs/usage.md:1869-1898 [para]
+    // docs/usage.md:1892-1928 [para]
     KeyopsUnitRow {
         id: "u-providerinfo#u00",
         class: "Q",
@@ -14711,7 +14711,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 0,
         parts: &[
-            "`--provider-info` (standalone, off by default) additionally captures provider, token and mechanism facts from observed application `C_GetInfo`, `C_GetTokenInfo` and `C_GetMechanismInfo` calls. It needs `--capture auto` or `native` and the full feature build (the minimal build omits info capture), and refuses under `--capture scan`; it needs no other flag, so info appears in default inventory as well as under `--key-operations`, and identically with `--key-sizes` on or off. Observation needs the native lane: an `auto` run that stays scan-only acquires no facts. Output follows the observed content: a module renders its concise provider line and per-module `provider_info` record only with completed, usable `C_GetInfo` evidence (token or mechanism facts alone add no provider line), and `--json` gains the optional top-level `provider_observations` section only when token rows, mechanism rows or provider-information gaps exist; `-v` adds per-slot token and per-mechanism limit lines for the rows present. CBOM projects available manufacturer and library version onto `library` components, token rows onto `device` components and mechanism limits onto `algorithm` components (see the [CBOM export](cbom-export.md#provider-token-and-mechanism-info-task-7-v1-only) mapping); provider-information gaps have no CBOM projection. Without the flag, `provider_observations` stays absent and info functions remain plain usage endpoints. Token serials and labels, session counts, memory sizes and clock readings are never captured. Inventory needs a clean uretprobe-hazard safety assessment: on an affected or unproven kernel, or when the assessment cannot be completed, info return probes stay detached — the affected endpoints keep usage entries only and count the `info_return_refused_hazard` gap. Inventory does not accept the `--allow-uretprobe-on-confined-target` override.",
+            "`--provider-info` (standalone, off by default) additionally captures provider, token and mechanism facts from observed application `C_GetInfo`, `C_GetTokenInfo` and `C_GetMechanismInfo` calls. It needs `--capture auto` or `native` and the full feature build (the minimal build omits info capture), and refuses under `--capture scan`; it needs no other flag, so info appears in default inventory as well as under `--key-operations`, and identically with `--key-sizes` on or off. Observation needs the native lane: an `auto` run that stays scan-only acquires no facts. Output follows the observed content: a module renders its concise provider line and per-module `provider_info` record only with completed, usable `C_GetInfo` evidence (token or mechanism facts alone add no provider line), and `--json` gains the optional top-level `provider_observations` section only when token rows, mechanism rows or provider-information gaps exist; `-v` adds per-slot token and per-mechanism limit lines for the rows present. CBOM projects available manufacturer and library version onto `library` components, token rows onto `device` components and mechanism limits onto `algorithm` components (see the [CBOM export](cbom-export.md#provider-token-and-mechanism-info-task-7-v1-only) mapping); provider-information gaps have no CBOM projection. Without the flag, `provider_observations` stays absent and info functions remain plain usage endpoints. Token serials and labels, session counts, memory sizes and clock readings are never captured. Inventory needs a clean uretprobe-hazard safety assessment: on an affected or unproven kernel, or when the assessment cannot be completed, info return probes stay detached — the affected endpoints keep usage entries only and count the `info_return_refused_hazard` gap. Inventory does not accept the `--allow-uretprobe-on-confined-target` override. Startup failure of the INFO lane degrades the same way: when the INFO programs refuse to load or the INFO ring refuses to open, every info endpoint keeps its usage entry, usage capture continues, and the stop discloses one named `provider info` gap carrying the cause and the run-total downgraded endpoints. Without `--provider-info` the INFO programs never load and the INFO ring never opens.",
         ],
         evidence: "provider-info capture claims",
     },
@@ -26861,6 +26861,7 @@ fn script_dirs() -> Vec<String> {
         [
             "ci",
             "demo",
+            "dev",
             "fixtures",
             "matrix",
             "native",
@@ -26887,6 +26888,7 @@ fn every_admitted_script_directory_is_scanned() {
             "scripts",
             "scripts/ci",
             "scripts/demo",
+            "scripts/dev",
             "scripts/matrix",
             "scripts/native",
             "scripts/provider-matrix"

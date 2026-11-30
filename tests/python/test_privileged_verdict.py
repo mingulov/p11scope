@@ -2759,6 +2759,94 @@ class PrivilegedVerdictTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("does not match", result.stderr)
 
+    # -- fresh outdir and overlap --
+
+    def test_fresh_outdir_creates_a_missing_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            target = temp / "campaign-out"
+            result = run_verdict("ensure-fresh-outdir", "--path", str(target))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(target.is_dir())
+
+    def test_fresh_outdir_adopts_an_empty_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            target = temp / "campaign-out"
+            target.mkdir()
+            result = run_verdict("ensure-fresh-outdir", "--path", str(target))
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_fresh_outdir_refuses_a_nonempty_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            target = temp / "campaign-out"
+            target.mkdir()
+            (target / "results.txt").write_text("stale", encoding="utf-8")
+            result = run_verdict("ensure-fresh-outdir", "--path", str(target))
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("exists and is not empty", result.stderr)
+
+    def test_fresh_outdir_refuses_a_non_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            target = temp / "campaign-out"
+            target.write_text("stale", encoding="utf-8")
+            result = run_verdict("ensure-fresh-outdir", "--path", str(target))
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("not a directory", result.stderr)
+
+    def test_overlap_refuses_an_input_inside_the_outdir(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            outdir = temp / "out"
+            outdir.mkdir()
+            inside = outdir / "prebuilt"
+            inside.mkdir()
+            result = run_verdict(
+                "refuse-input-overlap",
+                "--outdir",
+                str(outdir),
+                "--input",
+                str(inside),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("overlaps the output directory", result.stderr)
+            self.assertIn("prebuilt", result.stderr)
+
+    def test_overlap_refuses_the_outdir_itself(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            outdir = temp / "out"
+            outdir.mkdir()
+            result = run_verdict(
+                "refuse-input-overlap",
+                "--outdir",
+                str(outdir),
+                "--input",
+                str(outdir),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("overlaps the output directory", result.stderr)
+
+    def test_overlap_accepts_disjoint_inputs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            outdir = temp / "out"
+            outdir.mkdir()
+            outside = temp / "tools"
+            outside.mkdir()
+            result = run_verdict(
+                "refuse-input-overlap",
+                "--outdir",
+                str(outdir),
+                "--input",
+                str(outside),
+                "--input",
+                "",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     # -- end to end --
 
     def test_end_to_end_list_mode_verifies_a_fixture_binary(self):

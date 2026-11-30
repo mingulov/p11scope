@@ -142,8 +142,76 @@
 set -uo pipefail
 
 PROG=${0##*/}
-REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd) || { echo "$PROG: refused: cannot resolve repository root" >&2; exit 2; }
+root_arg=${BASH_SOURCE[0]:-$0}
+case $root_arg in */*) root_arg=${root_arg%/*} ;; *) root_arg=. ;; esac
+REPO_ROOT=$(cd "$root_arg/.." && pwd) || { echo "$PROG: refused: cannot resolve repository root" >&2; exit 2; }
 JOINT_VERDICT=$REPO_ROOT/scripts/ci/joint_stop_verdict.py
+VERDICT_MOD=$REPO_ROOT/scripts/privileged_verdict.py
+
+# Record-then-judge: bash runs a tool and writes its raw stdout, stderr
+# and status to files, then scripts/privileged_verdict.py judges those
+# files and decides. Bash never inspects a record's contents: relaying
+# the module's typed decision (mod_rc, mod_decision, mod_reason) is the
+# only verdict-adjacent branching allowed here.
+record_tool() {
+    local out=$1 err=$2 status_path=$3 tool_rc=0
+    shift 3
+    "$@" >"$out" 2>"$err" || tool_rc=$?
+    printf '%s\n' "$tool_rc" >"$status_path" || {
+        echo "$PROG: refused: cannot record a tool status" >&2; exit 2; }
+}
+
+# Merged-output variant for tools whose stderr belongs in the log
+# (a cell binary): stdout and stderr share one file, as before.
+record_tool_merged() {
+    local log=$1 status_path=$2 tool_rc=0
+    shift 2
+    "$@" >"$log" 2>&1 || tool_rc=$?
+    printf '%s\n' "$tool_rc" >"$status_path" || {
+        echo "$PROG: refused: cannot record a tool status" >&2; exit 2; }
+}
+
+# Read the judge's reason file into mod_reason. An unreadable or empty
+# reason refuses: callers treat an empty reason as "no skip", which
+# must never come from a failed read.
+read_mod_reason() {
+    mod_reason=$(cat "$mod_reason_file") || {
+        echo "$PROG: refused: cannot read verdict reason" >&2; exit 2; }
+    [ -n "$mod_reason" ] || {
+        echo "$PROG: refused: empty verdict reason" >&2; exit 2; }
+}
+
+# Render one runtime SKIP through the judge: prints the line, records
+# the typed verdict and counts it. Exits with the judge's code when
+# the render itself fails.
+skip_cell() {
+    local mod_rc=0
+    python3 -I "$VERDICT_MOD" render-cell-skip \
+        --name "$1" --reason "$2" \
+        --counters "$verdict_counters" --verdicts "$TYPED_VERDICTS" \
+        --tee "$results" || mod_rc=$?
+    if [ "$mod_rc" -ne 0 ]; then
+        exit "$mod_rc"
+    fi
+}
+
+# Serialize the curated arrays for one module judgment, verbatim: an
+# empty or whitespace-only member must reach the judge, never vanish
+# in shell formatting (an empty array writes an empty file).
+write_verdict_arrays() {
+    local dir=$1
+    print_array_or_nothing DEFAULT_TESTS >"$dir/DEFAULT_TESTS.txt" || return 1
+    print_array_or_nothing ALTERNATIVE_TESTS >"$dir/ALTERNATIVE_TESTS.txt" || return 1
+    print_array_or_nothing LONG_TESTS >"$dir/LONG_TESTS.txt" || return 1
+    print_array_or_nothing BTRFS_TESTS >"$dir/BTRFS_TESTS.txt" || return 1
+    print_array_or_nothing OVERLAY_TESTS >"$dir/OVERLAY_TESTS.txt" || return 1
+    print_array_or_nothing EXPECTED_FAILURE_TESTS >"$dir/EXPECTED_FAILURE_TESTS.txt" || return 1
+    print_array_or_nothing KNOWN_FAILING_TYPED_TESTS >"$dir/KNOWN_FAILING_TYPED_TESTS.txt" || return 1
+    print_array_or_nothing SKIP_TESTS >"$dir/SKIP_TESTS.txt" || return 1
+    print_array_or_nothing WIDE_ONLY_TESTS >"$dir/WIDE_ONLY_TESTS.txt" || return 1
+    print_array_or_nothing PRIVATE_IMAGE_PROOF_NAMES >"$dir/PRIVATE_IMAGE_PROOF_NAMES.txt" || return 1
+    print_array_or_nothing WIDE_DETAILED_2112_TESTS >"$dir/WIDE_DETAILED_2112_TESTS.txt" || return 1
+}
 
 # Fail closed by construction when executed: any unexpected command
 # failure prints one typed refusal line and exits 2. Exit taxonomy:
@@ -1142,6 +1210,26 @@ XFAIL_OWNERS=(
 KNOWN_FAILING_TYPED_TESTS=(
 )
 
+# Exactly these private cells are cfg'd out together in an ordinary
+# libtest: the curation judge tolerates their joint absence, never a
+# partial list, and requires all fourteen as static SKIPs.
+PRIVATE_IMAGE_PROOF_NAMES=(
+attach::image_bank_proof::tests::privileged_image_bank_verifier_stats
+attach::image_bank_proof::tests::privileged_image_bank_exhaustion_262144_then_quota
+attach::image_bank_proof::tests::privileged_image_bank_cut_262145th_leader_in_b
+attach::image_bank_proof::tests::privileged_image_bank_concurrent_cut_counts_once
+attach::image_bank_proof::tests::privileged_image_bank_held_return_across_cut
+attach::image_bank_proof::tests::privileged_image_bank_late_incarnation_refused
+attach::image_bank_proof::tests::privileged_image_bank_failure_modes_refuse_and_balance
+attach::image_bank_proof::tests::privileged_image_bank_fork_burn_sentinel
+attach::image_bank_proof::tests::privileged_image_bank_second_rollover
+attach::image_bank_proof::tests::privileged_image_bank_omitted_route_refuses
+attach::image_bank_proof::tests::privileged_image_bank_exec_query_span_cut
+attach::image_bank_proof::tests::privileged_image_bank_attach_cookie_through_dispatcher
+attach::image_bank_proof::tests::privileged_image_bank_inflight_cut_counts_once
+attach::image_bank_proof::tests::privileged_image_bank_per_call_overhead
+)
+
 # Wide-Detailed campaign: empty since v0.7.0 made 2,112 slots the default
 # profile — the nine load-proof cells run in the default campaign now.
 # Kept (with the --wide-detailed-2112 no-op alias) for one release.
@@ -1295,91 +1383,24 @@ running anything.
 EOF
 }
 
-# Print the binary's ignored-test full paths in listed order, keeping
-# duplicates, so exact-count checks can spot duplicated listings.
-binary_ignored_list_raw() {
-    "$1" --list --ignored --format terse 2>/dev/null \
-        | sed -e 's/:[[:space:]]*test$//' -e '/^[[:space:]]*$/d'
-}
-
-# Print the binary's ignored-test full paths, sorted unique, one per line.
-# The C locale keeps this order byte-exact so comm below (same locale)
-# compares what sort produced on every host.
-binary_ignored_list() {
-    binary_ignored_list_raw "$1" | LC_ALL=C sort -u
-}
-
-# Typed exact-line probe over an already validated listing file: 0
-# when the exact line is present, 1 when proven absent, 2 when the
-# search itself failed. Callers must refuse 2 loudly: a failed search
-# is not evidence of absence. (grep reads a regular file here, so -q
-# is safe.)
-file_has_exact_line() {
-    if grep -qxF -- "$2" "$1"; then
-        return 0
-    elif [ "$?" -eq 1 ]; then
-        return 1
-    else
-        return 2
-    fi
-}
-
-# Strict decimal parser: the single choke point for numbers read from
-# tools. Prints the value, or refuses with rc 2 on anything else, so a
-# malformed count can never reach an integer test (where an empty value
-# would mis-evaluate instead of failing).
-parse_decimal() {
-    case $1 in
-        ''|*[!0-9]*) echo "$PROG: refused: non-decimal $2: [$1]" >&2; return 2 ;;
-        *) printf '%s\n' "$1" ;;
-    esac
-}
-
-# Typed exact-count probe over a listing: prints the decimal count of
-# exact-line matches; rc 0 with a count, rc 2 when the search itself
-# failed or printed a malformed count. Callers must refuse 2 loudly
-# and compare the count: a failed search proves no count, and an empty
-# count must never read as a pass.
-file_count_exact_lines() {
-    local count grep_rc=0
-    count=$(grep -cxF -- "$2" "$1") || grep_rc=$?
-    case $grep_rc in
-        0) parse_decimal "$count" "match count" || return 2 ;;
-        1) printf '0\n' ;;
-        *) return 2 ;;
-    esac
-}
-
 # Typed membership probe over the binary's ignored set: 0 when the
 # exact full path is present, 1 when proven absent, 2 when the listing
-# itself failed. Callers must refuse 2 loudly: a failed probe is not
-# evidence of absence. The listing goes through a temp file (never a
-# pipe into grep) so a producer failure cannot collapse into grep's
-# ordinary not-found status; grep reads a regular file here, so -q
-# cannot SIGPIPE a producer the way the old pipeline form could.
+# itself failed. Records one fresh listing and relays the judge.
 binary_has_ignored() {
-    local probe_list probe_detail probe_rc
-    probe_list=$(mktemp) || {
+    local mod_records mod_rc=0
+    mod_records=$(mktemp -d) || {
         echo "$PROG: membership probe failed for $2: cannot create temp file" >&2
         return 2
     }
-    if ! binary_ignored_list "$1" >"$probe_list" 2>"$probe_list.err"; then
-        probe_detail=$(cat "$probe_list.err" 2>/dev/null)
-        echo "$PROG: membership probe failed for $2: cannot list ignored tests${probe_detail:+: $probe_detail}" >&2
-        rm -f "$probe_list" "$probe_list.err"
-        return 2
-    fi
-    rm -f "$probe_list.err"
-    if grep -qxF -- "$2" "$probe_list"; then
-        probe_rc=0
-    elif [ "$?" -eq 1 ]; then
-        probe_rc=1
-    else
-        echo "$PROG: membership probe failed for $2: cannot search the listing" >&2
-        probe_rc=2
-    fi
-    rm -f "$probe_list"
-    return "$probe_rc"
+    record_tool "$mod_records/terse.stdout" "$mod_records/terse.stderr" \
+        "$mod_records/terse.status" "$1" --list --ignored --format terse
+    python3 -I "$VERDICT_MOD" probe-membership \
+        --terse-stdout "$mod_records/terse.stdout" \
+        --terse-stderr "$mod_records/terse.stderr" \
+        --terse-rc "$mod_records/terse.status" \
+        --tool "$1" --member "$2" || mod_rc=$?
+    rm -rf "$mod_records"
+    return "$mod_rc"
 }
 
 # Branch recording: a dual-outcome cell prints one
@@ -1390,22 +1411,18 @@ binary_has_ignored() {
 # branch line. The last branch line wins; a value outside the token
 # charset is recorded as INVALID, never silently dropped.
 cell_branch_suffix() {
-    local line name
-    line=$(command grep -F 'P11SCOPE_CELL_BRANCH=' "$1" | tail -n 1 || true)
-    [ -n "$line" ] || return 0
-    name=${line##*P11SCOPE_CELL_BRANCH=}
-    case $name in
-        ''|*[!A-Za-z0-9_.-]*|[.-]*) printf ' branch=INVALID' ;;
-        *) printf ' branch=%s' "$name" ;;
-    esac
+    local mod_rc=0
+    python3 -I "$VERDICT_MOD" cell-suffix --log "$1" || mod_rc=$?
+    return "$mod_rc"
 }
 
 # Expected-failure gate: true when the cell log contains the cell's
 # named-failure signature (fixed string). An empty signature never
-# matches: `grep -F ''` matches every line, so an empty pin would make
-# the XFAIL vacuous.
+# matches, so an empty pin cannot make the XFAIL vacuous.
 xfail_log_matches() {
-    [ -n "$1" ] && command grep -qF -- "$1" "$2" || return 1
+    local mod_rc=0
+    python3 -I "$VERDICT_MOD" match-xfail --log "$2" --sig "$1" || mod_rc=$?
+    return "$mod_rc"
 }
 
 # De-duplicate a selection array in place, keeping the first curated
@@ -1456,258 +1473,72 @@ print_array_or_nothing() {
     fi
 }
 
-# Refuse an explicitly empty element in the named curated array. An
-# empty member is malformed curation: it would sort as an empty line
-# and vanish from the set comparison instead of drifting.
-refuse_empty_members_in() {
-    local -n _names=$1
-    local _member
-    if [ "${#_names[@]}" -eq 0 ]; then
-        return 0
-    fi
-    for _member in "${_names[@]}"; do
-        if [ -z "$_member" ]; then
-            echo "$PROG: curation refused: empty member in $1" >&2
-            return 1
-        fi
-    done
-}
-
-# Refuse an explicitly empty element in any curated array, checked
-# before any comparison input is built so malformed curation can never
-# read as an exact cover.
-refuse_empty_curated_members() {
-    local _array
-    for _array in DEFAULT_TESTS ALTERNATIVE_TESTS LONG_TESTS BTRFS_TESTS \
-        OVERLAY_TESTS EXPECTED_FAILURE_TESTS KNOWN_FAILING_TYPED_TESTS SKIP_TESTS; do
-        refuse_empty_members_in "$_array" || return 1
-    done
-}
-
-# Compare curation against the binary. Prints drift details to stderr and
-# returns 1 on any mismatch, so new tests cannot be silently dropped.
-# Exactly these private cells are cfg'd out together in an ordinary libtest.
-# This is not a generic prefix exemption: unknown or partial proof lists fail.
-private_image_proof_name() {
-    local prefix=attach::image_bank_proof::tests::privileged_image_bank_
-    case $1 in "$prefix"*) ;; *) return 1 ;; esac
-    case ${1#"$prefix"} in
-        verifier_stats|exhaustion_262144_then_quota|cut_262145th_leader_in_b|\
-        concurrent_cut_counts_once|held_return_across_cut|late_incarnation_refused|\
-        failure_modes_refuse_and_balance|fork_burn_sentinel|second_rollover|\
-        omitted_route_refuses|exec_query_span_cut|attach_cookie_through_dispatcher|\
-        inflight_cut_counts_once|per_call_overhead) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
+# Compare curation against the binary. Records one listing plus the
+# serialized curated arrays and relays the judge; prints drift details
+# and returns 1 on any mismatch, so new tests cannot be silently
+# dropped. $2 selects the binary profile ("default" or "full512");
+# $3 selects the verify label the judge prints on success.
 check_curation() {
     check_skip_alignment || return 1
-    refuse_empty_curated_members || return 1
-    # $2 selects the binary profile: empty for the default (wide) exact
-    # cover, "full512" for a FULL-512 binary (the wide-only members must
-    # be absent instead of present; everything else stays exact).
-    local bin=$1 flavor=${2:-} workdir bin_list cur_list missing_bin missing_cur proof_present=0 name
-    local -A proof_curated=()
-    for name in "${SKIP_TESTS[@]}"; do
-        if private_image_proof_name "$name"; then proof_curated["$name"]=1; fi
-    done
-    local -A wide_only=()
-    for name in "${WIDE_ONLY_TESTS[@]}"; do wide_only["$name"]=1; done
+    local bin=$1 flavor=${2:-default} verify=${3:-none} workdir mod_rc=0
     workdir=$(mktemp -d) || { echo "$PROG: cannot create temp dir" >&2; return 1; }
-    bin_list=$workdir/bin.txt
-    cur_list=$workdir/cur.txt
-    local comm_rc=0 comm_err=
-    if ! binary_ignored_list "$bin" >"$bin_list"; then
-        echo "$PROG: curation comparison refused: cannot list ignored tests in $bin" >&2
+    record_tool "$workdir/terse.stdout" "$workdir/terse.stderr" \
+        "$workdir/terse.status" "$bin" --list --ignored --format terse
+    write_verdict_arrays "$workdir" || {
+        echo "$PROG: curation comparison refused: cannot serialize the curated list" >&2
         rm -rf "$workdir"
         return 1
-    fi
-    if grep -q '^attach::image_bank_proof::tests::privileged_image_bank_' "$bin_list"; then
-        proof_present=1
-    elif [ "$?" -ne 1 ]; then
-        echo "$PROG: cannot inspect private proof membership in $bin" >&2
-        rm -rf "$workdir"
-        return 1
-    fi
-    # Every curated array prints through the empty-aware helper: a bare
-    # `printf '%s\n'` with no arguments would emit one phantom empty line
-    # for an empty array, and no blank-stripping stage may silently drop
-    # a malformed whitespace-only member either. Both sorts and both comm
-    # calls share the C locale so the comparison is exact on every host
-    # and comm implementation. Every producer and comparator status is
-    # checked: a failed comparison proves nothing, so its empty output
-    # must refuse loudly instead of reading as "no drift".
-    if ! {
-        print_array_or_nothing DEFAULT_TESTS
-        print_array_or_nothing ALTERNATIVE_TESTS
-        print_array_or_nothing LONG_TESTS
-        print_array_or_nothing BTRFS_TESTS
-        print_array_or_nothing OVERLAY_TESTS
-        print_array_or_nothing EXPECTED_FAILURE_TESTS
-        print_array_or_nothing KNOWN_FAILING_TYPED_TESTS
-        print_array_or_nothing SKIP_TESTS
-    } | LC_ALL=C sort -u >"$cur_list"; then
-        echo "$PROG: curation comparison refused: cannot sort the curated list" >&2
-        rm -rf "$workdir"
-        return 1
-    fi
-    missing_bin=$(LC_ALL=C comm -13 "$bin_list" "$cur_list" 2>"$workdir/comm13.err") || comm_rc=$?
-    case $comm_rc in
-        0) ;;
-        *) comm_err=$(cat "$workdir/comm13.err")
-            echo "$PROG: curation comparison refused: comm -13 failed (rc=$comm_rc): $comm_err" >&2
-            rm -rf "$workdir"
-            return 1 ;;
-    esac
-    missing_cur=$(LC_ALL=C comm -23 "$bin_list" "$cur_list" 2>"$workdir/comm23.err") || comm_rc=$?
-    case $comm_rc in
-        0) ;;
-        *) comm_err=$(cat "$workdir/comm23.err")
-            echo "$PROG: curation comparison refused: comm -23 failed (rc=$comm_rc): $comm_err" >&2
-            rm -rf "$workdir"
-            return 1 ;;
-    esac
-    # Feature-alternative cardinality: exactly one member of the pair
-    # exists per binary, counted independently of whether the set diff
-    # is empty. With both members present neither lands in missing_bin,
-    # so gating this on a nonempty diff would verify the inconsistent
-    # pair. The curated-but-absent tolerance below reuses this count.
-    local alt_present=0 aname search_rc=0
-    for aname in "${ALTERNATIVE_TESTS[@]}"; do
-        search_rc=0
-        file_has_exact_line "$bin_list" "$aname" || search_rc=$?
-        case $search_rc in
-            0) alt_present=$((alt_present+1)) ;;
-            1) ;; # proven absent: not counted
-            *) echo "$PROG: curation refused: cannot count feature alternatives in $bin" >&2
-                rm -rf "$workdir"
-                return 1 ;;
-        esac
-    done
-    if [ "$alt_present" -ne 1 ]; then
-        echo "$PROG: curation refused: $alt_present of ${#ALTERNATIVE_TESTS[@]} feature alternatives present in $bin (need exactly 1)" >&2
-        rm -rf "$workdir"
-        return 1
-    fi
-    # Feature-alternative load gates: tolerate a curated-but-absent member
-    # only when exactly one of the pair is present in the binary. A removed
-    # or renamed member still fails: zero present keeps the absent member in
-    # missing_bin, and a renamed member lands in missing_cur, never tolerated.
-    if [ -n "$missing_bin" ]; then
-        local rest=
-        while IFS= read -r aname; do
-            [ -z "$aname" ] && continue
-            # Only the exact curated private group may be entirely absent.
-            # One present member disables this exception for all fourteen.
-            if [ "$proof_present" -eq 0 ] && [ -n "${proof_curated[$aname]+present}" ]; then
-                continue
-            fi
-            # FULL-512 binaries never carry the wide-only members; any
-            # other curated-but-absent member still fails below.
-            if [ "$flavor" = full512 ] && [ -n "${wide_only[$aname]+present}" ]; then
-                continue
-            fi
-            local is_alt=0 alt
-            for alt in "${ALTERNATIVE_TESTS[@]}"; do
-                [ "$aname" = "$alt" ] && is_alt=1
-            done
-            if [ "$is_alt" -eq 1 ] && [ "$alt_present" -eq 1 ]; then continue; fi
-            if [ -z "$rest" ]; then rest=$aname; else rest="$rest
-$aname"; fi
-        done <<<"$missing_bin"
-        missing_bin=$rest
-    fi
-    # A FULL-512 binary must lack every wide-only member: a present one
-    # means the flavor flag is grading the wrong binary (or a gate
-    # silently flipped), never a quieter pass.
-    local present_wide= search_rc=0
-    if [ "$flavor" = full512 ]; then
-        for name in "${WIDE_ONLY_TESTS[@]}"; do
-            search_rc=0
-            file_has_exact_line "$bin_list" "$name" || search_rc=$?
-            case $search_rc in
-                0) if [ -z "$present_wide" ]; then present_wide=$name; else present_wide="$present_wide
-$name"; fi ;;
-                1) ;; # proven absent: not recorded
-                *) echo "$PROG: curation refused: cannot verify wide-only absence for $name in $bin" >&2
-                    rm -rf "$workdir"
-                    return 1 ;;
-            esac
-        done
-    fi
+    }
+    python3 -I "$VERDICT_MOD" verify-curation \
+        --terse-stdout "$workdir/terse.stdout" \
+        --terse-stderr "$workdir/terse.stderr" \
+        --terse-rc "$workdir/terse.status" \
+        --verify-label "$verify" \
+        --tool "$bin" --flavor "$flavor" \
+        --array DEFAULT_TESTS="$workdir/DEFAULT_TESTS.txt" \
+        --array ALTERNATIVE_TESTS="$workdir/ALTERNATIVE_TESTS.txt" \
+        --array LONG_TESTS="$workdir/LONG_TESTS.txt" \
+        --array BTRFS_TESTS="$workdir/BTRFS_TESTS.txt" \
+        --array OVERLAY_TESTS="$workdir/OVERLAY_TESTS.txt" \
+        --array EXPECTED_FAILURE_TESTS="$workdir/EXPECTED_FAILURE_TESTS.txt" \
+        --array KNOWN_FAILING_TYPED_TESTS="$workdir/KNOWN_FAILING_TYPED_TESTS.txt" \
+        --array SKIP_TESTS="$workdir/SKIP_TESTS.txt" \
+        --proof-names "$workdir/PRIVATE_IMAGE_PROOF_NAMES.txt" \
+        --wide-only "$workdir/WIDE_ONLY_TESTS.txt" || mod_rc=$?
     rm -rf "$workdir"
-    if [ -n "$missing_bin" ] || [ -n "$missing_cur" ] || [ -n "$present_wide" ]; then
-        local -a names
-        {
-            echo "$PROG: curation drift against $bin"
-            [ -n "$missing_bin" ] && {
-                echo "curated but absent from the binary (renamed/removed?):"
-                mapfile -t names <<<"$missing_bin"
-                printf '  %s\n' "${names[@]}"
-            }
-            [ -n "$missing_cur" ] && {
-                echo "ignored in the binary but not curated (new test?):"
-                mapfile -t names <<<"$missing_cur"
-                printf '  %s\n' "${names[@]}"
-            }
-            [ -n "$present_wide" ] && {
-                echo "FULL-512 binary $bin unexpectedly contains wide-only cells (expected absent):"
-                mapfile -t names <<<"$present_wide"
-                printf '  %s\n' "${names[@]}"
-            }
-        } >&2
-        return 1
-    fi
-    if [ "${#proof_curated[@]}" -ne 14 ]; then
-        echo "$PROG: all 14 private image-proof names must remain static SKIPs" >&2
-        return 1
-    fi
-    if [ "$proof_present" -eq 0 ]; then
-        echo "$PROG: private image-bank proof group not built (0/14 present; no proof positive)"
-    fi
-    return 0
+    return "$mod_rc"
 }
 
-# Compare the wide-Detailed curation against the binary. Every member must
-# select exactly one ignored test; a default binary (or any binary missing
-# a member) is refused with the missing names, never run empty.
+# Compare the wide-Detailed curation against the binary. Records one
+# listing and relays the judge; every member must select exactly one
+# ignored test, counted over the raw listing so duplicated listings
+# cannot hide. A default binary (or any binary missing a member) is
+# refused with the missing names, never run empty.
 check_wide_curation() {
-    local bin=$1 bin_list name count missing=() multi=()
-    # Count the raw listing: a deduped list could never select more
-    # than one test per member, hiding duplicated listings.
-    if ! bin_list=$(binary_ignored_list_raw "$bin"); then
-        echo "$PROG: cannot list ignored tests in $bin" >&2
+    local bin=$1 verify=${2:-none} workdir mod_rc=0
+    workdir=$(mktemp -d) || { echo "$PROG: cannot create temp dir" >&2; return 1; }
+    record_tool "$workdir/terse.stdout" "$workdir/terse.stderr" \
+        "$workdir/terse.status" "$bin" --list --ignored --format terse
+    write_verdict_arrays "$workdir" || {
+        echo "$PROG: curation comparison refused: cannot serialize the curated list" >&2
+        rm -rf "$workdir"
         return 1
-    fi
-    for name in "${WIDE_DETAILED_2112_TESTS[@]}"; do
-        count=$(printf '%s\n' "$bin_list" | grep -cxF -- "$name" || true)
-        if [ "$count" -eq 0 ]; then
-            missing+=("$name")
-        elif [ "$count" -ne 1 ]; then
-            multi+=("$name")
-        fi
-    done
-    if [ "${#missing[@]}" -ne 0 ] || [ "${#multi[@]}" -ne 0 ]; then
-        {
-            echo "$PROG: wide-detailed-2112 curation refused against $bin"
-            if [ "${#missing[@]}" -ne 0 ]; then
-                echo "curated but absent from the binary (a --no-default-features build lacks these; rebuild with default features):"
-                printf '  %s\n' "${missing[@]}"
-            fi
-            if [ "${#multi[@]}" -ne 0 ]; then
-                echo "selected more than one test (duplicated listing?):"
-                printf '  %s\n' "${multi[@]}"
-            fi
-        } >&2
-        return 1
-    fi
-    return 0
+    }
+    python3 -I "$VERDICT_MOD" verify-wide-curation \
+        --terse-stdout "$workdir/terse.stdout" \
+        --terse-stderr "$workdir/terse.stderr" \
+        --terse-rc "$workdir/terse.status" \
+        --tool "$bin" \
+        --members "$workdir/WIDE_DETAILED_2112_TESTS.txt" \
+        --total "${#WIDE_DETAILED_2112_TESTS[@]}" \
+        --verify-label "$verify" || mod_rc=$?
+    rm -rf "$workdir"
+    return "$mod_rc"
 }
 
 # --list mode: curated lists plus a verification footer. Unprivileged-safe.
 list_mode() {
-    local bin name i wide=0 full512=0 probe_rc=0
+    local bin name i wide=0 full512=0 mod_rc=0
     if [ "${1:-}" = "--wide-detailed-2112" ]; then
         echo "$PROG: note: wide-detailed-2112 is the default profile since v0.7.0; the flag is ignored" >&2
         shift
@@ -1723,8 +1554,7 @@ list_mode() {
     if [ "$wide" -eq 1 ]; then
         echo "wide-detailed-2112 (${#WIDE_DETAILED_2112_TESTS[@]})"
         printf '%s\n' "${WIDE_DETAILED_2112_TESTS[@]}"
-        if check_wide_curation "$bin"; then
-            echo "verify: wide-detailed-2112 curation matches the binary (${#WIDE_DETAILED_2112_TESTS[@]} tests)"
+        if check_wide_curation "$bin" wide; then
             return 0
         fi
         return 1
@@ -1745,9 +1575,9 @@ list_mode() {
         default_all+=("$name")
     done
     for name in "${ALTERNATIVE_TESTS[@]}"; do
-        probe_rc=0
-        binary_has_ignored "$bin" "$name" || probe_rc=$?
-        case $probe_rc in
+        mod_rc=0
+        binary_has_ignored "$bin" "$name" || mod_rc=$?
+        case $mod_rc in
             0) default_all+=("$name") ;;
             1) ;; # proven absent: not listed
             *) echo "$PROG: --list refused: membership probe failed for $name" >&2
@@ -1792,30 +1622,12 @@ list_mode() {
         echo "${EXPECTED_FAILURE_TESTS[$i]} :: ${XFAIL_REASONS[$i]} [sig: ${XFAIL_SIGNATURES[$i]}] [owner: ${XFAIL_OWNERS[$i]}]"
     done
     if [ "$full512" -eq 1 ]; then
-        if check_curation "$bin" full512; then
-            local actual_count actual_raw
-            if ! actual_raw=$(binary_ignored_list "$bin" | wc -l); then
-                echo "$PROG: --list refused: cannot count verified tests" >&2
-                return 1
-            fi
-            if ! actual_count=$(parse_decimal "$actual_raw" "verified test count"); then
-                return 2
-            fi
-            echo "verify: full-512 curation matches the binary ($actual_count tests)"
+        if check_curation "$bin" full512 full512; then
             return 0
         fi
         return 1
     fi
-    if check_curation "$bin"; then
-        local actual_count actual_raw
-        if ! actual_raw=$(binary_ignored_list "$bin" | wc -l); then
-            echo "$PROG: --list refused: cannot count verified tests" >&2
-            return 1
-        fi
-        if ! actual_count=$(parse_decimal "$actual_raw" "verified test count"); then
-            return 2
-        fi
-        echo "verify: curation matches the binary ($actual_count tests)"
+    if check_curation "$bin" default default; then
         return 0
     fi
     return 1
@@ -1827,72 +1639,103 @@ list_mode() {
 # stem) and select exactly one ignored test there; anything else is
 # refused. Unprivileged-safe; verifies only, never executes.
 list_integration_mode() {
-    local depsdir entry file path stem bin bin_list count count_status=0 failed=()
-    local -a candidates=()
+    local depsdir entry file path stem bin
+    local mod_rc=0 mod_decision mod_reason_file
     local int_tmp
     [ $# -eq 1 ] || { usage >&2; return 2; }
     depsdir=$1
     [ -d "$depsdir" ] || { echo "$PROG: not a directory: $depsdir" >&2; return 1; }
     int_tmp=$(mktemp -d) || { echo "$PROG: refused: cannot create integration temp dir" >&2; return 2; }
+    mod_reason_file=$int_tmp/reason
+    : >"$int_tmp/failures" || {
+        echo "$PROG: refused: cannot create integration failures file" >&2
+        rm -rf "$int_tmp"
+        return 2
+    }
     for entry in "${INTEGRATION_TESTS[@]}"; do
         file=${entry%%:*}
         path=${entry#*:}
-        stem=$(basename "$file" .rs)
-        if ! find "$depsdir" -maxdepth 1 -type f -executable \
-            -name "$stem-*" ! -name "*.*" -print0 >"$int_tmp/candidates.raw" 2>"$int_tmp/candidates.raw.err"; then
-            echo "$PROG: candidate discovery failed for $stem-* in $depsdir: $(cat "$int_tmp/candidates.raw.err")" >&2
+        stem=${file##*/}
+        stem=${stem%.rs}
+        record_tool "$int_tmp/candidates.raw" "$int_tmp/candidates.raw.err" "$int_tmp/candidates.raw.status" \
+            find "$depsdir" -maxdepth 1 -type f -executable -name "$stem-*" ! -name "*.*" -print0
+        record_tool "$int_tmp/candidates.sort.stdout" "$int_tmp/candidates.sorted.err" "$int_tmp/candidates.sort.status" \
+            env LC_ALL=C sort -z -o "$int_tmp/candidates.sorted" "$int_tmp/candidates.raw"
+        mod_rc=0
+        python3 -I "$VERDICT_MOD" resolve-integration-binary \
+            --stem "$stem" --entry "$entry" --depsdir "$depsdir" \
+            --raw-stdout "$int_tmp/candidates.raw" --raw-stderr "$int_tmp/candidates.raw.err" \
+            --raw-rc "$int_tmp/candidates.raw.status" \
+            --sorted-stdout "$int_tmp/candidates.sort.stdout" \
+            --sorted-stderr "$int_tmp/candidates.sorted.err" \
+            --sorted-rc "$int_tmp/candidates.sort.status" \
+            --sorted-path "$int_tmp/candidates.sorted" \
+            --decision "$int_tmp/decision" --reason-file "$mod_reason_file" || mod_rc=$?
+        if [ "$mod_rc" -ne 0 ]; then
+            rm -rf "$int_tmp"
+            return "$mod_rc"
+        fi
+        IFS= read -r mod_decision <"$int_tmp/decision" || {
+            echo "$PROG: refused: cannot read integration decision" >&2
             rm -rf "$int_tmp"
             return 2
-        fi
-        if ! LC_ALL=C sort -z -o "$int_tmp/candidates.sorted" "$int_tmp/candidates.raw" 2>"$int_tmp/candidates.sorted.err"; then
-            echo "$PROG: candidate sort failed for $stem-* in $depsdir: $(cat "$int_tmp/candidates.sorted.err")" >&2
-            rm -rf "$int_tmp"
-            return 2
-        fi
-        if ! mapfile -d '' -t candidates <"$int_tmp/candidates.sorted"; then
-            echo "$PROG: candidate discovery failed for $stem-* in $depsdir: cannot read sorted candidates" >&2
-            rm -rf "$int_tmp"
-            return 2
-        fi
-        if [ "${#candidates[@]}" -eq 0 ]; then
-            failed+=("$entry :: no test binary $stem-* in $depsdir")
-            continue
-        fi
-        if [ "${#candidates[@]}" -ne 1 ]; then
-            failed+=("$entry :: more than one test binary matches $stem-* in $depsdir (stale rebuild?)")
-            continue
-        fi
-        bin=${candidates[0]}
-        # Count the raw listing: a deduped list could never select more
-        # than one test per entry, hiding duplicated listings.
-        if ! bin_list=$(binary_ignored_list_raw "$bin"); then
-            failed+=("$entry :: cannot list ignored tests in $bin")
-            continue
-        fi
-        count_status=0
-        count=$(file_count_exact_lines <(printf '%s\n' "$bin_list") "$path") || count_status=$?
-        case $count_status in
-            0) ;;
-            *) echo "$PROG: count probe failed for $path in $bin (tool error, not zero)" >&2
+        }
+        case $mod_decision in
+            one) bin=$(cat "$mod_reason_file") ;;
+            none|many)
+                cat "$mod_reason_file" >>"$int_tmp/failures" || {
+                    echo "$PROG: refused: cannot record integration failure" >&2
+                    rm -rf "$int_tmp"
+                    return 2
+                }
+                continue ;;
+            *)
+                echo "$PROG: refused: bad integration decision: $mod_decision" >&2
                 rm -rf "$int_tmp"
                 return 2 ;;
         esac
-        if [ "$count" -ne 1 ]; then
-            failed+=("$entry :: selects $count tests in $bin (expected exactly 1)")
+        record_tool "$int_tmp/terse.stdout" "$int_tmp/terse.stderr" "$int_tmp/terse.status" \
+            "$bin" --list --ignored --format terse
+        mod_rc=0
+        python3 -I "$VERDICT_MOD" count-integration-selects \
+            --terse-stdout "$int_tmp/terse.stdout" \
+            --terse-stderr "$int_tmp/terse.stderr" \
+            --terse-rc "$int_tmp/terse.status" \
+            --tool "$bin" --entry "$entry" --path "$path" \
+            --decision "$int_tmp/decision" --reason-file "$mod_reason_file" || mod_rc=$?
+        if [ "$mod_rc" -ne 0 ]; then
+            rm -rf "$int_tmp"
+            return "$mod_rc"
         fi
+        IFS= read -r mod_decision <"$int_tmp/decision" || {
+            echo "$PROG: refused: cannot read integration decision" >&2
+            rm -rf "$int_tmp"
+            return 2
+        }
+        case $mod_decision in
+            ok) ;;
+            failed)
+                cat "$mod_reason_file" >>"$int_tmp/failures" || {
+                    echo "$PROG: refused: cannot record integration failure" >&2
+                    rm -rf "$int_tmp"
+                    return 2
+                }
+                continue ;;
+            *)
+                echo "$PROG: refused: bad integration decision: $mod_decision" >&2
+                rm -rf "$int_tmp"
+                return 2 ;;
+        esac
     done
-    rm -rf "$int_tmp"
     echo "integration (${#INTEGRATION_TESTS[@]})"
     printf '%s\n' "${INTEGRATION_TESTS[@]}"
-    if [ "${#failed[@]}" -ne 0 ]; then
-        {
-            echo "$PROG: integration curation refused against $depsdir"
-            printf '  %s\n' "${failed[@]}"
-        } >&2
-        return 1
-    fi
-    echo "verify: integration curation selects exactly one test per entry (${#INTEGRATION_TESTS[@]} entries)"
-    return 0
+    mod_rc=0
+    python3 -I "$VERDICT_MOD" judge-integration \
+        --failures "$int_tmp/failures" \
+        --total "${#INTEGRATION_TESTS[@]}" \
+        --depsdir "$depsdir" || mod_rc=$?
+    rm -rf "$int_tmp"
+    return "$mod_rc"
 }
 
 # SELECTORS is the global selector list. selected() returns 0 when $1
@@ -1964,10 +1807,12 @@ record_typed_verdict() {
 main() {
     local bin outdir include_long=0 include_btrfs=0 include_overlay=0 include_xfail=0 wide=0 full512=0
     local selected_runnable=() selected_skipped=()
-    local arg name i pass=0 fail=0 skipped=0 xfail=0 xpass=0 seq=0 probe_rc=0 uid_text uid
-    local tmpdir logdir eviddir results log evdir short start end seconds rc
-    local result_line verdict branch_suffix sig_line matrix_note verdict_rc
-    local -a joint_verdict=() print_rc=()
+    local arg name i skipped=0 seq=0 rc
+    local tmpdir logdir eviddir results log evdir short
+    local mod_rc=0 mod_decision mod_reason mod_reason_file mod_bin_rc
+    local -a mod_cell_args=()
+    local -a mod_ledger_args=()
+    local -a print_rc=()
     local m32_ok=0 p11kit_ok=0 need_m32=0 need_p11kit=0
     local need_ext4loop=0 ext4loop_skip=
     local need_counter=0 counter_skip=
@@ -1976,7 +1821,8 @@ main() {
     local need_btrfs_pair=0 btrfs_pair_files=''
     local need_target_tmp=0 target_tmpdir=
     local need_getter_static=0
-    local cell_tmpdir
+    local cell_tmpdir verdict_counters
+    local resolve_records bin_dir bin_base
     local -A counter_fixture_set=() wrap_fixture_set=() btrfs_set=() xfail_reason=() xfail_sig=() typed_known_set=()
     local -A owned_child_tmp_set=() getter_static_set=() btrfs_pair_set=()
     local -A full_matrix_set=()
@@ -2026,23 +1872,26 @@ main() {
         echo "$PROG: required input missing: $REPO_ROOT/scripts/runner_inputs.py" >&2; exit 64; }
     python3 -I "$REPO_ROOT/scripts/runner_inputs.py" check "$REPO_ROOT" scripts/run-privileged-lib-tests.sh run \
         || exit 64
-    if ! uid_text=$(id -u); then
-        echo "$PROG: refused: cannot read uid" >&2
-        exit 2
-    fi
-    if ! uid=$(parse_decimal "$uid_text" "uid"); then
-        exit 2
-    fi
-    if [ "$uid" -ne 0 ]; then
-        echo "$PROG: must be run as root (this campaign loads BPF)" >&2
-        exit 64
+    resolve_records=$(mktemp -d) || { echo "$PROG: refused: cannot create temp dir" >&2; exit 2; }
+    record_tool "$resolve_records/id.stdout" "$resolve_records/id.stderr" "$resolve_records/id.status" id -u
+    mod_rc=0
+    python3 -I "$VERDICT_MOD" judge-uid \
+        --id-stdout "$resolve_records/id.stdout" --id-stderr "$resolve_records/id.stderr" \
+        --id-rc "$resolve_records/id.status" || mod_rc=$?
+    if [ "$mod_rc" -ne 0 ]; then
+        rm -rf "$resolve_records"
+        exit "$mod_rc"
     fi
     [ -x "$bin" ] || { echo "$PROG: not an executable test binary: $bin" >&2; exit 1; }
 
     # Resolve before cd-ing to the repo root so relative paths keep working.
-    bin=$(CDPATH='' cd "$(dirname "$bin")" && pwd)/$(basename "$bin")
+    bin_dir=${bin%/*}
+    if [ "$bin_dir" = "$bin" ]; then bin_dir=.; fi
+    bin_base=${bin##*/}
+    bin=$(CDPATH='' cd "$bin_dir" && pwd)/"$bin_base"
     mkdir -p "$outdir" || exit 1
     outdir=$(CDPATH='' cd "$outdir" && pwd) || exit 1
+    rm -rf "$resolve_records"
 
     # Fail fast when the curation no longer covers the binary exactly.
     # A FULL-512 run verifies the FULL-512 curation and never selects a
@@ -2080,9 +1929,9 @@ main() {
         done
         # Feature-alternative load gate: run whichever member this binary has.
         for name in "${ALTERNATIVE_TESTS[@]}"; do
-            probe_rc=0
-            binary_has_ignored "$bin" "$name" || probe_rc=$?
-            case $probe_rc in
+            mod_rc=0
+            binary_has_ignored "$bin" "$name" || mod_rc=$?
+            case $mod_rc in
                 0) if selected "$name"; then selected_runnable+=("$name"); fi ;;
                 1) ;; # proven absent: not selected
                 *) echo "$PROG: selection refused: membership probe failed for $name" >&2
@@ -2192,27 +2041,23 @@ main() {
     logdir=$outdir/logs
     eviddir=$outdir/evidence
     results=$outdir/results.txt
+    verdict_counters=$outdir/verdict-counters.json
+    mod_reason_file=$outdir/verdict-reason
     mkdir -p "$tmpdir" "$logdir" "$eviddir" || exit 1
     chmod 0700 "$tmpdir" || exit 1
     export TMPDIR=$tmpdir
 
-    if ! ulimit -n 65536 2>/dev/null; then
-        echo "$PROG: cannot raise RLIMIT_NOFILE to 65536" >&2
-        exit 1
-    fi
-    local nofile nofile_text
-    if ! nofile_text=$(ulimit -n); then
-        echo "$PROG: refused: cannot read RLIMIT_NOFILE" >&2
-        exit 2
-    fi
-    if [ "$nofile_text" != "unlimited" ]; then
-        if ! nofile=$(parse_decimal "$nofile_text" "RLIMIT_NOFILE"); then
-            exit 2
-        fi
-        if [ "$nofile" -lt 65536 ]; then
-            echo "$PROG: RLIMIT_NOFILE stuck at $nofile, need 65536" >&2
-            exit 1
-        fi
+    record_tool "$tmpdir/nofile-set.stdout" "$tmpdir/nofile-set.stderr" \
+        "$tmpdir/nofile-set.status" ulimit -n 65536
+    record_tool "$tmpdir/nofile-get.stdout" "$tmpdir/nofile-get.stderr" \
+        "$tmpdir/nofile-get.status" ulimit -n
+    mod_rc=0
+    python3 -I "$VERDICT_MOD" judge-nofile \
+        --set-stdout "$tmpdir/nofile-set.stdout" --set-stderr "$tmpdir/nofile-set.stderr" \
+        --set-rc "$tmpdir/nofile-set.status" --get-stdout "$tmpdir/nofile-get.stdout" \
+        --get-stderr "$tmpdir/nofile-get.stderr" --get-rc "$tmpdir/nofile-get.status" || mod_rc=$?
+    if [ "$mod_rc" -ne 0 ]; then
+        exit "$mod_rc"
     fi
 
     # Runtime preflights for external driver and host dependencies. A failed
@@ -2226,14 +2071,41 @@ main() {
         esac
     done
     if [ "$need_m32" -eq 1 ]; then
-        if printf 'int main(void){return 0;}\n' >"$tmpdir/m32-probe.c" \
-            && cc -m32 "$tmpdir/m32-probe.c" -o "$tmpdir/m32-probe" 2>/dev/null; then
+        printf 'int main(void){return 0;}\n' >"$tmpdir/m32-probe.c" || exit 1
+        record_tool "$tmpdir/m32.stdout" "$tmpdir/m32.stderr" "$tmpdir/m32.status" \
+            cc -m32 "$tmpdir/m32-probe.c" -o "$tmpdir/m32-probe"
+        mod_rc=0
+        python3 -I "$VERDICT_MOD" judge-preflight --kind m32 \
+            --probe-rc "$tmpdir/m32.status" \
+            --decision "$tmpdir/m32.decision" --reason-file "$mod_reason_file" || mod_rc=$?
+        if [ "$mod_rc" -ne 0 ]; then
+            exit "$mod_rc"
+        fi
+        IFS= read -r mod_decision <"$tmpdir/m32.decision" || {
+            echo "$PROG: refused: cannot read preflight decision" >&2
+            exit 2
+        }
+        if [ "$mod_decision" = "ok" ]; then
             m32_ok=1
         fi
     fi
     if [ "$need_p11kit" -eq 1 ]; then
-        if command -v python3 >/dev/null 2>&1 \
-            && python3 -c "import ctypes; ctypes.CDLL('libp11-kit.so.0')" 2>/dev/null; then
+        record_tool "$tmpdir/p11kit-have.stdout" "$tmpdir/p11kit-have.stderr" \
+            "$tmpdir/p11kit-have.status" command -v python3
+        record_tool "$tmpdir/p11kit-load.stdout" "$tmpdir/p11kit-load.stderr" \
+            "$tmpdir/p11kit-load.status" python3 -c "import ctypes; ctypes.CDLL('libp11-kit.so.0')"
+        mod_rc=0
+        python3 -I "$VERDICT_MOD" judge-preflight --kind p11kit \
+            --have_python-rc "$tmpdir/p11kit-have.status" --load-rc "$tmpdir/p11kit-load.status" \
+            --decision "$tmpdir/p11kit.decision" --reason-file "$mod_reason_file" || mod_rc=$?
+        if [ "$mod_rc" -ne 0 ]; then
+            exit "$mod_rc"
+        fi
+        IFS= read -r mod_decision <"$tmpdir/p11kit.decision" || {
+            echo "$PROG: refused: cannot read preflight decision" >&2
+            exit 2
+        }
+        if [ "$mod_decision" = "ok" ]; then
             p11kit_ok=1
         fi
     fi
@@ -2244,17 +2116,45 @@ main() {
     # which then fails only on a real regression.
     if [ "$need_ext4loop" -eq 1 ]; then
         local probe_img=$tmpdir/ext4-probe.img probe_mnt=$tmpdir/ext4-probe.mnt
-        if ! command -v mkfs.ext4 >/dev/null 2>&1; then
-            ext4loop_skip="mkfs.ext4 not found (install e2fsprogs)"
-        elif ! truncate -s 8M "$probe_img" 2>/dev/null \
-            || ! mkfs.ext4 -q -F "$probe_img" >/dev/null 2>&1; then
-            ext4loop_skip="mkfs.ext4 could not make a probe image"
-        elif ! mkdir -p "$probe_mnt" \
-            || ! mount -o loop "$probe_img" "$probe_mnt" >/dev/null 2>&1; then
-            ext4loop_skip="cannot loop-mount ext4 (no loop device or no ext4 in this kernel)"
-        else
-            umount "$probe_mnt" 2>/dev/null || umount -l "$probe_mnt" 2>/dev/null
+        record_tool "$tmpdir/ext4-have.stdout" "$tmpdir/ext4-have.stderr" \
+            "$tmpdir/ext4-have.status" command -v mkfs.ext4
+        record_tool "$tmpdir/ext4-truncate.stdout" "$tmpdir/ext4-truncate.stderr" \
+            "$tmpdir/ext4-truncate.status" truncate -s 8M "$probe_img"
+        record_tool "$tmpdir/ext4-mkfs.stdout" "$tmpdir/ext4-mkfs.stderr" \
+            "$tmpdir/ext4-mkfs.status" mkfs.ext4 -q -F "$probe_img"
+        record_tool "$tmpdir/ext4-mkdir.stdout" "$tmpdir/ext4-mkdir.stderr" \
+            "$tmpdir/ext4-mkdir.status" mkdir -p "$probe_mnt"
+        record_tool "$tmpdir/ext4-mount.stdout" "$tmpdir/ext4-mount.stderr" \
+            "$tmpdir/ext4-mount.status" mount -o loop "$probe_img" "$probe_mnt"
+        mod_rc=0
+        python3 -I "$VERDICT_MOD" judge-preflight --kind ext4loop \
+            --have_mkfs-rc "$tmpdir/ext4-have.status" --truncate-rc "$tmpdir/ext4-truncate.status" \
+            --mkfs-rc "$tmpdir/ext4-mkfs.status" --mkdir-rc "$tmpdir/ext4-mkdir.status" \
+            --mount-rc "$tmpdir/ext4-mount.status" \
+            --decision "$tmpdir/ext4.decision" --reason-file "$mod_reason_file" || mod_rc=$?
+        if [ "$mod_rc" -ne 0 ]; then
+            rm -rf "$probe_img" "$probe_mnt"
+            exit "$mod_rc"
         fi
+        IFS= read -r mod_decision <"$tmpdir/ext4.decision" || {
+            echo "$PROG: refused: cannot read preflight decision" >&2
+            rm -rf "$probe_img" "$probe_mnt"
+            exit 2
+        }
+        case $mod_decision in
+            ok)
+                umount "$probe_mnt" 2>/dev/null || umount -l "$probe_mnt" 2>/dev/null
+                ;;
+            unavailable)
+                read_mod_reason
+                ext4loop_skip=$mod_reason
+                ;;
+            *)
+                echo "$PROG: refused: bad preflight decision: $mod_decision" >&2
+                rm -rf "$probe_img" "$probe_mnt"
+                exit 2
+                ;;
+        esac
         rm -rf "$probe_img" "$probe_mnt"
     fi
 
@@ -2283,37 +2183,58 @@ main() {
         if [ -n "${getter_static_set[$name]+present}" ]; then need_getter_static=1; fi
     done
     if [ "$need_counter" -eq 1 ]; then
-        "$REPO_ROOT/scripts/ci/build-counter-fixtures.sh" "$outdir/counter-fixtures" \
-            >"$tmpdir/counter-fixtures.log" 2>&1
-        rc=$?
-        if [ "$rc" -eq 77 ]; then
-            counter_skip="cc cannot build the counter fixtures ($(tail -n 1 "$tmpdir/counter-fixtures.log"))"
-        elif [ "$rc" -ne 0 ]; then
-            echo "$PROG: counter fixture build failed, see $tmpdir/counter-fixtures.log" >&2
-            exit 1
-        else
-            for fixture in counter-bank-provider.so counter-bank-driver \
-                counter-bank-growth-provider.so counter-bank-growth-driver; do
-                if [ ! -f "$outdir/counter-fixtures/$fixture" ]; then
-                    echo "$PROG: fixture build reported success but $fixture is missing" >&2
-                    exit 1
-                fi
-            done
+        record_tool_merged "$tmpdir/counter-fixtures.log" "$tmpdir/counter-fixtures.status" \
+            "$REPO_ROOT/scripts/ci/build-counter-fixtures.sh" "$outdir/counter-fixtures"
+        mod_rc=0
+        python3 -I "$VERDICT_MOD" judge-helper --helper counter \
+            --log-stdout "$tmpdir/counter-fixtures.log" --log-stderr /dev/null \
+            --log-rc "$tmpdir/counter-fixtures.status" --outdir "$outdir" \
+            --decision "$tmpdir/counter.decision" --reason-file "$mod_reason_file" || mod_rc=$?
+        if [ "$mod_rc" -ne 0 ]; then
+            exit "$mod_rc"
         fi
+        IFS= read -r mod_decision <"$tmpdir/counter.decision" || {
+            echo "$PROG: refused: cannot read helper decision" >&2
+            exit 2
+        }
+        case $mod_decision in
+            ok) ;;
+            skip)
+                read_mod_reason
+                counter_skip=$mod_reason
+                ;;
+            *)
+                echo "$PROG: refused: bad helper decision: $mod_decision" >&2
+                exit 2
+                ;;
+        esac
     fi
     if [ "$need_wrap" -eq 1 ] && [ -z "${P11SCOPE_DIAGNOSTICS_WRAP_PREBUILT_DIR:-}" ]; then
-        "$REPO_ROOT/scripts/ci/build-wrap-fixtures.sh" "$outdir/wrap-fixtures" \
-            >"$tmpdir/wrap-fixtures.log" 2>&1
-        rc=$?
-        if [ "$rc" -eq 77 ]; then
-            wrap_skip="cc or python3 cannot build the wrap fixtures ($(tail -n 1 "$tmpdir/wrap-fixtures.log"))"
-        elif [ "$rc" -ne 0 ]; then
-            echo "$PROG: wrap fixture build failed, see $tmpdir/wrap-fixtures.log" >&2
-            exit 1
-        elif [ ! -x "$outdir/wrap-fixtures/workload" ]; then
-            echo "$PROG: fixture build reported success but workload is missing" >&2
-            exit 1
+        record_tool_merged "$tmpdir/wrap-fixtures.log" "$tmpdir/wrap-fixtures.status" \
+            "$REPO_ROOT/scripts/ci/build-wrap-fixtures.sh" "$outdir/wrap-fixtures"
+        mod_rc=0
+        python3 -I "$VERDICT_MOD" judge-helper --helper wrap \
+            --log-stdout "$tmpdir/wrap-fixtures.log" --log-stderr /dev/null \
+            --log-rc "$tmpdir/wrap-fixtures.status" --outdir "$outdir" \
+            --decision "$tmpdir/wrap.decision" --reason-file "$mod_reason_file" || mod_rc=$?
+        if [ "$mod_rc" -ne 0 ]; then
+            exit "$mod_rc"
         fi
+        IFS= read -r mod_decision <"$tmpdir/wrap.decision" || {
+            echo "$PROG: refused: cannot read helper decision" >&2
+            exit 2
+        }
+        case $mod_decision in
+            ok) ;;
+            skip)
+                read_mod_reason
+                wrap_skip=$mod_reason
+                ;;
+            *)
+                echo "$PROG: refused: bad helper decision: $mod_decision" >&2
+                exit 2
+                ;;
+        esac
     fi
     if [ "$need_target_tmp" -eq 1 ]; then
         target_tmpdir=$outdir/target-tmp
@@ -2330,24 +2251,37 @@ main() {
         fi
     fi
     if [ "$need_btrfs_run" -eq 1 ]; then
-        "$REPO_ROOT/scripts/ci/prepare-btrfs-tmpdir.sh" "$outdir/btrfs.img" "$outdir/btrfs-mnt" \
-            >"$tmpdir/btrfs-mnt.path" 2>"$tmpdir/btrfs.err"
-        rc=$?
-        if [ "$rc" -eq 77 ]; then
-            btrfs_skip="btrfs unavailable: $(cat "$tmpdir/btrfs.err")"
-        elif [ "$rc" -ne 0 ]; then
-            echo "$PROG: btrfs setup failed, see $tmpdir/btrfs.err" >&2
-            exit 1
-        else
-            btrfs_mnt=$(cat "$tmpdir/btrfs-mnt.path")
-            if [ "$btrfs_mnt" != "$outdir/btrfs-mnt" ]; then
-                echo "$PROG: btrfs helper mounted an unexpected path: $btrfs_mnt" >&2
-                exit 1
-            fi
-            BTRFS_TEARDOWN_IMG=$outdir/btrfs.img
-            BTRFS_TEARDOWN_MNT=$outdir/btrfs-mnt
-            trap cleanup_btrfs_mount EXIT
+        record_tool "$tmpdir/btrfs-mnt.path" "$tmpdir/btrfs.err" "$tmpdir/btrfs.status" \
+            "$REPO_ROOT/scripts/ci/prepare-btrfs-tmpdir.sh" "$outdir/btrfs.img" "$outdir/btrfs-mnt"
+        mod_rc=0
+        python3 -I "$VERDICT_MOD" judge-helper --helper btrfs \
+            --log-stdout "$tmpdir/btrfs-mnt.path" --log-stderr "$tmpdir/btrfs.err" \
+            --log-rc "$tmpdir/btrfs.status" --outdir "$outdir" \
+            --expected-path "$outdir/btrfs-mnt" \
+            --decision "$tmpdir/btrfs.decision" --reason-file "$mod_reason_file" || mod_rc=$?
+        if [ "$mod_rc" -ne 0 ]; then
+            exit "$mod_rc"
         fi
+        IFS= read -r mod_decision <"$tmpdir/btrfs.decision" || {
+            echo "$PROG: refused: cannot read helper decision" >&2
+            exit 2
+        }
+        case $mod_decision in
+            ok)
+                btrfs_mnt=$outdir/btrfs-mnt
+                BTRFS_TEARDOWN_IMG=$outdir/btrfs.img
+                BTRFS_TEARDOWN_MNT=$outdir/btrfs-mnt
+                trap cleanup_btrfs_mount EXIT
+                ;;
+            skip)
+                read_mod_reason
+                btrfs_skip=$mod_reason
+                ;;
+            *)
+                echo "$PROG: refused: bad helper decision: $mod_decision" >&2
+                exit 2
+                ;;
+        esac
     fi
     if [ "$need_btrfs_pair" -eq 1 ] && [ -z "$btrfs_skip" ]; then
         # One ELF seed on each of two subvolumes for the pair cells.
@@ -2364,47 +2298,52 @@ main() {
             echo "$PROG: cannot stage the btrfs pair: no ELF seed among /bin/true /usr/bin/true /bin/sh" >&2
             exit 1
         fi
-        if ! btrfs subvolume create "$btrfs_mnt/subvol-a" >/dev/null 2>"$tmpdir/btrfs-pair.err" \
-            || ! btrfs subvolume create "$btrfs_mnt/subvol-b" >/dev/null 2>>"$tmpdir/btrfs-pair.err"; then
-            echo "$PROG: cannot create btrfs subvolumes under $btrfs_mnt: $(cat "$tmpdir/btrfs-pair.err")" >&2
-            exit 1
+        record_tool "$tmpdir/pair-subvol-a.stdout" "$tmpdir/pair-subvol-a.stderr" \
+            "$tmpdir/pair-subvol-a.status" btrfs subvolume create "$btrfs_mnt/subvol-a"
+        record_tool "$tmpdir/pair-subvol-b.stdout" "$tmpdir/pair-subvol-b.stderr" \
+            "$tmpdir/pair-subvol-b.status" btrfs subvolume create "$btrfs_mnt/subvol-b"
+        mod_rc=0
+        python3 -I "$VERDICT_MOD" judge-staging --mnt "$btrfs_mnt" --stage subvol \
+            --a-stdout "$tmpdir/pair-subvol-a.stdout" --a-stderr "$tmpdir/pair-subvol-a.stderr" \
+            --a-rc "$tmpdir/pair-subvol-a.status" --b-stdout "$tmpdir/pair-subvol-b.stdout" \
+            --b-stderr "$tmpdir/pair-subvol-b.stderr" --b-rc "$tmpdir/pair-subvol-b.status" || mod_rc=$?
+        if [ "$mod_rc" -ne 0 ]; then
+            exit "$mod_rc"
         fi
-        if ! cp "$btrfs_pair_source" "$btrfs_mnt/subvol-a/probe-a" >/dev/null 2>"$tmpdir/btrfs-pair.err" \
-            || ! cp "$btrfs_pair_source" "$btrfs_mnt/subvol-b/probe-b" >/dev/null 2>>"$tmpdir/btrfs-pair.err"; then
-            echo "$PROG: cannot stage the btrfs pair ELFs under $btrfs_mnt: $(cat "$tmpdir/btrfs-pair.err")" >&2
-            exit 1
+        record_tool "$tmpdir/pair-cp-a.stdout" "$tmpdir/pair-cp-a.stderr" \
+            "$tmpdir/pair-cp-a.status" cp "$btrfs_pair_source" "$btrfs_mnt/subvol-a/probe-a"
+        record_tool "$tmpdir/pair-cp-b.stdout" "$tmpdir/pair-cp-b.stderr" \
+            "$tmpdir/pair-cp-b.status" cp "$btrfs_pair_source" "$btrfs_mnt/subvol-b/probe-b"
+        mod_rc=0
+        python3 -I "$VERDICT_MOD" judge-staging --mnt "$btrfs_mnt" --stage cp \
+            --a-stdout "$tmpdir/pair-cp-a.stdout" --a-stderr "$tmpdir/pair-cp-a.stderr" \
+            --a-rc "$tmpdir/pair-cp-a.status" --b-stdout "$tmpdir/pair-cp-b.stdout" \
+            --b-stderr "$tmpdir/pair-cp-b.stderr" --b-rc "$tmpdir/pair-cp-b.status" || mod_rc=$?
+        if [ "$mod_rc" -ne 0 ]; then
+            exit "$mod_rc"
         fi
         btrfs_pair_files=$btrfs_mnt/subvol-a/probe-a:$btrfs_mnt/subvol-b/probe-b
     fi
 
     # Opt-in tolerances are declared in the results, never applied silently.
-    if [ -n "${P11SCOPE_TEST_TIME_SCALE:-}" ] \
-        && ! awk -v s="$P11SCOPE_TEST_TIME_SCALE" \
-            'BEGIN { exit !(s ~ /^[0-9]+([.][0-9]+)?$/ && s >= 1 && s <= 4) }'; then
-        echo "$PROG: P11SCOPE_TEST_TIME_SCALE=$P11SCOPE_TEST_TIME_SCALE: must be a number from 1 to 4" >&2
-        exit 2
+    mod_rc=0
+    python3 -I "$VERDICT_MOD" judge-timescale --value "${P11SCOPE_TEST_TIME_SCALE:-}" || mod_rc=$?
+    if [ "$mod_rc" -ne 0 ]; then
+        exit "$mod_rc"
     fi
-    {
-        echo "# $PROG run: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-        echo "# binary: $bin"
-        echo "# include_long: $include_long"
-        echo "# include_btrfs: $include_btrfs"
-        echo "# include_overlay: $include_overlay"
-        echo "# include_expected_failures: $include_xfail"
-        echo "# wide_detailed_2112: $wide"
-        echo "# exact_selectors: $EXACT_SELECTORS"
-        echo "# selectors: ${SELECTORS[*]:-<none>}"
-        if [ -n "${P11SCOPE_PRIV_LIFECYCLE_LOSS:-}" ]; then
-            echo "# opt-in: P11SCOPE_PRIV_LIFECYCLE_LOSS=$P11SCOPE_PRIV_LIFECYCLE_LOSS"
-        fi
-        if [ -n "${P11SCOPE_TEST_TIME_SCALE:-}" ]; then
-            echo "# opt-in: P11SCOPE_TEST_TIME_SCALE=$P11SCOPE_TEST_TIME_SCALE"
-        fi
-        if [ -n "${P11SCOPE_GETTER_STATIC_APP:-}" ]; then
-            echo "# opt-in: P11SCOPE_GETTER_STATIC_APP=$P11SCOPE_GETTER_STATIC_APP"
-        fi
-    } >"$results"
-    grep '^# opt-in: ' "$results" >&2 || true
+    record_tool "$tmpdir/header-date.stdout" "$tmpdir/header-date.stderr" \
+        "$tmpdir/header-date.status" date -u +%Y-%m-%dT%H:%M:%SZ
+    mod_rc=0
+    python3 -I "$VERDICT_MOD" render-header \
+        --date-stdout "$tmpdir/header-date.stdout" --date-stderr "$tmpdir/header-date.stderr" \
+        --date-rc "$tmpdir/header-date.status" \
+        --binary "$bin" --include-long "$include_long" --include-btrfs "$include_btrfs" \
+        --include-overlay "$include_overlay" --include-xfail "$include_xfail" \
+        --wide "$wide" --exact "$EXACT_SELECTORS" --selectors "${SELECTORS[*]:-<none>}" \
+        --out "$results" || mod_rc=$?
+    if [ "$mod_rc" -ne 0 ]; then
+        exit "$mod_rc"
+    fi
 
     cd "$REPO_ROOT" || exit 1
 
@@ -2435,25 +2374,19 @@ main() {
         case $name in
             *_ia32)
                 if [ "$m32_ok" -eq 0 ]; then
-                    echo "SKIP $name :: host cc -m32 probe failed (ia32 multilib unavailable)" | tee -a "$results"
-                    record_typed_verdict "$name" SKIP
-                    skipped=$((skipped + 1))
+                    skip_cell "$name" "host cc -m32 probe failed (ia32 multilib unavailable)"
                     continue
                 fi
                 ;;
             *broad_p11kit_admission_arithmetic)
                 if [ "$p11kit_ok" -eq 0 ]; then
-                    echo "SKIP $name :: host python3 cannot load libp11-kit.so.0" | tee -a "$results"
-                    record_typed_verdict "$name" SKIP
-                    skipped=$((skipped + 1))
+                    skip_cell "$name" "host python3 cannot load libp11-kit.so.0"
                     continue
                 fi
                 ;;
             *_never_attributed_on_ext4)
                 if [ -n "$ext4loop_skip" ]; then
-                    echo "SKIP $name :: $ext4loop_skip" | tee -a "$results"
-                    record_typed_verdict "$name" SKIP
-                    skipped=$((skipped + 1))
+                    skip_cell "$name" "$ext4loop_skip"
                     continue
                 fi
                 ;;
@@ -2462,9 +2395,7 @@ main() {
         cell_tmpdir=$TMPDIR
         if [ -n "${counter_fixture_set[$name]+present}" ]; then
             if [ -n "$counter_skip" ]; then
-                echo "SKIP $name :: $counter_skip" | tee -a "$results"
-                record_typed_verdict "$name" SKIP
-                skipped=$((skipped + 1))
+                skip_cell "$name" "$counter_skip"
                 continue
             fi
             cell_env+=(P11SCOPE_COUNTER_BANK_FIXTURE_PROVIDER="$outdir/counter-fixtures/counter-bank-provider.so"
@@ -2474,9 +2405,7 @@ main() {
         fi
         if [ -n "${wrap_fixture_set[$name]+present}" ]; then
             if [ -n "$wrap_skip" ]; then
-                echo "SKIP $name :: $wrap_skip" | tee -a "$results"
-                record_typed_verdict "$name" SKIP
-                skipped=$((skipped + 1))
+                skip_cell "$name" "$wrap_skip"
                 continue
             fi
             if [ -z "${P11SCOPE_DIAGNOSTICS_WRAP_PREBUILT_DIR:-}" ]; then
@@ -2485,9 +2414,7 @@ main() {
         fi
         if [ -n "${btrfs_set[$name]+present}" ]; then
             if [ -n "$btrfs_skip" ]; then
-                echo "SKIP $name :: $btrfs_skip" | tee -a "$results"
-                record_typed_verdict "$name" SKIP
-                skipped=$((skipped + 1))
+                skip_cell "$name" "$btrfs_skip"
                 continue
             fi
             cell_tmpdir=$btrfs_mnt
@@ -2511,114 +2438,98 @@ main() {
         evdir=$eviddir/$seq-$short
         mkdir -p "$evdir" || { echo "$PROG: cannot create $evdir" >&2; exit 1; }
         echo "RUN $name [case_index=$seq]"
-        start=$(date +%s)
+        record_tool "$tmpdir/cell-start.stdout" "$tmpdir/cell-start.stderr" \
+            "$tmpdir/cell-start.status" date +%s
         matrix_env=()
         if [ -n "${full_matrix_set[$name]+present}" ]; then
             matrix_env=(-u WP7_STOP_PREPS -u WP7_STOP_OFFSETS)
         fi
-        rc=0
-        P11SCOPE_TASK4_EVIDENCE_DIR=$evdir P11SCOPE_TASK4_CASE_INDEX=$seq TMPDIR=$cell_tmpdir \
+        record_tool_merged "$log" "$log.status" \
+            env ${matrix_env[@]+"${matrix_env[@]}"} P11SCOPE_TASK4_EVIDENCE_DIR="$evdir" \
+            P11SCOPE_TASK4_CASE_INDEX="$seq" TMPDIR="$cell_tmpdir" \
             P11SCOPE_TYPED_FAILURE_PATH="$evdir/typed-failure.json" \
-            env ${matrix_env[@]+"${matrix_env[@]}"} ${cell_env[@]+"${cell_env[@]}"} \
-            "$bin" --exact "$name" --ignored --test-threads=1 --nocapture \
-            >"$log" 2>&1 || rc=$?
-        end=$(date +%s)
-        seconds=$((end - start))
+            ${cell_env[@]+"${cell_env[@]}"} \
+            "$bin" --exact "$name" --ignored --test-threads=1 --nocapture
+        record_tool "$tmpdir/cell-end.stdout" "$tmpdir/cell-end.stderr" \
+            "$tmpdir/cell-end.status" date +%s
         seq=$((seq + 1))
-        result_line=$(command grep '^test result:' "$log" | tail -n 1 || true)
-        [ -n "$result_line" ] || result_line="(no test result line)"
-        verdict=FAIL
-        matrix_note=
+        mod_cell_args=()
         if [ -n "${full_matrix_set[$name]+present}" ]; then
-            # Full-matrix cells: the shared fail-closed validator
-            # (scripts/ci/joint_stop_verdict.py, also the S3 judge)
-            # reads the exit status, the strict terminal summary and the
-            # cell's one P11SCOPE_STOP_VERDICT record (built by the cell
-            # from its own case ledger); no other log line counts. Only
-            # its qualified verdict passes; anything else fails with the
-            # validator's named reason.
-            joint_verdict=()
-            verdict_rc=0
-            python3 -I "$JOINT_VERDICT" --cell "$name" --status "$rc" \
-                --format lines "$log" >"$log.verdict" 2>&1 || verdict_rc=$?
-            mapfile -t joint_verdict <"$log.verdict" || verdict_rc=99
-            if [ "$verdict_rc" = 0 ] && [ "${#joint_verdict[@]}" = 4 ]; then
-                [ -z "${joint_verdict[2]}" ] || result_line=${joint_verdict[2]}
-                if [ "${joint_verdict[0]}" = qualified ]; then
-                    verdict=PASS
-                else
-                    matrix_note=" (JOINT ${joint_verdict[0]} [${joint_verdict[1]}]: ${joint_verdict[3]})"
-                fi
-            else
-                matrix_note=" (JOINT: the verdict validator produced no verdict; see $log.verdict)"
-            fi
-        elif [ "$rc" -eq 0 ] \
-            && [ "$(command grep -c 'test result:' "$log" || true)" = 1 ] \
-            && [ "$(awk 'NF { last = $0 } END { print last }' "$log")" = "$result_line" ] \
-            && printf '%s\n' "$result_line" | command grep -qE '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9]+\.[0-9]{2}s$'; then
-            verdict=PASS
+            IFS= read -r mod_bin_rc <"$log.status" || {
+                echo "$PROG: refused: cannot read cell status" >&2
+                exit 2
+            }
+            record_tool "$log.verdict" "$log.verdict.err" "$log.verdict.status" \
+                python3 -I "$JOINT_VERDICT" --cell "$name" --status "$mod_bin_rc" \
+                --format lines "$log"
+            mod_cell_args+=(--joint-stdout "$log.verdict" --joint-rc "$log.verdict.status")
         fi
-        typed_sidecar=
-        if [ -s "$evdir/typed-failure.json" ]; then
-            typed_sidecar=$evdir/typed-failure.json
-            # A passing test that still wrote a failure record is a protocol
-            # violation, never positive evidence.
-            if [ "$verdict" = "PASS" ]; then verdict=FAIL; fi
+        if [ -n "${xfail_reason[$name]+present}" ]; then
+            mod_cell_args+=(--xfail-sig "${xfail_sig[$name]}" --xfail-reason "${xfail_reason[$name]}")
         fi
-        branch_suffix=$(cell_branch_suffix "$log")
-        branch_suffix="$branch_suffix$matrix_note"
-        if [ -n "${typed_known_set[$name]+present}" ] && [ -n "${P11SCOPE_KNOWN_FAILING_RESULTS:-}" ] && [ -n "${P11SCOPE_KNOWN_FAILING_HOST:-}" ]; then
-            if [ "$verdict" = "PASS" ]; then
-                xpass=$((xpass + 1))
-                echo "XPASS $name rc=$rc seconds=$seconds :: $result_line$branch_suffix (UNEXPECTED PASS; typed known-failing row)" | tee -a "$results"
-                record_typed_verdict "$name" XPASS
-            else
-                xfail=$((xfail + 1))
-                echo "XFAIL $name rc=$rc seconds=$seconds :: $result_line$branch_suffix (typed known-failing row)" | tee -a "$results"
-                record_typed_verdict "$name" XFAIL ${typed_sidecar:+"$typed_sidecar"}
-            fi
-        elif [ -n "${xfail_reason[$name]+present}" ]; then
-            if [ "$verdict" = "PASS" ]; then
-                xpass=$((xpass + 1))
-                echo "XPASS $name rc=$rc seconds=$seconds :: $result_line$branch_suffix (UNEXPECTED PASS; expected: ${xfail_reason[$name]})" | tee -a "$results"
-                record_typed_verdict "$name" XPASS
-            elif xfail_log_matches "${xfail_sig[$name]}" "$log"; then
-                xfail=$((xfail + 1))
-                sig_line=$(command grep -F -m 1 -- "${xfail_sig[$name]}" "$log" | head -c 300 || true)
-                echo "XFAIL $name rc=$rc seconds=$seconds :: $result_line$branch_suffix (expected: ${xfail_reason[$name]}; sig: $sig_line)" | tee -a "$results"
-                record_typed_verdict "$name" XFAIL
-            else
-                fail=$((fail + 1))
-                echo "FAIL $name rc=$rc seconds=$seconds :: $result_line$branch_suffix (EXPECTED-FAILURE SIGNATURE MISMATCH; want sig: ${xfail_sig[$name]}; expected: ${xfail_reason[$name]})" | tee -a "$results"
-                record_typed_verdict "$name" FAIL
-            fi
-        else
-            if [ "$verdict" = "PASS" ]; then
-                pass=$((pass + 1))
-            else
-                fail=$((fail + 1))
-            fi
-            echo "$verdict $name rc=$rc seconds=$seconds :: $result_line$branch_suffix" | tee -a "$results"
-            if [ "$verdict" = "FAIL" ]; then
-                record_typed_verdict "$name" "$verdict" ${typed_sidecar:+"$typed_sidecar"}
-            else
-                record_typed_verdict "$name" "$verdict"
-            fi
+        if [ -n "${typed_known_set[$name]+present}" ]; then
+            mod_cell_args+=(--typed-known)
+        fi
+        mod_rc=0
+        python3 -I "$VERDICT_MOD" judge-cell \
+            --name "$name" --log "$log" --log-rc "$log.status" \
+            --start-stdout "$tmpdir/cell-start.stdout" --start-rc "$tmpdir/cell-start.status" \
+            --end-stdout "$tmpdir/cell-end.stdout" --end-rc "$tmpdir/cell-end.status" \
+            --sidecar "$evdir/typed-failure.json" \
+            --counters "$verdict_counters" --verdicts "$TYPED_VERDICTS" \
+            --tee "$results" \
+            ${mod_cell_args[@]+"${mod_cell_args[@]}"} || mod_rc=$?
+        if [ "$mod_rc" -ne 0 ]; then
+            exit "$mod_rc"
         fi
     done
 
-    echo "SUMMARY pass=$pass fail=$fail skipped=$skipped xfail=$xfail xpass=$xpass" | tee -a "$results"
-    ledger_ok=0
-    if [ -n "${P11SCOPE_KNOWN_FAILING_RESULTS:-}" ] || [ -n "${P11SCOPE_KNOWN_FAILING_HOST:-}" ]; then
-        if [ -z "${P11SCOPE_KNOWN_FAILING_RESULTS:-}" ] || [ -z "${P11SCOPE_KNOWN_FAILING_HOST:-}" ]; then
-            echo "$PROG: typed known-failing results need both P11SCOPE_KNOWN_FAILING_RESULTS and P11SCOPE_KNOWN_FAILING_HOST" >&2
-        elif python3 -I "$REPO_ROOT/scripts/ci/privileged-lib-results.py"             "$TYPED_SELECTION" "$TYPED_VERDICTS" "$P11SCOPE_KNOWN_FAILING_RESULTS" "$P11SCOPE_KNOWN_FAILING_HOST"             && python3 -I "$REPO_ROOT/scripts/check-known-failing.py" --results "$P11SCOPE_KNOWN_FAILING_RESULTS"; then
-            ledger_ok=1
-        fi
-    else
-        ledger_ok=1
+    mod_rc=0
+    python3 -I "$VERDICT_MOD" render-summary \
+        --counters "$verdict_counters" --static-skipped "$skipped" \
+        --tee "$results" || mod_rc=$?
+    if [ "$mod_rc" -ne 0 ]; then
+        exit "$mod_rc"
     fi
-    [ "$fail" -eq 0 ] && [ "$xpass" -eq 0 ] && [ "$ledger_ok" -eq 1 ] || exit 1
+    mod_ledger_args=(--converter-stdout /dev/null --converter-stderr /dev/null \
+        --converter-rc /dev/null --checker-skipped)
+    if [ -n "${P11SCOPE_KNOWN_FAILING_RESULTS:-}" ] && [ -n "${P11SCOPE_KNOWN_FAILING_HOST:-}" ]; then
+        record_tool "$tmpdir/ledger-converter.stdout" "$tmpdir/ledger-converter.stderr" \
+            "$tmpdir/ledger-converter.status" \
+            python3 -I "$REPO_ROOT/scripts/ci/privileged-lib-results.py" \
+            "$TYPED_SELECTION" "$TYPED_VERDICTS" "$P11SCOPE_KNOWN_FAILING_RESULTS" "$P11SCOPE_KNOWN_FAILING_HOST"
+        mod_rc=0
+        python3 -I "$VERDICT_MOD" gate-step --step converter \
+            --step-rc "$tmpdir/ledger-converter.status" --decision "$tmpdir/ledger-gate.decision" || mod_rc=$?
+        if [ "$mod_rc" -ne 0 ]; then
+            exit "$mod_rc"
+        fi
+        IFS= read -r mod_decision <"$tmpdir/ledger-gate.decision" || {
+            echo "$PROG: refused: cannot read ledger gate decision" >&2
+            exit 2
+        }
+        if [ "$mod_decision" = "proceed" ]; then
+            record_tool "$tmpdir/ledger-checker.stdout" "$tmpdir/ledger-checker.stderr" \
+                "$tmpdir/ledger-checker.status" \
+                python3 -I "$REPO_ROOT/scripts/check-known-failing.py" --results "$P11SCOPE_KNOWN_FAILING_RESULTS"
+            mod_ledger_args=(--converter-stdout "$tmpdir/ledger-converter.stdout" \
+                --converter-stderr "$tmpdir/ledger-converter.stderr" \
+                --converter-rc "$tmpdir/ledger-converter.status" \
+                --checker-stdout "$tmpdir/ledger-checker.stdout" \
+                --checker-stderr "$tmpdir/ledger-checker.stderr" \
+                --checker-rc "$tmpdir/ledger-checker.status")
+        else
+            mod_ledger_args=(--converter-stdout "$tmpdir/ledger-converter.stdout" \
+                --converter-stderr "$tmpdir/ledger-converter.stderr" \
+                --converter-rc "$tmpdir/ledger-converter.status" \
+                --checker-skipped)
+        fi
+    fi
+    mod_rc=0
+    python3 -I "$VERDICT_MOD" judge-campaign \
+        --counters "$verdict_counters" \
+        "${mod_ledger_args[@]+"${mod_ledger_args[@]}"}" || mod_rc=$?
+    exit "$mod_rc"
 }
 
 main "$@"

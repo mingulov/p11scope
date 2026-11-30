@@ -38,6 +38,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CHECKER = ROOT / "scripts" / "check-ignored-tests.py"
 INVENTORY = ROOT / "tests" / "ignored-tests.json"
 RUNNER = ROOT / "scripts" / "run-privileged-lib-tests.sh"
+VERDICT_MOD = ROOT / "scripts" / "privileged_verdict.py"
 BTRFS_HELPER = ROOT / "scripts" / "ci" / "prepare-btrfs-tmpdir.sh"
 sys.path.insert(0, str(ROOT / "tests" / "python"))
 from joint_stop_logs import (  # noqa: E402
@@ -630,9 +631,13 @@ class IgnoredTestsTests(unittest.TestCase):
             overhead = prefix + "per_call_overhead"
             reason = reasons[names.index(overhead)]
             old = text.replace(overhead + "\n", "", 1).replace(reason + "\n", "", 1)
-            runner = Path(raw) / "runner-thirteen.sh"
+            layout = Path(raw) / "mirror" / "scripts"
+            layout.mkdir(parents=True)
+            runner = layout / "runner-thirteen.sh"
             runner.write_text(old)
             runner.chmod(0o755)
+            (layout / "privileged_verdict.py").write_bytes(
+                VERDICT_MOD.read_bytes())
             negative = subprocess.run([str(runner), "--list", str(binary)], cwd=ROOT,
                                       capture_output=True, text=True)
         self.assertEqual(negative.returncode, 1, negative.stdout + negative.stderr)
@@ -1620,19 +1625,17 @@ class IgnoredTestsTests(unittest.TestCase):
         self.assertIn("--exact-selectors", text)
         self.assertIn('if selector_matches "$name" "$sel"; then', text)
         self.assertIn('if selector_matches "$candidate" "$arg"; then', text)
-        self.assertIn('"# exact_selectors: $EXACT_SELECTORS"', text)
+        judged = VERDICT_MOD.read_text(encoding="utf-8")
+        self.assertIn('"# exact_selectors: {args.exact}"', judged)
 
     def test_run_loop_appends_the_branch_suffix_after_the_result_text(self):
         # The ` branch=` token goes after the test-result text so the
         # downstream `PASS <path> rc=0 seconds=<n> :: test result: ...`
         # shape keeps matching; pin the wiring, not just the helper.
-        text = RUNNER.read_text(encoding="utf-8")
-        self.assertIn('branch_suffix=$(cell_branch_suffix "$log")', text)
-        self.assertIn(
-            '"$verdict $name rc=$rc seconds=$seconds :: '
-            '$result_line$branch_suffix"',
-            text,
-        )
+        judged = VERDICT_MOD.read_text(encoding="utf-8")
+        self.assertIn("suffix = cell_branch_suffix(log_text) + matrix_note",
+                      judged)
+        self.assertIn(":: {result_line}{suffix}", judged)
 
     def test_full_matrix_gate_matches_stop_completion_lines_exactly(self):
         # Full-matrix cells are judged by the one shared fail-closed
@@ -1646,48 +1649,82 @@ class IgnoredTestsTests(unittest.TestCase):
         self.assertIn(
             "JOINT_VERDICT=$REPO_ROOT/scripts/ci/joint_stop_verdict.py", text)
         self.assertIn(
-            'python3 -I "$JOINT_VERDICT" --cell "$name" --status "$rc"', text)
-        self.assertIn('if [ "${joint_verdict[0]}" = qualified ]; then', text)
-        self.assertIn('[${joint_verdict[1]}]', text)
+            'python3 -I "$JOINT_VERDICT" --cell "$name" --status "$mod_bin_rc"',
+            text)
+        judged = VERDICT_MOD.read_text(encoding="utf-8")
+        self.assertIn('if joint_lines[0] == "qualified":', judged)
+        self.assertIn("[{joint_lines[1]}]", judged)
         self.assertNotIn('grep -qxF "P11SCOPE_STOP_COMPLETE', text)
         self.assertNotIn("s1-precluded|no-feeds-unattributed", text)
+        self.assertNotIn("s1-precluded|no-feeds-unattributed", judged)
         self.assertIn(
-            "command grep -qE '^test result: ok\\. 1 passed; 0 failed; "
-            "0 ignored; 0 measured; [0-9]+ filtered out; finished in "
-            "[0-9]+\\.[0-9]{2}s$'", text)
+            "test result: ok\\. 1 passed; 0 failed; 0 ignored; 0 measured; ",
+            judged)
+        self.assertIn(
+            "[0-9]+ filtered out; finished in [0-9]+\\.[0-9]{2}s$", judged)
         self.assertNotIn("command grep -q '^test result: ok\\. 1 passed' \"$log\"", text)
 
     def _run_verdict_block(self, cases):
-        """Drive the runner's shipped verdict block verbatim (from the
-        result line through the closing fi of the full-matrix / generic
-        verdict) against (name, log, rc, full_matrix) cases; returns one
-        `verdict=... result=... note=...` line per case."""
-        text = RUNNER.read_text(encoding="utf-8")
-        start = text.index("        result_line=$(command grep")
-        guard = text.index('        if [ -n "${full_matrix_set[$name]+present}" ]; then',
-                           start)
-        end = text.index("\n        fi\n", guard) + len("\n        fi\n")
-        block = text[start:end]
-        self.assertIn("verdict=PASS", block)
-        self.assertIn('"$JOINT_VERDICT"', block)
+        """Drive the shipped cell judge (scripts/privileged_verdict.py
+        judge-cell, fed by the real joint validator exactly as the
+        runner feeds it) against (name, log, rc, full_matrix) cases;
+        returns one `verdict=... result=... note=...` line per case."""
+        judged = VERDICT_MOD.read_text(encoding="utf-8")
+        self.assertIn("def judge_cell(", judged)
+        validator = str(ROOT / "scripts/ci/joint_stop_verdict.py")
+        lines = []
         with tempfile.TemporaryDirectory() as tmp:
-            script = ('JOINT_VERDICT="%s"; '
-                      % (ROOT / "scripts/ci/joint_stop_verdict.py"))
+            temp = Path(tmp)
+            (temp / "start.stdout").write_bytes(b"100\n")
+            (temp / "start.status").write_text("0\n", encoding="utf-8")
+            (temp / "end.stdout").write_bytes(b"105\n")
+            (temp / "end.status").write_text("0\n", encoding="utf-8")
+            counters = temp / "counters.json"
+            verdicts = temp / "verdicts.tsv"
+            tee = temp / "results.txt"
             for index, (label, body, rc, full) in enumerate(cases):
-                path = Path(tmp) / ("%d.log" % index)
-                path.write_text(body, encoding="utf-8")
-                script += (
-                    'name="%s"; rc=%d; ' % (JOINT_CELL, rc) +
-                    ('declare -A full_matrix_set=([%s]=1); ' % JOINT_CELL
-                     if full else 'declare -A full_matrix_set=(); ') +
-                    'log="%s"; ' % path + block + "\n" +
-                    'printf "<@@%s verdict=%%s result=%%s note=%%s@@>\\n" '
-                    '"$verdict" "$result_line" "$matrix_note"; ' % label)
-            result = subprocess.run(["bash", "-c", script],
-                                    capture_output=True, text=True, cwd=ROOT)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        lines = result.stdout.splitlines()
-        self.assertEqual(len(lines), len(cases), lines)
+                log = temp / ("%d.log" % index)
+                log.write_text(body, encoding="utf-8")
+                status = temp / ("%d.status" % index)
+                status.write_text("%d\n" % rc, encoding="utf-8")
+                argv = [sys.executable, "-I", str(VERDICT_MOD),
+                       "judge-cell", "--name", JOINT_CELL,
+                       "--log", str(log), "--log-rc", str(status),
+                       "--start-stdout", str(temp / "start.stdout"),
+                       "--start-rc", str(temp / "start.status"),
+                       "--end-stdout", str(temp / "end.stdout"),
+                       "--end-rc", str(temp / "end.status"),
+                       "--sidecar", str(temp / "absent.json"),
+                       "--counters", str(counters),
+                       "--verdicts", str(verdicts), "--tee", str(tee)]
+                if full:
+                    joint_out = temp / ("%d.joint" % index)
+                    joint_rc = temp / ("%d.joint.status" % index)
+                    probe = subprocess.run(
+                        [sys.executable, "-I", validator,
+                         "--cell", JOINT_CELL, "--status", str(rc),
+                         "--format", "lines", str(log)],
+                        capture_output=True, timeout=60, cwd=ROOT)
+                    joint_out.write_bytes(probe.stdout)
+                    joint_rc.write_text("%d\n" % probe.returncode,
+                                        encoding="utf-8")
+                    argv += ["--joint-stdout", str(joint_out),
+                            "--joint-rc", str(joint_rc)]
+                result = subprocess.run(argv, capture_output=True, text=True,
+                                        timeout=60, cwd=ROOT)
+                self.assertEqual(result.returncode, 0,
+                                 result.stdout + result.stderr)
+                relay = result.stdout.splitlines()[0]
+                verdict, _, rest = relay.partition(" :: ")
+                verdict = verdict.split()[0]
+                note = ""
+                marker = " (JOINT"
+                if marker in rest:
+                    cut = rest.index(marker)
+                    note, rest = rest[cut:], rest[:cut]
+                rest = re.sub(r" branch=\S+\Z", "", rest)
+                lines.append("<@@%s verdict=%s result=%s note=%s@@>"
+                             % (label, verdict, rest, note))
         for (label, _body, _rc, _full), line in zip(cases, lines):
             self.assertTrue(line.startswith("<@@%s " % label), (label, line))
         return lines
@@ -1809,30 +1846,35 @@ class IgnoredTestsTests(unittest.TestCase):
     def test_btrfs_pair_staging_surfaces_tool_stderr(self):
         # A hosted pair-staging failure must print the tool's
         # reason, not just the generic "cannot ..." line: stderr
-        # is captured to a file and inlined, the way the mount
+        # is recorded and inlined by the judge, the way the mount
         # step captures btrfs.err.
         text = RUNNER.read_text(encoding="utf-8")
-        self.assertNotIn(
-            'btrfs subvolume create "$btrfs_mnt/subvol-a"'
-            " >/dev/null 2>&1",
-            text,
-        )
-        self.assertNotIn(
-            'cp "$btrfs_pair_source"'
-            ' "$btrfs_mnt/subvol-a/probe-a" 2>/dev/null',
-            text,
-        )
-        self.assertIn('2>"$tmpdir/btrfs-pair.err"', text)
-        self.assertIn(
-            "cannot create btrfs subvolumes under $btrfs_mnt: "
-            '$(cat "$tmpdir/btrfs-pair.err")',
-            text,
-        )
-        self.assertIn(
-            "cannot stage the btrfs pair ELFs under $btrfs_mnt: "
-            '$(cat "$tmpdir/btrfs-pair.err")',
-            text,
-        )
+        self.assertIn("judge-staging", text)
+        self.assertIn("--stage subvol", text)
+        self.assertIn("--stage cp", text)
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = Path(tmp)
+            for name in ("a.stdout", "a.stderr", "a.status",
+                         "b.stdout", "b.stderr", "b.status"):
+                (temp / name).write_bytes(b""
+                                          if not name.endswith(".status")
+                                          else b"0\n")
+            (temp / "a.stderr").write_bytes(b"btrfs: no such device\n")
+            (temp / "a.status").write_text("1\n", encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "-I", str(VERDICT_MOD), "judge-staging",
+                 "--mnt", "/m", "--stage", "subvol",
+                 "--a-stdout", str(temp / "a.stdout"),
+                 "--a-stderr", str(temp / "a.stderr"),
+                 "--a-rc", str(temp / "a.status"),
+                 "--b-stdout", str(temp / "b.stdout"),
+                 "--b-stderr", str(temp / "b.stderr"),
+                 "--b-rc", str(temp / "b.status")],
+                capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("cannot create btrfs subvolumes under /m",
+                      result.stderr)
+        self.assertIn("btrfs: no such device", result.stderr)
 
     def test_revived_group_membership_is_exact(self):
         lists = CHECKER_MOD["runner_lists"](str(RUNNER))

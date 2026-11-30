@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""The single judge for scripts/run-privileged-lib-tests.sh verdicts.
+"""The single judge for the privileged lib-test runner verdicts.
 
 Bash records raw tool outputs (stdout file, stderr file, rc file) and never
 inspects them; this module reads those files and decides. Every judgment
@@ -422,7 +422,7 @@ def judge_verify_wide_curation(args, judge):
             "wide-detailed curation refused",
             {"missing": missing, "multi": multi},
         )
-    if args.emit_verify:
+    if args.verify_label == "wide":
         judge.say(
             f"verify: wide-detailed-2112 curation matches the binary "
             f"({args.total} tests)"
@@ -1147,7 +1147,7 @@ def build_parser():
     wide.add_argument("--tool", required=True)
     wide.add_argument("--members", required=True)
     wide.add_argument("--total", type=int, default=0)
-    wide.add_argument("--emit-verify", action="store_true")
+    wide.add_argument("--verify-label", choices=("none", "wide"), default="none")
     wide.set_defaults(func=judge_verify_wide_curation)
 
     resolve = sub.add_parser("resolve-integration-binary")

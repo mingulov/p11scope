@@ -699,10 +699,16 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     info_join: crate::inventory_provider_info::InfoJoin,
     /// The degraded INFO lane's first startup cause, retained from
     /// the first receipt that carries it: later receipts re-report
-    /// only their newly downgraded endpoints, and every staging
-    /// into the lane-wide aggregate carries this same cause, so
-    /// the one retained row never loses it.
+    /// only their newly downgraded endpoints. The cause and the
+    /// run total below disclose exactly once at Finish (see
+    /// `disclose_info_lane_at_finish`); per-receipt staging would
+    /// rewrite a published row's identity, which the event stream
+    /// cannot represent.
     info_lane_cause: Option<String>,
+    /// Run-total endpoints the degraded INFO lane kept
+    /// usage-only, summed over receipts. Disclosed once with the
+    /// retained cause at Finish; never staged per receipt.
+    info_lane_downgraded_total: u64,
     /// This pass's attach-decision notes for the verbose per-pass
     /// lines: replaced by every absorb, read by the progress
     /// renderer. Empty passes (and old runs) render no lines.
@@ -2446,6 +2452,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             attach_set: InventoryAttachSet::new(endpoint_budget),
             info_join: crate::inventory_provider_info::InfoJoin::new(),
             info_lane_cause: None,
+            info_lane_downgraded_total: 0,
             last_pass_decisions: DecisionLog::default(),
             pending_targets: TargetDelta::default(),
             info_revoked: BTreeSet::new(),
@@ -5195,23 +5202,21 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.info_join.note_return_refused_hazard();
         }
         // A degraded INFO lane (requested, but its programs or
-        // ring never started) is one permanent condition: the
-        // first receipt's cause is retained, and every receipt
-        // stages into the one lane-wide aggregate row — never one
-        // row per receipt count.
+        // ring never started) is one permanent condition settled
+        // at Finish: the first receipt's cause is retained and
+        // every receipt's newly downgraded endpoints sum into the
+        // run total. Nothing stages here — a per-receipt row
+        // would rewrite a published row's identity as the total
+        // grows, which the event stream cannot represent (see
+        // `disclose_info_lane_at_finish`).
         if let Some(reason) = receipt.info_lane_reason.as_deref()
             && self.info_lane_cause.is_none()
         {
             self.info_lane_cause = Some(reason.to_string());
         }
-        if receipt.info_lane_reason.is_some() || receipt.info_lane_unavailable > 0 {
-            let cause = self
-                .info_lane_cause
-                .clone()
-                .unwrap_or_else(|| "provider info lane unavailable".to_string());
-            self.registry
-                .record_aggregated_info_lane(cause, receipt.info_lane_unavailable);
-        }
+        self.info_lane_downgraded_total = self
+            .info_lane_downgraded_total
+            .saturating_add(receipt.info_lane_unavailable);
         // Failed INFO_KIND revocation writes retry on the next
         // extend; each failure still reaches the operator (the stale
         // cell keeps authorizing probe reads until the retry lands).
@@ -11068,6 +11073,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 self.binder.finish(domain);
                 self.disclose_info_deferred_fold();
                 self.disclose_info_cut_at_finish();
+                self.disclose_info_lane_at_finish();
             }
             NativeBatch::Semantic(batch) => self.stage_semantic_batch(batch),
             // Keymeta Task 7 (spec §17.5): decode, resolve and join
@@ -11983,6 +11989,34 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if self.stage_info_cut(&cut) {
             self.info_cut_disclosed = true;
         }
+    }
+
+    /// The stop discloses a degraded INFO lane exactly once —
+    /// the retained first cause with the run-total downgraded
+    /// endpoints — as one immutable terminal aggregate row. The
+    /// cause is taken (not cloned), so a second call is a silent
+    /// no-op: the row is emitted once with its final count and
+    /// never edited, which is what the `gap_recorded` identity
+    /// contract requires. Silent without a retained cause
+    /// (healthy lane, or no native receipts). A degraded lane
+    /// never observes INFO rows, so this row never contends with
+    /// the cut, evidence-total or deferred-fold aggregates.
+    fn disclose_info_lane_at_finish(&mut self) {
+        let Some(cause) = self.info_lane_cause.take() else {
+            return;
+        };
+        self.registry.record_terminal_aggregate(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "provider info".into(),
+            reason: format!(
+                "provider info unavailable: {cause}; {} info endpoint(s) kept usage entries only",
+                self.info_lane_downgraded_total
+            ),
+            budget: None,
+            units: None,
+        });
     }
 
     /// Keymeta Task 7 (spec §17.5): the stop names queued-but-
@@ -55260,70 +55294,278 @@ int main(void) {
         assert_eq!(observations.gaps.return_refused_hazard, 3);
     }
 
-    /// A degraded INFO lane folds every receipt into the one
-    /// lane-wide `provider info` aggregate: the first receipt's
-    /// cause is retained and later count-only receipts sum into
-    /// the same row, so repeated varying counts never crowd the
-    /// gap bound. A receipt with neither cause nor count stages
-    /// nothing.
+    /// A degraded INFO lane discloses exactly once at Finish:
+    /// receipts accumulate the first cause and the run total but
+    /// stage nothing mid-run, and the settle point emits one
+    /// immutable `provider info` row with the final count. A
+    /// second disclosure is a silent no-op, and a healthy lane
+    /// stays silent.
     #[test]
     fn note_extend_receipt_names_the_info_lane_gap() {
-        let mut scene = CaptureScene::new(2);
-        // First receipt: the cause plus two downgrades.
-        scene.coordinator.note_extend_receipt(
-            &ExtendReceipt {
+        let (mut native, _) = NativeScene::new();
+        // First receipt: the cause plus two downgrades; later
+        // receipts re-report only their new counts, and a
+        // conflicting cause must not displace the retained first.
+        for receipt in [
+            ExtendReceipt {
                 info_lane_unavailable: 2,
                 info_lane_reason: Some(
                     "provider-info program p11_info_return failed to load: injected".into(),
                 ),
                 ..ExtendReceipt::default()
             },
-            ReceiptKind::Pass,
-        );
-        // Later receipts re-report only their new counts — and a
-        // conflicting cause must not displace the retained first.
-        scene.coordinator.note_extend_receipt(
-            &ExtendReceipt {
+            ExtendReceipt {
                 info_lane_unavailable: 3,
                 ..ExtendReceipt::default()
             },
-            ReceiptKind::Pass,
-        );
-        scene.coordinator.note_extend_receipt(
-            &ExtendReceipt {
+            ExtendReceipt {
                 info_lane_unavailable: 1,
                 info_lane_reason: Some("a later cause must not win".into()),
                 ..ExtendReceipt::default()
             },
-            ReceiptKind::Pass,
-        );
-        scene
-            .coordinator
-            .note_extend_receipt(&ExtendReceipt::default(), ReceiptKind::Pass);
-        scene.coordinator.registry_mut().publish();
-        let gaps: Vec<(String, String)> = scene
-            .coordinator
-            .registry()
-            .gaps()
+            ExtendReceipt::default(),
+        ] {
+            native
+                .scene
+                .coordinator
+                .note_extend_receipt(&receipt, ReceiptKind::Pass);
+            native.scene.coordinator.commit_batch(false).unwrap();
+            assert!(
+                !native
+                    .scene
+                    .coordinator
+                    .registry
+                    .gaps()
+                    .iter()
+                    .any(|gap| gap.subject == "provider info"
+                        && gap.reason.contains("kept usage entries only")),
+                "nothing stages before the lane settles"
+            );
+        }
+        // Settle: exactly one immutable row with the final total.
+        let domain = native.domain;
+        native.stage(NativeBatch::Finish { domain });
+        native.scene.coordinator.commit_batch(false).unwrap();
+        let gaps = native.scene.coordinator.registry.gaps();
+        let lane: Vec<_> = gaps
             .iter()
-            .map(|gap| (gap.subject.clone(), gap.reason.clone()))
+            .filter(|gap| {
+                gap.subject == "provider info" && gap.reason.contains("kept usage entries only")
+            })
             .collect();
-        let lane: Vec<&(String, String)> = gaps
-            .iter()
-            .filter(|(subject, _)| subject == "provider info")
-            .collect();
-        assert_eq!(lane.len(), 1, "one aggregate row: {gaps:?}");
-        assert!(lane[0].1.contains("p11_info_return"), "{}", lane[0].1);
+        assert_eq!(lane.len(), 1, "one disclosure row: {gaps:?}");
         assert!(
-            !lane[0].1.contains("must not win"),
+            lane[0].reason.contains("p11_info_return"),
+            "{}",
+            lane[0].reason
+        );
+        assert!(
+            !lane[0].reason.contains("must not win"),
             "first cause wins: {}",
-            lane[0].1
+            lane[0].reason
         );
         assert!(
-            lane[0].1.contains("6 info endpoint(s)"),
-            "summed total: {}",
-            lane[0].1
+            lane[0].reason.contains("6 info endpoint(s)"),
+            "final total: {}",
+            lane[0].reason
         );
+        // A second disclosure is a silent no-op (the cause was
+        // taken, not cloned): still one row, repeats still 1.
+        native.scene.coordinator.disclose_info_lane_at_finish();
+        native.scene.coordinator.commit_batch(false).unwrap();
+        let registry = &native.scene.coordinator.registry;
+        let gaps = registry.gaps();
+        let lane_at: Vec<usize> = gaps
+            .iter()
+            .enumerate()
+            .filter(|(_, gap)| {
+                gap.subject == "provider info" && gap.reason.contains("kept usage entries only")
+            })
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(lane_at.len(), 1, "disclosure is once-only: {gaps:?}");
+        assert_eq!(
+            registry.gap_repeats()[lane_at[0]],
+            1,
+            "no restatement repeats: {gaps:?}"
+        );
+    }
+
+    /// A healthy lane (no degraded-INFO receipts) discloses no
+    /// INFO-lane row at Finish.
+    #[test]
+    fn healthy_lane_discloses_no_info_lane_gap_at_finish() {
+        let (mut native, _) = NativeScene::new();
+        let domain = native.domain;
+        native.stage(NativeBatch::Finish { domain });
+        native.scene.coordinator.commit_batch(false).unwrap();
+        assert!(
+            !native
+                .scene
+                .coordinator
+                .registry
+                .gaps()
+                .iter()
+                .any(|gap| gap.reason.contains("kept usage entries only")),
+            "a healthy lane stays silent"
+        );
+    }
+
+    /// The degraded INFO lane replays to the final document count:
+    /// three passes accumulate the cause and 2+3+1 downgrades with
+    /// no mid-run row, Finish discloses once, and replaying the
+    /// real event stream (identity once, repeats after) reproduces
+    /// the snapshot's provider-info row exactly — one
+    /// `gap_recorded`, never a rewritten identity.
+    #[test]
+    fn degraded_info_lane_replays_to_the_final_document_count() {
+        use crate::inventory::{
+            EventLogState, StreamState, emit_pass_events, finish_output, render_json,
+        };
+        use crate::inventory_events::EventWriter;
+        use crate::inventory_output::WriterStdout;
+        use crate::inventory_present::Presentation;
+        let (mut native, _) = NativeScene::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let mut writer = EventWriter::create(&path, 1 << 20, 2).unwrap();
+        let mut state = StreamState::new();
+        let receipts = [
+            ExtendReceipt {
+                info_lane_unavailable: 2,
+                info_lane_reason: Some(
+                    "provider-info program p11_info_return failed to load: injected".into(),
+                ),
+                ..ExtendReceipt::default()
+            },
+            ExtendReceipt {
+                info_lane_unavailable: 3,
+                ..ExtendReceipt::default()
+            },
+            ExtendReceipt {
+                info_lane_unavailable: 1,
+                info_lane_reason: Some("a later cause must not win".into()),
+                ..ExtendReceipt::default()
+            },
+        ];
+        for (index, receipt) in receipts.iter().enumerate() {
+            let pass = index as u64 + 1;
+            native
+                .scene
+                .coordinator
+                .note_extend_receipt(receipt, ReceiptKind::Pass);
+            native.scene.coordinator.commit_batch(false).unwrap();
+            let report = PassReport {
+                pass,
+                scanned: 0,
+                maps_matched: 0,
+                native_callers: 0,
+                scan_callers: 0,
+                engine_changed: false,
+                pending_refresh: Vec::new(),
+                events: Vec::new(),
+                timings: crate::timing::StageTimings::new(),
+            };
+            let presentation =
+                Presentation::capture(&native.scene.coordinator, "pid", 0, pass, pass);
+            emit_pass_events(&mut writer, &mut state, &report, &presentation, pass).unwrap();
+        }
+        // Nothing for the lane is in the stream until it
+        // settles: no mid-run identity for a later count to
+        // contradict.
+        for line in std::fs::read_to_string(&path).unwrap().lines() {
+            let line: serde_json::Value = serde_json::from_str(line).unwrap();
+            let is_lane_record = line["kind"] == "gap_recorded"
+                && line["event"]["reason"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("kept usage entries only");
+            assert!(!is_lane_record, "mid-run lane identity: {line}");
+        }
+        // Settle through the real Finish arm, then the real
+        // terminal path: flush, then `ended`.
+        let domain = native.domain;
+        native.stage(NativeBatch::Finish { domain });
+        native.scene.coordinator.commit_batch(false).unwrap();
+        let last = Presentation::capture(&native.scene.coordinator, "pid", 0, 3, 3);
+        let mut sink = Vec::new();
+        assert_eq!(
+            finish_output(
+                None,
+                &mut EventLogState::new(Some(writer)),
+                &mut state,
+                &last,
+                false,
+                true,
+                &mut WriterStdout(&mut sink),
+                None,
+                None,
+            )
+            .exit_code(),
+            0
+        );
+        let document = render_json(&native.scene.coordinator, "pid", 0, 3, 3);
+        let snapshot = document["gaps"].as_array().unwrap();
+        let mut replayed: Vec<serde_json::Value> = Vec::new();
+        let mut kinds = Vec::new();
+        for line in std::fs::read_to_string(&path).unwrap().lines() {
+            let line: serde_json::Value = serde_json::from_str(line).unwrap();
+            kinds.push(line["kind"].as_str().unwrap().to_string());
+            match line["kind"].as_str().unwrap() {
+                "gap_recorded" => {
+                    let mut gap = line["event"].clone();
+                    assert!(gap.get("repeats").is_none(), "identity only: {gap}");
+                    assert_eq!(gap["index"], replayed.len(), "ordinal index");
+                    gap.as_object_mut().unwrap().remove("index");
+                    gap["repeats"] = 1.into();
+                    replayed.push(gap);
+                }
+                "gap_repeated" => {
+                    let index = line["event"]["index"].as_u64().unwrap() as usize;
+                    replayed[index]["repeats"] = line["event"]["repeats"].clone();
+                }
+                _ => {}
+            }
+        }
+        let snapshot_lane: Vec<&serde_json::Value> = snapshot
+            .iter()
+            .filter(|gap| {
+                gap["subject"] == "provider info"
+                    && gap["reason"]
+                        .as_str()
+                        .unwrap()
+                        .contains("kept usage entries only")
+            })
+            .collect();
+        assert_eq!(snapshot_lane.len(), 1, "{snapshot:?}");
+        assert!(
+            snapshot_lane[0]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("6 info endpoint(s)"),
+            "final total: {}",
+            snapshot_lane[0]["reason"]
+        );
+        let replayed_lane: Vec<&serde_json::Value> = replayed
+            .iter()
+            .filter(|gap| {
+                gap["subject"] == "provider info"
+                    && gap["reason"]
+                        .as_str()
+                        .unwrap()
+                        .contains("kept usage entries only")
+            })
+            .collect();
+        assert_eq!(
+            replayed_lane.len(),
+            1,
+            "exactly one stream identity for the lane: {replayed:?}"
+        );
+        assert_eq!(
+            replayed_lane[0], snapshot_lane[0],
+            "stream replay == snapshot"
+        );
+        assert_eq!(kinds.last().map(String::as_str), Some("ended"));
     }
 
     /// Keymeta Task 7 attach-side gaps (spec §17.4): absorb outcomes

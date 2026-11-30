@@ -1910,7 +1910,14 @@ Limits that matter in pods:
   info return probes stay detached — the affected endpoints keep
   usage entries only and count the `info_return_refused_hazard`
   gap. Inventory does not accept the
-  `--allow-uretprobe-on-confined-target` override.
+  `--allow-uretprobe-on-confined-target` override. Startup failure
+  of the INFO lane degrades the same way: when the INFO programs
+  refuse to load or the INFO ring refuses to open, every info
+  endpoint keeps its usage entry, usage capture continues, and the
+  stop discloses one named `provider info` gap carrying the cause
+  and the run-total downgraded endpoints. Without
+  `--provider-info` the INFO programs never load and the INFO ring
+  never opens.
 
   Post-quantum key exchange in Firefox: with a default Firefox
   (hybrid TLS on, no preference changes) visiting a

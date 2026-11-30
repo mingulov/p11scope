@@ -1,6 +1,6 @@
 {
   "schema": "p11scope/privileged-campaign/v1",
-  "default_floor": 294,
+  "default_floor": 296,
   "default_cells": [
     "attach::async_value_flags_tests::privileged_async_getid_null_output_sets_value_unreadable_ia32",
     "attach::async_value_flags_tests::privileged_async_getid_null_output_sets_value_unreadable_lp64",
@@ -91,6 +91,7 @@
     "attach::inventory::activation::privileged_tests::privileged_task4_inventory_physical_identity_controls",
     "attach::inventory::capture::privileged_tests::privileged_inventory_capture_active_spawn_exec_ticket_without_provider_call_lp64",
     "attach::inventory::capture::privileged_tests::privileged_inventory_capture_cookie_query_matches_row_and_changes_on_nonleader_exec_lp64",
+    "attach::inventory::capture::privileged_tests::privileged_inventory_capture_degraded_info_lane_keeps_usage_with_named_gap",
     "attach::inventory::capture::privileged_tests::privileged_inventory_capture_extend_late_provider_lp64",
     "attach::inventory::capture::privileged_tests::privileged_inventory_capture_leader_exec_ticket_and_delayed_drain_lp64",
     "attach::inventory::capture::privileged_tests::privileged_inventory_capture_multi_active_spawn_exec_ticket_without_provider_call_lp64",
@@ -190,6 +191,7 @@
     "inventory::privileged_tests::privileged_native_lane_stop_held_call_unsettled_lp64",
     "inventory::privileged_tests::privileged_native_lane_system_exec_churn_lp64",
     "inventory::privileged_tests::privileged_native_lane_system_late_dlopen_lp64",
+    "inventory::privileged_tests::privileged_open_native_lane_threads_provider_info_to_program_loads",
     "inventory::privileged_tests::privileged_prearm_reaches_armed_pid",
     "inventory::privileged_tests::privileged_native_lane_system_ab_first_count_lp64",
     "inventory::privileged_tests::privileged_native_lane_pid_provider_retirement_diagnostics_lp64",

@@ -1647,16 +1647,12 @@ fn an_emfile_attach_stops_the_window_defers_and_retries_without_republishing() {
 
 #[test]
 fn the_fd_preflight_refuses_a_named_fds_capacity() {
-    // N + 2 roots + DISCOVERY + INFO (requested, FULL) + reserve
-    // must fit the free soft limit (keymeta Task 7, spec §17.4 N4).
-    let overhead = if cfg!(feature = "stub-object-attributes") {
-        3
-    } else {
-        4
-    };
-    let need = 128 + overhead + FD_RESERVE;
-    assert!(fd_preflight(AttachBackend::Singles, 128, true, need + 10, 10).is_ok());
-    let refused = fd_preflight(AttachBackend::Singles, 128, true, need + 10, 11).unwrap_err();
+    // N + 2 roots + DISCOVERY + reserve must fit the free soft
+    // limit; the optional INFO ring is never preflighted (its
+    // open is the soft probe).
+    let need = 128 + 3 + FD_RESERVE;
+    assert!(fd_preflight(AttachBackend::Singles, 128, need + 10, 10).is_ok());
+    let refused = fd_preflight(AttachBackend::Singles, 128, need + 10, 11).unwrap_err();
     assert_eq!(refused.resource, FD_RESOURCE);
     assert!(
         refused.to_string().starts_with("capacity limited (fds)"),
@@ -1668,7 +1664,7 @@ fn the_fd_preflight_refuses_a_named_fds_capacity() {
         Some(&refused)
     );
     assert!(
-        fd_preflight(AttachBackend::Singles, u64::MAX, true, 1 << 20, 0).is_err(),
+        fd_preflight(AttachBackend::Singles, u64::MAX, 1 << 20, 0).is_err(),
         "N saturates, never wraps"
     );
     assert!(fds_in_use().unwrap() > 2);
@@ -3185,22 +3181,17 @@ fn a_multi_extend_honours_the_window_and_defers_the_rest_unpublished() {
 
 #[test]
 fn the_multi_fd_preflight_needs_the_group_bound_not_n() {
-    // Keymeta Task 7 (spec §17.4 N4): entry links + roots/rings
-    // overhead (2 roots + DISCOVERY, + INFO when requested on
-    // FULL) + reserve; info returns stay excluded.
-    let overhead = if cfg!(feature = "stub-object-attributes") {
-        3
-    } else {
-        4
-    };
+    // Entry links + 2 roots + DISCOVERY + reserve on every build;
+    // the optional INFO ring and the info returns stay excluded
+    // (their opens/attaches are soft probes).
     for n in [4096, 8192] {
-        let singles = n + overhead + FD_RESERVE;
-        let multi = MULTI_LINK_BOUND + overhead + FD_RESERVE;
-        assert!(fd_preflight(AttachBackend::Singles, n, true, singles, 0).is_ok());
-        assert!(fd_preflight(AttachBackend::Singles, n, true, singles - 1, 0).is_err());
-        assert!(fd_preflight(AttachBackend::Multi, n, true, singles - 1, 0).is_ok());
-        assert!(fd_preflight(AttachBackend::Multi, n, true, multi, 0).is_ok());
-        let refused = fd_preflight(AttachBackend::Multi, n, true, multi - 1, 0).unwrap_err();
+        let singles = n + 3 + FD_RESERVE;
+        let multi = MULTI_LINK_BOUND + 3 + FD_RESERVE;
+        assert!(fd_preflight(AttachBackend::Singles, n, singles, 0).is_ok());
+        assert!(fd_preflight(AttachBackend::Singles, n, singles - 1, 0).is_err());
+        assert!(fd_preflight(AttachBackend::Multi, n, singles - 1, 0).is_ok());
+        assert!(fd_preflight(AttachBackend::Multi, n, multi, 0).is_ok());
+        let refused = fd_preflight(AttachBackend::Multi, n, multi - 1, 0).unwrap_err();
         assert!(refused.detail.contains("attach-group links"), "{refused}");
         assert_eq!(entry_link_bound(AttachBackend::Singles, n), n);
         // The reserve is FREE descriptors: existing descriptors count too.
@@ -3210,16 +3201,13 @@ fn the_multi_fd_preflight_needs_the_group_bound_not_n() {
             } else {
                 multi
             };
-            assert!(fd_preflight(backend, n, true, needed + 10, 10).is_ok());
-            assert!(fd_preflight(backend, n, true, needed + 10, 11).is_err());
+            assert!(fd_preflight(backend, n, needed + 10, 10).is_ok());
+            assert!(fd_preflight(backend, n, needed + 10, 11).is_err());
         }
         if n == 8192 {
             assert_eq!(
                 (singles, multi),
-                (
-                    8192 + overhead + FD_RESERVE,
-                    MULTI_LINK_BOUND + overhead + FD_RESERVE
-                )
+                (8192 + 3 + FD_RESERVE, MULTI_LINK_BOUND + 3 + FD_RESERVE)
             );
         }
     }
@@ -4034,39 +4022,30 @@ fn a_refresh_value_naming_an_unpublished_or_rebound_endpoint_is_integrity() {
     );
 }
 
-/// Keymeta Task 7 (spec §17.4, N4): with `--provider-info` the
-/// descriptor preflight grows from entry links + 3 + 64 to entry
-/// links + 4 + 64 (2 roots, DISCOVERY and INFO rings); without
-/// the flag the INFO ring is never opened, so the default
-/// preflight keeps the pre-info + 3 shape exactly. Info returns
-/// stay excluded from the hard preflight either way.
+/// The descriptor preflight admits exactly the usage shape on
+/// every build and flag: Singles N=4096 needs 4096 + 3 + 64 =
+/// 4163 free descriptors (2 roots + DISCOVERY + reserve), and one
+/// fewer refuses. The optional INFO ring is never preflighted —
+/// even with `--provider-info` requested, where exactly 4163
+/// free must still admit (the ring open at activation is the
+/// soft probe, degrading the INFO lane alone on `EMFILE`).
+/// Info returns stay excluded the same way.
 #[test]
-fn fd_preflight_counts_two_roots_plus_two_rings() {
-    // Singles N=4096: requested on FULL needs 4096 + 4 + 64 = 4164
-    // (P0 carries no INFO ring: + 3 there even when requested).
-    let needed_on = if cfg!(feature = "stub-object-attributes") {
-        4163
-    } else {
-        4164
-    };
-    assert!(
-        fd_preflight(AttachBackend::Singles, 4096, true, needed_on + 100, 100).is_ok(),
-        "4096 entries fit in {needed_on} free descriptors"
-    );
-    assert!(
-        fd_preflight(AttachBackend::Singles, 4096, true, needed_on - 1 + 100, 100).is_err(),
-        "4096 entries refuse {} free descriptors",
-        needed_on - 1
-    );
-    // Default flags: 4096 + 3 + 64 = 4163 on every build.
-    assert!(
-        fd_preflight(AttachBackend::Singles, 4096, false, 4163 + 100, 100).is_ok(),
-        "default entries fit in 4163 free descriptors"
-    );
-    assert!(
-        fd_preflight(AttachBackend::Singles, 4096, false, 4162 + 100, 100).is_err(),
-        "default entries refuse 4162 free descriptors"
-    );
+fn fd_preflight_counts_two_roots_plus_discovery_ring() {
+    for backend in [AttachBackend::Singles, AttachBackend::Multi] {
+        let links = entry_link_bound(backend, 4096);
+        let need = links + 3 + FD_RESERVE;
+        assert!(
+            fd_preflight(backend, 4096, need + 100, 100).is_ok(),
+            "{backend:?}: 4096 entries fit in {need} free descriptors"
+        );
+        assert!(
+            fd_preflight(backend, 4096, need - 1 + 100, 100).is_err(),
+            "{backend:?}: 4096 entries refuse {} free descriptors",
+            need - 1
+        );
+    }
+    assert_eq!(entry_link_bound(AttachBackend::Singles, 4096), 4096);
 }
 
 /// One named-entries pass over a fresh provider: entries are

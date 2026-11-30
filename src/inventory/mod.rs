@@ -9118,7 +9118,7 @@ fn open_native_lane(
         |scope, budget, backend| {
             #[cfg(test)]
             if let Some(prepare) = native_preparation_test::take() {
-                return prepare(scope, budget, backend);
+                return prepare(scope, budget, backend, provider_info);
             }
             FacadeLane::prepare(scope, budget, backend, provider_info)
         },
@@ -9133,6 +9133,7 @@ mod native_preparation_test {
             crate::attach::capture::CaptureScope,
             InventoryBudget,
             crate::attach::BackendSelection,
+            bool,
         ) -> Result<FacadeLane>,
     >;
     thread_local! {
@@ -9146,6 +9147,7 @@ mod native_preparation_test {
             crate::attach::capture::CaptureScope,
             InventoryBudget,
             crate::attach::BackendSelection,
+            bool,
         ) -> Result<FacadeLane>
         + 'static,
         run: impl FnOnce() -> R,
@@ -12685,7 +12687,7 @@ mod tests {
             let mut stdout = Vec::new();
             super::terminal_drains_test::take_runs();
             let result = super::native_preparation_test::with(
-                |_, _, _| Err(anyhow::anyhow!("injected native unavailable for test")),
+                |_, _, _, _| Err(anyhow::anyhow!("injected native unavailable for test")),
                 || {
                     run_with_terminal_budget(
                         InspectScope::Pid(std::process::id()),
@@ -12901,7 +12903,7 @@ mod tests {
         let out = dir.path().join("out.json");
         let mut stdout = Vec::new();
         let code = super::native_preparation_test::with(
-            |_, _, _| Err(anyhow::anyhow!("injected native unavailable for test")),
+            |_, _, _, _| Err(anyhow::anyhow!("injected native unavailable for test")),
             || {
                 run_with_terminal_budget(
                     InspectScope::Pid(std::process::id()),
@@ -12995,7 +12997,7 @@ mod tests {
         let out = dir.path().join("out.json");
         let mut stdout = Vec::new();
         let code = super::native_preparation_test::with(
-            |_, _, _| Err(anyhow::anyhow!("injected native unavailable for test")),
+            |_, _, _, _| Err(anyhow::anyhow!("injected native unavailable for test")),
             || {
                 run_with_terminal_budget(
                     InspectScope::Pid(std::process::id()),
@@ -13061,7 +13063,7 @@ mod tests {
     ) -> (i32, serde_json::Value) {
         let mut stdout = Vec::new();
         let code = super::native_preparation_test::with(
-            |_, _, _| Err(anyhow::anyhow!("injected native unavailable for test")),
+            |_, _, _, _| Err(anyhow::anyhow!("injected native unavailable for test")),
             || {
                 run_with_terminal_budget(
                     InspectScope::Pid(pid),
@@ -13954,7 +13956,7 @@ mod tests {
         let refusal = MultiHostRefusal::for_test(MultiHostStage::SelfLink, Some(libc::EOPNOTSUPP));
         let mut stdout = Vec::new();
         let code = super::native_preparation_test::with(
-            move |_, _, _| Err(refusal.into()),
+            move |_, _, _, _| Err(refusal.into()),
             || {
                 run_with_terminal_budget(
                     InspectScope::System,
@@ -14068,7 +14070,7 @@ mod tests {
         let refusal = MultiHostRefusal::for_test(MultiHostStage::ProgramLoad, Some(libc::EACCES));
         let mut stdout = Vec::new();
         let code = super::native_preparation_test::with(
-            move |_, _, _| Err(refusal.into()),
+            move |_, _, _, _| Err(refusal.into()),
             || {
                 run_with_terminal_budget(
                     InspectScope::Pid(std::process::id()),
@@ -14118,6 +14120,44 @@ mod tests {
         assert_eq!(code, 0);
         let document: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
         assert_scan_fallback(&document);
+    }
+
+    /// The run's `--provider-info` request reaches native
+    /// preparation: `open_native_lane` reads the coordinator's
+    /// recorded flag and passes it to the lane preparation, for
+    /// both values. The hook observes the value and refuses, so
+    /// no BPF loads; Native mode propagates the refusal.
+    #[test]
+    fn open_native_lane_threads_provider_info_from_the_coordinator() {
+        use crate::attach::BackendSelection;
+        use std::cell::Cell;
+        use std::rc::Rc;
+        for requested in [false, true] {
+            let mut coordinator = coordinator();
+            coordinator.set_provider_info_requested(requested);
+            let observed = Rc::new(Cell::new(None::<bool>));
+            let seen = observed.clone();
+            let result = super::native_preparation_test::with(
+                move |_, _, _, provider_info| {
+                    seen.set(Some(provider_info));
+                    Err(anyhow::anyhow!("injected native unavailable for test"))
+                },
+                || {
+                    open_native_lane(
+                        CaptureMode::Native,
+                        BackendSelection::Auto,
+                        Scope::System,
+                        &mut coordinator,
+                    )
+                },
+            );
+            assert!(result.is_err(), "the hook refusal propagates");
+            assert_eq!(
+                observed.get(),
+                Some(requested),
+                "requested={requested} reaches preparation"
+            );
+        }
     }
 
     /// Item 6: an auto PID capture whose native preparation hits a
@@ -35909,7 +35949,7 @@ mod seal_readiness_tests {
             vec![Ok(wind_down_lane(WindDownIo::completing()))],
             || {
                 super::native_preparation_test::with(
-                    |_, _, _| Err(anyhow::anyhow!("native unavailable for test")),
+                    |_, _, _, _| Err(anyhow::anyhow!("native unavailable for test")),
                     || {
                         super::run_with_terminal_budget(
                             InspectScope::Pid(std::process::id()),

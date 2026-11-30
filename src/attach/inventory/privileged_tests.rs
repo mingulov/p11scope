@@ -273,33 +273,32 @@ fn privileged_inventory_preparation_without_provider_info_loads_only_usage_progr
 /// to load degrades that lane alone end to end: preparation
 /// still succeeds with the named gap, activation attaches the
 /// roots and opens no INFO ring, and the usage object is whole.
-/// The failure is injected through the preparation observer at
-/// the INFO load step, which the sequencer treats exactly like
-/// a verifier refusal from the load itself.
+/// The failure is a true pre-load refusal (the fault fires
+/// before the kernel load, so the program stays unloaded —
+/// asserted below — exactly like a verifier refusal).
 #[cfg(not(feature = "stub-object-attributes"))]
 #[test]
 #[ignore = "requires privileged BPF, vmlinux BTF, exact-object verifier and cleanup accounting"]
 fn privileged_inventory_preparation_info_load_failure_degrades_only_the_info_lane() -> Result<()> {
-    let prepared = PreparedInventory::prepare_inner(
-        Scope::System,
-        budget(576),
-        AttachBackend::Singles,
-        true,
-        |_, step| {
-            if let InventoryPreparation::LoadProgram(name, _) = step
-                && name == "p11_info_return"
-            {
-                bail!("injected info load failure");
-            }
-            Ok(())
-        },
-    )?;
+    // The first INFO program in load order refuses: the failed
+    // program never loads and the remaining INFO programs skip.
+    let prepared = super::with_load_program_fault("p11_info_entry_ia32", "refused", || {
+        PreparedInventory::prepare(Scope::System, budget(576), AttachBackend::Singles, true)
+    })?;
     anyhow::ensure!(prepared.provider_info());
     let gap = prepared
         .info_gap()
         .context("the lane names its gap")?
         .to_string();
-    anyhow::ensure!(gap.contains("p11_info_return"), "{gap}");
+    anyhow::ensure!(gap.contains("p11_info_entry_ia32"), "{gap}");
+    // True refusal state: no INFO program reached the verifier.
+    for name in INFO_PROGRAMS {
+        let program = prepared.ebpf.program(name).context("INFO program")?;
+        anyhow::ensure!(
+            matches!(program.info(), Err(ProgramError::NotLoaded)),
+            "refused preparation loaded {name}"
+        );
+    }
     validate_runtime_inventory_maps(&prepared.ebpf, prepared.capacity)?;
     let mut ids = OwnedIds::default();
     ids.observe(&prepared.ebpf)?;

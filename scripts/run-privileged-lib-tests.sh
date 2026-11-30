@@ -275,6 +275,7 @@ attach::inventory::activation::privileged_tests::privileged_task4_inventory_phys
 # again under uprobe-multi (or the same refusal).
 attach::inventory::capture::privileged_tests::privileged_inventory_capture_active_spawn_exec_ticket_without_provider_call_lp64
 attach::inventory::capture::privileged_tests::privileged_inventory_capture_cookie_query_matches_row_and_changes_on_nonleader_exec_lp64
+attach::inventory::capture::privileged_tests::privileged_inventory_capture_degraded_info_lane_keeps_usage_with_named_gap
 attach::inventory::capture::privileged_tests::privileged_inventory_capture_extend_late_provider_lp64
 attach::inventory::capture::privileged_tests::privileged_inventory_capture_leader_exec_ticket_and_delayed_drain_lp64
 attach::inventory::capture::privileged_tests::privileged_inventory_capture_multi_active_spawn_exec_ticket_without_provider_call_lp64
@@ -511,6 +512,9 @@ inventory::privileged_tests::privileged_native_lane_sigint_during_extend_lp64
 inventory::privileged_tests::privileged_native_lane_stop_held_call_unsettled_lp64
 inventory::privileged_tests::privileged_native_lane_system_exec_churn_lp64
 inventory::privileged_tests::privileged_native_lane_system_late_dlopen_lp64
+# Gate-4 provider-info lane: the run's flag threads through the real open
+# path into program loads (12 default, 15 requested; about 5 s).
+inventory::privileged_tests::privileged_open_native_lane_threads_provider_info_to_program_loads
 # Pre-arm live cell (pid scope): the declared proved set attaches through
 # the activating extend and the watch reaches armed live (~4 s).
 inventory::privileged_tests::privileged_prearm_reaches_armed_pid

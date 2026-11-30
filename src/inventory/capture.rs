@@ -1095,6 +1095,14 @@ pub(crate) struct NativeLane<L> {
 }
 
 impl<L> NativeLane<L> {
+    /// Test-only: the lane's capture, for twins that pin
+    /// preparation state through the real open path. FULL only,
+    /// like its threading-cell caller (P0 has no INFO lane).
+    #[cfg(all(test, not(feature = "stub-object-attributes")))]
+    pub(crate) fn capture_for_test(&self) -> &L {
+        &self.capture
+    }
+
     /// Startup (invariant 1). A capture whose activation is refused comes
     /// back with the reason, and the host forgets the coverage it began.
     /// `lossy` marks a run whose watches can never be proven (a foreign PID
@@ -4978,6 +4986,17 @@ impl FacadeLane {
             backend,
             state: FacadeState::Active(Box::new(capture)),
         })
+    }
+
+    /// Test-only: programs that reached the verifier in the
+    /// active capture's preparation (`None` once the lane leaves
+    /// the active state). FULL only, like its caller.
+    #[cfg(all(test, not(feature = "stub-object-attributes")))]
+    pub(crate) fn loaded_program_count_for_test(&self) -> Option<usize> {
+        match &self.state {
+            FacadeState::Active(capture) => capture.loaded_program_count_for_test(),
+            _ => None,
+        }
     }
 }
 

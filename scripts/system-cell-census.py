@@ -151,6 +151,11 @@ def main(argv=None):
                                   "pgrp": pgrp, "session": session, "flags": flags,
                                   "starttime": starttime,
                                   "seen_mono_ns": now}) + "\n")
+        # NOTE (zombie limitation): a pid counts as live while it has
+        # a /proc entry, so an unreaped zombie never produces an exit
+        # row. Consumers must not treat absent exit rows as proof no
+        # worker died; the mt-system harness gate enforces liveness
+        # separately via process state (see qualify-public-cli.sh).
         for pid in sorted(set(known) - live):
             facts = known.pop(pid)
             if facts is None:

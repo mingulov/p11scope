@@ -2359,9 +2359,20 @@ class MatrixContract(unittest.TestCase):
         refused = run("-n", "python3", "-I", str(probe), "--refusal-probe")
         self.assertEqual(refused.returncode, 42, refused.stdout + refused.stderr)
         self.assertFalse(marker.exists())
+        work = Path(value["work_root"]); work.mkdir(parents=True, exist_ok=True)
+        identity = f"{os.getuid()}:{os.getgid()}"
+        for arguments in (("chown", identity, str(work)),
+                          ("chown", "-R", identity, str(work)),
+                          ("chmod", "-R", "u+rwX", str(work))):
+            with self.subTest(arguments=arguments):
+                result = run(*arguments)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for arguments in (("/bin/true",), ("python3", "-I", str(probe), "--refusal-probe", "extra"),
                           ("python3", "-I", str(probe), "--unknown"),
                           ("chown", "0:0", str(self.base / "outside")),
+                          ("chown", "-R", "0:0", str(work)),
+                          ("chmod", "-R", "u+rwX", str(self.base / "outside")),
+                          ("chmod", "644", str(work)),
                           ("python3", "-I", str(ROOT / "scripts/dump-owned-bpf-maps.py"), "--refusal-probe")):
             with self.subTest(arguments=arguments):
                 result = run(*arguments)
@@ -3410,7 +3421,7 @@ if args[:1] == ["chown"]:
     root = pathlib.Path(config["work_root"])
     rest = args[1:]
     if rest[:1] == ["-R"]:
-        rest = rest[1:]
+        rest = rest[1:]  # reclaim_root_output hands trees back recursively
     if (len(rest) >= 2 and rest[0] == f"{os.getuid()}:{os.getgid()}"
             and all(pathlib.Path(value).is_absolute() and ".." not in pathlib.Path(value).parts
                     and pathlib.Path(value).is_relative_to(root) for value in rest[1:])):
@@ -3418,10 +3429,10 @@ if args[:1] == ["chown"]:
     unknown()
 if args[:1] == ["chmod"]:
     root = pathlib.Path(config["work_root"])
-    if (len(args) >= 4 and args[1] == "-R" and args[2] == "u+rwX"
+    if (len(args) >= 4 and args[1:3] == ["-R", "u+rwX"]
             and all(pathlib.Path(value).is_absolute() and ".." not in pathlib.Path(value).parts
                     and pathlib.Path(value).is_relative_to(root) for value in args[3:])):
-        raise SystemExit(0)  # reclaim traversal chmod; fixture modes already open
+        raise SystemExit(0)  # reclaim_root_output opens mode-locked trees first
     unknown()
 if len(args) < 3 or args[0] not in ("python3", sys.executable) or args[1] != "-I": unknown()
 script, body = pathlib.Path(args[2]), args[3:]

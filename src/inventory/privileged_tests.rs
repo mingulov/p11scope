@@ -5648,8 +5648,10 @@ fn privileged_joint_gated_guard_expiry_expires_and_publishes() -> Result<()> {
         saw_outcome,
         "the expired waiter stages as a typed unobserved outcome"
     );
-    // The aggregated unrouted row materializes at publish: the
+    // The aggregated unrouted row materializes at settle: the
     // expired waiter counts there under its reason label.
+    coordinator.registry_mut().stage_settled_aggregates();
+    coordinator.registry_mut().publish();
     let gaps = coordinator.registry().gaps();
     let unrouted: Vec<_> = gaps
         .iter()
@@ -6328,7 +6330,8 @@ fn joint_branch(coordinator: &InventoryCoordinator<OsProcessSource>) -> JointBra
 /// nothing sheds, and accepts exactly the disclosed outcome
 /// otherwise. A silent drop breaks the equation. Capacity shed has
 /// no counter, so any capacity gap fails; shed without a printed
-/// named gap (or with suppressed disclosure) fails too.
+/// named gap or a pending settle disclosure (or with suppressed
+/// disclosure) fails too.
 ///
 /// Owners are (name, sem, count_only, entered, api, slot, inst).
 fn assert_semantic_reconciled(
@@ -6356,7 +6359,11 @@ fn assert_semantic_reconciled(
         slot_sum += slot;
         inst_sum += inst;
     }
-    let unrouted_entries = count_callerless_gap_entries(coordinator, "semantic calls unrouted");
+    // Aggregates disclose at settle: mid-run sheds prove
+    // disclosed-or-pending (retained rows plus accumulator keys
+    // awaiting disclosure), never silent.
+    let unrouted_entries = count_callerless_gap_entries(coordinator, "semantic calls unrouted")
+        + coordinator.registry().unrouted_pending_entries_for_test();
     let capacity_entries =
         count_callerless_gap_entries(coordinator, "semantic call outcome capacity");
     let suppressed = coordinator.registry().gaps_suppressed();
@@ -7050,7 +7057,9 @@ fn count_joint_journal_unavailable(coordinator: &InventoryCoordinator<OsProcessS
 /// never explain a missing semantic edge, so they do not count; the
 /// `joint_journal_unavailable` lane disclosure is caller-less but
 /// carries a `key operations ...` subject outside this set, so it never
-/// masks a silent drop either.
+/// masks a silent drop either. Aggregates disclose at settle, so
+/// unrouted accumulator keys awaiting disclosure count beside
+/// retained rows: either proves the loss is named, never silent.
 fn count_named_route_gaps(
     coordinator: &InventoryCoordinator<OsProcessSource>,
     caller: crate::discovery::caller_registry::CallerId,
@@ -7068,7 +7077,10 @@ fn count_named_route_gaps(
                         || gap.subject.starts_with("instance")))
         })
         .map(|(_, repeats)| *repeats)
-        .fold(0u64, |total, repeats| total.saturating_add(repeats))
+        .fold(
+            registry.unrouted_pending_entries_for_test() as u64,
+            |total, repeats| total.saturating_add(repeats),
+        )
 }
 
 /// The v0.5.0 S1 pins shared by the three converted cells (R-51): no

@@ -15,7 +15,7 @@
 
 use super::sem1_feed::{
     WORKLOAD_MAIN, admit_mapped, enqueue_live_like, production_bind, semantic_gap_subjects,
-    workload_scene,
+    settle_aggregates, workload_scene,
 };
 use super::*;
 use crate::discovery::caller_registry::RegistryGap;
@@ -183,6 +183,8 @@ fn pre_attach_first_burst_still_sheds_with_boundary_gap() {
     burst_without_pin(&mut scene, pid, 7);
     let batch = scene.lane.tick(&[]).unwrap();
     scene.publish(batch);
+    // Settle: accumulated sheds disclose before the row assertion.
+    settle_aggregates(&mut scene);
     assert_eq!(
         unrouted_reasons(&scene),
         vec!["2 calls shed without a route (unobserved=2) with 0 bindings".to_string()],
@@ -309,6 +311,8 @@ fn retention_overflow_sheds_with_named_capacity_reason() {
     scene.publish(batch);
     let batch = scene.lane.tick(&[]).unwrap();
     scene.publish(batch);
+    // Settle: accumulated sheds disclose before the row assertion.
+    settle_aggregates(&mut scene);
     assert_eq!(
         unrouted_reasons(&scene),
         vec!["1 calls shed without a route (pending_capacity=1) with 0 bindings".to_string()],
@@ -428,6 +432,8 @@ fn successor_binding_at_horizon_sheds_never_bound_exec() {
         .advance_now(Duration::from_secs(31));
     let batch = scene.tick();
     scene.publish(batch);
+    // Settle: accumulated sheds disclose before the row assertion.
+    settle_aggregates(&mut scene);
     assert_eq!(
         unrouted_reasons(&scene),
         vec!["2 calls shed without a route (unobserved=2) with 1 bindings".to_string()],

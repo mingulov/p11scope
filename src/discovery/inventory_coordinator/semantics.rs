@@ -6838,6 +6838,9 @@ mod finalizer_history_tests {
             // The published loss is the same either way: both calls are
             // shed and disclosed.
             assert_eq!(lane.shed_calls_disclosed(), 2, "cookie {cookie}");
+            // Settle: accumulated sheds disclose before the row assertion.
+            coordinator.registry_mut().stage_settled_aggregates();
+            coordinator.registry_mut().publish();
             assert_eq!(unrouted_gap_calls(&coordinator), 2, "cookie {cookie}");
             // Only a provably other caller's sheds count as foreign
             // for the key-operation unattributed counters.
@@ -6885,6 +6888,9 @@ mod finalizer_history_tests {
         }
         // Both drains shed other-caller calls with one binding: one
         // row, 2 + 3 = 5 calls.
+        // Settle: accumulated sheds disclose before the row assertion.
+        coordinator.registry_mut().stage_settled_aggregates();
+        coordinator.registry_mut().publish();
         let rows: Vec<_> = coordinator
             .registry()
             .gaps()
@@ -7076,6 +7082,9 @@ mod finalizer_history_tests {
         // Every shed is still shed and disclosed, under the
         // other-callers subject; the totals do not move.
         assert_eq!(lane.shed_calls_disclosed(), 3);
+        // Settle: accumulated sheds disclose before the row assertion.
+        coordinator.registry_mut().stage_settled_aggregates();
+        coordinator.registry_mut().publish();
         assert_eq!(unrouted_gap_calls(&coordinator), 3);
         assert_eq!(unrouted_subject_calls(&coordinator, OTHER), 3);
         assert_eq!(unrouted_subject_calls(&coordinator, BLOCKING), 0);
@@ -7124,6 +7133,9 @@ mod finalizer_history_tests {
             "an unrefused bound caller's shed still barriers: {evidence:?}"
         );
         assert_eq!(lane.shed_calls_disclosed(), 1);
+        // Settle: accumulated sheds disclose before the row assertion.
+        coordinator.registry_mut().stage_settled_aggregates();
+        coordinator.registry_mut().publish();
         assert_eq!(unrouted_subject_calls(&coordinator, BLOCKING), 1);
     }
 
@@ -7250,6 +7262,9 @@ mod finalizer_history_tests {
             "the unknown shed barriers at its own position: {evidence:?}"
         );
         assert_eq!(lane.shed_calls_disclosed(), 3);
+        // Settle: accumulated sheds disclose before the row assertion.
+        coordinator.registry_mut().stage_settled_aggregates();
+        coordinator.registry_mut().publish();
         assert_eq!(unrouted_gap_calls(&coordinator), 3);
     }
 
@@ -7638,6 +7653,10 @@ mod finalizer_history_tests {
             )],
         );
         assert_eq!(lane.shed_calls_disclosed(), 2, "resolution never recounts");
+        // Settle: accumulated sheds disclose one immutable row per
+        // key before the row assertions below.
+        coordinator.registry_mut().stage_settled_aggregates();
+        coordinator.registry_mut().publish();
         let total = unrouted_subject_calls(&coordinator, BLOCKING)
             + unrouted_subject_calls(&coordinator, OTHER);
         assert_eq!(total, 2, "every held call is disclosed exactly once");
@@ -7758,6 +7777,9 @@ mod finalizer_history_tests {
                 unrouted_call(domain, 77, 2),
             ],
         );
+        // Settle: accumulated sheds disclose before the row assertion.
+        coordinator.registry_mut().stage_settled_aggregates();
+        coordinator.registry_mut().publish();
         assert_eq!(
             unrouted_subject_calls(&coordinator, BLOCKING),
             1,
@@ -8017,6 +8039,9 @@ mod finalizer_history_tests {
             "the forgotten refused image could be an unrefused exec: {second:?}"
         );
         assert_eq!(lane.shed_calls_disclosed(), 3);
+        // Settle: accumulated sheds disclose before the row assertion.
+        coordinator.registry_mut().stage_settled_aggregates();
+        coordinator.registry_mut().publish();
         assert_eq!(unrouted_subject_calls(&coordinator, OTHER), 2);
         assert_eq!(unrouted_subject_calls(&coordinator, BLOCKING), 1);
     }
@@ -10523,6 +10548,9 @@ mod module_init_seam_tests {
             },
             "an unrouted C_Initialize failure taps the module roll-up"
         );
+        // Settle: accumulated sheds disclose before the row assertion.
+        coordinator.registry_mut().stage_settled_aggregates();
+        coordinator.registry_mut().publish();
         assert_eq!(
             unrouted_gap_calls(&coordinator),
             1,
@@ -10592,6 +10620,9 @@ mod module_init_seam_tests {
             ModuleInitRollup::default(),
             "an unrouted non-init shed taps nothing"
         );
+        // Settle: accumulated sheds disclose before the row assertion.
+        coordinator.registry_mut().stage_settled_aggregates();
+        coordinator.registry_mut().publish();
         assert_eq!(unrouted_gap_calls(&coordinator), 1);
     }
 
@@ -10656,6 +10687,9 @@ mod module_init_seam_tests {
             ModuleInitRollup::default(),
             "a shed whose endpoint proves no module taps nothing"
         );
+        // Settle: accumulated sheds disclose before the row assertion.
+        coordinator.registry_mut().stage_settled_aggregates();
+        coordinator.registry_mut().publish();
         assert_eq!(unrouted_gap_calls(&coordinator), 1);
     }
 

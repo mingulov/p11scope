@@ -8,7 +8,8 @@
 //! gap, and the exact stop-line format.
 
 use super::sem1_feed::{
-    WORKLOAD_MAIN, admit_mapped, enqueue_live_like, semantic_gap_subjects, workload_scene,
+    WORKLOAD_MAIN, admit_mapped, enqueue_live_like, semantic_gap_subjects, settle_aggregates,
+    workload_scene,
 };
 use super::*;
 use crate::attach::image_query::ImageQueryRefusal;
@@ -213,6 +214,8 @@ fn shed_calls_accumulate_beside_unrouted_gap() {
         "unbound calls materialize nothing"
     );
     assert_eq!(scene.lane.shed_calls_disclosed(), 2);
+    // Settle: accumulated sheds disclose before the row assertion.
+    settle_aggregates(&mut scene);
     assert_eq!(
         semantic_gap_subjects(&scene),
         vec![(

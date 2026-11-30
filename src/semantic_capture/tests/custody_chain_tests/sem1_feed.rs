@@ -150,6 +150,18 @@ pub(super) fn semantic_gap_subjects(scene: &RealScene) -> Vec<(String, String)> 
         .collect()
 }
 
+/// Settle accumulated aggregates into their immutable rows (what
+/// the production stop does via the Finish arm): call after the
+/// last publish, before asserting aggregate gap rows.
+pub(super) fn settle_aggregates(scene: &mut RealScene) {
+    scene
+        .scene
+        .coordinator
+        .registry_mut()
+        .stage_settled_aggregates();
+    scene.scene.coordinator.registry_mut().publish();
+}
+
 #[test]
 fn unbound_eligible_calls_are_disclosed() {
     let mut scene = workload_scene();
@@ -193,6 +205,8 @@ fn unbound_eligible_calls_are_disclosed() {
         0,
         "unbound calls materialize nothing"
     );
+    // Settle: accumulated sheds disclose before the row assertion.
+    settle_aggregates(&mut scene);
     assert!(
         !semantic_gap_subjects(&scene).is_empty(),
         "shed eligible calls are disclosed, got no semantic gap"
@@ -225,6 +239,8 @@ fn fault_era_unknown_calls_are_disclosed() {
         0,
         "unrouted calls materialize nothing"
     );
+    // Settle: accumulated sheds disclose before the row assertion.
+    settle_aggregates(&mut scene);
     assert!(
         !semantic_gap_subjects(&scene).is_empty(),
         "shed eligible calls are disclosed, got no semantic gap"

@@ -697,18 +697,6 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     /// session drain (decoded records with resolved module, caller
     /// and instance) and the attach-side gaps.
     info_join: crate::inventory_provider_info::InfoJoin,
-    /// The degraded INFO lane's first startup cause, retained from
-    /// the first receipt that carries it: later receipts re-report
-    /// only their newly downgraded endpoints. The cause and the
-    /// run total below disclose exactly once at Finish (see
-    /// `disclose_info_lane_at_finish`); per-receipt staging would
-    /// rewrite a published row's identity, which the event stream
-    /// cannot represent.
-    info_lane_cause: Option<String>,
-    /// Run-total endpoints the degraded INFO lane kept
-    /// usage-only, summed over receipts. Disclosed once with the
-    /// retained cause at Finish; never staged per receipt.
-    info_lane_downgraded_total: u64,
     /// This pass's attach-decision notes for the verbose per-pass
     /// lines: replaced by every absorb, read by the progress
     /// renderer. Empty passes (and old runs) render no lines.
@@ -2451,8 +2439,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             registry,
             attach_set: InventoryAttachSet::new(endpoint_budget),
             info_join: crate::inventory_provider_info::InfoJoin::new(),
-            info_lane_cause: None,
-            info_lane_downgraded_total: 0,
             last_pass_decisions: DecisionLog::default(),
             pending_targets: TargetDelta::default(),
             info_revoked: BTreeSet::new(),
@@ -5202,21 +5188,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.info_join.note_return_refused_hazard();
         }
         // A degraded INFO lane (requested, but its programs or
-        // ring never started) is one permanent condition settled
-        // at Finish: the first receipt's cause is retained and
-        // every receipt's newly downgraded endpoints sum into the
-        // run total. Nothing stages here — a per-receipt row
-        // would rewrite a published row's identity as the total
-        // grows, which the event stream cannot represent (see
-        // `disclose_info_lane_at_finish`).
-        if let Some(reason) = receipt.info_lane_reason.as_deref()
-            && self.info_lane_cause.is_none()
-        {
-            self.info_lane_cause = Some(reason.to_string());
-        }
-        self.info_lane_downgraded_total = self
-            .info_lane_downgraded_total
-            .saturating_add(receipt.info_lane_unavailable);
+        // ring never started) files into the settled-aggregate
+        // accumulators: the first receipt's cause wins and every
+        // receipt's newly downgraded endpoints sum. Nothing stages
+        // here — a per-receipt row would rewrite a published row's
+        // identity as the total grows, which the event stream
+        // cannot represent; the settle disclosure retains one
+        // immutable row.
+        self.registry.note_info_lane_receipt(
+            receipt.info_lane_reason.clone(),
+            receipt.info_lane_unavailable,
+        );
         // Failed INFO_KIND revocation writes retry on the next
         // extend; each failure still reaches the operator (the stale
         // cell keeps authorizing probe reads until the retry lands).
@@ -11073,7 +11055,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 self.binder.finish(domain);
                 self.disclose_info_deferred_fold();
                 self.disclose_info_cut_at_finish();
-                self.disclose_info_lane_at_finish();
+                // The ONE emitter for every aggregated gap: drains
+                // the unrouted, exhaustion, demoted-placement and
+                // INFO-lane accumulators into one immutable row per
+                // entry. Staged last so the disclosure applies
+                // after every other Finish staging.
+                self.registry.stage_settled_aggregates();
             }
             NativeBatch::Semantic(batch) => self.stage_semantic_batch(batch),
             // Keymeta Task 7 (spec §17.5): decode, resolve and join
@@ -11989,34 +11976,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if self.stage_info_cut(&cut) {
             self.info_cut_disclosed = true;
         }
-    }
-
-    /// The stop discloses a degraded INFO lane exactly once —
-    /// the retained first cause with the run-total downgraded
-    /// endpoints — as one immutable terminal aggregate row. The
-    /// cause is taken (not cloned), so a second call is a silent
-    /// no-op: the row is emitted once with its final count and
-    /// never edited, which is what the `gap_recorded` identity
-    /// contract requires. Silent without a retained cause
-    /// (healthy lane, or no native receipts). A degraded lane
-    /// never observes INFO rows, so this row never contends with
-    /// the cut, evidence-total or deferred-fold aggregates.
-    fn disclose_info_lane_at_finish(&mut self) {
-        let Some(cause) = self.info_lane_cause.take() else {
-            return;
-        };
-        self.registry.record_terminal_aggregate(RegistryGap {
-            caller: None,
-            module: None,
-            pid: None,
-            subject: "provider info".into(),
-            reason: format!(
-                "provider info unavailable: {cause}; {} info endpoint(s) kept usage entries only",
-                self.info_lane_downgraded_total
-            ),
-            budget: None,
-            units: None,
-        });
     }
 
     /// Keymeta Task 7 (spec §17.5): the stop names queued-but-
@@ -36830,6 +36789,11 @@ exit 0
         native.counts_read(Vec::new(), vec![(41, 1, 0, 44)]);
         native.drain();
         native.scene.coordinator.commit_batch(false).unwrap();
+        // Settle through the real Finish arm before asserting the
+        // disclosed marker row.
+        let domain = native.domain;
+        native.stage(NativeBatch::Finish { domain });
+        native.scene.coordinator.commit_batch(false).unwrap();
         let registry = &native.scene.coordinator.registry;
         let edge = registry
             .edges()
@@ -37098,6 +37062,11 @@ exit 0
         native.read(vec![row]);
         native.counts_read(Vec::new(), vec![(41, 1, 0, 44)]);
         native.drain();
+        native.scene.coordinator.commit_batch(false).unwrap();
+        // Settle through the real Finish arm before asserting the
+        // disclosed marker row.
+        let domain = native.domain;
+        native.stage(NativeBatch::Finish { domain });
         native.scene.coordinator.commit_batch(false).unwrap();
         let registry = &native.scene.coordinator.registry;
         let edge = registry
@@ -39780,6 +39749,11 @@ exit 0
         native.scene.coordinator.commit_batch(false).unwrap();
         // A second demoted advance: the marker stands exactly once.
         native.counts_read(Vec::new(), vec![(41, 1, 0, 7)]);
+        native.scene.coordinator.commit_batch(false).unwrap();
+        // Settle through the real Finish arm: the folded placements
+        // disclose one immutable row.
+        let domain = native.domain;
+        native.stage(NativeBatch::Finish { domain });
         native.scene.coordinator.commit_batch(false).unwrap();
         let registry = &native.scene.coordinator.registry;
         let id_of = |needle: &str| {
@@ -46470,6 +46444,11 @@ int main(void) {
             native.witness(Vec::new());
             assert_eq!(bound_census(&native), (70, 70, 0));
             assert_holders_edged(&native, &holders[..70]);
+            // Settle through the real Finish arm before asserting the
+            // disclosed aggregate row.
+            let domain = native.domain;
+            native.stage(NativeBatch::Finish { domain });
+            native.scene.coordinator.commit_batch(false).unwrap();
             assert!(
                 native
                     .scene
@@ -46511,6 +46490,11 @@ int main(void) {
             native.witness(Vec::new());
             assert_eq!(bound_census(&native), (177, 177, 0));
             assert_holders_edged(&native, &holders[..177]);
+            // Settle through the real Finish arm before asserting the
+            // disclosed aggregate row.
+            let domain = native.domain;
+            native.stage(NativeBatch::Finish { domain });
+            native.scene.coordinator.commit_batch(false).unwrap();
             assert!(
                 native
                     .scene
@@ -46554,6 +46538,11 @@ int main(void) {
             native.witness(Vec::new());
             assert_eq!(bound_census(&native), (60, 60, 0));
             assert_holders_edged(&native, &holders[..60]);
+            // Settle through the real Finish arm before asserting the
+            // disclosed aggregate row.
+            let domain = native.domain;
+            native.stage(NativeBatch::Finish { domain });
+            native.scene.coordinator.commit_batch(false).unwrap();
             assert!(
                 native
                     .scene
@@ -46599,6 +46588,11 @@ int main(void) {
             native.witness(vec![row]);
             assert_eq!(bound_census(&native), (1, 1, 0));
             assert_only_holder_edged(&native, holders[0]);
+            // Settle through the real Finish arm before asserting the
+            // disclosed aggregate row.
+            let domain = native.domain;
+            native.stage(NativeBatch::Finish { domain });
+            native.scene.coordinator.commit_batch(false).unwrap();
             assert!(
                 native
                     .scene
@@ -46690,6 +46684,11 @@ int main(void) {
                     .all(|edge| edge.caller != gated[0] || edge.entry_count == 0),
                 "the gated row edged nothing"
             );
+            // Settle through the real Finish arm before asserting the
+            // disclosed aggregate row.
+            let domain = native.domain;
+            native.stage(NativeBatch::Finish { domain });
+            native.scene.coordinator.commit_batch(false).unwrap();
             assert!(
                 native
                     .scene
@@ -47600,6 +47599,8 @@ int main(void) {
         // condition is one: distinct totals aggregate into a single
         // published gap reporting the largest attempted total, with
         // the deferred-scan count, instead of one gap row per total.
+        // Filings accumulate silently; the settle disclosure retains
+        // the row.
         let mut scene = CaptureScene::new(2);
         let coordinator = &mut scene.coordinator;
         coordinator.holder_pool.reset();
@@ -47614,6 +47615,9 @@ int main(void) {
         assert!(coordinator.holder_pool.try_charge(60_000));
         assert!(!coordinator.holder_pool.try_charge(7_000));
         coordinator.record_holder_pool_exhaustion();
+        coordinator.registry.publish();
+        assert!(coordinator.registry.gaps().is_empty());
+        coordinator.registry.stage_settled_aggregates();
         coordinator.registry.publish();
         let gaps = coordinator.registry.gaps();
         let exhausted: Vec<&RegistryGap> = gaps
@@ -48120,6 +48124,11 @@ int main(void) {
                 7,
                 &storm,
             )));
+            native.scene.coordinator.commit_batch(false).unwrap();
+            // Settle through the real Finish arm before asserting the
+            // disclosed aggregate row.
+            let domain = native.domain;
+            native.stage(NativeBatch::Finish { domain });
             native.scene.coordinator.commit_batch(false).unwrap();
             let gaps = native.scene.coordinator.registry.gaps();
             let exhausted: Vec<&RegistryGap> = gaps
@@ -55369,9 +55378,9 @@ int main(void) {
             "final total: {}",
             lane[0].reason
         );
-        // A second disclosure is a silent no-op (the cause was
-        // taken, not cloned): still one row, repeats still 1.
-        native.scene.coordinator.disclose_info_lane_at_finish();
+        // A second settle discloses nothing more (the
+        // accumulators drained): still one row, repeats still 1.
+        native.stage(NativeBatch::Finish { domain });
         native.scene.coordinator.commit_batch(false).unwrap();
         let registry = &native.scene.coordinator.registry;
         let gaps = registry.gaps();
@@ -55566,6 +55575,231 @@ int main(void) {
             "stream replay == snapshot"
         );
         assert_eq!(kinds.last().map(String::as_str), Some("ended"));
+    }
+
+    /// MECHANICAL: every settled aggregate kind (unrouted ×2 keys,
+    /// exhaustion, demoted ×2 modules, INFO lane) accumulates
+    /// across passes with no mid-run rows; one settle disclosure
+    /// retains one immutable row per entry; replaying the real
+    /// event stream reproduces the final snapshot's gap array
+    /// byte-equal (same rows, same order, same repeats). The
+    /// demoted triggers are real counted installs and the
+    /// exhaustion filings go through the real pool path; unrouted
+    /// filings use the real record API (drain-to-staging edges
+    /// have their own twins).
+    #[test]
+    fn settled_aggregates_replay_byte_equal_to_the_snapshot() {
+        use crate::discovery::caller_registry::DEMOTED_COUNT_PLACED;
+        use crate::inventory::{
+            EventLogState, StreamState, emit_pass_events, finish_output, render_json,
+        };
+        use crate::inventory_events::EventWriter;
+        use crate::inventory_output::WriterStdout;
+        use crate::inventory_present::Presentation;
+        let (mut native, caller) = NativeScene::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let mut writer = EventWriter::create(&path, 1 << 20, 2).unwrap();
+        let mut state = StreamState::new();
+        // Mappings for the demoted triggers (the scene's own
+        // adapter-resolved caller, fresh keys, admitted).
+        let key_a = ModuleKey::physical(8, 1, 9101, Some("sha9101".into()), "/lib/ma.so");
+        let key_b = ModuleKey::physical(8, 1, 9102, Some("sha9102".into()), "/lib/mb.so");
+        for (key, path) in [(&key_a, "/lib/ma.so"), (&key_b, "/lib/mb.so")] {
+            native.scene.coordinator.registry_mut().note_mapping(
+                caller,
+                50,
+                ModuleInfo {
+                    path: path.into(),
+                    key: key.clone(),
+                    double_loaded: false,
+                    build_id: None,
+                    identity_source: Some("mountinfo".into()),
+                    admission: crate::discovery::caller_registry::AdmissionState::Admitted,
+                    admission_class: Some("exact".into()),
+                    admission_endpoints: Some(3),
+                    admission_reasons: Vec::new(),
+                },
+                100,
+            );
+        }
+        native.scene.coordinator.commit_batch(false).unwrap();
+        // Two passes of accumulation across every kind (the demoted
+        // installs file once: after the first demotion the edge
+        // base covers the same reads).
+        for pass in [1u64, 2] {
+            let coordinator = &mut native.scene.coordinator;
+            coordinator.note_extend_receipt(
+                &ExtendReceipt {
+                    info_lane_unavailable: pass + 1,
+                    info_lane_reason: (pass == 1).then(|| {
+                        "provider-info program p11_info_return failed to load: injected".into()
+                    }),
+                    ..ExtendReceipt::default()
+                },
+                ReceiptKind::Pass,
+            );
+            coordinator.holder_pool.reset();
+            assert!(coordinator.holder_pool.try_charge(60_000));
+            assert!(
+                !coordinator
+                    .holder_pool
+                    .try_charge(5_000 + pass as usize * 1_000)
+            );
+            coordinator.record_holder_pool_exhaustion();
+            coordinator.registry_mut().record_aggregated_unrouted(
+                "semantic calls unrouted".into(),
+                4 + pass,
+                vec![("NoFile".into(), 4 + pass)],
+                0,
+            );
+            if pass == 2 {
+                coordinator.registry_mut().record_aggregated_unrouted(
+                    "semantic calls unrouted from other callers".into(),
+                    3,
+                    vec![("foreign".into(), 3)],
+                    2,
+                );
+            }
+            if pass == 1 {
+                coordinator
+                    .registry_mut()
+                    .note_counted_use(caller, &key_a, 5, 110, 120, 3);
+                coordinator
+                    .registry_mut()
+                    .note_counted_use(caller, &key_b, 9, 150, 160, 2);
+            }
+            coordinator.commit_batch(false).unwrap();
+            let report = PassReport {
+                pass,
+                scanned: 0,
+                maps_matched: 0,
+                native_callers: 0,
+                scan_callers: 0,
+                engine_changed: false,
+                pending_refresh: Vec::new(),
+                events: Vec::new(),
+                timings: crate::timing::StageTimings::new(),
+            };
+            let presentation =
+                Presentation::capture(&native.scene.coordinator, "pid", 0, pass, pass);
+            emit_pass_events(&mut writer, &mut state, &report, &presentation, pass).unwrap();
+            // Nothing settled retains mid-run.
+            for gap in native.scene.coordinator.registry().gaps() {
+                assert!(
+                    gap.subject != "provider info"
+                        && gap.subject != "holder scan pool exhausted"
+                        && !gap.subject.starts_with("semantic calls unrouted")
+                        && gap.subject != DEMOTED_COUNT_PLACED,
+                    "mid-run aggregate row: {gap:?}"
+                );
+            }
+        }
+        // Settle through the real Finish arm, then the real
+        // terminal path: flush, then `ended`.
+        let domain = native.domain;
+        native.stage(NativeBatch::Finish { domain });
+        native.scene.coordinator.commit_batch(false).unwrap();
+        let last = Presentation::capture(&native.scene.coordinator, "pid", 0, 3, 3);
+        let mut sink = Vec::new();
+        assert_eq!(
+            finish_output(
+                None,
+                &mut EventLogState::new(Some(writer)),
+                &mut state,
+                &last,
+                false,
+                true,
+                &mut WriterStdout(&mut sink),
+                None,
+                None,
+            )
+            .exit_code(),
+            0
+        );
+        let document = render_json(&native.scene.coordinator, "pid", 0, 3, 3);
+        let snapshot = document["gaps"].as_array().unwrap();
+        // Per-kind content: exact reasons, payloads, repeats.
+        let by_subject = |subject: &str| -> Vec<&serde_json::Value> {
+            snapshot
+                .iter()
+                .filter(|gap| gap["subject"] == subject)
+                .collect()
+        };
+        let unrouted = by_subject("semantic calls unrouted");
+        assert_eq!(unrouted.len(), 1, "{snapshot:?}");
+        assert_eq!(
+            unrouted[0]["reason"], "11 calls shed without a route (NoFile=11) with 0 bindings",
+            "summed drains: {}",
+            unrouted[0]["reason"]
+        );
+        let other = by_subject("semantic calls unrouted from other callers");
+        assert_eq!(other.len(), 1, "{snapshot:?}");
+        assert_eq!(
+            other[0]["reason"],
+            "3 calls shed without a route (foreign=3) from callers other than the 2 bound callers",
+            "second key: {}",
+            other[0]["reason"]
+        );
+        let exhausted = by_subject("holder scan pool exhausted");
+        assert_eq!(exhausted.len(), 1, "{snapshot:?}");
+        assert!(
+            exhausted[0]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("2 scans deferred")
+        );
+        assert_eq!(exhausted[0]["budget"]["requested"].as_u64(), Some(67_000));
+        let demoted = by_subject(DEMOTED_COUNT_PLACED);
+        assert_eq!(demoted.len(), 2, "{snapshot:?}");
+        for marker in &demoted {
+            assert!(
+                marker["reason"].as_str().unwrap().contains("(1 placement)"),
+                "one placement each: {}",
+                marker["reason"]
+            );
+        }
+        let lane: Vec<&serde_json::Value> = snapshot
+            .iter()
+            .filter(|gap| {
+                gap["subject"] == "provider info"
+                    && gap["reason"]
+                        .as_str()
+                        .unwrap()
+                        .contains("kept usage entries only")
+            })
+            .collect();
+        assert_eq!(lane.len(), 1, "{snapshot:?}");
+        assert!(
+            lane[0]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("5 info endpoint(s)")
+        );
+        for row in snapshot {
+            assert_eq!(row["repeats"], 1, "repeats stay 1: {row}");
+        }
+        // Replay the whole stream; every gap row must match exactly.
+        let mut replayed: Vec<serde_json::Value> = Vec::new();
+        for line in std::fs::read_to_string(&path).unwrap().lines() {
+            let line: serde_json::Value = serde_json::from_str(line).unwrap();
+            match line["kind"].as_str().unwrap() {
+                "gap_recorded" => {
+                    let mut gap = line["event"].clone();
+                    assert!(gap.get("repeats").is_none(), "identity only: {gap}");
+                    assert_eq!(gap["index"], replayed.len(), "ordinal index");
+                    gap.as_object_mut().unwrap().remove("index");
+                    gap["repeats"] = 1.into();
+                    replayed.push(gap);
+                }
+                "gap_repeated" => {
+                    let index = line["event"]["index"].as_u64().unwrap() as usize;
+                    replayed[index]["repeats"] = line["event"]["repeats"].clone();
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(replayed, *snapshot, "stream replay == snapshot");
     }
 
     /// Keymeta Task 7 attach-side gaps (spec §17.4): absorb outcomes

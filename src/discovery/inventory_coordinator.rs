@@ -22093,6 +22093,142 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn capped_loss_supersedes_an_earlier_complete_row() {
+        use crate::discovery::inventory_attach_set::tests as fx;
+        // Fix4 (Devin #2; run75/run17): a capped-loss record withdraws
+        // the final-completeness verdict, so an earlier "attribution
+        // complete" row renders as a coverage_superseded note instead of
+        // a gap. History is kept; the verdict is withdrawn. Without the
+        // supersede the stale row keeps claiming final completeness
+        // beside the loss: every assertion below goes RED.
+        let dir = tempfile::tempdir().unwrap();
+        let a = fx::provider(&dir, "a.so", "provider-a");
+        let pins = fx::pass_pins(&[(&a, "sha-a")]);
+        let modules = [fx::module(&pins, &a, &fx::offsets(3))];
+        let mut coordinator = coordinator();
+        let policy = crate::plan::AdmissionPolicy::Inventory(coordinator.attach_set.budget());
+        let plan = fx::lower_named(&modules, &pins, policy);
+        let absorbed = coordinator.attach_set.absorb(&plan, &pins);
+        let verdicts = absorbed.verdicts;
+        let pid = std::process::id();
+        coordinator
+            .adapter
+            .admit(pid, ImageAuthority::ScanPinned, 50)
+            .unwrap();
+        let generation = Some(crate::inspect_system::MemberGeneration {
+            start_time: crate::process::process_start_time(pid).ok(),
+            exe: crate::discovery::caller_registry::read_exe_identity(pid),
+        });
+        let mut first = capture_catalog(&pins, &[&a], pid, generation.clone());
+        first.notes.push(crate::inspect_system::PidGap {
+            pid: None,
+            subject: "discovery capped".into(),
+            reason: "attribution complete: 502 processes in scope; 4 deep-scanned".into(),
+            generic: false,
+        });
+        coordinator.project_catalog(&first, &verdicts, 60);
+        coordinator.registry.publish();
+        let mut second = capture_catalog(&pins, &[&a], pid, generation);
+        second.skipped.push(crate::inspect_system::PidGap {
+            pid: None,
+            subject: "discovery capped".into(),
+            reason: "502 processes in scope; 1 processes were not attributed (1 overlay_kernel_unavailable)".into(),
+            generic: false,
+        });
+        coordinator.project_catalog(&second, &verdicts, 65);
+        coordinator.registry.publish();
+        let rows: Vec<_> = coordinator
+            .registry
+            .gaps()
+            .iter()
+            .zip(coordinator.registry.gap_classes())
+            .collect();
+        assert!(
+            !rows.iter().any(|(gap, class)| {
+                **class == crate::discovery::caller_registry::GapClass::Loss
+                    && gap.subject == "discovery capped"
+                    && gap.reason.starts_with("attribution complete")
+            }),
+            "no unqualified complete survives beside a loss: {:?}",
+            coordinator.registry.gaps()
+        );
+        assert!(
+            rows.iter().any(|(gap, class)| {
+                **class
+                    == crate::discovery::caller_registry::GapClass::Note(
+                        crate::discovery::caller_registry::NoteKind::CoverageSuperseded,
+                    )
+                    && gap.reason.starts_with("attribution complete")
+            }),
+            "the earlier complete renders as a superseded note: {:?}",
+            coordinator.registry.gaps()
+        );
+        assert!(
+            rows.iter().any(|(gap, class)| {
+                **class == crate::discovery::caller_registry::GapClass::Loss
+                    && gap.subject == "discovery capped"
+                    && !gap.reason.starts_with("attribution complete")
+            }),
+            "the capped loss stands as a gap: {:?}",
+            coordinator.registry.gaps()
+        );
+    }
+
+    #[test]
+    fn clean_passes_keep_their_complete_rows() {
+        use crate::discovery::inventory_attach_set::tests as fx;
+        // Guard: with no capped loss anywhere, complete rows are the
+        // verdict and stay gaps. A supersede that fires unconditionally
+        // turns the count below RED.
+        let dir = tempfile::tempdir().unwrap();
+        let a = fx::provider(&dir, "a.so", "provider-a");
+        let pins = fx::pass_pins(&[(&a, "sha-a")]);
+        let modules = [fx::module(&pins, &a, &fx::offsets(3))];
+        let mut coordinator = coordinator();
+        let policy = crate::plan::AdmissionPolicy::Inventory(coordinator.attach_set.budget());
+        let plan = fx::lower_named(&modules, &pins, policy);
+        let absorbed = coordinator.attach_set.absorb(&plan, &pins);
+        let verdicts = absorbed.verdicts;
+        let pid = std::process::id();
+        coordinator
+            .adapter
+            .admit(pid, ImageAuthority::ScanPinned, 50)
+            .unwrap();
+        let generation = Some(crate::inspect_system::MemberGeneration {
+            start_time: crate::process::process_start_time(pid).ok(),
+            exe: crate::discovery::caller_registry::read_exe_identity(pid),
+        });
+        for (pass, deep) in [(60, 4), (65, 3)] {
+            let mut catalog = capture_catalog(&pins, &[&a], pid, generation.clone());
+            catalog.notes.push(crate::inspect_system::PidGap {
+                pid: None,
+                subject: "discovery capped".into(),
+                reason: format!("attribution complete: {deep} deep-scanned"),
+                generic: false,
+            });
+            coordinator.project_catalog(&catalog, &verdicts, pass);
+            coordinator.registry.publish();
+        }
+        let complete_gaps = coordinator
+            .registry
+            .gaps()
+            .iter()
+            .zip(coordinator.registry.gap_classes())
+            .filter(|(gap, class)| {
+                **class == crate::discovery::caller_registry::GapClass::Loss
+                    && gap.subject == "discovery capped"
+                    && gap.reason.starts_with("attribution complete")
+            })
+            .count();
+        assert_eq!(
+            complete_gaps,
+            2,
+            "both clean passes keep their complete rows: {:?}",
+            coordinator.registry.gaps()
+        );
+    }
+
+    #[test]
     fn complete_rescan_still_ends_a_gone_edge() {
         use crate::discovery::inventory_attach_set::tests as fx;
         // Healthy twin: a genuinely complete rescan that no longer

@@ -98626,7 +98626,7 @@ fn loader_context_subjects_settle_independently() {
         "live manifest getter hook",
         "a manifest getter's process had no unique attached loader context",
     );
-    engine.note_loader_context_attached(view);
+    engine.note_loader_context_attached(view, LoaderContextGapSubject::Export);
     engine.settle_terminal_drain();
     child.close();
     assert!(
@@ -98644,6 +98644,101 @@ fn loader_context_subjects_settle_independently() {
                     == "a manifest getter's process had no unique attached loader context"
         }),
         "the unsettled getter row stands: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// Missing-context rows settle per subject in export-first order: the
+/// export attach withdraws only the export row while the getter's own
+/// missing-context row stands for its later attach. A subject-blind
+/// hook withdraws both and turns the second assertion RED.
+#[test]
+fn loader_context_missing_rows_settle_export_first() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    engine.note_loader_context_gap(
+        view,
+        LoaderContextGapCause::MissingContext,
+        LoaderContextGapSubject::Export,
+    );
+    engine.mark_partial(
+        "live export hook",
+        "a refreshed provider had no unique attached loader context",
+    );
+    engine.note_loader_context_gap(
+        view,
+        LoaderContextGapCause::MissingContext,
+        LoaderContextGapSubject::ManifestGetter,
+    );
+    engine.mark_partial(
+        "live manifest getter hook",
+        "a manifest getter's process had no unique attached loader context",
+    );
+    engine.note_loader_context_attached(view, LoaderContextGapSubject::Export);
+    engine.settle_terminal_drain();
+    child.close();
+    assert!(
+        !engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"
+        }),
+        "the attached export row withdraws: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live manifest getter hook"
+                && skip.reason
+                    == "a manifest getter's process had no unique attached loader context"
+        }),
+        "the getter missing-context row stands for its own attach: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// Missing-context rows settle per subject in getter-first order: the
+/// mirror image. A subject-blind hook withdraws both and turns the
+/// second assertion RED.
+#[test]
+fn loader_context_missing_rows_settle_getter_first() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    engine.note_loader_context_gap(
+        view,
+        LoaderContextGapCause::MissingContext,
+        LoaderContextGapSubject::Export,
+    );
+    engine.mark_partial(
+        "live export hook",
+        "a refreshed provider had no unique attached loader context",
+    );
+    engine.note_loader_context_gap(
+        view,
+        LoaderContextGapCause::MissingContext,
+        LoaderContextGapSubject::ManifestGetter,
+    );
+    engine.mark_partial(
+        "live manifest getter hook",
+        "a manifest getter's process had no unique attached loader context",
+    );
+    engine.note_loader_context_attached(view, LoaderContextGapSubject::ManifestGetter);
+    engine.settle_terminal_drain();
+    child.close();
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"
+        }),
+        "the export missing-context row stands for its own attach: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        !engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live manifest getter hook"
+                && skip.reason
+                    == "a manifest getter's process had no unique attached loader context"
+        }),
+        "the attached getter row withdraws: {:?}",
         engine.counters.object_skips
     );
 }

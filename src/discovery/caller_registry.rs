@@ -3845,6 +3845,11 @@ pub(crate) enum NoteKind {
     /// A departed caller too costly to fold in one window stays in
     /// inventory, unfolded, with its evidence kept.
     FoldDeferredOversized,
+    /// A coverage verdict a later pass superseded: an "attribution
+    /// complete" row standing beside a later capped-loss row would
+    /// falsely claim final completeness, so the earlier row renders
+    /// as a note (history kept, verdict withdrawn).
+    CoverageSuperseded,
 }
 
 impl NoteKind {
@@ -3855,6 +3860,7 @@ impl NoteKind {
             Self::ActivationUnsettled => "activation_unsettled",
             Self::MemberDemoted => "member_demoted",
             Self::FoldDeferredOversized => "fold_deferred_oversized",
+            Self::CoverageSuperseded => "coverage_superseded",
         }
     }
 }

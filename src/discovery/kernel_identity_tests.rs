@@ -7875,6 +7875,79 @@ mod sweep_witness_mixed {
         );
     }
 
+    fn run_with_policy(
+        sweep: &[(u32, Vec<MapEntry>)],
+        index: &KnownKeyIndex,
+        pins: &PinnedObjects,
+        reason: super::RunFailure,
+        reads: &IoReads,
+        witness: &mut dyn SweepWitness,
+        window_start: u64,
+        window_denominator: usize,
+        policy: SegmentPolicy,
+    ) -> crate::discovery::sweep_attribution::SweepAttribution {
+        let make_io = || MixedIo {
+            reads: reads.clone(),
+            plain_only: false,
+            two_overlay_ranges: false,
+            plain_below_pid: None,
+        };
+        let owner = ReservationOwner::new(policy);
+        let mut budget = CaptureWorkBudget::default();
+        let mut hook = ReasonHook { reason };
+        attribute_unselected_with_segment_proof_with_witness(
+            sweep,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            index,
+            &mut budget,
+            policy,
+            &owner,
+            1,
+            &make_io,
+            &mut hook,
+            pins,
+            witness,
+            window_start,
+            window_denominator,
+        )
+        .0
+    }
+
+    /// Fallback confirmation keeps the overlay witness (run17): with the
+    /// census-failure policy, a SameFile witness verdict still joins the
+    /// refused overlay key. A witness-less fallback (retained 0) runs no
+    /// query and keeps the loss — every assertion below goes RED on it.
+    #[test]
+    fn fallback_policy_still_queries_the_overlay_witness() {
+        let (pins, index, sweep) = world();
+        let reads = Arc::new(Mutex::new(Vec::new()));
+        let (mut witness, calls) = ScriptedSweepWitness::new(WitnessVerdict::SameFile);
+        let out = run_with_policy(
+            &sweep,
+            &index,
+            &pins,
+            super::RunFailure::AnchorNotInstalled,
+            &reads,
+            &mut witness,
+            0,
+            1,
+            crate::discovery::sweep_attribution::SegmentPolicy::fallback_proving(),
+        );
+        assert_eq!(out.members.len(), 1, "{:?}", out.member_losses);
+        let mut keys: Vec<_> = out.members[0].objects.iter().map(|o| o.key).collect();
+        keys.sort();
+        let mut expected = vec![key(OVERLAY_INO), key(PLAIN_INO)];
+        expected.sort();
+        assert_eq!(keys, expected, "{:?}", out.member_losses);
+        assert!(out.losses.is_empty(), "{:?}", out.member_losses);
+        assert_eq!(
+            calls.lock().unwrap().as_slice(),
+            &[(PID, key(OVERLAY_INO), vec![OVERLAY_RANGE])],
+            "the fallback queries the refused overlay key"
+        );
+    }
+
     #[test]
     fn watched_overlay_witness_otherfile_keeps_loss_without_read_or_join() {
         let (pins, index, sweep) = world();

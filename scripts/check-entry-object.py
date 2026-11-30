@@ -4511,10 +4511,10 @@ _CALLEE_BOUNDS = {
     "p11_journal_reserve": (),
     "p11_journal_submit": (),
     "p11_journal_settle_finish": (("r1", 64, 68),),
-    "p11_journal_settle_prepare": (("r3", 0, None),),
+    "p11_journal_settle_prepare": (("r3", 0, 72),),
     "p11_owner_start_begin": (),
     "p11_owner_start_remove": (),
-    "p11_journal_returning": (("r2", 0, None),),
+    "p11_journal_returning": (("r2", 0, 24),),
     "p11_owner_start_remove_reason": (),
     "_RNv_13p11scope_ebpf15ordinary_return": (),
 }
@@ -4778,7 +4778,7 @@ _CALLEE_GATED = {
     "p11_owner_start_begin": False,
     "p11_owner_start_remove": False,
     "p11_journal_returning": False,
-    "p11_owner_start_remove_reason": True,
+    "p11_owner_start_remove_reason": False,
     "_RNv_13p11scope_ebpf15ordinary_return": False,
 }
 

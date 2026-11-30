@@ -8,7 +8,6 @@ Cleanup arms only after `kind create` succeeds: when creation fails
 the EXIT trap must not delete anything.
 """
 import os
-import stat
 import subprocess
 import sys
 import tempfile

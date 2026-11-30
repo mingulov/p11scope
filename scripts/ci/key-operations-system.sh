@@ -92,6 +92,37 @@ signal_observer() {
     return 0
 }
 
+self_test_units() {
+    # pid_alive: self alive, reaped child dead, init alive (kill -0 on
+    # init fails EPERM for non-root callers, which is the premise).
+    pid_alive "$$" || { echo "self-test FAIL: self not alive" >&2; return 1; }
+    sleep 0.05 &
+    dead=$!
+    wait "$dead" 2>/dev/null || true
+    pid_alive "$dead" 2>/dev/null && { echo "self-test FAIL: dead pid alive" >&2; return 1; }
+    pid_alive 1 || { echo "self-test FAIL: init not alive" >&2; return 1; }
+    if [ "$(id -u)" -ne 0 ]; then
+        kill -0 1 2>/dev/null && { echo "self-test FAIL: kill -0 on init unexpectedly worked" >&2; return 1; }
+    fi
+    # signal_observer: empty pid is a no-op; TERM stops a sleeper exactly once.
+    OBSERVER_PID=
+    signal_observer TERM || { echo "self-test FAIL: empty pid" >&2; return 1; }
+    sleep 30 &
+    OBSERVER_PID=$!
+    signal_observer TERM || { echo "self-test FAIL: TERM undelivered" >&2; return 1; }
+    sleep 0.2
+    pid_alive "$OBSERVER_PID" && { echo "self-test FAIL: sleeper survived TERM" >&2; kill -KILL "$OBSERVER_PID" 2>/dev/null || true; return 1; }
+    wait "$OBSERVER_PID" 2>/dev/null || true
+    OBSERVER_PID=
+    echo "key-operations-system self-test: OK"
+    return 0
+}
+
+if [ "${1-}" = "--self-test" ]; then
+    self_test_units
+    exit $?
+fi
+
 [ "$#" -eq 2 ] || { echo "usage: $0 P11SCOPE OUTDIR" >&2; exit 2; }
 P11SCOPE=$1 OUTDIR=$2
 [ -x "$P11SCOPE" ] || { echo "usage: P11SCOPE is not executable: $P11SCOPE" >&2; exit 2; }

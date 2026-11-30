@@ -87,12 +87,22 @@ def run_command(argv: list[str], cwd: Path, env: dict[str, str], evidence: Path,
                 status = process.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 timed_out = True
-                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
                 try:
                     status = process.wait(timeout=10)
                 except subprocess.TimeoutExpired:
+                    pass
+                # Always SIGKILL the group: SIGTERM-ignoring grandchildren
+                # that outlive a dead leader must not survive to burn CPU
+                # on shared/quiet hosts.
+                try:
                     os.killpg(process.pid, signal.SIGKILL)
-                    status = process.wait(timeout=10)
+                except ProcessLookupError:
+                    pass
+                status = process.wait(timeout=10)
     finally:
         with (evidence / "commands.jsonl").open("a", encoding="utf-8") as record:
             record.write(json.dumps({"argv": argv, "cwd": str(cwd), "status": status,

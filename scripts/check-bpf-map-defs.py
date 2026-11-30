@@ -879,8 +879,10 @@ def validate_marker_helpers(elf, inventory=False):
 
 def check_marker_body(elf, symbol):
     """One marker body: GLOBAL DEFAULT FUNC in .text reading only maps,
-    task storage and the current task. Shared by the Detailed pair and
-    the journal gap writer."""
+    task storage and the current task, over transitive .text callees.
+    Shared by the Detailed pair and the journal gap writer. A helper
+    hidden in a LOCAL leaf is still a marker boundary; pure leaves add
+    nothing and stay admitted."""
     name, info, other, section, value, size = symbol
     text = elf.indices.get(".text")
     if info != 0x12 or other != 0 or section != text:
@@ -891,10 +893,28 @@ def check_marker_body(elf, symbol):
     helpers = set()
     for pos in range(0, len(body), 8):
         op, reg, _, imm = struct.unpack_from("<BBhi", body, pos)
-        # A BPF-to-BPF pseudo-call (source register 1) is a local
-        # leaf call, not a kernel helper boundary.
         if op == 0x85 and reg >> 4 == 0:
             helpers.add(imm)
+    bodies, edges, _ = bpf_call_graph(elf)
+    root = (section, value)
+    if root not in bodies:
+        raise RuntimeError(f"birth marker {name} has no callable body")
+    seen, pending = set(), [root]
+    while pending:
+        key = pending.pop()
+        if key in seen:
+            continue
+        seen.add(key)
+        pending.extend(edges.get(key, ()))
+    sections = {elf.indices[label]: raw for label, (_, raw) in elf.sections.items()}
+    for key in seen - {root}:
+        callee = bodies[key]
+        raw = sections.get(key[0], b"")
+        code = checked_slice(raw, key[1], callee[5], "marker callee body")
+        for pos in range(0, len(code), 8):
+            op, reg, _, imm = struct.unpack_from("<BBhi", code, pos)
+            if op == 0x85 and reg >> 4 == 0:
+                helpers.add(imm)
     if helpers != {1, 156, 158}:
         raise RuntimeError(
             f"birth marker {name} permits only map lookup, task storage and "

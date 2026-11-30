@@ -4167,7 +4167,8 @@ def exact_manifest_object_fallbacks(evidence):
     # present (see `semantic_join_eligible`).
 
     standalone = sum(
-        "manifest" in module["sources"] and not module["corroborated"]
+        ("manifest" in module["sources"] or "prearm" in module["sources"])
+        and not module["corroborated"]
         for module in evidence["discovery"]
     )
     ignored_manifests = sum(

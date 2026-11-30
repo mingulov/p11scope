@@ -307,12 +307,18 @@ for KERNEL in "$@"; do
         FAILED=1
         continue
     fi
-    if ! grep -Eq '^(staged-boot-config|boot-config-present)-' "$VNG_LOG"; then
-        echo "# error: kernel config not staged on $KERNEL (see $VNG_LOG)"
+    # The boot-config staging line is printed but not gated: vng's console
+    # capture demonstrably garbles it (a bare `-generic` tail was observed
+    # on 6.6/6.12) while the leg runs fine. The guest-work-ready record is
+    # the stronger gate: guest-env.sh prints it strictly after successful
+    # boot staging, loop mount and tmp checks, and every staging failure
+    # returns before it (the journal driver's pattern).
+    grep -aE '^(staged-boot-config|boot-config-present)-' "$VNG_LOG" | tail -1
+    if ! grep -aq '^guest-work-ready=ext4 uid-mode=0:700 TMPDIR=.' "$VNG_LOG"; then
+        echo "# error: guest work area never readied on $KERNEL (see $VNG_LOG)"
         FAILED=1
         continue
     fi
-    grep -E '^(staged-boot-config|boot-config-present)-' "$VNG_LOG" | tail -1
     GUEST_RELEASE=$(grep '^guest-release=' "$VNG_LOG" | tail -1 | cut -d= -f2)
     if release_ok "$KERNEL" "$GUEST_RELEASE"; then
         echo "# guest release $GUEST_RELEASE (expected $KERNEL)"
@@ -339,12 +345,12 @@ for KERNEL in "$@"; do
         FAILED=1
         continue
     fi
-    if ! grep -Eq '^(staged-boot-config|boot-config-present)-' "$VNG_INV_LOG"; then
-        echo "# error: kernel config not staged for inventory on $KERNEL (see $VNG_INV_LOG)"
+    grep -aE '^(staged-boot-config|boot-config-present)-' "$VNG_INV_LOG" | tail -1
+    if ! grep -aq '^guest-work-ready=ext4 uid-mode=0:700 TMPDIR=.' "$VNG_INV_LOG"; then
+        echo "# error: guest work area never readied for inventory on $KERNEL (see $VNG_INV_LOG)"
         FAILED=1
         continue
     fi
-    grep -E '^(staged-boot-config|boot-config-present)-' "$VNG_INV_LOG" | tail -1
     INV_RELEASE=$(grep '^guest-release=' "$VNG_INV_LOG" | tail -1 | cut -d= -f2)
     if release_ok "$KERNEL" "$INV_RELEASE"; then
         echo "# inventory guest release $INV_RELEASE (expected $KERNEL)"
@@ -416,8 +422,9 @@ for KERNEL in "$@"; do
             FAILED=1
             continue
         fi
-        if ! grep -Eq '^(staged-boot-config|boot-config-present)-' "$C_VNG_LOG"; then
-            echo "# error: kernel config not staged for counter-$MODE on $KERNEL (see $C_VNG_LOG)"
+        grep -aE '^(staged-boot-config|boot-config-present)-' "$C_VNG_LOG" | tail -1
+        if ! grep -aq '^guest-work-ready=ext4 uid-mode=0:700 TMPDIR=.' "$C_VNG_LOG"; then
+            echo "# error: guest work area never readied for counter-$MODE on $KERNEL (see $C_VNG_LOG)"
             FAILED=1
             continue
         fi
@@ -444,28 +451,33 @@ for KERNEL in "$@"; do
                 1) ;;
                 *) counter_reason "observer exited rc=$C_RC, want 1" ;;
             esac
-            C_LOADED="?"
+            C_VERDICT="unreadable:probe file missing"
             if [ -f "$C_PROBE_JSON" ]; then
-                C_LOADED=$(python3 - "$C_PROBE_JSON" <<'PY'
-import json,sys
-count = 0
+                C_VERDICT=$(python3 -I - "$C_PROBE_JSON" "$REPORT" <<'PY'
+import importlib.util
+import sys
+from pathlib import Path
+probe, report_path = Path(sys.argv[1]), Path(sys.argv[2])
 try:
-    with open(sys.argv[1], encoding="ascii") as stream:
-        for line in stream:
-            row = json.loads(line)
-            if row.get("record") == "load" and row.get("loaded") is True:
-                count += 1
-except (OSError, ValueError):
-    print("?")
+    spec = importlib.util.spec_from_file_location("bpf_load_report", report_path)
+    report = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(report)
+    loads, problems = report.read_probe_file(str(probe))
+except Exception as error:
+    print(f"unreadable:{error}")
 else:
-    print(count)
+    if problems:
+        print(f"unreadable:{problems[0]}")
+    else:
+        true_loads = sum(1 for row in loads if row.get("loaded") is True)
+        print(f"ok:{true_loads}")
 PY
-) || C_LOADED="?"
+) || C_VERDICT="unreadable:verdict helper failed"
             fi
-            case "$C_LOADED" in
-                0) ;;
-                "?") counter_reason "probe rows unreadable" ;;
-                *) counter_reason "$C_LOADED counter programs loaded although the build omits them" ;;
+            case "$C_VERDICT" in
+                "ok:0") ;;
+                "ok:"*) counter_reason "${C_VERDICT#ok:} counter programs loaded although the build omits them" ;;
+                *) counter_reason "probe rows ${C_VERDICT#unreadable:}" ;;
             esac
             if [ ! -f "$C_TXT" ] || grep -Eqi 'panicked at|traceback|SIGSEGV|SIGABRT' "$C_TXT"; then
                 counter_reason "observer crashed or left no log"
@@ -531,8 +543,9 @@ PY
         FAILED=1
         continue
     fi
-    if ! grep -Eq '^(staged-boot-config|boot-config-present)-' "$W_VNG_LOG"; then
-        echo "# error: kernel config not staged for witness on $KERNEL (see $W_VNG_LOG)"
+    grep -aE '^(staged-boot-config|boot-config-present)-' "$W_VNG_LOG" | tail -1
+    if ! grep -aq '^guest-work-ready=ext4 uid-mode=0:700 TMPDIR=.' "$W_VNG_LOG"; then
+        echo "# error: guest work area never readied for witness on $KERNEL (see $W_VNG_LOG)"
         FAILED=1
         continue
     fi

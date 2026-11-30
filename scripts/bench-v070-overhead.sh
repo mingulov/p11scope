@@ -663,7 +663,7 @@ def cmd_invsumcheck(path, module_path, expected, pids):
     caller_ids = {c.get("id") for c in rep.get("callers", []) if str(c.get("pid")) in want_pids}
     module_ids = {m.get("id") for m in rep.get("modules", [])
                   if (m.get("identity", {}) or {}).get("sha256") == want_sha}
-    total, edges, bad = 0, 0, 0
+    total, edges, bad, lossy = 0, 0, 0, 0
     for e in rep.get("edges", []):
         if e.get("caller") in caller_ids and e.get("module") in module_ids:
             entries = e.get("entries", {}) or {}
@@ -672,9 +672,11 @@ def cmd_invsumcheck(path, module_path, expected, pids):
             edges += 1
             if cov.get("state") != "counted":
                 bad += 1
-    print(f"edge_sum={total} edges={edges} not_counted={bad} want_pids={len(want_pids)}")
-    if total != int(expected) or bad:
-        print(f"INVALID: edge sum {total} != expected {expected} (bad={bad})", file=sys.stderr)
+            if cov.get("lossy"):
+                lossy += 1
+    print(f"edge_sum={total} edges={edges} not_counted={bad} lossy={lossy} want_pids={len(want_pids)}")
+    if total != int(expected) or bad or lossy:
+        print(f"INVALID: edge sum {total} != expected {expected} (bad={bad} lossy={lossy})", file=sys.stderr)
         return INVALID
     return VALID
 

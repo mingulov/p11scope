@@ -145,6 +145,7 @@ RUN = [
     ("test_demo_container_scope_kind.py", []),
     ("test_deploy_defaults.py", []),
     ("test_detailed_leader_held_entry.py", []),
+    ("test_docker_e2e_cleanup.py", []),
     ("test_docker_runtime_workflow.py", []),
     ("test_h6_cgroup_operator_path.py", []),
     ("test_h6_initial_exec_controller.py", []),

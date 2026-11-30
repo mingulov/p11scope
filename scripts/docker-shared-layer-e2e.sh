@@ -344,18 +344,29 @@ EOF
     : > "$stub/calls.txt"
     # shellcheck disable=SC2034
     STUB_CALLS=$stub/calls.txt PRIVATE=0 PATH="$stub:$PATH" \
-        D1_A=d1-a-t D1_B=d1-b-t D1_IMAGE=img:t cleanup_owned \
+        D1_A=d1-a-t D1_B=d1-b-t D1_IMAGE=img:t IMAGE_CREATED=1 cleanup_owned \
         || { echo "cleanup_owned failed" >&2; exit 1; }
     grep -q "docker rm -f d1-a-t d1-b-t" "$stub/calls.txt" \
         || { echo "cleanup lost its container removal" >&2; exit 1; }
     grep -q "docker image rm -f img:t" "$stub/calls.txt" \
         || { echo "cleanup lost its image removal" >&2; exit 1; }
+    : > "$stub/calls.txt"
+    STUB_CALLS=$stub/calls.txt PRIVATE=0 PATH="$stub:$PATH" \
+        D1_A=d1-a-t D1_B=d1-b-t D1_IMAGE=img:t IMAGE_CREATED= cleanup_owned \
+        || { echo "cleanup_owned failed" >&2; exit 1; }
+    grep -q "docker rm -f d1-a-t d1-b-t" "$stub/calls.txt" \
+        || { echo "cleanup lost its container removal" >&2; exit 1; }
+    if grep -q "docker image rm" "$stub/calls.txt"; then
+        echo "cleanup removed an image it did not create" >&2; exit 1
+    fi
+    unset IMAGE_CREATED
     # Private-daemon stop: the daemon dies and its state is removed.
     mkdir -p "$stub/task/docker-data" "$stub/task/docker-exec"
     sleep 60 &
     # shellcheck disable=SC2034
     sleeper=$!
     printf '%s' "$sleeper" > "$stub/task/dockerd.pid"
+    proc_starttime "$sleeper" > "$stub/task/dockerd.start"
     : > "$stub/task/docker.sock"
     PATH="$stub:$PATH" TASK_ROOT=$stub/task stop_private_daemon \
         || { echo "stop_private_daemon failed" >&2; kill "$sleeper" 2>/dev/null || true; exit 1; }
@@ -364,9 +375,43 @@ EOF
         kill "$sleeper" 2>/dev/null || true
         exit 1
     fi
-    for gone in docker-data docker-exec docker.sock dockerd.pid; do
+    for gone in docker-data docker-exec docker.sock dockerd.pid dockerd.start; do
         [ ! -e "$stub/task/$gone" ] || { echo "daemon state survived: $gone" >&2; exit 1; }
     done
+    # A reused pid (stale pin) is never signaled; owned state still goes.
+    mkdir -p "$stub/task2/docker-data" "$stub/task2/docker-exec"
+    sleep 60 &
+    other=$!
+    printf '%s' "$other" > "$stub/task2/dockerd.pid"
+    printf '%s' "$(($(proc_starttime "$other") + 1))" > "$stub/task2/dockerd.start"
+    : > "$stub/task2/docker.sock"
+    PATH="$stub:$PATH" TASK_ROOT=$stub/task2 stop_private_daemon \
+        >/dev/null 2>&1 \
+        || { echo "stale-pin stop failed" >&2; kill "$other" 2>/dev/null || true; exit 1; }
+    kill -0 "$other" 2>/dev/null \
+        || { echo "stale pin signaled a live foreign pid" >&2; exit 1; }
+    for gone in docker-data docker-exec docker.sock dockerd.pid dockerd.start; do
+        [ ! -e "$stub/task2/$gone" ] || { echo "stale-pin state survived: $gone" >&2; exit 1; }
+    done
+    kill "$other" 2>/dev/null || true
+    # No pin at all: refuse everything, keep every file.
+    mkdir -p "$stub/task3"
+    sleep 60 &
+    nopin=$!
+    printf '%s' "$nopin" > "$stub/task3/dockerd.pid"
+    : > "$stub/task3/docker.sock"
+    if PATH="$stub:$PATH" TASK_ROOT=$stub/task3 stop_private_daemon \
+            >/dev/null 2>&1; then
+        echo "unpinned stop wrongly proceeded" >&2
+        kill "$nopin" 2>/dev/null || true
+        exit 1
+    fi
+    kill -0 "$nopin" 2>/dev/null \
+        || { echo "unpinned stop killed" >&2; exit 1; }
+    for kept in dockerd.pid docker.sock; do
+        [ -e "$stub/task3/$kept" ] || { echo "unpinned stop deleted $kept" >&2; exit 1; }
+    done
+    kill "$nopin" 2>/dev/null || true
     # Counting log waiter: the restarted container must print its 2nd LEDGER.
     cat > "$stub/docker" <<'EOF'
 #!/bin/sh
@@ -385,6 +430,11 @@ LEDGER one" PRIVATE=0 PATH="$stub:$PATH" wait_docker_log_count c '^LEDGER ' 2 1 
         echo "one LEDGER line counted as two" >&2
         exit 1
     fi
+    # Hosted-harness contract: container-cells.sh greps d1/facts.log for
+    # this exact line to record a passing D1 as expected-failure. The
+    # bracketed letter keeps this grep from matching its own line.
+    grep -q -- 'KNOWN_ISSUE cell=D1 copy-up-stale-calle[r]' "$0" \
+        || { echo "D1 KNOWN_ISSUE disclosure lost" >&2; exit 1; }
     # Cgroup resolution: v2 path only, verified as a directory.
     mkdir -p "$stub/cg/system.slice/docker-abc.scope"
     printf '0::/system.slice/docker-abc.scope\n' > "$stub/cgroup"
@@ -524,34 +574,60 @@ verify_bundle() {
 # Its own containers and image, nothing else (the trap calls this).
 cleanup_owned() {
     dcli rm -f "$D1_A" "$D1_B" >/dev/null 2>&1 || true
-    dcli image rm -f "$D1_IMAGE" >/dev/null 2>&1 || true
+    if [ -n "${IMAGE_CREATED-}" ]; then
+        dcli image rm -f "$D1_IMAGE" >/dev/null 2>&1 || true
+    fi
 }
 
 # The private daemon always stops (even with --keep: fedora leaves nothing
 # running) and its state is removed.
+# proc_starttime PID prints field 22 of /proc/PID/stat (nothing when PID
+# is gone), parsed past comm, which may itself hold spaces and parens.
+proc_starttime() {
+    awk '{ sub(/.*\) /, ""); print $20 }' "/proc/$1/stat" 2>/dev/null
+}
+
+# daemon_alive PID PIN: PID lives and is still the pinned process. Never
+# kill -0: the daemon runs as root, so kill -0 from the caller fails
+# EPERM while it lives (a false "already dead" that would skip SIGKILL
+# and leak it) and succeeds on a reused pid (signaling the wrong one).
+daemon_alive() {
+    [ -n "$1" ] && [ -n "$2" ] || return 1
+    [ "$(proc_starttime "$1")" = "$2" ]
+}
+
 stop_private_daemon() {
     if [ -f "$TASK_ROOT/dockerd.pid" ]; then
         pid=$(cat "$TASK_ROOT/dockerd.pid")
         case $pid in
             ''|*[!0-9]*) echo "bad dockerd pid: $pid" >&2; return 1 ;;
         esac
-        sudo -n kill "$pid" 2>/dev/null || true
-        i=0
-        while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 30 ]; do
-            sleep 1
-            i=$((i + 1))
-        done
-        if kill -0 "$pid" 2>/dev/null; then
-            sudo -n kill -9 "$pid" 2>/dev/null || true
-            sleep 2
-        fi
-        if kill -0 "$pid" 2>/dev/null; then
-            echo "dockerd $pid survived SIGKILL" >&2
+        if [ ! -f "$TASK_ROOT/dockerd.start" ]; then
+            echo "dockerd pid $pid has no start-time pin; refusing to signal" >&2
             return 1
+        fi
+        pin=$(cat "$TASK_ROOT/dockerd.start")
+        if daemon_alive "$pid" "$pin"; then
+            sudo -n kill "$pid" 2>/dev/null || true
+            i=0
+            while daemon_alive "$pid" "$pin" && [ "$i" -lt 30 ]; do
+                sleep 1
+                i=$((i + 1))
+            done
+            if daemon_alive "$pid" "$pin"; then
+                sudo -n kill -9 "$pid" 2>/dev/null || true
+                sleep 2
+            fi
+            if daemon_alive "$pid" "$pin"; then
+                echo "dockerd $pid survived SIGKILL" >&2
+                return 1
+            fi
+        else
+            echo "dockerd $pid already gone or reused; not signaling" >&2
         fi
     fi
     sudo -n rm -rf "$TASK_ROOT/docker-data" "$TASK_ROOT/docker-exec" \
-        "$TASK_ROOT/docker.sock" "$TASK_ROOT/dockerd.pid"
+        "$TASK_ROOT/docker.sock" "$TASK_ROOT/dockerd.pid" "$TASK_ROOT/dockerd.start"
 }
 
 # Cgroup v2 path of a container process, verified as a directory.
@@ -884,7 +960,14 @@ start_private_daemon() {
     i=0
     while [ "$i" -lt 120 ]; do
         if dcli info >/dev/null 2>&1; then
-            return 0
+            pin_pid=$(cat "$TASK_ROOT/dockerd.pid" 2>/dev/null || true)
+            pin_start=$(proc_starttime "$pin_pid" 2>/dev/null || true)
+            if [ -n "$pin_pid" ] && [ -n "$pin_start" ]; then
+                printf '%s\n' "$pin_start" >"$TASK_ROOT/dockerd.start" || return 1
+                return 0
+            fi
+            echo "dockerd answered but has no pinnable pid" >&2
+            return 1
         fi
         sleep 1
         i=$((i + 1))
@@ -1008,7 +1091,6 @@ if [ "$PRIVATE" -eq 1 ] && [ -z "$IMAGE" ]; then
 else
     D1_IMAGE=${IMAGE:-p11scope-ctr-shared:$TOKEN}
 fi
-OWNED=1
 CAPTURE_PIDS=
 
 fact "cell=D1 host=$HOST token=$TOKEN date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -1043,7 +1125,11 @@ require_overlay2 || unrun "storage driver is not overlay2/overlayfs; D1 rows are
 grep -E ' overlay ' /proc/mounts | head -5 >>"$FACTS" || true
 assert_name_free "$D1_A" || unrun "container $D1_A already exists"
 assert_name_free "$D1_B" || unrun "container $D1_B already exists"
-
+# Owned from here: names proven free, so anything the trap removes below
+# was created by this run. Anything before this point that refuses must
+# delete nothing.
+OWNED=1
+IMAGE_BEFORE_ID=$(dcli inspect --format '{{.Id}}' "$D1_IMAGE" 2>/dev/null || true)
 if [ "$PRIVATE" -eq 1 ]; then
     load_bundle || unrun "bundle load failed"
     fact "downloads: none (bundle load only)"
@@ -1052,6 +1138,10 @@ else
     fact "downloads: base $HOLDER_BASE; apt archive packages per $HOLDER_DOCKERFILE (gcc, softhsm2; unpinned, repeatable not bit-reproducible)"
 fi
 fact "image-id=$(dcli inspect --format '{{.Id}}' "$D1_IMAGE")"
+IMAGE_AFTER_ID=$(dcli inspect --format '{{.Id}}' "$D1_IMAGE" 2>/dev/null || true)
+if [ -n "$IMAGE_AFTER_ID" ] && [ "$IMAGE_BEFORE_ID" != "$IMAGE_AFTER_ID" ]; then
+    IMAGE_CREATED=1
+fi
 
 say "=== start containers A ($ITERS_A) and B ($ITERS_B) ==="
 dcli run -d --name "$D1_A" "$D1_IMAGE" ledger "$ITERS_A" || fail_cell "container $D1_A failed to start"
@@ -1268,6 +1358,7 @@ if python3 -I "$ORACLE" copy-up --lane "$LANE" \
     cat "$WORK/oracle.json" >>"$SUMMARY_JSONL"
     cat "$WORK/oracle.json" >>"$FACTS"
     cat "$WORK/oracle.err" >>"$FACTS"
+    fact "KNOWN_ISSUE cell=D1 copy-up-stale-caller disclosed-and-accepted"
     pass_cell "D1 lane $LANE copy-up verdict recorded"
 else
     cat "$WORK/oracle.err" >&2 || true

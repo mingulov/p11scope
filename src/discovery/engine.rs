@@ -17511,13 +17511,20 @@ impl Engine {
     /// same deduped row, only earlier in the batch).
     fn preseed_exit_order_ledger(&mut self, queued: &[QueuedDiscoveryRecord]) {
         for queued in queued.iter() {
-            let record = &queued.record;
-            if matches!(
-                record.kind,
-                DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
-            ) {
-                self.record_all_leader_exit((record.pid_tgid >> 32) as u32, record.hook_ts_ns);
-            }
+            self.note_exit_order_record(&queued.record);
+        }
+    }
+
+    /// One record's exit on the order ledger, through the same function
+    /// the dispatch tap calls. Shared by the vec-level preseed and the
+    /// single-record retain paths, so every acquisition boundary seeds
+    /// through one predicate.
+    fn note_exit_order_record(&mut self, record: &DiscoveryRecord) {
+        if matches!(
+            record.kind,
+            DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
+        ) {
+            self.record_all_leader_exit((record.pid_tgid >> 32) as u32, record.hook_ts_ns);
         }
     }
 
@@ -31132,6 +31139,14 @@ impl Engine {
         complete: bool,
         malformed: u64,
     ) -> Result<()> {
+        // F1: retained records are in hand across passes (an incomplete
+        // batch waits for its journal), so their exits seed the order
+        // ledger at retain time, before any interim refusal is judged.
+        // Dispatch re-records idempotently through the tap.
+        let records: Vec<DiscoveryRecord> = records.into_iter().collect();
+        for record in &records {
+            self.note_exit_order_record(record);
+        }
         let batch = self
             .terminal_batch
             .as_mut()
@@ -33998,6 +34013,11 @@ impl Engine {
         if let Some(batch) = self.terminal_batch.as_ref() {
             batch.authority.tag_matching(&mut diverted[diverted_base..]);
         }
+        // F1: every nested pull this pass diverted is an order fact in
+        // hand. Seed the ledger from the diverted slice before any
+        // subsequently refused head is judged: dispatch re-records
+        // idempotently when the stash rejoins and dispatches.
+        self.preseed_exit_order_ledger(&diverted[diverted_base..]);
         let fresh = diverted.len().saturating_sub(diverted_base);
         self.charge_discovery_drain(fresh, diverted_malformed);
         self.record_malformed_discovery(diverted_malformed);
@@ -34034,15 +34054,16 @@ impl Engine {
             closure.fail();
             return Ok(false);
         }
-        // hg#2: no seed at pass entry. The extraction sites that own
-        // these vecs (ordinary batch, backlog quantum) seed every exit
-        // in hand — including inline retained-pid exits — before
+        // hg#2/F1: no seed at pass entry. The extraction sites that
+        // own these vecs (ordinary batch, backlog quantum) seed every
+        // exit in hand — including inline retained-pid exits — before
         // records dispatch, so a pass only ever re-sees seeded exits.
-        // The other callers cannot meet a refusal with a same-pass
-        // exit (collected-finish singles carry no pair, session-startup
-        // vecs meet an empty queue, tick re-dispatches share the owned
-        // vec). Records pulled mid-pass (nested pulls) stay unseeded
-        // until they dispatch — a narrower same-class residual.
+        // Records pulled mid-pass seed where they land instead: nested
+        // diverts at the end of each pressure service pass, terminal
+        // retains in `retain_terminal_batch`. The other callers cannot
+        // meet a refusal with a same-pass exit (collected-finish
+        // singles carry no pair, session-startup vecs meet an empty
+        // queue, tick re-dispatches share the owned vec).
         // A re-parked rotation never leaks across record passes: this pass
         // sets it again only if it re-parks a head itself.
         self.pressure_rotation_pending = false;

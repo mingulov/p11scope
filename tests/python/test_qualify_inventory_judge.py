@@ -12,16 +12,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "scripts/qualify-inventory-c1b.sh"
-
-
-def judge_source():
-    """The judge python block, extracted by its heredoc markers."""
-    text = SCRIPT.read_text(encoding="utf-8")
-    start = text.index('python3 -I - "$OBS" "$CELLS" <<\'EOF\'')
-    body = text[start:].splitlines(keepends=True)[1:]
-    end = body.index("EOF\n")
-    return "".join(body[:end])
+JUDGE = ROOT / "scripts" / "qualify_c1b_judge.py"
 
 
 def write_cell(obs, status):
@@ -65,9 +56,9 @@ def write_cell(obs, status):
 
 
 def run_judge(obs):
+    """Run the exact production judge module the live cell reaches."""
     return subprocess.run(
-        [sys.executable, "-I", "-", str(obs), "cap"],
-        input=judge_source(),
+        [sys.executable, "-I", str(JUDGE), str(obs), "cap"],
         capture_output=True,
         text=True,
         cwd=ROOT,

@@ -15172,9 +15172,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "entry-classification paragraph",
     },
-    // docs/schema/inventory-v1.md:1853-1854 [para]
+    // docs/schema/inventory-v1.md:1852-1856 [bullet]
     KeyopsUnitRow {
-        id: "inv1-class#u14",
+        id: "inv1-class#u16",
         class: "F",
         file: "docs/schema/inventory-v1.md",
         after: None,
@@ -15183,11 +15183,26 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 14,
         parts: &[
+            "- `refresh_interests_shed`: take-requested refresh interests the queue dropped as stale, moved or custody-lost (including queued interests dropped at stop). Non-events, not loss: refusals (requeue- or ingress-refused) keep the `refresh interests refused` loss gap instead. One aggregate note row per capture with the summed total.",
+        ],
+        evidence: "entry-classification paragraph",
+    },
+    // docs/schema/inventory-v1.md:1858-1859 [para]
+    KeyopsUnitRow {
+        id: "inv1-class#u14",
+        class: "F",
+        file: "docs/schema/inventory-v1.md",
+        after: None,
+        start: "Top-level `layer_totals` (always present) splits entry counts:",
+        end: Some("## Example (abridged)"),
+        shape_is_table: false,
+        index: 15,
+        parts: &[
             "`notes_suppressed` (present with `notes`) counts distinct notes dropped past the `--max-gaps` bound, which notes share with gaps; it is not a loss.",
         ],
         evidence: "entry-classification paragraph",
     },
-    // docs/schema/inventory-v1.md:1856-1867 [para]
+    // docs/schema/inventory-v1.md:1861-1872 [para]
     KeyopsUnitRow {
         id: "inv1-class#u15",
         class: "F",
@@ -15196,7 +15211,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "Top-level `layer_totals` (always present) splits entry counts:",
         end: Some("## Example (abridged)"),
         shape_is_table: false,
-        index: 15,
+        index: 16,
         parts: &[
             "A gap's or note's `caller` names a `callers[]` row or is `null`: a caller that folded out of `callers[]` keeps its `pid`, never a dangling id. Under the cgroup scope, membership walks that stop on the shared work limit while decode cursors are still resuming are counted in one `cgroup membership walk incomplete` gap until a complete walk follows. Resume cursors and resume history of member generations a complete walk no longer sees (or a metered generation proof shows gone) are dropped after each accepted pass. Each generation that loses an unfinished cursor names it as one counted `member exited before its scan finished` gap (attributed by pid). Its reason counts the generation's held decode cursors (`D of its T held decode cursors complete`): objects whose cursors the bounded cache did not hold (evicted under pressure, or never retained) are not counted, and the reason says so. A member that exits mid-decode never reads as converged — only its lasting `scan_in_progress` row is gone.",
         ],

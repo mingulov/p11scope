@@ -8474,9 +8474,7 @@ int main(int argc, char **argv) {
 
     mod c1b {
         use super::super::*;
-        use crate::discovery::confirm_shards::{
-            ShardableIo, attribute_unselected_with_policy,
-        };
+        use crate::discovery::confirm_shards::{ShardableIo, attribute_unselected_with_policy};
         use crate::discovery::identity::test_fixture::{
             PATH, SHA, large_owned_object, module, view_pin,
         };
@@ -9860,11 +9858,12 @@ int main(int argc, char **argv) {
             // twin): units<=1 consults never refuse, so only ordered
             // per-pid admission polls can latch.
             let polls = AtomicU64::new(0);
-            collection.budget.set_collection_work(CollectionWork::new(move |units| {
-                units <= 1 || polls.fetch_add(1, Ordering::SeqCst) < 40
-            }));
-            let snapshots: HashMap<u32, Vec<MapEntry>> =
-                collection.sweep.iter().cloned().collect();
+            collection
+                .budget
+                .set_collection_work(CollectionWork::new(move |units| {
+                    units <= 1 || polls.fetch_add(1, Ordering::SeqCst) < 40
+                }));
+            let snapshots: HashMap<u32, Vec<MapEntry>> = collection.sweep.iter().cloned().collect();
             let bound = bind_collection(&mut collection);
             let checks = Checks {
                 changed: false,
@@ -9950,8 +9949,10 @@ int main(int argc, char **argv) {
             // end: every stopped caller names its unexamined keys.
             for pid in &budget_pids {
                 assert!(
-                    catalog.skipped.iter().any(|gap| gap.pid == Some(*pid)
-                        && gap.subject == "maps attribution"),
+                    catalog
+                        .skipped
+                        .iter()
+                        .any(|gap| gap.pid == Some(*pid) && gap.subject == "maps attribution"),
                     "stopped caller {pid} keeps its unexamined gap: {:?}",
                     catalog.skipped
                 );

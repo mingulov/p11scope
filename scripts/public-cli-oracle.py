@@ -104,6 +104,16 @@ EXIT_MID_FLIGHT_SKIP = {"name": "discovery subject", "reason": "process exited m
 LEARNED_FIRST_USE_SKIP = {"name": "learned provider file",
                           "reason": "a provider file was learned after its first use; "
                                     "its earlier calls were not observed"}
+# Metrics short-lived scope row (v0.7.2 disclosure): a metrics-lane
+# capture that lost short-lived processes files this one fixed row.
+# The gap count rides in evidence.pid_descendant_gaps, never in the
+# reason. The vocabulary pin (test_skip_reason_vocabulary.py) keeps
+# the pair tied to the producer constants.
+METRICS_SHORT_LIVED_SKIP = {
+    "name": "metrics short-lived scope",
+    "reason": "providers loaded only by short-lived processes are not attached "
+              "in metrics mode (no file learning)",
+}
 # Ambient-burst lane: the harness census schema consumed by the burst arm.
 CENSUS_SCHEMA = "p11scope/system-cell-census/v1"
 # Census pid ceiling shared by every pid check on the multi-skip path:
@@ -263,7 +273,8 @@ def ownership(row):
 
 def terminal(evidence, *, profile):
     # The schema/cell selects policy. Field omission cannot turn a profile
-    # into the canonical reader's intentionally selection-blind metrics lane.
+    # into the canonical reader's metrics lane, which stays blind to
+    # selection state only (v0.7.2: it gates on descendant gaps).
     profile_fields = VERDICT["PROFILE_V3_FIELDS"]
     if profile:
         require(profile_fields <= set(evidence), "missing required profile verdict authority")
@@ -288,7 +299,15 @@ def terminal(evidence, *, profile):
         for key in ("pid_descendant_gaps", "multi_rebuild_gaps"):
             VERDICT["uint"](evidence[key], VERDICT["U64_MAX"], key)
     else:
-        require(profile_fields.isdisjoint(evidence), "metrics contains profile-only verdict authority")
+        # v0.7.2 metrics disclosure: only selection state stays
+        # profile-only; the shared gap and learned counts ride
+        # metrics documents too.
+        require(
+            VERDICT["PROFILE_ONLY_V3_FIELDS"].isdisjoint(evidence),
+            "metrics contains profile-only verdict authority")
+        require(
+            VERDICT["METRICS_V3_FIELDS"] <= set(evidence),
+            "metrics misses shared gap verdict authority")
     for key in (*VERDICT["COUNTERS"], "slots", "semantic_unverified_slots",
                 "unprotected_live_windows", "module_unresolved_slots", "pause_partial", "vendor_interfaces"):
         require(integer(evidence.get(key)), "invalid or missing verdict counter: " + key)
@@ -1002,23 +1021,34 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     # Owned counts stay exact (checked below), owned loss stays zero
     # (checked above) and any other class still fails.
     skip_entries = evidence.get("skipped", [])
+    # v0.7.2 metrics disclosure: a metrics-lane capture that loses
+    # short-lived processes files its one fixed scope row beside any
+    # discovery skips. The row rides metrics documents only, at most
+    # once; a profile document carrying it is a producer bug and
+    # still fails.
+    metrics_rows = [skip for skip in skip_entries
+                    if isinstance(skip, dict) and skip == METRICS_SHORT_LIVED_SKIP]
+    ok_metrics_row = (
+        len(metrics_rows) <= 1
+        and (not metrics_rows or mode == "metrics"))
     ok_ambient = (
         scope == "system"
         and observation.get("status") == "lossy"
         and observation.get("causes") == ["skipped", "pid_descendant_gaps"]
         and isinstance(skip_entries, list)
         and len(skip_entries) >= 1
-        and all(skip == DISCLOSABLE_DISCOVERY_SKIP for skip in skip_entries)
+        and ok_metrics_row
+        and all(skip == DISCLOSABLE_DISCOVERY_SKIP or skip == METRICS_SHORT_LIVED_SKIP
+                for skip in skip_entries)
         and evidence.get("modules_skipped") == [])
     # Ambient-skip lane 2026-11-10 (extends the Round-2 mt-system-only
     # pin): quiet vng guests show the lone named discovery skip on any
     # system-scope cell and on cgroup scope (a tick-quantum deferral
     # with the refresh retained and served later: no exit, zero loss,
     # exact owned counts). The quiet half qualifies strict scope-wide,
-    # with exactly one named skip and gaps pinned at zero (metrics
-    # evidence carries no gaps keys, which read as zero;
-    # profile-cgroup/run cells carry them and must read 0); owned
-    # counts stay exact (checked below), owned loss stays zero
+    # with exactly one named skip and gaps pinned at zero (both lanes
+    # carry the gap keys since the v0.7.2 metrics disclosure);
+    # owned counts stay exact (checked below), owned loss stays zero
     # (checked above) and any other class still fails.
     ok_quiet = (
         scope in ("system", "cgroup")
@@ -1190,7 +1220,9 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
             and isinstance(observation.get("causes"), list)
             and "skipped" in observation["causes"]
             and set(observation["causes"]) <= {"skipped", "pid_descendant_gaps"}
+            and ok_metrics_row
             and all(skip == DISCLOSABLE_DISCOVERY_SKIP or
+                    skip == METRICS_SHORT_LIVED_SKIP or
                     (isinstance(skip, dict) and skip.get("reason") == "null pointer")
                     for skip in evidence.get("skipped", [])))
         # No ok_multi_skip here: the multi-skip verdict is strict-only
@@ -1244,9 +1276,8 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     # ok_ambient, ok_quiet, ok_lone_gap, ok_loader_quiet,
     # ok_learned_first_use or ok_multi_skip: any other cause set failed
     # already, so the flags (not re-spelled causes) decide the
-    # qualification. Metrics evidence carries no gaps keys, which
-    # read as zero below; profile-cgroup/run cells carry them and
-    # must read 0.
+    # qualification. Both lanes carry the gap keys (v0.7.2 metrics
+    # disclosure); profile-cgroup/run cells must read 0.
     ambient = (not relaxed and (ok_ambient or ok_quiet or ok_lone_gap or ok_loader_quiet
                                or ok_learned_first_use or ok_multi_skip))
     if (relaxed or ambient) and evidence.get("pid_descendant_gaps", 0) > 0:

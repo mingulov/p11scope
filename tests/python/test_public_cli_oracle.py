@@ -50,12 +50,15 @@ VERDICT_COUNTERS = (
     "discovery_uncorroborated", "module_ambiguous", "semantic_unverified_slots",
     "module_unresolved_slots", "unprotected_live_windows", "pause_partial", "pause_unavailable",
     "unpublished_mechanisms", "vendor_interfaces")
-PROFILE_FIELDS = ("interface_selection", "attach_mechanisms",
-                  "pid_descendant_gaps", "multi_rebuild_gaps",
-                  "pid_descendant_gaps_admitted",
-                  "member_stop_attached", "member_stop_unattached",
-                  "learned_staged_files", "learned_event_loss",
-                  "learned_cap_skipped")
+# v0.7.2 metrics disclosure: only selection state stays profile-only;
+# the gap, member-stop, rebuild and learned counts ride both lanes.
+PROFILE_ONLY_FIELDS = ("interface_selection", "attach_mechanisms")
+PROFILE_FIELDS = PROFILE_ONLY_FIELDS + (
+    "pid_descendant_gaps", "multi_rebuild_gaps",
+    "pid_descendant_gaps_admitted",
+    "member_stop_attached", "member_stop_unattached",
+    "learned_staged_files", "learned_event_loss",
+    "learned_cap_skipped")
 
 
 def provider_pin():
@@ -136,7 +139,7 @@ def inputs(*, metrics=False, system=False):
     if metrics:
         report["schema"] = "p11scope/observed-profile/v3-metrics"
         report["lane"] = report["capture"]["mode"] = "metrics"
-        for key in PROFILE_FIELDS:
+        for key in PROFILE_ONLY_FIELDS:
             del report["evidence"][key]
     ledger = ["TARGET " + json.dumps(row) for row in targets]
     ledger += ["READY pid=123", "LEDGER " + json.dumps({
@@ -752,10 +755,16 @@ class ProfileVerdictModeTests(unittest.TestCase):
                         self.run_case(mutate, cell=cell, want=1)
 
     def test_metrics_selection_blind_positive(self):
+        # v0.7.2 metrics disclosure: the metrics lane stays blind to
+        # selection state only; the shared gap and learned counts
+        # ride it like the profile lane.
         def check(d, l, r):
             self.assertEqual(d["lane"], "metrics")
             self.assertEqual(d["capture"]["mode"], "metrics")
-            self.assertTrue(set(PROFILE_FIELDS).isdisjoint(d["evidence"]))
+            self.assertTrue(set(PROFILE_ONLY_FIELDS).isdisjoint(d["evidence"]))
+            for key in PROFILE_FIELDS:
+                if key not in PROFILE_ONLY_FIELDS:
+                    self.assertIn(key, d["evidence"])
         self.run_case(check, cell="metrics-pid")
 
     def test_metrics_accepts_actual_backend_metadata(self):
@@ -786,7 +795,7 @@ class ProfileVerdictModeTests(unittest.TestCase):
 
     def test_metrics_profile_only_inputs_fail(self):
         profile, _, _ = inputs()
-        for key in PROFILE_FIELDS:
+        for key in PROFILE_ONLY_FIELDS:
             with self.subTest(key=key):
                 self.run_case(lambda d, l, r: d["evidence"].update({key: profile["evidence"][key]}),
                               cell="metrics-pid", want=1)
@@ -803,13 +812,9 @@ class RunnerNoiseTests(unittest.TestCase):
             report["schema"] = "p11scope/observed-profile/v3-metrics"
             report["lane"] = "metrics"
             report["capture"]["mode"] = "metrics"
-            # The metrics lane is selection-blind: no profile-only keys.
-            for key in ("interface_selection", "attach_mechanisms",
-                        "pid_descendant_gaps", "multi_rebuild_gaps",
-                        "pid_descendant_gaps_admitted",
-                        "member_stop_attached", "member_stop_unattached",
-                        "learned_staged_files", "learned_event_loss",
-                        "learned_cap_skipped"):
+            # The metrics lane is blind to selection state only: the
+            # shared gap and learned counts ride it too (v0.7.2).
+            for key in PROFILE_ONLY_FIELDS:
                 report["evidence"].pop(key, None)
         receipt["cell"] = cell
         if mutate:
@@ -843,6 +848,86 @@ class RunnerNoiseTests(unittest.TestCase):
     def test_mt_system_metrics_exact_passes(self):
         result = self.run_case_mt_system(cell="mt-system-metrics")
         self.assertEqual(result["qualification"], "owned-provider-counts")
+
+    # v0.7.2 metrics disclosure: the fixed scope row a metrics-lane
+    # capture files when it loses short-lived processes. Pinned to
+    # the producer by test_skip_reason_vocabulary.py.
+    METRICS_SCOPE_ROW = {
+        "name": "metrics short-lived scope",
+        "reason": "providers loaded only by short-lived processes are not attached "
+                  "in metrics mode (no file learning)",
+    }
+
+    def test_mt_system_metrics_scope_row_passes_with_ambient_gaps(self):
+        # The ambient shape plus the one fixed metrics row: exact
+        # owned counts with disclosed short-lived loss qualify.
+        def mutate(d, l, r):
+            d["evidence"]["pid_descendant_gaps"] = 2
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                dict(self.METRICS_SCOPE_ROW),
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate, cell="mt-system-metrics")
+        self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
+
+    def test_mt_system_metrics_scope_row_alone_passes(self):
+        # The row without any discovery skip: gaps alone still
+        # disclose through the ambient shape.
+        def mutate(d, l, r):
+            d["evidence"]["pid_descendant_gaps"] = 3
+            d["evidence"]["skipped"] = [dict(self.METRICS_SCOPE_ROW)]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate, cell="mt-system-metrics")
+        self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
+
+    def test_mt_system_metrics_scope_row_passes_relaxed(self):
+        # The hosted runner-noise arm accepts the row the same way.
+        def mutate(d, l, r):
+            d["evidence"]["pid_descendant_gaps"] = 5
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                dict(self.METRICS_SCOPE_ROW),
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(
+            mutate, cell="mt-system-metrics", allow_pid_descendant_gaps=True)
+        self.assertEqual(result["qualification"], "owned-provider-counts-with-runner-noise")
+
+    def test_mt_system_profile_with_metrics_row_fails(self):
+        # The row rides metrics documents only: a profile document
+        # carrying it is a producer bug and fails closed.
+        def mutate(d, l, r):
+            d["evidence"]["pid_descendant_gaps"] = 2
+            d["evidence"]["skipped"] = [
+                {"name": "discovery subject", "reason": "discovery unavailable"},
+                dict(self.METRICS_SCOPE_ROW),
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate, want=1)
+        self.assertIn("lossy or unknown observation gap class", result["detail"])
+
+    def test_mt_system_metrics_duplicate_scope_row_fails(self):
+        # The producer files exactly one row: two identical rows fail.
+        def mutate(d, l, r):
+            d["evidence"]["pid_descendant_gaps"] = 2
+            d["evidence"]["skipped"] = [
+                dict(self.METRICS_SCOPE_ROW),
+                dict(self.METRICS_SCOPE_ROW),
+            ]
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate, want=1, cell="mt-system-metrics")
+        self.assertIn("lossy or unknown observation gap class", result["detail"])
 
     def test_mt_system_metrics_coverage_retired_fails(self):
         def mutate(d, l, r):

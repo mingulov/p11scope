@@ -17098,6 +17098,16 @@ impl Engine {
         }
     }
 
+    /// Whether this capture owns its run tree: owned runs learn
+    /// providers from their own descendants (with the member-stop
+    /// backstop), so the metrics short-lived scope row — which
+    /// discloses the no-learning metrics lane — never applies to
+    /// them, even though their descendant gaps still gate the
+    /// verdict like every other lane.
+    pub(crate) fn is_owned_run(&self) -> bool {
+        self.owned_run_pid.is_some()
+    }
+
     /// Member-stop backstop coverage: provider mappers held until
     /// their probes attached, and provider mappers resumed before
     /// attach (each of which filed a first-use row). `(0, 0)` where

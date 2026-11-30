@@ -2075,6 +2075,18 @@ pub(crate) const LEARNED_NOTE_AMBIGUOUS_REASON: &str =
     "a learned note key names more than one live file; the note is listed without file details";
 pub(crate) const LEARNED_NOTE_UNPINNED_REASON: &str =
     "no live pin remains for a learned note key; the note is listed without file details";
+/// Metrics-lane short-lived scope gaps file under this subject with
+/// one finite reason (schema v3): metrics captures never arm file
+/// learning, so providers mapped only by short-lived processes that
+/// exited before any scan examined them are never attached there.
+/// The gap count rides in `evidence.pid_descendant_gaps`, never in
+/// the reason. Filed only in the metrics lane, and only when the
+/// capture actually lost short-lived processes: profile and trace
+/// learn (with their own rows), owned runs learn from their own
+/// tree, and a metrics capture that scanned every short-lived
+/// mapper attached its providers through the scan.
+pub(crate) const METRICS_SHORT_LIVED_SUBJECT: &str = "metrics short-lived scope";
+pub(crate) const METRICS_SHORT_LIVED_REASON: &str = "providers loaded only by short-lived processes are not attached in metrics mode (no file learning)";
 /// The presented path for a discovery row published without file
 /// details (an unjoined learned note with no live pin to name):
 /// transparent, never a rival claim, always beside the named gap
@@ -2386,6 +2398,17 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
                 | LEARNED_NOTE_UNPINNED_REASON
         )
     {
+        return SkippedOut {
+            name: s.subject.clone(),
+            reason: s.reason.clone(),
+        };
+    }
+    // Metrics short-lived scope gaps keep their subject and their
+    // one finite reason; the gap count rides in
+    // `evidence.pid_descendant_gaps`. Anything else under the
+    // subject falls through to the fail-closed generic below
+    // instead of breaking the closed vocabulary.
+    if s.subject == METRICS_SHORT_LIVED_SUBJECT && s.reason.as_str() == METRICS_SHORT_LIVED_REASON {
         return SkippedOut {
             name: s.subject.clone(),
             reason: s.reason.clone(),
@@ -2942,13 +2965,18 @@ impl Evidence {
             self.stdout_data_sink && self.scheduling.sink_dropped_bytes > 0,
         );
         cause(o, "trace_truncated", self.trace_truncated);
+        // v0.7.2 metrics disclosure: short-lived descendant gaps gate
+        // every lane, metrics included — a run that lost short-lived
+        // processes must not read as COMPLETE there either. Only
+        // selection state (and rebuild gaps beside it) stays
+        // selection-gated below.
+        cause(o, "pid_descendant_gaps", self.pid_descendant_gaps > 0);
         if include_selection {
             cause(
                 o,
                 "interface_selection",
                 !self.interface_selection.observation_complete(),
             );
-            cause(o, "pid_descendant_gaps", self.pid_descendant_gaps > 0);
             cause(o, "multi_rebuild_gaps", self.multi_rebuild_gaps > 0);
         }
 
@@ -5039,6 +5067,7 @@ fn cause_fragments(ev: &Evidence, causes: &[&'static str], verbose: bool) -> Vec
                         || skip.name == COVERAGE_RETIRED_SUBJECT
                         || skip.name == PAUSE_SKIP_SUBJECT
                         || skip.name == MEMBER_STOP_SKIP_SUBJECT
+                        || skip.name == METRICS_SHORT_LIVED_SUBJECT
                     {
                         // Named by the histogram below with its count,
                         // not as a skipped function.
@@ -5084,6 +5113,7 @@ fn cause_fragments(ev: &Evidence, causes: &[&'static str], verbose: bool) -> Vec
                     LEARNED_DISABLED_REASON,
                     LEARNED_MOUNT_NAMESPACE_REASON,
                     LEARNED_UNMARKED_REASON,
+                    METRICS_SHORT_LIVED_REASON,
                     COVERAGE_RETIRED_REASON,
                     PAUSE_ARM_FAILED_REASON,
                     PAUSE_RELEASE_UNPROVEN_REASON,
@@ -5932,7 +5962,8 @@ pub fn json(reports: &[SlotReport], ev: &Evidence, capture: &CaptureMeta<'_>) ->
     // section builders). The seal sites stream the same struct without
     // materializing. Machine-readable lane discriminator (SYSPLAN
     // residual F-12): the metrics lane embeds `Evidence` directly (the
-    // four profile-only fields are absent) with a selection-blind verdict.
+    // two profile-only selection fields are absent) with a verdict
+    // blind to selection state that still gates on descendant gaps.
     let envelope = evidence_envelope(metrics_evidence_base_value(ev), None, None);
     let streamer = StreamedMetricsReport::new(reports, ev, &envelope, capture, None, false);
     serde_json::to_value(&streamer).expect("the metrics streamer serializes to a value")
@@ -6673,6 +6704,33 @@ pub(crate) fn metrics_evidence_base_value(ev: &Evidence) -> serde_json::Value {
     let object = evidence
         .as_object_mut()
         .expect("metrics renderer emits an evidence object");
+    // v0.7.2 metrics disclosure: the in-engine descendant-gap,
+    // member-stop, rebuild-gap and learned-file counts ride the
+    // v3-metrics evidence too, mirroring the profile builder —
+    // only selection state stays profile-only. The staged count
+    // reads zero in metrics (file learning never arms there); the
+    // loss and cap counts can carry owned-run learning loss, and
+    // the rest are live.
+    object.insert("pid_descendant_gaps".into(), ev.pid_descendant_gaps.into());
+    object.insert(
+        "pid_descendant_gaps_admitted".into(),
+        ev.pid_descendant_gaps_admitted.into(),
+    );
+    object.insert(
+        "member_stop_attached".into(),
+        ev.member_stop_attached.into(),
+    );
+    object.insert(
+        "member_stop_unattached".into(),
+        ev.member_stop_unattached.into(),
+    );
+    object.insert("multi_rebuild_gaps".into(), ev.multi_rebuild_gaps.into());
+    object.insert(
+        "learned_staged_files".into(),
+        ev.learned_staged_files.into(),
+    );
+    object.insert("learned_event_loss".into(), ev.learned_event_loss.into());
+    object.insert("learned_cap_skipped".into(), ev.learned_cap_skipped.into());
     if let Some(hints) = ev.gap_exe_hints {
         object.insert("gap_exe_hints".into(), static_hint_split_json(&hints));
     }
@@ -8793,6 +8851,71 @@ pub(crate) mod tests {
         assert_eq!(baseline.completeness, "PARTIAL");
     }
 
+    /// v0.7.2 metrics disclosure: a metrics run with short-lived
+    /// descendant gaps must not read as COMPLETE — the metrics
+    /// verdict gates on the gap count (selection state stays
+    /// blind), and the coverage line splits the count. A metrics
+    /// run with no gaps stays COMPLETE-eligible.
+    #[test]
+    fn metrics_verdict_gates_on_descendant_gaps() {
+        let mut quiet = evidence();
+        quiet.verdict_with_selection(false);
+        assert_eq!(quiet.completeness, "COMPLETE");
+        assert!(
+            !quiet
+                .gap_classes
+                .observation
+                .causes
+                .contains(&"pid_descendant_gaps"),
+            "{:?}",
+            quiet.gap_classes.observation.causes
+        );
+
+        let mut gapped = evidence();
+        gapped.pid_descendant_gaps = 2;
+        gapped.pid_descendant_gaps_admitted = 1;
+        gapped.verdict_with_selection(false);
+        assert_eq!(gapped.completeness, "PARTIAL");
+        assert!(
+            gapped
+                .gap_classes
+                .observation
+                .causes
+                .contains(&"pid_descendant_gaps"),
+            "{:?}",
+            gapped.gap_classes.observation.causes
+        );
+        let line = coverage_line(&gapped, false);
+        assert!(
+            line.contains("2 short-lived process gaps (1 seen after start, 1 never seen)"),
+            "{line}"
+        );
+    }
+
+    /// v0.7.2 metrics disclosure: the metrics short-lived scope row
+    /// names itself in the default CLI coverage line with its count,
+    /// beside the gap split — never silent, never a bare count.
+    #[test]
+    fn metrics_short_lived_scope_row_names_itself_in_the_coverage_line() {
+        let reason = METRICS_SHORT_LIVED_REASON;
+        let mut ev = evidence();
+        ev.pid_descendant_gaps = 3;
+        ev.skipped = vec![SkippedOut {
+            name: METRICS_SHORT_LIVED_SUBJECT.into(),
+            reason: reason.into(),
+        }];
+        ev.verdict_with_selection(false);
+        assert_eq!(ev.completeness, "PARTIAL");
+        assert!(
+            ev.gap_classes.observation.causes.contains(&"skipped"),
+            "{:?}",
+            ev.gap_classes.observation.causes
+        );
+        let line = coverage_line(&ev, false);
+        assert!(line.contains(reason), "{line}");
+        assert!(line.contains("3 short-lived process gaps"), "{line}");
+    }
+
     fn discovered_fixture() -> DiscoveredModule {
         let sha = "11".repeat(32);
         DiscoveredModule {
@@ -8925,6 +9048,75 @@ pub(crate) mod tests {
             assert!(!json.contains("pkcs11-tool"), "{json}");
             assert!(!json.contains("os error"), "{json}");
         }
+    }
+
+    /// v0.7.2 metrics disclosure: the metrics short-lived scope row
+    /// projects under its own subject with its one finite reason;
+    /// anything else under the subject still redacts to the generic
+    /// discovery pair, and the finite reason never reaches output
+    /// under a foreign subject.
+    #[test]
+    fn metrics_short_lived_scope_row_projects_named_without_target_data() {
+        let subject = METRICS_SHORT_LIVED_SUBJECT;
+        let reason = METRICS_SHORT_LIVED_REASON;
+        let projected = capture_skipped_out(&Skipped {
+            subject: subject.into(),
+            reason: reason.into(),
+        });
+        assert_eq!(projected.name, subject);
+        assert_eq!(projected.reason, reason);
+        for lookalike in [
+            "providers loaded only by short-lived processes are not attached in metrics mode (no file learning): /opt/vendor/libx.so",
+            "file learning was unavailable; short-lived first loads of new provider files were not learned",
+        ] {
+            let projected = capture_skipped_out(&Skipped {
+                subject: subject.into(),
+                reason: lookalike.into(),
+            });
+            assert_eq!(projected.name, "discovery subject", "{lookalike}");
+            assert_eq!(projected.reason, DISCOVERY_UNAVAILABLE, "{lookalike}");
+            let json = serde_json::to_string(&projected).unwrap();
+            assert!(!json.contains("/opt/vendor/libx.so"), "{json}");
+        }
+        let smuggled = capture_skipped_out(&Skipped {
+            subject: "C_Sign".into(),
+            reason: reason.into(),
+        });
+        assert_eq!(smuggled.name, "C_Sign");
+        assert_eq!(smuggled.reason, ENTRY_UNAVAILABLE);
+    }
+
+    /// v0.7.2 metrics disclosure: the metrics-lane evidence base
+    /// carries the in-engine descendant-gap, rebuild-gap,
+    /// member-stop and learned-file counts, mirroring the profile
+    /// builder — a metrics run with short-lived gaps publishes the
+    /// counts instead of dropping them.
+    #[test]
+    fn metrics_evidence_base_carries_gap_and_learned_counts() {
+        let mut ev = evidence();
+        ev.pid_descendant_gaps = 7;
+        ev.pid_descendant_gaps_admitted = 2;
+        ev.member_stop_attached = 3;
+        ev.member_stop_unattached = 1;
+        ev.multi_rebuild_gaps = 5;
+        ev.learned_staged_files = 11;
+        ev.learned_event_loss = 13;
+        ev.learned_cap_skipped = 17;
+        let base = metrics_evidence_base_value(&ev);
+        for (key, want) in [
+            ("pid_descendant_gaps", 7),
+            ("pid_descendant_gaps_admitted", 2),
+            ("member_stop_attached", 3),
+            ("member_stop_unattached", 1),
+            ("multi_rebuild_gaps", 5),
+            ("learned_staged_files", 11),
+            ("learned_event_loss", 13),
+            ("learned_cap_skipped", 17),
+        ] {
+            assert_eq!(base[key], want, "{key}");
+        }
+        assert!(base.get("interface_selection").is_none());
+        assert!(base.get("attach_mechanisms").is_none());
     }
 
     fn reports_fixture() -> Vec<SlotReport> {

@@ -21292,6 +21292,31 @@ fn attached_selection_route() -> (
     (fixture, engine, session, binding)
 }
 
+/// v0.7.2 metrics disclosure: gap-bearing engines for the metrics
+/// scope-row tests — a plain system engine with three descendant
+/// gaps, an owned-run cgroup twin with the same gap count, and a
+/// quiet system twin with none. The gaps are set directly (the live
+/// ledger paths that count them are pinned by their own tests); the
+/// row tests own the projection from gaps to disclosure.
+pub(crate) fn metrics_scope_gap_engines() -> (Engine, Engine, Engine) {
+    let mut gapped = Engine::empty();
+    gapped.scope = Scope::System;
+    gapped.pid_descendant_gaps = 3;
+    gapped.pid_descendant_gaps_admitted = 1;
+    let mut owned = Engine::empty();
+    owned.scope = Scope::Cgroup {
+        id: 1,
+        path: PathBuf::from("/sys/fs/cgroup/test"),
+        dir: Arc::new(File::open("/dev/null").unwrap()),
+    };
+    owned.owned_run_pid = Some(4242);
+    owned.pid_descendant_gaps = 3;
+    owned.pid_descendant_gaps_admitted = 1;
+    let mut quiet = Engine::empty();
+    quiet.scope = Scope::System;
+    (gapped, owned, quiet)
+}
+
 pub(crate) fn selection_output_engines() -> (Engine, Engine) {
     let (_fixture, mut clean, _session, binding) = attached_selection_route();
     clean

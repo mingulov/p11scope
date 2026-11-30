@@ -1213,14 +1213,6 @@
               "anyOf": [
                 {"required": ["interface_selection"]},
                 {"required": ["attach_mechanisms"]},
-                {"required": ["pid_descendant_gaps"]},
-                {"required": ["multi_rebuild_gaps"]},
-                {"required": ["pid_descendant_gaps_admitted"]},
-                {"required": ["member_stop_attached"]},
-                {"required": ["member_stop_unattached"]},
-                {"required": ["learned_staged_files"]},
-                {"required": ["learned_event_loss"]},
-                {"required": ["learned_cap_skipped"]},
                 {"required": ["gap_exit_mappings"]}
               ]
             }

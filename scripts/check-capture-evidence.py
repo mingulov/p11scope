@@ -279,13 +279,19 @@ STANDARD_EXPORT_STATUS = {
     "present", "outside_module", "legacy_absent", "required_absent", "unresolved",
 }
 ATTACH_MECHANISMS = {"per-offset", "uprobe-multi"}
-PROFILE_V3_FIELDS = {
-    "interface_selection", "attach_mechanisms",
+# v0.7.2 metrics disclosure: only selection state stays profile-only.
+# The gap, member-stop, rebuild and learned counts ride both lanes
+# (the staged count reads zero in metrics: file learning never arms
+# there; loss and cap counts can carry owned-run learning loss).
+# Retained v0.7.1 metrics documents predate the shared keys.
+PROFILE_ONLY_V3_FIELDS = {"interface_selection", "attach_mechanisms"}
+METRICS_V3_FIELDS = {
     "pid_descendant_gaps", "multi_rebuild_gaps",
     "pid_descendant_gaps_admitted",
     "member_stop_attached", "member_stop_unattached",
     "learned_staged_files", "learned_event_loss", "learned_cap_skipped",
 }
+PROFILE_V3_FIELDS = PROFILE_ONLY_V3_FIELDS | METRICS_V3_FIELDS
 ATTACH_BACKEND_KEYS = {"selection", "fallback", "scope_filter"}
 OBJECT_CAPTURE_KEYS = {"available", "reason"}
 OBJECT_CAPTURE_REASONS = {None, "not_enabled"}
@@ -1698,6 +1704,17 @@ LEARNED_SKIP_REASONS = {
     LEARNED_NOTE_AMBIGUOUS_REASON,
     LEARNED_NOTE_UNPINNED_REASON,
 }
+# Metrics short-lived scope (v0.7.2 disclosure): a metrics-lane
+# capture that lost short-lived processes files one fixed row under
+# its own subject (render.rs `capture_skipped_out` metrics arm).
+# The gap count rides in `evidence.pid_descendant_gaps`, never in
+# the reason.
+METRICS_SKIP_SUBJECT = "metrics short-lived scope"
+METRICS_SHORT_LIVED_REASON = (
+    "providers loaded only by short-lived processes are not attached "
+    "in metrics mode (no file learning)"
+)
+METRICS_SKIP_REASONS = {METRICS_SHORT_LIVED_REASON}
 # The two minimal-row gaps: a learned note that never joined a pin
 # publishes its row without a digest (never an invented one). The
 # unjoined-note reason keeps its digest (its pin is known), so it never
@@ -2104,6 +2121,10 @@ def exact_profile_v3_selection(document, *, terminal=False, run=False):
     else:
         evidence = document
     exact_evidence_keys(evidence, profile=True, terminal=terminal, child=run)
+    require(
+        not metrics_scope_rows(evidence),
+        "the metrics scope row never files on the profile lane",
+    )
     if not terminal:
         exact_counter_function_timing(document)
     exact_scheduling_evidence(evidence)
@@ -2305,7 +2326,11 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False, histo
         wanted.discard("attach_backend")
         wanted.discard("object_capture")
         wanted.discard("ring_accounting")
-    wanted |= PROFILE_V3_FIELDS if profile else set()
+    wanted |= PROFILE_V3_FIELDS if profile else METRICS_V3_FIELDS
+    if historical:
+        # Retained v0.7.1 metrics documents predate the shared gap
+        # and learned counts (v0.7.2 metrics disclosure).
+        wanted -= METRICS_V3_FIELDS
     if terminal:
         wanted |= TRACE_TERMINAL_KEYS
     # The trace terminal's counted caller-reasons fold: past the
@@ -3096,7 +3121,56 @@ def exact_metrics_schema(document, *, run=False):
     exact_kernel_control(document["evidence"])
     exact_task_uprobe_link_losses(document["evidence"])
     exact_ring_accounting(document["evidence"]["ring_accounting"])
+    exact_metrics_gap_counts(document["evidence"], run=run)
     exact_terminal_verdict(document["evidence"])
+
+
+def metrics_scope_rows(evidence):
+    """Skipped rows filed under the metrics short-lived scope subject."""
+    return [skip for skip in evidence.get("skipped", [])
+            if skip.get("name") == METRICS_SKIP_SUBJECT]
+
+
+def exact_metrics_gap_counts(evidence, *, run=False):
+    """v0.7.2 metrics disclosure: the shared gap, member-stop, rebuild
+    and learned counts are u64 in metrics documents too, the admitted
+    split never exceeds its total, nothing stages in metrics (file
+    learning never arms there), and a descendant gap cannot be
+    COMPLETE. Rebuild gaps stay selection-gated: they never force
+    PARTIAL here the way they do on the profile lane, and owned-run
+    learning loss rides the loss and cap counts without pinning
+    them to zero. The scope row files exactly when a non-owned
+    metrics capture loses short-lived processes: owned runs learn
+    from their own tree and never owe it.
+    """
+    for field in ("pid_descendant_gaps", "multi_rebuild_gaps",
+                  "pid_descendant_gaps_admitted",
+                  "member_stop_attached", "member_stop_unattached",
+                  "learned_staged_files", "learned_event_loss",
+                  "learned_cap_skipped"):
+        uint(evidence[field], U64_MAX, field)
+    require(
+        evidence["pid_descendant_gaps_admitted"] <= evidence["pid_descendant_gaps"],
+        f"admitted gaps above the gap total: {evidence['pid_descendant_gaps_admitted']} "
+        f"> {evidence['pid_descendant_gaps']}",
+    )
+    require(
+        evidence["learned_staged_files"] == 0,
+        f"metrics staged a learned file: {evidence['learned_staged_files']}",
+    )
+    if evidence["pid_descendant_gaps"] != 0:
+        require(evidence["completeness"] == "PARTIAL", "descendant gaps cannot be COMPLETE")
+    rows = metrics_scope_rows(evidence)
+    require(len(rows) <= 1, f"duplicate metrics scope rows: {rows!r}")
+    if run:
+        require(not rows, "owned runs learn from their own tree: no metrics scope row")
+    elif evidence["pid_descendant_gaps"] > 0:
+        require(
+            len(rows) == 1,
+            "a metrics capture that lost short-lived processes owes its scope row",
+        )
+    else:
+        require(not rows, "a metrics capture that lost nothing owes no scope row")
 
 
 def exact_historical_metrics_schema(document, *, run=False):
@@ -3408,7 +3482,9 @@ def expected_gap_classes(evidence):
     Mirrors `render::Evidence::gap_classes` gate for gate and in order, so a
     document whose classes or `verdict_detail` disagree with its own counters
     is refused. A lane carrying `interface_selection` (profile, terminal
-    trace) is selection-aware; metrics is selection-blind by construction.
+    trace) is selection-aware; metrics is blind to selection state by
+    construction but gates on descendant gaps like every other lane
+    (v0.7.2 metrics disclosure).
     """
     profile = "interface_selection" in evidence
     scheduling = evidence["scheduling"]
@@ -3460,6 +3536,10 @@ def expected_gap_classes(evidence):
             # DR-RETRO-C6-1: only the terminal trace record carries the key;
             # a capped line stream is short even behind a proven drain.
             ("trace_truncated", evidence.get("trace_truncated") is True),
+            # v0.7.2 metrics disclosure: descendant gaps gate every
+            # lane, metrics included. Both current lanes carry the
+            # key; retained v0.7.1 metrics never reach this recompute.
+            ("pid_descendant_gaps", evidence["pid_descendant_gaps"] > 0),
         ],
         "attribution": [
             ("semantic_unverified_slots", evidence["semantic_unverified_slots"] > 0),
@@ -3492,7 +3572,6 @@ def expected_gap_classes(evidence):
         selection = evidence["interface_selection"]
         gates["observation"] += [
             ("interface_selection", not selection_observation_complete(selection)),
-            ("pid_descendant_gaps", evidence["pid_descendant_gaps"] > 0),
             ("multi_rebuild_gaps", evidence["multi_rebuild_gaps"] > 0),
         ]
         gates["attribution"].append((
@@ -4643,9 +4722,10 @@ def bounded_skip(item):
     coverage_retired = item["name"] == COVERAGE_RETIRED_SUBJECT
     pause_arm_failed = item["name"] == PAUSE_SKIP_SUBJECT
     member_stop_unavailable = item["name"] == MEMBER_STOP_SKIP_SUBJECT
+    metrics_scope = item["name"] == METRICS_SKIP_SUBJECT
     require(
         entry or gated_null or run_tree or learned or handoff or coverage_retired
-        or pause_arm_failed or member_stop_unavailable
+        or pause_arm_failed or member_stop_unavailable or metrics_scope
         or item["name"] == DISCOVERY_SUBJECT,
         f"unbounded capture skip subject: {item}",
     )
@@ -4655,6 +4735,8 @@ def bounded_skip(item):
         allowed = RUN_TREE_REASONS
     elif learned:
         allowed = LEARNED_SKIP_REASONS
+    elif metrics_scope:
+        allowed = METRICS_SKIP_REASONS
     elif coverage_retired:
         allowed = COVERAGE_RETIRED_REASONS
     elif pause_arm_failed:
@@ -6497,8 +6579,17 @@ def document_fixture(evidence, *, schema=PROFILE_SCHEMA, mode="profile", privacy
         evidence.setdefault("learned_event_loss", 0)
         evidence.setdefault("learned_cap_skipped", 0)
     elif schema in (METRICS_SCHEMA, HISTORICAL_METRICS_SCHEMA):
-        for field in PROFILE_V3_FIELDS:
-            evidence.pop(field, None)
+        if schema == METRICS_SCHEMA:
+            # v0.7.2 metrics disclosure: current metrics documents
+            # carry the shared gap and learned counts; only
+            # selection state stays profile-only.
+            for field in METRICS_V3_FIELDS:
+                evidence.setdefault(field, 0)
+            for field in PROFILE_ONLY_V3_FIELDS:
+                evidence.pop(field, None)
+        else:
+            for field in PROFILE_V3_FIELDS:
+                evidence.pop(field, None)
         if schema == HISTORICAL_METRICS_SCHEMA:
             evidence.pop("attach_backend", None)
             evidence.pop("object_capture", None)

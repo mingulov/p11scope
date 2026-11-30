@@ -46,12 +46,15 @@ VERDICT_COUNTERS = (
     "discovery_uncorroborated", "module_ambiguous", "semantic_unverified_slots",
     "module_unresolved_slots", "unprotected_live_windows", "pause_partial", "pause_unavailable",
     "unpublished_mechanisms", "vendor_interfaces")
-PROFILE_FIELDS = ("interface_selection", "attach_mechanisms",
-                  "pid_descendant_gaps", "multi_rebuild_gaps",
-                  "pid_descendant_gaps_admitted",
-                  "member_stop_attached", "member_stop_unattached",
-                  "learned_staged_files", "learned_event_loss",
-                  "learned_cap_skipped")
+# v0.7.2 metrics disclosure: only selection state stays profile-only;
+# the gap, member-stop, rebuild and learned counts ride both lanes.
+PROFILE_ONLY_FIELDS = ("interface_selection", "attach_mechanisms")
+PROFILE_FIELDS = PROFILE_ONLY_FIELDS + (
+    "pid_descendant_gaps", "multi_rebuild_gaps",
+    "pid_descendant_gaps_admitted",
+    "member_stop_attached", "member_stop_unattached",
+    "learned_staged_files", "learned_event_loss",
+    "learned_cap_skipped")
 
 
 def provider_pin():
@@ -166,7 +169,7 @@ def inputs(*, metrics=False, scope="pid", calls=None, cell="profile-pid"):
     if metrics:
         report["schema"] = "p11scope/observed-profile/v3-metrics"
         report["lane"] = report["capture"]["mode"] = "metrics"
-        for key in PROFILE_FIELDS:
+        for key in PROFILE_ONLY_FIELDS:
             del report["evidence"][key]
     ledger = ["TARGET " + json.dumps(row) for row in targets]
     ledger += ["READY pid=123", "LEDGER " + json.dumps({
@@ -303,7 +306,7 @@ def inputs_mt(*, metrics=False, scope="pid", calls=24, errors=0, cell):
     if metrics:
         report["schema"] = "p11scope/observed-profile/v3-metrics"
         report["lane"] = report["capture"]["mode"] = "metrics"
-        for key in PROFILE_FIELDS:
+        for key in PROFILE_ONLY_FIELDS:
             del report["evidence"][key]
     ledger = ["TARGET " + json.dumps(row) for row in targets]
     if cell == "mt-system":
@@ -1976,7 +1979,6 @@ class SystemAmbientGapTests(unittest.TestCase):
         # deferral, zero loss, exact owned counts).
         def mutate(d, l, r):
             self.disclose(d, gaps=0, skips=1)
-            del d["evidence"]["pid_descendant_gaps"]
         result = self.run_case(mutate, cell="select-endpoint-system")
         self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
         self.assertIn("honest ambient gap", result["detail"])
@@ -1988,7 +1990,6 @@ class SystemAmbientGapTests(unittest.TestCase):
         # the same lone named skip on counter-counts-system.
         def mutate(d, l, r):
             self.disclose(d, gaps=0, skips=1)
-            del d["evidence"]["pid_descendant_gaps"]
         result = self.run_case(mutate, cell="counter-counts-system")
         self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
         self.assertIn("honest ambient gap", result["detail"])
@@ -2035,13 +2036,11 @@ class SystemAmbientGapTests(unittest.TestCase):
 
     def test_quiet_lone_skip_passes_strict_metrics_cgroup(self):
         # Ambient-skip lane 2026-11-10: the quiet 6.18 vng leg shows
-        # the lone named skip on metrics-cgroup. Production metrics
-        # evidence carries no pid_descendant_gaps key at all (only
-        # profile-cgroup/run cells carry gaps keys), so the
-        # synthetic shape drops it too.
+        # the lone named skip on metrics-cgroup. Both lanes carry
+        # the gap keys (v0.7.2 metrics disclosure), pinned at zero
+        # on the quiet shape.
         def mutate(d, l, r):
             self.disclose(d, gaps=0, skips=1)
-            del d["evidence"]["pid_descendant_gaps"]
         result = self.run_case(mutate, cell="metrics-cgroup")
         self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
         self.assertIn("honest ambient gap", result["detail"])
@@ -2052,7 +2051,6 @@ class SystemAmbientGapTests(unittest.TestCase):
         # scope; any other reason still fails.
         def mutate(d, l, r):
             self.disclose(d, gaps=0, skips=0)
-            del d["evidence"]["pid_descendant_gaps"]
             d["evidence"]["skipped"] = [{
                 "name": "C_Digest", "reason": "function entry unavailable"}]
             d["evidence"]["gap_classes"]["observation"] = {
@@ -2065,7 +2063,6 @@ class SystemAmbientGapTests(unittest.TestCase):
         # skip stays a failure on cgroup scope.
         def mutate(d, l, r):
             self.disclose(d, gaps=0, skips=1)
-            del d["evidence"]["pid_descendant_gaps"]
             d["evidence"]["multi_rebuild_gaps"] = 1
             d["evidence"]["gap_classes"]["observation"]["causes"].append(
                 "multi_rebuild_gaps")
@@ -2077,7 +2074,6 @@ class SystemAmbientGapTests(unittest.TestCase):
         # failure on cgroup scope.
         def mutate(d, l, r):
             self.disclose(d, gaps=0, skips=1)
-            del d["evidence"]["pid_descendant_gaps"]
             d["evidence"]["event_loss"] = 1
             d["evidence"]["gap_classes"]["observation"]["causes"] = [
                 "skipped", "event_loss"]

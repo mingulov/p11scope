@@ -15229,6 +15229,23 @@ pub(crate) fn evidence_for(
     // there). Profile-lane only: shares and verdicts never read it.
     ev.instance_reload_not_excluded =
         reload_ledger.and_then(|ledger| ledger.reload_not_excluded_evidence());
+    // v0.7.2 metrics disclosure (controller ruling, option B): the
+    // metrics lane never arms file learning, so providers mapped
+    // only by short-lived processes that exited before any scan
+    // examined them are never attached there. One typed scope row
+    // names the mode gap when the capture actually lost
+    // short-lived processes; profile and trace learn (with their
+    // own rows) and owned runs learn from their own tree, so
+    // neither owes this row. Filed before the verdict so the
+    // `skipped` cause carries it like every other named gap.
+    if !include_selection && pid_descendant_gaps > 0 && !engine.is_owned_run() {
+        ev.skipped.push(render::capture_skipped_out(
+            &crate::discovery::scan::Skipped {
+                subject: render::METRICS_SHORT_LIVED_SUBJECT.into(),
+                reason: render::METRICS_SHORT_LIVED_REASON.into(),
+            },
+        ));
+    }
     ev.verdict_with_selection(include_selection);
     ev
 }
@@ -34510,13 +34527,23 @@ int main(int argc, char **argv) {
             drain_interval_ms: 1000,
         };
         let document = render::json(&[], &truncated_metrics, &capture);
-        for field in [
-            "interface_selection",
-            "attach_mechanisms",
-            "pid_descendant_gaps",
-            "multi_rebuild_gaps",
-        ] {
+        // v0.7.2 metrics disclosure (controller ruling, option B):
+        // only selection state stays profile-only; the gap and
+        // learned counts ride the metrics evidence too.
+        for field in ["interface_selection", "attach_mechanisms"] {
             assert!(document["evidence"].get(field).is_none(), "{field}");
+        }
+        for field in [
+            "pid_descendant_gaps",
+            "pid_descendant_gaps_admitted",
+            "member_stop_attached",
+            "member_stop_unattached",
+            "multi_rebuild_gaps",
+            "learned_staged_files",
+            "learned_event_loss",
+            "learned_cap_skipped",
+        ] {
+            assert_eq!(document["evidence"][field], 0, "{field}");
         }
 
         let profile = build(&truncated, &truncated_state, true);
@@ -34534,6 +34561,133 @@ int main(int argc, char **argv) {
         );
         assert_eq!(gap_profile.pid_descendant_gaps, 0);
         assert_eq!(gap_profile.multi_rebuild_gaps, 0);
+    }
+
+    /// v0.7.2 metrics disclosure: `evidence_for` files one typed
+    /// metrics short-lived scope row for a metrics-lane capture
+    /// that lost short-lived processes — and only then. Profile
+    /// captures learn (with their own rows), owned runs learn from
+    /// their own tree, and a metrics capture that scanned every
+    /// short-lived mapper attached its providers through the scan,
+    /// so none of those owe the row. The gap count gates the
+    /// metrics verdict in every lane, owned runs included.
+    #[test]
+    fn evidence_for_files_metrics_short_lived_scope_row() {
+        let (gapped, owned, quiet) = crate::discovery::engine::tests::metrics_scope_gap_engines();
+        let build = |engine: &Engine, include_selection| {
+            let state = semantics::State::new(engine.plan());
+            evidence_for(
+                engine,
+                engine.capture_facts(),
+                0,
+                false,
+                false,
+                Default::default(),
+                render::ObjectCaptureEvidence::for_build(cfg!(feature = "stub-object-attributes")),
+                &[],
+                &[],
+                metrics::KernelEvidence::default(),
+                process::TrackingEvidence::default(),
+                0,
+                &state,
+                false,
+                include_selection,
+                Default::default(),
+                0,
+                None,
+                None,
+                false,
+                render::SchedulingEvidence::default(),
+                None,
+                None,
+                None,
+                0,
+            )
+        };
+        let subject = render::METRICS_SHORT_LIVED_SUBJECT;
+        let reason = render::METRICS_SHORT_LIVED_REASON;
+        fn rows<'a>(ev: &'a render::Evidence, subject: &str) -> Vec<&'a render::SkippedOut> {
+            ev.skipped
+                .iter()
+                .filter(|skip| skip.name == subject)
+                .collect()
+        }
+
+        let metrics = build(&gapped, false);
+        assert_eq!(metrics.pid_descendant_gaps, 3);
+        assert_eq!(metrics.pid_descendant_gaps_admitted, 1);
+        let found = rows(&metrics, subject);
+        assert_eq!(found.len(), 1, "{:?}", metrics.skipped);
+        assert_eq!(found[0].reason, reason);
+        assert_eq!(metrics.completeness, "PARTIAL");
+        for cause in ["skipped", "pid_descendant_gaps"] {
+            assert!(
+                metrics.gap_classes.observation.causes.contains(&cause),
+                "{:?}",
+                metrics.gap_classes.observation.causes
+            );
+        }
+        let capture = render::CaptureMeta {
+            started: "t0",
+            ended: "t1",
+            kernel: "test",
+            policy: CapturePolicy::AggregateOnly,
+            scope: "system",
+            caller: None,
+            ring_bytes: p11scope_ebpf_common::RING_BYTES,
+            drain_interval_ms: 1000,
+        };
+        let document = render::json(&[], &metrics, &capture);
+        assert_eq!(document["evidence"]["pid_descendant_gaps"], 3);
+        assert_eq!(document["evidence"]["pid_descendant_gaps_admitted"], 1);
+        assert_eq!(document["evidence"]["learned_staged_files"], 0);
+        let json_rows = document["evidence"]["skipped"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|skip| skip["name"] == subject)
+            .collect::<Vec<_>>();
+        assert_eq!(json_rows.len(), 1);
+        assert_eq!(json_rows[0]["reason"], reason);
+
+        let owned_metrics = build(&owned, false);
+        assert_eq!(owned_metrics.pid_descendant_gaps, 3);
+        assert!(
+            rows(&owned_metrics, subject).is_empty(),
+            "{:?}",
+            owned_metrics.skipped
+        );
+        assert!(
+            owned_metrics
+                .gap_classes
+                .observation
+                .causes
+                .contains(&"pid_descendant_gaps"),
+            "{:?}",
+            owned_metrics.gap_classes.observation.causes
+        );
+        assert_eq!(owned_metrics.completeness, "PARTIAL");
+
+        let quiet_metrics = build(&quiet, false);
+        assert_eq!(quiet_metrics.pid_descendant_gaps, 0);
+        assert!(
+            rows(&quiet_metrics, subject).is_empty(),
+            "{:?}",
+            quiet_metrics.skipped
+        );
+        assert!(
+            !quiet_metrics
+                .gap_classes
+                .observation
+                .causes
+                .contains(&"pid_descendant_gaps"),
+            "{:?}",
+            quiet_metrics.gap_classes.observation.causes
+        );
+
+        let profile = build(&gapped, true);
+        assert_eq!(profile.pid_descendant_gaps, 3);
+        assert!(rows(&profile, subject).is_empty(), "{:?}", profile.skipped);
     }
 
     #[test]

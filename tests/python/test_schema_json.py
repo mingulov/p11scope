@@ -33,10 +33,11 @@ def evidence_schema():
 
 # Evidence fields the product always emits but the machine schema
 # leaves optional, so v0.7.1 documents (which predate them) validate
-# against it: one base counter plus three profile-lane-only fields.
+# against it: one base counter plus three shared-lane fields (both
+# lanes since the v0.7.2 metrics disclosure).
 # The release oracle still requires them on current output.
 VERSION_TOLERANT_BASE_FIELDS = frozenset({"coverage_retired_slots"})
-VERSION_TOLERANT_PROFILE_FIELDS = frozenset({
+VERSION_TOLERANT_SHARED_FIELDS = frozenset({
     "member_stop_attached", "member_stop_unattached",
     "pid_descendant_gaps_admitted",
 })
@@ -1264,12 +1265,12 @@ class SchemaOracleAgreement(unittest.TestCase):
         )
         lane_required = set(
             profile["then"]["properties"]["evidence"]["required"])
-        for field in sorted(VERSION_TOLERANT_PROFILE_FIELDS):
+        for field in sorted(VERSION_TOLERANT_SHARED_FIELDS):
             with self.subTest(field=field):
                 self.assertNotIn(field, lane_required)
                 self.assertEqual(
                     properties[field], {"type": "integer", "minimum": 0})
-                self.assertIn(field, CHECKER["PROFILE_V3_FIELDS"])
+                self.assertIn(field, CHECKER["METRICS_V3_FIELDS"])
 
     def test_version_tolerant_fields_are_all_or_none_in_profile_branch(self):
         """The profile branch requires the four version-tolerant
@@ -1340,8 +1341,10 @@ class SchemaOracleAgreement(unittest.TestCase):
     def test_profile_branch_requires_versioned_only_fields(self):
         """The lane==profile branch requires the versioned-only fields
         minus the version-tolerant ones old files predate; the metrics
-        branch forbids them plus the profile-only exit-mapping split
-        (no instance hooks under metrics)."""
+        branch forbids only the profile-only selection fields plus the
+        profile-only exit-mapping split (no instance hooks under
+        metrics). The shared gap and learned counts ride both lanes
+        since the v0.7.2 metrics disclosure."""
         branches = SCHEMA["allOf"]
         profile = next(
             b
@@ -1350,7 +1353,7 @@ class SchemaOracleAgreement(unittest.TestCase):
         )
         self.assertEqual(
             set(profile["then"]["properties"]["evidence"]["required"]),
-            set(CHECKER["PROFILE_V3_FIELDS"]) - VERSION_TOLERANT_PROFILE_FIELDS,
+            set(CHECKER["PROFILE_V3_FIELDS"]) - VERSION_TOLERANT_SHARED_FIELDS,
         )
         metrics = next(
             b
@@ -1363,8 +1366,38 @@ class SchemaOracleAgreement(unittest.TestCase):
             for req in clause["required"]
         }
         self.assertEqual(
-            forbidden, set(CHECKER["PROFILE_V3_FIELDS"]) | {"gap_exit_mappings"}
+            forbidden, set(CHECKER["PROFILE_ONLY_V3_FIELDS"]) | {"gap_exit_mappings"}
         )
+        self.assertFalse(
+            forbidden & set(CHECKER["METRICS_V3_FIELDS"]),
+            "shared counts must ride metrics documents",
+        )
+
+    def test_shared_gap_counts_ride_metrics_documents(self):
+        """The v0.7.2 metrics disclosure: current metrics documents
+        carry the shared gap, member-stop, rebuild and learned
+        counts (the oracle requires them, shaped u64); retained
+        v0.7.1 metrics documents predate them and still refuse them."""
+        for field in sorted(CHECKER["METRICS_V3_FIELDS"]):
+            with self.subTest(field=field):
+                document = self.metrics_document()
+                self.assertIn(field, document["evidence"])
+                CHECKER["exact_metrics_schema"](document)
+                missing = self.metrics_document()
+                missing["evidence"].pop(field, None)
+                with self.assertRaises(AssertionError):
+                    CHECKER["exact_metrics_schema"](missing)
+                historical = CHECKER["document_fixture"](
+                    CHECKER["evidence_fixture"]({}),
+                    schema=CHECKER["HISTORICAL_METRICS_SCHEMA"],
+                    mode="metrics", privacy="aggregate-only")
+                self.assertNotIn(field, historical["evidence"])
+                historical["evidence"][field] = 0
+                with self.assertRaises(AssertionError):
+                    CHECKER["exact_historical_metrics_schema"](historical)
+                self.assertEqual(
+                    evidence_schema()["properties"][field],
+                    {"type": "integer", "minimum": 0})
 
     def test_function_row_identity_matches_oracle(self):
         """`functions[].target` and `.ordinals` keys and bounds match the

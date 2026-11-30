@@ -1194,6 +1194,25 @@ class TaskStorageReaderTests(unittest.TestCase):
                     sink, timeout_seconds=5, max_bytes=1024)
             self.assertFalse(sink.exists())
 
+    def test_json_to_file_unlinks_sink_on_post_acquisition_failure(self):
+        # The "unlinked on any failure" contract covers failures after
+        # acquisition returns, not just mid-stream ones: a stale sink
+        # would trap the next O_EXCL call at the same path.
+        dumper = load_dumper()
+        cases = (
+            ("nonzero", "import sys; print('[]'); sys.exit(3)", "failed"),
+            ("invalid-json", "print('not-json')", "invalid JSON"),
+            ("shape", "print('{}')", "expected JSON list"),
+        )
+        for label, code, message in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                sink = Path(directory) / "sink.json"
+                with self.assertRaisesRegex(RuntimeError, message):
+                    dumper.run_json_to_file(
+                        [sys.executable, "-c", code], sink,
+                        require_list=True, timeout_seconds=5, max_bytes=1024)
+                self.assertFalse(sink.exists())
+
     def test_json_to_file_refuses_a_changed_sink(self):
         dumper = load_dumper()
         with tempfile.TemporaryDirectory() as directory:
@@ -1204,6 +1223,7 @@ class TaskStorageReaderTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "changed its sink file"):
                     dumper.run_json_to_file(
                         ["true"], sink, timeout_seconds=1, max_bytes=1024)
+            self.assertFalse(sink.exists())
 
     def test_json_to_file_sink_is_private_from_first_byte_through_stream(self):
         # The sink is created 0600 with O_EXCL|O_NOFOLLOW and never

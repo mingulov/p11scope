@@ -10562,6 +10562,27 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         .queue_observation(caller, Vec::new(), None);
                     continue;
                 }
+                // A refused rematch with no sweep-filed per-pid record must
+                // still be counted: without this gap the demotion below is
+                // the only trace (an uncertain edge with no gap and no
+                // loss row — the sm1-254/run75 silence). The member's own
+                // loss names the refusal; members the sweep already
+                // gapped keep exactly their sweep gap.
+                if let MemberStatus::NotSelected { loss: Some(loss) } = &process.status
+                    && !catalog.skipped.iter().any(|gap| {
+                        gap.pid == Some(process.pid) && gap.subject == "maps attribution"
+                    })
+                {
+                    self.registry.record_gap(RegistryGap {
+                        caller: Some(caller),
+                        module: None,
+                        pid: Some(process.pid),
+                        subject: "maps attribution".into(),
+                        reason: loss.clone(),
+                        budget: None,
+                        units: None,
+                    });
+                }
                 self.registry.note_member_unscanned(caller);
                 self.tail_uncertain.insert(caller);
                 self.count_ownership

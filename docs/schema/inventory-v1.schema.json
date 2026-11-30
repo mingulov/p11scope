@@ -3302,7 +3302,10 @@
               "type": "string"
             },
             "scope_filter": {
-              "type": "string"
+              "type": [
+                "null",
+                "string"
+              ]
             },
             "selection": {
               "type": "string"

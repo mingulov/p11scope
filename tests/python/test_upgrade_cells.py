@@ -2124,6 +2124,27 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
         document["notes_suppressed"] = 0
         self.assertEqual(self.validation.inventory_errors(document), [])
 
+    def test_inventory_validator_accepts_real_pid_and_system_scopes(self):
+        # The shipped schema accepts the product's own default output
+        # in both scopes. The --pid leg is a real v0.7.1 release
+        # capture (native lane, scope_filter is a string). The
+        # --system leg reuses those real native bytes with exactly the
+        # two fields --system changes: the scope label, and
+        # scope_filter null (capture.rs resolves System to
+        # ScopeFilter::None on any backend, and label() renders None
+        # as null via note_native_observation; the prose contract
+        # documents null under --system).
+        pid = json.loads(
+            (ROOT / "tests/fixtures/upgrade/v071-inventory-native.json").read_text())
+        self.assertTrue(pid["scope"].startswith("pid:"))
+        self.assertEqual(
+            pid["observation"]["attach"]["scope_filter"], "kernel-pid+bpf")
+        self.assertEqual(self.validation.inventory_errors(pid), [])
+        system = copy.deepcopy(pid)
+        system["scope"] = "system"
+        system["observation"]["attach"]["scope_filter"] = None
+        self.assertEqual(self.validation.inventory_errors(system), [])
+
     def test_inventory_validator_rejects_undeclared_key(self):
         # The real check: a key present in output but absent from the
         # candidate schema stays a hard fail.
@@ -2307,6 +2328,20 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
         document = valid_diff_document(before, after)
         document["before"]["gap_links_dropped"] = 0
         document["after"]["gap_links_dropped"] = 1
+        self.assertEqual(self.validation.diff_errors(document, before, after), [])
+
+    def test_diff_validator_accepts_null_edge_coverage(self):
+        # The diff renderer passes edge coverage through verbatim
+        # (compare.rs clones input::Edge.coverage, whose reader
+        # accepts a missing/null coverage), so a null coverage in an
+        # input renders as null in the diff; the prose contract calls
+        # the edge coverage nullable.
+        before = substantive_inventory()
+        after = substantive_inventory()
+        before["edges"][0]["entries"]["coverage"] = None
+        document = valid_diff_document(before, after)
+        self.assertIsNone(
+            document["before"]["evidence"]["edges"][0]["coverage"])
         self.assertEqual(self.validation.diff_errors(document, before, after), [])
 
     def test_diff_limitations_enum_matches_documented_vocabulary(self):

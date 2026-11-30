@@ -899,77 +899,84 @@
                     "type": "integer"
                   },
                   "coverage": {
-                    "type": "object",
-                    "properties": {
-                      "detail": {
-                        "type": [
-                          "null",
-                          "string"
-                        ]
+                    "anyOf": [
+                      {
+                        "type": "object",
+                      "properties": {
+                        "detail": {
+                          "type": [
+                            "null",
+                            "string"
+                          ]
+                        },
+                        "first_ns": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "minimum": 0
+                        },
+                        "lossy": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ]
+                        },
+                        "reason": {
+                          "anyOf": [
+                            {
+                              "enum": [
+                                "scan_only",
+                                "not_admitted",
+                                "not_attached",
+                                "attach_failed",
+                                "identity_unavailable",
+                                "scope_membership_unproven",
+                                "capacity_limited",
+                                "loss",
+                                "retired_before_coverage",
+                                "use_before_admission",
+                                "caller_exited_before_match",
+                                "pending_first_use",
+                                "uncounted"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "since_ns": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "until_ns": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "minimum": 0
+                        }
                       },
-                      "first_ns": {
-                        "type": [
-                          "integer",
-                          "null"
-                        ],
-                        "minimum": 0
+                      "additionalProperties": false,
+                      "required": [
+                        "detail",
+                        "first_ns",
+                        "lossy",
+                        "reason",
+                        "since_ns",
+                        "state",
+                        "until_ns"
+                      ]
                       },
-                      "lossy": {
-                        "type": [
-                          "boolean",
-                          "null"
-                        ]
-                      },
-                      "reason": {
-                        "anyOf": [
-                          {
-                            "enum": [
-                              "scan_only",
-                              "not_admitted",
-                              "not_attached",
-                              "attach_failed",
-                              "identity_unavailable",
-                              "scope_membership_unproven",
-                              "capacity_limited",
-                              "loss",
-                              "retired_before_coverage",
-                              "use_before_admission",
-                              "caller_exited_before_match",
-                              "pending_first_use",
-                              "uncounted"
-                            ]
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "since_ns": {
-                        "type": [
-                          "integer",
-                          "null"
-                        ]
-                      },
-                      "state": {
-                        "type": "string"
-                      },
-                      "until_ns": {
-                        "type": [
-                          "integer",
-                          "null"
-                        ],
-                        "minimum": 0
+                      {
+                        "type": "null"
                       }
-                    },
-                    "additionalProperties": false,
-                    "required": [
-                      "detail",
-                      "first_ns",
-                      "lossy",
-                      "reason",
-                      "since_ns",
-                      "state",
-                      "until_ns"
                     ]
                   },
                   "entries": {
@@ -2903,77 +2910,84 @@
                     "type": "integer"
                   },
                   "coverage": {
-                    "type": "object",
-                    "properties": {
-                      "detail": {
-                        "type": [
-                          "null",
-                          "string"
-                        ]
+                    "anyOf": [
+                      {
+                        "type": "object",
+                      "properties": {
+                        "detail": {
+                          "type": [
+                            "null",
+                            "string"
+                          ]
+                        },
+                        "first_ns": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "minimum": 0
+                        },
+                        "lossy": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ]
+                        },
+                        "reason": {
+                          "anyOf": [
+                            {
+                              "enum": [
+                                "scan_only",
+                                "not_admitted",
+                                "not_attached",
+                                "attach_failed",
+                                "identity_unavailable",
+                                "scope_membership_unproven",
+                                "capacity_limited",
+                                "loss",
+                                "retired_before_coverage",
+                                "use_before_admission",
+                                "caller_exited_before_match",
+                                "pending_first_use",
+                                "uncounted"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "since_ns": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "until_ns": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "minimum": 0
+                        }
                       },
-                      "first_ns": {
-                        "type": [
-                          "integer",
-                          "null"
-                        ],
-                        "minimum": 0
+                      "additionalProperties": false,
+                      "required": [
+                        "detail",
+                        "first_ns",
+                        "lossy",
+                        "reason",
+                        "since_ns",
+                        "state",
+                        "until_ns"
+                      ]
                       },
-                      "lossy": {
-                        "type": [
-                          "boolean",
-                          "null"
-                        ]
-                      },
-                      "reason": {
-                        "anyOf": [
-                          {
-                            "enum": [
-                              "scan_only",
-                              "not_admitted",
-                              "not_attached",
-                              "attach_failed",
-                              "identity_unavailable",
-                              "scope_membership_unproven",
-                              "capacity_limited",
-                              "loss",
-                              "retired_before_coverage",
-                              "use_before_admission",
-                              "caller_exited_before_match",
-                              "pending_first_use",
-                              "uncounted"
-                            ]
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "since_ns": {
-                        "type": [
-                          "integer",
-                          "null"
-                        ]
-                      },
-                      "state": {
-                        "type": "string"
-                      },
-                      "until_ns": {
-                        "type": [
-                          "integer",
-                          "null"
-                        ],
-                        "minimum": 0
+                      {
+                        "type": "null"
                       }
-                    },
-                    "additionalProperties": false,
-                    "required": [
-                      "detail",
-                      "first_ns",
-                      "lossy",
-                      "reason",
-                      "since_ns",
-                      "state",
-                      "until_ns"
                     ]
                   },
                   "entries": {

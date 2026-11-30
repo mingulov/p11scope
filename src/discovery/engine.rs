@@ -6433,7 +6433,10 @@ impl ScannedModuleCopy {
                     pre_copy_up: source.pre_copy_up,
                     path: exact_owned_string(&source.path),
                     tables_scan_finished: false,
-                    tables_decode_finished: false,
+                    // The decode gate travels: it is the source
+                    // observation's own stop/exhaustion/refusal verdict,
+                    // not a claim about this copy's completeness.
+                    tables_decode_finished: source.tables_decode_finished,
                     decoder_abi: source.decoder_abi,
                     exports: Vec::with_capacity(source.exports.len()),
                     tables: Vec::with_capacity(source.tables.len()),

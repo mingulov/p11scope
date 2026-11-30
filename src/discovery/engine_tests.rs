@@ -83309,6 +83309,9 @@ fn scanned_module_copy_is_exact() {
     source.tables[0].live_return = true;
     source.tables[0].manifest_supported = true;
     source.tables[0].extension_impossible = true;
+    // The whole-row equality above needs a set decode gate to bite:
+    // the copy must carry the source observation's own verdict.
+    source.tables_decode_finished = true;
     let mut wide = source.tables[0].clone();
     wide.entries.push(ScannedEntry {
         name: "extra-entry",
@@ -83401,6 +83404,31 @@ fn scanned_module_copy_preserves_the_decode_attempt() {
     assert!(
         rows[0].table_decode_attempted,
         "the copy keeps the attempt of its source"
+    );
+}
+
+/// The stop-time exact-capacity copy keeps the decode gate: the copy
+/// is the same observation, so an installed record keeps the scan's
+/// own stop/exhaustion/refusal verdict and the render backstop still
+/// fires for it.
+#[test]
+fn scanned_module_copy_preserves_the_decode_gate() {
+    let mut source = overlay_module(overlay_key(7));
+    source.tables_decode_finished = true;
+    let mut cursor = ScannedModuleCopy::new();
+    let mut rows = Vec::with_capacity(1);
+    let mut done = false;
+    for _ in 0..100_000 {
+        if cursor.step(&source, &mut rows) {
+            done = true;
+            break;
+        }
+    }
+    assert!(done, "the copy must complete");
+    assert_eq!(rows.len(), 1);
+    assert!(
+        rows[0].tables_decode_finished,
+        "the copy keeps the decode gate of its source"
     );
 }
 

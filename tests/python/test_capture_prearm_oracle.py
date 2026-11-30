@@ -65,6 +65,15 @@ class PrearmOracleTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.check(["scan"], 1)
 
+    def test_scan_manifest_corroborated_counts_zero(self):
+        """Corroborated modules never count, even with manifest/prearm."""
+        self.check(["scan", "manifest"], 0)
+        with self.assertRaises(AssertionError):
+            self.check(["scan", "manifest"], 1)
+        self.check(["scan", "prearm"], 0)
+        with self.assertRaises(AssertionError):
+            self.check(["scan", "prearm"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

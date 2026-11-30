@@ -2134,6 +2134,47 @@ class OwnedWatchdogMapCoherenceTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
 
+class MapDumpBoundTests(unittest.TestCase):
+    def test_per_map_bound_is_exact(self):
+        plain = {"type": "hash", "bytes_key": 16, "bytes_value": 432,
+                 "max_entries": 1024, "oracle": "dump"}
+        self.assertEqual(capture.map_dump_json_bound(plain, 16), 3280896)
+        percpu = {"type": "percpu_array", "bytes_key": 4, "bytes_value": 8,
+                  "max_entries": 8, "oracle": "dump"}
+        self.assertEqual(capture.map_dump_json_bound(percpu, 4), 6624)
+        frozen = {"type": "percpu_array", "bytes_key": 6, "bytes_value": 296,
+                  "max_entries": 2112, "oracle": "dump"}
+        self.assertEqual(capture.map_dump_json_bound(frozen, 16), 70244992)
+
+    def test_bound_covers_frozen_scale_json(self):
+        # A full frozen STATS dump shape (2112 keys x 16 CPUs x 296 B in
+        # bpftool -j layout) fits under its geometry bound.
+        key = ",".join(['"0x00"'] * 6)
+        value = ",".join(['"0x00"'] * 296)
+        entry = '{"key":[%s],"values":[[%s]]}' % (
+            key, ("],[".join([value] * 16)))
+        document = "[" + ",".join([entry] * 2112) + "]"
+        frozen = {"type": "percpu_array", "bytes_key": 6, "bytes_value": 296,
+                  "max_entries": 2112, "oracle": "dump"}
+        self.assertLessEqual(
+            len(document.encode()),
+            capture.map_dump_json_bound(frozen, 16))
+
+    def test_budget_floors_at_flat_aggregate(self):
+        small = {"type": "hash", "bytes_key": 16, "bytes_value": 432,
+                 "max_entries": 1024, "oracle": "dump"}
+        refused = {"type": "hash", "bytes_key": 16, "bytes_value": 432,
+                   "max_entries": 1024, "oracle": "refuse"}
+        self.assertEqual(capture.map_dump_budget([small], 16),
+                         capture.MAX_BYTES)
+        self.assertEqual(capture.map_dump_budget([], 16), capture.MAX_BYTES)
+        self.assertEqual(capture.map_dump_budget([small, refused], 16),
+                         capture.MAX_BYTES)
+        frozen = {"type": "percpu_array", "bytes_key": 6, "bytes_value": 296,
+                  "max_entries": 2112, "oracle": "dump"}
+        self.assertEqual(capture.map_dump_budget([frozen], 16), 70244992)
+
+
 class StoppedCanaryCaptureTests(unittest.TestCase):
     def test_outside_epoch_sample_publishes_all_values_without_iterator_identities(self):
         self.probe('case:epoch_sample')

@@ -142,8 +142,22 @@
 set -uo pipefail
 
 PROG=${0##*/}
-REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
+REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd) || { echo "$PROG: refused: cannot resolve repository root" >&2; exit 2; }
 JOINT_VERDICT=$REPO_ROOT/scripts/ci/joint_stop_verdict.py
+
+# Fail closed by construction when executed: any unexpected command
+# failure prints one typed refusal line and exits 2. Exit taxonomy:
+# 0 pass, 1 verification failure, 2 tool/refusal error, 64
+# usage/preflight. Every command whose nonzero exit is an expected
+# answer is written explicitly (an `if` or `|| rc=$?` plus a case over
+# the allowed codes); anything else refuses. Handled failures
+# (conditions, ||-lists) never reach this trap. Sourcing this file
+# (unit-test harnesses do, to reach one function) must not inherit -e
+# or the trap, so both install only for direct execution.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    set -eE
+    trap 'echo "$PROG: refused: unexpected command failure at line $LINENO: $BASH_COMMAND" >&2; exit 2' ERR
+fi
 
 # Default campaign: every ignored test except the long cells and the static
 # skips. Order is the binary's --list order; each runs in its own process.
@@ -1292,19 +1306,30 @@ file_has_exact_line() {
     fi
 }
 
+# Strict decimal parser: the single choke point for numbers read from
+# tools. Prints the value, or refuses with rc 2 on anything else, so a
+# malformed count can never reach an integer test (where an empty value
+# would mis-evaluate instead of failing).
+parse_decimal() {
+    case $1 in
+        ''|*[!0-9]*) echo "$PROG: refused: non-decimal $2: [$1]" >&2; return 2 ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
 # Typed exact-count probe over a listing: prints the decimal count of
 # exact-line matches; rc 0 with a count, rc 2 when the search itself
-# failed. Callers must refuse 2 loudly and compare the count: a failed
-# search proves no count, and an empty count must never read as a pass.
+# failed or printed a malformed count. Callers must refuse 2 loudly
+# and compare the count: a failed search proves no count, and an empty
+# count must never read as a pass.
 file_count_exact_lines() {
-    local count
-    if count=$(grep -cxF -- "$2" "$1"); then
-        printf '%s\n' "$count"
-    elif [ "$?" -eq 1 ]; then
-        printf '%s\n' "$count"
-    else
-        return 2
-    fi
+    local count grep_rc=0
+    count=$(grep -cxF -- "$2" "$1") || grep_rc=$?
+    case $grep_rc in
+        0) parse_decimal "$count" "match count" || return 2 ;;
+        1) printf '0\n' ;;
+        *) return 2 ;;
+    esac
 }
 
 # Typed membership probe over the binary's ignored set: 0 when the
@@ -1362,7 +1387,7 @@ cell_branch_suffix() {
 # matches: `grep -F ''` matches every line, so an empty pin would make
 # the XFAIL vacuous.
 xfail_log_matches() {
-    [ -n "$1" ] && command grep -qF -- "$1" "$2"
+    [ -n "$1" ] && command grep -qF -- "$1" "$2" || return 1
 }
 
 # De-duplicate a selection array in place, keeping the first curated
@@ -1399,7 +1424,8 @@ check_skip_alignment() {
     check_pair_alignment SKIP_TESTS SKIP_REASONS \
         && check_pair_alignment EXPECTED_FAILURE_TESTS XFAIL_REASONS \
         && check_pair_alignment EXPECTED_FAILURE_TESTS XFAIL_SIGNATURES \
-        && check_pair_alignment EXPECTED_FAILURE_TESTS XFAIL_OWNERS
+        && check_pair_alignment EXPECTED_FAILURE_TESTS XFAIL_OWNERS \
+        || return 1
 }
 
 # Print each element of the named array, one per line. An empty array
@@ -1509,19 +1535,21 @@ check_curation() {
         return 1
     fi
     missing_bin=$(LC_ALL=C comm -13 "$bin_list" "$cur_list" 2>"$workdir/comm13.err") || comm_rc=$?
-    if [ "$comm_rc" -ne 0 ]; then
-        comm_err=$(cat "$workdir/comm13.err")
-        echo "$PROG: curation comparison refused: comm -13 failed (rc=$comm_rc): $comm_err" >&2
-        rm -rf "$workdir"
-        return 1
-    fi
+    case $comm_rc in
+        0) ;;
+        *) comm_err=$(cat "$workdir/comm13.err")
+            echo "$PROG: curation comparison refused: comm -13 failed (rc=$comm_rc): $comm_err" >&2
+            rm -rf "$workdir"
+            return 1 ;;
+    esac
     missing_cur=$(LC_ALL=C comm -23 "$bin_list" "$cur_list" 2>"$workdir/comm23.err") || comm_rc=$?
-    if [ "$comm_rc" -ne 0 ]; then
-        comm_err=$(cat "$workdir/comm23.err")
-        echo "$PROG: curation comparison refused: comm -23 failed (rc=$comm_rc): $comm_err" >&2
-        rm -rf "$workdir"
-        return 1
-    fi
+    case $comm_rc in
+        0) ;;
+        *) comm_err=$(cat "$workdir/comm23.err")
+            echo "$PROG: curation comparison refused: comm -23 failed (rc=$comm_rc): $comm_err" >&2
+            rm -rf "$workdir"
+            return 1 ;;
+    esac
     # Feature-alternative cardinality: exactly one member of the pair
     # exists per binary, counted independently of whether the set diff
     # is empty. With both members present neither lands in missing_bin,
@@ -1531,12 +1559,13 @@ check_curation() {
     for aname in "${ALTERNATIVE_TESTS[@]}"; do
         search_rc=0
         file_has_exact_line "$bin_list" "$aname" || search_rc=$?
-        if [ "$search_rc" -eq 2 ]; then
-            echo "$PROG: curation refused: cannot count feature alternatives in $bin" >&2
-            rm -rf "$workdir"
-            return 1
-        fi
-        [ "$search_rc" -eq 0 ] && alt_present=$((alt_present+1))
+        case $search_rc in
+            0) alt_present=$((alt_present+1)) ;;
+            1) ;; # proven absent: not counted
+            *) echo "$PROG: curation refused: cannot count feature alternatives in $bin" >&2
+                rm -rf "$workdir"
+                return 1 ;;
+        esac
     done
     if [ "$alt_present" -ne 1 ]; then
         echo "$PROG: curation refused: $alt_present of ${#ALTERNATIVE_TESTS[@]} feature alternatives present in $bin (need exactly 1)" >&2
@@ -1579,15 +1608,14 @@ $aname"; fi
         for name in "${WIDE_ONLY_TESTS[@]}"; do
             search_rc=0
             file_has_exact_line "$bin_list" "$name" || search_rc=$?
-            if [ "$search_rc" -eq 2 ]; then
-                echo "$PROG: curation refused: cannot verify wide-only absence for $name in $bin" >&2
-                rm -rf "$workdir"
-                return 1
-            fi
-            if [ "$search_rc" -eq 0 ]; then
-                if [ -z "$present_wide" ]; then present_wide=$name; else present_wide="$present_wide
-$name"; fi
-            fi
+            case $search_rc in
+                0) if [ -z "$present_wide" ]; then present_wide=$name; else present_wide="$present_wide
+$name"; fi ;;
+                1) ;; # proven absent: not recorded
+                *) echo "$PROG: curation refused: cannot verify wide-only absence for $name in $bin" >&2
+                    rm -rf "$workdir"
+                    return 1 ;;
+            esac
         done
     fi
     rm -rf "$workdir"
@@ -1701,13 +1729,12 @@ list_mode() {
     for name in "${ALTERNATIVE_TESTS[@]}"; do
         probe_rc=0
         binary_has_ignored "$bin" "$name" || probe_rc=$?
-        if [ "$probe_rc" -eq 2 ]; then
-            echo "$PROG: --list refused: membership probe failed for $name" >&2
-            return 1
-        fi
-        if [ "$probe_rc" -eq 0 ]; then
-            default_all+=("$name")
-        fi
+        case $probe_rc in
+            0) default_all+=("$name") ;;
+            1) ;; # proven absent: not listed
+            *) echo "$PROG: --list refused: membership probe failed for $name" >&2
+                return 1 ;;
+        esac
     done
     for name in "${KNOWN_FAILING_TYPED_TESTS[@]}"; do
         default_all+=("$name")
@@ -1748,16 +1775,28 @@ list_mode() {
     done
     if [ "$full512" -eq 1 ]; then
         if check_curation "$bin" full512; then
-            local actual_count
-            actual_count=$(binary_ignored_list "$bin" | wc -l) || return 1
+            local actual_count actual_raw
+            if ! actual_raw=$(binary_ignored_list "$bin" | wc -l); then
+                echo "$PROG: --list refused: cannot count verified tests" >&2
+                return 1
+            fi
+            if ! actual_count=$(parse_decimal "$actual_raw" "verified test count"); then
+                return 2
+            fi
             echo "verify: full-512 curation matches the binary ($actual_count tests)"
             return 0
         fi
         return 1
     fi
     if check_curation "$bin"; then
-        local actual_count
-        actual_count=$(binary_ignored_list "$bin" | wc -l) || return 1
+        local actual_count actual_raw
+        if ! actual_raw=$(binary_ignored_list "$bin" | wc -l); then
+            echo "$PROG: --list refused: cannot count verified tests" >&2
+            return 1
+        fi
+        if ! actual_count=$(parse_decimal "$actual_raw" "verified test count"); then
+            return 2
+        fi
         echo "verify: curation matches the binary ($actual_count tests)"
         return 0
     fi
@@ -1770,25 +1809,42 @@ list_mode() {
 # stem) and select exactly one ignored test there; anything else is
 # refused. Unprivileged-safe; verifies only, never executes.
 list_integration_mode() {
-    local depsdir entry file path stem bin bin_list count count_status=0 candidates failed=()
+    local depsdir entry file path stem bin bin_list count count_status=0 failed=()
+    local -a candidates=()
+    local int_tmp
     [ $# -eq 1 ] || { usage >&2; return 2; }
     depsdir=$1
     [ -d "$depsdir" ] || { echo "$PROG: not a directory: $depsdir" >&2; return 1; }
+    int_tmp=$(mktemp -d) || { echo "$PROG: refused: cannot create integration temp dir" >&2; return 2; }
     for entry in "${INTEGRATION_TESTS[@]}"; do
         file=${entry%%:*}
         path=${entry#*:}
         stem=$(basename "$file" .rs)
-        candidates=$(find "$depsdir" -maxdepth 1 -type f -executable \
-            -name "$stem-*" ! -name "*.*" -print | sort)
-        if [ -z "$candidates" ]; then
+        if ! find "$depsdir" -maxdepth 1 -type f -executable \
+            -name "$stem-*" ! -name "*.*" -print0 >"$int_tmp/candidates.raw" 2>"$int_tmp/candidates.raw.err"; then
+            echo "$PROG: candidate discovery failed for $stem-* in $depsdir: $(cat "$int_tmp/candidates.raw.err")" >&2
+            rm -rf "$int_tmp"
+            return 2
+        fi
+        if ! LC_ALL=C sort -z -o "$int_tmp/candidates.sorted" "$int_tmp/candidates.raw" 2>"$int_tmp/candidates.sorted.err"; then
+            echo "$PROG: candidate sort failed for $stem-* in $depsdir: $(cat "$int_tmp/candidates.sorted.err")" >&2
+            rm -rf "$int_tmp"
+            return 2
+        fi
+        if ! mapfile -d '' -t candidates <"$int_tmp/candidates.sorted"; then
+            echo "$PROG: candidate discovery failed for $stem-* in $depsdir: cannot read sorted candidates" >&2
+            rm -rf "$int_tmp"
+            return 2
+        fi
+        if [ "${#candidates[@]}" -eq 0 ]; then
             failed+=("$entry :: no test binary $stem-* in $depsdir")
             continue
         fi
-        if [ "$(printf '%s\n' "$candidates" | wc -l)" -ne 1 ]; then
+        if [ "${#candidates[@]}" -ne 1 ]; then
             failed+=("$entry :: more than one test binary matches $stem-* in $depsdir (stale rebuild?)")
             continue
         fi
-        bin=$candidates
+        bin=${candidates[0]}
         # Count the raw listing: a deduped list could never select more
         # than one test per entry, hiding duplicated listings.
         if ! bin_list=$(binary_ignored_list_raw "$bin"); then
@@ -1797,14 +1853,17 @@ list_integration_mode() {
         fi
         count_status=0
         count=$(file_count_exact_lines <(printf '%s\n' "$bin_list") "$path") || count_status=$?
-        if [ "$count_status" -eq 2 ]; then
-            failed+=("$entry :: count probe failed for $path in $bin (tool error, not zero)")
-            continue
-        fi
+        case $count_status in
+            0) ;;
+            *) echo "$PROG: count probe failed for $path in $bin (tool error, not zero)" >&2
+                rm -rf "$int_tmp"
+                return 2 ;;
+        esac
         if [ "$count" -ne 1 ]; then
             failed+=("$entry :: selects $count tests in $bin (expected exactly 1)")
         fi
     done
+    rm -rf "$int_tmp"
     echo "integration (${#INTEGRATION_TESTS[@]})"
     printf '%s\n' "${INTEGRATION_TESTS[@]}"
     if [ "${#failed[@]}" -ne 0 ]; then
@@ -1825,7 +1884,7 @@ SELECTORS=()
 EXACT_SELECTORS=0
 selector_matches() {
     if [ "$EXACT_SELECTORS" -eq 1 ]; then
-        [ "$1" = "$2" ]
+        if [ "$1" = "$2" ]; then return 0; else return 1; fi
     else
         case $1 in
             *"$2"*) return 0 ;;
@@ -1887,7 +1946,7 @@ record_typed_verdict() {
 main() {
     local bin outdir include_long=0 include_btrfs=0 include_overlay=0 include_xfail=0 wide=0 full512=0
     local selected_runnable=() selected_skipped=()
-    local arg name i pass=0 fail=0 skipped=0 xfail=0 xpass=0 seq=0 probe_rc=0
+    local arg name i pass=0 fail=0 skipped=0 xfail=0 xpass=0 seq=0 probe_rc=0 uid_text uid
     local tmpdir logdir eviddir results log evdir short start end seconds rc
     local result_line verdict branch_suffix sig_line matrix_note verdict_rc
     local -a joint_verdict=() print_rc=()
@@ -1907,16 +1966,16 @@ main() {
 
     if [ $# -eq 0 ]; then
         usage >&2
-        return 2
+        exit 2
     fi
     case $1 in
-        --list) shift; list_mode "$@"; return $? ;;
-        --list-integration) shift; list_integration_mode "$@"; return $? ;;
+        --list) shift; rc=0; list_mode "$@" || rc=$?; exit "$rc" ;;
+        --list-integration) shift; rc=0; list_integration_mode "$@" || rc=$?; exit "$rc" ;;
         -h|--help) usage; return 0 ;;
     esac
     if [ $# -lt 2 ]; then
         usage >&2
-        return 2
+        exit 2
     fi
     bin=$1
     outdir=$2
@@ -1930,7 +1989,7 @@ main() {
             --wide-detailed-2112) echo "$PROG: note: wide-detailed-2112 is the default profile since v0.7.0; the flag is ignored" >&2 ;;
             --exact-selectors) EXACT_SELECTORS=1 ;;
             --full-512) full512=1 ;;
-            --*) echo "$PROG: unknown option: $arg" >&2; usage >&2; return 2 ;;
+            --*) echo "$PROG: unknown option: $arg" >&2; usage >&2; exit 2 ;;
             *) SELECTORS+=("$arg") ;;
         esac
     done
@@ -1938,7 +1997,7 @@ main() {
         || [ "$include_overlay" -eq 1 ] \
         || [ "$include_xfail" -eq 1 ]; }; then
         echo "$PROG: --wide-detailed-2112 selects only the wide campaign; --include-* flags do not apply" >&2
-        return 2
+        exit 2
     fi
 
     # Every input of a campaign run (the fixture helpers and their sources)
@@ -1946,19 +2005,26 @@ main() {
     # stage is built from: refuse by name before any setup. The --list
     # modes run no helper (runner_inputs.py declares them input-free).
     [ -f "$REPO_ROOT/scripts/runner_inputs.py" ] && [ -r "$REPO_ROOT/scripts/runner_inputs.py" ] || {
-        echo "$PROG: required input missing: $REPO_ROOT/scripts/runner_inputs.py" >&2; return 64; }
+        echo "$PROG: required input missing: $REPO_ROOT/scripts/runner_inputs.py" >&2; exit 64; }
     python3 -I "$REPO_ROOT/scripts/runner_inputs.py" check "$REPO_ROOT" scripts/run-privileged-lib-tests.sh run \
-        || return 64
-    if [ "$(id -u)" -ne 0 ]; then
-        echo "$PROG: must be run as root (this campaign loads BPF)" >&2
-        return 64
+        || exit 64
+    if ! uid_text=$(id -u); then
+        echo "$PROG: refused: cannot read uid" >&2
+        exit 2
     fi
-    [ -x "$bin" ] || { echo "$PROG: not an executable test binary: $bin" >&2; return 1; }
+    if ! uid=$(parse_decimal "$uid_text" "uid"); then
+        exit 2
+    fi
+    if [ "$uid" -ne 0 ]; then
+        echo "$PROG: must be run as root (this campaign loads BPF)" >&2
+        exit 64
+    fi
+    [ -x "$bin" ] || { echo "$PROG: not an executable test binary: $bin" >&2; exit 1; }
 
     # Resolve before cd-ing to the repo root so relative paths keep working.
     bin=$(CDPATH='' cd "$(dirname "$bin")" && pwd)/$(basename "$bin")
-    mkdir -p "$outdir" || return 1
-    outdir=$(CDPATH='' cd "$outdir" && pwd) || return 1
+    mkdir -p "$outdir" || exit 1
+    outdir=$(CDPATH='' cd "$outdir" && pwd) || exit 1
 
     # Fail fast when the curation no longer covers the binary exactly.
     # A FULL-512 run verifies the FULL-512 curation and never selects a
@@ -1966,11 +2032,11 @@ main() {
     local -A wide_only_run=()
     for name in "${WIDE_ONLY_TESTS[@]}"; do wide_only_run["$name"]=1; done
     if [ "$wide" -eq 1 ]; then
-        check_wide_curation "$bin" || return 1
+        check_wide_curation "$bin" || exit 1
     elif [ "$full512" -eq 1 ]; then
-        check_curation "$bin" full512 || return 1
+        check_curation "$bin" full512 || exit 1
     else
-        check_curation "$bin" || return 1
+        check_curation "$bin" || exit 1
     fi
 
     # Narrow the campaign, preserving curated order and de-duplicating.
@@ -1998,13 +2064,12 @@ main() {
         for name in "${ALTERNATIVE_TESTS[@]}"; do
             probe_rc=0
             binary_has_ignored "$bin" "$name" || probe_rc=$?
-            if [ "$probe_rc" -eq 2 ]; then
-                echo "$PROG: selection refused: membership probe failed for $name" >&2
-                return 1
-            fi
-            if [ "$probe_rc" -eq 0 ] && selected "$name"; then
-                selected_runnable+=("$name")
-            fi
+            case $probe_rc in
+                0) if selected "$name"; then selected_runnable+=("$name"); fi ;;
+                1) ;; # proven absent: not selected
+                *) echo "$PROG: selection refused: membership probe failed for $name" >&2
+                    exit 1 ;;
+            esac
         done
         if [ "$include_long" -eq 1 ]; then
             for name in "${LONG_TESTS[@]}"; do
@@ -2051,8 +2116,8 @@ main() {
         for i in ${selected_skipped[@]+"${selected_skipped[@]}"}; do
             printf '%s\n' "${SKIP_TESTS[$i]}"
         done
-    } >"$TYPED_SELECTION" || return 1
-    : >"$TYPED_VERDICTS" || return 1
+    } >"$TYPED_SELECTION" || exit 1
+    : >"$TYPED_VERDICTS" || exit 1
     # Every SELECTOR must match at least one curated test.
     for arg in ${SELECTORS[@]+"${SELECTORS[@]}"}; do
         local matched=0 candidate
@@ -2069,7 +2134,7 @@ main() {
         fi
         if [ "$matched" -eq 0 ]; then
             echo "$PROG: selector matches no curated test: $arg" >&2
-            return 1
+            exit 1
         fi
         if [ "$wide" -eq 0 ] && [ "$include_long" -eq 0 ]; then
             for candidate in "${LONG_TESTS[@]}"; do
@@ -2109,19 +2174,27 @@ main() {
     logdir=$outdir/logs
     eviddir=$outdir/evidence
     results=$outdir/results.txt
-    mkdir -p "$tmpdir" "$logdir" "$eviddir" || return 1
-    chmod 0700 "$tmpdir" || return 1
+    mkdir -p "$tmpdir" "$logdir" "$eviddir" || exit 1
+    chmod 0700 "$tmpdir" || exit 1
     export TMPDIR=$tmpdir
 
     if ! ulimit -n 65536 2>/dev/null; then
         echo "$PROG: cannot raise RLIMIT_NOFILE to 65536" >&2
-        return 1
+        exit 1
     fi
-    local nofile
-    nofile=$(ulimit -n)
-    if [ "$nofile" != "unlimited" ] && [ "$nofile" -lt 65536 ]; then
-        echo "$PROG: RLIMIT_NOFILE stuck at $nofile, need 65536" >&2
-        return 1
+    local nofile nofile_text
+    if ! nofile_text=$(ulimit -n); then
+        echo "$PROG: refused: cannot read RLIMIT_NOFILE" >&2
+        exit 2
+    fi
+    if [ "$nofile_text" != "unlimited" ]; then
+        if ! nofile=$(parse_decimal "$nofile_text" "RLIMIT_NOFILE"); then
+            exit 2
+        fi
+        if [ "$nofile" -lt 65536 ]; then
+            echo "$PROG: RLIMIT_NOFILE stuck at $nofile, need 65536" >&2
+            exit 1
+        fi
     fi
 
     # Runtime preflights for external driver and host dependencies. A failed
@@ -2199,13 +2272,13 @@ main() {
             counter_skip="cc cannot build the counter fixtures ($(tail -n 1 "$tmpdir/counter-fixtures.log"))"
         elif [ "$rc" -ne 0 ]; then
             echo "$PROG: counter fixture build failed, see $tmpdir/counter-fixtures.log" >&2
-            return 1
+            exit 1
         else
             for fixture in counter-bank-provider.so counter-bank-driver \
                 counter-bank-growth-provider.so counter-bank-growth-driver; do
                 if [ ! -f "$outdir/counter-fixtures/$fixture" ]; then
                     echo "$PROG: fixture build reported success but $fixture is missing" >&2
-                    return 1
+                    exit 1
                 fi
             done
         fi
@@ -2218,24 +2291,24 @@ main() {
             wrap_skip="cc or python3 cannot build the wrap fixtures ($(tail -n 1 "$tmpdir/wrap-fixtures.log"))"
         elif [ "$rc" -ne 0 ]; then
             echo "$PROG: wrap fixture build failed, see $tmpdir/wrap-fixtures.log" >&2
-            return 1
+            exit 1
         elif [ ! -x "$outdir/wrap-fixtures/workload" ]; then
             echo "$PROG: fixture build reported success but workload is missing" >&2
-            return 1
+            exit 1
         fi
     fi
     if [ "$need_target_tmp" -eq 1 ]; then
         target_tmpdir=$outdir/target-tmp
-        mkdir -p "$target_tmpdir" || return 1
+        mkdir -p "$target_tmpdir" || exit 1
         if [ -n "${SUDO_UID:-}" ]; then
-            chown "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$target_tmpdir" || return 1
+            chown "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$target_tmpdir" || exit 1
         fi
-        chmod 0700 "$target_tmpdir" || return 1
+        chmod 0700 "$target_tmpdir" || exit 1
     fi
     if [ "$need_getter_static" -eq 1 ] && [ -n "${P11SCOPE_GETTER_STATIC_APP:-}" ]; then
         if [ ! -f "$P11SCOPE_GETTER_STATIC_APP" ]; then
             echo "$PROG: P11SCOPE_GETTER_STATIC_APP=$P11SCOPE_GETTER_STATIC_APP names no file (deliver a prebuilt static getter fixture, or unset it to build in-test with cc -static)" >&2
-            return 1
+            exit 1
         fi
     fi
     if [ "$need_btrfs_run" -eq 1 ]; then
@@ -2246,12 +2319,12 @@ main() {
             btrfs_skip="btrfs unavailable: $(cat "$tmpdir/btrfs.err")"
         elif [ "$rc" -ne 0 ]; then
             echo "$PROG: btrfs setup failed, see $tmpdir/btrfs.err" >&2
-            return 1
+            exit 1
         else
             btrfs_mnt=$(cat "$tmpdir/btrfs-mnt.path")
             if [ "$btrfs_mnt" != "$outdir/btrfs-mnt" ]; then
                 echo "$PROG: btrfs helper mounted an unexpected path: $btrfs_mnt" >&2
-                return 1
+                exit 1
             fi
             BTRFS_TEARDOWN_IMG=$outdir/btrfs.img
             BTRFS_TEARDOWN_MNT=$outdir/btrfs-mnt
@@ -2271,17 +2344,17 @@ main() {
         done
         if [ -z "$btrfs_pair_source" ]; then
             echo "$PROG: cannot stage the btrfs pair: no ELF seed among /bin/true /usr/bin/true /bin/sh" >&2
-            return 1
+            exit 1
         fi
         if ! btrfs subvolume create "$btrfs_mnt/subvol-a" >/dev/null 2>"$tmpdir/btrfs-pair.err" \
             || ! btrfs subvolume create "$btrfs_mnt/subvol-b" >/dev/null 2>>"$tmpdir/btrfs-pair.err"; then
             echo "$PROG: cannot create btrfs subvolumes under $btrfs_mnt: $(cat "$tmpdir/btrfs-pair.err")" >&2
-            return 1
+            exit 1
         fi
         if ! cp "$btrfs_pair_source" "$btrfs_mnt/subvol-a/probe-a" >/dev/null 2>"$tmpdir/btrfs-pair.err" \
             || ! cp "$btrfs_pair_source" "$btrfs_mnt/subvol-b/probe-b" >/dev/null 2>>"$tmpdir/btrfs-pair.err"; then
             echo "$PROG: cannot stage the btrfs pair ELFs under $btrfs_mnt: $(cat "$tmpdir/btrfs-pair.err")" >&2
-            return 1
+            exit 1
         fi
         btrfs_pair_files=$btrfs_mnt/subvol-a/probe-a:$btrfs_mnt/subvol-b/probe-b
     fi
@@ -2291,7 +2364,7 @@ main() {
         && ! awk -v s="$P11SCOPE_TEST_TIME_SCALE" \
             'BEGIN { exit !(s ~ /^[0-9]+([.][0-9]+)?$/ && s >= 1 && s <= 4) }'; then
         echo "$PROG: P11SCOPE_TEST_TIME_SCALE=$P11SCOPE_TEST_TIME_SCALE: must be a number from 1 to 4" >&2
-        return 2
+        exit 2
     fi
     {
         echo "# $PROG run: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -2315,7 +2388,7 @@ main() {
     } >"$results"
     grep '^# opt-in: ' "$results" >&2 || true
 
-    cd "$REPO_ROOT" || return 1
+    cd "$REPO_ROOT" || exit 1
 
     # Static skips among the selection are recorded, never silently dropped.
     # The `| tee` pipeline forks the expansion into a subshell where `set -u`
@@ -2324,6 +2397,10 @@ main() {
     # are captured before the verdict call, which resets PIPESTATUS (a
     # second [ ] test would only see the first one's status); echo's
     # status alone cannot see a failed tee.
+    # -e is off inside this loop: the pinned skip-print order below reads
+    # PIPESTATUS after the pipeline, which set -e would preempt. The
+    # explicit status check is the guard; see the self-check allowlist.
+    set +e # allowlist: pinned skip-print PIPESTATUS order (pre-existing sweep)
     for i in ${selected_skipped[@]+"${selected_skipped[@]}"}; do
         echo "SKIP ${SKIP_TESTS[$i]} :: ${SKIP_REASONS[$i]}" | tee -a "$results"
         print_rc=("${PIPESTATUS[@]}")
@@ -2334,6 +2411,7 @@ main() {
         record_typed_verdict "${SKIP_TESTS[$i]}" SKIP
         skipped=$((skipped + 1))
     done
+    set -e # allowlist: re-enable after pinned skip-print loop
 
     for name in ${selected_runnable[@]+"${selected_runnable[@]}"}; do
         case $name in
@@ -2399,7 +2477,7 @@ main() {
         if [ -n "${btrfs_pair_set[$name]+present}" ]; then
             if [ -z "$btrfs_pair_files" ]; then
                 echo "$PROG: btrfs pair staging is missing for $name" >&2
-                return 1
+                exit 1
             fi
             cell_env+=(P11SCOPE_TEST_BTRFS_FILES="$btrfs_pair_files")
         fi
@@ -2413,19 +2491,19 @@ main() {
         short=${name##*::}
         log=$logdir/$short.log
         evdir=$eviddir/$seq-$short
-        mkdir -p "$evdir" || { echo "$PROG: cannot create $evdir" >&2; return 1; }
+        mkdir -p "$evdir" || { echo "$PROG: cannot create $evdir" >&2; exit 1; }
         echo "RUN $name [case_index=$seq]"
         start=$(date +%s)
         matrix_env=()
         if [ -n "${full_matrix_set[$name]+present}" ]; then
             matrix_env=(-u WP7_STOP_PREPS -u WP7_STOP_OFFSETS)
         fi
+        rc=0
         P11SCOPE_TASK4_EVIDENCE_DIR=$evdir P11SCOPE_TASK4_CASE_INDEX=$seq TMPDIR=$cell_tmpdir \
             P11SCOPE_TYPED_FAILURE_PATH="$evdir/typed-failure.json" \
             env ${matrix_env[@]+"${matrix_env[@]}"} ${cell_env[@]+"${cell_env[@]}"} \
             "$bin" --exact "$name" --ignored --test-threads=1 --nocapture \
-            >"$log" 2>&1
-        rc=$?
+            >"$log" 2>&1 || rc=$?
         end=$(date +%s)
         seconds=$((end - start))
         seq=$((seq + 1))
@@ -2445,7 +2523,7 @@ main() {
             verdict_rc=0
             python3 -I "$JOINT_VERDICT" --cell "$name" --status "$rc" \
                 --format lines "$log" >"$log.verdict" 2>&1 || verdict_rc=$?
-            mapfile -t joint_verdict <"$log.verdict"
+            mapfile -t joint_verdict <"$log.verdict" || verdict_rc=99
             if [ "$verdict_rc" = 0 ] && [ "${#joint_verdict[@]}" = 4 ]; then
                 [ -z "${joint_verdict[2]}" ] || result_line=${joint_verdict[2]}
                 if [ "${joint_verdict[0]}" = qualified ]; then
@@ -2522,7 +2600,7 @@ main() {
     else
         ledger_ok=1
     fi
-    [ "$fail" -eq 0 ] && [ "$xpass" -eq 0 ] && [ "$ledger_ok" -eq 1 ]
+    [ "$fail" -eq 0 ] && [ "$xpass" -eq 0 ] && [ "$ledger_ok" -eq 1 ] || exit 1
 }
 
 main "$@"

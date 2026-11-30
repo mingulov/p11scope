@@ -584,8 +584,14 @@ def _audit_body(variant, name, bounds, taints):
         if pc in calls:
             target = calls[pc]
             if target == "memset":
-                # Compiler builtin (no body): dynamic [r1, r1+r3).
-                _audit_nested_arg(effects, consumer, facts, pc, "r1", 0, None,
+                # Compiler builtin (no body): [r1, r1+r3), with the
+                # size resolved exactly when the audit facts prove a
+                # constant (same rule as buffer helpers above: a
+                # constant size is a must-fact from the same transfer
+                # engine, so the extent is exact); dynamic otherwise.
+                size = facts.get(pc, {}).get("r3")
+                extent = size[1] if size and size[0] == "constant" else None
+                _audit_nested_arg(effects, consumer, facts, pc, "r1", 0, extent,
                                   taints, label)
                 continue
             key = CHECKER["_normalize_callee"](target)

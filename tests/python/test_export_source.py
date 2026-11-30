@@ -1047,6 +1047,158 @@ class ExportSourceTests(unittest.TestCase):
                     module.validate_extracted(source, cargo_home,
                                               prepared="forbid")
 
+    def prepared_case(self, name="prepared-vanish"):
+        root = Path(self.base).resolve() / name
+        package = root / "third-party/src/pkg"
+        package.mkdir(parents=True, mode=0o755)
+        (package / "f.txt").write_bytes(b"data\n")
+        (package / "f.txt").chmod(0o644)
+        lock = root / "third-party/.prepare-dependencies.lock"
+        lock.write_bytes(b"")
+        lock.chmod(0o600)
+
+        class StubPreparer:
+            class PreparationError(Exception):
+                pass
+
+            @staticmethod
+            def output_name(record):
+                return record["name"]
+
+            @staticmethod
+            def read_patch_bytes(_root, _record):
+                return []
+
+            @staticmethod
+            def compute_recipe_identity(_record, _patches):
+                return "r" * 64
+
+            @staticmethod
+            def verified_prepared_inventory(_path, _record, _identity):
+                return []
+
+        strict_manifest = {"packages": [{"name": "pkg"}]}
+        return root, strict_manifest, StubPreparer
+
+    def test_prepared_case_passes_unmutated(self):
+        root, manifest, preparer = self.prepared_case("prepared-healthy")
+        generated, custody = EXPORT._validate_prepared_state(
+            root, [], manifest, preparer, "allow")
+        self.assertIn("third-party/.prepare-dependencies.lock", generated)
+        self.assertIsNotNone(custody["lock"])
+        self.assertIn("pkg", custody["packages"])
+
+    def test_vanishing_prepared_root_is_a_refusal_not_a_traceback(self):
+        root, manifest, preparer = self.prepared_case("prepared-vanish-root")
+        real_lstat = Path.lstat
+        target = str(root / "third-party/src")
+
+        def vanish(path, *args, **kwargs):
+            if str(path) == target:
+                raise FileNotFoundError(target)
+            return real_lstat(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "lstat", vanish):
+            with self.assertRaisesRegex(
+                    EXPORT.ExportError, "prepared .* unavailable"):
+                EXPORT._validate_prepared_state(root, [], manifest,
+                                                preparer, "allow")
+
+    def test_vanishing_prepared_scan_is_a_refusal_not_a_traceback(self):
+        root, manifest, preparer = self.prepared_case("prepared-vanish-scan")
+        real_scandir = os.scandir
+        target = str(root / "third-party/src")
+
+        def vanish(path, *args, **kwargs):
+            if str(path) == target:
+                raise FileNotFoundError(target)
+            return real_scandir(path, *args, **kwargs)
+
+        with mock.patch.object(os, "scandir", vanish):
+            with self.assertRaisesRegex(
+                    EXPORT.ExportError, "prepared .* unreadable"):
+                EXPORT._validate_prepared_state(root, [], manifest,
+                                                preparer, "allow")
+
+    def test_vanishing_prepared_package_is_a_refusal_not_a_traceback(self):
+        root, manifest, preparer = self.prepared_case("prepared-vanish-pkg")
+        real_lstat = Path.lstat
+        target = str(root / "third-party/src/pkg")
+
+        def vanish(path, *args, **kwargs):
+            if str(path) == target:
+                raise FileNotFoundError(target)
+            return real_lstat(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "lstat", vanish):
+            with self.assertRaisesRegex(
+                    EXPORT.ExportError, "prepared .* unavailable"):
+                EXPORT._validate_prepared_state(root, [], manifest,
+                                                preparer, "allow")
+
+    def test_vanishing_prepared_entry_is_a_refusal_not_a_traceback(self):
+        root, manifest, preparer = self.prepared_case("prepared-vanish-entry")
+        real_lstat = Path.lstat
+        target = str(root / "third-party/src/pkg/f.txt")
+
+        def vanish(path, *args, **kwargs):
+            if str(path) == target:
+                raise FileNotFoundError(target)
+            return real_lstat(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "lstat", vanish):
+            with self.assertRaisesRegex(
+                    EXPORT.ExportError, "prepared .* unavailable"):
+                EXPORT._validate_prepared_state(root, [], manifest,
+                                                preparer, "allow")
+
+    def test_vanishing_prepared_lock_is_a_refusal_not_a_traceback(self):
+        root, manifest, preparer = self.prepared_case("prepared-vanish-lock")
+        real_lstat = Path.lstat
+        target = str(root / "third-party/.prepare-dependencies.lock")
+
+        def vanish(path, *args, **kwargs):
+            if str(path) == target:
+                raise FileNotFoundError(target)
+            return real_lstat(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "lstat", vanish):
+            with self.assertRaisesRegex(
+                    EXPORT.ExportError, "prepared .* unavailable"):
+                EXPORT._validate_prepared_state(root, [], manifest,
+                                                preparer, "allow")
+
+    def test_prepared_walk_error_is_a_refusal_not_a_silent_skip(self):
+        root, manifest, preparer = self.prepared_case("prepared-walk-error")
+        subdir = root / "third-party/src/pkg/d"
+        subdir.mkdir(mode=0o755)
+        real_scandir = os.scandir
+        target = str(subdir)
+
+        def vanish(path, *args, **kwargs):
+            if str(path) == target:
+                raise FileNotFoundError(target)
+            return real_scandir(path, *args, **kwargs)
+
+        with mock.patch.object(os, "scandir", vanish):
+            with self.assertRaisesRegex(
+                    EXPORT.ExportError, "prepared .* unreadable"):
+                EXPORT._validate_prepared_state(root, [], manifest,
+                                                preparer, "allow")
+
+    def test_prepared_inventory_os_error_is_a_refusal_not_a_traceback(self):
+        root, manifest, preparer = self.prepared_case("prepared-inventory")
+
+        def explode(_path, _record, _identity):
+            raise FileNotFoundError("prepared tree vanished mid-verify")
+
+        with mock.patch.object(preparer, "verified_prepared_inventory",
+                               side_effect=explode):
+            with self.assertRaisesRegex(
+                    EXPORT.ExportError, "prepared output pkg unavailable"):
+                EXPORT._validate_prepared_state(root, [], manifest,
+                                                preparer, "allow")
+
     def test_extracted_validator_refuses_mutated_source_payload_config_and_extra_entries(self):
         fixture = self.full_fixture("validator-mutations")
         archive = fixture.root.parent / "validator.tar.gz"

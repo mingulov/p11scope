@@ -776,6 +776,31 @@ def _validate_source_entries(root: Path, records: object,
     return expected
 
 
+def _prepared_lstat(path: Path, what: str):
+    """lstat for prepared-state inspection: vanishing output refuses."""
+    try:
+        return path.lstat()
+    except OSError as error:
+        raise ExportError(f"prepared {what} unavailable: {error}") from error
+
+
+def _prepared_scandir(path: Path, what: str) -> list:
+    """Fully-consumed scandir for prepared-state inspection."""
+    try:
+        return list(os.scandir(path))
+    except OSError as error:
+        raise ExportError(f"prepared {what} unreadable: {error}") from error
+
+
+def _prepared_walk(path: Path, what: str):
+    """os.walk that refuses (never silently skips) on entry errors."""
+
+    def _refuse(error: OSError) -> None:
+        raise ExportError(f"prepared {what} unreadable: {error}") from error
+
+    return os.walk(path, followlinks=False, onerror=_refuse)
+
+
 def _validate_prepared_state(root: Path, records: object, strict_manifest: dict,
                              preparer, mode: str) -> tuple[set[str], dict]:
     if mode not in {"forbid", "allow", "require"}:
@@ -803,11 +828,12 @@ def _validate_prepared_state(root: Path, records: object, strict_manifest: dict,
     custody = {"mode": mode, "root": None, "lock": None, "packages": {}}
     prepared_root = root / "third-party/src"
     if os.path.lexists(prepared_root):
-        metadata = prepared_root.lstat()
+        metadata = _prepared_lstat(prepared_root, "output root")
         if (not stat.S_ISDIR(metadata.st_mode) or stat.S_IMODE(metadata.st_mode) != 0o755
                 or metadata.st_uid != os.getuid() or prepared_root.resolve() != prepared_root):
             raise ExportError("prepared output root has unsafe type, mode, ownership, or path")
-        observed = {entry.name: entry for entry in os.scandir(prepared_root)}
+        observed = {entry.name: entry
+                    for entry in _prepared_scandir(prepared_root, "output root")}
         custody["root"] = {
             "device": metadata.st_dev, "inode": metadata.st_ino,
             "mode": stat.S_IMODE(metadata.st_mode), "mtime_ns": metadata.st_mtime_ns,
@@ -825,7 +851,7 @@ def _validate_prepared_state(root: Path, records: object, strict_manifest: dict,
 
     for name in sorted(observed, key=os.fsencode):
         path = prepared_root / name
-        metadata = path.lstat()
+        metadata = _prepared_lstat(path, f"output {name}")
         if (not stat.S_ISDIR(metadata.st_mode) or stat.S_IMODE(metadata.st_mode) != 0o755
                 or metadata.st_uid != os.getuid() or path.resolve() != path):
             raise ExportError(f"prepared output has unsafe type, mode, ownership, or path: {name}")
@@ -834,11 +860,13 @@ def _validate_prepared_state(root: Path, records: object, strict_manifest: dict,
             inventory = preparer.verified_prepared_inventory(path, record, recipe_identity)
         except preparer.PreparationError as error:
             raise ExportError(f"prepared output {name}: {error}") from error
+        except OSError as error:
+            raise ExportError(f"prepared output {name} unavailable: {error}") from error
         entries = []
-        for directory, directory_names, file_names in os.walk(path, followlinks=False):
+        for directory, directory_names, file_names in _prepared_walk(path, f"output {name}"):
             for entry_name in (*directory_names, *file_names):
                 entry = Path(directory) / entry_name
-                entry_metadata = entry.lstat()
+                entry_metadata = _prepared_lstat(entry, f"output {name}")
                 if entry_metadata.st_uid != os.getuid():
                     raise ExportError(f"prepared output has unsafe ownership: {entry.relative_to(root)}")
                 entries.append({
@@ -860,7 +888,7 @@ def _validate_prepared_state(root: Path, records: object, strict_manifest: dict,
 
     lock = root / "third-party/.prepare-dependencies.lock"
     if os.path.lexists(lock):
-        metadata = lock.lstat()
+        metadata = _prepared_lstat(lock, "dependency lock")
         if mode == "forbid":
             raise ExportError("prepared output is forbidden: third-party/.prepare-dependencies.lock")
         if (not stat.S_ISREG(metadata.st_mode) or stat.S_IMODE(metadata.st_mode) != 0o600

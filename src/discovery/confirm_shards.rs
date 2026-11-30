@@ -1170,6 +1170,63 @@ fn prove_part<Io: ShardableIo>(
     out
 }
 
+/// Replay one pid's finished probe answers: the single `Replay`
+/// call shared by the cancelled, segment, promotion and immediate
+/// paths, so a mode typo cannot hide at one site.
+#[allow(clippy::too_many_arguments)]
+fn replay_finished(
+    out: &mut SweepAttribution,
+    pid: u32,
+    entries: &[MapEntry],
+    unavailable: &BTreeSet<u32>,
+    selected: &BTreeSet<u32>,
+    index: &KnownKeyIndex,
+    prove: &BTreeSet<ObjectKey>,
+    probe: &mut FinishedProbe,
+    budget: &mut CaptureWorkBudget,
+) {
+    attribute_one(
+        out,
+        pid,
+        entries,
+        unavailable,
+        selected,
+        index,
+        prove,
+        probe,
+        budget,
+        AttributeGate::Replay,
+    );
+}
+
+/// Replay one pid's refused probe answers: the single `Replay` call
+/// shared by the headroom-exhausted and diverged paths.
+#[allow(clippy::too_many_arguments)]
+fn replay_refused(
+    out: &mut SweepAttribution,
+    pid: u32,
+    entries: &[MapEntry],
+    unavailable: &BTreeSet<u32>,
+    selected: &BTreeSet<u32>,
+    index: &KnownKeyIndex,
+    prove: &BTreeSet<ObjectKey>,
+    probe: &mut RefusedProbe<'_>,
+    budget: &mut CaptureWorkBudget,
+) {
+    attribute_one(
+        out,
+        pid,
+        entries,
+        unavailable,
+        selected,
+        index,
+        prove,
+        probe,
+        budget,
+        AttributeGate::Replay,
+    );
+}
+
 struct FinishedProbe {
     confirmation: Option<Confirmation>,
     mapped: MappedIdentities,
@@ -1217,7 +1274,7 @@ fn cancel_segment(
             )),
             mapped: MappedIdentities::new(),
         };
-        attribute_one(
+        replay_finished(
             out,
             *pid,
             entries,
@@ -1227,7 +1284,6 @@ fn cancel_segment(
             prove,
             &mut probe,
             budget,
-            AttributeGate::Replay,
         );
     }
 }
@@ -1549,7 +1605,7 @@ where
                 FD_RESOURCE_REASON
             };
             let (pid, entries) = &sweep[position];
-            attribute_one(
+            replay_refused(
                 &mut out,
                 *pid,
                 entries,
@@ -1559,7 +1615,6 @@ where
                 &prove,
                 &mut RefusedProbe { reason },
                 budget,
-                AttributeGate::Replay,
             );
             position += 1;
             continue;
@@ -1769,7 +1824,7 @@ where
                 confirmation,
                 mapped,
             };
-            attribute_one(
+            replay_finished(
                 &mut out,
                 *pid,
                 entries,
@@ -1779,7 +1834,6 @@ where
                 &prove,
                 &mut probe,
                 budget,
-                AttributeGate::Replay,
             );
         }
         drop(decision);
@@ -1824,7 +1878,7 @@ where
                 confirmation: Some(confirmation),
                 mapped,
             };
-            attribute_one(
+            replay_finished(
                 &mut out,
                 *pid,
                 entries,
@@ -1834,7 +1888,6 @@ where
                 &prove,
                 &mut probe,
                 budget,
-                AttributeGate::Replay,
             );
         }
         position = next;
@@ -1866,7 +1919,7 @@ fn immediate_one<Io: ShardableIo, F: Fn() -> Io>(
     ) && budget.has_collection_work()
         && !budget.poll_collection(entries.len() as u64 + 1)
     {
-        attribute_one(
+        replay_finished(
             out,
             *pid,
             entries,
@@ -1879,7 +1932,6 @@ fn immediate_one<Io: ShardableIo, F: Fn() -> Io>(
                 mapped: MappedIdentities::new(),
             },
             budget,
-            AttributeGate::Replay,
         );
         return;
     }
@@ -1897,7 +1949,7 @@ fn immediate_one<Io: ShardableIo, F: Fn() -> Io>(
     let (mut prepared, journal) = preview(recorded, *pid, prove, budget, resources);
     if journal.commit(budget).is_err() {
         drop(prepared);
-        attribute_one(
+        replay_refused(
             out,
             *pid,
             entries,
@@ -1907,7 +1959,6 @@ fn immediate_one<Io: ShardableIo, F: Fn() -> Io>(
             prove,
             &mut RefusedProbe { reason: DIVERGED },
             budget,
-            AttributeGate::Replay,
         );
         return;
     }
@@ -1957,7 +2008,7 @@ fn immediate_one<Io: ShardableIo, F: Fn() -> Io>(
         }
         _ => (None, prepared.mapped),
     };
-    attribute_one(
+    replay_finished(
         out,
         *pid,
         entries,
@@ -1970,7 +2021,6 @@ fn immediate_one<Io: ShardableIo, F: Fn() -> Io>(
             mapped,
         },
         budget,
-        AttributeGate::Replay,
     );
 }
 

@@ -10,7 +10,11 @@ use crate::discovery::scan::{
     InventoryDiscoveryLimits, InventoryRetainedLimits, InventoryWindowLimits, ScanLimits, WindowId,
     read_maps_or_refuse,
 };
-use crate::discovery::sweep_attribution::{ObjectChecks, RANGE_NOT_MAPPED, attribute_unselected};
+use crate::discovery::scan::CollectionWork;
+use crate::discovery::sweep_attribution::{
+    Confirmation, MappedIdentities, ObjectChecks, RANGE_NOT_MAPPED, RangeProof,
+    attribute_unselected, finish_confirmation, prepare_confirmation,
+};
 use crate::fixture_guard::DieWithParent as _;
 use p11scope_manifest::maps::Device;
 use std::cell::Cell;
@@ -324,6 +328,69 @@ fn the_scripted_world_reaches_every_outcome() {
     assert!(!attribution.unexamined.is_empty());
     assert!(attribution.unavailable > 0);
     assert!(attribution.probed > attribution.members.len());
+}
+
+/// A finished confirmation replayed after a collection stop keeps its
+/// member: the sharded driver confirms first and replays after, so the
+/// replay must classify finished work on its merits instead of
+/// relabeling it a budget loss.
+#[test]
+fn finished_replay_after_a_collection_stop_keeps_the_confirmed_member() {
+    let world = world(30);
+    let index = index();
+    let prove = index.map_files_keys();
+    // A caller with no scripted failure (the Confirmed assert proves it).
+    let pid = 203u32;
+    let phase_one = world[&pid].phase_one.clone();
+    let threads = Mutex::new(HashSet::new());
+    let mut io = FakeIo {
+        world: &world,
+        exe_reads: Cell::new(0),
+        pid: Cell::new(0),
+        threads: &threads,
+    };
+    let mut budget = legacy(u64::MAX, u64::MAX)();
+    let prepared = prepare_confirmation(&mut io, pid, &prove, &mut budget, None)
+        .expect("the clean fixture prepares");
+    let mut mapped = MappedIdentities::new();
+    for range in &prepared.ranges {
+        mapped.insert(
+            *range,
+            RangeProof::from(io.mapped_file(pid, range.0, range.1)),
+        );
+    }
+    let confirmation = finish_confirmation(&io, pid, prepared, mapped, None, &mut budget);
+    assert!(
+        matches!(confirmation, Confirmation::Confirmed(_)),
+        "the clean fixture finishes: {confirmation:?}"
+    );
+    // The pass stops after the work finished; the replay must keep it.
+    budget.set_collection_work(CollectionWork::new(|_| false));
+    let none = BTreeSet::new();
+    let mut out = SweepAttribution::default();
+    let mut probe = FinishedProbe {
+        confirmation: Some(confirmation),
+        mapped: MappedIdentities::new(),
+    };
+    attribute_one(
+        &mut out,
+        pid,
+        &phase_one,
+        &none,
+        &none,
+        &index,
+        &prove,
+        &mut probe,
+        &mut budget,
+    );
+    assert!(
+        out.members.iter().any(|m| m.pid == pid && !m.objects.is_empty()),
+        "the finished confirmation stays a member: {out:?}"
+    );
+    assert!(
+        !out.member_losses.contains_key(&pid),
+        "no loss beside the kept member: {out:?}"
+    );
 }
 
 /// No ceiling: every shard count gives the serial attribution and budget,

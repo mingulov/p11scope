@@ -1,0 +1,1967 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+"""Unit and end-to-end tests for scripts/privileged_verdict.py.
+
+Every judgment is driven with recorded tool outputs (stdout, stderr and
+status files, exactly what the runner's record step writes): a failed
+tool refuses even when its output looks plausible, a malformed listing
+refuses, rc 77 becomes a typed skip with its reason, and healthy inputs
+pass. One end-to-end test runs the real script on a fixture binary.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_privileged_tests_workflow as WORKFLOW
+
+ROOT = WORKFLOW.ROOT
+VERDICT = ROOT / "scripts/privileged_verdict.py"
+
+
+def write_record(directory, name, stdout=b"", stderr=b"", rc=0):
+    """One recorded tool invocation: stdout, stderr and status files."""
+    out = directory / f"{name}.stdout"
+    err = directory / f"{name}.stderr"
+    status = directory / f"{name}.rc"
+    out.write_bytes(stdout)
+    err.write_bytes(stderr)
+    status.write_text(f"{rc}\n", encoding="utf-8")
+    return out, err, status
+
+
+def run_verdict(*argv, env=None):
+    merged = dict(os.environ)
+    if env:
+        merged.update(env)
+    return subprocess.run(
+        [sys.executable, "-I", str(VERDICT), *argv],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env=merged,
+    )
+
+
+def record_of(path):
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+TERSE_OK = b"alpha::one: test\nbeta::two: test\n"
+
+
+class PrivilegedVerdictTests(unittest.TestCase):
+    maxDiff = 4096
+
+    def assertRecordSchema(self, path, judgment, decision, exit_code):
+        record = record_of(path)
+        self.assertEqual(
+            sorted(record),
+            [
+                "data",
+                "decision",
+                "exit_code",
+                "judgment",
+                "reason",
+                "relay_stderr",
+                "relay_stdout",
+                "schema",
+            ],
+        )
+        self.assertEqual(record["schema"], "privileged-verdict/v1")
+        self.assertEqual(record["judgment"], judgment)
+        self.assertEqual(record["decision"], decision)
+        self.assertEqual(record["exit_code"], exit_code)
+        self.assertIsInstance(record["reason"], str)
+        self.assertTrue(record["reason"])
+        self.assertIsInstance(record["data"], dict)
+        return record
+
+    def test_record_schema_is_exact(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(temp, "terse", TERSE_OK, b"", 0)
+            record = temp / "record.json"
+            result = run_verdict(
+                "probe-membership",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                "bin",
+                "--member",
+                "alpha::one",
+                "--record",
+                str(record),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            stored = record_of(record)
+            self.assertEqual(
+                sorted(stored),
+                [
+                    "data",
+                    "decision",
+                    "exit_code",
+                    "judgment",
+                    "reason",
+                    "relay_stderr",
+                    "relay_stdout",
+                    "schema",
+                ],
+            )
+            self.assertEqual(stored["schema"], "privileged-verdict/v1")
+
+    def test_module_is_stdlib_only_and_locale_free(self):
+        text = VERDICT.read_text(encoding="utf-8")
+        self.assertNotIn("locale", text)
+        self.assertNotIn("setlocale", text)
+        self.assertNotIn("strxfrm", text)
+        self.assertNotIn(
+            "import ",
+            text.replace("import argparse", "")
+            .replace("import json", "")
+            .replace("import os", "")
+            .replace("import re", "")
+            .replace("import sys", ""),
+        )
+
+    def test_probe_membership_present_is_zero(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(temp, "terse", TERSE_OK, b"", 0)
+            record = temp / "record.json"
+            result = run_verdict(
+                "probe-membership",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                "bin",
+                "--member",
+                "beta::two",
+                "--record",
+                str(record),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(result.stderr, "")
+            self.assertRecordSchema(record, "probe-membership", "present", 0)
+
+    def test_probe_membership_absent_is_one(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(temp, "terse", TERSE_OK, b"", 0)
+            result = run_verdict(
+                "probe-membership",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                "bin",
+                "--member",
+                "missing::cell",
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(result.stderr, "")
+
+    def test_probe_membership_refuses_a_failing_list_tool(self):
+        # The tool printed a plausible listing and still failed: the
+        # output proves nothing, so even the present member refuses.
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp, "terse", TERSE_OK, b"listing exploded\n", 2
+            )
+            record = temp / "record.json"
+            result = run_verdict(
+                "probe-membership",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                "bin",
+                "--member",
+                "alpha::one",
+                "--record",
+                str(record),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("membership probe failed for alpha::one", result.stderr)
+            self.assertIn("cannot list ignored tests", result.stderr)
+            self.assertIn("listing exploded", result.stderr)
+            self.assertRecordSchema(record, "probe-membership", "refused", 2)
+
+    def test_probe_membership_refuses_a_malformed_listing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp, "terse", b"alpha::one: test\nGARBAGE LINE\n", b"", 0
+            )
+            result = run_verdict(
+                "probe-membership",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                "bin",
+                "--member",
+                "alpha::one",
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("membership probe failed for alpha::one", result.stderr)
+            self.assertIn("cannot parse ignored-test listing", result.stderr)
+
+    def test_probe_membership_refuses_an_unreadable_record(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = run_verdict(
+                "probe-membership",
+                "--terse-stdout",
+                str(temp / "nope.out"),
+                "--terse-stderr",
+                str(temp / "nope.err"),
+                "--terse-rc",
+                str(temp / "nope.rc"),
+                "--tool",
+                "bin",
+                "--member",
+                "alpha::one",
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("cannot read", result.stderr)
+
+    # -- curation --
+
+    PROOFS = [
+        f"attach::image_bank_proof::tests::privileged_image_bank_{name}"
+        for name in (
+            "verifier_stats",
+            "exhaustion_262144_then_quota",
+            "cut_262145th_leader_in_b",
+            "concurrent_cut_counts_once",
+            "held_return_across_cut",
+            "late_incarnation_refused",
+            "failure_modes_refuse_and_balance",
+            "fork_burn_sentinel",
+            "second_rollover",
+            "omitted_route_refuses",
+            "exec_query_span_cut",
+            "attach_cookie_through_dispatcher",
+            "inflight_cut_counts_once",
+            "per_call_overhead",
+        )
+    ]
+
+    def write_arrays(self, temp, **arrays):
+        names = (
+            "DEFAULT_TESTS",
+            "ALTERNATIVE_TESTS",
+            "LONG_TESTS",
+            "BTRFS_TESTS",
+            "OVERLAY_TESTS",
+            "EXPECTED_FAILURE_TESTS",
+            "KNOWN_FAILING_TYPED_TESTS",
+            "SKIP_TESTS",
+        )
+        directory = temp / "arrays"
+        directory.mkdir(exist_ok=True)
+        args = []
+        for name in names:
+            path = directory / f"{name}.txt"
+            members = arrays.get(name, [])
+            path.write_text(
+                "".join(f"{member}\n" for member in members), encoding="utf-8"
+            )
+            args += ["--array", f"{name}={path}"]
+        return args
+
+    def write_proof_and_wide(self, temp, wide=()):
+        proof = temp / "proof.txt"
+        proof.write_text("".join(f"{name}\n" for name in self.PROOFS), encoding="utf-8")
+        wide_path = temp / "wide.txt"
+        wide_path.write_text("".join(f"{name}\n" for name in wide), encoding="utf-8")
+        return proof, wide_path
+
+    def test_curation_healthy_default_verifies(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp, "terse", b"cell::a: test\ncell::alt_a: test\n", b"", 0
+            )
+            arrays = self.write_arrays(
+                temp,
+                DEFAULT_TESTS=["cell::a"],
+                ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
+                SKIP_TESTS=list(self.PROOFS),
+            )
+            proof, wide = self.write_proof_and_wide(temp)
+            record = temp / "record.json"
+            result = run_verdict(
+                "verify-curation",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                "bin",
+                "--flavor",
+                "default",
+                *arrays,
+                "--proof-names",
+                str(proof),
+                "--wide-only",
+                str(wide),
+                "--verify-label",
+                "default",
+                "--record",
+                str(record),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("private image-bank proof group not built", result.stdout)
+            self.assertIn(
+                "verify: curation matches the binary (2 tests)", result.stdout
+            )
+            self.assertEqual(result.stderr, "")
+            stored = self.assertRecordSchema(record, "verify-curation", "verified", 0)
+            self.assertEqual(stored["data"], {"tests": 2})
+
+    def test_curation_drift_reports_both_directions(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp, "terse", b"cell::alt_a: test\ncell::uninvited: test\n", b"", 0
+            )
+            arrays = self.write_arrays(
+                temp,
+                DEFAULT_TESTS=["cell::a"],
+                ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
+                SKIP_TESTS=list(self.PROOFS),
+            )
+            proof, wide = self.write_proof_and_wide(temp)
+            result = run_verdict(
+                "verify-curation",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                "bin",
+                "--flavor",
+                "default",
+                *arrays,
+                "--proof-names",
+                str(proof),
+                "--wide-only",
+                str(wide),
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("curation drift against bin", result.stderr)
+            self.assertIn("curated but absent from the binary", result.stderr)
+            self.assertIn("  cell::a", result.stderr)
+            self.assertIn("ignored in the binary but not curated", result.stderr)
+            self.assertIn("  cell::uninvited", result.stderr)
+            self.assertNotIn("verify:", result.stdout)
+
+    def test_curation_both_present_alternatives_refuse(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp,
+                "terse",
+                b"cell::a: test\ncell::alt_a: test\ncell::alt_b: test\n",
+                b"",
+                0,
+            )
+            arrays = self.write_arrays(
+                temp,
+                DEFAULT_TESTS=["cell::a"],
+                ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
+                SKIP_TESTS=list(self.PROOFS),
+            )
+            proof, wide = self.write_proof_and_wide(temp)
+            result = run_verdict(
+                "verify-curation",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                "bin",
+                "--flavor",
+                "default",
+                *arrays,
+                "--proof-names",
+                str(proof),
+                "--wide-only",
+                str(wide),
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("2 of 2 feature alternatives present in bin", result.stderr)
+
+    def test_curation_empty_member_refuses_by_array_name(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(temp, "terse", b"", b"", 0)
+            arrays = self.write_arrays(temp, LONG_TESTS=["ok", ""])
+            proof, wide = self.write_proof_and_wide(temp)
+            result = run_verdict(
+                "verify-curation",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                "bin",
+                "--flavor",
+                "default",
+                *arrays,
+                "--proof-names",
+                str(proof),
+                "--wide-only",
+                str(wide),
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("curation refused: empty member in LONG_TESTS", result.stderr)
+
+    def test_curation_failing_list_tool_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp, "terse", b"cell::a: test\n", b"nope\n", 1
+            )
+            arrays = self.write_arrays(temp)
+            proof, wide = self.write_proof_and_wide(temp)
+            result = run_verdict(
+                "verify-curation",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                "bin",
+                "--flavor",
+                "default",
+                *arrays,
+                "--proof-names",
+                str(proof),
+                "--wide-only",
+                str(wide),
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(
+                "curation comparison refused: cannot list ignored tests in bin",
+                result.stderr,
+            )
+
+    def test_curation_malformed_listing_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp, "terse", b"cell::a: test\nno marker here\n", b"", 0
+            )
+            arrays = self.write_arrays(temp)
+            proof, wide = self.write_proof_and_wide(temp)
+            result = run_verdict(
+                "verify-curation",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                "bin",
+                "--flavor",
+                "default",
+                *arrays,
+                "--proof-names",
+                str(proof),
+                "--wide-only",
+                str(wide),
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(
+                "curation comparison refused: cannot parse ignored-test listing in bin",
+                result.stderr,
+            )
+
+    def test_curation_full512_tolerates_absent_wide_only(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp, "terse", b"cell::a: test\ncell::alt_a: test\n", b"", 0
+            )
+            arrays = self.write_arrays(
+                temp,
+                DEFAULT_TESTS=["cell::a", "cell::wide"],
+                ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
+                SKIP_TESTS=list(self.PROOFS),
+            )
+            proof, wide = self.write_proof_and_wide(temp, wide=["cell::wide"])
+            result = run_verdict(
+                "verify-curation",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                "bin",
+                "--flavor",
+                "full512",
+                *arrays,
+                "--proof-names",
+                str(proof),
+                "--wide-only",
+                str(wide),
+                "--verify-label",
+                "full512",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(
+                "verify: full-512 curation matches the binary (2 tests)", result.stdout
+            )
+
+    def test_curation_full512_refuses_a_present_wide_only_member(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp,
+                "terse",
+                b"cell::a: test\ncell::alt_a: test\ncell::wide: test\n",
+                b"",
+                0,
+            )
+            arrays = self.write_arrays(
+                temp,
+                DEFAULT_TESTS=["cell::a"],
+                ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
+                SKIP_TESTS=list(self.PROOFS),
+            )
+            proof, wide = self.write_proof_and_wide(temp, wide=["cell::wide"])
+            result = run_verdict(
+                "verify-curation",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                "bin",
+                "--flavor",
+                "full512",
+                *arrays,
+                "--proof-names",
+                str(proof),
+                "--wide-only",
+                str(wide),
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("unexpectedly contains wide-only cells", result.stderr)
+            self.assertIn("  cell::wide", result.stderr)
+
+    def test_wide_curation_counts_duplicates_in_the_raw_listing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp, "terse", b"w::m: test\nw::m: test\n", b"", 0
+            )
+            members = temp / "members.txt"
+            members.write_text("w::m\n", encoding="utf-8")
+            result = run_verdict(
+                "verify-wide-curation",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                "bin",
+                "--members",
+                str(members),
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("selected more than one test", result.stderr)
+            self.assertIn("  w::m", result.stderr)
+
+    def test_wide_curation_healthy_emits_the_static_footer(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(temp, "terse", b"w::m: test\n", b"", 0)
+            members = temp / "members.txt"
+            members.write_text("w::m\n", encoding="utf-8")
+            result = run_verdict(
+                "verify-wide-curation",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                "bin",
+                "--members",
+                str(members),
+                "--total",
+                "2112",
+                "--emit-verify",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(
+                "verify: wide-detailed-2112 curation matches the binary (2112 tests)",
+                result.stdout,
+            )
+
+    # -- integration --
+
+    def write_discovery(
+        self,
+        temp,
+        raw=b"/d/stem-1\0",
+        raw_rc=0,
+        raw_err=b"",
+        sort_rc=0,
+        sort_err=b"",
+        drop_sorted=False,
+    ):
+        raw_out, raw_err_path, raw_rc_path = write_record(
+            temp, "raw", raw, raw_err, raw_rc
+        )
+        sort_out, sort_err_path, sort_rc_path = write_record(
+            temp, "sort", b"", sort_err, sort_rc
+        )
+        sorted_path = temp / "candidates.sorted"
+        if not drop_sorted:
+            sorted_path.write_bytes(raw)
+        return (
+            raw_out,
+            raw_err_path,
+            raw_rc_path,
+            sort_out,
+            sort_err_path,
+            sort_rc_path,
+            sorted_path,
+        )
+
+    def resolve(self, temp, **overrides):
+        paths = self.write_discovery(temp, **overrides)
+        (raw_out, raw_err, raw_rc, sort_out, sort_err, sort_rc, sorted_path) = paths
+        decision = temp / "decision"
+        reason = temp / "reason"
+        result = run_verdict(
+            "resolve-integration-binary",
+            "--stem",
+            "stem",
+            "--entry",
+            "file.rs:path::cell",
+            "--depsdir",
+            "/d",
+            "--raw-stdout",
+            str(raw_out),
+            "--raw-stderr",
+            str(raw_err),
+            "--raw-rc",
+            str(raw_rc),
+            "--sorted-stdout",
+            str(sort_out),
+            "--sorted-stderr",
+            str(sort_err),
+            "--sorted-rc",
+            str(sort_rc),
+            "--sorted-path",
+            str(sorted_path),
+            "--decision",
+            str(decision),
+            "--reason-file",
+            str(reason),
+        )
+        return result, decision, reason
+
+    def test_resolve_one_candidate_returns_its_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, decision, reason = self.resolve(temp)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(decision.read_text(encoding="utf-8"), "one\n")
+            self.assertEqual(reason.read_bytes(), b"/d/stem-1\n")
+
+    def test_resolve_no_candidate_is_a_named_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, decision, reason = self.resolve(temp, raw=b"")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(decision.read_text(encoding="utf-8"), "none\n")
+            self.assertIn(
+                "no test binary stem-* in /d", reason.read_text(encoding="utf-8")
+            )
+
+    def test_resolve_two_candidates_is_a_named_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, decision, reason = self.resolve(temp, raw=b"/d/stem-1\0/d/stem-2\0")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(decision.read_text(encoding="utf-8"), "many\n")
+            self.assertIn(
+                "more than one test binary matches", reason.read_text(encoding="utf-8")
+            )
+
+    def test_resolve_failing_find_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, _decision, _reason = self.resolve(
+                temp, raw=b"/d/stem-1\0", raw_rc=1, raw_err=b"find: died\n"
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("candidate discovery failed for stem-* in /d", result.stderr)
+            self.assertIn("find: died", result.stderr)
+
+    def test_resolve_failing_sort_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, _decision, _reason = self.resolve(
+                temp, sort_rc=1, sort_err=b"sort: died\n"
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("candidate sort failed for stem-* in /d", result.stderr)
+
+    def test_resolve_missing_sorted_store_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, _decision, _reason = self.resolve(temp, drop_sorted=True)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("cannot read sorted candidates", result.stderr)
+
+    def test_resolve_torn_nul_stream_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, _decision, _reason = self.resolve(temp, raw=b"/d/stem-1\0/d/stem-2")
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("candidate discovery failed", result.stderr)
+            self.assertIn("torn candidate stream", result.stderr)
+
+    def count_selects(self, temp, listing, path="path::cell", rc=0):
+        out, err, status = write_record(temp, "terse", listing, b"", rc)
+        decision = temp / "decision"
+        reason = temp / "reason"
+        result = run_verdict(
+            "count-integration-selects",
+            "--terse-stdout",
+            str(out),
+            "--terse-stderr",
+            str(err),
+            "--terse-rc",
+            str(status),
+            "--tool",
+            "bin",
+            "--entry",
+            "file.rs:path::cell",
+            "--path",
+            path,
+            "--decision",
+            str(decision),
+            "--reason-file",
+            str(reason),
+        )
+        return result, decision, reason
+
+    def test_count_exactly_one_selects_ok(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, decision, _reason = self.count_selects(
+                temp, b"path::cell: test\nother: test\n"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(decision.read_text(encoding="utf-8"), "ok\n")
+
+    def test_count_zero_selects_a_named_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, decision, reason = self.count_selects(temp, b"other: test\n")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(decision.read_text(encoding="utf-8"), "failed\n")
+            self.assertIn(
+                "selects 0 tests in bin (expected exactly 1)",
+                reason.read_text(encoding="utf-8"),
+            )
+
+    def test_count_duplicated_selects_a_named_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, decision, reason = self.count_selects(
+                temp, b"path::cell: test\npath::cell: test\n"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(decision.read_text(encoding="utf-8"), "failed\n")
+            self.assertIn("selects 2 tests", reason.read_text(encoding="utf-8"))
+
+    def test_count_failing_list_tool_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, _decision, _reason = self.count_selects(
+                temp, b"path::cell: test\n", rc=1
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("cannot list ignored tests in bin", result.stderr)
+
+    def test_count_malformed_listing_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, _decision, _reason = self.count_selects(
+                temp, b"path::cell: test\njunk\n"
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("cannot parse ignored-test listing", result.stderr)
+
+    def test_integration_footer_verifies_an_empty_failure_list(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            failures = temp / "failures"
+            failures.write_text("", encoding="utf-8")
+            result = run_verdict(
+                "judge-integration",
+                "--failures",
+                str(failures),
+                "--total",
+                "3",
+                "--depsdir",
+                "/d",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(
+                "verify: integration curation selects exactly "
+                "one test per entry (3 entries)",
+                result.stdout,
+            )
+
+    def test_integration_footer_refuses_with_the_failure_block(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            failures = temp / "failures"
+            failures.write_text("e1 :: boom\n", encoding="utf-8")
+            result = run_verdict(
+                "judge-integration",
+                "--failures",
+                str(failures),
+                "--total",
+                "3",
+                "--depsdir",
+                "/d",
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("integration curation refused against /d", result.stderr)
+            self.assertIn("  e1 :: boom", result.stderr)
+            self.assertNotIn("verify:", result.stdout)
+
+    # -- helpers --
+
+    def judge_helper(
+        self, temp, helper, rc, stdout=b"", stderr=b"", outdir=None, expected=""
+    ):
+        out, err, status = write_record(temp, "helper", stdout, stderr, rc)
+        decision = temp / "decision"
+        reason = temp / "reason"
+        result = run_verdict(
+            "judge-helper",
+            "--helper",
+            helper,
+            "--log-stdout",
+            str(out),
+            "--log-stderr",
+            str(err),
+            "--log-rc",
+            str(status),
+            "--outdir",
+            str(outdir or temp),
+            "--expected-path",
+            expected,
+            "--decision",
+            str(decision),
+            "--reason-file",
+            str(reason),
+        )
+        return result, decision, reason
+
+    def test_helper_77_is_a_typed_counter_skip(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, decision, reason = self.judge_helper(
+                temp, "counter", 77, stdout=b"setup\ncc: missing\n"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(decision.read_text(encoding="utf-8"), "skip\n")
+            self.assertEqual(
+                reason.read_text(encoding="utf-8"),
+                "cc cannot build the counter fixtures (cc: missing)\n",
+            )
+
+    def test_helper_77_is_a_typed_wrap_skip(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, decision, reason = self.judge_helper(
+                temp, "wrap", 77, stdout=b"no python3\n"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(decision.read_text(encoding="utf-8"), "skip\n")
+            self.assertIn(
+                "cc or python3 cannot build the wrap fixtures",
+                reason.read_text(encoding="utf-8"),
+            )
+
+    def test_helper_77_is_a_typed_btrfs_skip(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, decision, reason = self.judge_helper(
+                temp, "btrfs", 77, stderr=b"no btrfs here\n"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(decision.read_text(encoding="utf-8"), "skip\n")
+            self.assertEqual(
+                reason.read_text(encoding="utf-8"), "btrfs unavailable: no btrfs here\n"
+            )
+
+    def test_helper_nonzero_is_a_labeled_build_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, _err, _status = write_record(temp, "helper", b"x", b"", 1)
+            result, _decision, _reason = self.judge_helper(
+                temp, "counter", 1, stdout=b"x"
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("counter fixture build failed, see", result.stderr)
+            self.assertIn(str(out), result.stderr)
+
+    def test_helper_success_without_artifacts_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, _decision, _reason = self.judge_helper(
+                temp, "counter", 0, stdout=b"built\n"
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(
+                "fixture build reported success but "
+                "counter-bank-provider.so is missing",
+                result.stderr,
+            )
+
+    def test_helper_success_with_artifacts_is_ok(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            fixtures = temp / "counter-fixtures"
+            fixtures.mkdir()
+            for name in (
+                "counter-bank-provider.so",
+                "counter-bank-driver",
+                "counter-bank-growth-provider.so",
+                "counter-bank-growth-driver",
+            ):
+                (fixtures / name).write_text("x", encoding="utf-8")
+            result, decision, _reason = self.judge_helper(
+                temp, "counter", 0, stdout=b"built\n"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(decision.read_text(encoding="utf-8"), "ok\n")
+
+    def test_helper_btrfs_path_mismatch_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, _decision, _reason = self.judge_helper(
+                temp, "btrfs", 0, stdout=b"/elsewhere\n", expected="/d/btrfs-mnt"
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(
+                "btrfs helper mounted an unexpected path: /elsewhere", result.stderr
+            )
+
+    def test_helper_btrfs_expected_path_is_ok(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, decision, _reason = self.judge_helper(
+                temp, "btrfs", 0, stdout=b"/d/btrfs-mnt\n", expected="/d/btrfs-mnt"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(decision.read_text(encoding="utf-8"), "ok\n")
+
+    # -- preflights --
+
+    def judge_preflight(self, temp, kind, **rcs):
+        args = ["judge-preflight", "--kind", kind]
+        for name, rc in rcs.items():
+            _out, _err, status = write_record(temp, name, b"", b"", rc)
+            args += [f"--{name}-rc", str(status)]
+        decision = temp / "decision"
+        reason = temp / "reason"
+        args += ["--decision", str(decision), "--reason-file", str(reason)]
+        return run_verdict(*args), decision, reason
+
+    def test_preflight_m32_ok_and_unavailable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, decision, _reason = self.judge_preflight(temp, "m32", probe=0)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(decision.read_text(encoding="utf-8"), "ok\n")
+            result, decision, reason = self.judge_preflight(temp, "m32", probe=1)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(decision.read_text(encoding="utf-8"), "unavailable\n")
+            self.assertIn(
+                "host cc -m32 probe failed", reason.read_text(encoding="utf-8")
+            )
+
+    def test_preflight_p11kit_needs_both_steps(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result, decision, _reason = self.judge_preflight(
+                temp, "p11kit", have_python=0, load=0
+            )
+            self.assertEqual(decision.read_text(encoding="utf-8"), "ok\n")
+            result, decision, reason = self.judge_preflight(
+                temp, "p11kit", have_python=0, load=1
+            )
+            self.assertEqual(decision.read_text(encoding="utf-8"), "unavailable\n")
+            self.assertIn(
+                "cannot load libp11-kit.so.0", reason.read_text(encoding="utf-8")
+            )
+
+    def test_preflight_ext4loop_names_the_missing_piece(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            cases = (
+                (
+                    {"have_mkfs": 1, "truncate": 0, "mkfs": 0, "mkdir": 0, "mount": 0},
+                    "mkfs.ext4 not found",
+                ),
+                (
+                    {"have_mkfs": 0, "truncate": 1, "mkfs": 0, "mkdir": 0, "mount": 0},
+                    "could not make a probe image",
+                ),
+                (
+                    {"have_mkfs": 0, "truncate": 0, "mkfs": 0, "mkdir": 0, "mount": 1},
+                    "cannot loop-mount ext4",
+                ),
+            )
+            for rcs, message in cases:
+                result, decision, reason = self.judge_preflight(temp, "ext4loop", **rcs)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(decision.read_text(encoding="utf-8"), "unavailable\n")
+                self.assertIn(message, reason.read_text(encoding="utf-8"))
+            result, decision, _reason = self.judge_preflight(
+                temp, "ext4loop", have_mkfs=0, truncate=0, mkfs=0, mkdir=0, mount=0
+            )
+            self.assertEqual(decision.read_text(encoding="utf-8"), "ok\n")
+
+    # -- cells --
+
+    OK_LINE = (
+        b"test result: ok. 1 passed; 0 failed; 0 ignored; "
+        b"0 measured; 123 filtered out; finished in 0.01s\n"
+    )
+    FAIL_LINE = (
+        b"test result: FAILED. 0 passed; 1 failed; 0 ignored; "
+        b"0 measured; 0 filtered out; finished in 0.01s\n"
+    )
+
+    def judge_cell(
+        self,
+        temp,
+        log=OK_LINE,
+        rc=0,
+        start=b"100\n",
+        end=b"105\n",
+        start_rc=0,
+        end_rc=0,
+        extra=(),
+        sidecar=None,
+        env=None,
+    ):
+        log_path = temp / "cell.log"
+        log_path.write_bytes(log)
+        _out, _err, rc_path = write_record(temp, "cellrc", b"", b"", rc)
+        _sout, _serr, start_rc_path = write_record(temp, "start", start, b"", start_rc)
+        _eout, _eerr, end_rc_path = write_record(temp, "end", end, b"", end_rc)
+        if sidecar is None:
+            sidecar_path = temp / "typed-failure.json"
+        else:
+            sidecar_path = temp / "typed-failure.json"
+            sidecar_path.write_bytes(sidecar)
+        args = [
+            "judge-cell",
+            "--name",
+            "cell::a",
+            "--log",
+            str(log_path),
+            "--log-rc",
+            str(rc_path),
+            "--start-stdout",
+            str(temp / "start.stdout"),
+            "--start-rc",
+            str(start_rc_path),
+            "--end-stdout",
+            str(temp / "end.stdout"),
+            "--end-rc",
+            str(end_rc_path),
+            "--sidecar",
+            str(sidecar_path),
+            "--counters",
+            str(temp / "counters.json"),
+            "--verdicts",
+            str(temp / "verdicts.tsv"),
+            "--tee",
+            str(temp / "results.txt"),
+            *extra,
+        ]
+        return run_verdict(*args, env=env)
+
+    def test_cell_healthy_passes_and_records(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            record = temp / "record.json"
+            result = self.judge_cell(temp, extra=("--record", str(record)))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(
+                "PASS cell::a rc=0 seconds=5 :: test result: ok.", result.stdout
+            )
+            self.assertEqual((temp / "verdicts.tsv").read_bytes(), b"cell::a\tPASS\n")
+            counters = json.loads((temp / "counters.json").read_text(encoding="utf-8"))
+            self.assertEqual(counters["pass"], 1)
+            self.assertIn(
+                "PASS cell::a", (temp / "results.txt").read_text(encoding="utf-8")
+            )
+            stored = self.assertRecordSchema(record, "judge-cell", "PASS", 0)
+            self.assertEqual(stored["data"], {"rc": 0, "seconds": 5})
+
+    def test_cell_failing_binary_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = self.judge_cell(temp, log=self.FAIL_LINE, rc=101)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(
+                "FAIL cell::a rc=101 seconds=5 :: test result: FAILED.", result.stdout
+            )
+
+    def test_cell_two_result_lines_fail(self):
+        # The count probe: two "test result:" lines never pass, even
+        # when the last one is the ok shape.
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = self.judge_cell(temp, log=self.FAIL_LINE + self.OK_LINE, rc=0)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("FAIL cell::a rc=0", result.stdout)
+            self.assertNotIn("PASS cell::a", result.stdout)
+
+    def test_cell_trailing_junk_after_the_result_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = self.judge_cell(temp, log=self.OK_LINE + b"tailing junk\n", rc=0)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("FAIL cell::a rc=0", result.stdout)
+
+    def test_cell_wrong_shape_result_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = self.judge_cell(temp, log=b"test result: ok. 2 passed\n", rc=0)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("FAIL cell::a rc=0", result.stdout)
+
+    def test_cell_missing_result_line_is_named(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = self.judge_cell(temp, log=b"some noise\n", rc=0)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("(no test result line)", result.stdout)
+            self.assertIn("FAIL cell::a rc=0", result.stdout)
+
+    def test_cell_failing_clock_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = self.judge_cell(temp, start_rc=2)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("cannot read cell clock", result.stderr)
+            self.assertNotIn("PASS ", result.stdout)
+            self.assertNotIn("FAIL ", result.stdout)
+
+    def test_cell_empty_clock_output_refuses(self):
+        # date printed nothing with rc 0: seconds=0 must not pass.
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = self.judge_cell(temp, start=b"")
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("non-decimal cell start time", result.stderr)
+            self.assertNotIn("PASS ", result.stdout)
+
+    def test_cell_malformed_clock_output_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = self.judge_cell(temp, end=b"soon\n")
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("non-decimal cell end time", result.stderr)
+
+    def test_cell_missing_log_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            log_path = temp / "cell.log"
+            _out, _err, rc_path = write_record(temp, "cellrc", b"", b"", 0)
+            _sout, _serr, start_rc = write_record(temp, "start", b"1\n", b"", 0)
+            _eout, _eerr, end_rc = write_record(temp, "end", b"2\n", b"", 0)
+            result = run_verdict(
+                "judge-cell",
+                "--name",
+                "cell::a",
+                "--log",
+                str(log_path),
+                "--log-rc",
+                str(rc_path),
+                "--start-stdout",
+                str(temp / "start.stdout"),
+                "--start-rc",
+                str(start_rc),
+                "--end-stdout",
+                str(temp / "end.stdout"),
+                "--end-rc",
+                str(end_rc),
+                "--sidecar",
+                str(temp / "typed-failure.json"),
+                "--counters",
+                str(temp / "counters.json"),
+                "--verdicts",
+                str(temp / "verdicts.tsv"),
+                "--tee",
+                str(temp / "results.txt"),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("cannot read cell log", result.stderr)
+
+    def test_cell_pass_with_a_failure_sidecar_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = self.judge_cell(temp, sidecar=b'{"cell": "x"}\n')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("FAIL cell::a rc=0", result.stdout)
+            self.assertIn(
+                "typed-failure.json",
+                (temp / "verdicts.tsv").read_text(encoding="utf-8"),
+            )
+
+    def test_cell_branch_suffix_last_line_wins(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = self.judge_cell(
+                temp,
+                log=(b"P11SCOPE_CELL_BRANCH=first\nP11SCOPE_CELL_BRANCH=second\n")
+                + self.OK_LINE,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("branch=second", result.stdout)
+
+    def test_cell_branch_suffix_rejects_a_bad_token(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = self.judge_cell(
+                temp, log=b"P11SCOPE_CELL_BRANCH=has space\n" + self.OK_LINE
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("branch=INVALID", result.stdout)
+
+    def test_cell_joint_qualified_passes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            joint = temp / "joint.out"
+            joint.write_text("qualified\ncell\n\nnote\n", encoding="utf-8")
+            _out, _err, joint_rc = write_record(temp, "joint", b"", b"", 0)
+            result = self.judge_cell(
+                temp,
+                log=self.FAIL_LINE,
+                rc=101,
+                extra=("--joint-stdout", str(joint), "--joint-rc", str(joint_rc)),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("PASS cell::a rc=101", result.stdout)
+
+    def test_cell_joint_unqualified_fails_with_its_note(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            joint = temp / "joint.out"
+            joint.write_text("denied\ncell\n\nwhy not\n", encoding="utf-8")
+            _out, _err, joint_rc = write_record(temp, "joint", b"", b"", 0)
+            result = self.judge_cell(
+                temp, extra=("--joint-stdout", str(joint), "--joint-rc", str(joint_rc))
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("FAIL cell::a rc=0", result.stdout)
+            self.assertIn("(JOINT denied [cell]: why not)", result.stdout)
+
+    def test_cell_joint_without_a_verdict_fails_with_its_note(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            joint = temp / "joint.out"
+            joint.write_text("only\ntwo\n", encoding="utf-8")
+            _out, _err, joint_rc = write_record(temp, "joint", b"", b"", 0)
+            result = self.judge_cell(
+                temp, extra=("--joint-stdout", str(joint), "--joint-rc", str(joint_rc))
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("FAIL cell::a rc=0", result.stdout)
+            self.assertIn("the verdict validator produced no verdict", result.stdout)
+
+    def test_cell_xfail_signature_match_is_xfail(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = self.judge_cell(
+                temp,
+                log=b"KABOOM happened\n" + self.FAIL_LINE,
+                rc=101,
+                extra=("--xfail-sig", "KABOOM", "--xfail-reason", "known boom"),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("XFAIL cell::a rc=101", result.stdout)
+            self.assertIn("(expected: known boom; sig: KABOOM happened)", result.stdout)
+
+    def test_cell_xfail_signature_mismatch_is_fail(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = self.judge_cell(
+                temp,
+                log=self.FAIL_LINE,
+                rc=101,
+                extra=("--xfail-sig", "KABOOM", "--xfail-reason", "known boom"),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("EXPECTED-FAILURE SIGNATURE MISMATCH", result.stdout)
+            self.assertIn("want sig: KABOOM", result.stdout)
+
+    def test_cell_xfail_empty_signature_never_matches(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = self.judge_cell(
+                temp,
+                log=self.FAIL_LINE,
+                rc=101,
+                extra=("--xfail-sig", "", "--xfail-reason", "x"),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("SIGNATURE MISMATCH", result.stdout)
+
+    def test_cell_xfail_unexpected_pass_is_xpass(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = self.judge_cell(
+                temp, extra=("--xfail-sig", "KABOOM", "--xfail-reason", "known boom")
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("XPASS cell::a rc=0", result.stdout)
+            self.assertIn("UNEXPECTED PASS; expected: known boom", result.stdout)
+
+    def test_cell_typed_known_without_env_is_plain(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            env = {
+                "P11SCOPE_KNOWN_FAILING_RESULTS": "",
+                "P11SCOPE_KNOWN_FAILING_HOST": "",
+            }
+            result = self.judge_cell(temp, extra=("--typed-known",), env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("PASS cell::a rc=0", result.stdout)
+
+    def test_cell_typed_known_pass_is_xpass(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            env = {
+                "P11SCOPE_KNOWN_FAILING_RESULTS": "/tmp/r.json",
+                "P11SCOPE_KNOWN_FAILING_HOST": "github",
+            }
+            result = self.judge_cell(temp, extra=("--typed-known",), env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("XPASS cell::a rc=0", result.stdout)
+            self.assertIn("typed known-failing row", result.stdout)
+
+    def test_cell_typed_known_fail_is_xfail(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            env = {
+                "P11SCOPE_KNOWN_FAILING_RESULTS": "/tmp/r.json",
+                "P11SCOPE_KNOWN_FAILING_HOST": "github",
+            }
+            result = self.judge_cell(
+                temp, log=self.FAIL_LINE, rc=101, extra=("--typed-known",), env=env
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("XFAIL cell::a rc=101", result.stdout)
+
+    # -- renders, gates and the campaign --
+
+    def test_render_cell_skip_records_and_counts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = run_verdict(
+                "render-cell-skip",
+                "--name",
+                "cell::a",
+                "--reason",
+                "no compiler",
+                "--counters",
+                str(temp / "counters.json"),
+                "--verdicts",
+                str(temp / "verdicts.tsv"),
+                "--tee",
+                str(temp / "results.txt"),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "SKIP cell::a :: no compiler\n")
+            self.assertEqual((temp / "verdicts.tsv").read_bytes(), b"cell::a\tSKIP\n")
+            counters = json.loads((temp / "counters.json").read_text(encoding="utf-8"))
+            self.assertEqual(counters["skipped"], 1)
+            self.assertIn(
+                "SKIP cell::a", (temp / "results.txt").read_text(encoding="utf-8")
+            )
+
+    def test_render_cell_skip_refuses_an_empty_reason(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = run_verdict(
+                "render-cell-skip",
+                "--name",
+                "cell::a",
+                "--reason",
+                "",
+                "--counters",
+                str(temp / "counters.json"),
+                "--verdicts",
+                str(temp / "verdicts.tsv"),
+                "--tee",
+                str(temp / "results.txt"),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("empty skip reason", result.stderr)
+
+    def test_render_summary_adds_static_skips(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            (temp / "counters.json").write_text(
+                json.dumps(
+                    {"pass": 2, "fail": 0, "skipped": 1, "xfail": 0, "xpass": 0}
+                ),
+                encoding="utf-8",
+            )
+            result = run_verdict(
+                "render-summary",
+                "--counters",
+                str(temp / "counters.json"),
+                "--static-skipped",
+                "4",
+                "--tee",
+                str(temp / "results.txt"),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(
+                "SUMMARY pass=2 fail=0 skipped=5 xfail=0 xpass=0", result.stdout
+            )
+            self.assertIn(
+                "SUMMARY pass=2", (temp / "results.txt").read_text(encoding="utf-8")
+            )
+
+    def test_render_summary_refuses_corrupt_counters(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            (temp / "counters.json").write_text("nope\n", encoding="utf-8")
+            result = run_verdict(
+                "render-summary",
+                "--counters",
+                str(temp / "counters.json"),
+                "--static-skipped",
+                "0",
+                "--tee",
+                str(temp / "results.txt"),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("cannot read campaign counters", result.stderr)
+
+    def test_gate_step_proceeds_only_on_zero(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            _out, _err, zero = write_record(temp, "zero", b"", b"", 0)
+            _out, _err, nonzero = write_record(temp, "nonzero", b"", b"", 1)
+            decision = temp / "decision"
+            result = run_verdict(
+                "gate-step",
+                "--step",
+                "converter",
+                "--step-rc",
+                str(zero),
+                "--decision",
+                str(decision),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(decision.read_text(encoding="utf-8"), "proceed\n")
+            result = run_verdict(
+                "gate-step",
+                "--step",
+                "converter",
+                "--step-rc",
+                str(nonzero),
+                "--decision",
+                str(decision),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(decision.read_text(encoding="utf-8"), "stop\n")
+
+    def write_campaign(
+        self,
+        temp,
+        conv_rc=0,
+        chk_rc=0,
+        conv_out=b"",
+        chk_out=b"check-known-failing: results ok\n",
+    ):
+        (temp / "counters.json").write_text(
+            json.dumps({"pass": 1, "fail": 0, "skipped": 0, "xfail": 0, "xpass": 0}),
+            encoding="utf-8",
+        )
+        cout, cerr, crc = write_record(temp, "conv", conv_out, b"", conv_rc)
+        hout, herr, hrc = write_record(temp, "chk", chk_out, b"", chk_rc)
+        return (cout, cerr, crc, hout, herr, hrc)
+
+    def test_campaign_without_ledger_passes_on_clean_counters(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            (temp / "counters.json").write_text(
+                json.dumps(
+                    {"pass": 1, "fail": 0, "skipped": 0, "xfail": 0, "xpass": 0}
+                ),
+                encoding="utf-8",
+            )
+            env = {
+                "P11SCOPE_KNOWN_FAILING_RESULTS": "",
+                "P11SCOPE_KNOWN_FAILING_HOST": "",
+            }
+            result = run_verdict(
+                "judge-campaign",
+                "--counters",
+                str(temp / "counters.json"),
+                "--converter-stdout",
+                str(temp / "c.out"),
+                "--converter-stderr",
+                str(temp / "c.err"),
+                "--converter-rc",
+                str(temp / "c.rc"),
+                env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_campaign_half_ledger_env_fails_with_its_reason(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            (temp / "counters.json").write_text(
+                json.dumps(
+                    {"pass": 1, "fail": 0, "skipped": 0, "xfail": 0, "xpass": 0}
+                ),
+                encoding="utf-8",
+            )
+            env = {
+                "P11SCOPE_KNOWN_FAILING_RESULTS": "/tmp/r.json",
+                "P11SCOPE_KNOWN_FAILING_HOST": "",
+            }
+            result = run_verdict(
+                "judge-campaign",
+                "--counters",
+                str(temp / "counters.json"),
+                "--converter-stdout",
+                str(temp / "c.out"),
+                "--converter-stderr",
+                str(temp / "c.err"),
+                "--converter-rc",
+                str(temp / "c.rc"),
+                env=env,
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("need both P11SCOPE_KNOWN_FAILING_RESULTS", result.stderr)
+
+    def test_campaign_relays_the_ledger_and_passes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            cout, cerr, crc, hout, herr, hrc = self.write_campaign(temp)
+            record = temp / "record.json"
+            env = {
+                "P11SCOPE_KNOWN_FAILING_RESULTS": "/tmp/r.json",
+                "P11SCOPE_KNOWN_FAILING_HOST": "github",
+            }
+            result = run_verdict(
+                "judge-campaign",
+                "--counters",
+                str(temp / "counters.json"),
+                "--converter-stdout",
+                str(cout),
+                "--converter-stderr",
+                str(cerr),
+                "--converter-rc",
+                str(crc),
+                "--checker-stdout",
+                str(hout),
+                "--checker-stderr",
+                str(herr),
+                "--checker-rc",
+                str(hrc),
+                "--record",
+                str(record),
+                env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("check-known-failing: results ok", result.stdout)
+            self.assertRecordSchema(record, "judge-campaign", "pass", 0)
+
+    def test_campaign_failing_checker_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            cout, cerr, crc, hout, herr, hrc = self.write_campaign(
+                temp, chk_rc=1, chk_out=b"results failing\n"
+            )
+            env = {
+                "P11SCOPE_KNOWN_FAILING_RESULTS": "/tmp/r.json",
+                "P11SCOPE_KNOWN_FAILING_HOST": "github",
+            }
+            result = run_verdict(
+                "judge-campaign",
+                "--counters",
+                str(temp / "counters.json"),
+                "--converter-stdout",
+                str(cout),
+                "--converter-stderr",
+                str(cerr),
+                "--converter-rc",
+                str(crc),
+                "--checker-stdout",
+                str(hout),
+                "--checker-stderr",
+                str(herr),
+                "--checker-rc",
+                str(hrc),
+                env=env,
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("results failing", result.stdout)
+
+    def test_campaign_skipped_checker_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            cout, cerr, crc, _hout, _herr, _hrc = self.write_campaign(temp, conv_rc=1)
+            env = {
+                "P11SCOPE_KNOWN_FAILING_RESULTS": "/tmp/r.json",
+                "P11SCOPE_KNOWN_FAILING_HOST": "github",
+            }
+            result = run_verdict(
+                "judge-campaign",
+                "--counters",
+                str(temp / "counters.json"),
+                "--converter-stdout",
+                str(cout),
+                "--converter-stderr",
+                str(cerr),
+                "--converter-rc",
+                str(crc),
+                "--checker-skipped",
+                env=env,
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+
+    def test_render_header_writes_the_block_and_relays_opt_ins(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp, "date", b"2026-11-30T00:00:00Z\n", b"", 0
+            )
+            env = {
+                "P11SCOPE_TEST_TIME_SCALE": "2",
+                "P11SCOPE_PRIV_LIFECYCLE_LOSS": "",
+                "P11SCOPE_GETTER_STATIC_APP": "",
+            }
+            result = run_verdict(
+                "render-header",
+                "--date-stdout",
+                str(out),
+                "--date-stderr",
+                str(err),
+                "--date-rc",
+                str(status),
+                "--binary",
+                "/b",
+                "--include-long",
+                "0",
+                "--include-btrfs",
+                "0",
+                "--include-overlay",
+                "0",
+                "--include-xfail",
+                "0",
+                "--wide",
+                "0",
+                "--exact",
+                "1",
+                "--selectors",
+                "cell::a",
+                "--out",
+                str(temp / "results.txt"),
+                env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            text = (temp / "results.txt").read_text(encoding="utf-8")
+            self.assertIn(
+                "# run-privileged-lib-tests.sh run: 2026-11-30T00:00:00Z\n", text
+            )
+            self.assertIn("# binary: /b\n", text)
+            self.assertIn("# opt-in: P11SCOPE_TEST_TIME_SCALE=2\n", text)
+            self.assertIn("# opt-in: P11SCOPE_TEST_TIME_SCALE=2", result.stderr)
+
+    def test_render_header_refuses_a_failing_clock(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(temp, "date", b"", b"", 2)
+            result = run_verdict(
+                "render-header",
+                "--date-stdout",
+                str(out),
+                "--date-stderr",
+                str(err),
+                "--date-rc",
+                str(status),
+                "--binary",
+                "/b",
+                "--include-long",
+                "0",
+                "--include-btrfs",
+                "0",
+                "--include-overlay",
+                "0",
+                "--include-xfail",
+                "0",
+                "--wide",
+                "0",
+                "--exact",
+                "1",
+                "--selectors",
+                "<none>",
+                "--out",
+                str(temp / "results.txt"),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("cannot read run timestamp", result.stderr)
+
+    def test_render_header_refuses_a_malformed_stamp(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(temp, "date", b"soon\n", b"", 0)
+            result = run_verdict(
+                "render-header",
+                "--date-stdout",
+                str(out),
+                "--date-stderr",
+                str(err),
+                "--date-rc",
+                str(status),
+                "--binary",
+                "/b",
+                "--include-long",
+                "0",
+                "--include-btrfs",
+                "0",
+                "--include-overlay",
+                "0",
+                "--include-xfail",
+                "0",
+                "--wide",
+                "0",
+                "--exact",
+                "1",
+                "--selectors",
+                "<none>",
+                "--out",
+                str(temp / "results.txt"),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("malformed run timestamp", result.stderr)
+
+    def test_uid_gate_refuses_non_root_with_64(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(temp, "id", b"1000\n", b"", 0)
+            result = run_verdict(
+                "judge-uid",
+                "--id-stdout",
+                str(out),
+                "--id-stderr",
+                str(err),
+                "--id-rc",
+                str(status),
+            )
+            self.assertEqual(result.returncode, 64, result.stdout)
+            self.assertIn("must be run as root", result.stderr)
+            out, err, status = write_record(temp, "id0", b"0\n", b"", 0)
+            result = run_verdict(
+                "judge-uid",
+                "--id-stdout",
+                str(out),
+                "--id-stderr",
+                str(err),
+                "--id-rc",
+                str(status),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_nofile_gate_pins_the_floor(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            _sout, _serr, set_rc = write_record(temp, "set", b"", b"", 0)
+            _gout, _gerr, get_rc = write_record(temp, "get", b"1024\n", b"", 0)
+            result = run_verdict(
+                "judge-nofile",
+                "--set-stdout",
+                str(temp / "set.stdout"),
+                "--set-stderr",
+                str(temp / "set.stderr"),
+                "--set-rc",
+                str(set_rc),
+                "--get-stdout",
+                str(temp / "get.stdout"),
+                "--get-stderr",
+                str(temp / "get.stderr"),
+                "--get-rc",
+                str(get_rc),
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("RLIMIT_NOFILE stuck at 1024", result.stderr)
+
+    def test_timescale_accepts_empty_and_one_to_four(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            del temporary
+            for value, code in (
+                ("", 0),
+                ("1", 0),
+                ("4", 0),
+                ("2.5", 0),
+                ("0", 2),
+                ("5", 2),
+                ("abc", 2),
+                ("1.", 2),
+            ):
+                result = run_verdict("judge-timescale", "--value", value)
+                self.assertEqual(result.returncode, code, value)
+
+    def test_staging_reports_the_failing_half(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            _aout, _aerr, a_rc = write_record(temp, "a", b"", b"disk exploded\n", 1)
+            _bout, _berr, b_rc = write_record(temp, "b", b"", b"", 0)
+            result = run_verdict(
+                "judge-staging",
+                "--mnt",
+                "/m",
+                "--stage",
+                "subvol",
+                "--a-stdout",
+                str(temp / "a.stdout"),
+                "--a-stderr",
+                str(temp / "a.stderr"),
+                "--a-rc",
+                str(a_rc),
+                "--b-stdout",
+                str(temp / "b.stdout"),
+                "--b-stderr",
+                str(temp / "b.stderr"),
+                "--b-rc",
+                str(b_rc),
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("cannot create btrfs subvolumes under /m", result.stderr)
+            self.assertIn("disk exploded", result.stderr)
+
+    def test_cell_suffix_matches_the_shell_shape(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            log = temp / "cell.log"
+            log.write_bytes(b"P11SCOPE_CELL_BRANCH=arm\nrest\n")
+            result = run_verdict("cell-suffix", "--log", str(log))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, " branch=arm")
+            missing = run_verdict("cell-suffix", "--log", str(temp / "absent.log"))
+            self.assertEqual(missing.returncode, 0, missing.stderr)
+            self.assertEqual(missing.stdout, "")
+
+    def test_match_xfail_needs_a_nonempty_hit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            log = temp / "cell.log"
+            log.write_bytes(b"first\nKABOOM here\n")
+            hit = run_verdict("match-xfail", "--log", str(log), "--sig", "KABOOM")
+            self.assertEqual(hit.returncode, 0, hit.stderr)
+            miss = run_verdict("match-xfail", "--log", str(log), "--sig", "absent")
+            self.assertEqual(miss.returncode, 1)
+            empty = run_verdict("match-xfail", "--log", str(log), "--sig", "")
+            self.assertEqual(empty.returncode, 1)
+
+    # -- end to end --
+
+    def test_end_to_end_list_mode_verifies_a_fixture_binary(self):
+        runner = (ROOT / "scripts/run-privileged-lib-tests.sh").read_text(
+            encoding="utf-8"
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = WORKFLOW.run_list_with_fake_binary(Path(temporary), runner)
+            self.assertEqual(
+                outcome["run"].returncode,
+                0,
+                outcome["run"].stdout + outcome["run"].stderr,
+            )
+            self.assertIn("verify: curation matches the binary", outcome["run"].stdout)
+
+    def test_end_to_end_run_mode_passes_a_fixture_cell(self):
+        runner = (ROOT / "scripts/run-privileged-lib-tests.sh").read_text(
+            encoding="utf-8"
+        )
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = WORKFLOW.run_privileged_runner_with_fake_binary(
+                Path(temporary), runner, selector, "pass"
+            )
+            self.assertEqual(
+                outcome["run"].returncode,
+                0,
+                outcome["run"].stdout + outcome["run"].stderr,
+            )
+            self.assertIn(f"PASS {selector} rc=0", outcome["run"].stdout)
+            self.assertIn("SUMMARY pass=1 fail=0", outcome["run"].stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

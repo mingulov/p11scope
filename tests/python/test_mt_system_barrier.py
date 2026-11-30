@@ -17,6 +17,7 @@ import runpy
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -68,6 +69,8 @@ root = pathlib.Path(gate).parent
 (root / 'fixture.pid').write_text(str(os.getpid()))
 barrier = os.environ.get('MT_FORK_BARRIER')
 nkids = 3 if os.environ.get('CONTROL_FORK_THREE') == '1' else 4
+if os.environ.get('CONTROL_FORK_FIVE') == '1':
+ nkids = 5
 zombie = os.environ.get('CONTROL_FORK_ZOMBIE') == '1'
 foreign = os.environ.get('CONTROL_FORK_FOREIGN') == '1'
 names = ['C_GenerateRandom','C_DigestInit','C_DigestUpdate','C_DigestFinal',
@@ -90,11 +93,14 @@ for n in range(nkids):
   os.close(fd)
   os._exit(0)
  kids.append(pid)
- if foreign and n == 0:
+ if n == 4:
+  pass
+ elif foreign and n == 0:
   print('CHILD pid=%d' % os.getppid(), flush=True)
  else:
   print('CHILD pid=%d' % pid, flush=True)
 pfd = os.open(barrier, os.O_RDONLY) if barrier else None
+(root / 'kids.pid').write_text(' '.join(str(p) for p in kids))
 print('READY pid=%d' % os.getpid(), flush=True)
 while not pathlib.Path(gate).exists(): time.sleep(.02)
 print('LEDGER '+json.dumps({'schema':'p11scope/public-cli-ledger/v2','pid':os.getpid(),'complete':True,
@@ -409,6 +415,19 @@ class BarrierControlTests(unittest.TestCase):
                         os.kill(pid, 9)
                     except (ProcessLookupError, ValueError):
                         pass
+        kids_path = self.out / "kids.pid"
+        if kids_path.exists():
+            for piece in kids_path.read_text().split():
+                try:
+                    pid = int(piece)
+                except ValueError:
+                    continue
+                if pid in exclude:
+                    continue
+                try:
+                    os.kill(pid, 9)
+                except (ProcessLookupError, ValueError):
+                    pass
 
     def test_workload_root_death_is_typed_refusal(self):
         # Killing the workload root after LEDGER (holder alive, gate
@@ -443,6 +462,30 @@ class BarrierControlTests(unittest.TestCase):
         # instead of four must fail loudly with the typed children
         # reason: the gate counts the root's live children.
         env = dict(self.env, CONTROL_FORK_THREE="1")
+        proc = subprocess.Popen(
+            self.control_argv(), env=env, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            stdout, stderr = proc.communicate(timeout=90)
+            self.assertNotEqual(proc.returncode, 0, stdout + stderr)
+            rows = [json.loads(line) for line in
+                    (self.out / "results.jsonl").read_text().splitlines()]
+            self.assertEqual(len(rows), 1, rows)
+            self.assertFalse(rows[0]["pass"], rows)
+            self.assertEqual(rows[0]["detail"], "workload children died before release", rows)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=10)
+            self.kill_recorded_tree()
+
+    def test_stray_child_is_typed_refusal(self):
+        # A workload that reaches release with five live children but
+        # only four ledgered records must fail loudly with the typed
+        # children reason: the gate counts live direct children
+        # independently of the typed records. Dropping only the
+        # cardinality conjunct lets this run go green.
+        env = dict(self.env, CONTROL_FORK_FIVE="1")
         proc = subprocess.Popen(
             self.control_argv(), env=env, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -513,6 +556,215 @@ class BarrierControlTests(unittest.TestCase):
                 proc.kill()
                 proc.communicate(timeout=10)
             self.kill_recorded_tree(exclude={proc.pid})
+
+    def test_cleanup_exclude_spares_live_pid(self):
+        # kill_recorded_tree must honor exclusions: with the pid
+        # excluded it stays alive, without it dies. (The foreign
+        # twin relies on this to never signal the live harness.)
+        sleeper = subprocess.Popen(["sleep", "30"])
+        try:
+            (self.out / "mt-system.wl").write_text("CHILD pid=%d\n" % sleeper.pid)
+            self.kill_recorded_tree(exclude={sleeper.pid})
+            time.sleep(0.5)
+            self.assertIsNone(sleeper.poll(), "excluded pid was signalled")
+            self.kill_recorded_tree()
+            sleeper.wait(timeout=10)
+            self.assertIsNotNone(sleeper.poll(), "unexcluded pid survived")
+        finally:
+            if sleeper.poll() is None:
+                sleeper.kill()
+                sleeper.wait(timeout=10)
+
+    def test_guard_deletion_sweep(self):
+        # Mechanical class closure: for every L-row, copy the tree,
+        # remove that row's guard in the copy, run its listed killer
+        # test(s) there, and require the tabled outcome. Hermetic by
+        # construction (the tree is never written; byte-identical
+        # before/after is asserted). Survivors assert their
+        # disposition (green), so drift in either direction reds.
+        # Row BASE guards the vehicle itself: the pristine copy must
+        # run the positive green, so broken copies cannot fake reds.
+        rows = [
+            ("BASE", None, None, None,
+             "test_mt_system_barrier.py",
+             ["BarrierControlTests.test_barrier_end_to_end_exact"], "pass", 90, None),
+            ("L1", "scripts/qualify-public-cli.sh",
+             "[[ $_cline =~ ^CHILD\\ pid=([0-9]+)$ ]]",
+             "[[ $_cline =~ ^child\\ pid=([0-9]+)$ ]]",
+             "test_mt_system_barrier.py",
+             ["BarrierControlTests.test_barrier_end_to_end_exact"], "fail", 60, None),
+            ("L2", "scripts/qualify-public-cli.sh",
+             '[ "${_cf[0]:-Z}" != Z ] && [ "${_cf[0]:-Z}" != X ] && ',
+             "",
+             "test_mt_system_barrier.py",
+             ["BarrierControlTests.test_zombie_child_is_typed_refusal"], "fail", 90, None),
+            ("L3", "scripts/qualify-public-cli.sh",
+             ' && [ "${_cf[1]:-}" = "$wl" ]',
+             "",
+             "test_mt_system_barrier.py",
+             ["BarrierControlTests.test_foreign_child_record_is_typed_refusal"], "fail", 90, None),
+            ("L4", "scripts/qualify-public-cli.sh",
+             '[ "${#barrier_kids[@]}" = 4 ] || barrier_ok=0\n',
+             "",
+             "test_mt_system_barrier.py",
+             ["BarrierControlTests.test_stray_child_is_typed_refusal"], "fail", 90, None),
+            ("L5", "scripts/qualify-public-cli.sh",
+             "if ! alive \"$holder\"; then",
+             "if false; then  # MUTANT",
+             "test_mt_system_barrier.py",
+             ["BarrierControlTests.test_holder_death_is_typed_refusal"], "fail", 90, None),
+            ("L6", "scripts/qualify-public-cli.sh",
+             "if ! alive \"$wl\"; then",
+             "if false; then  # MUTANT",
+             "test_mt_system_barrier.py",
+             ["BarrierControlTests.test_workload_root_death_is_typed_refusal"], "fail", 90, None),
+            ("L7", "scripts/qualify-public-cli.sh",
+             '[ "${fields[0]:-Z}" != Z ] && [ "${fields[0]:-Z}" != X ] && ',
+             "",
+             "test_mt_system_barrier.py",
+             ["BarrierControlTests.test_holder_death_is_typed_refusal"], "pass", 90, None),
+            ("L8", "scripts/qualify-public-cli.sh",
+             ' && [ "${fields[19]:-}" = "${CHILDREN[$1]:-unknown}" ]',
+             "",
+             "test_mt_system_barrier.py",
+             ["BarrierControlTests.test_barrier_end_to_end_exact"], "pass", 90, None),
+            ("L9", "scripts/qualify-public-cli.sh",
+             "generation() {",
+             "generation() {\n  return 1  # MUTANT",
+             "test_mt_system_barrier.py",
+             ["BarrierControlTests.test_barrier_end_to_end_exact"], "fail", 90, None),
+            ("L10", "scripts/qualify-public-cli.sh",
+             "terminate() {",
+             "terminate() {\n  LAST_EXIT=0\n  return 0  # MUTANT",
+             "test_mt_system_barrier.py",
+             ["BarrierControlTests.test_barrier_end_to_end_exact"], "fail", 25, None),
+            ("L11", "scripts/qualify-public-cli.sh",
+             "    if [ -n \"${CHILDREN[$wl]:-}\" ]; then\n"
+             "      sleep 0.01\n"
+             "      (exec sleep 86400 9<>\"$barrier\") & holder=$!\n"
+             "      if ! register \"$holder\"; then\n"
+             "        wait \"$holder\" 2>/dev/null || true\n"
+             "        terminate \"$wl\" || true\n"
+             "        result \"$cell\" 0 'barrier holder failed' failed; return 1\n"
+             "      fi\n"
+             "    fi ;;",
+             "    : ;; # MUTANT S4a: holder spawn moved pre-launch",
+             "test_mt_system_barrier.py",
+             ["BarrierControlTests.test_barrier_end_to_end_exact"], "fail", 90,
+             ("      MT_FORK_BARRIER=$barrier asuser \"$fixture\" \"$MODULE\" 4 8 250 \"$gate\" 0",
+              "      sleep 0.01\n"
+              "      (exec sleep 86400 9<>\"$barrier\") & holder=$!\n"
+              "      register \"$holder\" || { result \"$cell\" 0 'barrier holder failed' failed; return 1; }\n"
+              "      MT_FORK_BARRIER=$barrier asuser \"$fixture\" \"$MODULE\" 4 8 250 \"$gate\" 0")),
+            ("L12", "scripts/system-cell-census.py",
+             "        for pid in sorted(set(known) - live):",
+             "        for pid in []:  # MUTANT",
+             "test_mt_system_barrier.py",
+             ["BarrierControlTests.test_holder_death_is_typed_refusal"], "fail", 90, None),
+            ("L13", "scripts/public-cli-oracle.py",
+             '        burst_note = ("census: pid_descendant_gaps=%s ambient_proven=%d "',
+             '        burst_note = ("MUTANT-B1 "',
+             "test_public_cli_oracle.py",
+             ["BurstClassificationTests.test_burst_fully_joined_stays_a_failure_with_census_evidence",
+              "BurstClassificationTests.test_burst_with_one_unproven_gap_stays_a_failure_with_census_evidence",
+              "BurstClassificationTests.test_burst_with_two_unproven_gaps_fails_in_strict_mode",
+              "BurstClassificationTests.test_burst_over_join_is_noted_never_raised",
+              "BurstClassificationTests.test_over_join_with_lone_gap_reports_the_gap"],
+             "fail", 90, None),
+            ("L14", "tests/python/test_mt_system_barrier.py",
+             'if cmd[:2] == [b"sleep", b"86400"]:',
+             'if cmd[:2] == [b"sleep", b"1"]:  # MUTANT',
+             "test_mt_system_barrier.py",
+             ["BarrierControlTests.test_holder_death_is_typed_refusal"], "fail", 90, None),
+            ("L15", "scripts/qualify-public-cli.sh",
+             '  if [ -n "$census_pid" ] && [ "$census_pid" != pending ]; then\n    : >> "$cell.census.stop"',
+             '  if [ -n "$holder" ]; then terminate "$holder" || true; fi  # MUTANT\n'
+             '  if [ -n "$census_pid" ] && [ "$census_pid" != pending ]; then\n    : >> "$cell.census.stop"',
+             "test_mt_system_barrier.py",
+             ["BarrierControlTests.test_barrier_end_to_end_exact"], "fail", 90, None),
+            ("L16", "tests/python/test_mt_system_barrier.py",
+             "                    if pid in exclude:\n                        continue\n",
+             "",
+             "test_mt_system_barrier.py",
+             ["BarrierControlTests.test_cleanup_exclude_spares_live_pid"], "fail", 90,
+             ("                if pid in exclude:\n                    continue\n", "")),
+        ]
+        tree_files = ["scripts/qualify-public-cli.sh", "scripts/system-cell-census.py",
+                      "scripts/public-cli-oracle.py", "tests/python/test_mt_system_barrier.py",
+                      "tests/python/test_public_cli_oracle.py"]
+        pristine = {name: (ROOT / name).read_bytes() for name in tree_files}
+        with tempfile.TemporaryDirectory() as raw:
+            work = Path(raw)
+            for row in rows:
+                _rid, rel, find, repl, suite, selectors, expect, timeout, extra = row
+                with self.subTest(row=_rid):
+                    self.assertTrue(selectors, "a sweep row must name tests (no bare reruns)")
+                    shutil.rmtree(work / "tree", ignore_errors=True)
+                    root = work / "tree"
+                    shutil.copytree(ROOT / "scripts", root / "scripts", symlinks=True)
+                    (root / "tests" / "python").mkdir(parents=True)
+                    for name in ("tests/python/test_mt_system_barrier.py",
+                                 "tests/python/test_public_cli_oracle.py"):
+                        shutil.copy2(ROOT / name, root / name)
+                    (root / "crates" / "discover" / "tests").mkdir(parents=True)
+                    shutil.copytree(ROOT / "crates/discover/tests/fixture",
+                                    root / "crates/discover/tests/fixture")
+                    (root / "tests" / "fixtures").mkdir(parents=True)
+                    shutil.copytree(ROOT / "tests/fixtures/public-cli",
+                                    root / "tests/fixtures/public-cli")
+                    if rel is not None:
+                        target = root / rel
+                        text = target.read_text()
+                        # Mutant anchors must not match their own ROWS
+                        # entries when the target is this file: split
+                        # out the sweep method and apply outside it.
+                        start = "    def test_guard_deletion_sweep(self):"
+                        if start in text:
+                            head, rest = text.split(start, 1)
+                            idx = rest.find("\n    def ")
+                            if idx == -1:
+                                idx = len(rest)
+                            outside = [head, rest[idx:]]
+                            inside = start + rest[:idx]
+                        else:
+                            outside, inside = [text], None
+                        edits = [(find, repl)] + ([extra] if extra else [])
+                        for piece, sub in edits:
+                            hits = sum(seg.count(piece) for seg in outside)
+                            self.assertEqual(hits, 1,
+                                             "mutant anchor drifted for %s" % _rid)
+                            outside = [seg.replace(piece, sub, 1) if piece in seg else seg
+                                       for seg in outside]
+                        if inside is None:
+                            text = outside[0]
+                        else:
+                            text = outside[0] + inside + outside[1]
+                        target.write_text(text)
+                    row_tmp = work / ("tmp-" + _rid)
+                    row_tmp.mkdir()
+                    row_env = dict(os.environ, TMPDIR=str(row_tmp))
+                    started = time.time()
+                    proc = subprocess.Popen(
+                        [sys.executable, "-I", suite] + selectors,
+                        cwd=root / "tests" / "python", text=True,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        start_new_session=True, env=row_env)
+                    try:
+                        _, _ = proc.communicate(timeout=timeout)
+                        outcome = "pass" if proc.returncode == 0 else "fail"
+                    except subprocess.TimeoutExpired:
+                        try:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                        except (ProcessLookupError, PermissionError):
+                            pass
+                        proc.communicate(timeout=10)
+                        outcome = "fail(timeout)"
+                    print("sweep %s: got %s want %s (%.1fs)" %
+                          (_rid, outcome, expect, time.time() - started), flush=True)
+                    self.assertEqual(outcome.replace("(timeout)", ""), expect,
+                                     "row %s: got %s" % (_rid, outcome))
+        for name, data in pristine.items():
+            self.assertEqual((ROOT / name).read_bytes(), data, "tree file mutated: %s" % name)
 
     def test_holder_row_consumes_no_ambient_allowance(self):
         # The oracle side of the interaction: a holder-shaped row

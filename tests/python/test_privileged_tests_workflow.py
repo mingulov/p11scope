@@ -257,7 +257,8 @@ def privileged_runner_mirror(temp, runner_source, omit=(), ledger_rows=None, ext
                      # The ledger judgment validates the list against the
                      # checkout before judging results: the typed issue
                      # registry and the suite registry rows register in.
-                     "docs/known-limitations.md", "scripts/run-python-suites.py"):
+                     "docs/known-limitations.md", "scripts/run-python-suites.py",
+                     "scripts/typed-python-suite.py"):
         if relative in omit:
             continue
         target = root / relative
@@ -289,6 +290,15 @@ def privileged_runner_mirror(temp, runner_source, omit=(), ledger_rows=None, ext
         target = stage_mirror_bytes(root, row["path"])
         if os.access(ROOT / row["path"], os.X_OK):
             target.chmod(0o755)
+    # The row suites' import fixtures: discovery imports each suite to
+    # list it, so the mirror stages the closure the probes read.
+    for fixture in sorted((ROOT / "tests/fixtures/browser").glob("*.py")):
+        relative = fixture.relative_to(ROOT).as_posix()
+        if relative in omit:
+            continue
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(fixture.read_bytes())
     # The runner preflights its declared inputs before any setup; stage
     # the declaration and every input it names for the run mode.
     inputs_spec = importlib.util.spec_from_file_location(

@@ -2165,6 +2165,28 @@ class MapDumpBoundTests(unittest.TestCase):
             len(document.encode()),
             capture.dumper.map_dump_json_bound(frozen, 16))
 
+    def test_bound_covers_normalized_receipts(self):
+        # The receipt shares the raw "0xNN" rendering, so the same
+        # geometry bound covers it: normalize a maximal doc (full entry
+        # population, 7-digit CPU ids) and measure the retained file.
+        metadata = {"id": 7, "name": "COUNTERS", "type": "percpu_array",
+                    "oracle": "dump", "bytes_key": 4, "bytes_value": 8,
+                    "max_entries": 4, "map_flags": 0}
+        cpus = (0, 1048575)
+        entries = []
+        for index in range(4):
+            key = ["0x%02x" % byte
+                   for byte in index.to_bytes(4, "little")]
+            entries.append({"key": key, "values": [
+                {"cpu": cpu, "value": ["0xff"] * 8} for cpu in cpus]})
+        bound = capture.dumper.map_dump_json_bound(metadata, len(cpus))
+        raw = json.dumps(entries, separators=(",", ":")).encode()
+        self.assertLessEqual(len(raw), bound)
+        normalized = capture.dumper.normalize_map_dump(
+            entries, metadata, possible_cpus=cpus)
+        receipt = (json.dumps(normalized, separators=(",", ":")) + "\n").encode()
+        self.assertLessEqual(len(receipt), bound)
+
     def test_ring_bound_is_exact(self):
         ring = {"type": "ringbuf", "bytes_key": 0, "bytes_value": 0,
                 "max_entries": 33554432, "oracle": "mmap"}
@@ -2177,28 +2199,117 @@ class MapDumpBoundTests(unittest.TestCase):
                   "max_entries": 2112, "oracle": "dump"}
         ring = {"type": "ringbuf", "bytes_key": 0, "bytes_value": 0,
                 "max_entries": 4096, "oracle": "mmap"}
-        maps = [frozen, ring]
+        refused = {"type": "cgroup_array", "bytes_key": 4, "bytes_value": 4,
+                   "max_entries": 64, "oracle": "refused-lookup"}
+        maps = [frozen, ring, refused]
         frames = capture.dumper.TASK_STORAGE_MAX_BYTES
         self.assertEqual(
             capture.dumper.acquisition_budget(maps, 16),
             capture.dumper.map_dump_budget(maps, 16)
-            + capture.dumper.ring_retain_bound(ring) + frames + (1 << 20))
-        self.assertEqual(capture.dumper.acquisition_budget([], 16),
-                         capture.MAX_BYTES + frames + (1 << 20))
+            + capture.dumper.ring_retain_bound(ring)
+            + capture.dumper.refused_lookup_json_bound(refused) + frames)
+        self.assertEqual(capture.dumper.acquisition_budget([], 16), frames)
 
-    def test_budget_floors_at_flat_aggregate(self):
+    def test_budget_is_a_pure_geometric_sum(self):
+        # No flat floor above the geometry, no flat slack: small maps get
+        # exactly their derived sum.
         small = {"type": "hash", "bytes_key": 16, "bytes_value": 432,
                  "max_entries": 1024, "oracle": "dump"}
-        refused = {"type": "hash", "bytes_key": 16, "bytes_value": 432,
+        foreign = {"type": "hash", "bytes_key": 16, "bytes_value": 432,
                    "max_entries": 1024, "oracle": "refuse"}
-        self.assertEqual(capture.dumper.map_dump_budget([small], 16),
-                         capture.MAX_BYTES)
-        self.assertEqual(capture.dumper.map_dump_budget([], 16), capture.MAX_BYTES)
-        self.assertEqual(capture.dumper.map_dump_budget([small, refused], 16),
-                         capture.MAX_BYTES)
+        self.assertEqual(capture.dumper.map_dump_budget([small], 16), 3346432)
+        self.assertEqual(capture.dumper.map_dump_budget([], 16), 0)
+        self.assertEqual(capture.dumper.map_dump_budget([small, foreign], 16),
+                         3346432)
         frozen = {"type": "percpu_array", "bytes_key": 4, "bytes_value": 296,
                   "max_entries": 2112, "oracle": "dump"}
         self.assertEqual(capture.dumper.map_dump_budget([frozen], 16), 71972608)
+
+    def test_refused_lookup_bound_is_exact(self):
+        # Every retained refused cell is pinned to 49 bytes; the receipt
+        # is the compact array plus a newline.
+        item = {"type": "cgroup_array", "bytes_key": 4, "bytes_value": 4,
+                "max_entries": 64, "oracle": "refused-lookup"}
+        self.assertEqual(capture.dumper.refused_lookup_json_bound(item),
+                         64 * 50 + 2)
+        cells = [{"key": ["0x%02x" % index] + ["0x00"] * 3,
+                  "errno": capture.dumper.ENOTSUPP}
+                 for index in range(64)]
+        document = (json.dumps(cells, separators=(",", ":")) + "\n").encode()
+        self.assertEqual(len(document),
+                         capture.dumper.refused_lookup_json_bound(item))
+        empty = dict(item, max_entries=0)
+        self.assertEqual(capture.dumper.refused_lookup_json_bound(empty), 3)
+        self.assertEqual(len(b"[]\n"), 3)
+
+
+class ReplayMaximumTests(unittest.TestCase):
+    def api(self, ncpu=16, cpus_fn=None):
+        return {
+            "possible_cpu_ids": cpus_fn or (lambda: tuple(range(ncpu))),
+            "acquisition_budget": capture.dumper.acquisition_budget,
+            "map_oracle": capture.dumper.map_oracle,
+            "TASK_STORAGE_MAX_BYTES": capture.dumper.TASK_STORAGE_MAX_BYTES,
+        }
+
+    def rows(self):
+        return [
+            {"id": 7, "name": "STATS", "type": "percpu_array",
+             "oracle": "dump", "bytes_key": 4, "bytes_value": 296,
+             "max_entries": 2112, "map_flags": 0},
+            {"id": 9, "name": "EVENTS", "type": "ringbuf",
+             "oracle": "mmap", "bytes_key": 0, "bytes_value": 0,
+             "max_entries": 4096, "map_flags": 0},
+            {"id": 10, "name": "CGROUP_FILTER", "type": "cgroup_array",
+             "oracle": "refused-lookup", "bytes_key": 4, "bytes_value": 4,
+             "max_entries": 64, "map_flags": 0},
+        ]
+
+    def test_valid_rows_derive_the_exact_producer_budget(self):
+        rows = self.rows()
+        expected = capture.dumper.acquisition_budget(
+            [{**row, "oracle": capture.dumper.map_oracle(row)}
+             for row in rows], 16)
+        self.assertEqual(
+            capture.evidence.replay_acquisition_maximum(self.api(), rows),
+            expected)
+
+    def test_unclassifiable_rows_keep_the_flat_fallback(self):
+        flat = capture.dumper.TASK_STORAGE_MAX_BYTES
+        events_hash = dict(self.rows()[1], type="hash")
+        self.assertEqual(
+            capture.evidence.replay_acquisition_maximum(
+                self.api(), [events_hash]), flat)
+
+        def failing_cpus():
+            raise OSError("no possible-CPU set")
+
+        self.assertEqual(
+            capture.evidence.replay_acquisition_maximum(
+                self.api(cpus_fn=failing_cpus), self.rows()), flat)
+        truncated = dict(self.rows()[0])
+        del truncated["max_entries"]
+        self.assertEqual(
+            capture.evidence.replay_acquisition_maximum(
+                self.api(), [truncated]), flat)
+
+    def test_budget_follows_the_replay_host_cpu_count(self):
+        # F4 note: replay derives ncpu on the replay host and the
+        # manifest carries no acquisition CPU count to cross-check, so
+        # replay assumes it runs where acquisition ran. A narrower host
+        # re-derives a smaller budget (legitimate wide evidence then
+        # refuses at the aggregate check); a wider host loosens it.
+        # Content stays digest-bound either way.
+        rows = [self.rows()[0]]
+        narrow = capture.evidence.replay_acquisition_maximum(
+            self.api(ncpu=2), rows)
+        wide = capture.evidence.replay_acquisition_maximum(
+            self.api(ncpu=64), rows)
+        self.assertLess(narrow, wide)
+        self.assertEqual(
+            narrow, capture.dumper.acquisition_budget(
+                [{**rows[0],
+                  "oracle": capture.dumper.map_oracle(rows[0])}], 2))
 
 
 class StoppedCanaryCaptureTests(unittest.TestCase):

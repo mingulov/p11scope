@@ -1631,6 +1631,29 @@ def assert_raw_records(manifest, lane, workload_pid, prefix):
     assert_retained_ring_records(retained, lane, workload_pid, positions)
 
 
+def replay_acquisition_maximum(api, metadata_rows):
+    """Replay-side aggregate cap, re-derived from manifest geometry.
+
+    Same formula the producer used; the oracle is recomputed per row,
+    never trusted from the manifest. Unclassifiable rows keep the flat
+    task-storage bound so the precise validators below report the real
+    defect instead of a budget error. CPU count comes from this host:
+    replay runs where acquisition ran (a replay elsewhere re-derives a
+    different-width budget; the manifest carries no acquisition CPU
+    count to cross-check, so co-location is an assumption, documented
+    at the call below).
+    """
+    try:
+        ncpu = len(api["possible_cpu_ids"]())
+        return api["acquisition_budget"](
+            [{**metadata, "oracle": api["map_oracle"](metadata)}
+             for metadata in metadata_rows], ncpu)
+    except (RuntimeError, OSError, ValueError, KeyError, TypeError):
+        # Unclassifiable manifests keep the flat bound so the real
+        # validators below report the precise defect, not a budget.
+        return api["TASK_STORAGE_MAX_BYTES"]
+
+
 def assert_stopped_snapshot(manifest, prefix):
     """Replay an opt-in V1 receipt against every surface actually scanned.
 
@@ -1641,9 +1664,6 @@ def assert_stopped_snapshot(manifest, prefix):
     """
     api = runpy.run_path(str(SCRIPT_DIR / "dump-owned-bpf-maps.py"))
     uint = api["snapshot_uint"]
-    # The replay re-derives the acquisition budget from manifest geometry
-    # (same formula the producer used); the flat constant stays the floor.
-    # CPU count comes from this host: replay runs where acquisition ran.
     maximum = None
     context = "stopped snapshot"
 
@@ -1720,15 +1740,7 @@ def assert_stopped_snapshot(manifest, prefix):
         require(set(api["TASK_STORAGE_NAMES"]) | {
             "COOKIE_CTL", "OWNER_CTL", "ROOT_CTL", "INSTANCE_GEN", "START", "EVENTS", "DISCOVERY"
         } <= set(names), "missing required acquisition map")
-        try:
-            ncpu = len(api["possible_cpu_ids"]())
-            maximum = api["acquisition_budget"](
-                [{**metadata, "oracle": api["map_oracle"](metadata)}
-                 for metadata in metadata_rows], ncpu)
-        except (RuntimeError, OSError, ValueError, KeyError, TypeError):
-            # Unclassifiable manifests keep the flat bound so the real
-            # validators below report the precise defect, not a budget.
-            maximum = api["TASK_STORAGE_MAX_BYTES"]
+        maximum = replay_acquisition_maximum(api, metadata_rows)
         records, maps, controls = [], [], {}
         total, record_count = 0, 0
         epoch_raw, instance_gen = None, None

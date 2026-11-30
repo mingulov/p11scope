@@ -270,6 +270,17 @@ class JournalDescriptorSourceTests(unittest.TestCase):
                     mutant = mutate(mutant, name, pc, text, "r0 = 0x0")
             with self.assertRaisesRegex(RuntimeError, "requires a START \\+0x100 store"):
                 descriptor_source_case(section, name, lines, mutant)
+        for store in report["producer_initial_stores"][:1]:
+            store_text = consumer.text[store]
+            wide = re.sub(r"= w(\d+)$", r"= r\1",
+                                     store_text.replace("*(u32 *)", "*(u64 *)", 1))
+            self.assertNotEqual(wide, store_text)
+            with self.subTest(control="store widened to u64", store=store), \
+                    self.assertRaisesRegex(
+                        RuntimeError, "gated-word overwrite is an exact u32 store"):
+                descriptor_source_case(
+                    section, name, lines,
+                    mutate(DISASSEMBLY, name, store, store_text, wide))
         # Producer twins: the entry must store the switch-gated bit.
         store = report["producer_initial_stores"][0]
         store_text = consumer.text[store]

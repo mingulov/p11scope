@@ -428,6 +428,93 @@ class SwitchProofModelTests(unittest.TestCase):
             with self.subTest(message=message), self.assertRaisesRegex(RuntimeError, message):
                 CHECKER["owner_key_shape_contract"](facts, 0, identity, "test")
 
+    def test_gated_store_classifier_table(self):
+        consumer = consumer_of(
+            "r1 = r10",
+            "r2 = 0x0",
+            "exit",
+        )
+        owned = {"r7": ("owned", 0, 0)}
+        table = [
+            ("*(u32 *)(r7 + 0x100) = w1", 0, owned, ("exact",)),
+            ("*(u64 *)(r7 + 0x100) = r1", 0, owned, ("reject-shape",)),
+            ("*(u16 *)(r7 + 0x102) = w1", 0, owned, ("reject-shape",)),
+            ("*(u32 *)(r7 + 0x104) = w1", 0, owned, ("skip",)),
+            ("*(u32 *)(r7 + 0x100) = w1", 9, owned, ("skip",)),
+            ("*(u32 *)(r10 + 0x100) = w1", 0, {}, ("skip",)),
+            ("*(u32 *)(r5 + 0x100) = w1", 0, {"r5": ("map", "M")}, ("skip",)),
+            ("*(u32 *)(r5 + 0x100) = w1", 0, {}, ("skip",)),
+            ("lock *(u32 *)(r7 + 0x100) += w1", 0, owned, ("reject-shape",)),
+            ("lock *(u32 *)(r7 + 0x104) += w1", 0, owned, ("skip",)),
+            ("r9 = 0x0", 0, {}, ("skip",)),
+        ]
+        for text, begin, state, want in table:
+            with self.subTest(text=text):
+                facts = {1: state} if state else {}
+                self.assertEqual(
+                    CHECKER["_gated_store_class"](consumer, facts, 1, text, begin), want)
+        # Stored gate matches any owner.
+        facts = {1: {"r7": ("owned", 9, 0)}}
+        self.assertEqual(
+            CHECKER["_gated_store_class"](
+                consumer, facts, 1, "*(u32 *)(r7 + 0x100) = w1", None),
+            ("exact",))
+        # Absent base with no definitions anywhere is an entry ABI
+        # value, never an owned row.
+        self.assertEqual(
+            CHECKER["_gated_store_class"](
+                consumer, {}, 1, "*(u32 *)(r5 + 0x100) = w1", 0),
+            ("skip",))
+        # Absent base fed by an uninitialized load is clean
+        # (verifier stack-misc scalar, never an owned row).
+        loaded = consumer_of(
+            "r6 = *(u64 *)(r10 - 0x8)",
+            "exit",
+        )
+        self.assertEqual(
+            CHECKER["_gated_store_class"](
+                loaded, {}, 1, "*(u32 *)(r6 + 0x100) = w1", 0),
+            ("skip",))
+        # Absent base fed by an owned spill refuses.
+        spilled = consumer_of(
+            "*(u64 *)(r10 - 0x8) = r7",
+            "r6 = *(u64 *)(r10 - 0x8)",
+            "exit",
+        )
+        self.assertEqual(
+            CHECKER["_gated_store_class"](
+                spilled, {0: {"r7": ("owned", 0, 0)}}, 2,
+                "*(u32 *)(r6 + 0x100) = w1", 0),
+            ("reject-unresolved",))
+
+    def test_provenance_tracks_alu_operands(self):
+        consumer = consumer_of(
+            "r1 = r10",
+            "r2 = 0x0",
+            "r2 += r1",
+            "exit",
+        )
+        self.assertTrue(CHECKER["_may_hold_stack_ptr"](consumer, {}, "r2", 3))
+        clean = consumer_of(
+            "r1 = 0x8",
+            "r2 = 0x0",
+            "r2 += r1",
+            "exit",
+        )
+        self.assertFalse(CHECKER["_may_hold_stack_ptr"](clean, {}, "r2", 3))
+
+    def test_provenance_memoization_respects_facts_identity(self):
+        """The same (reg, pc) under different facts re-analyzes."""
+        consumer = consumer_of(
+            "r1 = 0x0",
+            "exit",
+        )
+        stacked = {1: {"r1": ("stack", -8)}}
+        consted = {1: {"r1": ("constant", 0)}}
+        self.assertTrue(CHECKER["_may_hold_stack_ptr"](consumer, stacked, "r1", 1))
+        self.assertFalse(CHECKER["_may_hold_stack_ptr"](consumer, consted, "r1", 1))
+        self.assertTrue(CHECKER["_may_hold_stack_ptr"](consumer, stacked, "r1", 1))
+
     def test_set_exclusive_scan_reports_unset_free_readers(self):
         consumer = consumer_of(
             "r1 = 0x0",
@@ -442,6 +529,703 @@ class SwitchProofModelTests(unittest.TestCase):
             {(2, "internal", "p11_capture_scalar")})
         evidence = {"set_edges": set(), "set_region": {0, 1, 2}}
         self.assertEqual(CHECKER["set_exclusive_readers"](consumer, evidence), set())
+
+
+    def test_product_refuses_alias_store_through_copied_base(self):
+        """A spill slot zeroed through an r10 copy kills the proof."""
+        consumer = consumer_of(
+            "if r2 != 0x0 goto +0x2",
+            "r9 = 0x0",
+            "goto +0x1",
+            "r9 = 0x1",
+            "*(u64 *)(r10 - 0x8) = r9",
+            "r9 &= 0x1",
+            "if r9 != 0x0 goto +0x4",
+            "r1 = r10",
+            "r3 = 0x0",
+            "*(u64 *)(r1 - 0x8) = r3",
+            "r9 = *(u64 *)(r10 - 0x8)",
+            "if r1 == 0x0 goto -0x6",
+            "exit",
+        )
+        base = {"set_edges": {(0, 3)}, "unset_edges": {(0, 1)}}
+        facts = consumer.facts()
+        self.assertIsNone(CHECKER["_prove_diamond_product"](consumer, facts, 6, base))
+
+    def test_product_alias_matrix(self):
+        """Every alias shape resolves, widens, or refuses exactly once."""
+        def diamond(extra, facts):
+            lines = ["if r2 != 0x0 goto +0x2",
+                     "r9 = 0x0",
+                     "goto +0x1",
+                     "r9 = 0x1",
+                     "*(u64 *)(r10 - 0x8) = r9",
+                     "r9 &= 0x1",
+                     "if r9 != 0x0 goto +0x2",
+                     "r9 = *(u64 *)(r10 - 0x8)",
+                     "if r1 == 0x0 goto -0x4",
+                     "exit"]
+            lines[7:7] = extra
+            # Keep the topology fixed across insertions: the diamond
+            # takes to exit, the loop returns to the mask.
+            last, loop = len(lines) - 1, len(lines) - 2
+            lines[6] = f"if r9 != 0x0 goto +{last - 6 - 1:#x}"
+            lines[loop] = f"if r1 == 0x0 goto -{loop - 5 + 1:#x}"
+            consumer = consumer_of(*lines)
+            dpc = 6
+            return CHECKER["_prove_diamond_product"](
+                consumer, facts(consumer) if callable(facts) else facts, dpc,
+                {"set_edges": {(0, 3)}, "unset_edges": {(0, 1)}}) is not None
+        cases = []
+        # Baseline proves (real facts).
+        cases.append(("baseline", [], lambda consumer: consumer.facts(), True))
+        # Alias clobber through an r10 copy: facts path refuses.
+        cases.append(("alias-copy-facts",
+                      ["r1 = r10", "r3 = 0x0", "*(u64 *)(r1 - 0x8) = r3"],
+                      lambda consumer: consumer.facts(), False))
+        # Same clobber with empty facts: provenance path refuses.
+        cases.append(("alias-copy-provenance",
+                      ["r1 = r10", "r3 = 0x0", "*(u64 *)(r1 - 0x8) = r3"],
+                      {}, False))
+        # Disjoint slot through the same copy: proves.
+        cases.append(("disjoint-copy",
+                      ["r1 = r10", "r3 = 0x0", "*(u64 *)(r1 - 0x10) = r3"],
+                      lambda consumer: consumer.facts(), True))
+        # Map-domain base: disjoint, proves.
+        cases.append(("map-base",
+                      ["*(u64 *)(r5 + 0x0) = r3"],
+                      {7: {"r5": ("map", "M"), "r3": ("constant", 1)}}, True))
+        # Atomic add resolving onto the slot: refuses.
+        cases.append(("atomic-hit",
+                      ["r1 = r10", "lock *(u64 *)(r1 - 0x8) += r3"],
+                      lambda consumer: consumer.facts(), False))
+        # Atomic add resolving away from the slot: proves.
+        cases.append(("atomic-miss",
+                      ["r1 = r10", "lock *(u64 *)(r1 - 0x10) += r3"],
+                      lambda consumer: consumer.facts(), True))
+        # Compare-exchange onto the slot: refuses.
+        cases.append(("cmpxchg-hit",
+                      ["r1 = r10", "r0 = cmpxchg_64(r1 - 0x8, r0, r3)"],
+                      lambda consumer: consumer.facts(), False))
+        for name, extra, facts, proves in cases:
+            with self.subTest(shape=name):
+                self.assertEqual(diamond(extra, facts), proves)
+
+    def test_mem_write_classifier_table(self):
+        table = [
+            ("r9 = 0x0", None),
+            ("r9 = *(u64 *)(r10 - 0x8)", None),
+            ("if r9 != 0x0 goto +0x1", None),
+            ("call 0x1", None),
+            ("*(u64 *)(r10 - 0x8) = r9", ("r10",)),
+            ("*(u32 *)(r10 - 0x8) = w9", ("r10",)),
+            ("*(u64 *)(r1 - 0x8) = r9", ("resolve", "1", "-", "8", 8)),
+            ("*(u32 *)(r6 + 0x60) = w1", ("resolve", "6", "+", "60", 4)),
+            ("lock *(u64 *)(r1 + 0x0) += r2", ("resolve", "1", "+", "0", 8)),
+            ("r0 = cmpxchg_64(r9 + 0x8, r0, r2)", ("resolve", "9", "+", "8", 8)),
+            ("r0 = xchg_32(r1 + 0x0, r0)", ("resolve", "1", "+", "0", 4)),
+            ("r2 = atomic_fetch_or((u64 *)(r0 + 0x10), r2)",
+             ("resolve", "0", "+", "10", 8)),
+            ("*(u64 *)(r1 + 0x0) = ", ("unknown",)),
+            ("xadd_32(r1)", ("unknown",)),
+        ]
+        for text, want in table:
+            with self.subTest(text=text):
+                self.assertEqual(CHECKER["_product_mem_write"](text), want)
+
+    def test_base_resolver_table(self):
+        consumer = consumer_of("r1 = r10", "exit")
+        ident = ("uprobe", "synth")
+        table = [
+            ({"r1": ("stack", -8)}, ("stack", -8)),
+            ({"r1": ("stack", 0)}, ("stack", 0)),
+            ({"r1": ("owned", 9, 0)}, ("disjoint",)),
+            ({"r1": ("map", "M")}, ("disjoint",)),
+            ({"r1": ("constant", 0)}, ("disjoint",)),
+            ({"r1": ("result", "map")}, ("disjoint",)),
+            ({"r1": ("result", 0)}, ("disjoint",)),
+            ({}, ("unknown",)),
+        ]
+        for state, want in table:
+            with self.subTest(state=state):
+                facts = {1: state} if state else {}
+                # pc 1 is `exit`: absent facts search reaching defs;
+                # r1 = r10 at pc 0 is r10-derived, so {} refuses.
+                self.assertEqual(
+                    CHECKER["_resolve_mem_base"](consumer, facts, "1", 1), want)
+
+
+    def test_lastwrite_spill_joins_same_source_alias(self):
+        """A non-r10 store onto the slot joins the reaching set."""
+        consumer = consumer_of(
+            "if r2 != 0x0 goto +0x2",
+            "r8 = 0x0",
+            "goto +0x1",
+            "r8 = 0x1",
+            "*(u64 *)(r10 - 0x8) = r8",
+            "r1 = r10",
+            "*(u64 *)(r1 - 0x8) = r8",
+            "r9 = *(u64 *)(r10 - 0x8)",
+            "r9 &= 0x1",
+            "if r9 != 0x0 goto +0x1",
+            "exit",
+            "exit",
+        )
+        base = {"set_edges": {(0, 3)}, "unset_edges": {(0, 1)}}
+        facts = consumer.facts()
+        proven = CHECKER["_prove_diamond_lastwrite"](
+            consumer, facts, 9, base, lastwrite_index(consumer))
+        self.assertEqual(proven["selector"], "r8")
+
+    def test_lastwrite_spill_refuses_split_source_alias(self):
+        consumer = consumer_of(
+            "if r2 != 0x0 goto +0x3",
+            "r8 = 0x0",
+            "*(u64 *)(r10 - 0x8) = r8",
+            "goto +0x4",
+            "r8 = 0x1",
+            "r7 = 0x1",
+            "r1 = r10",
+            "*(u64 *)(r1 - 0x8) = r7",
+            "r9 = *(u64 *)(r10 - 0x8)",
+            "r9 &= 0x1",
+            "if r9 != 0x0 goto +0x1",
+            "exit",
+            "exit",
+        )
+        base = {"set_edges": {(0, 4)}, "unset_edges": {(0, 1)}}
+        facts = consumer.facts()
+        self.assertIsNone(CHECKER["_prove_diamond_lastwrite"](
+            consumer, facts, 10, base, lastwrite_index(consumer)))
+
+    def test_lastwrite_spill_refuses_partial_alias_overlap(self):
+        consumer = consumer_of(
+            "if r2 != 0x0 goto +0x2",
+            "r8 = 0x0",
+            "goto +0x1",
+            "r8 = 0x1",
+            "*(u64 *)(r10 - 0x8) = r8",
+            "r1 = r10",
+            "*(u32 *)(r1 - 0x8) = w7",
+            "r9 = *(u64 *)(r10 - 0x8)",
+            "r9 &= 0x1",
+            "if r9 != 0x0 goto +0x1",
+            "exit",
+            "exit",
+        )
+        base = {"set_edges": {(0, 3)}, "unset_edges": {(0, 1)}}
+        facts = consumer.facts()
+        self.assertIsNone(CHECKER["_prove_diamond_lastwrite"](
+            consumer, facts, 9, base, lastwrite_index(consumer)))
+
+    def test_lastwrite_spill_ignores_disjoint_alias(self):
+        consumer = consumer_of(
+            "if r2 != 0x0 goto +0x2",
+            "r8 = 0x0",
+            "goto +0x1",
+            "r8 = 0x1",
+            "*(u64 *)(r10 - 0x8) = r8",
+            "r1 = r10",
+            "*(u64 *)(r1 - 0x10) = r7",
+            "r9 = *(u64 *)(r10 - 0x8)",
+            "r9 &= 0x1",
+            "if r9 != 0x0 goto +0x1",
+            "exit",
+            "exit",
+        )
+        base = {"set_edges": {(0, 3)}, "unset_edges": {(0, 1)}}
+        facts = consumer.facts()
+        proven = CHECKER["_prove_diamond_lastwrite"](
+            consumer, facts, 9, base, lastwrite_index(consumer))
+        self.assertEqual(proven["selector"], "r8")
+
+    def test_producer_refuses_neither_arm_bypass_write(self):
+        """A reaching const outside both diamond arms fails the proof."""
+        consumer = consumer_of(
+            "call 0x99",
+            "if r2 != 0x0 goto +0x5",
+            "if r9 != 0x0 goto +0x2",
+            "r9 = 0x0",
+            "goto +0x1",
+            "r9 = 0x100",
+            "goto +0x1",
+            "w9 = 0x0",
+            "*(u32 *)(r7 + 0x100) = w9",
+            "exit",
+            calls={0: "x_p11_owner_start_begin"},
+        )
+        ident = ("uprobe", "synth")
+        facts = {
+            0: {"r1": ("stack", -64),
+                ("stack", -64, 8): ("pid_tgid", ident),
+                ("stack", -56, 4): ("low", ident),
+                ("stack", -52, 4): ("constant", 0)},
+            8: {"r7": ("owned", 0, 0), "r9": ("finite", frozenset({0, 0x100}))},
+        }
+        evidence = {"diamonds": {2: {"diamond": 2, "selector": "r9",
+                                     "set_edge": 5, "unset_edge": 3}}}
+        with self.assertRaisesRegex(RuntimeError, "producer join is switch-gated"):
+            CHECKER["producer_store_contract"](None, consumer, facts, ident, evidence)
+
+    def test_producer_accepts_pre_diamond_const(self):
+        """A pre-diamond const flowing through proves via the pre-value."""
+        consumer = consumer_of(
+            "call 0x99",
+            "r9 = 0x100",
+            "if r9 != 0x0 goto +0x2",
+            "r9 = 0x0",
+            "goto +0x1",
+            "goto +0x0",
+            "*(u32 *)(r7 + 0x100) = w9",
+            "exit",
+            calls={0: "x_p11_owner_start_begin"},
+        )
+        ident = ("uprobe", "synth")
+        facts = {
+            0: {"r1": ("stack", -64),
+                ("stack", -64, 8): ("pid_tgid", ident),
+                ("stack", -56, 4): ("low", ident),
+                ("stack", -52, 4): ("constant", 0)},
+            2: {"r9": ("constant", 0x100)},
+            6: {"r7": ("owned", 0, 0), "r9": ("finite", frozenset({0, 0x100}))},
+        }
+        evidence = {"diamonds": {2: {"diamond": 2, "selector": "r9",
+                                     "set_edge": 5, "unset_edge": 3}}}
+        report = CHECKER["producer_store_contract"](None, consumer, facts, ident, evidence)
+        self.assertEqual(report["producer_diamonds"][6]["diamond"], 2)
+        self.assertTrue(report["producer_diamonds"][6]["correlated"])
+
+    def test_producer_accepts_diamond_only_arms(self):
+        """Same shape without the bypass write proves (control)."""
+        consumer = consumer_of(
+            "call 0x99",
+            "if r2 != 0x0 goto +0x5",
+            "if r9 != 0x0 goto +0x2",
+            "r9 = 0x0",
+            "goto +0x1",
+            "r9 = 0x100",
+            "goto +0x1",
+            "r2 = 0x0",
+            "*(u32 *)(r7 + 0x100) = w9",
+            "exit",
+            calls={0: "x_p11_owner_start_begin"},
+        )
+        ident = ("uprobe", "synth")
+        facts = {
+            0: {"r1": ("stack", -64),
+                ("stack", -64, 8): ("pid_tgid", ident),
+                ("stack", -56, 4): ("low", ident),
+                ("stack", -52, 4): ("constant", 0)},
+            8: {"r7": ("owned", 0, 0), "r9": ("finite", frozenset({0, 0x100}))},
+        }
+        evidence = {"diamonds": {2: {"diamond": 2, "selector": "r9",
+                                     "set_edge": 5, "unset_edge": 3}}}
+        report = CHECKER["producer_store_contract"](None, consumer, facts, ident, evidence)
+        self.assertEqual(report["producer_diamonds"][8]["diamond"], 2)
+        self.assertTrue(report["producer_diamonds"][8]["correlated"])
+
+    def test_producer_refuses_ambiguous_both_arm_write(self):
+        """A reaching const inside both arms fails the proof."""
+        consumer = consumer_of(
+            "call 0x99",
+            "if r2 != 0x0 goto +0x2",
+            "r9 = 0x0",
+            "goto +0x1",
+            "r9 = 0x100",
+            "r9 = 0x0",
+            "*(u32 *)(r7 + 0x100) = w9",
+            "exit",
+            calls={0: "x_p11_owner_start_begin"},
+        )
+        ident = ("uprobe", "synth")
+        facts = {
+            0: {"r1": ("stack", -64),
+                ("stack", -64, 8): ("pid_tgid", ident),
+                ("stack", -56, 4): ("low", ident),
+                ("stack", -52, 4): ("constant", 0)},
+            6: {"r7": ("owned", 0, 0), "r9": ("finite", frozenset({0, 0x100}))},
+        }
+        evidence = {"diamonds": {1: {"diamond": 1, "selector": "r9",
+                                     "set_edge": 4, "unset_edge": 2}}}
+        with self.assertRaisesRegex(RuntimeError, "producer join is switch-gated"):
+            CHECKER["producer_store_contract"](None, consumer, facts, ident, evidence)
+
+    def test_product_top_store_memory_half_is_load_bearing(self):
+        """A cmpxchg widening the slot refuses even after r0 recovers."""
+        consumer = consumer_of(
+            "if r2 != 0x0 goto +0x2",
+            "r0 = 0x0",
+            "goto +0x1",
+            "r0 = 0x1",
+            "*(u64 *)(r10 - 0x8) = r0",
+            "r1 = r10",
+            "r0 = cmpxchg_64(r1 - 0x8, r0, r3)",
+            "r0 = *(u64 *)(r10 - 0x8)",
+            "r0 &= 0x1",
+            "if r0 != 0x0 goto +0x1",
+            "exit",
+            "exit",
+        )
+        base = {"set_edges": {(0, 3)}, "unset_edges": {(0, 1)}}
+        facts = consumer.facts()
+        self.assertIsNone(CHECKER["_prove_diamond_product"](consumer, facts, 9, base))
+
+    def test_owned_walk_skips_untainted_listed_call(self):
+        """A listed untainted return breaks owned taint (consultation)."""
+        consumer = consumer_of(
+            "r1 = r7",
+            "call -0x1",
+            "r8 = r0",
+            "exit",
+            calls={1: "synth_reader"},
+        )
+        facts = {1: {"r1": ("owned", 42, 0)}}
+        real = CHECKER["_may_hold_owned"].__globals__
+        old = real["_CALLEE_RETURN_TAINT"]
+        real["_CALLEE_RETURN_TAINT"] = {"synth_reader": False}
+        try:
+            self.assertFalse(CHECKER["_may_hold_owned"](consumer, facts, "r8", 3, 42))
+        finally:
+            real["_CALLEE_RETURN_TAINT"] = old
+
+    def test_owned_walk_reaches_through_tainted_listed_call(self):
+        """A listed tainted return still propagates arg taint."""
+        consumer = consumer_of(
+            "r1 = r7",
+            "call -0x1",
+            "r8 = r0",
+            "exit",
+            calls={1: "synth_passthru"},
+        )
+        facts = {1: {"r1": ("owned", 42, 0)}}
+        real = CHECKER["_may_hold_owned"].__globals__
+        old = real["_CALLEE_RETURN_TAINT"]
+        real["_CALLEE_RETURN_TAINT"] = {"synth_passthru": True}
+        try:
+            self.assertTrue(CHECKER["_may_hold_owned"](consumer, facts, "r8", 3, 42))
+        finally:
+            real["_CALLEE_RETURN_TAINT"] = old
+
+    def test_owned_walk_reaches_through_unlisted_call(self):
+        """An unlisted call result still propagates arg taint."""
+        consumer = consumer_of(
+            "r1 = r7",
+            "call -0x1",
+            "r8 = r0",
+            "exit",
+            calls={1: "synth_unknown"},
+        )
+        facts = {1: {"r1": ("owned", 42, 0)}}
+        real = CHECKER["_may_hold_owned"].__globals__
+        old = real["_CALLEE_RETURN_TAINT"]
+        real["_CALLEE_RETURN_TAINT"] = {}
+        try:
+            self.assertTrue(CHECKER["_may_hold_owned"](consumer, facts, "r8", 3, 42))
+        finally:
+            real["_CALLEE_RETURN_TAINT"] = old
+
+    def test_stack_walk_skips_untainted_listed_call(self):
+        """A listed untainted return cannot address the caller frame."""
+        consumer = consumer_of(
+            "r1 = r10",
+            "call -0x1",
+            "r8 = r0",
+            "exit",
+            calls={1: "synth_reader"},
+        )
+        facts = {}
+        real = CHECKER["_may_hold_stack_ptr"].__globals__
+        old = real["_CALLEE_RETURN_TAINT"]
+        real["_CALLEE_RETURN_TAINT"] = {"synth_reader": False}
+        try:
+            self.assertFalse(CHECKER["_may_hold_stack_ptr"](consumer, facts, "r8", 3))
+        finally:
+            real["_CALLEE_RETURN_TAINT"] = old
+
+    def test_stack_walk_reaches_through_tainted_listed_call(self):
+        """A listed tainted return still propagates frame taint."""
+        consumer = consumer_of(
+            "r1 = r10",
+            "call -0x1",
+            "r8 = r0",
+            "exit",
+            calls={1: "synth_passthru"},
+        )
+        facts = {}
+        real = CHECKER["_may_hold_stack_ptr"].__globals__
+        old = real["_CALLEE_RETURN_TAINT"]
+        real["_CALLEE_RETURN_TAINT"] = {"synth_passthru": True}
+        try:
+            self.assertTrue(CHECKER["_may_hold_stack_ptr"](consumer, facts, "r8", 3))
+        finally:
+            real["_CALLEE_RETURN_TAINT"] = old
+
+    def test_owned_walk_never_consults_without_begin(self):
+        """begin=None queries recurse even through untainted returns."""
+        consumer = consumer_of(
+            "r1 = r7",
+            "call -0x1",
+            "r8 = r0",
+            "exit",
+            calls={1: "synth_reader"},
+        )
+        facts = {1: {"r1": ("owned", 42, 0)}}
+        real = CHECKER["_may_hold_owned"].__globals__
+        old = real["_CALLEE_RETURN_TAINT"]
+        real["_CALLEE_RETURN_TAINT"] = {"synth_reader": False}
+        try:
+            self.assertTrue(CHECKER["_may_hold_owned"](consumer, facts, "r8", 3, None))
+        finally:
+            real["_CALLEE_RETURN_TAINT"] = old
+
+    def test_preserve_clears_listed_reader_with_stack_arg(self):
+        """A () callee clears a present stack argument."""
+        consumer = consumer_of(
+            "*(u64 *)(r10 - 0x8) = r7",
+            "call -0x1",
+            "r9 = *(u64 *)(r10 - 0x8)",
+            "exit",
+            calls={1: "synth_reader"},
+        )
+        facts = {1: {"r1": ("stack", -0x20)}}
+        real = CHECKER["_slot_calls_preserve"].__globals__
+        old = real["_CALLEE_BOUNDS"]
+        real["_CALLEE_BOUNDS"] = {"synth_reader": ()}
+        try:
+            self.assertTrue(CHECKER["_slot_calls_preserve"](consumer, facts, -8, 0, 2))
+        finally:
+            real["_CALLEE_BOUNDS"] = old
+
+    def test_preserve_clears_disjoint_bounded_write(self):
+        """A bounded write missing the slot clears a stack argument."""
+        consumer = consumer_of(
+            "*(u64 *)(r10 - 0x8) = r7",
+            "call -0x1",
+            "r9 = *(u64 *)(r10 - 0x8)",
+            "exit",
+            calls={1: "synth_writer"},
+        )
+        facts = {1: {"r1": ("stack", -0x30)}}
+        real = CHECKER["_slot_calls_preserve"].__globals__
+        old = real["_CALLEE_BOUNDS"]
+        real["_CALLEE_BOUNDS"] = {"synth_writer": (("r1", 0, 16),)}
+        try:
+            self.assertTrue(CHECKER["_slot_calls_preserve"](consumer, facts, -8, 0, 2))
+        finally:
+            real["_CALLEE_BOUNDS"] = old
+
+    def test_preserve_refuses_overlapping_bounded_write(self):
+        """A bounded write covering the slot refuses."""
+        consumer = consumer_of(
+            "*(u64 *)(r10 - 0x8) = r7",
+            "call -0x1",
+            "r9 = *(u64 *)(r10 - 0x8)",
+            "exit",
+            calls={1: "synth_writer"},
+        )
+        facts = {1: {"r1": ("stack", -8)}}
+        real = CHECKER["_slot_calls_preserve"].__globals__
+        old = real["_CALLEE_BOUNDS"]
+        real["_CALLEE_BOUNDS"] = {"synth_writer": (("r1", 0, 16),)}
+        try:
+            self.assertFalse(CHECKER["_slot_calls_preserve"](consumer, facts, -8, 0, 2))
+        finally:
+            real["_CALLEE_BOUNDS"] = old
+
+    def test_preserve_refuses_dynamic_write_through_frame(self):
+        """A dynamic extent through a frame base refuses even when disjoint."""
+        consumer = consumer_of(
+            "*(u64 *)(r10 - 0x8) = r7",
+            "call -0x1",
+            "r9 = *(u64 *)(r10 - 0x8)",
+            "exit",
+            calls={1: "synth_dynamic"},
+        )
+        facts = {1: {"r1": ("stack", -0x30)}}
+        real = CHECKER["_slot_calls_preserve"].__globals__
+        old = real["_CALLEE_BOUNDS"]
+        real["_CALLEE_BOUNDS"] = {"synth_dynamic": (("r1", 0, None),)}
+        try:
+            self.assertFalse(CHECKER["_slot_calls_preserve"](consumer, facts, -8, 0, 2))
+        finally:
+            real["_CALLEE_BOUNDS"] = old
+
+    def test_owned_walk_sanitizes_small_masked_index(self):
+        """`&=` with a small const destroys owned pointer-ness."""
+        consumer = consumer_of(
+            "r1 = r7",
+            "r1 &= 0xff",
+            "r8 = r1",
+            "exit",
+        )
+        facts = {0: {"r7": ("owned", 42, 0)}}
+        self.assertFalse(CHECKER["_may_hold_owned"](consumer, facts, "r8", 3, 42))
+
+    def test_owned_walk_reaches_through_wide_mask(self):
+        """`&=` with a 64-bit const preserves possible owned-ness."""
+        consumer = consumer_of(
+            "r1 = r7",
+            "r1 &= 0xfffffffffff0",
+            "r8 = r1",
+            "exit",
+        )
+        facts = {0: {"r7": ("owned", 42, 0)}}
+        self.assertTrue(CHECKER["_may_hold_owned"](consumer, facts, "r8", 3, 42))
+
+    def test_owned_walk_sanitizes_descriptor_field(self):
+        """A ("field", N) fact is a scalar, never an owned row."""
+        consumer = consumer_of(
+            "r7 = *(u64 *)(r1 + 0x0)",
+            "r8 = r7",
+            "exit",
+        )
+        facts = {0: {"r1": ("descriptor", 99)}, 1: {"r7": ("field", 11)}}
+        self.assertFalse(CHECKER["_may_hold_owned"](consumer, facts, "r8", 2, 42))
+
+    def test_owned_walk_sanitizes_object_field(self):
+        """An ("object_field", ...) fact is a scalar, never owned."""
+        consumer = consumer_of(
+            "r7 = *(u64 *)(r1 + 0x0)",
+            "r8 = r7",
+            "exit",
+        )
+        facts = {0: {"r1": ("descriptor", 99)}, 1: {"r7": ("object_field", 7, 3)}}
+        self.assertFalse(CHECKER["_may_hold_owned"](consumer, facts, "r8", 2, 42))
+
+    def test_owned_walk_sanitizes_scalar_payload(self):
+        """A ("scalar", ...) fact is a scalar, never an owned row."""
+        consumer = consumer_of(
+            "r7 = *(u64 *)(r1 + 0x0)",
+            "r8 = r7",
+            "exit",
+        )
+        facts = {0: {"r1": ("descriptor", 99)}, 1: {"r7": ("scalar", 3, 32)}}
+        self.assertFalse(CHECKER["_may_hold_owned"](consumer, facts, "r8", 2, 42))
+
+    def test_owned_walk_sanitizes_precise_helper_result(self):
+        """A ("result", pc) fact is a map value, never an owned row."""
+        consumer = consumer_of(
+            "call 0x1",
+            "r8 = r0",
+            "exit",
+            calls={},
+        )
+        facts = {0: {"r1": ("owned", 42, 0)}, 1: {"r0": ("result", 0)}}
+        self.assertFalse(CHECKER["_may_hold_owned"](consumer, facts, "r8", 2, 42))
+
+    def test_stack_walk_sanitizes_descriptor_field(self):
+        """A ("field", N) fact is a scalar, never a frame pointer."""
+        consumer = consumer_of(
+            "r7 = *(u64 *)(r1 + 0x0)",
+            "r8 = r7",
+            "exit",
+        )
+        facts = {0: {"r1": ("descriptor", 99)}, 1: {"r7": ("field", 11)}}
+        self.assertFalse(CHECKER["_may_hold_stack_ptr"](consumer, facts, "r8", 2))
+
+    def test_owned_walk_sanitizes_flag_words(self):
+        """Loaded/masked flag words are scalars, never owned rows."""
+        EME = ("uprobe", "synth")
+        for fact in [("stored_flag", EME, 7), ("stored_flag_masked", 0x100, 7),
+                     ("switch_flag", EME), ("scope_flags", EME),
+                     ("scope_flags_masked", 0x200)]:
+            with self.subTest(fact=fact):
+                consumer = consumer_of(
+                    "r7 = *(u64 *)(r1 + 0x0)",
+                    "r8 = r7",
+                    "exit",
+                )
+                facts = {1: {"r7": fact}}
+                self.assertFalse(CHECKER["_may_hold_owned"](consumer, facts, "r8", 2, 42))
+
+    def test_stack_walk_sanitizes_flag_words(self):
+        """Loaded/masked flag words are scalars, never frame pointers."""
+        EME = ("uprobe", "synth")
+        for fact in [("stored_flag", EME, 7), ("stored_flag_masked", 0x100, 7),
+                     ("switch_flag", EME), ("scope_flags", EME),
+                     ("scope_flags_masked", 0x200)]:
+            with self.subTest(fact=fact):
+                consumer = consumer_of(
+                    "r7 = *(u64 *)(r1 + 0x0)",
+                    "r8 = r7",
+                    "exit",
+                )
+                facts = {1: {"r7": fact}}
+                self.assertFalse(CHECKER["_may_hold_stack_ptr"](consumer, facts, "r8", 2))
+
+    def test_slot_content_ignores_unreaching_store(self):
+        """A store past the load cannot poison the slot read."""
+        consumer = consumer_of(
+            "r8 = *(u64 *)(r10 - 0x8)",
+            "goto +0x1",
+            "*(u64 *)(r10 - 0x8) = r7",
+            "r8 = r8",
+            "exit",
+        )
+        facts = {2: {"r7": ("owned", 42, 0)}}
+        self.assertFalse(CHECKER["_may_hold_owned"](consumer, facts, "r8", 4, 42))
+
+    def test_slot_content_keeps_reaching_store(self):
+        """A store reaching the load still poisons the slot read."""
+        consumer = consumer_of(
+            "*(u64 *)(r10 - 0x8) = r7",
+            "r8 = *(u64 *)(r10 - 0x8)",
+            "exit",
+        )
+        facts = {0: {"r7": ("owned", 42, 0)}}
+        self.assertTrue(CHECKER["_may_hold_owned"](consumer, facts, "r8", 2, 42))
+
+    def test_slot_content_ignores_unreaching_unknown_write(self):
+        """An unresolvable write past the load cannot poison the slot."""
+        consumer = consumer_of(
+            "r8 = *(u64 *)(r10 - 0x8)",
+            "goto +0x1",
+            "*(u64 *)(r7 + r1) = r2",
+            "exit",
+        )
+        self.assertFalse(CHECKER["_may_hold_owned"](consumer, {}, "r8", 3, 42))
+
+    def test_slot_content_ignores_clean_valued_unknown_base(self):
+        """An unknown-base store of a clean value does not poison."""
+        consumer = consumer_of(
+            "r7 = r10",
+            "r7 += r1",
+            "*(u64 *)(r7 + 0x0) = r2",
+            "r8 = *(u64 *)(r10 - 0x8)",
+            "exit",
+        )
+        facts = {2: {"r2": ("constant", 5)}}
+        self.assertFalse(CHECKER["_may_hold_owned"](consumer, facts, "r8", 4, 42))
+
+    def test_slot_content_keeps_tainted_valued_unknown_base(self):
+        """An unknown-base store of a tainted value still poisons."""
+        consumer = consumer_of(
+            "r7 = r10",
+            "r7 += r1",
+            "*(u64 *)(r7 + 0x0) = r2",
+            "r8 = *(u64 *)(r10 - 0x8)",
+            "exit",
+        )
+        facts = {2: {"r2": ("owned", 42, 0)}}
+        self.assertTrue(CHECKER["_may_hold_owned"](consumer, facts, "r8", 4, 42))
+
+    def test_preserve_clears_dynamic_write_off_frame(self):
+        """A dynamic extent through non-frame memory clears."""
+        consumer = consumer_of(
+            "*(u64 *)(r10 - 0x8) = r7",
+            "call -0x1",
+            "r9 = *(u64 *)(r10 - 0x8)",
+            "exit",
+            calls={1: "synth_dynamic"},
+        )
+        facts = {1: {"r1": ("owned", 42, 0)}}
+        real = CHECKER["_slot_calls_preserve"].__globals__
+        old = real["_CALLEE_BOUNDS"]
+        real["_CALLEE_BOUNDS"] = {"synth_dynamic": (("r1", 0, None),)}
+        try:
+            self.assertTrue(CHECKER["_slot_calls_preserve"](consumer, facts, -8, 0, 2))
+        finally:
+            real["_CALLEE_BOUNDS"] = old
 
 
 if __name__ == "__main__":

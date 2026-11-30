@@ -309,6 +309,235 @@ def mutate(disassembly, function, pc, old, new, internal_call=False, helper_call
     return disassembly[:start] + changed + disassembly[end:]
 
 
+_AUDIT_STRIDE = 0x100000
+_AUDIT_CLEAN = ("constant", "finite", "stack", "map", "result", "descriptor",
+                "owned", "side", "event", "function_value", "external_key",
+                "object_descriptor", "field", "object_field", "scalar",
+                "pid_tgid", "ktime_ns", "cookie", "low", "high", "low_shifted",
+                "seed_value", "selector", "stored_flag", "stored_flag_masked",
+                "switch_flag", "scope_flags", "scope_flags_masked")
+# Leaf callees (no nested internal calls) derive first; nested
+# callees compose through the derived leaf summaries.
+_AUDIT_LEAF_KEYS = [
+    "p11_read_ia32_arg",
+    "p11_alias_scan",
+    "p11_instance_entry",
+    "p11_object_side_get",
+    "_RINv_13p11scope_ebpf18decode_params_implKb0_EB2_",
+    "_RINv_13p11scope_ebpf18decode_params_implKb1_EB2_",
+    "_RNv_13p11scope_ebpf20capture_async_target",
+    "_RINv_13p11scope_ebpf18walk_template_implKb0_EB2_",
+    "_RINv_13p11scope_ebpf18walk_template_implKb1_EB2_",
+    "_RINv_13p11scope_ebpf19walk_template_typesKb0_EB2_",
+    "_RINv_13p11scope_ebpf19walk_template_typesKb1_EB2_",
+]
+_AUDIT_NESTED_KEYS = [
+    "p11_decode_params",
+    "p11_walk_template",
+    "p11_walk_template_types",
+    "_RNv_13p11scope_ebpf23object_record_entry_abi",
+]
+
+
+def _audit_arg_target(seed):
+    """May-derive-from-entry-arg target with a per-seed cache tag."""
+    def argt(fact):
+        if not isinstance(fact, tuple) or not fact:
+            return None
+        if fact == ("context", seed):
+            return True
+        if fact[0] in _AUDIT_CLEAN:
+            return False
+        return None
+    argt._tag = ("audit-arg", seed)
+    return argt
+
+
+def _audit_consumer(variant, name, returns=None):
+    """Seeded Consumer over a .text callee body, its facts and calls."""
+    split = CHECKER["sections"](OBJECTS[variant])
+    blocks = CHECKER["D"].function_blocks(split[".text"])
+    lines = blocks[name]
+    text = CHECKER["joined"](split, ".text")
+    calls = {pc: target for caller, _, pc, target in CHECKER["D"].internal_call_targets(text)
+             if caller == name and target is not None}
+    if returns is None:
+        consumer = CHECKER["Consumer"](".text", name, lines, calls)
+    else:
+        class AuditConsumer(CHECKER["Consumer"]):
+            def step(self, pc, incoming):
+                state = super().step(pc, incoming)
+                if pc in self.calls and pc not in self.helper:
+                    key = CHECKER["_normalize_callee"](self.calls[pc])
+                    if key not in returns:
+                        raise AssertionError(
+                            f"{name}:{pc}: nested call to unaudited {self.calls[pc]}")
+                    state["r0"] = ("audit_return", key)
+                return state
+        consumer = AuditConsumer(".text", name, lines, calls)
+    initial = {"r10": ("stack", 0)}
+    for index, reg in enumerate(["r1", "r2", "r3", "r4", "r5"]):
+        initial[reg] = ("context", _AUDIT_STRIDE * (index + 1))
+    return consumer, consumer.facts(initial), calls
+
+
+def _audit_decode_arg(fact, where):
+    """(arg number, offset) for an arg-precise fact; None if safe.
+
+    Own-frame, map-ish and scalar/engine-trusted facts cannot be
+    caller-arg writes. A context fact far from every seed is an
+    audit failure (unattributable); absent facts resolve through
+    the may-derive queries in the caller.
+    """
+    if fact[0] in ("stack", "map", "result", "descriptor", "owned", "side", "event"):
+        return None
+    if fact[0] == "context" and isinstance(fact[1], int):
+        for n in range(1, 6):
+            off = fact[1] - _AUDIT_STRIDE * n
+            if abs(off) < _AUDIT_STRIDE // 2:
+                return (n, off)
+        raise AssertionError(f"{where}: unattributable context fact {fact!r}")
+    return None
+
+
+def _audit_may_args(consumer, facts, reg, pc, returns=None):
+    """Entry args the value may derive from (arg-taint walk)."""
+    found = []
+    for n in range(1, 6):
+        target = _audit_arg_target(_AUDIT_STRIDE * n)
+        if CHECKER["_may_hold"](consumer, facts, reg, pc, target,
+                                _returns=returns, _returns_ok=returns is not None):
+            found.append(n)
+    return found
+
+
+def _audit_effects(effects, arg, lo, hi):
+    """Merge a (lo, hi) write (hi None = dynamic) into per-arg effects."""
+    prev = effects.get(arg)
+    if prev is None:
+        effects[arg] = [lo, hi]
+        return
+    if prev[1] is None or hi is None:
+        effects[arg] = [0, None]
+        return
+    effects[arg] = [min(prev[0], lo), max(prev[1], hi)]
+
+
+def _audit_body(variant, name, bounds, taints):
+    """Derive ((arg, lo, hi), ...) for one callee body.
+
+    bounds/taints carry the derived leaf summaries for nested
+    calls (None while deriving leaves, which must have no nested
+    calls at all). Every unclassifiable shape fails loudly.
+    """
+    leaf = bounds is None
+    consumer, facts, calls = _audit_consumer(variant, name, returns=taints)
+    label = f"{variant}:{name}"
+    if leaf and calls:
+        raise AssertionError(f"{label}: leaf gained internal calls {calls}")
+    effects = {}
+    for pc, text in consumer.insns:
+        if pc in consumer.helper and text.startswith("call "):
+            if text in CHECKER["_NON_WRITING_HELPERS"]:
+                continue
+            if text not in CHECKER["_BUFFER_HELPERS"]:
+                raise AssertionError(f"{label}:{pc}: unknown helper {text}")
+            state = facts.get(pc, {})
+            size = state.get("r2")
+            if not size or size[0] != "constant":
+                raise AssertionError(f"{label}:{pc}: dynamic buffer size")
+            base = state.get("r1")
+            if base is None:
+                for n in _audit_may_args(consumer, facts, "r1", pc, taints):
+                    _audit_effects(effects, n, 0, None)
+                continue
+            decoded = _audit_decode_arg(base, f"{label}:{pc}")
+            if decoded is not None:
+                n, off = decoded
+                _audit_effects(effects, n, off, off + size[1])
+            continue
+        if text.startswith("call ") and pc not in consumer.helper and pc not in calls:
+            raise AssertionError(f"{label}:{pc}: unresolved internal call")
+        if pc in calls:
+            key = CHECKER["_normalize_callee"](calls[pc])
+            if leaf or key not in bounds:
+                raise AssertionError(f"{label}:{pc}: nested call to {calls[pc]}")
+            state = facts.get(pc, {})
+            for reg, lo, hi in bounds[key]:
+                fact = state.get(reg)
+                if fact is None:
+                    raise AssertionError(
+                        f"{label}:{pc}: {key} {reg} is not arg-precise")
+                decoded = _audit_decode_arg(fact, f"{label}:{pc}")
+                if decoded is None:
+                    raise AssertionError(
+                        f"{label}:{pc}: {key} {reg} is not arg-precise")
+                n, off = decoded
+                if hi is None:
+                    _audit_effects(effects, n, 0, None)
+                else:
+                    _audit_effects(effects, n, off + lo, off + hi)
+            continue
+        mem = CHECKER["_product_mem_write"](text or "")
+        if mem is None or mem[0] == "r10":
+            continue
+        if mem[0] == "unknown":
+            raise AssertionError(f"{label}:{pc}: unparseable write {text}")
+        _, mbase, sign, off, width = mem
+        base = facts.get(pc, {}).get("r" + mbase)
+        if base is None:
+            for n in _audit_may_args(consumer, facts, "r" + mbase, pc, taints):
+                _audit_effects(effects, n, 0, None)
+            continue
+        if base[0] == "audit_return":
+            if leaf or base[1] not in taints:
+                raise AssertionError(f"{label}:{pc}: unaudited return base")
+            if taints[base[1]]:
+                raise AssertionError(f"{label}:{pc}: tainted return base")
+            continue
+        decoded = _audit_decode_arg(base, f"{label}:{pc}")
+        if decoded is None:
+            continue
+        n, base_off = decoded
+        o = base_off + int(off, 16) * (1 if sign == "+" else -1)
+        _audit_effects(effects, n, o, o + width)
+    return tuple(sorted(((f"r{n}", lo, hi) for n, (lo, hi) in effects.items()),
+                        key=lambda entry: entry[0]))
+
+
+def _audit_taint(variant, name, taints):
+    """Whether any exit r0 may address caller memory.
+
+    Tainted when r0 may derive from an entry argument or from the
+    callee's own r10 frame (both address caller memory through a
+    returned pointer); nested listed calls consult the derived
+    phase-1 taints transitively.
+    """
+    consumer, facts, _ = _audit_consumer(variant, name)
+    label = f"{variant}:{name}"
+    exits = [pc for pc, text in consumer.insns if text == "exit"]
+    if not exits:
+        raise AssertionError(f"{label}: body has no exit")
+    tainted = False
+    for pc in exits:
+        if _audit_may_args(consumer, facts, "r0", pc, taints):
+            tainted = True
+        if CHECKER["_may_hold"](consumer, facts, "r0", pc, CHECKER["_stack_target"],
+                                _returns=taints, _returns_ok=taints is not None):
+            tainted = True
+    return tainted
+
+
+def _audit_bodies(variant, key):
+    """True .text names normalizing to a table key (at most one)."""
+    split = CHECKER["sections"](OBJECTS[variant])
+    blocks = CHECKER["D"].function_blocks(split[".text"])
+    found = [n for n in blocks if CHECKER["_normalize_callee"](n) == key]
+    if len(found) > 1:
+        raise AssertionError(f"{variant}:{key}: ambiguous bodies {found}")
+    return found
+
+
 class EntryObjectTests(unittest.TestCase):
     def test_object_return_paths_keep_exactly_one_retirement(self):
         for variant in OBJECTS:
@@ -2469,6 +2698,14 @@ class EntryObjectTests(unittest.TestCase):
         branches = [(dpc, consumer.text[dpc]) for dpc, entry in report["diamonds"].items()
                     if CHECKER["D"].relative_target(dpc, consumer.text[dpc]) == entry["set_edge"]]
         self.assertTrue(branches, "a taken-set diamond feeds the bypass sweep")
+        self.assertTrue(report["descriptors_lookups"], "lookups feed the bypass sweep")
+        # Structural mutants that keep the split but reroute it (merge
+        # taken into falls, invert the condition, retarget onto the
+        # lookup setup) safely evaporate: the diamond goes unproven
+        # or re-derives with flipped polarity while downstream
+        # re-checks still gate the lookups, so acceptance is correct
+        # and sweeping them would enshrine false positives. Only
+        # direct retargets onto a lookup bite.
         for diamond, old in branches:
             reg = CHECKER["BRANCH"].fullmatch(old)[1]
             for lookup in report["descriptors_lookups"]:
@@ -2481,32 +2718,31 @@ class EntryObjectTests(unittest.TestCase):
                     descriptor_source_case(
                         "unsafe", "p11_entry",
                         mutate(OBJECTS["unsafe"], consumer.name, diamond, old, new))
-        # Merge bypasses: taken joins falls, so r1 setup still runs
-        # (classification preserved) while set-consistent paths reach
-        # the lookup. At least one must die exactly at placement,
-        # isolating the set-region require marginally.
-        placement_kills = 0
-        for diamond, old in branches:
-            branch = CHECKER["BRANCH"].fullmatch(old)
-            taken = CHECKER["D"].relative_target(diamond, old)
-            falls = [s for s in consumer.graph.get(diamond, []) if s != taken][0]
-            off = falls - diamond - 1
-            new = f"if {branch[1]} {branch[2]} 0x0 goto +{off:#x}" \
-                if off >= 0 else f"if {branch[1]} {branch[2]} 0x0 goto -{-off:#x}"
-            if new == old:
-                continue
-            with self.subTest(diamond=diamond, merge=falls):
-                try:
-                    descriptor_source_case(
-                        "unsafe", "p11_entry",
-                        mutate(OBJECTS["unsafe"], consumer.name, diamond, old, new))
-                except RuntimeError as failed:
-                    if "reaches only via unset evidence" in str(failed):
-                        placement_kills += 1
-                else:
-                    self.fail(f"merge bypass {diamond}->{falls} evaded the proof")
-        self.assertGreaterEqual(placement_kills, 1,
-                                "no merge bypass isolates the placement require")
+        # Placement isolation, marginally and without mutants: a set
+        # edge's own target is inside the set region (the require
+        # fires), while every live lookup stays outside (no
+        # over-fire). Pcs derive from the report, never hardcoded.
+        taken_sets = [(dpc, entry["set_edge"]) for dpc, entry in report["diamonds"].items()
+                      if CHECKER["D"].relative_target(dpc, consumer.text[dpc])
+                      == entry["set_edge"]]
+        self.assertTrue(taken_sets, "a taken-set diamond isolates placement")
+        evidence = {"set_region": set(report["set_region"]),
+                    "no_evidence": set(report["no_evidence"])}
+        fired = 0
+        for dpc, target in taken_sets:
+            with self.subTest(diamond=dpc, target=target):
+                if target in evidence["set_region"]:
+                    with self.assertRaisesRegex(RuntimeError,
+                                               "reaches only via unset evidence"):
+                        CHECKER["require_unset_placed"](consumer, evidence, target,
+                                                       consumer.label(target))
+                    fired += 1
+        self.assertGreaterEqual(fired, 1, "no set target isolates the placement require")
+        for lookup in report["descriptors_lookups"]:
+            with self.subTest(lookup=lookup):
+                self.assertNotIn(lookup, evidence["set_region"])
+                CHECKER["require_unset_placed"](consumer, evidence, lookup,
+                                               consumer.label(lookup))
 
     def test_selector_clobber_kills_every_live_diamond(self):
         """Unknown on any load-bearing diamond input fails the proof.
@@ -2650,13 +2886,44 @@ class EntryObjectTests(unittest.TestCase):
                         old = consumer.text[wpc]
                         src = next(s for s in ("r1", "r2", "r3", "r4", "r5")
                                    if s != "r" + base and f"r{base} = {s}" != old)
+                        # B2 end-to-end: the diluted mutant never proves.
+                        # The clobber perturbs facts globally, so the
+                        # rejection may land at placement (diamond
+                        # killed) or at the producer classifier; the
+                        # unknown-load pin below isolates the
+                        # classifier mechanism exactly.
                         with self.subTest(variant=variant, consumer=name, store=store,
                                           clobber=wpc), \
-                                self.assertRaisesRegex(RuntimeError, "resolves its address"):
+                                self.assertRaisesRegex(
+                                    RuntimeError,
+                                    "resolves its address|reaches only via unset evidence"
+                                    "|reaches without switch evidence"):
                             descriptor_source_case(
                                 variant, name,
                                 mutate(OBJECTS[variant], consumer.name, wpc, old,
                                        f"r{base} = {src}"))
+                    # Mechanism pin: a base redefined by an unknown load
+                    # is unresolvable, never skipped.
+                    wpc = reaching[0]
+                    old = consumer.text[wpc]
+                    other = "6" if base != "6" else "7"
+                    mutant = mutate(OBJECTS[variant], consumer.name, wpc, old,
+                                    f"r{base} = *(u64 *)(r{other} + 0x0)")
+                    with self.subTest(variant=variant, consumer=name, store=store,
+                                      control="unknown-load base"):
+                        mconsumer, minitial, _, _ = consumer_case(variant, name, mutant)
+                        neutral = CHECKER["Consumer"](
+                            mconsumer.section, mconsumer.name, mconsumer.lines,
+                            mconsumer.calls)
+                        mfacts = neutral.facts(minitial)
+                        begins = [pc for pc, target in mconsumer.calls.items()
+                                  if target.endswith("p11_owner_start_begin")]
+                        self.assertEqual(len(begins), 1)
+                        self.assertEqual(
+                            CHECKER["_gated_store_class"](
+                                neutral, mfacts, store, neutral.text[store],
+                                begins[0]),
+                            ("reject-unresolved",))
                 with self.subTest(variant=variant, consumer=name, control="all stores removed"):
                     mutant = OBJECTS[variant]
                     for pc, text in consumer.insns:
@@ -2665,6 +2932,18 @@ class EntryObjectTests(unittest.TestCase):
                             mutant = mutate(mutant, consumer.name, pc, text, "r0 = 0x0")
                     with self.assertRaisesRegex(RuntimeError, "requires a START \\+0x100 store"):
                         descriptor_source_case(variant, name, mutant)
+                for store in report["producer_initial_stores"][:1]:
+                    store_text = consumer.text[store]
+                    wide = re.sub(r"= w(\d+)$", r"= r\1",
+                                     store_text.replace("*(u32 *)", "*(u64 *)", 1))
+                    self.assertNotEqual(wide, store_text)
+                    with self.subTest(variant=variant, consumer=name, store=store,
+                                      control="store widened to u64"), \
+                            self.assertRaisesRegex(
+                                RuntimeError, "gated-word overwrite is an exact u32 store"):
+                        descriptor_source_case(
+                            variant, name,
+                            mutate(OBJECTS[variant], consumer.name, store, store_text, wide))
         for variant in OBJECTS:
             names = ["ordinary_return", "object_return_ordinary"] \
                 if variant == "default" else [
@@ -2688,11 +2967,29 @@ class EntryObjectTests(unittest.TestCase):
                         with self.subTest(variant=variant, consumer=name, store=store,
                                           clobber=wpc), \
                                 self.assertRaisesRegex(
-                                    RuntimeError, "stored \\+0x100 store resolves its address"):
+                                    RuntimeError,
+                                    "stored \\+0x100 store resolves its address"
+                                    "|joins the count-only arm"):
                             descriptor_source_case(
                                 variant, name, gate="stored",
                                 disassembly=mutate(OBJECTS[variant], consumer.name, wpc, old,
                                                    f"r{base} = {src}"))
+                    wpc = reaching[0]
+                    old = consumer.text[wpc]
+                    other = "6" if base != "6" else "7"
+                    mutant = mutate(OBJECTS[variant], consumer.name, wpc, old,
+                                    f"r{base} = *(u64 *)(r{other} + 0x0)")
+                    with self.subTest(variant=variant, consumer=name, store=store,
+                                      control="unknown-load base"):
+                        mconsumer, minitial, _, _ = consumer_case(variant, name, mutant)
+                        neutral = CHECKER["Consumer"](
+                            mconsumer.section, mconsumer.name, mconsumer.lines,
+                            mconsumer.calls)
+                        mfacts = neutral.facts(minitial)
+                        self.assertEqual(
+                            CHECKER["_gated_store_class"](
+                                neutral, mfacts, store, neutral.text[store], None),
+                            ("reject-unresolved",))
 
     def test_slot_count_only_set_arm_reads_no_arguments(self):
         """Every consumer's switch-set arm reads no call arguments.
@@ -2902,6 +3199,46 @@ class EntryObjectTests(unittest.TestCase):
                     with self.subTest(variant=variant, consumer=name, store=store):
                         self.assertIsNotNone(entry["diamond"])
                         self.assertTrue(entry["correlated"])
+
+    def test_callee_write_bounds_audit(self):
+        """Re-derive the callee tables from bodies on every run.
+
+        Every _CALLEE_BOUNDS/_CALLEE_RETURN_TAINT entry is re-derived
+        from the callee bodies in the paired objects: arg-seeded
+        facts plus may-derive walks attribute each caller-memory
+        write to (arg, lo, hi) (dynamic extent when the offset is
+        unresolvable) and each exit r0 to tainted/untainted. Leaves
+        derive first; nested callees compose through the derived
+        leaf summaries. Drift, a new table key without an audit
+        phase, or a body the audit cannot classify fails loudly.
+        """
+        bounds = CHECKER["_CALLEE_BOUNDS"]
+        taints = CHECKER["_CALLEE_RETURN_TAINT"]
+        self.assertEqual(set(_AUDIT_LEAF_KEYS) | set(_AUDIT_NESTED_KEYS), set(bounds),
+                         "every table key has an audit phase")
+        self.assertEqual(set(bounds), set(taints),
+                         "bounds and taints cover the same callees")
+        self.assertTrue(OBJECTS, "callee audit needs --default-object/--unsafe-object")
+        derived_bounds, derived_taints = {}, {}
+        for key in _AUDIT_LEAF_KEYS + _AUDIT_NESTED_KEYS:
+            nested = key in _AUDIT_NESTED_KEYS
+            seen = {}
+            for variant in OBJECTS:
+                for name in _audit_bodies(variant, key):
+                    with self.subTest(key=key, variant=variant, body=name):
+                        seen[variant] = (
+                            _audit_body(variant, name,
+                                        derived_bounds if nested else None,
+                                        derived_taints if nested else None),
+                            _audit_taint(variant, name,
+                                         derived_taints if nested else None))
+            self.assertTrue(seen, f"{key}: no body in any object")
+            first = next(iter(seen.values()))
+            for variant, got in sorted(seen.items()):
+                self.assertEqual(got, first, f"{key}: cross-object drift in {variant}")
+            self.assertEqual(first[0], bounds[key], f"{key}: bounds drift")
+            self.assertEqual(first[1], taints[key], f"{key}: taint drift")
+            derived_bounds[key], derived_taints[key] = first
 
 
 

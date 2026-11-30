@@ -3521,17 +3521,17 @@ def producer_store_contract(prog, consumer, facts, identity, evidence):
     key_base = owner_key_shape_contract(facts, begin, identity, consumer.label(begin))
     stores = []
     for pc, text in consumer.insns:
+        # Unknown-poisonous store classification: every memory write
+        # that may hit the gated word must be an exact u32 store
+        # (checked below); wide/narrow/partial overlaps, atomics and
+        # unresolvable bases refuse instead of evading silently.
         match = STORE.fullmatch(text)
-        if not match or match[1] != "32":
-            continue
-        if match[3] == "+" and match[4] == "100":
-            # Unknown-poisonous store classification (B2 bypass-path):
-            # a +0x100 store whose address does not resolve might be
-            # the gated word with a diluted base; dropping it would
-            # evade the RMW/initial checks below.
-            require(address(facts.get(pc, {}), match[2], match[3], match[4]) is not None,
-                    consumer.label(pc) + ": producer +0x100 store resolves its address")
-        if address(facts.get(pc, {}), match[2], match[3], match[4]) == ("owned", begin, 0x100):
+        verdict = _gated_store_class(consumer, facts, pc, text, begin)
+        if verdict == ("reject-unresolved",):
+            require(False, consumer.label(pc) + ": producer +0x100 store resolves its address")
+        if verdict == ("reject-shape",):
+            require(False, consumer.label(pc) + ": producer gated-word overwrite is an exact u32 store")
+        if verdict == ("exact",):
             stores.append((pc, match[5]))
     require(stores, label + ": producer requires a START +0x100 store")
     initial, rmw, diamonds = [], [], {}
@@ -3586,8 +3586,17 @@ def producer_store_contract(prog, consumer, facts, identity, evidence):
                 elif in_fall and not in_taken:
                     arm_fall.append(int(const[1], 16) & 0xffffffff)
                 elif wpc in reach_taken and wpc in reach_fall:
+                    # Ambiguous: defined inside both arms.
                     usable = False
                     break
+                elif store_pc in _creach(consumer, [wpc], blocked={dpc}):
+                    # Diamond-bypassing: reaches the store without
+                    # passing dpc, so the diamond does not gate it.
+                    usable = False
+                    break
+                # Pre-diamond definition: every path to the store
+                # passes dpc, so the joined pre-value below covers
+                # it (a conflicting value kills pre and fails).
             if not usable or len(arm_taken) > 1 or len(arm_fall) > 1:
                 continue
             incoming = facts.get(dpc, {}).get(rv)
@@ -3793,13 +3802,432 @@ def evidence_regions(graph, entry, set_edges, unset_edges):
     return seen_set, seen_clean
 
 
+# Helpers that never write caller stack memory (IDs from kernel UAPI
+# include/uapi/linux/bpf.h): lookups read keys and return pointers or
+# scalars, clocks/cookies/ids return scalars, tail_call jumps,
+# ringbuf writes maps, task queries return kernel pointers.
+_NON_WRITING_HELPERS = frozenset({
+    "call 0x1",  # map_lookup_elem
+    "call 0x2",  # map_update_elem
+    "call 0x2e",  # get_socket_cookie
+    "call 0x3",  # map_delete_elem
+    "call 0x5",  # ktime_get_ns
+    "call 0x50",  # get_current_cgroup_id
+    "call 0x78",  # get_ns_current_pid_tgid
+    "call 0x82",  # ringbuf_output
+    "call 0x83",  # ringbuf_reserve
+    "call 0x84",  # ringbuf_submit
+    "call 0x85",  # ringbuf_discard
+    "call 0x9c",  # task_storage_get
+    "call 0x9e",  # get_current_task_btf
+    "call 0xae",  # get_attach_cookie
+    "call 0xc",  # tail_call
+    "call 0xe",  # get_current_pid_tgid
+})
+
+# Helpers writing a caller buffer: dst r1 of r2 bytes (legacy,
+# user and kernel probe-read twins share the shape).
+_BUFFER_HELPERS = frozenset({"call 0x4", "call 0x70", "call 0x71", "call 0x72", "call 0x73"})
+
+# Internal callees with caller-memory write effects bounded by
+# audited bodies: normalized name -> ((arg reg, lo, hi), ...) with
+# half-open byte ranges relative to the argument value; () means
+# an audited pure reader of caller memory (own spills and map
+# writes only). hi None means a dynamic extent (caller-bounded
+# index): the argument must resolve to non-frame memory, since a
+# non-frame base plus any offset stays outside the frame while a
+# frame base plus a dynamic offset is unboundable. Anything
+# unlisted refuses. Bounds are re-derived from bodies by the
+# callee audit test on every run; drift or a new target fails
+# loudly instead of silently assuming.
+_CALLEE_BOUNDS = {
+    "p11_read_ia32_arg": (),
+    "p11_alias_scan": (),
+    "p11_instance_entry": (),
+    "p11_object_side_get": (),
+    "_RNv_13p11scope_ebpf23object_record_entry_abi": (),
+    "p11_decode_params": (("r4", 0, 24),),
+    "_RINv_13p11scope_ebpf18decode_params_implKb0_EB2_": (("r3", 0, 24),),
+    "_RINv_13p11scope_ebpf18decode_params_implKb1_EB2_": (("r3", 0, 24),),
+    "_RNv_13p11scope_ebpf20capture_async_target": (("r2", 0x100, 0x108),),
+    "p11_walk_template": (("r4", 0, None),),
+    "_RINv_13p11scope_ebpf18walk_template_implKb0_EB2_": (("r3", 0, None),),
+    "_RINv_13p11scope_ebpf18walk_template_implKb1_EB2_": (("r3", 0, None),),
+    "p11_walk_template_types": (("r4", 0, None),),
+    "_RINv_13p11scope_ebpf19walk_template_typesKb0_EB2_": (("r3", 0, None),),
+    "_RINv_13p11scope_ebpf19walk_template_typesKb1_EB2_": (("r3", 0, None),),
+}
+
+# Audited return taint per listed callee: normalized name -> whether
+# the exit r0 may address caller memory (derive from an entry
+# argument or from the callee's own r10 frame). Both walks consult
+# this: an untainted return is fresh (a distinct call-site row
+# under the engine's row model, never the queried begin row and
+# never the caller's frame), so taint does not propagate through
+# the call. Tainted or unlisted returns recurse into the pre-call
+# arguments. Re-derived by the callee audit test alongside
+# _CALLEE_BOUNDS.
+_CALLEE_RETURN_TAINT = {
+    "p11_read_ia32_arg": False,
+    "p11_alias_scan": False,
+    "p11_instance_entry": False,
+    "p11_object_side_get": False,
+    "_RNv_13p11scope_ebpf23object_record_entry_abi": False,
+    "p11_decode_params": False,
+    "_RINv_13p11scope_ebpf18decode_params_implKb0_EB2_": False,
+    "_RINv_13p11scope_ebpf18decode_params_implKb1_EB2_": False,
+    "_RNv_13p11scope_ebpf20capture_async_target": False,
+    "p11_walk_template": False,
+    "_RINv_13p11scope_ebpf18walk_template_implKb0_EB2_": False,
+    "_RINv_13p11scope_ebpf18walk_template_implKb1_EB2_": False,
+    "p11_walk_template_types": False,
+    "_RINv_13p11scope_ebpf19walk_template_typesKb0_EB2_": False,
+    "_RINv_13p11scope_ebpf19walk_template_typesKb1_EB2_": False,
+}
+
+
+def _normalize_callee(target):
+    """Strip the v0 crate hash so both objects key identically."""
+    return re.sub(r"^_(RINv|RNv)[A-Za-z0-9]+_(\d)", r"_\1_\2", target)
+
+
+def _product_mem_write(text):
+    """Memory-write target of one instruction, if any.
+
+    None for non-writes (register ops, loads, control, calls);
+    ("r10",) for a direct r10 store (precise syntactic path);
+    ("resolve", base, sign, offset, width) for any other parsed
+    memory write (non-r10 store, lock/atomic, cmpxchg/xchg);
+    ("unknown",) for memory-shaped text that does not parse.
+    """
+    if LOAD.fullmatch(text):
+        return None
+    store = STORE.fullmatch(text)
+    if store:
+        if store[2] == "10":
+            return ("r10",)
+        return ("resolve", store[2], store[3], store[4], int(store[1]) // 8)
+    lock = ATOMIC_POINTER.search(text)
+    if lock and text.lstrip().startswith("lock "):
+        return ("resolve", lock[2], lock[3], lock[4], int(lock[1]) // 8)
+    exchange = EXCHANGE_POINTER.search(text)
+    if exchange:
+        return ("resolve", exchange[2], exchange[3], exchange[4],
+                int(exchange[1]) // 8)
+    fetch = re.search(r"atomic_(?:fetch_)?\w*\(\(u(32|64) \*\)\(r(\d+) ([+-]) 0x([0-9a-f]+)\)",
+                      text)
+    if fetch:
+        return ("resolve", fetch[2], fetch[3], fetch[4], int(fetch[1]) // 8)
+    if "*(" in text or "atomic" in text or "xadd" in text or "xchg" in text:
+        return ("unknown",)
+    return None
+
+
+def _may_hold(consumer, facts, ref, pc, is_target, _seen=None, _returns=None,
+              _returns_ok=False):
+    """Whether reg may hold a target pointer at pc.
+
+    Taint analysis with r10 copies and present target facts as
+    sources: is_target(fact) decides present facts: True (tainted),
+    False (clean) or None (undecided: search reaching definitions
+    as if absent). r10 counts as ("stack", 0). Constants, helper
+    results and uninitialized entry values are clean (ABI scalars,
+    map pointers, other frames, or uninitialized stack the
+    verifier forbids dereferencing); plain moves and ALU recurse
+    into the source value; internal calls recurse into every
+    pre-call argument (callees cannot manufacture this frame's
+    pointers: the kernel verifier tags stack pointers per frame
+    and confines r10 arithmetic to the callee's own frame, so only
+    passed pointers carry over), except listed callees with an
+    audited untainted return when _returns_ok consults the return
+    table (a fresh return is a distinct call-site row under the
+    engine's row model, never the queried begin row);
+    loads recurse into the spilled slot's reaching stores. Revisits
+    cut cycles: circulating values are seeded by the analyzed
+    non-cyclic entries and uninitialized reads, so a revisit adds
+    no new taint. ALU recurses into both inputs: either may carry
+    the pointer. Results memoize per consumer, bounded by its
+    lifetime like the reachability cache; the facts identity is
+    rechecked on every hit so a reused id can never serve a stale
+    answer. Memoized answers also assume the consulted return
+    table: never mutate the table under a live consumer (tests use
+    a fresh consumer per table). A state budget caps each top-level
+    query; exhaustion fails closed.
+    """
+    tag = getattr(is_target, "_tag", is_target.__name__)
+    if _seen is None:
+        cache = consumer.__dict__.setdefault("_may_hold_cache", {})
+        hit = cache.get((ref, pc, tag))
+        if hit is not None and hit[0] is facts:
+            return hit[1]
+        answer = _may_hold(consumer, facts, ref, pc, is_target,
+                            _seen={"__budget__": 4000}, _returns=_returns,
+                            _returns_ok=_returns_ok)
+        cache[(ref, pc, tag)] = (facts, answer)
+        return answer
+    seen = _seen
+
+    def visit(r, p):
+        # Cycle cuts namespace by query target: same-target revisits
+        # add no new taint, while other targets' keys stay invisible
+        # (sharing them would conflate answers across questions).
+        key = ("reg", tag, r, p)
+        if key in seen:
+            return False
+        if seen["__budget__"] <= 0:
+            return True
+        seen["__budget__"] -= 1
+        seen[key] = True
+        fact = ("stack", 0) if r == "r10" else facts.get(p, {}).get(r)
+        if fact is not None:
+            decision = is_target(fact)
+            if decision is not None:
+                return decision
+        digits = r[1:]
+        writes = [wpc for wpc, wtext in consumer.insns
+                  if _writes_reg(wtext, digits)
+                  or (int(digits) <= 5 and wtext.startswith("call "))]
+        for wpc in writes:
+            if wpc == p:
+                continue
+            mid = [s for s in consumer.graph.get(wpc, []) if s != wpc]
+            if p not in _creach(consumer, mid, blocked=set(writes) - {wpc, p}):
+                continue
+            wtext = consumer.text[wpc]
+            if wtext.startswith("call "):
+                if wpc in consumer.helper:
+                    continue
+                if _returns_ok and _returns is not None \
+                        and _returns.get(_normalize_callee(consumer.calls.get(wpc, ""))) is False:
+                    continue
+                for arg in ("r1", "r2", "r3", "r4", "r5"):
+                    if visit(arg, wpc):
+                        return True
+                continue
+            if re.fullmatch(r"[rw]\d+ = -?0x[0-9a-f]+( ll)?", wtext):
+                continue
+            narrow = re.fullmatch(r"[rw]\d+ &= (-?0x[0-9a-f]+)(?: ll)?", wtext)
+            if narrow and 0 <= int(narrow[1], 16) < 1 << 32:
+                # Masking below 2^32 destroys pointer-ness: the masked
+                # value is a small scalar, never a live frame, map or
+                # row address (masks at or above 2^32, including
+                # negatives, still recurse).
+                continue
+            mov = re.fullmatch(r"([rw]\d+) = ([rw]\d+)", wtext)
+            if mov:
+                if visit(reg(mov[2]), wpc):
+                    return True
+                continue
+            alu = re.fullmatch(
+                r"([rw]\d+) (?:\+=|-=|\*=|/=|%=|&=|\|=|\^=|<<=|>>=|s>>=|s\*=|s/=|s%=) "
+                r"([rw]\d+|-?0x[0-9a-f]+)(?: ll)?",
+                wtext)
+            if alu:
+                if visit(r, wpc):
+                    return True
+                if alu[2][0] in "rw" and visit(reg(alu[2]), wpc):
+                    return True
+                continue
+            load = LOAD.fullmatch(wtext)
+            if load and load[3] == "10":
+                if slot_content(int(load[5], 16) * (1 if load[4] == "+" else -1),
+                                 wpc):
+                    return True
+                continue
+            return True
+        return False
+
+    def slot_content(slot, loadpc):
+        """Whether the slot value read at loadpc may hold a target.
+
+        Only writes that may reach the load are considered (kills
+        ignored: still an over-approximation); anything else cannot
+        affect the loaded value.
+        """
+        key = ("slot", tag, slot, loadpc)
+        if key in seen:
+            return False
+        if seen["__budget__"] <= 0:
+            return True
+        seen["__budget__"] -= 1
+        seen[key] = True
+        for q, text in consumer.insns:
+            store = STORE.fullmatch(text or "")
+            if store and store[2] == "10":
+                width, off = int(store[1]) // 8, \
+                    int(store[4], 16) * (1 if store[3] == "+" else -1)
+                if off == slot and width == 8 and loadpc in _creach(consumer, [q]):
+                    src = re.fullmatch(r"([rw])(\d+)", store[5] or "")
+                    if src and visit("r" + src[2], q):
+                        return True
+                # Constant sources contribute data; partial writes
+                # destroy pointer-ness (verifier marks the slot
+                # miscellaneous scalar on partial overwrite).
+                continue
+            mem = _product_mem_write(text or "")
+            if mem is None or mem[0] == "r10":
+                continue
+            if loadpc not in _creach(consumer, [q]):
+                continue
+            if mem[0] == "unknown":
+                return True
+            _tag, mbase, sign, off, width = mem
+            # Shared seen: keys namespace by target, so the nested
+            # stack query cannot conflate this walk's cuts, while the
+            # shared budget still bounds mutual recursion.
+            resolved = _resolve_mem_base(consumer, facts, mbase, q, seen)
+            if resolved[0] == "unknown":
+                # Unresolvable base may hit the slot, so the stored
+                # value decides (least-fixpoint: a clean value cannot
+                # taint, since surviving old content is covered by the
+                # reaching stores; read-modify-write reads the old
+                # value and always poisons).
+                if store is None:
+                    return True
+                src = re.fullmatch(r"([rw])(\d+)", store[5] or "")
+                if src and visit("r" + src[2], q):
+                    return True
+                continue
+            if resolved[0] != "stack":
+                continue
+            o = resolved[1] + int(off, 16) * (1 if sign == "+" else -1)
+            if o >= slot + 8 or slot >= o + width:
+                continue
+            if not store or store[1] != "64" or o != slot:
+                # Partial overlap destroys pointer-ness except for
+                # atomic read-modify-write, whose result is unknown.
+                atom = text.lstrip().startswith("lock ") or "cmpxchg" in text \
+                    or "xchg" in text or "atomic" in text or "xadd" in text
+                if atom:
+                    return True
+                continue
+            src = re.fullmatch(r"([rw])(\d+)", store[5] or "")
+            if src and visit("r" + src[2], q):
+                return True
+        return False
+
+    return visit(ref, pc)
+
+
+def _stack_target(fact):
+    """Three-valued stack-pointer test for one present fact."""
+    if fact[0] == "stack":
+        return True
+    # Proven scalars and disjoint domains (mirrors owned_target):
+    # words are never frame pointers; every ("result", ...) shape
+    # is a map value.
+    if fact[0] in ("map", "constant", "finite", "owned", "context", "event",
+                   "descriptor", "side", "function_value", "external_key",
+                   "object_descriptor", "field", "object_field", "scalar",
+                   "result", "stored_flag", "stored_flag_masked",
+                   "switch_flag", "scope_flags", "scope_flags_masked"):
+        return False
+    return None
+
+
+def _may_hold_stack_ptr(consumer, facts, reg, pc, _seen=None):
+    """Whether reg may hold an r10-derived pointer at pc.
+
+    Consults _CALLEE_RETURN_TAINT at internal calls: a listed
+    untainted return is fresh (never arg- or own-frame-derived),
+    so it cannot address the caller's frame.
+    """
+    return _may_hold(consumer, facts, reg, pc, _stack_target, _seen,
+                     _returns=_CALLEE_RETURN_TAINT, _returns_ok=True)
+
+
+def _may_hold_owned(consumer, facts, reg, pc, begin, _seen=None):
+    """Whether reg may hold an owned-row pointer (begin, or any owner).
+
+    Consults _CALLEE_RETURN_TAINT at internal calls when begin is
+    pinned: a listed untainted return is fresh, never begin's row.
+    """
+    def owned_target(fact):
+        if fact[0] == "owned" and (begin is None or fact[1] == begin):
+            return True
+        # Proven scalars and disjoint domains: descriptor/object
+        # fields, scalar payloads and loaded/masked flag words are
+        # words, never rows; every ("result", ...) shape is a map
+        # value (precise lookups and the joined map form).
+        if fact[0] in ("map", "constant", "finite", "stack", "context", "event",
+                       "descriptor", "side", "function_value", "external_key",
+                       "object_descriptor", "field", "object_field", "scalar",
+                       "result", "stored_flag", "stored_flag_masked",
+                       "switch_flag", "scope_flags", "scope_flags_masked"):
+            return False
+        return None
+    owned_target._tag = ("owned", begin)
+    return _may_hold(consumer, facts, reg, pc, owned_target, _seen,
+                     _returns=_CALLEE_RETURN_TAINT, _returns_ok=begin is not None)
+
+
+def _resolve_mem_base(consumer, facts, base, pc, _seen=None):
+    """Stack offset, disjoint proof, or unknown for a base register.
+
+    ("stack", off) names the addressed frame slot (register copies
+    and offsets tracked through facts); ("disjoint",) proves a
+    non-stack domain; ("unknown",) covers unresolvable bases,
+    including absent facts with stack-pointer provenance. A caller
+    seen threads through for termination (cycle keys namespace by
+    target, so nested queries never conflate cuts).
+    """
+    addr = address(facts.get(pc, {}), base, "+", "0x0")
+    if addr is not None:
+        return ("stack", addr[1]) if addr[0] == "stack" else ("disjoint",)
+    if _may_hold_stack_ptr(consumer, facts, "r" + base, pc, _seen):
+        return ("unknown",)
+    return ("disjoint",)
+
+
+def _gated_store_class(consumer, facts, pc, text, begin):
+    """Classify a memory write against the gated word.
+
+    Returns ("exact",) for an exact u32 write of an owned +0x100
+    word (begin=None matches any owner; otherwise only begin),
+    ("skip",) when the write provably lands elsewhere,
+    ("reject-unresolved",) for an unresolvable base, and
+    ("reject-shape",) for a resolved overlap through an unmodeled
+    shape (wide/narrow/partial overlap, atomic RMW). Unresolvable
+    is refusal, never assumed safe; resolved stack, immediates,
+    global-var map memory and foreign-helper results are provably
+    disjoint.
+    """
+    store = STORE.fullmatch(text or "")
+    mem = _product_mem_write(text or "")
+    if mem is None:
+        return ("skip",)
+    if mem[0] == "r10":
+        return ("skip",)
+    if mem[0] == "unknown":
+        return ("reject-unresolved",)
+    _tag, mbase, sign, off, width = mem
+    addr = address(facts.get(pc, {}), mbase, sign, off)
+    if addr is None:
+        if _may_hold_owned(consumer, facts, "r" + mbase, pc, begin):
+            return ("reject-unresolved",)
+        return ("skip",)
+    if addr[0] != "owned":
+        return ("skip",)
+    if begin is not None and addr[1] != begin:
+        return ("skip",)
+    if addr[2] >= 0x104 or 0x100 >= addr[2] + width:
+        return ("skip",)
+    if store and store[1] == "32" and addr[2] == 0x100:
+        return ("exact",)
+    return ("reject-shape",)
+
+
 def _slot_calls_preserve(consumer, facts, slot, store_pc, reload_pc):
     """Whether every call on any store->reload path preserves the slot.
 
-    Mirrors the checker's own call model (probe_read 0x70/0x72, memset,
-    scope_auth/capture_scalar/link_current_identity r1-outputs,
-    instance_return r2-output); unknown destinations or dynamic sizes
-    fail closed, strictly stronger than the checker's 512 default.
+    Buffer helpers (probe_read 0x70-0x73), memset, the named r1/r2
+    output functions and ABI non-writers are modeled; other listed
+    internal callees resolve through _CALLEE_BOUNDS (only the pinned
+    caller writes can refuse); unknown helper IDs, unresolved
+    internal targets and unlisted calls carrying a present (or
+    provably-derived) stack pointer refuse. Unknown destinations
+    or dynamic sizes fail closed, strictly stronger than the
+    checker's 512 default.
     """
     for q, text in consumer.insns:
         if not text.startswith("call ") or q == store_pc or q == reload_pc:
@@ -3810,14 +4238,18 @@ def _slot_calls_preserve(consumer, facts, slot, store_pc, reload_pc):
         state = facts.get(q, {})
         output = None
         if q in consumer.helper:
-            if text not in ("call 0x70", "call 0x72"):
+            if text in _NON_WRITING_HELPERS:
                 continue
+            if text not in _BUFFER_HELPERS:
+                return False
             size = state.get("r2")
             if not size or size[0] != "constant":
                 return False
             output = ("r1", size[1])
         else:
             target = consumer.calls.get(q, "")
+            if not target:
+                return False
             if target == "memset":
                 size = state.get("r3")
                 if not size or size[0] != "constant":
@@ -3830,6 +4262,39 @@ def _slot_calls_preserve(consumer, facts, slot, store_pc, reload_pc):
             elif target == "p11_instance_return":
                 output = ("r2", 40)
             else:
+                bounds = _CALLEE_BOUNDS.get(_normalize_callee(target))
+                if bounds is None:
+                    # Unlisted internal call: refuse iff any argument
+                    # may address our frame (present stack fact or
+                    # stack-pointer provenance through absent facts).
+                    # A call with no frame-bound argument cannot reach
+                    # the slot: maps, scalars and the callee's own
+                    # spill slots are disjoint from it.
+                    for arg in ("r1", "r2", "r3", "r4", "r5"):
+                        fact = state.get(arg)
+                        if fact is not None:
+                            if fact[0] == "stack":
+                                return False
+                        elif _may_hold_stack_ptr(consumer, facts, arg, q):
+                            return False
+                    continue
+                # Audited callee: only the pinned (arg, lo, hi) caller
+                # writes can reach the slot. Anything else the body
+                # does (own spills, map updates, scalar returns) is
+                # disjoint by the audit. A dynamic (None-hi) extent
+                # through a frame base is unboundable and refuses; a
+                # provably non-frame base clears it.
+                for arg, lo, hi in bounds:
+                    fact = state.get(arg)
+                    if fact is not None:
+                        if fact[0] != "stack":
+                            continue
+                        if hi is None:
+                            return False
+                        if fact[1] + lo < slot + 8 and slot < fact[1] + hi:
+                            return False
+                    elif _may_hold_stack_ptr(consumer, facts, arg, q):
+                        return False
                 continue
         pointer = state.get(output[0])
         if not pointer:
@@ -3898,18 +4363,52 @@ def _prove_diamond_lastwrite(consumer, facts, dpc, base, index):
         # between store and reload. Later clobbers cannot touch the
         # tested value because use points are the stores themselves.
         slot = defs[mov][1]
-        stores = [q for q, text in consumer.insns
-                  if re.fullmatch(rf"\*\(u64 \*\)\(r10 - 0x{-slot:x}\) = ([rw]\d+)", text)]
+        stores = []
         for q, text in consumer.insns:
-            store = re.fullmatch(
-                r"\*\(u(8|16|32|64) \*\)\(r10 - 0x([0-9a-f]+)\) = ([rw]\d+|-?0x[0-9a-f]+)",
-                text)
-            if not store or q in stores:
+            mem = _product_mem_write(text or "")
+            if mem is None:
                 continue
-            width, offset = int(store[1]) // 8, -int(store[2], 16)
-            if offset >= slot + 8 or slot >= offset + width:
+            if mem[0] == "r10":
+                exact = re.fullmatch(
+                    rf"\*\(u64 \*\)\(r10 - 0x{-slot:x}\) = ([rw]\d+)", text or "")
+                if exact:
+                    stores.append(q)
+                    continue
+                store = re.fullmatch(
+                    r"\*\(u(8|16|32|64) \*\)\(r10 - 0x([0-9a-f]+)\) = ([rw]\d+|-?0x[0-9a-f]+)",
+                    text or "")
+                if not store:
+                    continue
+                width, offset = int(store[1]) // 8, -int(store[2], 16)
+                if offset >= slot + 8 or slot >= offset + width:
+                    continue
+                if mov in _creach(consumer, [q]):
+                    return None
                 continue
-            if mov in _creach(consumer, [q]):
+            # Non-r10 and atomic writes resolve through facts; anything
+            # unresolvable reaching the reload fails closed. An exact
+            # full-slot register store joins the reaching set (the
+            # single-source check below still applies).
+            if mem[0] == "unknown":
+                if mov in _creach(consumer, [q]):
+                    return None
+                continue
+            _tag, mbase, sign, off, width = mem
+            resolved = _resolve_mem_base(consumer, facts, mbase, q)
+            if resolved[0] == "unknown":
+                if mov in _creach(consumer, [q]):
+                    return None
+                continue
+            if resolved[0] == "disjoint":
+                continue
+            o = resolved[1] + int(off, 16) * (1 if sign == "+" else -1)
+            if o >= slot + 8 or slot >= o + width:
+                continue
+            store = STORE.fullmatch(text or "")
+            if (store and store[1] == "64" and o == slot
+                    and re.fullmatch(r"[rw]\d+", store[5] or "")):
+                stores.append(q)
+            elif mov in _creach(consumer, [q]):
                 return None
         uses = [q for q in stores
                 if q in _creach(consumer, [entry])
@@ -3921,8 +4420,12 @@ def _prove_diamond_lastwrite(consumer, facts, dpc, base, index):
             return None
         if mov in _creach(consumer, [entry], blocked=set(stores)):
             return None
-        sources = {reg(re.fullmatch(r"\*\(u64 \*\)\(r10 - 0x[0-9a-f]+\) = ([rw]\d+)",
-                                    consumer.text[q])[1]) for q in uses}
+        sources = set()
+        for q in uses:
+            source = STORE.fullmatch(consumer.text[q])
+            if not source:
+                return None
+            sources.add(reg(source[5]))
         if len(sources) != 1:
             return None
         for store in uses:
@@ -4038,25 +4541,33 @@ def _prove_diamond_product(consumer, facts, dpc, base):
                 found.append((q, int(load[5], 16) * (1 if load[4] == "+" else -1)))
         return found
 
-    slots = set()
-    for _q, slot in influences(dpc):
-        slots.add(slot)
+    # Per-slot influencing reloads: preservation is verified only
+    # where slot values can reach the branch. A reload whose every
+    # path to dpc crosses a killing dx write cannot affect the
+    # verdict (the product overwrites dx along those paths first),
+    # so checking its store pairs would refuse proofs over
+    # irrelevant late code.
+    slot_reloads = {}
+    for q, slot in influences(dpc):
+        slot_reloads.setdefault(slot, set()).add(q)
     while True:
-        extra = set()
-        for slot in slots:
+        grew = False
+        for slot in list(slot_reloads):
             for q, text in consumer.insns:
                 store = STORE.fullmatch(text or "")
                 if not store or store[1] != "64" or store[2] != "10" or store[5] != dx \
                         or int(store[4], 16) * (1 if store[3] == "+" else -1) != slot:
                     continue
-                for _r, other in influences(q):
-                    extra.add(other)
-        if extra <= slots:
+                for r, other in influences(q):
+                    target = slot_reloads.setdefault(other, set())
+                    if r not in target:
+                        target.add(r)
+                        grew = True
+        if not grew:
             break
-        slots |= extra
-    if len(slots) > 4:
+    if len(slot_reloads) > 4:
         return None
-    slots = sorted(slots)
+    slots = sorted(slot_reloads)
     actions = {}
     for q, text in consumer.insns:
         t = text or ""
@@ -4071,47 +4582,78 @@ def _prove_diamond_product(consumer, facts, dpc, base):
             else:
                 actions[q] = ("both",)
             continue
+        # Memory effect first: every memory write must resolve. Direct
+        # r10 stores keep the precise path below; anything else resolves
+        # its base through facts (register copies and offsets included):
+        # a stack hit widens, a disjoint domain stays, and anything
+        # unresolvable widens every tracked slot. Nothing
+        # memory-writing becomes ("same",). Calls keep register-only
+        # effects here; slot survival across calls is verified by the
+        # preservation scan, which this proof requires first.
+        widen = None
+        mem = _product_mem_write(t)
+        if mem is not None and mem[0] != "r10":
+            if mem[0] == "unknown":
+                widen = set(slots)
+            else:
+                _tag, mbase, sign, off, width = mem
+                base_off = int(off, 16) * (1 if sign == "+" else -1)
+                resolved = _resolve_mem_base(consumer, facts, mbase, q)
+                if resolved[0] == "stack":
+                    o = resolved[1] + base_off
+                    widen = {s for s in slots if o < s + 8 and s < o + width}
+                elif resolved[0] == "disjoint":
+                    widen = set()
+                else:
+                    widen = set(slots)
         const = const_assign.fullmatch(t)
         if const:
             value = int(const[1], 16) & (0xffffffff if t[0] == "w" else 0xffffffffffffffff)
-            actions[q] = ("const", value if value in (0, 1) else None)
-            continue
-        mask = mask_op.fullmatch(t)
-        if mask:
-            actions[q] = ("maskbit", int(mask[1], 16) & 1)
-            continue
-        if same_mov.fullmatch(t):
-            actions[q] = ("same",)
-            continue
-        load = LOAD.fullmatch(t)
-        if load and load[1] in (dx, "w" + digits) and load[3] == "10":
+            ract = ("const", value if value in (0, 1) else None)
+        elif (mask := mask_op.fullmatch(t)):
+            ract = ("maskbit", int(mask[1], 16) & 1)
+        elif same_mov.fullmatch(t):
+            ract = ("same",)
+        elif (load := LOAD.fullmatch(t)) and load[1] in (dx, "w" + digits) and load[3] == "10":
             off = int(load[5], 16) * (1 if load[4] == "+" else -1)
-            actions[q] = ("reload", off) if load[2] == "64" and off in slots else ("top",)
-            continue
-        if _writes_reg(t, digits):
-            actions[q] = ("top",)
-            continue
-        if t.startswith("call "):
-            actions[q] = ("top",) if int(digits) <= 5 else ("same",)
-            continue
-        store = STORE.fullmatch(t)
-        if store and store[2] == "10":
-            width, off = int(store[1]) // 8, \
-                int(store[4], 16) * (1 if store[3] == "+" else -1)
-            hits = [s for s in slots if off < s + 8 and s < off + width]
-            if hits:
-                if width == 8 and store[5] == dx:
-                    kind = ("dx",)
-                elif width == 8 and re.fullmatch(r"-?0x[0-9a-f]+", store[5] or ""):
-                    value = int(store[5], 16) & 0xffffffffffffffff
-                    kind = ("const", value if value in (0, 1) else None)
+            ract = ("reload", off) if load[2] == "64" and off in slots else ("top",)
+        elif _writes_reg(t, digits):
+            ract = ("top",)
+        elif t.startswith("call "):
+            ract = ("top",) if int(digits) <= 5 else ("same",)
+        else:
+            store = STORE.fullmatch(t)
+            if store and store[2] == "10":
+                width, off = int(store[1]) // 8, \
+                    int(store[4], 16) * (1 if store[3] == "+" else -1)
+                hits = [s for s in slots if off < s + 8 and s < off + width]
+                if hits:
+                    if width == 8 and store[5] == dx:
+                        kind = ("dx",)
+                    elif width == 8 and re.fullmatch(r"-?0x[0-9a-f]+", store[5] or ""):
+                        value = int(store[5], 16) & 0xffffffffffffffff
+                        kind = ("const", value if value in (0, 1) else None)
+                    else:
+                        kind = ("top",)
+                    ract = ("store", hits, kind)
                 else:
-                    kind = ("top",)
-                actions[q] = ("store", hits, kind)
-                continue
-        actions[q] = ("same",)
+                    ract = ("same",)
+            else:
+                ract = ("same",)
+        if widen:
+            # Widening meets only ("same",) and ("top",): consts,
+            # masks, reloads and calls carry no memory effect by
+            # construction. Anything else drops precision to stay
+            # sound against a grammar surprise.
+            if ract[0] not in ("same", "top"):
+                ract = ("top",)
+            if ract == ("same",):
+                ract = ("store", sorted(widen), ("top",))
+            else:
+                ract = ("top_store", sorted(widen))
+        actions[q] = ract
     for slot in slots:
-        stores, reloads = [], []
+        stores = []
         for q, text in consumer.insns:
             store = STORE.fullmatch(text or "")
             # Only value-carrying stores need call preservation; a
@@ -4121,11 +4663,7 @@ def _prove_diamond_product(consumer, facts, dpc, base):
                     int(store[4], 16) * (1 if store[3] == "+" else -1) == slot and \
                     (store[5] == dx or re.fullmatch(r"-?0x[0-9a-f]+", store[5] or "")):
                 stores.append(q)
-            load = LOAD.fullmatch(text or "")
-            if load and load[1] in (dx, "w" + digits) and load[2] == "64" \
-                    and load[3] == "10" and int(load[5], 16) \
-                    * (1 if load[4] == "+" else -1) == slot:
-                reloads.append(q)
+        reloads = sorted(slot_reloads[slot])
         for store_pc in stores:
             reached = _creach(consumer, [store_pc])
             for reload_pc in reloads:
@@ -4147,6 +4685,13 @@ def _prove_diamond_product(consumer, facts, dpc, base):
             return {(slot_value,) + values[1:]}
         if kind == "top":
             return {(v,) + values[1:] for v in (0, 1)}
+        if kind == "top_store":
+            _label, hits = action
+            current = {(0,) + values[1:], (1,) + values[1:]}
+            for h in hits:
+                idx = 1 + slots.index(h)
+                current = {v[:idx] + (r,) + v[idx + 1:] for v in current for r in (0, 1)}
+            return current
         if kind == "store":
             _label, hits, skind = action
             if skind[0] == "dx":
@@ -4357,14 +4902,16 @@ def descriptor_source_contract(consumer, variant, blocks, initial=None, outlined
         # the entry's bit); a full-word overwrite fails outright.
         for pc, text in consumer.insns:
             match = STORE.fullmatch(text)
-            if not match or match[1] != "32":
+            verdict = _gated_store_class(consumer, facts, pc, text, None)
+            if verdict == ("reject-unresolved",):
+                require(False, consumer.label(pc)
+                        + ": stored +0x100 store resolves its address")
+            if verdict == ("reject-shape",):
+                require(False, consumer.label(pc)
+                        + ": stored gated-word overwrite is an exact u32 store")
+            if verdict != ("exact",):
                 continue
             addr = address(facts.get(pc, {}), match[2], match[3], match[4])
-            if match[3] == "+" and match[4] == "100":
-                require(addr, consumer.label(pc)
-                        + ": stored +0x100 store resolves its address")
-            if not addr or addr[0] != "owned" or addr[2] != 0x100:
-                continue
             kind, ops = _classify_capture_store(consumer, facts, pc, match[5], addr[1])
             require(kind == "rmw",
                     consumer.label(pc) + ": stored-bit consumers must not overwrite the gated word")
@@ -4426,6 +4973,8 @@ def descriptor_source_contract(consumer, variant, blocks, initial=None, outlined
             "object_marker_lookups": obj_lookups, "object_marker_calls": marker_calls,
             "diamonds": {dpc: dict(proven) for dpc, proven in sorted(evidence["diamonds"].items())}
             if evidence is not None else {},
+            "set_region": sorted(evidence["set_region"]) if evidence is not None else [],
+            "no_evidence": sorted(evidence["no_evidence"]) if evidence is not None else [],
             "set_arm_argument_reads": sorted(set_reads),
             "stored_branches": sorted(prog.stored_branches),
             "stored_gating_loads": dict(prog.stored_gating_loads),

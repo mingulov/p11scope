@@ -286,33 +286,37 @@ mod tests {
         FExit,
         Iter,
         UProbe,
+        // The only uretprobe row is the FULL-only info pair below, so the
+        // P0 stub flavors never construct this variant.
+        #[cfg(not(feature = "stub-object-attributes"))]
         URetProbe,
     }
 
     impl ClassifiedKind {
         fn matches_section(self, section: &aya_obj::ProgramSection) -> bool {
             use aya_obj::ProgramSection as Section;
-            matches!(
-                (self, section),
+            match (self, section) {
                 (Self::TpBtf, Section::BtfTracePoint)
-                    | (Self::FEntry, Section::FEntry { sleepable: false })
-                    | (Self::FExit, Section::FExit { sleepable: false })
-                    | (Self::Iter, Section::Iter { sleepable: false })
-                    | (
-                        Self::URetProbe,
-                        Section::URetProbe {
-                            sleepable: false,
-                            multi: false,
-                        }
-                    )
-                    | (
-                        Self::UProbe,
-                        Section::UProbe {
-                            sleepable: false,
-                            multi: false,
-                        }
-                    )
-            )
+                | (Self::FEntry, Section::FEntry { sleepable: false })
+                | (Self::FExit, Section::FExit { sleepable: false })
+                | (Self::Iter, Section::Iter { sleepable: false })
+                | (
+                    Self::UProbe,
+                    Section::UProbe {
+                        sleepable: false,
+                        multi: false,
+                    },
+                ) => true,
+                #[cfg(not(feature = "stub-object-attributes"))]
+                (
+                    Self::URetProbe,
+                    Section::URetProbe {
+                        sleepable: false,
+                        multi: false,
+                    },
+                ) => true,
+                _ => false,
+            }
         }
     }
 

@@ -378,15 +378,26 @@ def run_json_to_file(args, sink_path, require_list=False, map_identity=None, *,
         args, timeout_seconds=timeout_seconds, max_bytes=max_bytes,
         label="bpftool JSON acquisition", sink_path=sink_path,
     )
-    with open(sink_path, "rb") as handle:
-        output = handle.read(byte_count + 1)
-    if len(output) != byte_count:
-        raise RuntimeError("bpftool JSON acquisition changed its sink file")
-    return checked_json(
-        args, returncode, output.decode("utf-8", "replace"),
-        diagnostic.decode("utf-8", "replace"), require_list=require_list,
-        map_identity=map_identity,
-    )
+    try:
+        with open(sink_path, "rb") as handle:
+            output = handle.read(byte_count + 1)
+        if len(output) != byte_count:
+            raise RuntimeError("bpftool JSON acquisition changed its sink file")
+        return checked_json(
+            args, returncode, output.decode("utf-8", "replace"),
+            diagnostic.decode("utf-8", "replace"), require_list=require_list,
+            map_identity=map_identity,
+        )
+    except BaseException:
+        # Post-acquisition failures (nonzero status, invalid JSON,
+        # short/changed reads, shape refusals) leave no sink behind:
+        # stale sinks are deliberately refused by O_EXCL, so an
+        # unlinked failure here would trap the next call.
+        try:
+            os.unlink(sink_path)
+        except OSError:
+            pass
+        raise
 
 
 @contextlib.contextmanager

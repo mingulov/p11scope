@@ -315,7 +315,7 @@ map_verdict() {
 *"event stream incomplete"*|*"missing or duplicate"*|\
 *"withheld semantic summary"*|*"not complete"*|*"no ledgers emitted"*|\
 *"never published"*|*"never printed"*|*"never became"*|\
-*"no admission pass"*|*"no binding pass"*|*"not held"*|\
+*"no admission pass"*|*"no second admission pass"*|*"no binding pass"*|*"not held"*|\
 *" rc="*|*"chmod failed"*)
             # Evidence never met the oracle's input shape: judgeable
             # only on a quiet host.
@@ -456,13 +456,20 @@ cleanup_current() {
 }
 
 # Wait until $1 appears in $2 (grep -q) or $3 seconds pass; return 0/1.
+# Samples load every SAMPLE_EVERY ticks (2s each, default 30): a transient
+# spike inside a long wait must still count toward the load judgment.
 wait_for_line() {
     pattern=$1
     file=$2
     deadline=$(($(date +%s) + $3))
+    tick=0
     while ! grep -q "$pattern" "$file" 2>/dev/null; do
         if [ "$(date +%s)" -ge "$deadline" ]; then
             return 1
+        fi
+        tick=$((tick + 1))
+        if [ $((tick % ${SAMPLE_EVERY:-30})) -eq 0 ]; then
+            sample_load
         fi
         sleep 2
     done
@@ -479,9 +486,14 @@ wait_for_pass() {
     file=$1
     before=$2
     deadline=$(($(date +%s) + $3))
+    tick=0
     while [ "$(pass_count "$file")" -le "$before" ]; do
         if [ "$(date +%s)" -ge "$deadline" ]; then
             return 1
+        fi
+        tick=$((tick + 1))
+        if [ $((tick % ${SAMPLE_EVERY:-30})) -eq 0 ]; then
+            sample_load
         fi
         sleep 2
     done

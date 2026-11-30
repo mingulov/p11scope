@@ -376,6 +376,43 @@ class VerdictMapping(unittest.TestCase):
             cpus="8")
         self.assertEqual(got, "false|failed|")
 
+    def test_second_admission_timeout_is_load_judged(self):
+        reason = "no second admission pass after mapping"
+        self.assertEqual(
+            self.map_verdict(2, reason, load="12.5", cpus="8"),
+            "false|nonqualifying|")
+        self.assertEqual(
+            self.map_verdict(2, reason, load="2.0", cpus="8"),
+            "false|failed|")
+
+    def test_waits_sample_load_while_waiting(self):
+        with tempfile.TemporaryDirectory(prefix="jtp-wait-") as tmp:
+            watched = Path(tmp) / "watched.log"
+            watched.write_text("", encoding="utf-8")
+            proc = run_sourced(
+                "export LOAD_MAX=0 LOAD_TRACE= SAMPLE_EVERY=1; "
+                f"(sleep 3; echo READY >> \"{watched}\") & "
+                f"wait_for_line READY \"{watched}\" 30; "
+                "printf 'rc=%s trace=%s\\n' \"$?\" \"$LOAD_TRACE\"",
+                timeout=60)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("rc=0", proc.stdout)
+            self.assertIn("/", proc.stdout)
+
+    def test_pass_waits_sample_load_while_waiting(self):
+        with tempfile.TemporaryDirectory(prefix="jtp-wait-") as tmp:
+            watched = Path(tmp) / "passes.log"
+            watched.write_text("", encoding="utf-8")
+            proc = run_sourced(
+                "export LOAD_MAX=0 LOAD_TRACE= SAMPLE_EVERY=1; "
+                f"(sleep 3; echo 'p11scope: pass 1:' >> \"{watched}\") & "
+                f"wait_for_pass \"{watched}\" 0 30; "
+                "printf 'rc=%s trace=%s\\n' \"$?\" \"$LOAD_TRACE\"",
+                timeout=60)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("rc=0", proc.stdout)
+            self.assertIn("/", proc.stdout)
+
     def test_unlinked_joint_marker_is_expected(self):
         for reason in (
                 "object_observations status unavailable reason "

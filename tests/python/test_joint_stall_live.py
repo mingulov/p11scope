@@ -435,6 +435,27 @@ class ScriptOracleTests(unittest.TestCase):
         self.assertIn("lane_stop=False",
                       rows["stall-long-1800"]["detail"])
 
+    def test_summarize_judges_stall_from_per_run_stops(self):
+        # A wedge-only failure (abandons, stops fine) fails the wedge
+        # cell but must not fail stall-short-stops, which judges stops.
+        runs = self.work / "runs2"
+        runs.mkdir()
+        (runs / "run-001.check.json").write_text(json.dumps(
+            {"stall_ok": True, "wedge_ok": False, "run_json_ok": True,
+             "subjects": [], "abandons": 2, "no_progress": False,
+             "wall": 35, "duration": 30, "lane_stop": False}),
+            encoding="utf-8")
+        results = self.work / "results2.jsonl"
+        proc = run_ok([str(SCRIPT), "--summarize", str(runs),
+                       str(results), "", "testhost", "k6.1", "7",
+                       "1", "0", "0", "100", "0", "1", "skip"])
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        rows = {row["cell"]: row for row in
+                (json.loads(line) for line in
+                 results.read_text(encoding="utf-8").splitlines())}
+        self.assertTrue(rows["stall-short-stops"]["pass"], rows)
+        self.assertFalse(rows["wedge-no-abandon"]["pass"], rows)
+
 
 if __name__ == "__main__":
     unittest.main()

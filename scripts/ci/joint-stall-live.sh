@@ -69,6 +69,41 @@ usage() {
 
 die() { echo "joint-stall-live: $1" >&2; exit "${2:-2}"; }
 
+setup_outdir() {
+    mkdir -p "$OUTDIR" || exit 2
+    OUTDIR=$(realpath -e -- "$OUTDIR") || exit 2
+    BIN=$OUTDIR/bin; mkdir -p "$BIN" || exit 2
+    RUNS_DIR=$OUTDIR/runs; mkdir -p "$RUNS_DIR" || exit 2
+    # Fresh results on OUTDIR reuse: stale check rows would trip the
+    # count guard (or linger beside fresh rows), so only our own
+    # run-*.check.json files go; anything else stays untouched.
+    rm -f "$RUNS_DIR"/run-*.check.json
+    : > "$OUTDIR/results.jsonl" || exit 2
+}
+
+# wait_bounded SECS PID...: wait for PIDs, killing stragglers past SECS.
+# A stuck workload child must never wedge the harness before the
+# observer's own HANG bound can write its row. Returns 1 when anything
+# had to be killed (the caller logs it; workload hiccup, not a verdict).
+wait_bounded() {
+    secs=$1; shift
+    end=$(($(date +%s) + secs))
+    killed=0
+    # shellcheck disable=SC2086
+    for pid in $*; do
+        while kill -0 "$pid" 2>/dev/null; do
+            if [ "$(date +%s)" -ge "$end" ]; then
+                kill -KILL "$pid" 2>/dev/null || true
+                killed=1
+                break
+            fi
+            sleep 0.5
+        done
+        wait "$pid" 2>/dev/null || true
+    done
+    return "$killed"
+}
+
 # --- Single-run oracle (also the --check-run entry point) ---
 # Prints one JSON object to stdout; exit 0 pass, 1 fail, 2 harness error.
 check_run() {
@@ -339,6 +374,30 @@ assert all(r["pass"] is False for r in rows), rows
 assert all(r["qualification"] == "nonqualifying" for r in rows), rows
 PY
     then pass=$((pass + 1)); else fail=$((fail + 1)); echo "self-test FAIL: key-ops-early"; cat "$work/early.log"; fi
+    outdir=$work/reused
+    mkdir -p "$outdir/runs"
+    echo '{"stale": true}' > "$outdir/runs/run-001.check.json"
+    echo "stale results" > "$outdir/results.jsonl"
+    echo "someone else" > "$outdir/runs/keep.txt"
+    OUTDIR=$outdir
+    setup_outdir
+    if [ ! -e "$outdir/runs/run-001.check.json" ] \
+        && [ ! -s "$outdir/results.jsonl" ] \
+        && [ -f "$outdir/runs/keep.txt" ] \
+        && [ -d "$outdir/bin" ] && [ -d "$outdir/runs" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1)); echo "self-test FAIL: setup_outdir reuse"
+    fi
+    OUTDIR=; BIN=; RUNS_DIR=
+    sleep 0.2 &
+    if wait_bounded 5 $!; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "self-test FAIL: wait_bounded quick"; fi
+    sleep 30 &
+    stuck=$!
+    if wait_bounded 1 $stuck; then fail=$((fail + 1)); echo "self-test FAIL: wait_bounded stuck passed"; kill -KILL "$stuck" 2>/dev/null || true; else pass=$((pass + 1)); fi
+    wait "$stuck" 2>/dev/null || true
+    if kill -0 "$stuck" 2>/dev/null; then fail=$((fail + 1)); echo "self-test FAIL: wait_bounded left it alive"; else pass=$((pass + 1)); fi
+    if wait_bounded 5; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "self-test FAIL: wait_bounded empty"; fi
     echo "self-test: pass=$pass fail=$fail"
     [ "$fail" -eq 0 ]
 }
@@ -386,7 +445,7 @@ for _, c in checks:
         max_delay = delay if max_delay is None else max(max_delay, delay)
     except (KeyError, TypeError, ValueError):
         pass
-stall_pass = failed == "0" and len(checks) == int(runs)
+stall_pass = all(c.get("stall_ok") for _, c in checks) and len(checks) == int(runs)
 wedge_pass = all(c.get("wedge_ok") for _, c in checks) and len(checks) == int(runs)
 rows = [
     ("stall-short-stops" + suffix, stall_pass, "qualified",
@@ -487,11 +546,7 @@ HAMMER_SRC=$REPO/scripts/fixtures/hammer.c
 [ -f "$HAMMER_SRC" ] || die "hammer source missing: $HAMMER_SRC" 77
 
 umask 022
-mkdir -p "$OUTDIR" || exit 2
-OUTDIR=$(realpath -e -- "$OUTDIR") || exit 2
-BIN=$OUTDIR/bin; mkdir -p "$BIN" || exit 2
-RUNS_DIR=$OUTDIR/runs; mkdir -p "$RUNS_DIR" || exit 2
-: > "$OUTDIR/results.jsonl" || exit 2
+setup_outdir
 
 log() { echo "joint-stall-live: $*"; }
 
@@ -583,7 +638,9 @@ wave_once() {
         i=$((i + 1))
     done
     # shellcheck disable=SC2086
-    for pid in $wave_pids; do wait "$pid" 2>/dev/null || true; done
+    if ! wait_bounded 120 $wave_pids; then
+        log "wave $1: killed a stuck short caller past 120s"
+    fi
 }
 
 hammer_once() {

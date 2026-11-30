@@ -196,6 +196,24 @@ def privileged_runner_mirror(temp, runner_source):
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text((ROOT / relative).read_text(encoding="utf-8"), encoding="utf-8")
+    # The runner statically validates the real list inside the mirror, so
+    # the mirror stages the list's closure: the typed issue registry, every
+    # row's path, the discovery and registration probes, and the row
+    # suites' import fixtures (discovery imports each suite to list it).
+    for relative in ("docs/known-limitations.md", "scripts/typed-python-suite.py",
+                     "scripts/run-python-suites.py"):
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((ROOT / relative).read_bytes())
+    rows = json.loads((ROOT / "tests/known-failing.json").read_text(encoding="utf-8"))["rows"]
+    for row in rows:
+        target = root / row["path"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((ROOT / row["path"]).read_bytes())
+    for fixture in sorted((ROOT / "tests/fixtures/browser").glob("*.py")):
+        target = root / "tests/fixtures/browser" / fixture.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(fixture.read_bytes())
     # The runner preflights its declared inputs before any setup; stage
     # the declaration and every input it names for the run mode.
     inputs_spec = importlib.util.spec_from_file_location(

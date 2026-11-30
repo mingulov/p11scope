@@ -6,30 +6,37 @@
 This is the exact production entry the live cell reaches: the script calls
 `python3 -I scripts/qualify_c1b_judge.py OBS CELLS...` and exits nonzero
 when any check fails. The regression twins
-(tests/python/test_qualify_c1b_judge.py) drive `judge_cell` on synthetic
-observation directories and assert on the typed verdict record.
+(tests/python/test_qualify_c1b_liveness.py, subprocess-driven on synthetic
+observation directories asserting the typed `--verdict` record, plus the
+stdout pins in tests/python/test_qualify_inventory_judge.py) drive this
+same module.
 
-Liveness reckoning (lane v072-live-misses, miss 1): a fixture caller that
-exits between its READY line and the inventory pass is invisible to the
-observer — it is never enumerated, so no member record, loss, or gap names
-it, and "attribution complete" still holds over the live-enumerated set.
-The `--inner` section therefore probes every READY pid (plus the collide
-fake-mapper pids) after the inventory leg, while the namespace still holds
-the workload, and writes `<cell>.liveness`, one typed line per pid:
+Liveness reckoning (lane v072-live-misses, miss 1): a caller dead before
+the observer runs is invisible to it — never enumerated, so no member
+record, loss, or gap names it. `--inner` therefore probes every READY pid
+(plus the collide fake-mapper pids) twice: immediately before the
+observer (`<cell>.liveness.pre`, the typed pre-enumeration record) and
+after the inventory leg (`<cell>.liveness`), one typed line per pid:
 
     pid=600 alive=0 evidence=esrch
     pid=601 alive=1 comm=gated maps=1
     pid=602 alive=1 comm=gated maps=0 evidence=alive_unmapped
+    pid=603 alive=1 comm=gated maps=error evidence=maps_read_error
 
-A departed caller (reaped, or alive but unmapped and therefore
-unenumerable) is excluded from the universal attribution claims
-(cap/bind/overlay/collide-mapped) as a named, typed record — never
-silently. Non-attribution claims need live witnesses: a departed doomed
-caller (`deleted`) or fake mapper (`collide`) fails its cell, because a
-dead process proves nothing about non-registration. An alive pid whose
-comm is not the fixture's (`gated` for callers, `sleep` for fake mappers)
-is pid-slot reuse and fails loudly. With no liveness file (evidence that
-predates the probe) the judge falls back to today's strict READY-set
+Exclusion is fail-closed (Devin fix2 #2): a pid is excluded from the
+universal claims (cap/bind/overlay/collide-mapped) only when it is dead
+in BOTH probes (reaped or zombie — both are dead processes) AND absent
+from every product record (caller rows, edges of any state, inspect
+members, pid-keyed gaps). A caller row, an uncertain edge, a member row,
+or a pid gap vetoes exclusion: observed pids are judged on their typed
+state, and a death that cannot be ordered before enumeration (alive
+pre-observer, dead after) fails named, never passes. A mapped edge
+passes its pid whatever the probes say (death after attribution is
+fine). A failed maps read proves nothing and never excludes (hy4f F5).
+Non-attribution claims need live witnesses: a departed doomed caller
+(`deleted`) or fake mapper (`collide`) fails its cell. A dead→alive
+transition or a wrong comm is pid-slot reuse and fails loudly. With a
+missing or malformed probe file the judge falls back to strict READY-set
 semantics and says so; old evidence is never retroactively absolved.
 """
 
@@ -42,9 +49,10 @@ from pathlib import Path
 CALLER_COMM = "gated"
 FAKE_COMM = "sleep"
 
-# A fixture death between READY and the observer is tolerated the way the
-# inner script tolerates stragglers (at most 1%): the live set must still
-# field a full team, and every departure is individually named above.
+# A caller proven invisible before enumeration is tolerated the way the
+# inner script tolerates stragglers (at most 1%): the live-or-attributed
+# set must still field a full team, and every exclusion is individually
+# named above. Mapped-then-departed callers count: the edge proves them.
 LIVE_FLOOR = {"cap": 297, "bind": 297, "overlay": 297, "collide": 149}
 
 
@@ -98,8 +106,19 @@ def parse_liveness(text):
                     "comm": comm,
                     "evidence": "alive_unmapped",
                 }
+            elif fields.get("maps") == "error":
+                if fields.get("evidence") != "maps_read_error":
+                    raise LivenessError(
+                        f"line {lineno}: unreadable pid {pid} needs evidence=maps_read_error"
+                    )
+                records[pid] = {
+                    "pid": pid,
+                    "state": "read_error",
+                    "comm": fields.get("comm", "?"),
+                    "evidence": "maps_read_error",
+                }
             else:
-                raise LivenessError(f"line {lineno}: live pid {pid} needs maps=0|1")
+                raise LivenessError(f"line {lineno}: live pid {pid} needs maps=0|1|error")
         else:
             raise LivenessError(f"line {lineno}: pid {pid} needs alive=0|1")
     return records
@@ -111,7 +130,14 @@ class Judge:
     def __init__(self, obs, cell):
         self.obs = obs
         self.cell = cell
-        self.record = {"cell": cell, "checks": [], "departed": [], "suspects": []}
+        self.record = {
+            "cell": cell,
+            "checks": [],
+            "departed": [],
+            "suspects": [],
+            "observed": [],
+            "unproven": [],
+        }
         self.failed = False
 
     def emit(self, line):
@@ -122,56 +148,111 @@ class Judge:
         self.record["checks"].append({"name": what, "ok": bool(ok)})
         self.emit(f"  [{'ok' if ok else 'FAIL'}] {what}")
 
-    def reckon(self, ready, fake=()):
-        """Split READY (+ fake) pids into live/departed/suspect; emit the block.
+    def reckon(self, ready, fake, veto):
+        """Classify READY (+ fake) pids with pre/post probes + product veto.
 
-        Returns (live_ready, live_fake). Without a liveness file every pid
-        is judged live (strict READY-set semantics) and the fallback is
-        printed. A malformed file fails the cell.
+        veto: {pid: [record kinds]} from product records (caller, edge,
+        member, gap). Returns (strict_ready, invisible, post_live_ready,
+        post_live_fake). invisible (dead in BOTH probes and absent from
+        every product record) is the only excludable shape; fakes are
+        never excluded. strict_* is judged strictly (missing if
+        edgeless); post_live_* is true post-observer aliveness for the
+        witness rules. Without both probe files, or on a malformed
+        file, every pid is judged strictly and the fallback is loud.
         """
-        path = self.obs / f"{self.cell}.liveness"
-        if not path.exists():
-            self.emit("  liveness: no file; judging the READY set strictly")
+        pre_path = self.obs / f"{self.cell}.liveness.pre"
+        post_path = self.obs / f"{self.cell}.liveness"
+        if not pre_path.exists() or not post_path.exists():
+            which = [n for n, p in (("pre", pre_path), ("post", post_path)) if not p.exists()]
+            if len(which) == 2:
+                self.emit("  liveness: no files; judging the READY set strictly")
+            else:
+                self.emit(f"  liveness: no {which[0]}-observer file; no exclusions (strict)")
             self.record["liveness"] = "absent-strict"
-            return set(ready), set(fake)
+            self.record["unprobed"] = []
+            return set(ready), set(), set(ready), set(fake)
         try:
-            records = parse_liveness(path.read_text())
+            pre = parse_liveness(pre_path.read_text())
+            post = parse_liveness(post_path.read_text())
         except LivenessError as exc:
             self.check(False, f"liveness file malformed: {exc}")
             self.record["liveness"] = "malformed"
-            return set(ready), set(fake)
-        live_ready, live_fake = set(), set()
+            return set(ready), set(), set(ready), set(fake)
+        dead = {"reaped", "unmapped"}
+        strict_ready, invisible, post_live_ready, post_live_fake = set(), set(), set(), set()
         unprobed = []
-        for pid, want_comm, live_set in (
-            *[(pid, CALLER_COMM, live_ready) for pid in ready],
-            *[(pid, FAKE_COMM, live_fake) for pid in fake],
+        for pid, want_comm, is_fake in (
+            *[(pid, CALLER_COMM, False) for pid in ready],
+            *[(pid, FAKE_COMM, True) for pid in fake],
         ):
-            rec = records.get(pid)
-            if rec is None:
+            r0, r1 = pre.get(pid), post.get(pid)
+            if r0 is None or r1 is None:
                 # The probe never reported this pid: no evidence, so no
-                # exclusion — it stays in the live set and is judged
-                # strictly. Loudly noted, never silent.
+                # exclusion — judged strictly. Loudly noted, never silent.
                 unprobed.append(pid)
-                live_set.add(pid)
-            elif rec["state"] == "live":
-                if rec["comm"] != want_comm:
+                if not is_fake:
+                    strict_ready.add(pid)
+                continue
+            st0, st1 = r0["state"], r1["state"]
+            if st1 == "live" and st0 in dead:
+                # Dead before the observer, alive after: the kernel never
+                # resurrects, so the slot was reused. Proven, always loud.
+                self.record["suspects"].append(
+                    {"pid": pid, "comm": r1["comm"], "want_comm": want_comm,
+                     "transition": f"{st0}->live"}
+                )
+                continue
+            if st1 == "live":
+                if r1["comm"] != want_comm:
                     self.record["suspects"].append(
-                        {"pid": pid, "comm": rec["comm"], "want_comm": want_comm}
+                        {"pid": pid, "comm": r1["comm"], "want_comm": want_comm}
                     )
+                    continue
+                if not is_fake:
+                    strict_ready.add(pid)
+                    post_live_ready.add(pid)
                 else:
-                    live_set.add(pid)
+                    post_live_fake.add(pid)
+                continue
+            if st1 == "read_error":
+                # A failed read proves nothing (hy4f F5): strict, never
+                # excluded, with the pre/post states on record.
+                self.record["unproven"].append({"pid": pid, "pre": st0, "post": st1})
+                if not is_fake:
+                    strict_ready.add(pid)
+                continue
+            # Post-dead (reaped or zombie): excludable only when also
+            # dead pre-observer, absent from every product record, and
+            # not a fake (fakes need live witnesses).
+            if st0 in dead and pid not in veto and not is_fake:
+                invisible.add(pid)
+                self.record["departed"].append({"pid": pid, "pre": st0, "post": st1})
+            elif pid in veto:
+                self.record["observed"].append({"pid": pid, "kinds": veto[pid]})
+                if not is_fake:
+                    strict_ready.add(pid)
             else:
-                self.record["departed"].append(rec)
-        n_live = len(live_ready) + len(live_fake)
-        n_dep = len(self.record["departed"])
-        n_sus = len(self.record["suspects"])
-        self.emit(f"  liveness: {n_live} live, {n_dep} departed, {n_sus} suspect")
+                self.record["unproven"].append({"pid": pid, "pre": st0, "post": st1})
+                if not is_fake:
+                    strict_ready.add(pid)
+        n_live = len(strict_ready) + len([p for p in fake if p in post_live_fake])
+        self.emit(
+            f"  liveness: {n_live} live, {len(invisible)} invisible, "
+            f"{len(self.record['observed'])} observed, "
+            f"{len(self.record['unproven'])} unproven, "
+            f"{len(self.record['suspects'])} suspect"
+        )
         for rec in sorted(self.record["departed"], key=lambda r: r["pid"]):
-            self.emit(f"  departed: pid={rec['pid']} {rec['state']} ({rec['evidence']})")
+            self.emit(f"  invisible: pid={rec['pid']} pre={rec['pre']} post={rec['post']}")
+        for rec in sorted(self.record["observed"], key=lambda r: r["pid"]):
+            self.emit(f"  observed: pid={rec['pid']} ({', '.join(rec['kinds'])})")
+        for rec in sorted(self.record["unproven"], key=lambda r: r["pid"]):
+            self.emit(f"  unproven: pid={rec['pid']} pre={rec['pre']} post={rec['post']}")
         for sus in sorted(self.record["suspects"], key=lambda r: r["pid"]):
+            extra = f" [{sus['transition']}]" if "transition" in sus else ""
             self.emit(
                 f"  suspect: pid={sus['pid']} alive as comm={sus['comm']}, "
-                f"want {sus['want_comm']} (pid-slot reuse?)"
+                f"want {sus['want_comm']} (pid-slot reuse?){extra}"
             )
         if unprobed:
             self.emit(
@@ -180,7 +261,7 @@ class Judge:
             )
         self.record["liveness"] = "present"
         self.record["unprobed"] = sorted(unprobed)
-        return live_ready, live_fake
+        return strict_ready, invisible, post_live_ready, post_live_fake
 
     def check_suspects(self, suspects):
         self.check(
@@ -235,39 +316,68 @@ def judge_cell(obs, cell):
     fake = set()
     if cell == "collide":
         fake = {int(x) for x in (obs / "collide.fake").read_text().split()}
-    live, live_fake = judge.reckon(ready, fake)
+    # Product-visibility veto (Devin fix2 #2): any record of a pid — caller
+    # row (active or retired), edge of any state, inspect member, pid-keyed
+    # gap of any subject — proves the product observed it and vetoes any
+    # invisibility exclusion. Kinds stay in first-seen order: caller, edge,
+    # member, gap.
+    id_to_pid = {c["id"]: c["pid"] for c in doc["callers"]}
+    veto = {}
+    for c in doc["callers"]:
+        veto.setdefault(c["pid"], []).append("caller")
+    for e in doc["edges"]:
+        if e["caller"] in id_to_pid:
+            kinds = veto.setdefault(id_to_pid[e["caller"]], [])
+            if "edge" not in kinds:
+                kinds.append("edge")
+    for m in inspect.get("processes") or []:
+        if m.get("pid") is not None:
+            kinds = veto.setdefault(m["pid"], [])
+            if "member" not in kinds:
+                kinds.append("member")
+    for g in gaps:
+        if g.get("pid") is not None:
+            kinds = veto.setdefault(g["pid"], [])
+            if "gap" not in kinds:
+                kinds.append("gap")
+    strict, invisible, post_live, post_live_fake = judge.reckon(ready, fake, veto)
     present = judge.record["liveness"] == "present"
     if present:
         judge.check_suspects(judge.record["suspects"])
     judge.record["ready"] = sorted(ready)
-    judge.record["live"] = sorted(live)
+    judge.record["live"] = sorted(strict)
+    mapped = {pid for pid in ready if provider_edge(pid)}
+    floor_set = post_live | mapped
+    judge.record["floor"] = {"post_live": sorted(post_live), "mapped": sorted(mapped)}
     floor = LIVE_FLOOR.get(cell)
     if cell in ("cap", "bind"):
-        missing = sorted(pid for pid in live if not provider_edge(pid))
+        missing = sorted(pid for pid in ready if not provider_edge(pid) and pid not in invisible)
         judge.record["missing"] = missing
         judge.check(len(ready) >= 297, f"{len(ready)} fixture callers ready (want 300; at most 1% stragglers, named in the load log)")
         if present:
-            judge.check(len(live) >= floor, f"{len(live)} fixture callers live after the observer (want 300; {len(judge.record['departed'])} departed, named above)")
+            judge.check(len(floor_set) >= floor, f"{len(floor_set)} fixture callers live or attributed after the observer (want 300; {len(invisible)} invisible excluded, named above)")
         judge.check(not missing, f"every fixture pid is a caller with a mapped provider edge (missing {len(missing)}: {missing[:10]})"
-                  + (f" ({len(judge.record['departed'])} departed excluded: {sorted(r['pid'] for r in judge.record['departed'])[:10]})" if judge.record["departed"] else ""))
+                  + (f" ({len(invisible)} invisible excluded: {sorted(invisible)[:10]})" if invisible else ""))
         # A capped loss that names only processes outside the fixture (the
         # namespace-init pid 1 mapping an object no deep scan examined that
         # pass) is honest coverage disclosure, not a caller miss: tolerate
         # it only when every fixture caller kept its mapped edge, no
-        # maps-attribution gap names a live fixture pid, and no scope-level
-        # maps-attribution loss exists. The missing-caller and
-        # evidence-count checks above stay strict.
+        # maps-attribution gap names a fixture pid, and no scope-level
+        # maps-attribution loss exists. (Invisible pids carry no gaps by
+        # construction — a gap would veto their exclusion — so testing the
+        # READY set is exact.) The missing-caller and evidence-count
+        # checks above stay strict.
         maps_pids = {g.get("pid") for g in gaps if g["subject"] == "maps attribution" and g.get("pid") is not None}
         scope_maps_loss = any(g["subject"] == "maps attribution" and g.get("pid") is None for g in gaps)
         complete = all(g["reason"].startswith("attribution complete") for g in capped) and capped
-        tolerated = (not missing and not (maps_pids & live) and not scope_maps_loss and capped
+        tolerated = (not missing and not (maps_pids & ready) and not scope_maps_loss and capped
                      and not complete)
         judge.check(complete or tolerated,
               "discovery capped reads 'attribution complete' (no unexamined loss)"
               + (" (only non-fixture pids unexamined)" if tolerated else ""))
         judge.check(scan.get("status") == "complete", f"inspect scan status complete (got {scan.get('status')})")
         judge.check((scan.get("maps_matched") or 0) >= 290, f"inspect maps_matched >= 290 (got {scan.get('maps_matched')})")
-        evidence = [e["mapping"].get("evidence") for pid in live for e in provider_edge(pid)]
+        evidence = [e["mapping"].get("evidence") for pid in ready for e in provider_edge(pid)]
         judge.check(evidence.count("maps_match") >= 290, f"{evidence.count('maps_match')} edges by maps_match, {evidence.count('deep_scan')} by deep_scan")
         if cell == "bind":
             bound = [p for p in paths if "bindmnt" in p][0]
@@ -277,8 +387,8 @@ def judge_cell(obs, cell):
     if cell == "deleted":
         kept = 100
         have = sorted(pid for pid in ready if provider_edge(pid))
-        dead_doomed = sorted(pid for pid in sorted(ready)[kept:] if pid not in live)
-        dead_kept = sorted(pid for pid in sorted(ready)[:kept] if pid not in live)
+        dead_doomed = sorted(pid for pid in sorted(ready)[kept:] if pid not in post_live)
+        dead_kept = sorted(pid for pid in sorted(ready)[:kept] if pid not in post_live)
         judge.record["missing"] = []
         judge.check(len(ready) >= 149, f"{len(ready)} fixture callers ready (want 150)")
         if present:
@@ -295,27 +405,26 @@ def judge_cell(obs, cell):
         judge.check(any(g["subject"] == "maps attribution" and "deleted_mapping" in g["reason"] for g in gaps),
               "a 'maps attribution' gap names deleted_mapping")
     if cell == "overlay":
-        missing = sorted(pid for pid in live if not provider_edge(pid))
+        missing = sorted(pid for pid in ready if not provider_edge(pid) and pid not in invisible)
         judge.record["missing"] = missing
         judge.check(len(ready) >= 297, f"{len(ready)} fixture callers ready (want 300)")
         if present:
-            judge.check(len(live) >= floor, f"{len(live)} fixture callers live after the observer (want 300; {len(judge.record['departed'])} departed, named above)")
+            judge.check(len(floor_set) >= floor, f"{len(floor_set)} fixture callers live or attributed after the observer (want 300; {len(invisible)} invisible excluded, named above)")
         judge.check(not missing, f"every ready caller through the overlay has a provider edge (missing {len(missing)}: {missing[:10]})"
-                  + (f" ({len(judge.record['departed'])} departed excluded: {sorted(r['pid'] for r in judge.record['departed'])[:10]})" if judge.record["departed"] else ""))
+                  + (f" ({len(invisible)} invisible excluded: {sorted(invisible)[:10]})" if invisible else ""))
         losses = scan.get("attribution_losses") or {}
         judge.check(not losses.get("identity_mismatch") and not losses.get("map_files_unavailable"),
               f"no identity loss (identity_mismatch {losses.get('identity_mismatch')}, map_files_unavailable {losses.get('map_files_unavailable')})")
         judge.check((scan.get("maps_matched") or 0) >= len(ready) - 1, f"inspect maps_matched {scan.get('maps_matched')}")
     if cell == "collide":
-        mapped = sorted(pid for pid in live if provider_edge(pid))
-        dead_fake = sorted(pid for pid in fake if pid not in live_fake)
-        judge.record["missing"] = sorted(pid for pid in live if not provider_edge(pid))
+        dead_fake = sorted(pid for pid in fake if pid not in post_live_fake)
+        missing = sorted(pid for pid in ready if not provider_edge(pid) and pid not in invisible)
+        judge.record["missing"] = missing
         judge.record["dead_fake"] = dead_fake
         judge.check(len(ready) >= 149, f"{len(ready)} fixture callers ready (want 150)")
         if present:
-            judge.check(len(live) >= floor, f"{len(live)} fixture callers live after the observer (want 150; {len(judge.record['departed'])} departed, named above)")
-        live_word = "live" if present else "ready"
-        judge.check(len(mapped) == len(live), f"{len(mapped)} of {len(live)} {live_word} provider callers registered with an edge")
+            judge.check(len(floor_set) >= floor, f"{len(floor_set)} fixture callers live or attributed after the observer (want 150; {len(invisible)} invisible excluded, named above)")
+        judge.check(not missing, f"every ready provider caller registered or proved invisible (missing {len(missing)}: {missing[:10]})")
         if present:
             judge.check(not dead_fake, f"every collision mapper stayed live (exited {len(dead_fake)}: {dead_fake[:10]}); no-false-edge unproven")
         false_edges = sorted(pid for pid in fake if provider_edge(pid))

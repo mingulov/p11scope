@@ -148,17 +148,19 @@ class Judge:
         self.record["checks"].append({"name": what, "ok": bool(ok)})
         self.emit(f"  [{'ok' if ok else 'FAIL'}] {what}")
 
-    def reckon(self, ready, fake, veto):
+    def reckon(self, ready, fake, veto, veto_saturated=False):
         """Classify READY (+ fake) pids with pre/post probes + product veto.
 
         veto: {pid: [record kinds]} from product records (caller, edge,
-        member, gap). Returns (strict_ready, invisible, post_live_ready,
-        post_live_fake). invisible (dead in BOTH probes and absent from
-        every product record) is the only excludable shape; fakes are
-        never excluded. strict_* is judged strictly (missing if
-        edgeless); post_live_* is true post-observer aliveness for the
-        witness rules. Without both probe files, or on a malformed
-        file, every pid is judged strictly and the fallback is loud.
+        member, gap, departed). veto_saturated: folded identities are
+        incomplete somewhere, so nothing is excludable. Returns
+        (strict_ready, invisible, post_live_ready, post_live_fake).
+        invisible (dead in BOTH probes and absent from every product
+        record) is the only excludable shape; fakes are never excluded.
+        strict_* is judged strictly (missing if edgeless); post_live_*
+        is true post-observer aliveness for the witness rules. Without
+        both probe files, or on a malformed file, every pid is judged
+        strictly and the fallback is loud.
         """
         pre_path = self.obs / f"{self.cell}.liveness.pre"
         post_path = self.obs / f"{self.cell}.liveness"
@@ -178,6 +180,9 @@ class Judge:
             self.check(False, f"liveness file malformed: {exc}")
             self.record["liveness"] = "malformed"
             return set(ready), set(), set(ready), set(fake)
+        self.record["veto_saturated"] = bool(veto_saturated)
+        if veto_saturated:
+            self.emit("  liveness: folded identities saturated; exclusions disabled (strict)")
         dead = {"reaped", "unmapped"}
         strict_ready, invisible, post_live_ready, post_live_fake = set(), set(), set(), set()
         unprobed = []
@@ -222,9 +227,10 @@ class Judge:
                     strict_ready.add(pid)
                 continue
             # Post-dead (reaped or zombie): excludable only when also
-            # dead pre-observer, absent from every product record, and
-            # not a fake (fakes need live witnesses).
-            if st0 in dead and pid not in veto and not is_fake:
+            # dead pre-observer, absent from every product record, not a
+            # fake (fakes need live witnesses), and the folded identities
+            # are complete (a saturated fold hides folded callers).
+            if st0 in dead and pid not in veto and not is_fake and not veto_saturated:
                 invisible.add(pid)
                 self.record["departed"].append({"pid": pid, "pre": st0, "post": st1})
             elif pid in veto:
@@ -316,11 +322,12 @@ def judge_cell(obs, cell):
     fake = set()
     if cell == "collide":
         fake = {int(x) for x in (obs / "collide.fake").read_text().split()}
-    # Product-visibility veto (Devin fix2 #2): any record of a pid — caller
-    # row (active or retired), edge of any state, inspect member, pid-keyed
-    # gap of any subject — proves the product observed it and vetoes any
-    # invisibility exclusion. Kinds stay in first-seen order: caller, edge,
-    # member, gap.
+    # Product-visibility veto (Devin fix2 #2, fix3 #3): any record of a
+    # pid — caller row (active or retired), edge of any state, inspect
+    # member, pid-keyed gap of any subject, or folded departed identity —
+    # proves the product observed it and vetoes any invisibility
+    # exclusion. Kinds stay in first-seen order: caller, edge, member,
+    # gap, departed.
     id_to_pid = {c["id"]: c["pid"] for c in doc["callers"]}
     veto = {}
     for c in doc["callers"]:
@@ -340,18 +347,54 @@ def judge_cell(obs, cell):
             kinds = veto.setdefault(g["pid"], [])
             if "gap" not in kinds:
                 kinds.append("gap")
-    strict, invisible, post_live, post_live_fake = judge.reckon(ready, fake, veto)
+    provider_modules = [m for m in modules.values()
+                        if any(p in paths for p in m["paths"])]
+    veto_saturated = False
+    for m in modules.values():
+        du = m.get("departed_use") or {}
+        if du.get("identities_dropped") or du.get("identities_saturated"):
+            # Folded identities are incomplete: absence from identities[]
+            # proves nothing, so no pid can be excluded anywhere.
+            veto_saturated = True
+        for ident in du.get("identities", []):
+            if ident.get("pid") is not None:
+                kinds = veto.setdefault(ident["pid"], [])
+                if "departed" not in kinds:
+                    kinds.append("departed")
+    strict, invisible, post_live, post_live_fake = judge.reckon(
+        ready, fake, veto, veto_saturated)
+    # Folded-mapped credit (Devin fix3 #3): a folded pid counts as mapped
+    # only when some provider module proves every folded edge there was
+    # mapped — exact all-mapped counts with exact identity coverage, never
+    # a partial aggregate. Anything less stays observed-but-unattributed.
+    credited = set()
+    for m in provider_modules:
+        du = m.get("departed_use") or {}
+        state = (du.get("mapping") or {}).get("state") or {}
+        folded_edges = du.get("edges", -1)
+        identities = du.get("identities", [])
+        if (not veto_saturated and folded_edges
+                and state.get("mapped") == folded_edges
+                and state.get("uncertain", -1) == 0
+                and state.get("ended", -1) == 0
+                and len(identities) == folded_edges):
+            for ident in identities:
+                if ident.get("pid") in ready:
+                    credited.add(ident["pid"])
+    if credited:
+        judge.emit(f"  credited: folded-mapped {sorted(credited)}")
+    judge.record["credited"] = sorted(credited)
     present = judge.record["liveness"] == "present"
     if present:
         judge.check_suspects(judge.record["suspects"])
     judge.record["ready"] = sorted(ready)
     judge.record["live"] = sorted(strict)
-    mapped = {pid for pid in ready if provider_edge(pid)}
+    mapped = {pid for pid in ready if provider_edge(pid)} | credited
     floor_set = post_live | mapped
     judge.record["floor"] = {"post_live": sorted(post_live), "mapped": sorted(mapped)}
     floor = LIVE_FLOOR.get(cell)
     if cell in ("cap", "bind"):
-        missing = sorted(pid for pid in ready if not provider_edge(pid) and pid not in invisible)
+        missing = sorted(pid for pid in ready if not provider_edge(pid) and pid not in invisible and pid not in credited)
         judge.record["missing"] = missing
         judge.check(len(ready) >= 297, f"{len(ready)} fixture callers ready (want 300; at most 1% stragglers, named in the load log)")
         if present:
@@ -386,7 +429,7 @@ def judge_cell(obs, cell):
                   "the bind path and the original path name one module (one dev/ino)")
     if cell == "deleted":
         kept = 100
-        have = sorted(pid for pid in ready if provider_edge(pid))
+        have = sorted(pid for pid in ready if provider_edge(pid) or pid in credited)
         dead_doomed = sorted(pid for pid in sorted(ready)[kept:] if pid not in post_live)
         dead_kept = sorted(pid for pid in sorted(ready)[:kept] if pid not in post_live)
         judge.record["missing"] = []
@@ -405,7 +448,7 @@ def judge_cell(obs, cell):
         judge.check(any(g["subject"] == "maps attribution" and "deleted_mapping" in g["reason"] for g in gaps),
               "a 'maps attribution' gap names deleted_mapping")
     if cell == "overlay":
-        missing = sorted(pid for pid in ready if not provider_edge(pid) and pid not in invisible)
+        missing = sorted(pid for pid in ready if not provider_edge(pid) and pid not in invisible and pid not in credited)
         judge.record["missing"] = missing
         judge.check(len(ready) >= 297, f"{len(ready)} fixture callers ready (want 300)")
         if present:
@@ -418,7 +461,7 @@ def judge_cell(obs, cell):
         judge.check((scan.get("maps_matched") or 0) >= len(ready) - 1, f"inspect maps_matched {scan.get('maps_matched')}")
     if cell == "collide":
         dead_fake = sorted(pid for pid in fake if pid not in post_live_fake)
-        missing = sorted(pid for pid in ready if not provider_edge(pid) and pid not in invisible)
+        missing = sorted(pid for pid in ready if not provider_edge(pid) and pid not in invisible and pid not in credited)
         judge.record["missing"] = missing
         judge.record["dead_fake"] = dead_fake
         judge.check(len(ready) >= 149, f"{len(ready)} fixture callers ready (want 150)")

@@ -9129,6 +9129,13 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         );
     }
     println!("t8: {WHAT}: final head latch: {latch:?}");
+    // The leg exits only on observed admission (sight, service, or
+    // carried pre-admission): an Unadmitted latch here means the
+    // exit fired before any admission was ever witnessed.
+    assert!(
+        !matches!(latch, HeadLatch::Unadmitted),
+        "{WHAT}: the kill leg exits only after head admission"
+    );
     assert!(
         admitted_tick.is_some(),
         "{WHAT}: the head request admits in the suffix or the kill leg"

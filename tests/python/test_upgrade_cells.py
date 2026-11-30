@@ -2318,13 +2318,16 @@ def _resolve_anyof(node):
     return node
 
 
-def _ensure_ancestors(document, schema, steps):
+def _ensure_ancestors(document, schema, steps, base=None):
     """Graft missing (or null) ancestor containers along document steps.
 
-    Returns False on a shape conflict (a scalar where a container must
-    go, or an additionalProperties map the sweep does not address).
+    Schema navigation starts at base (a $defs entry for def-rooted
+    rows, else the schema root); $refs still resolve through the full
+    schema. Returns False on a shape conflict (a scalar where a
+    container must go, or an additionalProperties map the sweep does
+    not address).
     """
-    node, schema_node = document, schema
+    node, schema_node = document, base if base is not None else schema
     for step in steps:
         while (isinstance(schema_node, dict) and "$ref" in schema_node
                and isinstance(schema_node["$ref"], str)):
@@ -2437,6 +2440,87 @@ _OBJECT_OBSERVATIONS_SCHEMA_FILES = {
         f"{version}.schema.json" for version in range(2, 10)},
 }
 
+# Every shipped JSON schema, mapped to its sweep coverage. "sweep"
+# files must have a committed site row for every nullable/optional
+# node the independent scan finds (root and every $defs entry); "out"
+# files are explicitly out of this class with a reason. A new schema
+# file fails here until it is classified.
+_SCHEMA_SWEEP_SCOPE = {
+    "inventory-v1.schema.json": ("sweep", "inv"),
+    "inventory-diff-v1.schema.json": ("sweep", "diff"),
+    "inventory-v1-object-observations.schema.json": ("sweep", "oov1"),
+    **{f"inventory-v1-object-observations-v{version}.schema.json":
+       ("sweep", f"oov{version}") for version in range(2, 10)},
+    "observed-profile-v3.schema.json": (
+        "out", "separate profile/metrics family; consumer aid, own suite"),
+    "bom-1.6.schema.json": (
+        "out", "vendored upstream CycloneDX; must never mutate"),
+    "jsf-0.82.schema.json": (
+        "out", "vendored upstream CycloneDX sibling"),
+    "spdx.schema.json": (
+        "out", "vendored upstream CycloneDX sibling"),
+}
+
+
+def _scan_file_sites(schema, keep_combinators):
+    """Independently list every nullable/optional site in one file.
+
+    Unlike the sweep walker this follows no $refs: it visits every
+    node of the raw file tree (root, combinator arms and every $defs
+    entry), so a subtree the walker cannot reach still shows up here.
+    Returns (site ids, visited $defs names).
+    """
+    sites = []
+    defs_seen = set()
+
+    def visit(node, segments, id_steps):
+        if isinstance(node, dict):
+            if (len(segments) >= 2 and segments[0] == "$defs"
+                    and segments[1] not in ("properties", "items")):
+                defs_seen.add(segments[1])
+            if isinstance(node.get("properties"), dict):
+                required = node.get("required", [])
+                required = set(required) if isinstance(required, list) else set()
+                for key, value in node["properties"].items():
+                    if isinstance(value, dict) and _node_nullable(value):
+                        sites.append(("null", id_steps + [(key,)]))
+                    if key not in required:
+                        sites.append(("opt", id_steps + [(key,)]))
+            for key, value in node.items():
+                if key in ("anyOf", "oneOf", "allOf") and isinstance(value, list):
+                    for index, arm in enumerate(value):
+                        sub = (id_steps + [(key, index)] if keep_combinators
+                               else id_steps)
+                        visit(arm, segments + [key, str(index)], sub)
+                elif key == "$defs" and isinstance(value, dict):
+                    for name, entry in value.items():
+                        visit(entry, segments + [key, name],
+                              id_steps + [(("$defs", name))])
+                elif isinstance(value, (dict, list)):
+                    visit(value, segments + [key],
+                          id_steps + ([(key,)] if key not in ("properties",)
+                                      else []))
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                visit(value, segments + [str(index)], id_steps)
+
+    visit(schema, [], [])
+    rendered = []
+    for kind, steps in sites:
+        parts = []
+        for step in steps:
+            if step == ("items",):
+                parts.append("items[0]")
+            elif (len(step) == 2 and isinstance(step[0], str)
+                  and step[0] in ("anyOf", "oneOf", "allOf")):
+                parts.append(f"{step[0]}[{step[1]}]")
+            elif len(step) == 2 and step[0] == "$defs":
+                parts.append(f"$defs/{step[1]}")
+            else:
+                parts.append(step[0])
+        rendered.append((kind, "/".join(parts)))
+    return rendered, defs_seen
+
 _OO_GOLDEN_SECTIONS = {
     1: "object-observations.json",
     5: "object-observations-v5.json",
@@ -2444,17 +2528,38 @@ _OO_GOLDEN_SECTIONS = {
 }
 
 
+def _unreferenced_defs(schema):
+    """$defs entries no $ref in the file points to, in file order."""
+    used = set()
+
+    def visit(node):
+        if isinstance(node, dict):
+            reference = node.get("$ref")
+            if isinstance(reference, str) and reference.startswith("#/$defs/"):
+                used.add(reference.split("/")[2])
+            for value in node.values():
+                visit(value)
+        elif isinstance(node, list):
+            for value in node:
+                visit(value)
+
+    visit(schema)
+    defs = schema.get("$defs", {})
+    return {name: defs[name] for name in defs if name not in used}
+
+
 def _dedup_oo_rows(rows):
     """Collapse walker rows by schema node, keeping every use doc path."""
     grouped = {}
     for row in rows:
         key = (row["kind"], row["schema"])
-        grouped.setdefault(key, []).append(row["doc"])
+        grouped.setdefault(key, []).append(row)
     deduped = []
-    for (kind, schema_steps), doc_paths in grouped.items():
-        ordered = list(dict.fromkeys(doc_paths))
+    for (kind, schema_steps), group in grouped.items():
+        ordered = list(dict.fromkeys(row["doc"] for row in group))
         deduped.append({"kind": kind, "schema": schema_steps,
-                        "docs": ordered})
+                        "docs": ordered,
+                        "defroot": group[0].get("defroot")})
     return deduped
 
 
@@ -2495,6 +2600,27 @@ def _sweep_oo_host(version, schema):
         return copy.deepcopy(
             _SWEEP_FIXTURE_CACHE[name]["provider_observations"])
     return _minimal_value(schema, schema)
+
+
+def _sweep_oo_def_host(version, defname):
+    """Host objects for unreferenced-$defs rows, by (version, def).
+
+    v8 provider_info rows host on the v8 golden's per-module provider
+    rows. Any future unreferenced definition fails loudly until it
+    gets an explicit host here.
+    """
+    if (version, defname) == (8, "provider_info"):
+        name = "provider-observations-v8.json"
+        if name not in _SWEEP_FIXTURE_CACHE:
+            _SWEEP_FIXTURE_CACHE[name] = json.loads(
+                (ROOT / "tests/fixtures/key-operations" / name).read_text())
+        return [
+            copy.deepcopy(module["provider_info"])
+            for module in _SWEEP_FIXTURE_CACHE[name]["modules"]
+            if "provider_info" in module
+        ]
+    raise AssertionError(
+        f"no sweep host for unreferenced $defs/{defname} in v{version}")
 
 
 _SWEEP_FIXTURE_CACHE = {}
@@ -2925,9 +3051,13 @@ _EXPECTED_OO_SWEEP_SITES = frozenset({
     "oov7:opt:$defs/size_detail/octets",
     "oov7:opt:$defs/size_detail/parameter_set",
     "oov7:opt:$defs/size_detail/size_class",
+    "oov8:null:$defs/provider_info/description",
+    "oov8:null:$defs/provider_info/manufacturer",
     "oov8:null:$defs/token_row/manufacturer",
     "oov8:null:$defs/token_row/model",
     "oov8:opt:$defs/mechanism_row/instance",
+    "oov8:opt:$defs/provider_info/description_reason",
+    "oov8:opt:$defs/provider_info/manufacturer_reason",
     "oov8:opt:$defs/token_row/instance",
     "oov8:opt:$defs/token_row/manufacturer_reason",
     "oov8:opt:$defs/token_row/model_reason",
@@ -3367,10 +3497,13 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
         # file. Same mechanics as the top-level sweep: every walked
         # site reverts in memory and a section carrying null (or the
         # omission) at that site must fail with a site-attributed
-        # error, while a twin scrubbed non-null at every use path
-        # still passes. Rows are schema nodes, so a shared $defs guard
-        # is tested once no matter how many properties reference it;
-        # the pinned set below names every row.
+        # error. Every use path is considered for the kill; one valid
+        # witness kills the shared guard, and instantiated holders
+        # are twin-scrubbed non-null to prove a surgical revert. Rows
+        # are schema nodes, so a shared $defs guard is tested once no
+        # matter how many properties reference it; unreferenced $defs
+        # entries are swept as documented contract roots of their own.
+        # The pinned set below names every row.
         json_schema = self.validation.json_schema
         schemas, schema_files = {}, {}
         for version, filename in _OBJECT_OBSERVATIONS_SCHEMA_FILES.items():
@@ -3380,6 +3513,12 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
         walked = {}
         for version, schema in schemas.items():
             rows = _walk_nullable_sites(schema, schema)
+            for defname, node in _unreferenced_defs(schema).items():
+                for row in _walk_nullable_sites(
+                        node, schema, (),
+                        (("$defs", defname),)):
+                    row["defroot"] = defname
+                    rows.append(row)
             walked[version] = sorted(
                 _dedup_oo_rows(rows),
                 key=lambda row: (_schema_site_id(row["schema"]),
@@ -3408,10 +3547,11 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
             hosts[version] = host
 
         def attempt(version, schema, schema_file, host, full_errors,
-                    row, doc_path):
+                    scope, row, doc_path):
             parent, leaf = doc_path[:-1], doc_path[-1][0]
             section = copy.deepcopy(host)
-            if not _ensure_ancestors(section, schema, parent):
+            if not _ensure_ancestors(section, schema, parent,
+                                     base=scope(schema)):
                 return "ancestor graft conflict"
             holders = _holders(section, parent)
             if not holders or not all(
@@ -3440,7 +3580,7 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
             reverted = copy.deepcopy(schema)
             _revert_site(reverted, row)
             killed = json_schema.validate(
-                section, reverted, schema_file, strict=True)
+                section, scope(reverted), schema_file, strict=True)
             leaf_path = "$" + "".join(
                 "[0]" if step == ("items",) else f".{step[0]}"
                 for step in doc_path)
@@ -3481,29 +3621,69 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
                         holder[leaf] = _minimal_value(
                             parent_node["properties"][leaf], schema)
             twin_errors = json_schema.validate(
-                twin, reverted, schema_file, strict=True)
+                twin, scope(reverted), schema_file, strict=True)
             if twin_errors:
                 return f"revert not surgical: {twin_errors[0]}"
             return None
+
+        def_hosts = {}
+        for version, rows in walked.items():
+            for row in rows:
+                defroot = row.get("defroot")
+                if defroot is not None and (version, defroot) not in def_hosts:
+                    objects = _sweep_oo_def_host(version, defroot)
+                    self.assertTrue(
+                        objects, f"v{version} ${defroot} host empty")
+                    node = schemas[version]["$defs"][defroot]
+                    for host in objects:
+                        errors = json_schema.validate(
+                            host, node, schema_files[version], strict=True)
+                        self.assertEqual(
+                            errors, [],
+                            f"v{version} ${defroot} host invalid")
+                    def_hosts[(version, defroot)] = objects
 
         for version, rows in walked.items():
             schema = schemas[version]
             schema_file = schema_files[version]
             if version == 8:
-                full_errors = lambda section: json_schema.validate(
+                section_errors = lambda section: json_schema.validate(
                     section, schema, schema_file, strict=True)
             else:
-                full_errors = (
+                section_errors = (
                     self.validation.object_observations_schema_errors)
             for row in rows:
                 site = (f"oov{version}:{row['kind']}:"
                         f"{_schema_site_id(row['schema'])}")
                 with self.subTest(site=site):
+                    defroot = row.get("defroot")
+                    if defroot is None:
+                        def scope(node_schema):
+                            return node_schema
+
+                        pairs = [(hosts[version], doc_path)
+                                 for doc_path in row["docs"]]
+                        full_errors = section_errors
+                    else:
+                        node = schema["$defs"][defroot]
+
+                        def scope(node_schema, _name=defroot):
+                            return node_schema["$defs"][_name]
+
+                        def full_errors(section, _node=node):
+                            return json_schema.validate(
+                                section, _node, schema_file, strict=True)
+
+                        pairs = [
+                            (host, doc_path)
+                            for host in def_hosts[(version, defroot)]
+                            for doc_path in row["docs"]
+                        ]
                     failures = []
-                    for doc_path in row["docs"]:
+                    for host, doc_path in pairs:
                         failure = attempt(
-                            version, schema, schema_file, hosts[version],
-                            full_errors, row, doc_path)
+                            version, schema, schema_file, host,
+                            full_errors, scope, row, doc_path)
                         if failure is None:
                             break
                         failures.append(
@@ -3512,6 +3692,37 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
                         self.fail(
                             f"no host path for {site}: "
                             + "; ".join(failures))
+
+    def test_schema_sweep_covers_every_schema_file(self):
+        # No-miss guard for the nullable/optional class: every schema
+        # file under docs/schema is either swept (each nullable or
+        # optional node found by an independent full-tree scan,
+        # $defs entries included, has a committed site row) or
+        # explicitly scoped out with a reason. A new file, an
+        # unscanned $defs entry, or a site without a row fails here.
+        files = sorted(
+            path.name for path in (ROOT / "docs/schema").glob("*.schema.json"))
+        self.assertEqual(set(files), set(_SCHEMA_SWEEP_SCOPE))
+        committed = _EXPECTED_SWEEP_SITES | _EXPECTED_OO_SWEEP_SITES
+        for filename in files:
+            status, detail = _SCHEMA_SWEEP_SCOPE[filename]
+            if status != "sweep":
+                continue
+            schema = json.loads(
+                (ROOT / "docs/schema" / filename).read_text())
+            keep_combinators = detail != "inv" and detail != "diff"
+            scanned, defs_seen = _scan_file_sites(schema, keep_combinators)
+            self.assertEqual(
+                defs_seen, set(schema.get("$defs", {})),
+                f"{filename}: unscanned $defs entry")
+            if keep_combinators:
+                found = {f"{detail}:{kind}:{path}" for kind, path in scanned}
+            else:
+                found = {f"{detail}:{kind}:/{path}" for kind, path in scanned}
+            expected = {row for row in committed
+                        if row.startswith(f"{detail}:")}
+            self.assertEqual(
+                found, expected, f"{filename}: site drift")
 
     def test_diff_limitations_enum_matches_documented_vocabulary(self):
         # The delivered diff schema enumerates every limitation code

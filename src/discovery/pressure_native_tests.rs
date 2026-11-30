@@ -1994,8 +1994,7 @@ fn service_quantum_post(
     let (latch, latch_violation) = head_latch_tick(latch, head_pid, requested, freed_slot, slice);
     let violation = match latch_violation {
         Some(v) => Some(ServiceQuantumViolation::Latch(v)),
-        None => head_row_violation(requested, admitted, rows)
-            .map(|reason| ServiceQuantumViolation::Rows(reason)),
+        None => head_row_violation(requested, admitted, rows).map(ServiceQuantumViolation::Rows),
     };
     ServiceQuantumOut { latch, violation }
 }
@@ -3485,14 +3484,15 @@ fn head_latch_transitions_classify() {
     };
     let comp = |pid: u32, serial: u64| refresh_test_entry(pid, serial, None, 0, Completed, None);
     // (state, requested, freed, entries, next, violation)
-    let rows: Vec<(
+    type LatchRow = (
         HeadLatch,
         bool,
         bool,
         Vec<RefreshLedgerEntry>,
         HeadLatch,
         Option<HeadLatchViolation>,
-    )> = vec![
+    );
+    let rows: Vec<LatchRow> = vec![
         (Unadmitted, false, false, vec![], Unadmitted, None),
         (
             Unadmitted,

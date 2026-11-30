@@ -28,12 +28,52 @@ usage() {
     exit 2
 }
 
+# kill_loop PID: stop a driver loop and the signer child it started.
+# Children first: killing the loop first would orphan a mid-sign child
+# onto init, out of reach. No-op on an empty pid.
+kill_loop() {
+    [ -n "$1" ] || return 0
+    pkill -TERM -P "$1" 2>/dev/null || true
+    kill -TERM "$1" 2>/dev/null || true
+    sleep 1
+    pkill -KILL -P "$1" 2>/dev/null || true
+    kill -KILL "$1" 2>/dev/null || true
+    wait "$1" 2>/dev/null || true
+    return 0
+}
+
+self_test_units() {
+    command -v pkill >/dev/null 2>&1 || { echo "self-test FAIL: pkill missing" >&2; return 1; }
+    command -v pgrep >/dev/null 2>&1 || { echo "self-test FAIL: pgrep missing" >&2; return 1; }
+    ( trap '' TERM; while :; do sleep 30; done ) &
+    loop=$!
+    sleep 0.3
+    child=$(pgrep -P "$loop" | head -n 1)
+    [ -n "$child" ] || { echo "self-test FAIL: no loop child" >&2; kill -KILL "$loop" 2>/dev/null || true; return 1; }
+    kill_loop "$loop"
+    i=0
+    while { kill -0 "$loop" 2>/dev/null || kill -0 "$child" 2>/dev/null; } \
+        && [ "$i" -lt 6 ]; do
+        sleep 0.5
+        i=$((i + 1))
+    done
+    if kill -0 "$loop" 2>/dev/null || kill -0 "$child" 2>/dev/null; then
+        echo "self-test FAIL: loop or child survived" >&2
+        kill -KILL "$loop" "$child" 2>/dev/null || true
+        return 1
+    fi
+    kill_loop ""
+    echo "demo self-test: OK"
+    return 0
+}
+
 while [ "$#" -gt 0 ]; do
     case $1 in
         --observer) [ "$#" -ge 2 ] || usage; OBSERVER=$2; shift 2 ;;
         --duration) [ "$#" -ge 2 ] || usage; DURATION=$2; shift 2 ;;
         --keep) KEEP=1; shift ;;
         --help) usage ;;
+        --self-test) shift; [ $# -eq 0 ] || usage; self_test_units; exit $? ;;
         *) usage ;;
     esac
 done
@@ -65,6 +105,8 @@ case $OBSERVER in
         # later sudo invocation must use the absolute path we verified.
         OBSERVER=$(command -v "$OBSERVER") ;;
 esac
+command -v pkill >/dev/null 2>&1 \
+    || { echo "demo: pkill not found; install procps, then rerun this script" >&2; exit 2; }
 sudo -n true >/dev/null 2>&1 \
     || { echo "demo: this demo needs passwordless sudo for the captures" >&2; exit 2; }
 sudo -n "$OBSERVER" --version >/dev/null 2>&1 \
@@ -77,16 +119,9 @@ SSLLOOP=
 # Plain ifs: an && chain that ends false would trip set -e inside the trap
 # and flip a PASS to exit 1.
 cleanup() {
-    if [ -n "$TOOLLOOP" ]; then kill -TERM "$TOOLLOOP" 2>/dev/null || true; fi
-    if [ -n "$SSLLOOP" ]; then kill -TERM "$SSLLOOP" 2>/dev/null || true; fi
-    if [ -n "$PYPID" ]; then kill -TERM "$PYPID" 2>/dev/null || true; fi
-    sleep 1
-    if [ -n "$TOOLLOOP" ]; then kill -KILL "$TOOLLOOP" 2>/dev/null || true; fi
-    if [ -n "$SSLLOOP" ]; then kill -KILL "$SSLLOOP" 2>/dev/null || true; fi
-    if [ -n "$PYPID" ]; then kill -KILL "$PYPID" 2>/dev/null || true; fi
-    if [ -n "$TOOLLOOP" ]; then wait "$TOOLLOOP" 2>/dev/null || true; fi
-    if [ -n "$SSLLOOP" ]; then wait "$SSLLOOP" 2>/dev/null || true; fi
-    if [ -n "$PYPID" ]; then wait "$PYPID" 2>/dev/null || true; fi
+    kill_loop "$TOOLLOOP"
+    kill_loop "$SSLLOOP"
+    kill_loop "$PYPID"
     if [ "$KEEP" -eq 0 ]; then
         if [ -n "$OUT" ]; then rm -rf "$OUT" || true; fi
     fi

@@ -303,12 +303,14 @@ if kind get clusters 2>/dev/null | grep -Fxq "$CLUSTER"; then
     echo "demo: kind cluster $CLUSTER already exists; delete it, then rerun this script" >&2
     exit 2
 fi
-# Arm cleanup before creating: the name was proven free above, so any
-# cluster with this name at cleanup time is ours, even if this create is
-# interrupted after the API accepts it.
-CLUSTER_CREATED=1
+# Arm cleanup only after creating: a failed create may mean a foreign
+# cluster took the name since the pre-check above, and deleting that
+# would destroy work we did not create. An interrupted create can leak
+# our own partial cluster instead; the pre-check refuses loudly on the
+# next run until a human deletes it.
 kind create cluster --name "$CLUSTER" --kubeconfig "$KUBECONFIG_FILE" --wait 180s >&2 \
     || { echo "demo: kind create failed" >&2; exit 1; }
+CLUSTER_CREATED=1
 kind load docker-image "$IMAGE" --name "$CLUSTER" >&2 \
     || { echo "demo: kind load failed" >&2; exit 1; }
 

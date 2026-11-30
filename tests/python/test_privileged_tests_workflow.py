@@ -2375,14 +2375,41 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
                              outcome["run"].stdout + outcome["run"].stderr)
             self.assertIn("cannot read uid", outcome["run"].stderr)
             self.assertNotIn("RUN ", outcome["run"].stdout)
-    def test_list_refuses_a_malformed_verified_count(self):
         with tempfile.TemporaryDirectory() as temporary:
-            outcome = run_list_with_fake_binary(
-                Path(temporary), self.source,
-                match_fake_tools={"wc": ("-l", "not-a-count", 0)})
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                match_fake_tools={"id": ("-u", "not-a-uid", 0)})
             self.assertEqual(2, outcome["run"].returncode,
                              outcome["run"].stdout + outcome["run"].stderr)
             self.assertIn("non-decimal", outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+    def test_list_refuses_a_malformed_verified_count(self):
+        wide = shell_array(self.source, "WIDE_ONLY_TESTS")
+        self.assertTrue(wide)
+        cases = (
+            ((), {}, "default"),
+            (("--full-512",), {"binary_missing": tuple(wide)}, "full512"),
+        )
+        for list_args, extra, label in cases:
+            with tempfile.TemporaryDirectory() as temporary:
+                outcome = run_list_with_fake_binary(
+                    Path(temporary), self.source, list_args=list_args,
+                    match_fake_tools={"wc": ("-l", "not-a-count", 0)}, **extra)
+                self.assertEqual(2, outcome["run"].returncode,
+                                 f"{label}: " + outcome["run"].stdout + outcome["run"].stderr)
+                self.assertIn("non-decimal", outcome["run"].stderr)
+    def test_list_misalignment_refuses_with_rc_1(self):
+        marker = '"needs a P11SCOPE_SMALL_STATE_MAPS=1'
+        self.assertEqual(1, self.source.count(marker + " "))
+        broken = "\n".join(
+            line for line in self.source.splitlines(keepends=False)
+            if not line.strip().startswith(marker))
+        self.assertNotEqual(broken, self.source)
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_list_with_fake_binary(Path(temporary), broken)
+            self.assertEqual(1, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("differ in length", outcome["run"].stderr)
     def test_list_refuses_a_failing_verified_count(self):
         with tempfile.TemporaryDirectory() as temporary:
             outcome = run_list_with_fake_binary(

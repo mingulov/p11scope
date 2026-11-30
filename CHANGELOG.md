@@ -268,7 +268,9 @@ versioned separately and are opaque, exact dispatch keys.
 ### Fixed
 
 - A planned row a merge omits while pinless no longer forces `PARTIAL`
-  when capture end proves nothing was lost: a merge observed the same
+  when capture end proves nothing was lost: a canonical committed-state
+  observation (at live-candidate commit, projection merge, or final
+  settle — never from an uncommitted candidate store) recorded the same
   object re-pinned with exactly the same full opened identity recorded
   before the omission (maps key, held-fd identity and content hash,
   compared like-for-like), the file never diverged, and no per-module

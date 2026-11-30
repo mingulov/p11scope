@@ -1999,8 +1999,10 @@ enum OmissionBaseline {
 /// One filed pin-omission gap awaiting capture-end settlement: the
 /// provenance to re-identify the planned object, the identity baseline
 /// to re-observe, the per-module loss surfaces snapshotted at omission,
-/// and the merge-observed heal state below. The window proves healed
-/// only when a merge observed the baseline identity pinned after the
+/// and the commit-observed heal state below. The window proves healed
+/// only when a canonical committed-state observation (live-candidate
+/// commit, projection merge, or final settle — never an uncommitted
+/// candidate store) saw the baseline identity pinned after the
 /// omission, that identity never wavered, and no per-module loss
 /// surface moved. Nothing here reads end-state plan rows: retired rows
 /// leave the live plan while their rendered history and sticky loss
@@ -32328,16 +32330,18 @@ impl Engine {
         }
     }
 
-    /// The typed healing proof for one omission window, from merge
-    /// observations only (no end-state plan rows: retired rows leave the
-    /// live plan). The window proves healed when a merge observed the
-    /// baseline file re-pinned after the omission with exactly the same
-    /// full opened identity (like-for-like timing key: maps key,
-    /// held-fd identity, content digest), that identity never wavered
-    /// (stable row key, no same-key divergence, clean continuity sets),
-    /// and no per-module loss surface moved (mid-window latch plus
-    /// last-seen entries and the sticky history surfaces). `None` keeps
-    /// the skip.
+    /// The typed healing proof for one omission window, from canonical
+    /// committed-state observations only — a live-candidate commit, a
+    /// projection merge over committed state, or the final settle, never
+    /// an uncommitted candidate store (and no end-state plan rows:
+    /// retired rows leave the live plan). The window proves healed when
+    /// such an observation saw the baseline file re-pinned after the
+    /// omission with exactly the same full opened identity
+    /// (like-for-like timing key: maps key, held-fd identity, content
+    /// digest), that identity never wavered (stable row key, no
+    /// same-key divergence, clean continuity sets), and no per-module
+    /// loss surface moved (mid-window latch plus last-seen entries and
+    /// the sticky history surfaces). `None` keeps the skip.
     fn pin_omission_proof(
         &self,
         window: &PinOmissionWindow,

@@ -507,6 +507,14 @@ fn collection_stop_counts_the_tail(policy: SegmentPolicy) {
         assert_eq!(owner.state_for_test().0, [0; 4]);
         assert_eq!(witness.calls, 0, "no overlay keys, no queries");
         assert_eq!(refused, 0, "no overlay candidates");
+        // The stop lands between pids, never straddling a journal: no
+        // fail-closed divergence may hide among the losses.
+        assert!(
+            !attribution.member_losses.values().any(|(_, reason)| {
+                reason.as_str() == CANCELLED || reason.as_str() == DIVERGED
+            }),
+            "no cancelled/diverged pids: {attribution:?}"
+        );
         // No pid disappears: every pid that owes confirmation work
         // (Confirm-kind, except the scripted unload race whose
         // provider vanishes before the re-read) lands in a terminal
@@ -555,14 +563,10 @@ fn collection_stop_counts_the_tail(policy: SegmentPolicy) {
             budget_pids.len(),
             "Budget counted once per pid: {attribution:?}"
         );
-        // Failed replays classify through the Lost branch: stopped
-        // callers keep their honest unexamined disclosure (a
+        // Failed replays classify through the Lost branch: every
+        // stopped pid keeps its honest unexamined disclosure (a
         // serial-style early return would drop it).
-        assert!(
-            budget_pids.iter().any(|pid| pid % 7 == 5),
-            "a stopped unexamined-library caller exists: {attribution:?}"
-        );
-        for pid in budget_pids.iter().filter(|pid| *pid % 7 == 5) {
+        for pid in &budget_pids {
             assert!(
                 attribution.unexamined.get(pid).copied().unwrap_or(0) > 0,
                 "stopped pid {pid} keeps its unexamined keys: {attribution:?}"

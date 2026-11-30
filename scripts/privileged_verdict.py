@@ -248,22 +248,33 @@ class Judge:
         return exit_code
 
 
+HASH_RECORD_RE = re.compile(r"([0-9a-f]{64})  (.+)\n?")
+
+
 def verify_terse_subject(args):
-    """The listing record must be for the binary asked about, hashed now."""
+    """The listing record must be for the binary asked about, hashed now.
+
+    The hash record is exactly one sha256sum text-mode line,
+    '<64hex>  <path>', naming the asked-about binary. Anything else
+    (extra lines, short/uppercase hex, missing or different path,
+    GNU's escaped-filename form) refuses: callers pass the identical
+    path string they hashed, so only exact equality is accepted.
+    """
     hash_out, _hash_err, hash_rc = tool_record(
         args.hash_stdout, args.hash_stderr, args.hash_rc, f"hashing {args.tool}"
     )
     if hash_rc != 0:
         raise Refusal(f"refused: cannot hash {args.tool}: sha256sum rc={hash_rc}")
-    words = decode_log(hash_out).split()
-    if not words or re.fullmatch(r"[0-9a-f]{64}", words[0]) is None:
-        raise Refusal(f"refused: cannot parse hash of {args.tool}")
+    match = HASH_RECORD_RE.fullmatch(decode_log(hash_out))
+    if match is None:
+        raise Refusal(f"refused: malformed hash record for {args.tool}")
+    digest, recorded_path = match.group(1), match.group(2)
     try:
         with open(args.tool, "rb") as handle:
             fresh = hashlib.sha256(handle.read()).hexdigest()
     except OSError:
         raise Refusal(f"refused: cannot re-read {args.tool}")
-    if fresh != words[0]:
+    if fresh != digest or recorded_path != args.tool:
         raise Refusal(f"refused: terse record does not match {args.tool}")
 
 

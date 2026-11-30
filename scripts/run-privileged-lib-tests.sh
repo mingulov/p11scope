@@ -2094,6 +2094,13 @@ main() {
     verdict_counters=$outdir/verdict-counters.json
     mod_reason_file=$outdir/verdict-reason
     mkdir -p "$outdir" "$logdir" "$eviddir" || exit 1
+    # A reused outdir must not contribute to this run: recreate every
+    # owned per-run directory (evidence, logs, fixture outputs) so stale
+    # sidecars, evidence files and logs can never judge or break current
+    # cells. btrfs image/mount and target tmpdir stay helper-managed.
+    rm -rf "$eviddir" "$logdir" "$outdir/counter-fixtures" "$outdir/wrap-fixtures" || {
+        echo "$PROG: cannot reset owned per-run state under $outdir" >&2; exit 1; }
+    mkdir -p "$eviddir" "$logdir" || exit 1
     tmpdir=$(mktemp -d "$outdir/tmp.XXXXXXXX") || exit 1
     chmod 0700 "$tmpdir" || exit 1
     export TMPDIR=$tmpdir

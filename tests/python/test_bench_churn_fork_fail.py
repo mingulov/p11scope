@@ -9,7 +9,6 @@ itself in SUMMARY as fork_fail, and fail check_churn. Otherwise ticks
 die silently while execs/rate/exec_fail still pass.
 """
 import importlib.util
-import os
 import resource
 import shutil
 import subprocess

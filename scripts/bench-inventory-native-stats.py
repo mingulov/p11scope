@@ -219,6 +219,7 @@ def check_churn(summary, target, where, limits, reasons):
         execs = int(summary["execs"])
         achieved = float(summary["achieved_rate"])
         failed = int(summary["exec_fail"])
+        fork_failed = int(summary["fork_fail"])
     except (KeyError, ValueError):
         reasons.append(f"{where}: malformed churn SUMMARY")
         return
@@ -228,6 +229,8 @@ def check_churn(summary, target, where, limits, reasons):
         reasons.append(f"{where}: churn {achieved:.1f}/s below 90% of {target}/s")
     if failed:
         reasons.append(f"{where}: {failed} churn execs failed")
+    if fork_failed:
+        reasons.append(f"{where}: {fork_failed} churn forks failed")
 
 
 def parse_latency(path):
@@ -599,7 +602,7 @@ def write_run(root, name, *, capture="native", churn=0, passes=4, spans=None,
                 f"EXEC pid=9 kind=unrelated fork_ns=1\nSUMMARY target_rate={churn} seconds=10.0 "
                 f"share_pct=10 execs={churn * 10} provider={churn} unrelated={churn * 9} "
                 f"exec_fail=0 nonzero=0 signaled=0 unreaped=0 late_ticks=0 late_max_us=0 "
-                f"dropped_ticks=0 achieved_rate={float(churn)}\n"
+                f"dropped_ticks=0 fork_fail=0 achieved_rate={float(churn)}\n"
             )
         if observer == "profile-metrics":
             (sample / "profile.json").write_text(json.dumps({"evidence": {"discovery_truncated": 3}}))
@@ -744,6 +747,10 @@ def self_test():
         ledger = run / "sample-2-warm" / "churn.ledger"
         ledger.write_text(ledger.read_text().replace("exec_fail=0", "exec_fail=4"))
         expect(run, "4 churn execs failed")
+        run = write_run(root, "churn-fork-fail", churn=100)
+        ledger = run / "sample-2-warm" / "churn.ledger"
+        ledger.write_text(ledger.read_text().replace("fork_fail=0", "fork_fail=2"))
+        expect(run, "2 churn forks failed")
         run = write_run(root, "no-samples")
         for sample in run.glob("sample-*"):
             for path in sample.iterdir():

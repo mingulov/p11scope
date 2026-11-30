@@ -396,9 +396,14 @@ def _build_archive(root: Path, revision: str, tracked: dict[str, tuple[str, str]
             unexpected = sorted(archived_paths - tracked_paths)
             detail = missing[0] if missing else unexpected[0]
             raise ExportError(f"Git archive does not exactly match tracked source: {detail}")
+        original_bytes = {}
         for record, path in originals:
             if payload is None:
                 content = path.read_bytes()
+                # The emission below reuses these bytes: a second read
+                # could see a mid-export change the manifest digest
+                # never saw, yielding a self-inconsistent tarball.
+                original_bytes[path] = content
             else:
                 relative = path.relative_to(payload).as_posix()
                 admitted = payload_records.get(relative)
@@ -477,7 +482,7 @@ def _build_archive(root: Path, revision: str, tracked: dict[str, tuple[str, str]
                             ).encode(),
                         )
                         for item, (_record, path) in zip(export_manifest["archives"], ordered_originals):
-                            _add_bytes(output, f"{ARCHIVE_ROOT}/{item['path']}", path.read_bytes())
+                            _add_bytes(output, f"{ARCHIVE_ROOT}/{item['path']}", original_bytes[path])
                     else:
                         for relative, kind, executable_bits, _digest in payload_inventory:
                             name = f"{ARCHIVE_ROOT}/{OFFLINE_PAYLOAD_PATH}/{relative}"
@@ -704,12 +709,18 @@ def _validate_source_entries(root: Path, records: object,
             mode = "0755" if stat.S_IMODE(metadata.st_mode) == 0o755 else "0644"
             if stat.S_IMODE(metadata.st_mode) not in (0o644, 0o755) or mode != record["mode"]:
                 raise ExportError(f"source export entry type or mode mismatch: {relative}")
-            content = target.read_bytes()
+            try:
+                content = target.read_bytes()
+            except OSError as error:
+                raise ExportError(f"missing source export entry {relative}: {error}") from error
         elif kind == "symlink":
             if (not stat.S_ISLNK(metadata.st_mode) or record["mode"] != "120000"
                     or not isinstance(record.get("target"), str)):
                 raise ExportError(f"source export entry type or mode mismatch: {relative}")
-            link = os.readlink(target)
+            try:
+                link = os.readlink(target)
+            except OSError as error:
+                raise ExportError(f"missing source export entry {relative}: {error}") from error
             if link != record["target"]:
                 raise ExportError(f"source export symlink target mismatch: {relative}")
             content = link.encode("utf-8")
@@ -956,7 +967,10 @@ def validate_extracted(root: Path, cargo_home: Path | None = None, *,
     recipe_path = root / OFFLINE_RECIPE_PATH
     config_path = root / OFFLINE_CONFIG_PATH
     payload = root / OFFLINE_PAYLOAD_PATH
-    recipe_bytes = recipe_path.read_bytes()
+    try:
+        recipe_bytes = recipe_path.read_bytes()
+    except OSError as error:
+        raise ExportError(f"fixed recipe unreadable: {error}") from error
     try:
         strict_manifest = helper._strict_manifest(root, preparer)
         recipe = helper._validate_recipe(

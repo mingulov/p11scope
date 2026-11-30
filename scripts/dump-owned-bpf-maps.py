@@ -972,19 +972,44 @@ def write_receipt(path, text):
 
 
 def write_binary_receipt(path, value):
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    """Write a binary receipt 0600 from creation, owned by the invoking user.
+
+    Same descriptor-ordered contract as `write_receipt`: a planted
+    symlink is refused loudly, O_NOFOLLOW backs the check in the
+    check-open race window, and fchown runs on the open fd before any
+    byte is written, so no path swap between write and ownership
+    change can redirect it. Unlike the text receipt, an existing
+    receipt is never unlinked: mapdumps are write-once evidence, so a
+    stale name fails loudly instead of being replaced.
+    """
     try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(value)
-        uid, gid = (int(os.environ.get(name, "-1")) for name in ("SUDO_UID", "SUDO_GID"))
+        st = os.lstat(path)
+    except FileNotFoundError:
+        pass
+    else:
+        if stat.S_ISLNK(st.st_mode):
+            raise RuntimeError(f"refusing to write receipt through a symlink: {path}")
+    fd = os.open(
+        path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
+    )
+    try:
+        uid, gid = (
+            int(os.environ.get(name, "-1")) for name in ("SUDO_UID", "SUDO_GID")
+        )
         if os.getuid() == 0 and uid >= 0 and gid >= 0:
-            os.chown(path, uid, gid)
+            os.fchown(fd, uid, gid)
+        with os.fdopen(fd, "wb") as handle:
+            fd = -1
+            handle.write(value)
     except BaseException:
         try:
             os.unlink(path)
         except OSError:
             pass
         raise
+    finally:
+        if fd != -1:
+            os.close(fd)
 
 
 def proc_epoch_value_valid(raw, attach_generation):

@@ -477,9 +477,9 @@ if [ "${1:-}" = --self-test ]; then
     while :; do
         "$T/exec_churn" 200 1 20 "$T/churn.ledger" -- /bin/sh -c 'exit 0' || die "exec_churn failed"
         summary=$(grep '^SUMMARY ' "$T/churn.ledger") || die "exec_churn wrote no SUMMARY"
-        read -r execs provider failed rate < <(echo "$summary" | tr ' ' '\n' | awk -F= '
+        read -r execs provider failed fork_failed rate < <(echo "$summary" | tr ' ' '\n' | awk -F= '
             $1 == "execs" {e = $2} $1 == "provider" {p = $2} $1 == "exec_fail" {f = $2}
-            $1 == "achieved_rate" {r = $2} END {print e, p, f, r}')
+            $1 == "fork_fail" {k = $2} $1 == "achieved_rate" {r = $2} END {print e, p, f, k, r}')
         [ "$execs" -le 201 ] || die "exec_churn issued $execs execs, want ~200"
         if [ "$execs" -ge 180 ] && awk -v r="$rate" 'BEGIN {exit !(r >= 180)}'; then
             break
@@ -492,6 +492,7 @@ if [ "${1:-}" = --self-test ]; then
     done
     [ "$provider" = $((execs * 20 / 100)) ] || die "exec_churn provider share $provider of $execs, want 20%"
     [ "$failed" = 0 ] || die "exec_churn reported $failed failed execs"
+    [ "$fork_failed" = 0 ] || die "exec_churn reported $fork_failed failed forks"
     [ "$(grep -c '^EXEC ' "$T/churn.ledger")" = "$execs" ] || die "EXEC lines disagree with SUMMARY"
     [ "$(grep -c '^EXIT ' "$T/churn.ledger")" = "$execs" ] || die "not every churn child was reaped"
     "$T/exec_churn" 100 1 50 "$T/x" 2>/dev/null

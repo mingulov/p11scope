@@ -214,6 +214,18 @@ class InventoryMtOracleTests(unittest.TestCase):
             del e[1]
         self.run_case(mutate, cell="inventory-mt-pid", want=1)
 
+    def test_stream_lossy_contradiction_fails(self):
+        def mutate(d, l, r, e):
+            e[1]["event"]["entries"]["coverage"]["lossy"] = True
+        result = self.run_case(mutate, cell="inventory-mt-pid", want=1)
+        self.assertIn("differs from the snapshot row", result["detail"])
+
+    def test_stream_unobserved_contradiction_fails(self):
+        def mutate(d, l, r, e):
+            e[1]["event"]["entries"]["observation"] = "unknown (not admitted)"
+        result = self.run_case(mutate, cell="inventory-mt-pid", want=1)
+        self.assertIn("differs from the snapshot row", result["detail"])
+
     def test_v1_ledger_refused(self):
         def mutate(d, l, r, e):
             payload = ledger_payload(l)

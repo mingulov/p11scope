@@ -871,6 +871,122 @@ class ExportSourceTests(unittest.TestCase):
         self.assertFalse(output.exists())
         self.assertEqual(list(fixture.outputs.glob(f".{output.name}.export-*")), [])
 
+    def test_v1_archive_emission_reuses_the_digested_bytes(self):
+        fixture = self.fixture("archive-double-read")
+        fixture.commit()
+        module = load_module(
+            fixture.root / "scripts/export-source.py", "archive_double_read"
+        )
+        output = fixture.outputs / "source.tar.gz"
+        real_read_bytes = Path.read_bytes
+        reads = {}
+
+        def transient_read_bytes(path, *args, **kwargs):
+            data = real_read_bytes(path, *args, **kwargs)
+            key = str(path)
+            if key.endswith(".crate"):
+                reads[key] = reads.get(key, 0) + 1
+                if reads[key] > 1:
+                    # Every later read sees distinct bytes: a mid-export
+                    # change the digest read never saw.
+                    stamp = str(reads[key]).encode()
+                    return stamp + data[len(stamp):]
+            return data
+
+        with mock.patch.object(Path, "read_bytes", transient_read_bytes):
+            module.run(fixture.root, output, offline=True,
+                       archive_dir=fixture.archives)
+        self.assertTrue(reads, "the export never read the archive")
+        with tarfile.open(output, "r:gz") as archive:
+            manifest = json.loads(archive.extractfile(
+                f"p11scope-source/{EXPORT_MANIFEST}").read())
+            for entry in manifest["archives"]:
+                member = archive.extractfile(
+                    f"p11scope-source/{entry['path']}")
+                self.assertEqual(hashlib.sha256(member.read()).hexdigest(),
+                                 entry["sha256"], entry["path"])
+
+    def test_vanishing_source_entry_is_a_refusal_not_a_traceback(self):
+        root = self.base / "vanishing-entry"
+        (root / "scripts").mkdir(parents=True)
+        target = root / "tracked.txt"
+        target.write_bytes(b"committed\n")
+        target.chmod(0o644)
+        record = {"path": "tracked.txt", "kind": "file", "mode": "0644",
+                  "size": 10,
+                  "sha256": hashlib.sha256(b"committed\n").hexdigest()}
+        real_read_bytes = Path.read_bytes
+
+        def vanish(path, *args, **kwargs):
+            if str(path).endswith("tracked.txt"):
+                raise FileNotFoundError(str(path))
+            return real_read_bytes(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_bytes", vanish):
+            with self.assertRaisesRegex(
+                    EXPORT.ExportError, "missing source export entry"):
+                EXPORT._validate_source_entries(root, [record], scan=False)
+
+    def test_vanishing_source_symlink_is_a_refusal_not_a_traceback(self):
+        root = self.base / "vanishing-link"
+        (root / "scripts").mkdir(parents=True)
+        (root / "inner.txt").write_bytes(b"inner\n")
+        (root / "link.txt").symlink_to("inner.txt")
+        record = {"path": "link.txt", "kind": "symlink", "mode": "120000",
+                  "target": "inner.txt", "size": 9,
+                  "sha256": hashlib.sha256(b"inner.txt").hexdigest()}
+        real_readlink = os.readlink
+
+        def vanish(path, *args, **kwargs):
+            if str(path).endswith("link.txt"):
+                raise FileNotFoundError(str(path))
+            return real_readlink(path, *args, **kwargs)
+
+        with mock.patch.object(os, "readlink", vanish):
+            with self.assertRaisesRegex(
+                    EXPORT.ExportError, "missing source export entry"):
+                EXPORT._validate_source_entries(root, [record], scan=False)
+
+    def test_vanishing_fixed_recipe_is_a_refusal_not_a_traceback(self):
+        fixture = self.full_fixture("validator-vanishing-recipe")
+        archive = fixture.root.parent / "validator-vanishing.tar.gz"
+        result = self.full_export(fixture, archive)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        extracted = self.base / "validator vanishing"
+        extracted.mkdir()
+        unpacked = extract_archive(archive, extracted)
+        self.assertEqual(unpacked.returncode, 0, unpacked.stderr)
+        source = extracted / "p11scope-source"
+        module = load_module(
+            source / "scripts/export-source.py", "vanishing_recipe"
+        )
+        cargo_home = self.base / "vanishing cargo home"
+        cargo_home.mkdir(mode=0o700)
+        real_read_bytes = Path.read_bytes
+        reads = {}
+
+        def vanish(path, *args, **kwargs):
+            key = str(path)
+            if key.endswith("third-party/offline-dependencies.json"):
+                # The entry scan reads the recipe first; it vanishes
+                # only before the dedicated recipe read below it.
+                reads[key] = reads.get(key, 0) + 1
+                if reads[key] > 1:
+                    raise FileNotFoundError(key)
+            return real_read_bytes(path, *args, **kwargs)
+
+        clean = {key: value for key, value in os.environ.items()
+                 if not key.startswith(("CARGO_", "RUST", "P11SCOPE_"))
+                 and key not in ("CC", "CFLAGS")}
+        with mock.patch.dict(os.environ, clean, clear=True):
+            with mock.patch.object(Path, "read_bytes", vanish):
+                with self.assertRaisesRegex(
+                        module.ExportError, "fixed recipe unreadable"):
+                    module.validate_extracted(source, cargo_home,
+                                              prepared="forbid")
+        self.assertTrue(any(count > 1 for count in reads.values()),
+                        "the recipe was never read twice")
+
     def test_extracted_validator_refuses_mutated_source_payload_config_and_extra_entries(self):
         fixture = self.full_fixture("validator-mutations")
         archive = fixture.root.parent / "validator.tar.gz"

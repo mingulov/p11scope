@@ -16,11 +16,12 @@
  *   EXIT pid=P status=S reap_ns=T                  (raw wait status, when reaped)
  *   SUMMARY target_rate=R seconds=S share_pct=P execs=N provider=N unrelated=N
  *           exec_fail=N nonzero=N signaled=N unreaped=N late_ticks=N late_max_us=N
- *           dropped_ticks=N achieved_rate=R
+ *           dropped_ticks=N fork_fail=N achieved_rate=R
  * A tick more than 1 ms behind its schedule is late; a schedule more than 100
  * ticks behind is resynchronised and the skipped ticks are counted as dropped,
  * so a stalled host never bursts. exec_fail counts children that exited 127
- * (a failed execv); the analysis refuses a run with any, or below 90% of RATE.
+ * (a failed execv); fork_fail counts ticks whose fork failed, ending the run.
+ * The analysis refuses a run with any of either, or below 90% of RATE.
  *
  * Exit: 0 after writing SUMMARY, 2 usage, 1 ledger or fork failure. */
 #define _GNU_SOURCE
@@ -43,6 +44,7 @@ static unsigned long long mono_ns(void) {
 }
 
 static unsigned long exec_fail, nonzero, signaled, reaped;
+static unsigned long fork_fail;
 
 static void reap(FILE *ledger, int options) {
   int status;
@@ -123,6 +125,7 @@ int main(int argc, char **argv) {
     pid_t pid = fork();
     if (pid < 0) {
       perror("exec_churn: fork");
+      fork_fail++;
       break;
     }
     if (pid == 0) { /* execv or _exit: neither flushes the inherited ledger buffer */
@@ -150,12 +153,13 @@ int main(int argc, char **argv) {
   fprintf(ledger,
           "SUMMARY target_rate=%ld seconds=%.3f share_pct=%ld execs=%lu provider=%lu unrelated=%lu "
           "exec_fail=%lu nonzero=%lu signaled=%lu unreaped=%lu late_ticks=%lu late_max_us=%llu "
-          "dropped_ticks=%lu achieved_rate=%.1f\n",
+          "dropped_ticks=%lu fork_fail=%lu achieved_rate=%.1f\n",
           rate, elapsed, share, ticks, provider, ticks - provider, exec_fail, nonzero, signaled,
-          ticks - reaped, late, late_max / 1000ull, dropped, elapsed > 0 ? (double)ticks / elapsed : 0.0);
+          ticks - reaped, late, late_max / 1000ull, dropped, fork_fail,
+          elapsed > 0 ? (double)ticks / elapsed : 0.0);
   if (fclose(ledger) != 0) {
     perror("exec_churn: ledger close");
     return 1;
   }
-  return 0;
+  return fork_fail ? 1 : 0;
 }

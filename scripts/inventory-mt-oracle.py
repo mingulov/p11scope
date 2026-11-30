@@ -246,10 +246,23 @@ def check_event_log(text, edges, total):
     require(set(snap) <= set(last), "event stream misses workload edges: %r" %
             sorted(set(snap) - set(last)))
     for key in snap:
-        stream_count = last[key].get("entries", {}).get("count")
-        snap_count = snap[key].get("entries", {}).get("count")
+        stream_entries = last[key].get("entries", {})
+        snap_entries = snap[key].get("entries", {})
+        stream_count = stream_entries.get("count")
+        snap_count = snap_entries.get("count")
         require(integer(stream_count) and stream_count == snap_count,
                 "streamed edge total differs from the snapshot row: %r" % (key,))
+        # The last record per edge equals the snapshot row: a stream
+        # that agrees on the count but contradicts the observation or
+        # coverage judges a different edge than the snapshot scored.
+        for field in ("observation",):
+            require(stream_entries.get(field) == snap_entries.get(field),
+                    "streamed edge %s differs from the snapshot row: %r" % (field, key))
+        stream_coverage = stream_entries.get("coverage", {})
+        snap_coverage = snap_entries.get("coverage", {})
+        for field in ("state", "lossy"):
+            require(stream_coverage.get(field) == snap_coverage.get(field),
+                    "streamed edge coverage %s differs from the snapshot row: %r" % (field, key))
     streamed = sum(last[key]["entries"]["count"] for key in snap)
     require(streamed == total,
             "streamed edge usage %d differs from the independent ledger total %d" % (streamed, total))

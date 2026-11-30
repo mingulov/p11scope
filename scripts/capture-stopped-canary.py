@@ -132,79 +132,6 @@ MAX_LOG_BYTES = 4 * 1024 * 1024
 # count via output size; a listing timeout still refuses without paging.
 # Membership still comes only from the observer fdinfo census.
 INVENTORY_LISTING_MAX_BYTES = 8 * 1024 * 1024
-# bpftool -j renders every map byte as "0xNN" plus separators in one
-# compact line: at most 7 bytes of JSON per dumped byte, 128 bytes of
-# structure per entry, 48 bytes per per-CPU value object
-# ({"cpu":N,"value":[...]}), 4 KiB of top-level slack. A per-map dump
-# bound derived from live geometry (validated exact before acquisition)
-# scales with entries, value width and CPU count instead of refusing
-# large-but-legitimate maps on wide hosts. Measured: a full frozen
-# STATS dump (2112 x 296 B x 16 CPUs) is 70,809,026 bytes against a
-# 72,002,176 bound.
-_JSON_BYTES_PER_BYTE = 7
-_JSON_BYTES_PER_ENTRY = 128
-_JSON_BYTES_PER_CPU_VALUE = 48
-_JSON_SLACK_BYTES = 4096
-
-
-def map_dump_json_bound(item, ncpu):
-    """Upper bound on bpftool -j bytes for one map dump, from geometry.
-
-    item carries live bytes_key/bytes_value/max_entries (exact-matched
-    against the pinned map definition before acquisition); percpu maps
-    repeat the value per possible CPU. The bound is a safe over-estimate:
-    real dumps land well under it, and the aggregate below still caps
-    total retained bytes.
-    """
-    if "percpu" in item["type"]:
-        values_per_key = ncpu
-        cpu_overhead = ncpu * _JSON_BYTES_PER_CPU_VALUE
-    else:
-        values_per_key = 1
-        cpu_overhead = 0
-    entry_bytes = item["bytes_key"] + values_per_key * item["bytes_value"]
-    return (item["max_entries"]
-            * (_JSON_BYTES_PER_BYTE * entry_bytes + _JSON_BYTES_PER_ENTRY
-               + cpu_overhead)
-            + _JSON_SLACK_BYTES)
-
-
-def ring_retain_bound(item):
-    """Upper bound on staged bytes for one retained ring, from geometry.
-
-    A ringbuf's max_entries is its byte capacity; every retained record
-    gains an 8-byte frame header. Rings stage decoded records, never
-    more than the ring holds.
-    """
-    records = item["max_entries"] // 368 + 1
-    return item["max_entries"] + records * 8
-
-
-def map_dump_budget(maps, ncpu):
-    """Aggregate byte budget for one acquisition's map dumps.
-
-    The sum of per-map geometry bounds, never below the historical flat
-    aggregate: small hosts behave exactly as before, wide hosts with
-    large frozen maps get the capacity their geometry requires.
-    """
-    return max(
-        MAX_BYTES,
-        sum(map_dump_json_bound(item, ncpu)
-            for item in maps if item["oracle"] == "dump"))
-
-
-def acquisition_budget(maps, ncpu):
-    """Total retained-byte budget: dumps, rings, frames allowance, slack.
-
-    Task-storage frames carry their own flat cap (the reader enforces
-    it); the allowance keeps them independent of map-dump consumption.
-    """
-    rings = sum(ring_retain_bound(item) for item in maps
-                if "ringbuf" in item["type"])
-    return (map_dump_budget(maps, ncpu) + rings
-            + dumper.TASK_STORAGE_MAX_BYTES + (1 << 20))
-
-
 DIAGNOSTIC_SCRIPTS = {str(Path(__file__).resolve().parent / name): name for name in (
     'capture-stopped-canary.py', 'check-canary-evidence.py',
     'check-capture-evidence.py', 'canary_process_custody.py',
@@ -1349,16 +1276,16 @@ class Coordinator:
         self.check('stage-created', deadline)
         ordinary, values = {}, {}
         ncpu = len(source.cpus)
-        dump_budget = map_dump_budget(maps, ncpu)
+        dump_budget = dumper.map_dump_budget(maps, ncpu)
         # The aggregate covers geometry-sized dumps and rings plus slack
         # for receipts and metadata.
-        self.files.budget = acquisition_budget(maps, ncpu)
+        self.files.budget = dumper.acquisition_budget(maps, ncpu)
         mapped = 0
         for item in maps:
             if item['oracle'] == 'dump':
                 self.check(f'dump-{item["name"]}', deadline)
                 bound = min(dump_budget - mapped,
-                            map_dump_json_bound(item, ncpu))
+                            dumper.map_dump_json_bound(item, ncpu))
                 cells = source.dump(item, deadline, bound)
                 raw = encoded(cells)
                 mapped += len(raw)

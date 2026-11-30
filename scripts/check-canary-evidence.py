@@ -1641,7 +1641,10 @@ def assert_stopped_snapshot(manifest, prefix):
     """
     api = runpy.run_path(str(SCRIPT_DIR / "dump-owned-bpf-maps.py"))
     uint = api["snapshot_uint"]
-    maximum = api["TASK_STORAGE_MAX_BYTES"]
+    # The replay re-derives the acquisition budget from manifest geometry
+    # (same formula the producer used); the flat constant stays the floor.
+    # CPU count comes from this host: replay runs where acquisition ran.
+    maximum = None
     context = "stopped snapshot"
 
     def require(condition, message):
@@ -1717,6 +1720,15 @@ def assert_stopped_snapshot(manifest, prefix):
         require(set(api["TASK_STORAGE_NAMES"]) | {
             "COOKIE_CTL", "OWNER_CTL", "ROOT_CTL", "INSTANCE_GEN", "START", "EVENTS", "DISCOVERY"
         } <= set(names), "missing required acquisition map")
+        try:
+            ncpu = len(api["possible_cpu_ids"]())
+            maximum = api["acquisition_budget"](
+                [{**metadata, "oracle": api["map_oracle"](metadata)}
+                 for metadata in metadata_rows], ncpu)
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError):
+            # Unclassifiable manifests keep the flat bound so the real
+            # validators below report the precise defect, not a budget.
+            maximum = api["TASK_STORAGE_MAX_BYTES"]
         records, maps, controls = [], [], {}
         total, record_count = 0, 0
         epoch_raw, instance_gen = None, None

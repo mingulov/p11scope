@@ -831,7 +831,10 @@ def coordinator_case(pid, directory, case):
                             raise OSError('SECRET_RAW_CONTEXT')
                     stack.enter_context(patch.object(FakeRing, 'close', ring_close_failed))
             if kind == 'bytes':
-                stack.enter_context(patch.object(capture, 'MAX_BYTES', 1024))
+                # The aggregate is geometry-derived now, not flat: pin
+                # enforcement by exhausting the computed budget itself.
+                stack.enter_context(patch.object(
+                    capture.dumper, 'acquisition_budget', return_value=0))
             if kind == 'close':
                 close = source.close
                 def close_failed():
@@ -2138,49 +2141,49 @@ class MapDumpBoundTests(unittest.TestCase):
     def test_per_map_bound_is_exact(self):
         plain = {"type": "hash", "bytes_key": 16, "bytes_value": 432,
                  "max_entries": 1024, "oracle": "dump"}
-        self.assertEqual(capture.map_dump_json_bound(plain, 16), 3346432)
+        self.assertEqual(capture.dumper.map_dump_json_bound(plain, 16), 3346432)
         percpu = {"type": "percpu_array", "bytes_key": 4, "bytes_value": 8,
                   "max_entries": 8, "oracle": "dump"}
-        self.assertEqual(capture.map_dump_json_bound(percpu, 4), 8672)
-        frozen = {"type": "percpu_array", "bytes_key": 6, "bytes_value": 296,
+        self.assertEqual(capture.dumper.map_dump_json_bound(percpu, 4), 8672)
+        frozen = {"type": "percpu_array", "bytes_key": 4, "bytes_value": 296,
                   "max_entries": 2112, "oracle": "dump"}
-        self.assertEqual(capture.map_dump_json_bound(frozen, 16), 72002176)
+        self.assertEqual(capture.dumper.map_dump_json_bound(frozen, 16), 71972608)
 
     def test_bound_covers_frozen_scale_json(self):
         # A full frozen STATS dump shape (2112 keys x 16 CPUs x 296 B in
         # bpftool -j layout, per-CPU {"cpu":N,"value":[...]} objects)
         # fits under its geometry bound.
-        key = ",".join(['"0x00"'] * 6)
+        key = ",".join(['"0x00"'] * 4)
         value = ",".join(['"0x00"'] * 296)
         cpu = ",".join('{"cpu":%d,"value":[%s]}' % (cpu, value)
                        for cpu in range(16))
         entry = '{"key":[%s],"values":[%s]}' % (key, cpu)
         document = "[" + ",".join([entry] * 2112) + "]"
-        frozen = {"type": "percpu_array", "bytes_key": 6, "bytes_value": 296,
+        frozen = {"type": "percpu_array", "bytes_key": 4, "bytes_value": 296,
                   "max_entries": 2112, "oracle": "dump"}
         self.assertLessEqual(
             len(document.encode()),
-            capture.map_dump_json_bound(frozen, 16))
+            capture.dumper.map_dump_json_bound(frozen, 16))
 
     def test_ring_bound_is_exact(self):
         ring = {"type": "ringbuf", "bytes_key": 0, "bytes_value": 0,
                 "max_entries": 33554432, "oracle": "mmap"}
         records = 33554432 // 368 + 1
-        self.assertEqual(capture.ring_retain_bound(ring),
+        self.assertEqual(capture.dumper.ring_retain_bound(ring),
                          33554432 + records * 8)
 
     def test_acquisition_budget_covers_maps_rings_frames_receipts(self):
-        frozen = {"type": "percpu_array", "bytes_key": 6, "bytes_value": 296,
+        frozen = {"type": "percpu_array", "bytes_key": 4, "bytes_value": 296,
                   "max_entries": 2112, "oracle": "dump"}
         ring = {"type": "ringbuf", "bytes_key": 0, "bytes_value": 0,
                 "max_entries": 4096, "oracle": "mmap"}
         maps = [frozen, ring]
         frames = capture.dumper.TASK_STORAGE_MAX_BYTES
         self.assertEqual(
-            capture.acquisition_budget(maps, 16),
-            capture.map_dump_budget(maps, 16)
-            + capture.ring_retain_bound(ring) + frames + (1 << 20))
-        self.assertEqual(capture.acquisition_budget([], 16),
+            capture.dumper.acquisition_budget(maps, 16),
+            capture.dumper.map_dump_budget(maps, 16)
+            + capture.dumper.ring_retain_bound(ring) + frames + (1 << 20))
+        self.assertEqual(capture.dumper.acquisition_budget([], 16),
                          capture.MAX_BYTES + frames + (1 << 20))
 
     def test_budget_floors_at_flat_aggregate(self):
@@ -2188,14 +2191,14 @@ class MapDumpBoundTests(unittest.TestCase):
                  "max_entries": 1024, "oracle": "dump"}
         refused = {"type": "hash", "bytes_key": 16, "bytes_value": 432,
                    "max_entries": 1024, "oracle": "refuse"}
-        self.assertEqual(capture.map_dump_budget([small], 16),
+        self.assertEqual(capture.dumper.map_dump_budget([small], 16),
                          capture.MAX_BYTES)
-        self.assertEqual(capture.map_dump_budget([], 16), capture.MAX_BYTES)
-        self.assertEqual(capture.map_dump_budget([small, refused], 16),
+        self.assertEqual(capture.dumper.map_dump_budget([], 16), capture.MAX_BYTES)
+        self.assertEqual(capture.dumper.map_dump_budget([small, refused], 16),
                          capture.MAX_BYTES)
-        frozen = {"type": "percpu_array", "bytes_key": 6, "bytes_value": 296,
+        frozen = {"type": "percpu_array", "bytes_key": 4, "bytes_value": 296,
                   "max_entries": 2112, "oracle": "dump"}
-        self.assertEqual(capture.map_dump_budget([frozen], 16), 72002176)
+        self.assertEqual(capture.dumper.map_dump_budget([frozen], 16), 71972608)
 
 
 class StoppedCanaryCaptureTests(unittest.TestCase):

@@ -1798,6 +1798,14 @@ impl InventoryState {
         self.info_gap.as_deref()
     }
 
+    /// Test-only: programs that reached the verifier in the
+    /// underlying preparation (see `PreparedInventory`). FULL
+    /// only, like its callers.
+    #[cfg(all(test, not(feature = "stub-object-attributes")))]
+    pub(super) fn loaded_program_count_for_test(&self) -> usize {
+        self.prepared.loaded_program_count_for_test()
+    }
+
     pub(super) fn malformed_discovery(&self) -> u64 {
         self.malformed_discovery
     }
@@ -2161,8 +2169,46 @@ pub(super) struct OwnedInfoDrain {
     consumed: u64,
 }
 
+// Test-only INFO ring-open fault injection: while armed, the
+// next `OwnedInfoDrain::for_session` fails before touching the
+// ring, so privileged twins reproduce a true open failure
+// (`EMFILE`-shaped) through the real activation path.
+// Single-shot per arm; restored when the closure returns.
+// Production builds carry no hook.
+#[cfg(test)]
+thread_local! {
+    static INFO_OPEN_FAULT: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Test-only: run `run` with the INFO ring open faulted.
+#[cfg(test)]
+pub(super) fn with_info_open_fault<R>(reason: &str, run: impl FnOnce() -> R) -> R {
+    struct Restore(Option<String>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            INFO_OPEN_FAULT.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let _restore =
+        Restore(INFO_OPEN_FAULT.with(|slot| slot.borrow_mut().replace(reason.to_string())));
+    run()
+}
+
+/// Test-only: take the armed ring-open fault, if any.
+#[cfg(test)]
+fn take_info_open_fault() -> Option<String> {
+    INFO_OPEN_FAULT.with(|slot| slot.borrow_mut().take())
+}
+
 impl OwnedInfoDrain {
     pub(super) fn for_session(ebpf: &Ebpf) -> Result<Self> {
+        // Test-only open fault (see `with_info_open_fault`):
+        // fails before any descriptor or mapping work.
+        #[cfg(test)]
+        if let Some(reason) = take_info_open_fault() {
+            anyhow::bail!("injected INFO open failure: {reason}");
+        }
         let aya::maps::Map::RingBuf(data) = ebpf.map("INFO").context("INFO map")? else {
             anyhow::bail!("INFO is not a ring buffer");
         };

@@ -121,6 +121,18 @@ impl PreparedInventory {
         self.info_gap.as_deref()
     }
 
+    /// Test-only: programs that reached the verifier in this
+    /// preparation (loaded), for twins that pin the 12/15 shape
+    /// through layers that hide the object. FULL only, like its
+    /// callers (P0 has no INFO lane to pin).
+    #[cfg(all(test, not(feature = "stub-object-attributes")))]
+    pub(super) fn loaded_program_count_for_test(&self) -> usize {
+        self.ebpf
+            .programs()
+            .filter(|(_, program)| program.info().is_ok())
+            .count()
+    }
+
     pub(crate) fn endpoint_capacity(&self) -> NonZeroU32 {
         self.capacity
     }
@@ -322,6 +334,15 @@ impl PreparedInventory {
                     freeze_inventory_map(name, map)?;
                 }
                 InventoryPreparation::LoadProgram(name, mode) => {
+                    // Test-only pre-load fault (see
+                    // `with_load_program_fault`): fires before the
+                    // kernel load, so the program stays genuinely
+                    // unloaded — unlike the post-step observer,
+                    // which runs after the real load succeeded.
+                    #[cfg(test)]
+                    if let Some(reason) = take_load_program_fault(name) {
+                        bail!("injected load failure for {name}: {reason}");
+                    }
                     let program = state
                         .ebpf_mut()?
                         .program_mut(name)
@@ -1059,6 +1080,47 @@ fn require_inventory_custody_with(check: impl FnOnce() -> Result<bool>) -> Resul
         bail!("Inventory PID custody became stale before preparation completed");
     }
     Ok(())
+}
+
+// Test-only pre-load fault injection for program loads: while
+// armed for `program`, the next `LoadProgram(program, _)` step
+// fails before touching the kernel, so privileged twins
+// reproduce a true refusal state (the program stays unloaded).
+// Single-shot per arm; restored when the closure returns, so a
+// panicking test never leaks an armed fault into the next serial
+// privileged cell. Production builds carry no hook.
+#[cfg(test)]
+thread_local! {
+    static LOAD_PROGRAM_FAULT: std::cell::RefCell<Option<(String, String)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Test-only: run `run` with a pre-load fault armed for `program`.
+#[cfg(test)]
+fn with_load_program_fault<R>(program: &str, reason: &str, run: impl FnOnce() -> R) -> R {
+    struct Restore(Option<(String, String)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            LOAD_PROGRAM_FAULT.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let _restore = Restore(LOAD_PROGRAM_FAULT.with(|slot| {
+        slot.borrow_mut()
+            .replace((program.to_string(), reason.to_string()))
+    }));
+    run()
+}
+
+/// Test-only: take the armed pre-load fault when `name` matches.
+#[cfg(test)]
+fn take_load_program_fault(name: &str) -> Option<String> {
+    LOAD_PROGRAM_FAULT.with(|slot| {
+        let mut fault = slot.borrow_mut();
+        match fault.as_ref() {
+            Some((program, _)) if program == name => fault.take().map(|(_, reason)| reason),
+            _ => None,
+        }
+    })
 }
 
 #[cfg(test)]

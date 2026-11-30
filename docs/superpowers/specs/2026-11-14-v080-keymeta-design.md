@@ -2858,7 +2858,11 @@ N4 deferral): Singles pins +0 entry links and +1 attempted
 return link per info endpoint, Multi pins +G/+G with G = the
 distinct (object, ABI) info pairs, and both pin the extended fd
 formula (entry links + 4 + 64 — info returns excluded from the
-hard preflight); a deferral twin pins EMFILE leaving the info
+hard preflight). Gate-4 amendment (v0.7.2 lane v072-gate4-c14):
+the hard preflight is entry links + 3 + 64 on every flag — the
+optional INFO ring is never preflighted, and its open at
+activation is the soft probe that degrades the INFO lane alone
+on failure instead of refusing fitting usage rows. A deferral twin pins EMFILE leaving the info
 return unlinked with the named counted `info_return_deferred`
 gap while the usage entry still records and the capture
 continues: N info calls leave zero `INFO_START` rows (kind

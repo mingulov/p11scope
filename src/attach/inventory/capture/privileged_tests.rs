@@ -1560,3 +1560,136 @@ fn privileged_dr37_selected_promotion_full_loop() -> Result<()> {
     );
     Ok(())
 }
+
+/// A degraded INFO lane propagates through the real facade with
+/// usage intact, in three phases sharing one serial cell:
+/// 1. a pre-load INFO refusal reaches the capture book before
+///    any activation (12 programs verified, named cause kept);
+/// 2. a ring-open failure at activation degrades the lane alone:
+///    the roots attach, real usage entries attach, the one info
+///    endpoint downgrades counted with the named cause, and the
+///    INFO quantum reads no reader;
+/// 3. healthy control: no fault, no gap, the INFO ring opens (the
+///    quantum reads fresh counters).
+#[cfg(not(feature = "stub-object-attributes"))]
+#[test]
+#[ignore = "root-owned live BPF lane; degraded INFO lane propagation through the real facade"]
+fn privileged_inventory_capture_degraded_info_lane_keeps_usage_with_named_gap() -> Result<()> {
+    use p11scope_ebpf_common::inventory_info::INFO_KIND_PROVIDER;
+    // Phase 1: a pre-load INFO refusal reaches the book.
+    let capture = super::super::with_load_program_fault("p11_info_entry_ia32", "refused", || {
+        InventoryCapture::prepare_for_proof(
+            CaptureScope::System,
+            budget(N),
+            caller_budget(budget(N), 64)?,
+            AttachBackend::Singles,
+            true,
+        )
+    })?;
+    let gap = capture
+        .info_lane_gap_for_test()
+        .context("the book records the preparation gap")?;
+    ensure!(
+        gap.contains("p11_info_entry_ia32"),
+        "the book names the failed program: {gap}"
+    );
+    ensure!(
+        capture.loaded_program_count_for_test() == Some(12),
+        "only usage programs verified"
+    );
+    drop(capture);
+    // Phase 2: a ring-open failure degrades the lane alone while
+    // real usage entries attach.
+    let fixture = OwnedFixture::build_n(false, 2)?;
+    let mut set = InventoryAttachSet::new(budget(N));
+    let mut delta = absorb(&mut set, &[&fixture]);
+    ensure!(delta.endpoints.len() == 2, "{delta:?}");
+    let first = delta.endpoints[0];
+    delta.endpoints.push(AttachEndpoint {
+        id: EndpointId(100),
+        info_kind: Some(INFO_KIND_PROVIDER),
+        ..first
+    });
+    let mut capture = InventoryCapture::prepare_for_proof(
+        CaptureScope::System,
+        budget(N),
+        caller_budget(budget(N), 64)?,
+        AttachBackend::Singles,
+        true,
+    )?;
+    ensure!(capture.info_lane_gap_for_test().is_none());
+    let receipt =
+        super::super::activation::with_info_open_fault("EMFILE at ring duplicate", || {
+            capture.extend(delta, &set, extend_window())
+        });
+    ensure!(
+        receipt.activated_roots
+            && receipt.attached.len() == 3
+            && receipt.failed.is_empty()
+            && receipt.refused.is_none(),
+        "roots and all three entries attach: {receipt:?}"
+    );
+    ensure!(
+        receipt.info_lane_unavailable == 1,
+        "the info endpoint downgrades counted: {receipt:?}"
+    );
+    let reason = receipt
+        .info_lane_reason
+        .as_deref()
+        .context("the first receipt names the cause")?;
+    ensure!(
+        reason.contains("injected INFO open failure"),
+        "named ring cause: {reason}"
+    );
+    let book_gap = capture
+        .info_lane_gap_for_test()
+        .context("the book carries the activation gap")?;
+    ensure!(
+        book_gap.contains("injected INFO open failure"),
+        "book cause: {book_gap}"
+    );
+    ensure!(
+        capture.live_links() == 2 + 3,
+        "roots plus one usage link per entry"
+    );
+    let info = capture.service_info(read_window());
+    ensure!(
+        !info.produced_fresh,
+        "the degraded lane reads no INFO counters"
+    );
+    let retired = stop(capture)?;
+    ensure!(
+        retired.cleanup().failures.is_empty(),
+        "{:?}",
+        retired.cleanup()
+    );
+    // Phase 3: healthy control — no fault, no gap, ring opens.
+    let mut capture = InventoryCapture::prepare_for_proof(
+        CaptureScope::System,
+        budget(N),
+        caller_budget(budget(N), 64)?,
+        AttachBackend::Singles,
+        true,
+    )?;
+    let empty = InventoryAttachSet::new(budget(N));
+    let receipt = capture.extend(TargetDelta::default(), &empty, extend_window());
+    ensure!(
+        receipt.activated_roots
+            && receipt.info_lane_reason.is_none()
+            && receipt.info_lane_unavailable == 0,
+        "healthy activation carries no lane gap: {receipt:?}"
+    );
+    ensure!(capture.info_lane_gap_for_test().is_none());
+    let info = capture.service_info(read_window());
+    ensure!(
+        info.produced_fresh,
+        "the healthy requested lane opens its ring"
+    );
+    let retired = stop(capture)?;
+    ensure!(
+        retired.cleanup().failures.is_empty(),
+        "{:?}",
+        retired.cleanup()
+    );
+    Ok(())
+}

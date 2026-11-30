@@ -697,6 +697,12 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     /// session drain (decoded records with resolved module, caller
     /// and instance) and the attach-side gaps.
     info_join: crate::inventory_provider_info::InfoJoin,
+    /// The degraded INFO lane's first startup cause, retained from
+    /// the first receipt that carries it: later receipts re-report
+    /// only their newly downgraded endpoints, and every staging
+    /// into the lane-wide aggregate carries this same cause, so
+    /// the one retained row never loses it.
+    info_lane_cause: Option<String>,
     /// This pass's attach-decision notes for the verbose per-pass
     /// lines: replaced by every absorb, read by the progress
     /// renderer. Empty passes (and old runs) render no lines.
@@ -2439,6 +2445,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             registry,
             attach_set: InventoryAttachSet::new(endpoint_budget),
             info_join: crate::inventory_provider_info::InfoJoin::new(),
+            info_lane_cause: None,
             last_pass_decisions: DecisionLog::default(),
             pending_targets: TargetDelta::default(),
             info_revoked: BTreeSet::new(),
@@ -5188,26 +5195,22 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.info_join.note_return_refused_hazard();
         }
         // A degraded INFO lane (requested, but its programs or
-        // ring never started) names its cause once and counts
-        // every endpoint it kept usage-only, per receipt like the
-        // revocation failures below.
+        // ring never started) is one permanent condition: the
+        // first receipt's cause is retained, and every receipt
+        // stages into the one lane-wide aggregate row — never one
+        // row per receipt count.
+        if let Some(reason) = receipt.info_lane_reason.as_deref()
+            && self.info_lane_cause.is_none()
+        {
+            self.info_lane_cause = Some(reason.to_string());
+        }
         if receipt.info_lane_reason.is_some() || receipt.info_lane_unavailable > 0 {
-            let cause = receipt
-                .info_lane_reason
-                .as_deref()
-                .unwrap_or("provider info lane unavailable");
-            self.registry.record_gap(RegistryGap {
-                caller: None,
-                module: None,
-                pid: None,
-                subject: "provider info".into(),
-                reason: format!(
-                    "provider info unavailable: {cause}; {} info endpoint(s) kept usage entries only",
-                    receipt.info_lane_unavailable
-                ),
-                budget: None,
-                units: None,
-            });
+            let cause = self
+                .info_lane_cause
+                .clone()
+                .unwrap_or_else(|| "provider info lane unavailable".to_string());
+            self.registry
+                .record_aggregated_info_lane(cause, receipt.info_lane_unavailable);
         }
         // Failed INFO_KIND revocation writes retry on the next
         // extend; each failure still reaches the operator (the stale
@@ -55257,17 +55260,16 @@ int main(void) {
         assert_eq!(observations.gaps.return_refused_hazard, 3);
     }
 
-    /// A degraded INFO lane rides its first receipt into one
-    /// named `provider info` gap carrying the cause and the
-    /// downgraded count; a receipt with neither stages nothing.
+    /// A degraded INFO lane folds every receipt into the one
+    /// lane-wide `provider info` aggregate: the first receipt's
+    /// cause is retained and later count-only receipts sum into
+    /// the same row, so repeated varying counts never crowd the
+    /// gap bound. A receipt with neither cause nor count stages
+    /// nothing.
     #[test]
     fn note_extend_receipt_names_the_info_lane_gap() {
         let mut scene = CaptureScene::new(2);
-        let before = scene
-            .coordinator
-            .registry
-            .staged_scope_gaps_for_test()
-            .len();
+        // First receipt: the cause plus two downgrades.
         scene.coordinator.note_extend_receipt(
             &ExtendReceipt {
                 info_lane_unavailable: 2,
@@ -55278,23 +55280,49 @@ int main(void) {
             },
             ReceiptKind::Pass,
         );
-        let gaps = scene.coordinator.registry.staged_scope_gaps_for_test();
-        assert_eq!(gaps.len(), before + 1, "{gaps:?}");
-        let (subject, reason) = &gaps[before];
-        assert_eq!(subject, "provider info");
-        assert!(reason.contains("p11_info_return"), "{reason}");
-        assert!(reason.contains("2 info endpoint(s)"), "{reason}");
+        // Later receipts re-report only their new counts — and a
+        // conflicting cause must not displace the retained first.
+        scene.coordinator.note_extend_receipt(
+            &ExtendReceipt {
+                info_lane_unavailable: 3,
+                ..ExtendReceipt::default()
+            },
+            ReceiptKind::Pass,
+        );
+        scene.coordinator.note_extend_receipt(
+            &ExtendReceipt {
+                info_lane_unavailable: 1,
+                info_lane_reason: Some("a later cause must not win".into()),
+                ..ExtendReceipt::default()
+            },
+            ReceiptKind::Pass,
+        );
         scene
             .coordinator
             .note_extend_receipt(&ExtendReceipt::default(), ReceiptKind::Pass);
-        assert_eq!(
-            scene
-                .coordinator
-                .registry
-                .staged_scope_gaps_for_test()
-                .len(),
-            before + 1,
-            "an empty receipt stages no second gap"
+        scene.coordinator.registry_mut().publish();
+        let gaps: Vec<(String, String)> = scene
+            .coordinator
+            .registry()
+            .gaps()
+            .iter()
+            .map(|gap| (gap.subject.clone(), gap.reason.clone()))
+            .collect();
+        let lane: Vec<&(String, String)> = gaps
+            .iter()
+            .filter(|(subject, _)| subject == "provider info")
+            .collect();
+        assert_eq!(lane.len(), 1, "one aggregate row: {gaps:?}");
+        assert!(lane[0].1.contains("p11_info_return"), "{}", lane[0].1);
+        assert!(
+            !lane[0].1.contains("must not win"),
+            "first cause wins: {}",
+            lane[0].1
+        );
+        assert!(
+            lane[0].1.contains("6 info endpoint(s)"),
+            "summed total: {}",
+            lane[0].1
         );
     }
 

@@ -2575,7 +2575,7 @@ fn cgroup_public_auto_fallback_keeps_retained_root_and_diagnostic_scope() {
     let diagnostics = diagnostic_directory.join("diagnostics.jsonl");
     let mut stdout = Vec::new();
     let result = native_preparation_test::with(
-        move |scope, _, _| {
+        move |scope, _, _, _| {
             let crate::attach::capture::CaptureScope::Cgroup(scope) = scope else {
                 panic!("native preparation requires the typed cgroup input");
             };

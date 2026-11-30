@@ -231,33 +231,31 @@ pub(crate) fn entry_link_bound(backend: AttachBackend, endpoint_limit: u64) -> u
 }
 
 /// The descriptor preflight: the backend's entry-link bound + 2 roots +
-/// the DISCOVERY ring + the INFO ring (only with `--provider-info` on
-/// a build that carries it) + `FD_RESERVE` must fit what the soft
-/// limit leaves free. Info returns stay excluded from the hard
-/// preflight (keymeta Task 7, spec §17.4 N4): they attach
-/// opportunistically and defer on EMFILE, never stopping the capture.
+/// the DISCOVERY ring + `FD_RESERVE` must fit what the soft limit
+/// leaves free. The usage shape alone is hard-preflighted; the
+/// optional INFO ring is never part of it (even with
+/// `--provider-info`): opening the ring at activation is the soft
+/// capability probe, and an `EMFILE` there degrades the INFO lane
+/// alone instead of refusing usage rows that fit. Info returns
+/// stay excluded the same way (keymeta Task 7, spec §17.4 N4):
+/// they attach opportunistically and defer on EMFILE, never
+/// stopping the capture.
 fn fd_preflight(
     backend: AttachBackend,
     endpoint_limit: u64,
-    provider_info: bool,
     soft_limit: u64,
     in_use: u64,
 ) -> std::result::Result<(), CaptureCapacityLimited> {
     let links = entry_link_bound(backend, endpoint_limit);
-    let overhead = if provider_info && !cfg!(feature = "stub-object-attributes") {
-        4
-    } else {
-        3
-    };
-    let needed = links.saturating_add(overhead).saturating_add(FD_RESERVE);
+    let needed = links.saturating_add(3).saturating_add(FD_RESERVE);
     let free = soft_limit.saturating_sub(in_use);
     if needed > free {
         let what = match backend {
             AttachBackend::Singles => format!(
-                "N={endpoint_limit} entries need {needed} descriptors (N + {overhead} + {FD_RESERVE} reserve)"
+                "N={endpoint_limit} entries need {needed} descriptors (N + 3 + {FD_RESERVE} reserve)"
             ),
             AttachBackend::Multi => format!(
-                "N={endpoint_limit} entries in up to {links} attach-group links need {needed} descriptors ({links} + {overhead} + {FD_RESERVE} reserve)"
+                "N={endpoint_limit} entries in up to {links} attach-group links need {needed} descriptors ({links} + 3 + {FD_RESERVE} reserve)"
             ),
         };
         return Err(CaptureCapacityLimited {
@@ -3474,12 +3472,13 @@ impl InventoryCapture {
         } = scope.into_prepared_scope()?;
         // Every entry link costs a descriptor (the `Session::start`
         // precedent): raise first, then prove the backend's link bound,
-        // the roots and rings this run opens, and the reserve fit.
+        // the usage roots and ring, and the reserve fit. The optional
+        // INFO ring is not preflighted: its open at activation is the
+        // soft probe, degrading the INFO lane alone on failure.
         let soft_limit = crate::process::raise_nofile().context("reading RLIMIT_NOFILE")?;
         fd_preflight(
             backend,
             endpoints.endpoint_limit(),
-            provider_info,
             soft_limit as u64,
             fds_in_use()?,
         )?;
@@ -3537,6 +3536,26 @@ impl InventoryCapture {
 
     pub(crate) fn scope_coverage(&self) -> CaptureScopeCoverage {
         self.book.scope_coverage()
+    }
+
+    /// Test-only: programs that reached the verifier in the
+    /// underlying preparation (`None` once the capture leaves
+    /// the prepared/active states). FULL only, like its callers.
+    #[cfg(all(test, not(feature = "stub-object-attributes")))]
+    pub(crate) fn loaded_program_count_for_test(&self) -> Option<usize> {
+        match &self.state {
+            CaptureState::Prepared(prepared) => Some(prepared.loaded_program_count_for_test()),
+            CaptureState::Active(active) => Some(active.state().loaded_program_count_for_test()),
+            CaptureState::Failed { .. } | CaptureState::Moving => None,
+        }
+    }
+
+    /// Test-only: the INFO lane's degradation cause recorded on
+    /// this capture's book, if the requested lane failed to start.
+    /// FULL only, like its callers.
+    #[cfg(all(test, not(feature = "stub-object-attributes")))]
+    pub(crate) fn info_lane_gap_for_test(&self) -> Option<&str> {
+        self.book.info_lane_gap.as_deref()
     }
 
     /// Polls the pidfd and the leader thread, then reports custody.

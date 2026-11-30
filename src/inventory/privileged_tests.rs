@@ -10872,3 +10872,43 @@ fn assert_init_stages_no_birth_gap(
         "{which}: init stages no unlinked gap"
     );
 }
+
+/// The run's `--provider-info` flag threads through the real open
+/// path into program loads: with the flag off the opened lane
+/// verified exactly the 12 usage programs; with it on, all 15.
+/// Any hardcoding or dropped forwarding between the coordinator
+/// read and the verifier fails one arm. (P0 carries no INFO
+/// programs, so both arms pin 12 there.)
+#[cfg(not(feature = "stub-object-attributes"))]
+#[test]
+#[ignore = "root-owned live BPF lane; provider-info flag threads through the real open path"]
+fn privileged_open_native_lane_threads_provider_info_to_program_loads() -> Result<()> {
+    for (requested, expected) in [(false, 12), (true, 15)] {
+        let mut coordinator = InventoryCoordinator::new(
+            Scope::System,
+            HookRegistry::builtin(),
+            Vec::new(),
+            vec![],
+            OsProcessSource,
+            RegistryLimits::default_limits(),
+        )?;
+        coordinator.set_provider_info_requested(requested);
+        let lane = open_native_lane(
+            CaptureMode::Native,
+            crate::attach::BackendSelection::Auto,
+            Scope::System,
+            &mut coordinator,
+        )?
+        .context("the native lane opens")?;
+        let count = lane
+            .capture_for_test()
+            .loaded_program_count_for_test()
+            .context("the lane holds a prepared capture")?;
+        ensure!(
+            count == expected,
+            "requested={requested}: verified {count} programs, want {expected}"
+        );
+        drop(lane);
+    }
+    Ok(())
+}

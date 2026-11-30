@@ -1844,6 +1844,17 @@ VERDICT_SUPPRESSION_ALLOWLIST = (
      "cleanup fallback; the probe already decided, teardown only"),
 )
 
+# (anchor, rationale) for command substitutions that are not module
+# relays. `$(mktemp)` and `$(cat "$mod_...")` need no row.
+VERDICT_SUBST_ALLOWLIST = (
+    ('REPO_ROOT=$(cd "$root_arg/.." && pwd)',
+     "one-time repository root resolution (builtins only)"),
+    ('bin=$(CDPATH=\'\' cd "$bin_dir" && pwd)/"$bin_base"',
+     "one-time binary path resolution (builtins only)"),
+    ('outdir=$(CDPATH=\'\' cd "$outdir" && pwd)',
+     "one-time outdir path resolution (builtins only)"),
+)
+
 # Deleted shell probes and tool-output variables: none may appear
 # anywhere (definition, call, assignment or test).
 VERDICT_DELETED_NAMES = (
@@ -1863,20 +1874,50 @@ VERDICT_DELETED_VARS = (
 )
 
 
+def joined_logical_lines(source):
+    """Physical lines joined at backslash continuations (start, text)."""
+    logical = []
+    current, start = "", None
+    for lineno, line in enumerate(source.splitlines(), 1):
+        text = line.rstrip("\n")
+        if start is None:
+            start = lineno
+        if text.endswith("\\") and not text.endswith("\\\\"):
+            current += text[:-1] + " "
+        else:
+            logical.append((start, current + text))
+            current, start = "", None
+    if current:
+        logical.append((start, current))
+    return logical
+
+
+def module_call_shape_ok(code):
+    """A module call relays its status and carries no shell logic."""
+    bare = code.replace("||", "")
+    return (code.rstrip().endswith("|| mod_rc=$?")
+            and ";" not in code and "$(" not in code
+            and "`" not in code and "|" not in bare)
+
+
 def scan_shell_verdict_violations(source, check_stale=True):
     """Every shell verdict-computing site, one line per violation."""
     violations = []
     if check_stale:
         for anchor, _rationale in (VERDICT_COMMAND_ALLOWLIST
-                                   + VERDICT_SUPPRESSION_ALLOWLIST):
+                                   + VERDICT_SUPPRESSION_ALLOWLIST
+                                   + VERDICT_SUBST_ALLOWLIST):
             if anchor not in source:
                 violations.append(f"stale allowlist row: {anchor!r}")
-    for lineno, line in enumerate(source.splitlines(), 1):
+    for lineno, line in joined_logical_lines(source):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
         code = line.split(" #", 1)[0]
-        if re.search(r"\b(" + "|".join(VERDICT_COMMANDS) + r")\b", code):
+        module_call = '"$VERDICT_MOD"' in code
+        module_ok = module_call and module_call_shape_ok(code)
+        if not module_ok and re.search(
+                r"\b(" + "|".join(VERDICT_COMMANDS) + r")\b", code):
             if not code.strip().startswith("record_tool"):
                 if not any(anchor in line
                            for anchor, _r in VERDICT_COMMAND_ALLOWLIST):
@@ -1889,7 +1930,12 @@ def scan_shell_verdict_violations(source, check_stale=True):
                                   f"{stripped[:100]}")
         for match in re.finditer(r"\$\((?!\()", code):
             tail = code[match.start():]
-            if not re.match(r"\$\(cat \"\$mod_[a-z_]+\"\)", tail):
+            if re.match(r"\$\(cat \"\$mod_[a-z_]+\"\)", tail):
+                continue
+            if re.match(r"\$\(mktemp( -d)?\)", tail):
+                continue
+            if not any(anchor in line
+                       for anchor, _r in VERDICT_SUBST_ALLOWLIST):
                 violations.append(f"{lineno}: unclassified substitution: "
                                   f"{stripped[:100]}")
                 break
@@ -1901,22 +1947,24 @@ def scan_shell_verdict_violations(source, check_stale=True):
                 violations.append(f"{lineno}: deleted probe {name}: "
                                   f"{stripped[:100]}")
         for name in VERDICT_DELETED_VARS:
-            if re.search(r"\$[{'\"]?%s\b" % name, code):
+            if re.search(r"\$[{{'\"]?%s\b" % name, code):
                 violations.append(f"{lineno}: tool-output variable "
                                   f"${name}: {stripped[:100]}")
-        if re.search(r"\brc\b", code) and not (
+        if re.search(r"(?<![-.])\brc\b", code) and not (
                 "|| rc=$?" in code or 'exit "$rc"' in code
-                or stripped.startswith("local ")
-                or '"$VERDICT_MOD"' in code):
+                or stripped.startswith("local ")):
             violations.append(f"{lineno}: tool status outside dispatch: "
                               f"{stripped[:100]}")
-        if '"$VERDICT_MOD"' in code and "|| mod_rc=$?" not in code:
+        if module_call and not module_ok:
             violations.append(f"{lineno}: module call without relay: "
                               f"{stripped[:100]}")
-        if "mod_rc" in code and not (
-                "|| mod_rc=$?" in code or '"$mod_rc"' in code):
-            violations.append(f"{lineno}: mod_rc outside relay idiom: "
-                              f"{stripped[:100]}")
+        for match in re.finditer(r"\bmod_rc=", code):
+            tail = code[match.start():]
+            if not (tail.startswith("mod_rc=0")
+                    or "|| mod_rc=$?" in code):
+                violations.append(f"{lineno}: mod_rc outside relay idiom: "
+                                  f"{stripped[:100]}")
+                break
     return violations
 
 
@@ -2065,7 +2113,8 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
         text = self.source
         self.assertEqual(1, text.count("LC_ALL=C sort -z"),
                          "discovery sort lost its C locale pin")
-        sort_line = next(line for line in text.splitlines()
+        sort_line = next(line for _lineno, line in
+                         joined_logical_lines(text)
                          if "LC_ALL=C sort -z" in line)
         self.assertTrue(sort_line.strip().startswith("record_tool"),
                         "C-locale sort outside a record line")
@@ -2449,6 +2498,67 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertIn("btrfs setup failed, see", outcome["run"].stderr)
             self.assertNotIn("RUN ", outcome["run"].stdout)
 
+    def test_run_skips_ia32_cell_when_m32_probe_fails(self):
+        cells = [name for name in shell_array(self.source, "DEFAULT_TESTS")
+                 if name.endswith("_ia32")]
+        self.assertTrue(cells)
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, cells[0], "pass",
+                fake_tools={"cc": 1})
+            self.assertEqual(0, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn(f"SKIP {cells[0]} :: host cc -m32 probe failed",
+                          outcome["run"].stdout)
+            self.assertIn("SUMMARY pass=0 fail=0 skipped=1",
+                          outcome["run"].stdout)
+            self.assertNotIn("FAIL ", outcome["run"].stdout)
+
+    def test_run_skips_p11kit_cell_when_load_probe_fails(self):
+        cells = [name for name in shell_array(self.source, "DEFAULT_TESTS")
+                 if "broad_p11kit_admission_arithmetic" in name]
+        self.assertTrue(cells)
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, cells[0], "pass",
+                match_fake_tools={"python3": ("ctypes", "", 1)})
+            self.assertEqual(0, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn(f"SKIP {cells[0]} :: host python3 cannot load "
+                          f"libp11-kit.so.0",
+                          outcome["run"].stdout)
+            self.assertNotIn("FAIL ", outcome["run"].stdout)
+
+    def test_run_skips_ext4_cell_when_image_probe_fails(self):
+        cells = [name for name in shell_array(self.source, "DEFAULT_TESTS")
+                 if name.endswith("_never_attributed_on_ext4")]
+        self.assertTrue(cells)
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, cells[0], "pass",
+                fake_tools={"truncate": 1})
+            self.assertEqual(0, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn(f"SKIP {cells[0]} :: mkfs.ext4 could not make "
+                          f"a probe image",
+                          outcome["run"].stdout)
+            self.assertNotIn("FAIL ", outcome["run"].stdout)
+
+    def test_run_refuses_btrfs_pair_staging_failure(self):
+        cells = shell_array(self.source, "BTRFS_PAIR_TESTS")
+        self.assertTrue(cells)
+        helper = b'#!/bin/sh\necho "$2"\nexit 0\n'
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, cells[0], "pass",
+                extra_args=("--include-btrfs",),
+                extra_files={"scripts/ci/prepare-btrfs-tmpdir.sh": helper})
+            self.assertEqual(1, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("cannot create btrfs subvolumes under",
+                          outcome["run"].stderr)
+            self.assertNotIn("RUN ", outcome["run"].stdout)
+
     def test_list_integration_refuses_a_malformed_listing(self):
         with tempfile.TemporaryDirectory() as temporary:
             probe = run_list_integration_with_fake_binaries(
@@ -2584,12 +2694,12 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
         alts = shell_array(self.source, "ALTERNATIVE_TESTS")
         self.assertTrue(alts)
         anchor = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
-        # Curation makes the first temp dir, so the second mktemp call is
-        # the first membership probe's listing file.
+        # The uid records and curation make the first two temp dirs, so
+        # the third mktemp call is the first membership probe's records.
         with tempfile.TemporaryDirectory() as temporary:
             outcome = run_privileged_runner_with_fake_binary(
                 Path(temporary), self.source, [alts[0], anchor], "pass",
-                fake_tools={"mktemp": 2})
+                fake_tools={"mktemp": 3})
             self.assertNotEqual(outcome["run"].returncode, 0)
             self.assertIn("membership probe failed", outcome["run"].stderr)
             self.assertIn("cannot create temp file", outcome["run"].stderr)

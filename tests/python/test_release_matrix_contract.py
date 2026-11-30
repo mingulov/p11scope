@@ -696,7 +696,7 @@ class MatrixContract(unittest.TestCase):
         "scripts/fixtures/exec_churn.c": "build_bins hashes it in the checkout; staged as artifacts/lib-source",
     }
     # Modes that read no repository input.
-    INPUT_FREE = {("scripts/run-privileged-lib-tests.sh", "list"): "--list modes print the curation, run no helper",
+    INPUT_FREE = {("scripts/run-privileged-lib-tests.sh", "list"): "--list modes print the curation; the verdict judge ships via run",
                   ("scripts/ci/prepare-btrfs-tmpdir.sh", "run"): "loop-mounts a btrfs image; reads no repository file"}
     # Every runner's modes, enumerated independently of the declaration.
     MODES = {

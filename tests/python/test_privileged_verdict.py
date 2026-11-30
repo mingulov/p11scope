@@ -138,16 +138,37 @@ class PrivilegedVerdictTests(unittest.TestCase):
     def test_csorted_matches_c_locale_sort(self):
         sys.path.insert(0, str(ROOT / "scripts"))
         import privileged_verdict
-        lines = ["Zebra", "apple", "a::b", "a_1", "a-2", "a 3", "9lives",
-                 "_x", "éclair", "e", "", "A", "aa", "aA",
-                 "z::a::m", "Z::a"]
+
+        lines = [
+            "Zebra",
+            "apple",
+            "a::b",
+            "a_1",
+            "a-2",
+            "a 3",
+            "9lives",
+            "_x",
+            "éclair",
+            "e",
+            "",
+            "A",
+            "aa",
+            "aA",
+            "z::a::m",
+            "Z::a",
+        ]
         expected = subprocess.run(
-            ["sort"], input="\n".join(lines) + "\n", capture_output=True,
-            text=True, timeout=30,
-            env={**os.environ, "LC_ALL": "C"})
+            ["sort"],
+            input="\n".join(lines) + "\n",
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env={**os.environ, "LC_ALL": "C"},
+        )
         self.assertEqual(expected.returncode, 0, expected.stderr)
-        self.assertEqual(expected.stdout.splitlines(),
-                         privileged_verdict.csorted(lines))
+        self.assertEqual(
+            expected.stdout.splitlines(), privileged_verdict.csorted(lines)
+        )
 
     def test_probe_membership_present_is_zero(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -247,6 +268,27 @@ class PrivilegedVerdictTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("membership probe failed for alpha::one", result.stderr)
             self.assertIn("cannot parse ignored-test listing", result.stderr)
+
+    def test_probe_membership_skips_blank_framing_lines(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp, "terse", b"\nalpha::one: test\n\n", b"", 0
+            )
+            result = run_verdict(
+                "probe-membership",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                "bin",
+                "--member",
+                "alpha::one",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_probe_membership_refuses_an_unreadable_record(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -654,7 +696,8 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 str(members),
                 "--total",
                 "2112",
-                "--emit-verify",
+                "--verify-label",
+                "wide",
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(
@@ -1686,6 +1729,39 @@ class PrivilegedVerdictTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("results failing", result.stdout)
+
+    def test_campaign_unexpected_pass_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            (temp / "counters.json").write_text(
+                json.dumps(
+                    {
+                        "pass": 1,
+                        "fail": 0,
+                        "skipped": 0,
+                        "xfail": 0,
+                        "xpass": 1,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            env = {
+                "P11SCOPE_KNOWN_FAILING_RESULTS": "",
+                "P11SCOPE_KNOWN_FAILING_HOST": "",
+            }
+            result = run_verdict(
+                "judge-campaign",
+                "--counters",
+                str(temp / "counters.json"),
+                "--converter-stdout",
+                str(temp / "c.out"),
+                "--converter-stderr",
+                str(temp / "c.err"),
+                "--converter-rc",
+                str(temp / "c.rc"),
+                env=env,
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
 
     def test_campaign_skipped_checker_fails(self):
         with tempfile.TemporaryDirectory() as temporary:

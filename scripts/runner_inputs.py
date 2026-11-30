@@ -39,7 +39,7 @@ _CI = ("scripts/ci/build-counter-fixtures.sh", "scripts/ci/build-wrap-fixtures.s
 # reads are OUTSIDE_STAGE/PROSE in the contract suite, never stage inputs.
 _LEDGER = ("scripts/check-known-failing.py", "scripts/ci/privileged-lib-results.py",
            "scripts/check-ignored-tests.py")
-_LIB = _CI + _COUNTER + _WRAP + _LEDGER
+_LIB = _CI + _COUNTER + _WRAP + _LEDGER + ("scripts/privileged_verdict.py",)
 _PUBLIC = ("scripts/public-cli-oracle.py", "scripts/check-capture-evidence.py", "scripts/system-scope-measure.py",
            "scripts/qualify_records.py", "scripts/release-matrix-contract.py", _PIN,
            "scripts/inventory-mt-oracle.py", "scripts/system-cell-census.py", "scripts/inventory-mt-gate.py",
@@ -123,9 +123,12 @@ RUNNERS = {
     "scripts/qualify-inventory-native.sh": {
         "run": (STAGE, _NATIVE),
         "self-test": (CHECKOUT, _NATIVE + ("tests/python/test_inventory_capacity_oracle.py", _STRICT))},
-    # run: the campaign; list: --list/--list-integration print the curation
-    # and run no helper.
-    "scripts/run-privileged-lib-tests.sh": {"run": (STAGE, _LIB), "list": (STAGE, ())},
+    # run: the campaign, judged by the verdict module; list:
+    # --list/--list-integration print the curation and run no helper
+    # besides that same judge (staged via run).
+    "scripts/run-privileged-lib-tests.sh": {
+        "run": (STAGE, _LIB),
+        "list": (STAGE, ())},
     "scripts/ci/build-counter-fixtures.sh": {"run": (STAGE, _COUNTER)},
     "scripts/ci/build-wrap-fixtures.sh": {"run": (STAGE, _WRAP)},
     "scripts/ci/prepare-btrfs-tmpdir.sh": {"run": (STAGE, ())},

@@ -73,6 +73,7 @@ if os.environ.get('CONTROL_FORK_FIVE') == '1':
  nkids = 5
 zombie = os.environ.get('CONTROL_FORK_ZOMBIE') == '1'
 foreign = os.environ.get('CONTROL_FORK_FOREIGN') == '1'
+suppress = os.environ.get('CONTROL_SUPPRESS_CHILD') == '1'
 names = ['C_GenerateRandom','C_DigestInit','C_DigestUpdate','C_DigestFinal',
  'C_FindObjectsInit','C_FindObjects','C_FindObjectsFinal','C_GetSessionInfo']
 dev, ino = mapped_identity(module)
@@ -94,6 +95,8 @@ for n in range(nkids):
   os._exit(0)
  kids.append(pid)
  if n == 4:
+  pass
+ elif suppress and n == 3:
   pass
  elif foreign and n == 0:
   print('CHILD pid=%d' % os.getppid(), flush=True)
@@ -231,6 +234,67 @@ def save_failure_records(test, out):
     return dest
 
 
+def pgid_live_members(pgid):
+    """Live (non-zombie) members of a process group: [(pid, cmdline)].
+    Zombies are dead weight the kernel reaps; anything live here after
+    its owner exited is a leaked process."""
+    found = []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            parts = Path("/proc/%s/stat" % pid).read_text().rsplit(") ", 1)[1].split()
+            if int(parts[2]) != pgid or parts[0] in ("Z", "X"):
+                continue
+            cmd = Path("/proc/%s/cmdline" % pid).read_bytes().replace(
+                b"\0", b" ").decode(errors="replace")[:160]
+            found.append((int(pid), cmd))
+        except (FileNotFoundError, ProcessLookupError, IndexError, ValueError):
+            continue
+    return found
+
+
+def parse_unittest_verbose(text):
+    """Typed verdicts from `unittest -v` output: (ran_count_or_None, {test_id: word}).
+
+    Test ids are Class.test; words are ok/FAIL/ERROR, kept verbatim
+    so skips and loader failures stay visible (loader failures
+    render under unittest.loader._FailedTest, never under the
+    named id)."""
+    ran = None
+    verdicts = {}
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("Ran ") and " test" in stripped:
+            try:
+                ran = int(stripped.split()[1])
+            except (IndexError, ValueError):
+                pass
+        elif " ... " in line:
+            head, _, tail = line.partition(" ... ")
+            test, _, cls = head.partition(" (")
+            word = tail.split()[0] if tail.split() else ""
+            test, cls = test.strip(), cls.strip().rstrip(")")
+            if test.startswith("test_") and cls and word:
+                # Nested runs render module-qualified ids
+                # (__main__.Cls.test); reduce to the selector form.
+                if cls.startswith("__main__."):
+                    cls = cls[len("__main__."):]
+                if cls.endswith("." + test):
+                    cls = cls[:-(len(test) + 1)]
+                verdicts["%s.%s" % (cls, test)] = word
+    return ran, verdicts
+
+
+def poll_group_empty(proc):
+    """Drain window for exit-flight members; returns survivors."""
+    leftovers = []
+    for _ in range(50):
+        leftovers = pgid_live_members(proc.pid)
+        if not leftovers:
+            break
+        time.sleep(0.1)
+    return leftovers
+
+
 def holder_pids(qualify_pid):
     """Barrier holders: `sleep 86400` processes parented at the harness."""
     found = []
@@ -291,6 +355,54 @@ class BarrierControlTests(unittest.TestCase):
         return ["bash", str(SHELL), "--control-gated", str(self.observer),
                 str(self.out), str(self.fixture), "mt-system"]
 
+    def spawn_control(self, env=None):
+        # Every control run gets its own process group so lifecycle
+        # cleanup (and leak detection) is exact. Stdout/stderr go to
+        # files: pipes would let leaked grandchildren hold the
+        # verdict channel open and mask the leak as a hang.
+        self.out.mkdir(parents=True, exist_ok=True)
+        out_log = open(self.out / "control-stdout.log", "w")
+        err_log = open(self.out / "control-stderr.log", "w")
+        try:
+            return subprocess.Popen(
+                self.control_argv(), env=env or self.env, text=True,
+                stdout=out_log, stderr=err_log,
+                start_new_session=True)
+        finally:
+            out_log.close()
+            err_log.close()
+
+    def reap_control_group(self, proc):
+        # Best-effort group reap for exceptional paths: never raises,
+        # never masks the in-flight failure.
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        try:
+            proc.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+
+    def finish_control(self, proc, timeout=90):
+        # Await the run, reap its whole process group, and fail loudly
+        # on survivors: no control test may pass while leaking.
+        # Returns (returncode, stdout, stderr); re-raises TimeoutExpired
+        # after cleanup so hangs stay red for hanging.
+        try:
+            proc.wait(timeout=timeout)
+            timed_out = False
+        except subprocess.TimeoutExpired:
+            timed_out = True
+        self.reap_control_group(proc)
+        stdout = (self.out / "control-stdout.log").read_text(errors="replace")
+        stderr = (self.out / "control-stderr.log").read_text(errors="replace")
+        leftovers = poll_group_empty(proc)
+        self.assertEqual(leftovers, [], "leaked control processes: %r" % (leftovers,))
+        if timed_out:
+            raise subprocess.TimeoutExpired(proc.args, timeout)
+        return proc.returncode, stdout, stderr
+
     def await_wl_text(self, proc, needle, timeout=30):
         wl_path = self.out / "mt-system.wl"
         end = time.time() + timeout
@@ -310,14 +422,12 @@ class BarrierControlTests(unittest.TestCase):
         # receipt records clean exits, and the recorded holder row
         # starts after the workload root (it consumes no ambient
         # allowance).
-        proc = subprocess.Popen(
-            self.control_argv(), env=self.env, text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = self.spawn_control()
         try:
             self.await_wl_text(proc, "LEDGER ")
             holders = holder_pids(proc.pid)
             self.assertEqual(len(holders), 1, "holder not found: %r" % (holders,))
-            stdout, stderr = proc.communicate(timeout=90)
+            _, stdout, stderr = self.finish_control(proc)
             self.assertEqual(proc.returncode, 0, stdout + stderr)
             rows = [json.loads(line) for line in
                     (self.out / "results.jsonl").read_text().splitlines()]
@@ -349,23 +459,19 @@ class BarrierControlTests(unittest.TestCase):
             dest = save_failure_records(self, self.out)
             raise AssertionError("%s\nfailure records: %s" % (error, dest)) from error
         finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.communicate(timeout=10)
+            self.reap_control_group(proc)
 
     def test_holder_death_is_typed_refusal(self):
         # Killing the holder before release must fail loudly with the
         # typed harness reason (never judge-as-normal): the early
         # release frees the workers, whose exits land in the census.
-        proc = subprocess.Popen(
-            self.control_argv(), env=self.env, text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = self.spawn_control()
         try:
             self.await_wl_text(proc, "READY pid=")
             holders = holder_pids(proc.pid)
             self.assertEqual(len(holders), 1, "holder not found: %r" % (holders,))
             os.kill(holders[0], signal.SIGKILL)
-            stdout, stderr = proc.communicate(timeout=90)
+            _, stdout, stderr = self.finish_control(proc)
             self.assertNotEqual(proc.returncode, 0, stdout + stderr)
             rows = [json.loads(line) for line in
                     (self.out / "results.jsonl").read_text().splitlines()]
@@ -379,9 +485,7 @@ class BarrierControlTests(unittest.TestCase):
             self.assertTrue(workload_exits(census, launched, children),
                             "no workload exits: the kill did not release early")
         finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.communicate(timeout=10)
+            self.reap_control_group(proc)
             for name in ("fixture.pid", "observer.pid"):
                 path = self.out / name
                 if path.exists():
@@ -436,15 +540,13 @@ class BarrierControlTests(unittest.TestCase):
         # pre-release death already fails at the capturing gate via
         # the oracle's gate_released refusal; this twin targets the
         # post-release window the gate owns.)
-        proc = subprocess.Popen(
-            self.control_argv(), env=self.env, text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = self.spawn_control()
         try:
             self.await_wl_text(proc, "LEDGER ")
             launched = int((self.out / "mt-system.wl").read_text()
                            .split("READY pid=")[1].split()[0])
             os.kill(launched, signal.SIGKILL)
-            stdout, stderr = proc.communicate(timeout=90)
+            _, stdout, stderr = self.finish_control(proc)
             self.assertNotEqual(proc.returncode, 0, stdout + stderr)
             rows = [json.loads(line) for line in
                     (self.out / "results.jsonl").read_text().splitlines()]
@@ -452,9 +554,7 @@ class BarrierControlTests(unittest.TestCase):
             self.assertFalse(rows[0]["pass"], rows)
             self.assertEqual(rows[0]["detail"], "workload root died before release", rows)
         finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.communicate(timeout=10)
+            self.reap_control_group(proc)
             self.kill_recorded_tree()
 
     def test_missing_child_is_typed_refusal(self):
@@ -462,11 +562,9 @@ class BarrierControlTests(unittest.TestCase):
         # instead of four must fail loudly with the typed children
         # reason: the gate counts the root's live children.
         env = dict(self.env, CONTROL_FORK_THREE="1")
-        proc = subprocess.Popen(
-            self.control_argv(), env=env, text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = self.spawn_control(env=env)
         try:
-            stdout, stderr = proc.communicate(timeout=90)
+            _, stdout, stderr = self.finish_control(proc)
             self.assertNotEqual(proc.returncode, 0, stdout + stderr)
             rows = [json.loads(line) for line in
                     (self.out / "results.jsonl").read_text().splitlines()]
@@ -474,9 +572,7 @@ class BarrierControlTests(unittest.TestCase):
             self.assertFalse(rows[0]["pass"], rows)
             self.assertEqual(rows[0]["detail"], "workload children died before release", rows)
         finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.communicate(timeout=10)
+            self.reap_control_group(proc)
             self.kill_recorded_tree()
 
     def test_stray_child_is_typed_refusal(self):
@@ -486,21 +582,47 @@ class BarrierControlTests(unittest.TestCase):
         # independently of the typed records. Dropping only the
         # cardinality conjunct lets this run go green.
         env = dict(self.env, CONTROL_FORK_FIVE="1")
-        proc = subprocess.Popen(
-            self.control_argv(), env=env, text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = self.spawn_control(env=env)
         try:
-            stdout, stderr = proc.communicate(timeout=90)
+            _, stdout, stderr = self.finish_control(proc)
             self.assertNotEqual(proc.returncode, 0, stdout + stderr)
+            wl = (self.out / "mt-system.wl").read_text().splitlines()
+            kids = (self.out / "kids.pid").read_text().split()
+            self.assertEqual(len(kids), 5, "fixture did not fork five: %r" % (kids,))
+            records = [line for line in wl if line.startswith("CHILD ")]
+            self.assertEqual(len(records), 4, "fixture did not ledger four: %r" % (records,))
             rows = [json.loads(line) for line in
                     (self.out / "results.jsonl").read_text().splitlines()]
             self.assertEqual(len(rows), 1, rows)
             self.assertFalse(rows[0]["pass"], rows)
             self.assertEqual(rows[0]["detail"], "workload children died before release", rows)
         finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.communicate(timeout=10)
+            self.reap_control_group(proc)
+            self.kill_recorded_tree()
+
+    def test_suppressed_child_record_is_typed_refusal(self):
+        # Four live workers but only three typed CHILD records must
+        # fail loudly with the typed children reason: the gate
+        # requires exactly four records before checking them.
+        # Dropping only that count conjunct lets this run fall
+        # through to the oracle's downstream refusal instead.
+        env = dict(self.env, CONTROL_SUPPRESS_CHILD="1")
+        proc = self.spawn_control(env=env)
+        try:
+            _, stdout, stderr = self.finish_control(proc)
+            self.assertNotEqual(proc.returncode, 0, stdout + stderr)
+            wl = (self.out / "mt-system.wl").read_text().splitlines()
+            kids = (self.out / "kids.pid").read_text().split()
+            self.assertEqual(len(kids), 4, "fixture did not fork four: %r" % (kids,))
+            records = [line for line in wl if line.startswith("CHILD ")]
+            self.assertEqual(len(records), 3, "fixture did not suppress one: %r" % (records,))
+            rows = [json.loads(line) for line in
+                    (self.out / "results.jsonl").read_text().splitlines()]
+            self.assertEqual(len(rows), 1, rows)
+            self.assertFalse(rows[0]["pass"], rows)
+            self.assertEqual(rows[0]["detail"], "workload children died before release", rows)
+        finally:
+            self.reap_control_group(proc)
             self.kill_recorded_tree()
 
     def test_zombie_child_is_typed_refusal(self):
@@ -510,11 +632,9 @@ class BarrierControlTests(unittest.TestCase):
         # only a state-aware gate refuses loudly with the typed
         # children reason.
         env = dict(self.env, CONTROL_FORK_ZOMBIE="1")
-        proc = subprocess.Popen(
-            self.control_argv(), env=env, text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = self.spawn_control(env=env)
         try:
-            stdout, stderr = proc.communicate(timeout=90)
+            _, stdout, stderr = self.finish_control(proc)
             self.assertNotEqual(proc.returncode, 0, stdout + stderr)
             rows = [json.loads(line) for line in
                     (self.out / "results.jsonl").read_text().splitlines()]
@@ -528,9 +648,7 @@ class BarrierControlTests(unittest.TestCase):
             self.assertEqual(workload_exits(census, launched, children), [],
                              "zombie unexpectedly produced census exit rows")
         finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.communicate(timeout=10)
+            self.reap_control_group(proc)
             self.kill_recorded_tree()
 
     def test_foreign_child_record_is_typed_refusal(self):
@@ -540,11 +658,9 @@ class BarrierControlTests(unittest.TestCase):
         # ppid check must refuse loudly. Dropping the ppid clause
         # lets this run go green.
         env = dict(self.env, CONTROL_FORK_FOREIGN="1")
-        proc = subprocess.Popen(
-            self.control_argv(), env=env, text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = self.spawn_control(env=env)
         try:
-            stdout, stderr = proc.communicate(timeout=90)
+            _, stdout, stderr = self.finish_control(proc)
             self.assertNotEqual(proc.returncode, 0, stdout + stderr)
             rows = [json.loads(line) for line in
                     (self.out / "results.jsonl").read_text().splitlines()]
@@ -552,9 +668,7 @@ class BarrierControlTests(unittest.TestCase):
             self.assertFalse(rows[0]["pass"], rows)
             self.assertEqual(rows[0]["detail"], "workload children died before release", rows)
         finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.communicate(timeout=10)
+            self.reap_control_group(proc)
             self.kill_recorded_tree(exclude={proc.pid})
 
     def test_cleanup_exclude_spares_live_pid(self):
@@ -564,6 +678,24 @@ class BarrierControlTests(unittest.TestCase):
         sleeper = subprocess.Popen(["sleep", "30"])
         try:
             (self.out / "mt-system.wl").write_text("CHILD pid=%d\n" % sleeper.pid)
+            self.kill_recorded_tree(exclude={sleeper.pid})
+            time.sleep(0.5)
+            self.assertIsNone(sleeper.poll(), "excluded pid was signalled")
+            self.kill_recorded_tree()
+            sleeper.wait(timeout=10)
+            self.assertIsNotNone(sleeper.poll(), "unexcluded pid survived")
+        finally:
+            if sleeper.poll() is None:
+                sleeper.kill()
+                sleeper.wait(timeout=10)
+
+    def test_cleanup_exclude_spares_live_kids_pid(self):
+        # Same exclusion contract for the kids.pid branch (unledgered
+        # strays): excluded stays alive, unexcluded dies. Dropping
+        # only this branch's exclusion lets the sleeper die.
+        sleeper = subprocess.Popen(["sleep", "30"])
+        try:
+            (self.out / "kids.pid").write_text("%d\n" % sleeper.pid)
             self.kill_recorded_tree(exclude={sleeper.pid})
             time.sleep(0.5)
             self.assertIsNone(sleeper.poll(), "excluded pid was signalled")
@@ -686,8 +818,23 @@ class BarrierControlTests(unittest.TestCase):
              "                    if pid in exclude:\n                        continue\n",
              "",
              "test_mt_system_barrier.py",
-             ["BarrierControlTests.test_cleanup_exclude_spares_live_pid"], "fail", 90,
-             ("                if pid in exclude:\n                    continue\n", "")),
+             ["BarrierControlTests.test_cleanup_exclude_spares_live_pid"], "fail", 90, None),
+            ("L17", "tests/python/test_mt_system_barrier.py",
+             "                except ValueError:\n"
+             "                    continue\n"
+             "                if pid in exclude:\n"
+             "                    continue\n",
+             "                except ValueError:\n"
+             "                    continue\n",
+             "test_mt_system_barrier.py",
+             ["BarrierControlTests.test_cleanup_exclude_spares_live_kids_pid"],
+             "fail", 90, None),
+            ("L18", "scripts/qualify-public-cli.sh",
+             '        [ "${#barrier_want[@]}" = 4 ] || barrier_ok=0\n',
+             "",
+             "test_mt_system_barrier.py",
+             ["BarrierControlTests.test_suppressed_child_record_is_typed_refusal"],
+             "fail", 90, None),
         ]
         tree_files = ["scripts/qualify-public-cli.sh", "scripts/system-cell-census.py",
                       "scripts/public-cli-oracle.py", "tests/python/test_mt_system_barrier.py",
@@ -698,73 +845,176 @@ class BarrierControlTests(unittest.TestCase):
             for row in rows:
                 _rid, rel, find, repl, suite, selectors, expect, timeout, extra = row
                 with self.subTest(row=_rid):
-                    self.assertTrue(selectors, "a sweep row must name tests (no bare reruns)")
-                    shutil.rmtree(work / "tree", ignore_errors=True)
-                    root = work / "tree"
-                    shutil.copytree(ROOT / "scripts", root / "scripts", symlinks=True)
-                    (root / "tests" / "python").mkdir(parents=True)
-                    for name in ("tests/python/test_mt_system_barrier.py",
-                                 "tests/python/test_public_cli_oracle.py"):
-                        shutil.copy2(ROOT / name, root / name)
-                    (root / "crates" / "discover" / "tests").mkdir(parents=True)
-                    shutil.copytree(ROOT / "crates/discover/tests/fixture",
-                                    root / "crates/discover/tests/fixture")
-                    (root / "tests" / "fixtures").mkdir(parents=True)
-                    shutil.copytree(ROOT / "tests/fixtures/public-cli",
-                                    root / "tests/fixtures/public-cli")
-                    if rel is not None:
-                        target = root / rel
-                        text = target.read_text()
-                        # Mutant anchors must not match their own ROWS
-                        # entries when the target is this file: split
-                        # out the sweep method and apply outside it.
-                        start = "    def test_guard_deletion_sweep(self):"
-                        if start in text:
-                            head, rest = text.split(start, 1)
-                            idx = rest.find("\n    def ")
-                            if idx == -1:
-                                idx = len(rest)
-                            outside = [head, rest[idx:]]
-                            inside = start + rest[:idx]
-                        else:
-                            outside, inside = [text], None
-                        edits = [(find, repl)] + ([extra] if extra else [])
-                        for piece, sub in edits:
-                            hits = sum(seg.count(piece) for seg in outside)
-                            self.assertEqual(hits, 1,
-                                             "mutant anchor drifted for %s" % _rid)
-                            outside = [seg.replace(piece, sub, 1) if piece in seg else seg
-                                       for seg in outside]
-                        if inside is None:
-                            text = outside[0]
-                        else:
-                            text = outside[0] + inside + outside[1]
-                        target.write_text(text)
-                    row_tmp = work / ("tmp-" + _rid)
-                    row_tmp.mkdir()
-                    row_env = dict(os.environ, TMPDIR=str(row_tmp))
-                    started = time.time()
-                    proc = subprocess.Popen(
-                        [sys.executable, "-I", suite] + selectors,
-                        cwd=root / "tests" / "python", text=True,
-                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                        start_new_session=True, env=row_env)
-                    try:
-                        _, _ = proc.communicate(timeout=timeout)
-                        outcome = "pass" if proc.returncode == 0 else "fail"
-                    except subprocess.TimeoutExpired:
-                        try:
-                            os.killpg(proc.pid, signal.SIGKILL)
-                        except (ProcessLookupError, PermissionError):
-                            pass
-                        proc.communicate(timeout=10)
-                        outcome = "fail(timeout)"
-                    print("sweep %s: got %s want %s (%.1fs)" %
-                          (_rid, outcome, expect, time.time() - started), flush=True)
-                    self.assertEqual(outcome.replace("(timeout)", ""), expect,
-                                     "row %s: got %s" % (_rid, outcome))
+                    self.run_sweep_row(
+                        work, _rid, rel, [(find, repl)] + ([extra] if extra else []),
+                        suite, selectors, expect, timeout)
         for name, data in pristine.items():
             self.assertEqual((ROOT / name).read_bytes(), data, "tree file mutated: %s" % name)
+
+    def run_sweep_row(self, work, rid, rel, edits, suite, selectors, expect, timeout):
+        # Execute one guard-deletion row in a hermetic copy: the tree
+        # is never written (the sweep asserts byte-identity after all
+        # rows). The nested run gets its own process group and
+        # scratch dir; a completed run must select exactly the named
+        # tests with matching typed verdicts (never exit codes
+        # alone), and leave zero live group members behind.
+        self.assertTrue(selectors, "a sweep row must name tests (no bare reruns)")
+        root = work / ("tree-" + rid)
+        if root.exists():
+            shutil.rmtree(root)
+        shutil.copytree(ROOT / "scripts", root / "scripts", symlinks=True)
+        (root / "tests" / "python").mkdir(parents=True)
+        for name in ("tests/python/test_mt_system_barrier.py",
+                     "tests/python/test_public_cli_oracle.py"):
+            shutil.copy2(ROOT / name, root / name)
+        (root / "crates" / "discover" / "tests").mkdir(parents=True)
+        shutil.copytree(ROOT / "crates/discover/tests/fixture",
+                        root / "crates/discover/tests/fixture")
+        (root / "tests" / "fixtures").mkdir(parents=True)
+        shutil.copytree(ROOT / "tests/fixtures/public-cli",
+                        root / "tests/fixtures/public-cli")
+        if rel is not None:
+            target = root / rel
+            text = target.read_text()
+            # Mutant anchors must not match their own ROWS
+            # entries when the target is this file: split
+            # out the sweep method and apply outside it.
+            start = "    def test_guard_deletion_sweep(self):"
+            if start in text:
+                head, rest = text.split(start, 1)
+                idx = rest.find("\n    def ")
+                if idx == -1:
+                    idx = len(rest)
+                outside = [head, rest[idx:]]
+                inside = start + rest[:idx]
+            else:
+                outside, inside = [text], None
+            for piece, sub in edits:
+                hits = sum(seg.count(piece) for seg in outside)
+                self.assertEqual(hits, 1,
+                                 "mutant anchor drifted for %s" % rid)
+                outside = [seg.replace(piece, sub, 1) if piece in seg else seg
+                           for seg in outside]
+            if inside is None:
+                text = outside[0]
+            else:
+                text = outside[0] + inside + outside[1]
+            target.write_text(text)
+        row_tmp = work / ("tmp-" + rid)
+        row_tmp.mkdir(exist_ok=True)
+        row_env = dict(os.environ, TMPDIR=str(row_tmp))
+        started = time.time()
+        nested_out = row_tmp / "nested-stdout.log"
+        nested_err = row_tmp / "nested-stderr.log"
+        # Files, not pipes: a leaked grandchild holding a pipe open
+        # would stall the wait and mask the leak as a hang. -u keeps
+        # the nested forensics tail complete.
+        with open(nested_out, "w") as so, open(nested_err, "w") as se:
+            proc = subprocess.Popen(
+                [sys.executable, "-I", "-u", suite, "-v"] + selectors,
+                cwd=root / "tests" / "python", text=True,
+                stdout=so, stderr=se,
+                start_new_session=True, env=row_env)
+            try:
+                proc.wait(timeout=timeout)
+                timed_out = False
+            except subprocess.TimeoutExpired:
+                timed_out = True
+        out = nested_out.read_text(errors="replace")
+        err = nested_err.read_text(errors="replace")
+        try:
+            tail = "\n".join((out + "\n" + err).splitlines()[-30:])
+            if timed_out:
+                # A hang is never a kill: reap the group so it
+                # cannot leak, then fail the row loudly.
+                self.reap_control_group(proc)
+                leftovers = poll_group_empty(proc)
+                self.assertEqual(
+                    leftovers, [],
+                    "row %s: unkillable nested processes: %r" % (rid, leftovers))
+                self.fail("row %s: nested run hung past %ds (hangs never count)\n%s"
+                          % (rid, timeout, tail))
+            else:
+                ran, verdicts = parse_unittest_verbose(err)
+                self.assertEqual(
+                    ran, len(selectors),
+                    "row %s: runner selected %r, wanted %d\n%s"
+                    % (rid, ran, len(selectors), tail))
+                for selector in selectors:
+                    self.assertIn(
+                        selector, verdicts,
+                        "row %s: %s selected but not observed (saw %r)\n%s"
+                        % (rid, selector, sorted(verdicts), tail))
+                if expect == "pass":
+                    bad = {key: val for key, val in verdicts.items()
+                           if val != "ok"}
+                    self.assertEqual(
+                        bad, {},
+                        "row %s: expected all green, got %r\n%s"
+                        % (rid, verdicts, tail))
+                    outcome = "pass"
+                elif expect == "fail":
+                    bad = [sel for sel in selectors
+                           if verdicts.get(sel) not in ("FAIL", "ERROR")]
+                    self.assertEqual(
+                        bad, [],
+                        "row %s: expected failures, got %r\n%s"
+                        % (rid, verdicts, tail))
+                    outcome = "fail"
+                else:
+                    self.fail("row %s: bad expect %r" % (rid, expect))
+                leftovers = poll_group_empty(proc)
+                self.assertEqual(
+                    leftovers, [],
+                    "row %s: leaked nested processes: %r" % (rid, leftovers))
+        finally:
+            self.reap_control_group(proc)
+        print("sweep %s: got %s want %s (%.1fs)"
+              % (rid, outcome, expect, time.time() - started), flush=True)
+
+    def test_sweep_refuses_bogus_selector(self):
+        # The sweep's selection proof is load-bearing: a row naming
+        # a test that does not exist must refuse (Ran matches but
+        # the id is never observed), never count a loader error as
+        # a kill.
+        with tempfile.TemporaryDirectory() as raw:
+            with self.assertRaisesRegex(AssertionError, "not observed"):
+                self.run_sweep_row(
+                    Path(raw), "BOGUS", None, [],
+                    "test_mt_system_barrier.py",
+                    ["BarrierControlTests.test_bogus"], "fail", 60)
+
+    def test_sweep_row_fails_on_leak(self):
+        # A nested run that goes green but leaves a live group
+        # member behind must fail the row: leaks never ride on a
+        # green verdict. (The leak anchor is concatenated so the
+        # mutant cannot match its own row text.)
+        leak_anchor = "if __name__ ==" + ' "__main__":'
+        with tempfile.TemporaryDirectory() as raw:
+            with self.assertRaisesRegex(AssertionError, "leaked nested"):
+                self.run_sweep_row(
+                    Path(raw), "LEAK", "tests/python/test_mt_system_barrier.py",
+                    [(leak_anchor,
+                      "os.spawnl(os.P_NOWAIT, \"/bin/sleep\", \"sleep\", \"30\")  # MUTANT-LEAK\n"
+                      + leak_anchor)],
+                    "test_mt_system_barrier.py",
+                    ["BarrierControlTests.test_cleanup_exclude_spares_live_pid"],
+                    "pass", 60)
+
+    def test_sweep_row_fails_on_hang(self):
+        # A nested run that never exits must fail the row loudly
+        # (hangs never count as kills), and the group must be
+        # reaped so the hang cannot leak.
+        hang_anchor = "if __name__ ==" + ' "__main__":'
+        with tempfile.TemporaryDirectory() as raw:
+            with self.assertRaisesRegex(AssertionError, "hung past"):
+                self.run_sweep_row(
+                    Path(raw), "HANG", "tests/python/test_mt_system_barrier.py",
+                    [(hang_anchor,
+                      "time.sleep(300)  # MUTANT-HANG\n" + hang_anchor)],
+                    "test_mt_system_barrier.py",
+                    ["BarrierControlTests.test_cleanup_exclude_spares_live_pid"],
+                    "fail", 5)
 
     def test_holder_row_consumes_no_ambient_allowance(self):
         # The oracle side of the interaction: a holder-shaped row

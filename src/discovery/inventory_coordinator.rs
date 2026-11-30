@@ -10790,6 +10790,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             && !unexamined_pids.is_empty()
             && unexamined_pids.iter().all(|pid| retained.contains(pid))
             && !other_maps_loss;
+        let mut staged_capped_loss = false;
         for gap in catalog.skipped.iter().chain(notes.iter()) {
             if gap.subject == "maps attribution"
                 && let Some(pid) = gap.pid
@@ -10814,6 +10815,42 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 budget: None,
                 units: None,
             });
+            if gap.pid.is_none()
+                && gap.subject == "discovery capped"
+                && !gap.reason.starts_with("attribution complete")
+            {
+                staged_capped_loss = true;
+            }
+        }
+        // A capped loss supersedes earlier completeness claims: an
+        // "attribution complete" row standing beside a later capped-loss
+        // row would falsely claim final completeness (run75/run17), so
+        // earlier rows render as notes instead. History is kept (the
+        // note carries the pass's verdict); the final verdict is
+        // withdrawn. Final completeness holds only when every observed
+        // caller has its edge.
+        if staged_capped_loss {
+            let stale: Vec<RegistryGap> = self
+                .registry
+                .gaps()
+                .iter()
+                .zip(self.registry.gap_classes())
+                .filter(|(gap, class)| {
+                    **class == crate::discovery::caller_registry::GapClass::Loss
+                        && gap.pid.is_none()
+                        && gap.subject == "discovery capped"
+                        && gap.reason.starts_with("attribution complete")
+                })
+                .map(|(gap, _)| (*gap).clone())
+                .collect();
+            for gap in stale {
+                self.registry.classify_gap(
+                    gap,
+                    crate::discovery::caller_registry::GapClass::Note(
+                        crate::discovery::caller_registry::NoteKind::CoverageSuperseded,
+                    ),
+                );
+            }
         }
     }
 

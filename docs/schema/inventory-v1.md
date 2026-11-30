@@ -1841,6 +1841,11 @@ note has the gap fields (`caller`, `module`, `pid`, `subject`, `reason`,
   the member completes.
 - `fold_deferred_oversized`: a departed caller too costly to fold in one
   window stays in inventory, unfolded, with its evidence.
+- `coverage_superseded`: an "attribution complete" row a later pass
+  superseded by filing a capped-loss row. The earlier row was true for
+  its pass but would falsely claim final completeness beside the loss,
+  so it renders here (history kept, verdict withdrawn). Final
+  completeness holds only when every observed caller has its edge.
 
 `notes_suppressed` (present with `notes`) counts distinct notes dropped past
 the `--max-gaps` bound, which notes share with gaps; it is not a loss.

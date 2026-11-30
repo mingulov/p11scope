@@ -7194,9 +7194,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             capture.preadmission.prune(source);
         }
         // One `/proc` liveness read per pid per pass, shared by the
-        // binder, the EXEC stash and the pair-tombstone age drain;
-        // cheap retained/pending checks run first.
+        // binder, the EXEC stash and the pair-tombstone age drain, plus
+        // one start-time read per pid per pass for tombstone rows that
+        // carry an expected start; cheap retained/pending checks run
+        // first.
         let mut gone_memo: HashMap<u32, bool> = HashMap::new();
+        let mut start_memo: HashMap<u32, Option<u64>> = HashMap::new();
         let mut gone = |pid: u32| *gone_memo.entry(pid).or_insert_with(|| source.gone(pid));
         self.binder.prune_departed(
             &mut gone,
@@ -7229,7 +7232,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let bindings = &self.semantic_bindings;
         self.proven_images
             .retain(|(domain, cookie), _| bindings.has_ticket(*domain, *cookie));
-        self.prune_dropped_pair_targets(now_ns, &mut gone_memo);
+        self.prune_dropped_pair_targets(now_ns, &mut gone_memo, &mut start_memo);
     }
 
     /// Remember that one departed image's EXEC stash was pruned: a late
@@ -7256,13 +7259,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// pid reuse, so the owner is gone even though the pid lives.
     /// Unknown starts keep the pid verdict (fail-closed: a live owner
     /// is never evicted). The liveness half memoizes through the pass
-    /// memo; the reuse verdict stays out of it (a successor's own
-    /// tombstone for the same pid must still read live), so callers
-    /// read the return value, never the memo. The single rule for the
-    /// age drain, the gone-first eviction sweep, and folded-memory
-    /// eviction alike.
+    /// memo and the current start through the pass start memo; the
+    /// reuse verdict stays out of both (a successor's own tombstone
+    /// for the same pid must still read live), so callers read the
+    /// return value, never a memo. Rows without an expected start read
+    /// nothing. The single rule for the age drain, the gone-first
+    /// eviction sweep, and folded-memory eviction alike.
     fn tombstone_owner_gone(
         memo: &mut HashMap<u32, bool>,
+        start_memo: &mut HashMap<u32, Option<u64>>,
         source: &Source,
         pid: u32,
         owner_start: Option<u64>,
@@ -7274,10 +7279,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if *memo.entry(pid).or_insert_with(|| source.gone(pid)) {
             return true;
         }
-        matches!(
-            (owner_start, source.start_time(pid)),
-            (Some(expected), Some(current)) if expected != current
-        )
+        let Some(expected) = owner_start else {
+            return false;
+        };
+        let current = *start_memo
+            .entry(pid)
+            .or_insert_with(|| source.start_time(pid));
+        current.is_some_and(|current| current != expected)
     }
 
     /// One rotation step over a drain-ordered `(key, stamp, pid)`
@@ -7345,7 +7353,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// age fold once, so the tombstone map stays flat under churn
     /// instead of living until domain stop, while a live task's
     /// tombstone stays for its late revival.
-    fn prune_dropped_pair_targets(&mut self, now_ns: u64, gone_memo: &mut HashMap<u32, bool>) {
+    fn prune_dropped_pair_targets(
+        &mut self,
+        now_ns: u64,
+        gone_memo: &mut HashMap<u32, bool>,
+        start_memo: &mut HashMap<u32, Option<u64>>,
+    ) {
         // Gone-first room: when the tombstone map is full, evict
         // gone-task tombstones (a gone task cannot revive) so due
         // rows keep exact tombstones instead of folding. One sweep
@@ -7366,7 +7379,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .pair_dropped_tombstones
                     .get(key)
                     .and_then(|tomb| tomb.owner_start);
-                if Self::tombstone_owner_gone(gone_memo, source, *pid, owner_start) {
+                if Self::tombstone_owner_gone(gone_memo, start_memo, source, *pid, owner_start) {
                     victims.push(*key);
                 }
             }
@@ -7394,7 +7407,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.pair_prune_cap
                 .saturating_sub(self.pair_dropped_tombstones.len()),
         );
-        self.preevict_folded_room(folds_expected, gone_memo);
+        self.preevict_folded_room(folds_expected, gone_memo, start_memo);
         for key in due {
             let Some(PairTarget::Dropped {
                 base,
@@ -7459,7 +7472,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .pair_dropped_tombstones
                 .get(key)
                 .and_then(|tomb| tomb.owner_start);
-            if Self::tombstone_owner_gone(gone_memo, source, *pid, owner_start) {
+            if Self::tombstone_owner_gone(gone_memo, start_memo, source, *pid, owner_start) {
                 victims.push(*key);
             }
         }
@@ -7901,7 +7914,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// fold grows the map, so a pass that also tombstones rebound
     /// keys may over-evict slightly — every eviction is still
     /// counted, never silent.
-    fn preevict_folded_room(&mut self, folds_expected: usize, gone_memo: &mut HashMap<u32, bool>) {
+    fn preevict_folded_room(
+        &mut self,
+        folds_expected: usize,
+        gone_memo: &mut HashMap<u32, bool>,
+        start_memo: &mut HashMap<u32, Option<u64>>,
+    ) {
         let shortfall = self
             .pair_folded
             .len()
@@ -7927,7 +7945,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .pair_folded
                 .get(candidate)
                 .and_then(|folded| folded.owner_start);
-            if Self::tombstone_owner_gone(gone_memo, source, *candidate_pid, owner_start) {
+            if Self::tombstone_owner_gone(gone_memo, start_memo, source, *candidate_pid, owner_start) {
                 gone_victims.push(*candidate);
             }
         }
@@ -32219,10 +32237,12 @@ exit 0
         native.scene.coordinator.recoveries.insert(key, recovery);
         native.scene.coordinator.recovery_order.push(key);
         let mut gone_memo = std::collections::HashMap::new();
-        native
-            .scene
-            .coordinator
-            .prune_dropped_pair_targets(EXEC_STATE_GRACE_NS + 1000, &mut gone_memo);
+        let mut start_memo = std::collections::HashMap::new();
+        native.scene.coordinator.prune_dropped_pair_targets(
+            EXEC_STATE_GRACE_NS + 1000,
+            &mut gone_memo,
+            &mut start_memo,
+        );
         assert!(
             !native.scene.coordinator.pair_targets.contains_key(&key),
             "the due Dropped row leaves the live map"
@@ -53136,37 +53156,39 @@ int main(void) {
         let source = ScriptedSource::default();
         source.spawn(7, 500);
         let mut memo = HashMap::new();
+        let mut starts = HashMap::new();
         assert!(
-            Coord::tombstone_owner_gone(&mut memo, &source, 0, None),
+            Coord::tombstone_owner_gone(&mut memo, &mut starts, &source, 0, None),
             "pid 0 reads gone without a source read"
         );
         assert!(
-            !Coord::tombstone_owner_gone(&mut memo, &source, 7, Some(500)),
+            !Coord::tombstone_owner_gone(&mut memo, &mut starts, &source, 7, Some(500)),
             "a live pid with its owner's start reads live"
         );
         assert!(
-            Coord::tombstone_owner_gone(&mut memo, &source, 7, Some(499)),
+            Coord::tombstone_owner_gone(&mut memo, &mut starts, &source, 7, Some(499)),
             "a live pid with another start is a successor: the owner is gone"
         );
         assert!(
-            !Coord::tombstone_owner_gone(&mut memo, &source, 7, None),
+            !Coord::tombstone_owner_gone(&mut memo, &mut starts, &source, 7, None),
             "an unknown owner start keeps the pid verdict"
         );
         source.blind(7);
         assert!(
-            !Coord::tombstone_owner_gone(&mut memo, &source, 7, Some(500)),
+            !Coord::tombstone_owner_gone(&mut memo, &mut starts, &source, 7, Some(500)),
             "an unreadable current start keeps the pid verdict"
         );
         source.unblind(7);
         source.kill(7);
         assert!(
-            !Coord::tombstone_owner_gone(&mut memo, &source, 7, Some(500)),
+            !Coord::tombstone_owner_gone(&mut memo, &mut starts, &source, 7, Some(500)),
             "a pid that died after its pass cached it live waits for the next pass"
         );
         // A new pass re-reads liveness: the dead pid drains at once.
         let mut next_pass = HashMap::new();
+        let mut next_starts = HashMap::new();
         assert!(
-            Coord::tombstone_owner_gone(&mut next_pass, &source, 7, Some(500)),
+            Coord::tombstone_owner_gone(&mut next_pass, &mut next_starts, &source, 7, Some(500)),
             "a dead pid reads gone whatever the start"
         );
     }
@@ -53182,15 +53204,43 @@ int main(void) {
         let source = ScriptedSource::default();
         source.spawn(7, 999);
         let mut memo = HashMap::new();
+        let mut starts = HashMap::new();
         assert!(
-            Coord::tombstone_owner_gone(&mut memo, &source, 7, Some(500)),
+            Coord::tombstone_owner_gone(&mut memo, &mut starts, &source, 7, Some(500)),
             "the old owner's tombstone reads gone"
         );
         assert!(
-            !Coord::tombstone_owner_gone(&mut memo, &source, 7, Some(999)),
+            !Coord::tombstone_owner_gone(&mut memo, &mut starts, &source, 7, Some(999)),
             "the successor's own tombstone still reads live"
         );
         assert_eq!(memo.get(&7), Some(&false), "the pid memo stays live");
+    }
+
+    /// F3: tombstone reuse checks read each live pid's start time once
+    /// per pass, shared across that pid's tombstones; rows without an
+    /// expected start and gone pids read nothing at all.
+    #[test]
+    fn tombstone_start_reads_are_memoized_once_per_pid_per_pass() {
+        use crate::discovery::caller_registry::tests::ScriptedSource;
+
+        type Coord = InventoryCoordinator<ScriptedSource>;
+        let source = ScriptedSource::default();
+        source.spawn(7, 500);
+        source.spawn(8, 600);
+        source.spawn(9, 700);
+        source.kill(9);
+        let mut memo = HashMap::new();
+        let mut starts = HashMap::new();
+        assert!(!Coord::tombstone_owner_gone(&mut memo, &mut starts, &source, 7, Some(500)));
+        assert!(!Coord::tombstone_owner_gone(&mut memo, &mut starts, &source, 7, Some(500)));
+        assert!(!Coord::tombstone_owner_gone(&mut memo, &mut starts, &source, 7, None));
+        assert!(!Coord::tombstone_owner_gone(&mut memo, &mut starts, &source, 8, None));
+        assert!(Coord::tombstone_owner_gone(&mut memo, &mut starts, &source, 9, Some(100)));
+        assert_eq!(
+            source.start_calls(),
+            1,
+            "one start read for pid 7 serves all three rows; the None rows and the gone pid read nothing"
+        );
     }
 
     /// Drops capture the owning generation with the pid: an admitted
@@ -53582,7 +53632,11 @@ int main(void) {
         native.scene.source.kill(7);
         native.scene.source.spawn(7, 999);
         let mut memo = HashMap::new();
-        native.scene.coordinator.preevict_folded_room(1, &mut memo);
+        let mut starts = HashMap::new();
+        native
+            .scene
+            .coordinator
+            .preevict_folded_room(1, &mut memo, &mut starts);
         assert!(
             native.scene.coordinator.pair_folded.is_empty(),
             "the dead fold leaves"

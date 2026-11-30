@@ -7,7 +7,6 @@ Latency-mode p50/p95/p99 needed only u64, so U64_MAX percentiles with
 max=1 passed. Called rows need present, ordered percentiles within
 max; uncalled rows publish none (the object-canary rule).
 """
-import copy
 import sys
 import unittest
 from pathlib import Path
@@ -65,10 +64,28 @@ class CounterPercentileTests(unittest.TestCase):
         self.check("latency", [{"calls": 0,
                                 "latency_ns": timing(None, None, None, total=0, maximum=0)}])
 
+    def test_uncalled_row_with_percentiles_refused(self):
+        """An uncalled row must not publish percentiles."""
+        with self.assertRaises(AssertionError):
+            self.check("latency", [{"calls": 0,
+                                    "latency_ns": timing(50, 90, 95, total=0, maximum=0)}])
+
+    def test_non_u64_calls_refused(self):
+        """The called judgment needs a u64 call count."""
+        with self.assertRaises(AssertionError):
+            self.check("latency", [{"calls": True,
+                                    "latency_ns": timing(50, 90, 95)}])
+
     def test_timestamps_mode_unaffected(self):
         """Timestamps rows still publish no percentiles."""
         self.check("timestamps", [{"calls": 3,
                                    "latency_ns": timing(None, None, None, approximate=False)}])
+
+    def test_timestamps_row_with_percentiles_refused(self):
+        """Timestamps rows must not publish percentiles."""
+        with self.assertRaises(AssertionError):
+            self.check("timestamps", [{"calls": 3,
+                                       "latency_ns": timing(50, 90, 95, approximate=False)}])
 
     def test_counts_mode_unaffected(self):
         """Counts rows still publish no timing at all."""

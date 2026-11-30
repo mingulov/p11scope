@@ -59,12 +59,10 @@ class Ia32CalleeTests(unittest.TestCase):
                     '    char buf[8]; void *src = 0;\n'
                     '    return READ112(buf, 8, src) & 1;\n'
                     '}\n')
-            call = 'sneaky_leaf()'
         else:
             leaf = ('static __attribute__((noinline)) unsigned sneaky_leaf(unsigned x) {\n'
                     '    return (x ^ 0x9e3779b9u) + (x << 6) + (x >> 2);\n'
                     '}\n')
-            call = 'sneaky_leaf(7)'
         if sneaky:
             reader = ('    char buf[8]; void *src = 0;\n'
                       '    return (READ112(buf, 8, src) & 1) + (sneaky_leaf() & 1);\n')

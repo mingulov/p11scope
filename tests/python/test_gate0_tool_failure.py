@@ -10,7 +10,6 @@ raise (NOBITS has no bytes by design and stays header-covered).
 """
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile

@@ -7,7 +7,6 @@ Clean metrics required exports_agreeing == 68 without relating it to
 the table's entries, so a 92-entry table with 68 agreements passed as
 export-corroborated. Agreement must equal entries (68 for SoftHSM2).
 """
-import copy
 import sys
 import unittest
 from pathlib import Path

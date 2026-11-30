@@ -8,8 +8,6 @@ row labeled initial-set-provider (or a no-marker lane) passed. The
 fixture specifies the binding: dlopen rows come from
 late-dlopen-provider, initial_set rows from initial-set-provider.
 """
-import copy
-import shutil
 import sys
 import tempfile
 import unittest

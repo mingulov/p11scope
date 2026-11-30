@@ -10,7 +10,6 @@ kernels therefore pass the bind and the preflight.
 """
 import copy
 import json
-import shutil
 import sys
 import tempfile
 import unittest

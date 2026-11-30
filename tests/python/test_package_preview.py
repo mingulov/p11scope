@@ -497,6 +497,14 @@ else:
         for name in ("build-release.sh", "export-source.py", "release-notices.py", "package-release.py"):
             (scripts / name).write_text(stub)
             (scripts / name).chmod(0o700)
+        # The step under test runs wrapped: link the real boundary files
+        # (wrapper, extracted step body, emitter) so the executed path is
+        # the real one; only the build children stay stubs.
+        ci = scripts / "ci"
+        ci.mkdir()
+        for name in ("run-private.sh", "release-build-step.sh"):
+            (ci / name).symlink_to(ROOT / "scripts/ci" / name)
+        (scripts / "_canary_emit.py").symlink_to(ROOT / "scripts/_canary_emit.py")
 
     def assemble(self, mode, *, jobs="2", failure="", fail_mode=""):
         self.assertTrue(WORKFLOW.is_file(), "the package-only workflow is missing")

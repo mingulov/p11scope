@@ -1328,6 +1328,56 @@ class MtFixtureTests(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0,
                             "early worker exit reaped as clean")
 
+    def test_fork_barrier_clean_looking_early_exit_fails_loud(self):
+        # The parent must not trust exit status alone: child zero
+        # reports counts and exits 0 before the release, and the
+        # pre-release reap still fails loud with LEDGER printed.
+        fifo = self.tmp / "barrier-sabotage"
+        os.mkfifo(fifo)
+        writer = os.open(fifo, os.O_RDWR)
+        env = dict(os.environ, MT_FORK_BARRIER=str(fifo),
+                   MT_FORK_SABOTAGE_SKIP_BARRIER="1")
+        proc = subprocess.Popen([str(self.tmp / "mt_fork"), str(self.module),
+                                 "4", "8", "25", str(self.gate), "0"],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, env=env)
+        try:
+            head = self.await_ledger(proc)
+            self.assertIn("LEDGER ", head, "no ledger before the early exit")
+            stdout, _ = proc.communicate(timeout=10)
+        finally:
+            os.close(writer)
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=10)
+        self.assertIn("LEDGER ", head + stdout)
+        self.assertNotEqual(proc.returncode, 0,
+                            "clean-looking early exit reaped as clean")
+
+    def test_fork_barrier_regular_file_fails_loud(self):
+        # A regular file reads EOF at once and would silently skip
+        # the hold, so the barrier refuses anything but a fifo: no
+        # LEDGER, nonzero exit.
+        plain = self.tmp / "barrier-plain"
+        plain.write_text("")
+        env = dict(os.environ, MT_FORK_BARRIER=str(plain))
+        proc = subprocess.run([str(self.tmp / "mt_fork"), str(self.module),
+                               "4", "8", "25", str(self.gate), "0"],
+                              capture_output=True, text=True, timeout=60, env=env)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("LEDGER ", proc.stdout)
+
+    def test_fork_barrier_missing_path_fails_loud(self):
+        # No barrier path at all: the opens fail and the fixture
+        # exits nonzero with no LEDGER, never silently unheld.
+        env = dict(os.environ,
+                   MT_FORK_BARRIER=str(self.tmp / "barrier-absent"))
+        proc = subprocess.run([str(self.tmp / "mt_fork"), str(self.module),
+                               "4", "8", "25", str(self.gate), "0"],
+                              capture_output=True, text=True, timeout=60, env=env)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("LEDGER ", proc.stdout)
+
 
 class MtOracleTests(unittest.TestCase):
     """Multi-threaded same-provider exact cells: every count, error and

@@ -17,10 +17,12 @@
 # --no-new-privs with a clean environment. The observer runs as root.
 #
 # Cells (the judge is scripts/qualify_c1b_judge.py; exit 0 = every cell held).
-# Every cell writes <cell>.liveness after the inventory leg (post-observer
-# per-pid existence + enumerability); the judge excludes departed callers
-# from the universal claims as named records and requires live witnesses
-# for the non-attribution claims.
+# Every cell probes liveness twice: <cell>.liveness.pre immediately before
+# the observer (the typed pre-enumeration record) and <cell>.liveness after
+# the inventory leg. The judge excludes a caller only when dead in both
+# probes and absent from every product record, as a named record; anything
+# observed is judged on its typed state, and non-attribution claims need
+# live witnesses.
 #   cap      CALLERS=300 SoftHSM2 callers + IDLE=200 idle, --max-scan-pids 64:
 #            every caller pid registers with a mapped edge to the provider;
 #            no "discovery capped" loss, an "attribution complete" note.
@@ -174,6 +176,38 @@ if [ "${1:-}" = --inner ]; then
     echo "$CELL: load at observer start: $(cat /proc/loadavg)" >> "$OBS/$CELL.load"
     pids=(/proc/[0-9]*); echo "${#pids[@]}" > "$OBS/$CELL.nprocs"
     printf '%s\n' "${PATHS[@]}" > "$OBS/$CELL.paths"
+    # Liveness reckoning (lane v072-live-misses, miss 1): probe every READY
+    # pid (and collide fake-mapper pid) into OUTFILE. kill -0 as root
+    # proves existence; a first maps byte proves enumerability. A zombie's
+    # maps read succeeds but empty (alive_unmapped: dead, unenumerable);
+    # a FAILED maps read is maps_read_error, never a departure — the
+    # judge treats it as strictness, not proof (hy4f F5). comm
+    # spaces/tabs/`=` become `_` so the judge's tokenizer never chokes;
+    # the verdict only compares comms for equality, so it is unaffected.
+    probe_liveness() {
+        local out=$1 pid comm first head_rc
+        : > "$out"
+        { sed -n 's/^READY pid=//p' "$READY"; [ -f "$OBS/$CELL.fake" ] && cat "$OBS/$CELL.fake"; } \
+            | sort -un | while read -r pid; do
+            if kill -0 "$pid" 2>/dev/null; then
+                comm=$(tr ' \t=' '___' < "/proc/$pid/comm" 2>/dev/null) || comm="?"
+                first=$(head -c 1 "/proc/$pid/maps" 2>/dev/null); head_rc=$?
+                if [ "$head_rc" -ne 0 ]; then
+                    echo "pid=$pid alive=1 comm=${comm:-?} maps=error evidence=maps_read_error"
+                elif [ -n "$first" ]; then
+                    echo "pid=$pid alive=1 comm=${comm:-?} maps=1"
+                else
+                    echo "pid=$pid alive=1 comm=${comm:-?} maps=0 evidence=alive_unmapped"
+                fi
+            else
+                echo "pid=$pid alive=0 evidence=esrch"
+            fi
+        done >> "$out"
+    }
+    # Pre-observer probe (Devin fix2 #2): the typed pre-enumeration
+    # record. Only a pid dead here AND dead post-observer AND absent
+    # from every product record can be excluded as never observed.
+    probe_liveness "$OBS/$CELL.liveness.pre"
     if [ "$CELL" != measure ]; then
         "$P" inspect --system --json --max-scan-pids "$CAP" > "$OBS/$CELL.inspect.json" 2> "$OBS/$CELL.inspect.stderr"
         echo "inspect rc=$?" >> "$OBS/$CELL.rc"
@@ -182,30 +216,8 @@ if [ "${1:-}" = --inner ]; then
         --duration "$DURATION" -o "$OBS/$CELL.json" > "$OBS/$CELL.stdout" 2> "$OBS/$CELL.stderr"
     echo "inventory rc=$?" >> "$OBS/$CELL.rc"
     echo "$CELL: load at observer end: $(cat /proc/loadavg)" >> "$OBS/$CELL.load"
-    # Liveness reckoning (lane v072-live-misses, miss 1): probe every READY
-    # pid (and collide fake-mapper pid) NOW, while the namespace still
-    # holds the workload. A caller that exited mid-run is invisible to
-    # inventory (never enumerated: no record, no loss, no gap), so without
-    # this file the judge would read its absence as a caller miss. kill -0
-    # as root proves existence; a first maps byte proves enumerability (a
-    # zombie's maps read empty). comm spaces/tabs/`=` become `_` so the
-    # judge's tokenizer never chokes; the verdict only compares comms for
-    # equality with the fixture's, so the verdict is unaffected.
-    : > "$OBS/$CELL.liveness"
-    { sed -n 's/^READY pid=//p' "$READY"; [ -f "$OBS/$CELL.fake" ] && cat "$OBS/$CELL.fake"; } \
-        | sort -un | while read -r pid; do
-        if kill -0 "$pid" 2>/dev/null; then
-            comm=$(tr ' \t=' '___' < "/proc/$pid/comm" 2>/dev/null) || comm="?"
-            first=$(head -c 1 "/proc/$pid/maps" 2>/dev/null) || first=""
-            if [ -n "$first" ]; then
-                echo "pid=$pid alive=1 comm=${comm:-?} maps=1"
-            else
-                echo "pid=$pid alive=1 comm=${comm:-?} maps=0 evidence=alive_unmapped"
-            fi
-        else
-            echo "pid=$pid alive=0 evidence=esrch"
-        fi
-    done >> "$OBS/$CELL.liveness"
+    # Post-observer probe, while the namespace still holds the workload.
+    probe_liveness "$OBS/$CELL.liveness"
     exit 0  # pid 1 exits: the kernel reaps every process of the namespace
 fi
 

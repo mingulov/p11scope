@@ -167,11 +167,19 @@ def refusal_case(limit=4096):
                                     "identity": {"device": {"major": 0, "minor": 35},
                                                  "inode": 100 + index, "sha256": "a" * 64},
                                     "admission": admission})
-        count = 0 if provider["key"] == refused_key else 11
+        if provider["key"] == refused_key:
+            # Producer truth for a refused module (present_tests pins
+            # it): no counting feed exists, so the edge reads unknown
+            # with no count — never counted/observed.
+            entries = {"count": 0, "observation": "unknown (not admitted)",
+                       "coverage": {"state": "unknown",
+                                    "reason": "not_admitted", "lossy": None}}
+        else:
+            entries = {"count": 11, "observation": "observed",
+                       "coverage": {"state": "counted", "lossy": False}}
         document["edges"].append({"caller": "c0", "module": f"m{index}",
                                   "mapping": {"state": "mapped", "evidence": "deep_scan"},
-                                  "entries": {"count": count, "observation": "observed",
-                                              "coverage": {"state": "counted", "lossy": False}}})
+                                  "entries": entries})
     manifest = {"manifest": "p11scope-inventory-capacity/1", "population": "refusal",
                 "expect_lane": "native", "limit": limit, "demand": demand, "refusal_limit": limit,
                 "require_retirement": "closed", "providers": providers, "owners": [owner],
@@ -436,6 +444,13 @@ class CapacityOracleTests(unittest.TestCase):
         self.run_refusal_case(
             lambda _m, _l, late: late["edges"][-1]["entries"].update(count=11),
             1, "CAPACITY-REFUSAL-NO-COUNT")
+
+    def test_refusal_rejects_counted_zero_on_refused_demand(self):
+        def counted_zero(_manifest, _ledger, late):
+            late["edges"][-1]["entries"].update(
+                count=0, observation="observed",
+                coverage={"state": "counted", "lossy": False})
+        self.run_refusal_case(counted_zero, 1, "CAPACITY-REFUSAL-NO-COUNT")
 
     def test_refusal_rejects_mismatched_pair(self):
         self.run_refusal_case(lambda m, _l, _b: m.update(limit=4095), 1, "CAPACITY-REFUSAL-PAIR")

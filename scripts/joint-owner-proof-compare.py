@@ -483,6 +483,9 @@ def compare(population, snapshot, expect=EXPECTED_OWNERS):
                  f"owner pid {owner['pid']} over-claims completed calls")
         _require(key_row["failed"] <= owner["attempts"] - owner["successful"],
                  f"owner pid {owner['pid']} over-claims failed calls")
+        _require(key_row["completed"] + key_row["failed"] + key_row["unknown"]
+                 <= key_row["started"],
+                 f"owner pid {owner['pid']} ends more operations than it started")
     for row in snapshot["instances"]:
         if row["caller"] in owner_callers:
             continue

@@ -154,6 +154,11 @@ S1_DENIED_GAP = "joint machine unavailable"
 KEY_COUNTERS = ("started", "completed", "failed", "cancelled", "unknown",
                 "active", "key_join_lost")
 UNKNOWN_COUNTERS = ("completed", "failed", "cancelled", "unknown", "active")
+# v9 unknown-row mechanism budget (src/semantics_key_use.rs
+# MAX_UNKNOWN_MECHANISMS_PER_BUCKET; docs/schema/inventory-v1.md
+# unknown_key_operations): past 8 distinct ids the producer refuses
+# detail into the unknown_mechanism_rows_refused gap.
+MAX_UNKNOWN_MECHANISMS = 8
 
 CKR_OK = 0
 CKR_PENDING = 0x204
@@ -724,6 +729,32 @@ def _check_key_row(row, where, roles=ROLES, labels=LABELS, version=1):
             row["metadata_at_use"])
 
 
+def _check_unknown_mechanisms(value, where):
+    """v9 unknown-row mechanism breakdown: the producer's exact shape.
+
+    One {mechanism, terminals} entry per observed mechanism id
+    (src/key_operation_projection.rs UNKNOWN_MECH_ROW_KEYS): numeric
+    ids, positive terminal counts, sorted by id with no duplicates
+    and no name key, within the per-row budget.
+    """
+    _require(type(value) is list, f"{where}: mechanisms must be an array")
+    _require(len(value) <= MAX_UNKNOWN_MECHANISMS,
+             f"{where}: mechanisms past the {MAX_UNKNOWN_MECHANISMS}-id budget")
+    ids = []
+    for position, entry in enumerate(value):
+        entry_where = f"{where}: mechanisms {position}"
+        _require(type(entry) is dict, f"{entry_where} must be an object")
+        _keys(entry, {"mechanism", "terminals"})
+        _require(_integer(entry["mechanism"]),
+                 f"{entry_where}: mechanism id out of range")
+        _require(_integer(entry["terminals"], minimum=1),
+                 f"{entry_where}: terminals out of range")
+        ids.append(entry["mechanism"])
+    _require(ids == sorted(ids), f"{where}: mechanisms out of id order")
+    _require(len(set(ids)) == len(ids),
+             f"{where}: duplicate mechanism id")
+
+
 def _check_unknown_row(row, where, version=1):
     _require(type(row) is dict, f"{where}: unknown row must be an object")
     # v9 rows may carry the mechanisms breakdown (by-number terminal
@@ -746,6 +777,8 @@ def _check_unknown_row(row, where, version=1):
              f"{where}: unknown row unit {_shown(row['unit'])} disagrees with"
              f" category {row['category']}")
     _check_counters(row, UNKNOWN_COUNTERS, where)
+    if "mechanisms" in row:
+        _check_unknown_mechanisms(row["mechanisms"], where)
     return (row["category"], row["reason"])
 
 
@@ -1208,6 +1241,9 @@ def compare_joint(collision, snapshot):
     for key in unknown:
         _require(key in claimed_unknown,
                  f"joint unmatched unknown row {key[0]},{key[1]}")
+    for object_id in sorted(objects):
+        _require(object_id == owner["object"],
+                 f"joint unmatched object row {object_id}")
     return {"owner_completed": owner_tally["completed"],
             "challenger_refused": chal_tally["completed"],
             "joint_completed": (owner_tally["completed"]

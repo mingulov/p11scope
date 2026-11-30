@@ -243,6 +243,8 @@ def validate_ledger(rows):
         _require(ref not in closed,
                  f"hold_begin ref {_shown(ref)} closes twice")
         closed.add(ref)
+        _require(seq > ref,
+                 f"hold_end seq {seq} precedes its hold_begin ref {_shown(ref)}")
         _require(t1 >= begins[ref],
                  f"hold_end seq {seq} t1 precedes its hold_begin t0")
     _require(len(cancels) <= 1, "two cancel markers in one ledger")

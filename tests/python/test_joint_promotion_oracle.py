@@ -451,6 +451,25 @@ class PromotionLedgerTwins(unittest.TestCase):
         with self.assertRaisesRegex(oracle.LedgerError, "precedes its hold_begin"):
             oracle.validate_ledger(rows)
 
+    def test_mutation_hold_end_forward_ref_rejected(self):
+        oracle = require_oracle(self)
+        rows = [
+            {"kind": "ready", "pid": 4242, "tid": 4242, "t": 1000,
+             "clock": "CLOCK_MONOTONIC", "unit": "ns"},
+            {"kind": "hold_begin", "seq": 1, "side": "A", "fn": "table[4]",
+             "pid": 4242, "tid": 4242, "t0": 1010},
+            {"kind": "hold_end", "seq": 2, "side": "A", "ref": 3, "rv": 0,
+             "t1": 1040},
+            {"kind": "hold_begin", "seq": 3, "side": "A", "fn": "table[4]",
+             "pid": 4242, "tid": 4242, "t0": 1020},
+            {"kind": "hold_end", "seq": 4, "side": "A", "ref": 1, "rv": 0,
+             "t1": 1050},
+            {"kind": "ack", "issued": 0, "held": 2, "t": 1060},
+        ]
+        with self.assertRaisesRegex(oracle.LedgerError,
+                                    "precedes its hold_begin ref"):
+            oracle.validate_ledger(rows)
+
     def test_mutation_wrong_side_rejected(self):
         oracle = require_oracle(self)
         rows = healthy_ledger()

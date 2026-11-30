@@ -887,6 +887,18 @@ class PopulationTwins(unittest.TestCase):
                 oracle.compare(oracle.read_owners(directory), snapshot,
                                expect=3)
 
+    def test_mutation_key_row_ends_more_than_started_rejected(self):
+        oracle = require_oracle(self)
+        with tempfile.TemporaryDirectory() as tmp:
+            specs, pids, late = wave_specs(count=3)
+            directory = write_owners(Path(tmp) / "owners", specs)
+            snapshot = population_snapshot(wave_entries(pids, late))
+            snapshot["key_rows"][0]["unknown"] = 1000000
+            with self.assertRaisesRegex(oracle.LedgerError,
+                                        "ends more operations than it started"):
+                oracle.compare(oracle.read_owners(directory), snapshot,
+                               expect=3)
+
     def test_mutation_instance_missing_module_rejected(self):
         oracle = require_oracle(self)
         with tempfile.TemporaryDirectory() as tmp:

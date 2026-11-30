@@ -907,6 +907,40 @@ class PairedPathTwins(unittest.TestCase):
             snapshot = promoted(9)
             snapshot["gaps"]["rows"].append(dict(nested_gap))
             oracle.validate_snapshot(snapshot, "joint")
+        with self.subTest("v9 mechanisms breakdown validates"):
+            snapshot = promoted(9)
+            row = dict(nested_row)
+            row["mechanisms"] = [{"mechanism": 1, "terminals": 2},
+                                 {"mechanism": 9, "terminals": 1}]
+            snapshot["unknown_key_operations"].append(row)
+            snapshot["unknown_key_operations"].sort(
+                key=lambda row: (row["category"], row["reason"]))
+            snapshot["budgets"]["unknown_rows"]["occupied"] = len(
+                snapshot["unknown_key_operations"])
+            oracle.validate_snapshot(snapshot, "joint")
+        with self.subTest("v9 mechanisms breakdown shape refused"):
+            bad_breakdowns = (
+                [{"mechanism": 1}],
+                [{"mechanism": 1, "terminals": 0}],
+                [{"mechanism": 2, "terminals": 1},
+                 {"mechanism": 1, "terminals": 1}],
+                [{"mechanism": 1, "terminals": 1},
+                 {"mechanism": 1, "terminals": 2}],
+                [{"mechanism": 1, "terminals": 1, "name": "rsa"}],
+                [{"mechanism": i, "terminals": 1} for i in range(9)],
+            )
+            for breakdown in bad_breakdowns:
+                with self.subTest(breakdown=breakdown):
+                    snapshot = promoted(9)
+                    row = dict(nested_row)
+                    row["mechanisms"] = copy.deepcopy(breakdown)
+                    snapshot["unknown_key_operations"].append(row)
+                    snapshot["unknown_key_operations"].sort(
+                        key=lambda row: (row["category"], row["reason"]))
+                    snapshot["budgets"]["unknown_rows"]["occupied"] = len(
+                        snapshot["unknown_key_operations"])
+                    with self.assertRaises(oracle.LedgerError):
+                        oracle.validate_snapshot(snapshot, "joint")
         with self.subTest("v9 without nested content refused"):
             with self.assertRaisesRegex(
                     oracle.LedgerError,
@@ -955,6 +989,14 @@ class PairedPathTwins(unittest.TestCase):
         with self.assertRaisesRegex(oracle.LedgerError,
                                     "joint key row completed 1 disagrees"
                                     " with ledger 2"):
+            oracle.compare_joint(collision, joint)
+
+    def test_mutation_unmatched_object_row_rejected(self):
+        oracle = require_oracle(self)
+        collision, joint, _single = paired(oracle, "poll_msg")
+        joint["objects"].append(object_row(999, None))
+        with self.assertRaisesRegex(oracle.LedgerError,
+                                    "joint unmatched object row"):
             oracle.compare_joint(collision, joint)
 
     def test_mutation_failed_init_counted_rejected(self):

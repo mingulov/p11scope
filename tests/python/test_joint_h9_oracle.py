@@ -590,6 +590,34 @@ class SnapshotTwins(unittest.TestCase):
             snapshot = promoted(9)
             snapshot["gaps"] = {"rows": [dict(nested_gap)], "suppressed": 0}
             oracle.validate_snapshot(snapshot)
+        with self.subTest("v9 mechanisms breakdown validates"):
+            snapshot = promoted(9)
+            row = dict(nested_row)
+            row["mechanisms"] = [{"mechanism": 1, "terminals": 2},
+                                 {"mechanism": 9, "terminals": 1}]
+            snapshot["unknown_key_operations"] = [row]
+            snapshot["budgets"]["unknown_rows"]["occupied"] = 1
+            oracle.validate_snapshot(snapshot)
+        with self.subTest("v9 mechanisms breakdown shape refused"):
+            bad_breakdowns = (
+                [{"mechanism": 1}],
+                [{"mechanism": 1, "terminals": 0}],
+                [{"mechanism": 2, "terminals": 1},
+                 {"mechanism": 1, "terminals": 1}],
+                [{"mechanism": 1, "terminals": 1},
+                 {"mechanism": 1, "terminals": 2}],
+                [{"mechanism": 1, "terminals": 1, "name": "rsa"}],
+                [{"mechanism": i, "terminals": 1} for i in range(9)],
+            )
+            for breakdown in bad_breakdowns:
+                with self.subTest(breakdown=breakdown):
+                    snapshot = promoted(9)
+                    row = dict(nested_row)
+                    row["mechanisms"] = copy.deepcopy(breakdown)
+                    snapshot["unknown_key_operations"] = [row]
+                    snapshot["budgets"]["unknown_rows"]["occupied"] = 1
+                    with self.assertRaises(oracle.LedgerError):
+                        oracle.validate_snapshot(snapshot)
         with self.subTest("v9 without nested content refused"):
             with self.assertRaisesRegex(
                     oracle.LedgerError,
@@ -931,6 +959,14 @@ class CompareTwins(unittest.TestCase):
             key=lambda row: (row["instance"], row["object"], row["category"],
                              row["role"], row["metadata_at_use"]))
         with self.assertRaisesRegex(oracle.LedgerError, "unmatched key row"):
+            oracle.compare_pair(first, second, snapshot)
+
+    def test_mutation_unmatched_object_row_rejected(self):
+        oracle = require_oracle(self)
+        _, _, first, second = validated_pair(oracle, "loss")
+        snapshot = healthy_snapshot([first, second])
+        snapshot["objects"].append(object_row(999, None))
+        with self.assertRaisesRegex(oracle.LedgerError, "unmatched object"):
             oracle.compare_pair(first, second, snapshot)
 
 

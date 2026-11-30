@@ -8044,8 +8044,19 @@ def capacity_refusal_judgment(directory, manifest, providers, owners, calls, all
             entries = edge.get("entries", {}) if edge else {}
             actual = entries.get("count", 0)
             if pair[1] in refused:
-                result.ok(name, str(pair), "CAPACITY-REFUSAL-NO-COUNT", actual == 0,
-                          f"refused demand must never count positives: {entries.get('count')}")
+                # A refused provider owns no counting feed: its edge is
+                # absent or reads the producer's unadmitted shape —
+                # never counted/observed, even at zero.
+                unadmitted = (
+                    edge is None
+                    or (actual == 0
+                        and entries.get("observation") == "unknown (not admitted)"
+                        and entries.get("coverage", {}).get("state") == "unknown")
+                )
+                result.ok(name, str(pair), "CAPACITY-REFUSAL-NO-COUNT", unadmitted,
+                          f"refused demand must stay unadmitted with no count: {entries.get('count')}"
+                          f" {entries.get('observation')}"
+                          f" {entries.get('coverage', {}).get('state')}")
             else:
                 result.ok(name, str(pair), "CAPACITY-COUNT", actual == count and
                           entries.get("observation") == "observed" and

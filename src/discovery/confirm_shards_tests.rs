@@ -14,9 +14,9 @@ use crate::discovery::identity::PinnedObjects;
 use crate::discovery::overlay_witness::{SweepWitness, WitnessFailure, WitnessVerdict};
 use crate::discovery::scan::CollectionWork;
 use crate::discovery::sweep_attribution::{
-    AttributeGate, AttributionLoss, Confirmation, MappedIdentities, ObjectChecks, PreparationKind,
-    RANGE_NOT_MAPPED, RangeProof, attribute_unselected, finish_confirmation, preparation_kind,
-    prepare_confirmation,
+    AttributeGate, AttributionLoss, Confirmation, FD_RESOURCE_REASON, MappedIdentities,
+    ObjectChecks, PreparationKind, RANGE_NOT_MAPPED, RangeProof, attribute_unselected,
+    finish_confirmation, preparation_kind, prepare_confirmation,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use crate::fixture_guard::DieWithParent as _;
@@ -555,6 +555,19 @@ fn collection_stop_counts_the_tail(policy: SegmentPolicy) {
             budget_pids.len(),
             "Budget counted once per pid: {attribution:?}"
         );
+        // Failed replays classify through the Lost branch: stopped
+        // callers keep their honest unexamined disclosure (a
+        // serial-style early return would drop it).
+        assert!(
+            budget_pids.iter().any(|pid| pid % 7 == 5),
+            "a stopped unexamined-library caller exists: {attribution:?}"
+        );
+        for pid in budget_pids.iter().filter(|pid| *pid % 7 == 5) {
+            assert!(
+                attribution.unexamined.get(pid).copied().unwrap_or(0) > 0,
+                "stopped pid {pid} keeps its unexamined keys: {attribution:?}"
+            );
+        }
         // Ordered admission: every finished member precedes every
         // stopped pid, and no stopped pid keeps a member.
         let max_member = attribution
@@ -585,6 +598,105 @@ fn collection_stop_counts_the_tail(policy: SegmentPolicy) {
             }),
             "the admission gate filed a stopped pid: {attribution:?}"
         );
+}
+
+/// A cancelled segment replayed under a collection stop keeps its
+/// CANCELLED cause: the replay classifies finished answers on merits
+/// and never relabels them a budget loss.
+#[test]
+fn cancelled_replay_after_a_collection_stop_keeps_its_cause() {
+    let world = world(10);
+    let sweep: Vec<(u32, Vec<p11scope_manifest::maps::MapEntry>)> = world
+        .iter()
+        .map(|(pid, script)| (*pid, script.phase_one.clone()))
+        .collect();
+    let none = BTreeSet::new();
+    let index = index();
+    let prove = index.map_files_keys();
+    let mut budget = legacy(u64::MAX, u64::MAX)();
+    budget.set_collection_work(CollectionWork::new(|_| false));
+    let mut out = SweepAttribution::default();
+    cancel_segment(
+        &mut out,
+        0..sweep.len(),
+        &sweep,
+        &none,
+        &none,
+        &index,
+        &prove,
+        &mut budget,
+    );
+    assert!(
+        !out.losses.contains_key(&AttributionLoss::Budget),
+        "no budget relabel: {out:?}"
+    );
+    let mut cancelled = 0;
+    for (pid, entries) in &sweep {
+        if !matches!(
+            preparation_kind(*pid, entries, &none, &none, &index),
+            PreparationKind::Confirm
+        ) {
+            continue;
+        }
+        cancelled += 1;
+        assert!(
+            out.member_losses.get(pid).is_some_and(|(loss, reason)| {
+                *loss == AttributionLoss::ConfirmUnreadable && reason == CANCELLED
+            }),
+            "caller {pid} keeps CANCELLED: {out:?}"
+        );
+    }
+    assert!(cancelled > 0, "callers were cancelled: {out:?}");
+}
+
+/// FD-resource refusals replayed under a collection stop keep their
+/// cause: the headroom-exhausted path files its named loss, never
+/// Budget.
+#[test]
+fn headroom_refusals_after_a_collection_stop_keep_their_cause() {
+    let world = world(10);
+    let sweep: Vec<(u32, Vec<p11scope_manifest::maps::MapEntry>)> = world
+        .iter()
+        .map(|(pid, script)| (*pid, script.phase_one.clone()))
+        .collect();
+    let none = BTreeSet::new();
+    let index = index();
+    let threads = Mutex::new(HashSet::new());
+    let make_io = || FakeIo {
+        world: &world,
+        exe_reads: Cell::new(0),
+        pid: Cell::new(0),
+        threads: &threads,
+    };
+    let mut budget = legacy(u64::MAX, u64::MAX)();
+    budget.set_collection_work(CollectionWork::new(|_| false));
+    let policy = SegmentPolicy::from_headroom(2, 1, sweep.len());
+    assert!(policy.headroom < 3);
+    let owner = ReservationOwner::new(policy);
+    let attribution = attribute_unselected_with_policy(
+        &sweep, &none, &none, &index, &mut budget, policy, &owner, 1, &make_io,
+    );
+    assert!(
+        !attribution.losses.contains_key(&AttributionLoss::Budget),
+        "no budget relabel: {attribution:?}"
+    );
+    let mut refused = 0;
+    for (pid, entries) in &sweep {
+        if !matches!(
+            preparation_kind(*pid, entries, &none, &none, &index),
+            PreparationKind::Confirm
+        ) {
+            continue;
+        }
+        refused += 1;
+        assert!(
+            attribution.member_losses.get(pid).is_some_and(|(loss, reason)| {
+                *loss == AttributionLoss::ConfirmUnreadable && reason == FD_RESOURCE_REASON
+            }),
+            "caller {pid} keeps its FD-resource loss: {attribution:?}"
+        );
+    }
+    assert!(refused > 0, "callers were refused: {attribution:?}");
 }
 
 /// No ceiling: every shard count gives the serial attribution and budget,

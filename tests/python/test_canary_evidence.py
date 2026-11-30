@@ -4472,6 +4472,51 @@ class OwnedMetricsOracleTests(unittest.TestCase):
                 subject.assert_final_artifact_privacy(paths)
 
 
+class PinOmissionNotesCanaryTests(unittest.TestCase):
+    """`pin_omission_notes` through the canary lanes (allowlist
+    render-field closure): a valid note disturbs no canary invariant,
+    and a malformed note is refused by the canary lane's shape check
+    while the aggregate canary (workload behavior) ignores note shape."""
+
+    NOTE = {
+        "kind": "transient_pin_omission",
+        "path": "/usr/lib64/pkcs11/libsofthsm2.so",
+        "dev": [0, 37],
+        "ino": 150603,
+        "sha256": "611254bf118e3c4ef0f3ef3dd25667d984202ef10055b7d6d5da20d60898c5a5",
+        "omitted_ns": 100,
+        "rejoined_ns": 150,
+        "settled_ns": 200,
+        "duration_ns": 50,
+        "module_entries_skipped_at_omission": 0,
+        "module_entries_skipped_at_settle": 0,
+        "module_history_skips_at_omission": 0,
+        "module_history_skips_at_settle": 0,
+        "module_refused_at_omission": False,
+        "module_refused_at_settle": False,
+        "module_lowered_at_omission": False,
+        "module_lowered_at_settle": False,
+    }
+
+    def test_valid_note_passes_canary_checks(self):
+        canary = load_subject(TARGET_BITS)
+        capture, document = owned_metrics_document(TARGET_BITS)
+        document["evidence"]["pin_omission_notes"] = [copy.deepcopy(self.NOTE)]
+        capture.validate_canary("owned-default-metrics", document, TARGET_BITS)
+        canary.assert_owned_aggregate_metrics(copy.deepcopy(document))
+
+    def test_malformed_note_is_refused_by_the_canary_lane(self):
+        canary = load_subject(TARGET_BITS)
+        capture, document = owned_metrics_document(TARGET_BITS)
+        bad = copy.deepcopy(self.NOTE)
+        del bad["sha256"]
+        document["evidence"]["pin_omission_notes"] = [bad]
+        with self.assertRaisesRegex(AssertionError, "pin_omission_notes"):
+            capture.validate_canary("owned-default-metrics", document, TARGET_BITS)
+        # The aggregate canary asserts workload behavior, not note shape.
+        canary.assert_owned_aggregate_metrics(copy.deepcopy(document))
+
+
 class EventLayoutTests(unittest.TestCase):
     def test_exact_event368_decodes_unknown_and_positive_root_affiliation(self):
         subject = load_subject(TARGET_BITS)

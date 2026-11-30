@@ -493,7 +493,11 @@ An omitted pinless row whose owner view already retired files a
 conservative `lost its comparable pin` gap while any view is alive:
 retirement drops the raw view link, so the live check cannot tell a
 dead owner's rows from a live view's unattributed rows and discloses
-the uncertainty. Noise only, never misattribution.
+the uncertainty. Noise only, never misattribution. When capture end
+proves the omission transient — the same file re-pinned with the
+identical opened identity and no per-module loss moved — the gap
+settles to a `transient_pin_omission` proof note instead; without that
+proof the conservative gap stands as before.
 
 ### Same-namespace subreapers shown as launcher
 

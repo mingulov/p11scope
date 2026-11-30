@@ -215,19 +215,25 @@ flag, or whose every declaration matched, omit it. Like the keys above,
 it never feeds shares, verdicts, `gap_classes` or `completeness`.
 
 When a merge omits a planned row while pinless and capture end proves
-nothing was lost — the same object holds a comparable pin with the same
-`dev`, `ino` and content hash, and no per-module loss moved — the
-evidence also contains the optional additive `pin_omission_notes` key
-instead of the `skipped` row. Captures with no settled omission omit it
-(absent, never null). Each note carries `kind`
-(`transient_pin_omission`), the healed identity (`path`, `dev`, `ino`,
-`sha256`), the omission window (`omitted_ns`, `rejoined_ns`,
-`settled_ns`, with `duration_ns` covering omission to rejoin), and the
-per-module loss counts at both ends (equal pairs: entries skipped,
-history skips, refused, lowered). Like the keys above, it never feeds
-shares, verdicts, `gap_classes` or `completeness`, and an unproven
-omission keeps its `skipped` row as before. It is a v3-additive
-disclosure that introduces no new schema revision.
+nothing was lost — a merge observed the same object re-pinned with
+exactly the same full opened identity as before the omission (maps
+`dev`/`ino`, held-fd identity and content hash, compared like-for-like
+against the baseline recorded at filing), the file never diverged
+afterwards, and no per-module loss surface moved during the omission
+window — the evidence also contains the optional additive
+`pin_omission_notes` key instead of the `skipped` row. The rejoin is a
+recorded merge observation, so a pin that retires again before capture
+end still proves the heal; without a baseline (the file was never
+pinned before the omission) sameness is unprovable and the skip stands.
+Captures with no settled omission omit the key (absent, never null).
+Each note carries `kind` (`transient_pin_omission`), the healed
+identity (`path`, `dev`, `ino`, `sha256`), the omission window
+(`omitted_ns`, `rejoined_ns`, `settled_ns`, with `duration_ns` covering
+omission to rejoin), and the per-module loss counts at both ends (equal
+pairs: entries skipped, history skips, refused, lowered). Like the keys
+above, it never feeds shares, verdicts, `gap_classes` or `completeness`,
+and an unproven omission keeps its `skipped` row as before. It is a
+v3-additive disclosure that introduces no new schema revision.
 
 When a capture passes `--module`, its evidence also contains the
 optional additive `unmatched_modules` key, listing the inputs that

@@ -121644,20 +121644,33 @@ fn s1_two_retired_views_with_unreadable_names_stay_distinct() {
 // moved), else the skip stands. Typed-record asserts only.
 
 /// Drives the S4 filing path and lands the gap in plan.skipped: the
-/// victim stays committed but pinless, one live candidate omits it, the
-/// degraded candidate applies and the tail publishes.
+/// committed generation holds the victim's pin (the S4 baseline), one
+/// live candidate omits the pinless row, the degraded candidate applies
+/// and the tail publishes.
 fn omitted_victim_engine() -> (Engine, plan::ModuleSummary) {
     let (mut engine, victim, _healthy, _) = committed_two_provider_engine_with_pin_loss();
-    let victim_row = engine
+    let victim_row_pre = engine
         .plan
         .modules
         .iter()
         .find(|module| module.object == victim)
         .cloned()
         .expect("victim stays planned");
+    // Committed WITH the pin (the baseline); only the degraded
+    // candidate below is pinless for the victim.
+    heal_victim_pin(&mut engine, &victim_row_pre);
+    let victim_row = engine
+        .plan
+        .modules
+        .iter()
+        .find(|module| module.id == victim_row_pre.id)
+        .cloned()
+        .expect("victim stays planned");
     let raw_b = overlay_module(overlay_key(87));
+    let mut candidate_pins = engine.pinned.clone();
+    candidate_pins.remove_pin_for_test(victim_row.object);
     let candidate = engine
-        .live_candidate(engine.pinned.clone(), vec![raw_b], Vec::new())
+        .live_candidate(candidate_pins, vec![raw_b], Vec::new())
         .expect("construction admits the degraded candidate");
     let mut session = ScriptedSession::default();
     let mut additions = true;
@@ -121665,6 +121678,13 @@ fn omitted_victim_engine() -> (Engine, plan::ModuleSummary) {
         .apply_candidate(&mut session, candidate, &mut additions, false, &[])
         .expect("the degraded candidate applies");
     engine.publish_batch_tail(false).unwrap();
+    assert!(
+        matches!(
+            engine.capture_facts.pin_omission_windows.as_slice(),
+            [window] if matches!(window.baseline, OmissionBaseline::Identity(_))
+        ),
+        "S4 files one window with the committed-pin baseline"
+    );
     (engine, victim_row)
 }
 
@@ -121690,6 +121710,20 @@ fn victim_plan_skips(engine: &Engine, path: &str) -> usize {
             skip.reason.contains(path) && skip.reason.contains("lost its comparable pin")
         })
         .count()
+}
+
+fn victim_dropped_slot_gaps(engine: &Engine, path: &str) -> Vec<(String, String)> {
+    engine
+        .capture_facts
+        .history
+        .losses
+        .values()
+        .filter(|loss| {
+            loss.reason.contains(path)
+                && loss.reason.contains("dropped with its unrenderable module")
+        })
+        .map(|loss| (loss.subject.clone(), loss.reason.clone()))
+        .collect()
 }
 
 /// Restore the victim's committed row as a later rebuild would: the
@@ -121735,7 +121769,8 @@ fn heal_victim_pin(engine: &mut Engine, victim: &plan::ModuleSummary) {
 
 /// Twin 1 (healed): a transient omission with no loss settles to a note.
 /// The re-pin lands under a fresh id, pinning the design decision that
-/// module rows anchor on (module id, key), never the object id.
+/// windows anchor on the file's full opened identity (timing key),
+/// never the object id.
 #[test]
 fn pin_omission_healed_with_no_loss_settles_to_note() {
     let (mut engine, victim) = omitted_victim_engine();
@@ -121922,6 +121957,82 @@ fn pin_omission_with_lowering_keeps_skip() {
     );
 }
 
+/// Twin 2e (replacement masked): a refusal present at filing is
+/// replaced by a different refusal record before settle (same module,
+/// still refused): the full-record endpoint differs, so the skip stands.
+/// A boolean endpoint check would miss this.
+#[test]
+fn pin_omission_with_replaced_refusal_keeps_skip() {
+    let (mut engine, victim, _healthy, _) = committed_two_provider_engine_with_pin_loss();
+    let victim_row_pre = engine
+        .plan
+        .modules
+        .iter()
+        .find(|module| module.object == victim)
+        .cloned()
+        .expect("victim stays planned");
+    heal_victim_pin(&mut engine, &victim_row_pre);
+    let victim_row = engine
+        .plan
+        .modules
+        .iter()
+        .find(|module| module.id == victim_row_pre.id)
+        .cloned()
+        .expect("victim stays planned");
+    // A refusal already on record before the omission files.
+    engine.capture_facts.visible_history_mut().refusals.insert(
+        victim_row.id,
+        (
+            Skipped {
+                subject: "test".into(),
+                reason: "test whole refusal at filing".into(),
+            },
+            plan::RefusalKind::CapacityWhole,
+        ),
+    );
+    let raw_b = overlay_module(overlay_key(87));
+    let mut candidate_pins = engine.pinned.clone();
+    candidate_pins.remove_pin_for_test(victim_row.object);
+    let candidate = engine
+        .live_candidate(candidate_pins, vec![raw_b], Vec::new())
+        .expect("construction admits the degraded candidate");
+    let mut session = ScriptedSession::default();
+    let mut additions = true;
+    engine
+        .apply_candidate(&mut session, candidate, &mut additions, false, &[])
+        .expect("the degraded candidate applies");
+    engine.publish_batch_tail(false).unwrap();
+    assert!(
+        engine.capture_facts.pin_omission_windows[0]
+            .refusal
+            .is_some(),
+        "the filing snapshot keeps the refusal record"
+    );
+    // A later prefix record replaces the whole-refusal record (PA-5):
+    // still refused, but a different record.
+    engine.capture_facts.visible_history_mut().refusals.insert(
+        victim_row.id,
+        (
+            Skipped {
+                subject: "test".into(),
+                reason: "test prefix replacement before settle".into(),
+            },
+            plan::RefusalKind::ProviderPrefix,
+        ),
+    );
+    heal_victim_pin(&mut engine, &victim_row);
+    engine.settle_terminal_drain();
+    assert_eq!(
+        victim_history_gaps(&engine, &victim_row.path).len(),
+        1,
+        "gap stands"
+    );
+    assert!(
+        engine.settled_pin_omission_notes().is_empty(),
+        "no note without proof"
+    );
+}
+
 /// Twin 3 (never regained): no pin at capture end keeps the skip, and a
 /// second settlement judges the same way.
 #[test]
@@ -122059,123 +122170,845 @@ fn pin_omission_with_ambiguous_key_keeps_skip() {
     );
 }
 
-/// Twin 5 (slot healed): an orphan slot omission settles when its
-/// object holds a comparable pin with a clean key and its publisher
-/// lost nothing. Slot rows anchor on (slot index, object id).
-#[test]
-fn pin_omission_slot_healed_with_no_loss_settles_to_note() {
-    let (mut engine, _victim, _healthy, _) = committed_two_provider_engine_with_pin_loss();
-    let healthy = engine.plan.modules[1].clone();
-    let slot = engine
+/// Dependency file identity for the S5 twins: a file distinct from
+/// both providers, with its own digest.
+const DEP_SHA: &str = "dep1sha2";
+const DEP_PATH: &str = "/opt/dep.so";
+
+/// Committed engine with a dependency slot: provider B's table carries
+/// an entry pointing into a dependency file with its own pin. This is
+/// the only production S5 shape — a candidate cannot keep a pinless
+/// module row (bind bails), so an orphan slot's object is always
+/// distinct from its publisher's. Returns the engine, the dependency
+/// object id and the publisher row.
+fn committed_engine_with_dependency_slot() -> (Engine, PinnedObjectId, plan::ModuleSummary) {
+    let raw_a = overlay_module(overlay_key(86));
+    let mut raw_b = overlay_module(overlay_key(87));
+    let dep_key = overlay_key(88);
+    raw_b.tables[0].entries.push(ScannedEntry {
+        name: "C_CloseSession",
+        object: dep_key,
+        object_path: DEP_PATH.into(),
+        file_offset: 0x2000,
+    });
+    let view_a = raw_a.view;
+    let view_b = raw_b.view;
+    let mut pins = overlay_pins(&[(raw_a.key, OVERLAY_SHA, 1)]);
+    let pins_b = overlay_pins(&[(raw_b.key, OVERLAY_SHA, 2)]);
+    // The dependency pin files the raw that resolves B's dependency
+    // entry: B's mount namespace with the dependency's own key/path.
+    let mut dep_module = raw_b.clone();
+    dep_module.key = dep_key;
+    dep_module.path = DEP_PATH.into();
+    let pins_d = overlay_view_pin(&dep_module, dep_key.device.minor + 1, DEP_SHA, 3, true);
+    assert!(pins.absorb(pins_b).is_empty());
+    assert!(pins.absorb(pins_d).is_empty());
+    record_scan_ownership(&mut pins, view_a, raw_a.key, OVERLAY_PATH);
+    record_scan_ownership(&mut pins, view_b, raw_b.key, OVERLAY_PATH);
+    record_scan_ownership(&mut pins, view_b, dep_key, DEP_PATH);
+    pins.prove_scanned_entries_for_test(&[raw_a.clone(), raw_b.clone()]);
+    let (modules, skipped) = bind_scanned_modules(&[raw_a, raw_b], &mut pins);
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(modules.len(), 2, "both providers reconcile");
+    let mut engine = Engine::empty();
+    engine
+        .views
+        .push(ProcessView::open(view_a, std::process::id()).unwrap());
+    engine
+        .views
+        .push(ProcessView::open(view_b, std::process::id()).unwrap());
+    engine.plan = plan::build_from_reconciled_modules(&modules);
+    engine.pinned = pins;
+    engine.modules = modules;
+    engine
+        .capture_facts
+        .bind_plan_module_ids(&mut engine.plan, &engine.modules, &[], &engine.pinned)
+        .unwrap();
+    engine.publish_current_capture_facts().unwrap();
+    assert!(
+        engine.capture_facts.pin_omission_windows.is_empty(),
+        "no window before any merge omits"
+    );
+    let publisher = engine.plan.modules[1].clone();
+    let dep_slot = engine
         .plan
         .slots
         .iter()
-        .find(|slot| slot.module_ids.contains(&healthy.id))
+        .find(|slot| slot.file_offset == 0x2000)
         .cloned()
-        .expect("healthy slot planned");
-    let (slot_ino, slot_sha) = {
-        let pin = engine
-            .pinned
-            .summary(slot.object)
-            .expect("slot pin present");
-        (pin.key.inode, pin.sha256.to_string())
-    };
-    let skip = Skipped {
-        subject: PLANNED_OBJECT_WITHOUT_PIN_SUBJECT.into(),
-        reason: format!(
-            "planned object '{}' lost its comparable pin before evidence rendered; its calls are unattributed",
-            crate::render::escape_controls(&slot.object_path),
-        ),
-    };
-    engine
-        .capture_facts
-        .history
-        .losses
-        .entry(scan_gap_key(&skip))
-        .or_insert(skip.clone());
-    engine.capture_facts.record_pin_omission(
-        &engine.plan,
-        PinGapProvenance {
-            module_id: healthy.id,
-            object: slot.object,
-            key: None,
-            slot_index: Some(slot.index),
-            path: slot.object_path.clone(),
-        },
-        &skip,
-    );
-    engine.settle_terminal_drain();
+        .expect("dependency slot planned");
+    assert_eq!(dep_slot.object_path, DEP_PATH);
     assert!(
-        !engine
-            .capture_facts
-            .history
-            .losses
-            .contains_key(&scan_gap_key(&skip)),
-        "slot gap withdrawn"
+        dep_slot.module_ids.contains(&publisher.id),
+        "the publisher claims the dependency slot"
     );
-    let notes = engine.settled_pin_omission_notes();
-    assert_eq!(notes.len(), 1, "one proof note");
-    assert_eq!(notes[0].path, slot.object_path);
-    assert_eq!(notes[0].ino, slot_ino);
-    assert_eq!(notes[0].sha256, slot_sha);
+    assert!(
+        engine.pinned.summary(dep_slot.object).is_some(),
+        "dependency slot pinned"
+    );
+    assert_ne!(
+        dep_slot.object, publisher.object,
+        "slot object distinct from publisher"
+    );
+    (engine, dep_slot.object, publisher)
 }
 
-/// Twin 5b (slot identity changed): the slot row rebinds to a different
-/// object during the window, so the recorded object is not the same one.
+/// Builds the S5 twin candidate: both providers rescanned, B's new scan
+/// without the dependency entry, the dependency pin removed from the
+/// candidate pins. Committed reconciled modules are cleared first so
+/// the missing entry cannot ride along as carried; extend still retains
+/// the committed slot (retiring at most), so the S5 absence check spares
+/// it — the candidate documents the unreachable shape.
+fn slot_rescan_candidate(engine: &mut Engine, dep_object: PinnedObjectId) -> LiveCandidate {
+    engine.modules.clear();
+    let raw_a = overlay_module(overlay_key(86));
+    let raw_b = overlay_module(overlay_key(87));
+    let mut candidate_pins = engine.pinned.clone();
+    candidate_pins.remove_pin_for_test(dep_object);
+    engine
+        .live_candidate(candidate_pins, vec![raw_a, raw_b], Vec::new())
+        .expect("construction admits the slot-dropping candidate")
+}
+
+/// Twin 5 (dropped slot heals): a projection merge over a pinless
+/// module with a pin-bearing dependency slot files the module gap plus
+/// the dropped-slot context gap through the real merge path; the module
+/// re-pin (same identity, fresh id) settles both, and the slot note
+/// carries the slot's own identity, not the module's.
 #[test]
-fn pin_omission_slot_with_rebound_object_keeps_skip() {
-    let (mut engine, victim_object, _healthy, _) = committed_two_provider_engine_with_pin_loss();
-    let healthy = engine.plan.modules[1].clone();
-    let slot = engine
+fn pin_omission_dropped_slot_heals_with_module_through_merge() {
+    let (mut engine, dep_object, publisher) = committed_engine_with_dependency_slot();
+    let dep_slot = engine
         .plan
         .slots
         .iter()
-        .find(|slot| slot.module_ids.contains(&healthy.id))
+        .find(|slot| slot.object == dep_object)
         .cloned()
-        .expect("healthy slot planned");
-    assert_ne!(
-        slot.object, victim_object,
-        "victim object differs from the slot object"
+        .expect("dependency slot planned");
+    // Drop the publisher's pin only: the module row goes pinless while
+    // its dependency slot stays pinned. Reconciled modules clear (the
+    // merge preflight pin-gates fresh scans; the committed plan still
+    // carries the pinless row, which degrades at render, never refuses).
+    // The publisher's aliased own-slot is deactivated so this twin
+    // isolates the module window plus the dropped-slot window.
+    engine.pinned.remove_pin_for_test(publisher.object);
+    engine.modules.clear();
+    let own_slot = engine
+        .plan
+        .slots
+        .iter()
+        .find(|slot| slot.object == publisher.object)
+        .expect("publisher own-slot planned")
+        .index;
+    engine.plan.deactivate(own_slot);
+    engine.publish_current_capture_facts().unwrap();
+    assert_eq!(
+        engine.capture_facts.pin_omission_windows.len(),
+        2,
+        "module gap plus dropped-slot gap"
     );
-    let skip = Skipped {
-        subject: PLANNED_OBJECT_WITHOUT_PIN_SUBJECT.into(),
-        reason: format!(
-            "planned object '{}' lost its comparable pin before evidence rendered; its calls are unattributed",
-            crate::render::escape_controls(&slot.object_path),
-        ),
-    };
-    engine
+    let dropped = engine
         .capture_facts
-        .history
-        .losses
-        .entry(scan_gap_key(&skip))
-        .or_insert(skip.clone());
-    // The window names the victim's (pinless) object for the healthy
-    // slot: the row rebound, so the recorded object is gone.
-    engine.capture_facts.record_pin_omission(
-        &engine.plan,
-        PinGapProvenance {
-            module_id: healthy.id,
-            object: victim_object,
-            key: None,
-            slot_index: Some(slot.index),
-            path: slot.object_path.clone(),
-        },
-        &skip,
+        .pin_omission_windows
+        .iter()
+        .find(|window| window.provenance.slot_index == Some(dep_slot.index))
+        .expect("dropped-slot window recorded");
+    assert_eq!(dropped.provenance.object, dep_object);
+    assert_eq!(dropped.provenance.path, DEP_PATH);
+    assert!(
+        matches!(dropped.baseline, OmissionBaseline::DroppedSlot { .. }),
+        "dropped slot carries slot plus module baselines"
+    );
+    assert_eq!(
+        victim_dropped_slot_gaps(&engine, DEP_PATH).len(),
+        1,
+        "dropped-slot gap filed"
+    );
+    // Re-pin the publisher file (a later scan would): same full
+    // identity under a fresh object id.
+    let fresh = overlay_pins(&[(publisher.key, OVERLAY_SHA, 2)]);
+    assert!(engine.pinned.absorb(fresh).is_empty());
+    let rebound = engine
+        .pinned
+        .pinned()
+        .find(|summary| summary.key == publisher.key)
+        .map(|summary| summary.id)
+        .expect("the re-pinned publisher resolves");
+    assert_ne!(
+        rebound, publisher.object,
+        "the re-pin mints a fresh id for the same file"
     );
     engine.settle_terminal_drain();
     assert!(
-        engine
-            .capture_facts
-            .history
-            .losses
-            .contains_key(&scan_gap_key(&skip)),
+        victim_dropped_slot_gaps(&engine, DEP_PATH).is_empty(),
+        "slot gap withdrawn"
+    );
+    assert!(
+        victim_history_gaps(&engine, &publisher.path).is_empty(),
+        "module gap withdrawn"
+    );
+    assert!(
+        engine.capture_facts.pin_omission_windows.is_empty(),
+        "windows drained"
+    );
+    let notes = engine.settled_pin_omission_notes();
+    assert_eq!(notes.len(), 2, "module note plus slot note");
+    let slot_note = notes
+        .iter()
+        .find(|note| note.path == DEP_PATH)
+        .expect("slot note names the slot path");
+    assert_eq!(slot_note.sha256, DEP_SHA, "slot note names the slot file");
+    assert_eq!(slot_note.ino, overlay_key(88).inode);
+}
+
+/// Twin 5b (dropped slot changed): the module heals but the dropped
+/// slot's file re-pins with different bytes, so module healing alone
+/// never settles the slot-object skip: the module note publishes, the
+/// slot gap stands.
+#[test]
+fn pin_omission_dropped_slot_with_changed_bytes_keeps_skip() {
+    let (mut engine, dep_object, publisher) = committed_engine_with_dependency_slot();
+    engine.pinned.remove_pin_for_test(publisher.object);
+    engine.modules.clear();
+    let own_slot = engine
+        .plan
+        .slots
+        .iter()
+        .find(|slot| slot.object == publisher.object)
+        .expect("publisher own-slot planned")
+        .index;
+    engine.plan.deactivate(own_slot);
+    engine.publish_current_capture_facts().unwrap();
+    assert_eq!(
+        engine.capture_facts.pin_omission_windows.len(),
+        2,
+        "module gap plus dropped-slot gap"
+    );
+    // The module heals identically; the slot file comes back with
+    // different bytes under the same device/inode.
+    let fresh = overlay_pins(&[(publisher.key, OVERLAY_SHA, 2)]);
+    assert!(engine.pinned.absorb(fresh).is_empty());
+    engine.pinned.remove_pin_for_test(dep_object);
+    let changed = overlay_pins(&[(overlay_key(88), "changed1", 3)]);
+    assert!(engine.pinned.absorb(changed).is_empty());
+    engine.settle_terminal_drain();
+    assert!(
+        victim_history_gaps(&engine, &publisher.path).is_empty(),
+        "module gap withdrawn"
+    );
+    assert_eq!(
+        victim_dropped_slot_gaps(&engine, DEP_PATH).len(),
+        1,
+        "slot gap stands"
+    );
+    let notes = engine.settled_pin_omission_notes();
+    assert_eq!(notes.len(), 1, "module note only");
+    assert_eq!(notes[0].path, publisher.path);
+}
+
+/// Twin 5c (dropped module stays): the module never heals while its
+/// pin-bearing slot persists, so both gaps stand: slot persistence
+/// alone settles nothing without the module's rejoin.
+#[test]
+fn pin_omission_dropped_slot_without_module_heal_keeps_skip() {
+    let (mut engine, _, publisher) = committed_engine_with_dependency_slot();
+    engine.pinned.remove_pin_for_test(publisher.object);
+    engine.modules.clear();
+    let own_slot = engine
+        .plan
+        .slots
+        .iter()
+        .find(|slot| slot.object == publisher.object)
+        .expect("publisher own-slot planned")
+        .index;
+    engine.plan.deactivate(own_slot);
+    engine.publish_current_capture_facts().unwrap();
+    assert_eq!(
+        engine.capture_facts.pin_omission_windows.len(),
+        2,
+        "module gap plus dropped-slot gap"
+    );
+    engine.settle_terminal_drain();
+    assert_eq!(
+        victim_history_gaps(&engine, &publisher.path).len(),
+        1,
+        "module gap stands"
+    );
+    assert_eq!(
+        victim_dropped_slot_gaps(&engine, DEP_PATH).len(),
+        1,
         "slot gap stands"
     );
     assert!(
         engine.settled_pin_omission_notes().is_empty(),
         "no note without proof"
     );
+}
+
+/// Twin 5d (S1 orphan slot stays): a projection merge over a pinless
+/// slot of a kept module files the orphan-slot gap with no baseline
+/// (the module registry never names slots), so the healed slot still
+/// keeps its skip. Reversed killing: fails if anything settles a
+/// baseline-free window.
+#[test]
+fn pin_omission_merge_orphan_slot_without_baseline_keeps_skip() {
+    let (mut engine, dep_object, _) = committed_engine_with_dependency_slot();
+    // Drop the slot pin only: the publisher stays pinned. Reconciled
+    // modules clear (the preflight pin-gates decoded entries too).
+    engine.pinned.remove_pin_for_test(dep_object);
+    engine.modules.clear();
+    engine.publish_current_capture_facts().unwrap();
+    assert_eq!(
+        engine.capture_facts.pin_omission_windows.len(),
+        1,
+        "orphan-slot gap only"
+    );
+    assert!(
+        matches!(
+            engine.capture_facts.pin_omission_windows[0].baseline,
+            OmissionBaseline::Unprovable
+        ),
+        "orphan slot resolves no baseline"
+    );
+    assert_eq!(
+        victim_history_gaps(&engine, DEP_PATH).len(),
+        1,
+        "orphan-slot gap filed"
+    );
+    // The slot heals identically, but sameness was never provable.
+    let fresh = overlay_pins(&[(overlay_key(88), DEP_SHA, 3)]);
+    assert!(engine.pinned.absorb(fresh).is_empty());
+    engine.settle_terminal_drain();
+    assert_eq!(
+        victim_history_gaps(&engine, DEP_PATH).len(),
+        1,
+        "slot gap stands"
+    );
+    assert!(
+        engine.settled_pin_omission_notes().is_empty(),
+        "no note without proof"
+    );
+}
+
+/// Twin 5e (S5 block logic): the live orphan-slot filing helper, driven
+/// directly with a hand-built candidate that drops the dependency slot
+/// (the shape no production extend produces): it files the window with
+/// the committed slot pin as baseline, its guards spare pinned,
+/// published-absent and retained slots, and the filed shape settles
+/// once the slot re-pins.
+#[test]
+fn pin_omission_live_slot_filing_helper_files_and_settles() {
+    let (mut engine, dep_object, publisher) = committed_engine_with_dependency_slot();
+    let dep_slot = engine
+        .plan
+        .slots
+        .iter()
+        .find(|slot| slot.object == dep_object)
+        .cloned()
+        .expect("dependency slot planned");
+    // A candidate that drops the dependency slot index while keeping
+    // the publisher, pinless for the slot.
+    let mut candidate_plan = engine.plan.clone();
+    candidate_plan
+        .slots
+        .retain(|slot| slot.object != dep_object);
+    let mut candidate_pins = engine.pinned.clone();
+    candidate_pins.remove_pin_for_test(dep_object);
+    let mut gaps = Vec::new();
+    engine.file_live_slot_omissions(
+        &candidate_plan,
+        &candidate_pins,
+        &BTreeSet::new(),
+        &mut gaps,
+    );
+    assert_eq!(gaps.len(), 1, "one slot gap filed");
+    assert_eq!(
+        engine.capture_facts.pin_omission_windows.len(),
+        1,
+        "one window recorded"
+    );
+    let window = &engine.capture_facts.pin_omission_windows[0];
+    assert_eq!(window.provenance.slot_index, Some(dep_slot.index));
+    assert_eq!(window.provenance.object, dep_object);
+    assert_eq!(window.provenance.path, DEP_PATH);
+    assert!(
+        matches!(window.baseline, OmissionBaseline::Identity(_)),
+        "S5 baselines the committed slot pin"
+    );
+    // Guards: a retained index, a pinned slot and a missing publisher
+    // all spare the slot.
+    let retained_plan = engine.plan.clone();
+    let mut spare = Vec::new();
+    engine.file_live_slot_omissions(
+        &retained_plan,
+        &candidate_pins,
+        &BTreeSet::new(),
+        &mut spare,
+    );
+    assert!(spare.is_empty(), "retained index files nothing");
+    let pinned_pins = engine.pinned.clone();
+    let mut spare = Vec::new();
+    engine.file_live_slot_omissions(&candidate_plan, &pinned_pins, &BTreeSet::new(), &mut spare);
+    assert!(spare.is_empty(), "pinned slot files nothing");
+    let mut orphan_plan = candidate_plan.clone();
+    orphan_plan
+        .modules
+        .retain(|module| module.id != publisher.id);
+    let mut spare = Vec::new();
+    engine.file_live_slot_omissions(&orphan_plan, &candidate_pins, &BTreeSet::new(), &mut spare);
+    assert!(spare.is_empty(), "missing publisher files nothing");
+    assert_eq!(
+        engine.capture_facts.pin_omission_windows.len(),
+        1,
+        "guards record nothing"
+    );
+    // File the gap into history (as the production call site does): the
+    // filed shape settles once the slot re-pins identically.
+    for gap in gaps {
+        engine
+            .capture_facts
+            .history
+            .losses
+            .entry((gap.subject.clone(), gap.reason.clone()))
+            .or_insert(gap);
+    }
+    assert_eq!(
+        victim_history_gaps(&engine, DEP_PATH).len(),
+        1,
+        "slot gap filed"
+    );
+    let fresh = overlay_pins(&[(overlay_key(88), DEP_SHA, 3)]);
+    assert!(engine.pinned.absorb(fresh).is_empty());
+    engine.settle_terminal_drain();
+    assert!(
+        victim_history_gaps(&engine, DEP_PATH).is_empty(),
+        "slot gap withdrawn"
+    );
+    let notes = engine.settled_pin_omission_notes();
+    assert_eq!(notes.len(), 1, "one proof note");
+    assert_eq!(notes[0].path, DEP_PATH);
+    assert_eq!(notes[0].sha256, DEP_SHA);
+}
+
+/// Twin 5f (S5 never files live): a live candidate that rescans without
+/// the dependency entry retains the slot (extend retires at most), so
+/// the S5 absence check spares it and no window is filed. Kills
+/// condition mutants that would file for retained slots.
+#[test]
+fn pin_omission_live_candidate_retains_slot_without_filing() {
+    let (mut engine, dep_object, _) = committed_engine_with_dependency_slot();
+    let dep_slot = engine
+        .plan
+        .slots
+        .iter()
+        .find(|slot| slot.object == dep_object)
+        .cloned()
+        .expect("dependency slot planned");
+    let candidate = slot_rescan_candidate(&mut engine, dep_object);
+    assert!(
+        candidate
+            .plan
+            .slots
+            .iter()
+            .any(|slot| slot.index == dep_slot.index),
+        "extend retains the committed slot index"
+    );
+    assert!(
+        engine.capture_facts.pin_omission_windows.is_empty(),
+        "no live omission window filed"
+    );
+    assert!(
+        victim_history_gaps(&engine, DEP_PATH).is_empty(),
+        "no slot gap filed"
+    );
+}
+
+/// Twin S2 (initial build seam): at initial build a pin retires
+/// between bind and evidence. Mid-build retirement is uninjectable
+/// end-to-end, so this drives the exact S2 loop body on transplanted
+/// initial-build state: the just-bound module resolves its baseline
+/// and settles once re-pinned, while the orphan slot — never in the
+/// registry — stays skipped without a note.
+#[test]
+fn pin_omission_initial_build_seam_settles_module_keeps_slot() {
+    let (built, dep_object, publisher) = committed_engine_with_dependency_slot();
+    // Transplant initial-build state: the built plan/pins/views on a
+    // fresh engine (empty module registry, empty history).
+    let mut engine = Engine::empty();
+    engine.plan = built.plan;
+    engine.pinned = built.pinned;
+    engine.views = built.views;
+    // Bind-then-retire, as the initial build would: the publisher is
+    // bound, then its pin and the slot pin retire before evidence; the
+    // slot was never bound (slots never enter the registry). The
+    // publisher's aliased own-slot is deactivated to isolate the module
+    // window plus the orphan-slot window.
+    let publisher_timing = engine
+        .pinned
+        .owned_timing_key(publisher.object)
+        .expect("publisher pinned at bind");
+    engine
+        .capture_facts
+        .module_ids
+        .insert(publisher_timing.clone(), publisher.id);
+    engine
+        .capture_facts
+        .module_keys
+        .insert(publisher.id, publisher_timing);
+    engine.pinned.remove_pin_for_test(publisher.object);
+    engine.pinned.remove_pin_for_test(dep_object);
+    let own_slot = engine
+        .plan
+        .slots
+        .iter()
+        .find(|slot| slot.object == publisher.object)
+        .expect("publisher own-slot planned")
+        .index;
+    engine.plan.deactivate(own_slot);
+    // The exact S2 loop body (rebuild_discovered): evidence, then file
+    // plus record per gap.
+    let (discovery, pin_gaps) = discovery_evidence(
+        &engine.plan,
+        &engine.pinned,
+        &engine.counters,
+        &engine.prearm,
+        &BTreeMap::new(),
+    );
+    engine.discovery = discovery;
+    for gap in pin_gaps {
+        if let Some(provenance) = gap.provenance {
+            engine.capture_facts.record_pin_omission(
+                &engine.plan,
+                provenance,
+                &gap.skip,
+                gap.slot_baseline,
+                gap.dropped_slot,
+            );
+        }
+        engine
+            .capture_facts
+            .visible_history_mut()
+            .losses
+            .entry((gap.skip.subject.clone(), gap.skip.reason.clone()))
+            .or_insert(gap.skip);
+    }
+    assert_eq!(
+        engine.capture_facts.pin_omission_windows.len(),
+        2,
+        "module window plus orphan-slot window"
+    );
+    let module_window = engine
+        .capture_facts
+        .pin_omission_windows
+        .iter()
+        .find(|window| window.provenance.slot_index.is_none())
+        .expect("module window recorded");
+    assert!(
+        matches!(module_window.baseline, OmissionBaseline::Identity(_)),
+        "just-bound module resolves its baseline"
+    );
+    let slot_window = engine
+        .capture_facts
+        .pin_omission_windows
+        .iter()
+        .find(|window| window.provenance.slot_index.is_some())
+        .expect("slot window recorded");
+    assert!(
+        matches!(slot_window.baseline, OmissionBaseline::Unprovable),
+        "orphan slot resolves no baseline"
+    );
+    // Both heal identically; only the baselined module settles.
+    let fresh_module = overlay_pins(&[(publisher.key, OVERLAY_SHA, 2)]);
+    assert!(engine.pinned.absorb(fresh_module).is_empty());
+    let fresh_slot = overlay_pins(&[(overlay_key(88), DEP_SHA, 3)]);
+    assert!(engine.pinned.absorb(fresh_slot).is_empty());
+    engine.settle_terminal_drain();
+    assert!(
+        victim_history_gaps(&engine, &publisher.path).is_empty(),
+        "module gap withdrawn"
+    );
+    assert_eq!(
+        victim_history_gaps(&engine, DEP_PATH).len(),
+        1,
+        "slot gap stands"
+    );
+    let notes = engine.settled_pin_omission_notes();
+    assert_eq!(notes.len(), 1, "module note only");
+    assert_eq!(notes[0].path, publisher.path);
+}
+
+/// Twin F4a (rollback voids staged windows): a start attempt's staged
+/// merge files S1, then the attempt fails: rollback discards the staged
+/// window with its staged skip, and the retry publishes cleanly with no
+/// phantom note.
+#[test]
+fn pin_omission_failed_start_discards_staged_window() {
+    let (mut engine, victim_row) = pinless_committed_row_engine();
+    let snapshot = engine.begin_start_capture_attempt().unwrap();
+    assert_eq!(
+        engine.capture_facts.pin_omission_windows.len(),
+        1,
+        "staged merge files the window"
+    );
+    assert!(
+        engine.capture_facts.staged.is_some(),
+        "the attempt stages history"
+    );
+    let failure: Result<()> =
+        engine.finish_start_capture_attempt(snapshot, Err(anyhow!("startup control failure")));
+    assert_eq!(failure.unwrap_err().to_string(), "startup control failure");
+    assert!(
+        engine.capture_facts.staged.is_none(),
+        "rollback clears the stage"
+    );
+    assert!(
+        engine.capture_facts.pin_omission_windows.is_empty(),
+        "rollback discards the staged window"
+    );
+    assert!(
+        victim_history_gaps(&engine, &victim_row.path).is_empty(),
+        "the staged skip is voided too"
+    );
+    // Retry: the restored plan retired the pinless row, so nothing
+    // re-files and settle publishes no phantom note.
+    let snapshot = engine.begin_start_capture_attempt().unwrap();
+    engine
+        .finish_start_capture_attempt(snapshot, Ok(()))
+        .unwrap();
+    assert!(
+        engine.capture_facts.pin_omission_windows.is_empty(),
+        "retry files nothing"
+    );
+    engine.settle_terminal_drain();
+    assert!(
+        engine.settled_pin_omission_notes().is_empty(),
+        "no phantom note"
+    );
+}
+
+/// Twin F4b (rollback voids staged rejoins): a pre-existing window's
+/// pin heals, a start attempt's staged merge observes the rejoin, then
+/// the attempt fails: the staged observation is voided (the window
+/// survives un-rejoined), and the committed retry observes it for real
+/// and settles to a note.
+#[test]
+fn pin_omission_failed_start_voids_staged_rejoin_retry_heals() {
+    let (mut engine, victim) = omitted_victim_engine();
+    heal_victim_pin(&mut engine, &victim);
+    assert!(
+        engine.capture_facts.pin_omission_windows[0]
+            .rejoined
+            .is_none(),
+        "no rejoin before any merge observes the heal"
+    );
+    let snapshot = engine.begin_start_capture_attempt().unwrap();
+    assert!(
+        engine.capture_facts.pin_omission_windows[0]
+            .rejoined
+            .is_some(),
+        "the staged merge observes the rejoin"
+    );
+    let failure: Result<()> =
+        engine.finish_start_capture_attempt(snapshot, Err(anyhow!("startup control failure")));
+    assert_eq!(failure.unwrap_err().to_string(), "startup control failure");
+    assert_eq!(
+        engine.capture_facts.pin_omission_windows.len(),
+        1,
+        "the pre-existing window survives"
+    );
+    assert!(
+        engine.capture_facts.pin_omission_windows[0]
+            .rejoined
+            .is_none(),
+        "rollback voids the staged rejoin"
+    );
+    // Retry commits: the observation stands and the window settles.
+    let snapshot = engine.begin_start_capture_attempt().unwrap();
+    engine
+        .finish_start_capture_attempt(snapshot, Ok(()))
+        .unwrap();
+    assert!(
+        engine.capture_facts.pin_omission_windows[0]
+            .rejoined
+            .is_some(),
+        "the committed merge observes the rejoin"
+    );
+    engine.settle_terminal_drain();
+    assert!(
+        victim_history_gaps(&engine, &victim.path).is_empty(),
+        "gap withdrawn"
+    );
+    assert_eq!(
+        engine.settled_pin_omission_notes().len(),
+        1,
+        "one proof note"
+    );
+}
+
+/// Twin F4c (restore renders no S3 gaps): on a fresh engine a failed
+/// start attempt reaches the restore-render branch (a view left, no
+/// history yet): restore retires the pinless row before evidence, so
+/// the S3 loop files nothing and no window survives. Guards the
+/// retire-first invariant the S3 deadness proof relies on.
+#[test]
+fn pin_omission_failed_start_restore_renders_no_slot_gaps() {
+    let (built, dep_object, publisher) = committed_engine_with_dependency_slot();
+    let mut engine = Engine::empty();
+    engine.plan = built.plan;
+    engine.pinned = built.pinned;
+    engine.views = built.views;
+    engine.pinned.remove_pin_for_test(publisher.object);
+    engine.pinned.remove_pin_for_test(dep_object);
+    let snapshot = engine.begin_start_capture_attempt().unwrap();
+    assert!(
+        !engine.capture_facts.pin_omission_windows.is_empty(),
+        "staged merge files windows"
+    );
+    // A view leaves during the attempt, so restore re-renders.
+    let dropped_view = engine.views.pop().expect("two views committed").id();
+    let failure: Result<()> =
+        engine.finish_start_capture_attempt(snapshot, Err(anyhow!("startup control failure")));
+    assert_eq!(failure.unwrap_err().to_string(), "startup control failure");
+    assert_eq!(engine.views.len(), 1, "one view left");
+    assert_ne!(engine.views[0].id(), dropped_view);
+    assert!(
+        engine.capture_facts.history.modules.is_empty()
+            && engine.capture_facts.history.decoded.is_empty(),
+        "fresh history: the restore-render branch ran"
+    );
+    assert!(
+        !engine
+            .plan
+            .modules
+            .iter()
+            .any(|module| module.id == publisher.id),
+        "restore retires the pinless row before evidence"
+    );
+    assert!(
+        engine.capture_facts.pin_omission_windows.is_empty(),
+        "S3 files nothing"
+    );
+    assert!(
+        engine
+            .capture_facts
+            .history
+            .losses
+            .values()
+            .all(|loss| !loss.reason.contains("lost its comparable pin")
+                && !loss.reason.contains("dropped with its unrenderable module")),
+        "no pin-omission gaps survive"
+    );
+}
+
+/// Twin CLK (clock ordering): a window whose stamps are absent keeps
+/// its skip, so a failed clock read (0) can never emit a
+/// schema-invalid note. White-box — the monotonic clock is not
+/// injectable — so a healed production window is re-stamped: first an
+/// absent omission stamp (isolates the presence guard: ordering alone
+/// would pass 0 <= rejoin), then an absent rejoin stamp, then a
+/// nonzero-disordered rejoin stamp (impossible from a monotonic clock;
+/// proves the ordering guard executes).
+#[test]
+fn pin_omission_absent_stamps_keep_skip() {
+    let (mut engine, victim) = omitted_victim_engine();
+    heal_victim_pin(&mut engine, &victim);
+    engine.publish_current_capture_facts().unwrap();
+    assert!(
+        engine.capture_facts.pin_omission_windows[0]
+            .rejoined
+            .is_some(),
+        "the identical heal records a rejoin"
+    );
+    let omitted = engine.capture_facts.pin_omission_windows[0].omitted_ns;
+    assert_ne!(omitted, 0, "the clock read at filing");
+    engine.capture_facts.pin_omission_windows[0].omitted_ns = 0;
+    engine.settle_terminal_drain();
+    assert_eq!(
+        victim_history_gaps(&engine, &victim.path).len(),
+        1,
+        "absent omission stamp keeps the skip"
+    );
+    assert!(
+        engine.settled_pin_omission_notes().is_empty(),
+        "no note without proof"
+    );
+    engine.capture_facts.pin_omission_windows[0].omitted_ns = omitted;
+    engine.capture_facts.pin_omission_windows[0]
+        .rejoined
+        .as_mut()
+        .expect("rejoin recorded")
+        .ns = 0;
+    engine.settle_terminal_drain();
+    assert_eq!(
+        victim_history_gaps(&engine, &victim.path).len(),
+        1,
+        "absent rejoin stamp keeps the skip"
+    );
+    assert!(
+        engine.settled_pin_omission_notes().is_empty(),
+        "no note without proof"
+    );
+    engine.capture_facts.pin_omission_windows[0]
+        .rejoined
+        .as_mut()
+        .expect("rejoin recorded")
+        .ns = u64::MAX;
+    engine.settle_terminal_drain();
+    assert_eq!(
+        victim_history_gaps(&engine, &victim.path).len(),
+        1,
+        "disordered rejoin stamp keeps the skip"
+    );
+    assert!(
+        engine.settled_pin_omission_notes().is_empty(),
+        "no note without proof"
+    );
+}
+
+/// Twin P (propagation): settled notes ride `evidence_for` into the
+/// terminal `Evidence`, so the render path carries what settlement
+/// proved.
+#[test]
+fn pin_omission_notes_propagate_through_evidence_for() {
+    let (mut engine, victim) = omitted_victim_engine();
+    heal_victim_pin(&mut engine, &victim);
+    engine.settle_terminal_drain();
+    assert_eq!(
+        engine.settled_pin_omission_notes().len(),
+        1,
+        "settlement proves one note"
+    );
+    let state = semantics::State::new(engine.plan());
+    let ev = crate::run::evidence_for(
+        &engine,
+        engine.capture_facts(),
+        0,
+        false,
+        false,
+        Default::default(),
+        render::ObjectCaptureEvidence::for_build(cfg!(feature = "stub-object-attributes")),
+        &[],
+        &[],
+        crate::metrics::KernelEvidence::default(),
+        crate::process::TrackingEvidence::default(),
+        0,
+        &state,
+        false,
+        true,
+        Default::default(),
+        0,
+        None,
+        None,
+        false,
+        render::SchedulingEvidence::default(),
+        None,
+        None,
+        None,
+        0,
+    );
+    assert_eq!(ev.pin_omission_notes.len(), 1, "evidence carries the note");
+    assert_eq!(ev.pin_omission_notes[0].path, victim.path);
+    assert_eq!(ev.pin_omission_notes[0].sha256, OVERLAY_SHA);
 }
 
 /// Provenance: pinless rows file gaps that carry their settlement
@@ -122238,9 +123071,8 @@ fn pin_omission_shared_entry_needs_every_window_proven() {
         reason: reason.clone(),
     };
     // Same history entry (same victim path), but the window names the
-    // stale pinless object id for the healthy slot: whether the slot row
-    // still names it (missing pin) or rebound (object mismatch), this
-    // window never proves while the module window does.
+    // stale pinless object id for the healthy slot with no baseline: an
+    // unprovable window that never settles while the module window does.
     let pinless = victim.object;
     assert!(
         engine.pinned.summary(pinless).is_none(),
@@ -122256,6 +123088,8 @@ fn pin_omission_shared_entry_needs_every_window_proven() {
             path: victim.path.clone(),
         },
         &skip,
+        None,
+        false,
     );
     assert_eq!(
         engine.capture_facts.pin_omission_windows.len(),
@@ -122280,13 +123114,47 @@ fn pin_omission_shared_entry_needs_every_window_proven() {
 }
 
 /// Twin 8 (re-filing): a second filing of the same omission keeps the
-/// earliest window, and settlement compares endpoints. A loss that
-/// arrives after the first filing and is withdrawn before settle leaves
-/// the endpoints equal, so the healed omission still settles.
+/// earliest window, and the healed omission still settles.
 #[test]
 fn pin_omission_refiling_keeps_earliest_window() {
     let (mut engine, victim) = omitted_victim_engine();
     let first_omitted = engine.capture_facts.pin_omission_windows[0].omitted_ns;
+    // The apply dropped the victim row; restore it so the second
+    // candidate re-files the same omission (deduped: same history key,
+    // object and slot).
+    restore_victim_row(&mut engine, &victim);
+    let raw_b = overlay_module(overlay_key(87));
+    engine
+        .live_candidate(engine.pinned.clone(), vec![raw_b], Vec::new())
+        .expect("reconstruction admits the degraded candidate again");
+    assert_eq!(
+        engine.capture_facts.pin_omission_windows.len(),
+        1,
+        "re-filing dedupes"
+    );
+    assert_eq!(
+        engine.capture_facts.pin_omission_windows[0].omitted_ns, first_omitted,
+        "earliest window wins"
+    );
+    heal_victim_pin(&mut engine, &victim);
+    engine.settle_terminal_drain();
+    assert!(
+        victim_history_gaps(&engine, &victim.path).is_empty(),
+        "gap withdrawn"
+    );
+    assert_eq!(
+        engine.settled_pin_omission_notes().len(),
+        1,
+        "one proof note"
+    );
+}
+
+/// Twin 8b (movement latch): a loss that arrives after the first filing
+/// and is withdrawn before settle still moved during the window — the
+/// sweep that observed it latches — so the skip stands.
+#[test]
+fn pin_omission_transient_loss_observed_mid_window_keeps_skip() {
+    let (mut engine, victim) = omitted_victim_engine();
     // A transient entry loss arrives after the first filing. The apply
     // dropped the victim row, so restore it first and the loss lands on
     // the committed row like a live entry skip would.
@@ -122302,22 +123170,17 @@ fn pin_omission_refiling_keeps_earliest_window() {
             subject: "test entry".into(),
             reason: "test transient loss".into(),
         });
-    // ...a second candidate re-files the same omission (deduped)...
+    // A merge observes the drifted surface (and dedupes the re-filing).
     let raw_b = overlay_module(overlay_key(87));
     engine
         .live_candidate(engine.pinned.clone(), vec![raw_b], Vec::new())
         .expect("reconstruction admits the degraded candidate again");
-    assert_eq!(
-        engine.capture_facts.pin_omission_windows.len(),
-        1,
-        "re-filing dedupes"
+    assert!(
+        engine.capture_facts.pin_omission_windows[0].loss_moved,
+        "the sweep latches the observed movement"
     );
-    assert_eq!(
-        engine.capture_facts.pin_omission_windows[0].omitted_ns, first_omitted,
-        "earliest window wins"
-    );
-    // ...the transient loss withdraws, the pin heals, and the endpoints
-    // match, so the omission settles.
+    // The transient loss withdraws and the pin heals, but the latch
+    // stands: the surface moved during the window.
     engine
         .plan
         .modules
@@ -122328,46 +123191,79 @@ fn pin_omission_refiling_keeps_earliest_window() {
         .pop();
     heal_victim_pin(&mut engine, &victim);
     engine.settle_terminal_drain();
-    assert!(
-        victim_history_gaps(&engine, &victim.path).is_empty(),
-        "gap withdrawn"
-    );
     assert_eq!(
-        engine.settled_pin_omission_notes().len(),
+        victim_history_gaps(&engine, &victim.path).len(),
         1,
-        "one proof note"
+        "gap stands"
+    );
+    assert!(
+        engine.settled_pin_omission_notes().is_empty(),
+        "no note without proof"
     );
 }
 
-/// Twin 9 (merge render path): a projection merge over a pinless
-/// committed row files the same gap with the same provenance, and it
-/// settles identically once the pin heals.
-#[test]
-fn pin_omission_merge_render_path_settles_identically() {
+/// Committed engine with a pinless row present: the row is pinned,
+/// the registry bound to the live pin (as admission would), then the
+/// pin dropped and the aliased victim slots deactivated, so a merge
+/// files S1 against the registry baseline. Shared by the S1 and F4
+/// twins.
+fn pinless_committed_row_engine() -> (Engine, plan::ModuleSummary) {
     let (mut engine, victim, _healthy, _) = committed_two_provider_engine_with_pin_loss();
-    let victim_row = engine
+    let victim_row_pre = engine
         .plan
         .modules
         .iter()
         .find(|module| module.object == victim)
         .cloned()
         .expect("victim stays planned");
+    heal_victim_pin(&mut engine, &victim_row_pre);
+    engine.bind_plan_module_ids_for_test();
+    let victim_row = engine
+        .plan
+        .modules
+        .iter()
+        .find(|module| module.id == victim_row_pre.id)
+        .cloned()
+        .expect("victim stays planned");
+    engine.pinned.remove_pin_for_test(victim_row.object);
     assert!(
         engine.capture_facts.pin_omission_windows.is_empty(),
         "no window before any merge omits"
     );
-    // The fixture aliases slot and module objects; drop the victim slots
-    // so this twin isolates the module window (slot windows settle in
-    // their own twin with a live slot pin).
-    engine
+    // The fixture aliases slot and module objects; deactivate the
+    // victim slots to isolate the module window.
+    let victim_slots: Vec<u32> = engine
         .plan
         .slots
-        .retain(|slot| !slot.module_ids.contains(&victim_row.id));
+        .iter()
+        .filter(|slot| slot.module_ids.contains(&victim_row.id))
+        .map(|slot| slot.index)
+        .collect();
+    for index in victim_slots {
+        engine.plan.deactivate(index);
+    }
+    (engine, victim_row)
+}
+
+/// Twin 9 (merge render path): a projection merge over a pinless
+/// committed row files the same gap with the same provenance, baselined
+/// on the stable module registry, and it settles identically once the
+/// pin heals.
+#[test]
+fn pin_omission_merge_render_path_settles_identically() {
+    let (mut engine, victim_row) = pinless_committed_row_engine();
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(
         engine.capture_facts.pin_omission_windows.len(),
         1,
         "projection merge records the window"
+    );
+    assert!(
+        matches!(
+            engine.capture_facts.pin_omission_windows[0].baseline,
+            OmissionBaseline::Identity(_)
+        ),
+        "S1 resolves the registry baseline"
     );
     assert_eq!(
         victim_history_gaps(&engine, &victim_row.path).len(),
@@ -122460,6 +123356,171 @@ fn pin_omission_with_unhashed_pin_keeps_skip() {
         .find(|summary| summary.key == victim.key)
         .map(|summary| summary.id)
         .expect("the unhashed pin resolves");
+    engine
+        .plan
+        .modules
+        .iter_mut()
+        .find(|module| module.id == victim.id)
+        .expect("victim row")
+        .object = rebound;
+    engine.settle_terminal_drain();
+    assert_eq!(
+        victim_history_gaps(&engine, &victim.path).len(),
+        1,
+        "gap stands"
+    );
+    assert!(
+        engine.settled_pin_omission_notes().is_empty(),
+        "no note without proof"
+    );
+}
+
+/// Twin 4g (same key, different hash): the file is rewritten in place
+/// while unpinned (same device/inode, different bytes), so the re-pin
+/// never equals the baseline and the skip stands. Kills key-only
+/// settlement.
+#[test]
+fn pin_omission_with_same_key_different_hash_keeps_skip() {
+    let (mut engine, victim) = omitted_victim_engine();
+    restore_victim_row(&mut engine, &victim);
+    let changed = overlay_pins(&[(victim.key, "changed1", 1)]);
+    assert!(engine.pinned.absorb(changed).is_empty());
+    let rebound = engine
+        .pinned
+        .pinned()
+        .find(|summary| summary.key == victim.key)
+        .map(|summary| summary.id)
+        .expect("the changed pin resolves");
+    engine
+        .plan
+        .modules
+        .iter_mut()
+        .find(|module| module.id == victim.id)
+        .expect("victim row")
+        .object = rebound;
+    engine.settle_terminal_drain();
+    assert!(
+        engine.capture_facts.pin_omission_windows[0]
+            .rejoined
+            .is_none(),
+        "no rejoin on a different identity"
+    );
+    assert_eq!(
+        victim_history_gaps(&engine, &victim.path).len(),
+        1,
+        "gap stands"
+    );
+    assert!(
+        engine.settled_pin_omission_notes().is_empty(),
+        "no note without proof"
+    );
+}
+
+/// Twin 4h (rejoin then diverge): the pin heals identically (rejoin
+/// recorded), then the file's bytes change under the same key before
+/// settle: the recorded rejoin is stale, the divergence latch fires,
+/// and the skip stands.
+#[test]
+fn pin_omission_rejoin_then_diverge_keeps_skip() {
+    let (mut engine, victim) = omitted_victim_engine();
+    heal_victim_pin(&mut engine, &victim);
+    engine.publish_current_capture_facts().unwrap();
+    assert!(
+        engine.capture_facts.pin_omission_windows[0]
+            .rejoined
+            .is_some(),
+        "the identical heal records a rejoin"
+    );
+    // Same device/inode, different bytes after the rejoin.
+    let healed_object = engine
+        .plan
+        .modules
+        .iter()
+        .find(|module| module.id == victim.id)
+        .expect("victim row")
+        .object;
+    engine.pinned.remove_pin_for_test(healed_object);
+    let changed = overlay_pins(&[(victim.key, "changed1", 1)]);
+    assert!(engine.pinned.absorb(changed).is_empty());
+    engine.settle_terminal_drain();
+    assert!(
+        engine.capture_facts.pin_omission_windows[0].identity_diverged,
+        "the sweep latches the divergence"
+    );
+    assert_eq!(
+        victim_history_gaps(&engine, &victim.path).len(),
+        1,
+        "gap stands"
+    );
+    assert!(
+        engine.settled_pin_omission_notes().is_empty(),
+        "no note without proof"
+    );
+}
+
+/// Twin 4j (proof distrusts the sweep): a recorded rejoin naming a
+/// different file than the baseline keeps the skip at proof time, even
+/// though the sweep only records matches. White-box (re-stamps the
+/// recorded rejoin with a real foreign timing): kills guard-removal in
+/// the proof.
+#[test]
+fn pin_omission_mismatched_rejoin_record_keeps_skip() {
+    let (mut engine, victim) = omitted_victim_engine();
+    heal_victim_pin(&mut engine, &victim);
+    engine.publish_current_capture_facts().unwrap();
+    assert!(
+        engine.capture_facts.pin_omission_windows[0]
+            .rejoined
+            .is_some(),
+        "the identical heal records a rejoin"
+    );
+    // Re-stamp the recorded rejoin with the healthy file's timing: a
+    // real opened identity, but not the baseline file's (different key,
+    // so no divergence latch fires either).
+    let healthy_timing = engine
+        .pinned
+        .pinned()
+        .find_map(|summary| {
+            (summary.key != victim.key).then(|| {
+                engine
+                    .pinned
+                    .owned_timing_key(summary.id)
+                    .expect("healthy pin timed")
+            })
+        })
+        .expect("healthy pin present");
+    engine.capture_facts.pin_omission_windows[0]
+        .rejoined
+        .as_mut()
+        .expect("rejoin recorded")
+        .timing = healthy_timing;
+    engine.settle_terminal_drain();
+    assert_eq!(
+        victim_history_gaps(&engine, &victim.path).len(),
+        1,
+        "gap stands"
+    );
+    assert!(
+        engine.settled_pin_omission_notes().is_empty(),
+        "no note without proof"
+    );
+}
+
+/// Twin 4i (touch): the file is touched (same bytes, new ctime) while
+/// unpinned, so the re-pin is not the identical opened file and the
+/// skip stands, consistent with the provider-changed latch.
+#[test]
+fn pin_omission_with_touched_file_keeps_skip() {
+    let (mut engine, victim) = omitted_victim_engine();
+    restore_victim_row(&mut engine, &victim);
+    let touched = overlay_pins(&[(victim.key, OVERLAY_SHA, 2)]);
+    assert!(engine.pinned.absorb(touched).is_empty());
+    let rebound = engine
+        .pinned
+        .pinned()
+        .find(|summary| summary.key == victim.key)
+        .map(|summary| summary.id)
+        .expect("the touched pin resolves");
     engine
         .plan
         .modules

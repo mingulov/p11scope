@@ -1963,48 +1963,102 @@ struct CaptureFacts {
     /// first filing wins per history key and object): each settles at
     /// capture end with proof or stands as its skip.
     pin_omission_windows: Vec<PinOmissionWindow>,
+    /// Pre-stage window snapshot for the capture-start transaction:
+    /// a failed start attempt voids its windows (and any rejoin or
+    /// loss-latch observation its staged merges made) on rollback.
+    staged_omissions: Option<Vec<PinOmissionWindow>>,
     /// Omissions proven healed at capture end, published as notes.
     settled_pin_omission_notes: Vec<render::PinOmissionNote>,
 }
 
+/// Baseline identity for one omission window: the last proven full
+/// opened identity observed for the window's file before the omission.
+/// The rejoin must equal it exactly, like-for-like
+/// ([`PinnedTimingKey`]: maps key, held-fd identity, content digest),
+/// so a same-device/same-inode file with changed bytes never settles.
+#[derive(Debug, Clone)]
+enum OmissionBaseline {
+    /// No baseline was observable at filing (the file was never pinned
+    /// before the omission): sameness is unprovable, so the skip stands
+    /// permanently. Never settles, by design.
+    Unprovable,
+    /// One file to re-observe: a module's (S1/S2/S3-module via the
+    /// module registry, S4 via the committed pins) or an orphan slot's
+    /// own (S5 via the committed slot pin).
+    Identity(PinnedTimingKey),
+    /// A pin-bearing slot dropped with its module (hg F2 subtype): the
+    /// slot's live pin at filing plus the publisher module's baseline.
+    /// Both files prove separately; module healing alone never settles
+    /// the slot-object skip.
+    DroppedSlot {
+        slot: PinnedTimingKey,
+        module: PinnedTimingKey,
+    },
+}
+
 /// One filed pin-omission gap awaiting capture-end settlement: the
-/// provenance to re-identify the planned object, the per-module loss
-/// surfaces snapshotted at omission, and the merge-observed heal state
-/// below. The window proves healed only when a merge observed the
-/// object re-pinned with the same identity, that identity never
-/// wavered, and no per-module loss surface moved. Nothing here reads
-/// end-state plan rows: retired rows leave the live plan while their
-/// rendered history and sticky loss records persist.
+/// provenance to re-identify the planned object, the identity baseline
+/// to re-observe, the per-module loss surfaces snapshotted at omission,
+/// and the merge-observed heal state below. The window proves healed
+/// only when a merge observed the baseline identity pinned after the
+/// omission, that identity never wavered, and no per-module loss
+/// surface moved. Nothing here reads end-state plan rows: retired rows
+/// leave the live plan while their rendered history and sticky loss
+/// records persist.
 #[derive(Debug, Clone)]
 struct PinOmissionWindow {
     provenance: PinGapProvenance,
     history_key: (String, String),
     omitted_ns: u64,
-    module_entries_skipped: usize,
-    module_history_skips: usize,
-    module_refused: bool,
-    module_lowered: bool,
-    /// First merge that observed the object pinned after the omission,
-    /// if any. None means the pin never came back.
+    baseline: OmissionBaseline,
+    /// The module's entry-loss records at filing, as (subject, reason):
+    /// full records, so a replacement masks nothing. Count-only in the
+    /// note; the proof compares sets.
+    entries_skipped: BTreeSet<(String, String)>,
+    /// The module's history-skip records at filing (occurrence to
+    /// record): history skips are append-only first-wins, so endpoint
+    /// equality of the full map is a sound no-movement proof.
+    history_skips: BTreeMap<DecodedOccurrence, Skipped>,
+    /// The module's refusal record at filing, if any: refusals replace
+    /// (prefix over whole), so the boolean was unsound; the full record
+    /// is compared.
+    refusal: Option<(Skipped, plan::RefusalKind)>,
+    /// The module's lowering record at filing, if any: lowerings are a
+    /// high-water mark, so the full record is compared.
+    lowering: Option<Skipped>,
+    /// Latched once any sweep saw a loss surface differ from its filing
+    /// snapshot, in any direction: a loss that arrives and withdraws
+    /// mid-window still moved, so the skip stands.
+    loss_moved: bool,
+    /// Latched once any sweep saw a pin with a baseline file's maps key
+    /// but a different full identity (changed bytes, touch, bind-mount
+    /// re-pin): the file was not stable across the window, so a
+    /// recorded rejoin is stale and the skip stands. Absence never
+    /// latches (retirement after a rejoin still proves the heal).
+    identity_diverged: bool,
+    /// First merge that observed the baseline identity pinned after the
+    /// omission, if any. None means the pin never came back.
     rejoined: Option<PinRejoin>,
-    /// Entries-skipped count at the last merge whose plan still carried
+    /// Dropped-slot windows only: first merge that observed the
+    /// publisher module's baseline pinned after the omission.
+    module_rejoined: Option<PinRejoin>,
+    /// Entry-loss records at the last merge whose plan still carried
     /// the row (the omission snapshot while the row was never seen
     /// again): entry losses land on live plan rows, so the last
     /// sighting bounds the window; the unobserved tail past retirement
     /// carries no live claimant to lose entries for.
-    last_seen_entries_skipped: usize,
+    last_seen_entries_skipped: BTreeSet<(String, String)>,
     /// False once any merge saw the module row re-keyed to a different
     /// file. Slots carry no key baseline, so only module rows move this.
     key_stable: bool,
 }
 
-/// One observed post-omission pinning: when a merge saw the object
-/// pinned, under which key, and with what content hash.
+/// One observed post-omission pinning: when a merge saw the baseline
+/// file pinned, with its full opened identity.
 #[derive(Debug, Clone)]
 struct PinRejoin {
     ns: u64,
-    key: ObjectKey,
-    sha256: String,
+    timing: PinnedTimingKey,
 }
 
 /// Equality of two names (§8.3): length first, then a same-address
@@ -3418,6 +3472,7 @@ impl CaptureFacts {
             bail!("capture-fact transaction is already active");
         }
         self.staged = Some(self.history.clone());
+        self.staged_omissions = Some(self.pin_omission_windows.clone());
         Ok(())
     }
 
@@ -3426,11 +3481,19 @@ impl CaptureFacts {
             .staged
             .take()
             .ok_or_else(|| anyhow!("capture-fact transaction is not active"))?;
+        self.staged_omissions = None;
         Ok(())
     }
 
     fn rollback_stage(&mut self) {
         self.staged = None;
+        // Windows ride the same transaction as their skips: a failed
+        // attempt's windows vanish with its staged history, and any
+        // rejoin or loss-latch observation its staged merges made is
+        // voided with them. Restore files fresh windows after this.
+        if let Some(saved) = self.staged_omissions.clone() {
+            self.pin_omission_windows = saved;
+        }
     }
 
     fn visible_history(&self) -> &CaptureHistory {
@@ -3522,70 +3585,141 @@ impl CaptureFacts {
     }
 
     /// Observes heals for open omission windows against one merge's
-    /// plan and pins: records the first post-omission pinning per window
-    /// (module rows join by recorded key under any lineage id, since a
-    /// re-pin may mint a fresh id for the same file; slot rows rejoin
-    /// only under their recorded object id, since slots carry no key of
-    /// their own), refreshes the last-seen entry count while the row is
-    /// still planned, and latches any module re-key. Runs at live merges
-    /// and once more at settle, so the final committed state is always
-    /// observed. Not run at initial build (no window can predate the
-    /// first merge) nor at start rollback (restored pins predate any
-    /// window filed by the failed attempt, so they can never rejoin).
+    /// plan and pins: records the first post-omission pinning of each
+    /// baseline identity (file-bound timing match: any pin whose full
+    /// opened identity equals the baseline, under whatever object id a
+    /// remint or rebuild minted — numeric ids are never consulted, so
+    /// id reuse cannot settle a window), refreshes the last-seen entry
+    /// set while the row is still planned, latches any loss-surface
+    /// drift, and latches any module re-key. Runs at live merges,
+    /// projection merges, and once more at settle, so the final
+    /// committed state is always observed. Not run at initial build (no
+    /// window can predate the first merge) nor at start rollback (the
+    /// restored state is previously-swept state, and failed-attempt
+    /// windows are voided by the rollback itself).
     fn observe_pin_rejoins(&mut self, plan: &plan::AttachPlan, pinned: &PinnedObjects) {
         if self.pin_omission_windows.is_empty() {
             return;
         }
         let now = crate::attach::monotonic_ns().unwrap_or(0);
+        // Direct field read (not `visible_history()`): disjoint from the
+        // windows below, so both borrows coexist.
+        let history = self.staged.as_ref().unwrap_or(&self.history);
         for window in &mut self.pin_omission_windows {
             if let Some(module) = plan
                 .modules
                 .iter()
                 .find(|module| module.id == window.provenance.module_id)
             {
-                window.last_seen_entries_skipped = module.skipped.len();
+                let entries_now: BTreeSet<(String, String)> = module
+                    .skipped
+                    .iter()
+                    .map(|skip| (skip.subject.clone(), skip.reason.clone()))
+                    .collect();
+                if entries_now != window.entries_skipped {
+                    window.loss_moved = true;
+                }
+                window.last_seen_entries_skipped = entries_now;
                 if window.provenance.key.is_some_and(|key| module.key != key) {
                     window.key_stable = false;
                 }
             }
-            if window.rejoined.is_some() {
-                continue;
+            // Sticky surfaces are always observable (retirement cannot
+            // withdraw them): any drift from the filing snapshot latches.
+            let skips_now: BTreeMap<DecodedOccurrence, Skipped> = history
+                .skips
+                .iter()
+                .filter(|(occurrence, _)| occurrence.module() == window.provenance.module_id)
+                .map(|(occurrence, skip)| (occurrence.clone(), skip.clone()))
+                .collect();
+            if skips_now != window.history_skips {
+                window.loss_moved = true;
             }
-            let rejoin = match window.provenance.key {
-                Some(key) => pinned
-                    .pinned()
-                    .find(|pin| pin.key == key)
-                    .map(|pin| PinRejoin {
-                        ns: now,
-                        key: pin.key,
-                        sha256: pin.sha256.to_string(),
-                    }),
-                None => pinned
-                    .summary(window.provenance.object)
-                    .map(|pin| PinRejoin {
-                        ns: now,
-                        key: pin.key,
-                        sha256: pin.sha256.to_string(),
-                    }),
-            };
-            if let Some(rejoin) = rejoin {
-                window.rejoined = Some(rejoin);
+            if history.refusals.get(&window.provenance.module_id) != window.refusal.as_ref() {
+                window.loss_moved = true;
+            }
+            if history.lowerings.get(&window.provenance.module_id) != window.lowering.as_ref() {
+                window.loss_moved = true;
+            }
+            match &window.baseline {
+                OmissionBaseline::Unprovable => {}
+                OmissionBaseline::Identity(identity) => {
+                    let (rejoin, diverged) = observe_baseline_identity(pinned, identity, now);
+                    if window.rejoined.is_none() {
+                        window.rejoined = rejoin;
+                    }
+                    window.identity_diverged |= diverged;
+                }
+                OmissionBaseline::DroppedSlot { slot, module } => {
+                    let (rejoin, diverged) = observe_baseline_identity(pinned, slot, now);
+                    if window.rejoined.is_none() {
+                        window.rejoined = rejoin;
+                    }
+                    window.identity_diverged |= diverged;
+                    let (module_rejoin, module_diverged) =
+                        observe_baseline_identity(pinned, module, now);
+                    if window.module_rejoined.is_none() {
+                        window.module_rejoined = module_rejoin;
+                    }
+                    window.identity_diverged |= module_diverged;
+                }
             }
         }
     }
+}
 
-    /// Records one filed pin-omission gap's window: snapshots the
-    /// module's loss surfaces from the committing plan plus the visible
-    /// history. First filing wins per (history key, object, slot): a
-    /// re-filed omission keeps its earliest window (the longest and
-    /// strictest), while a second object sharing the path records
-    /// separately, so their shared history entry settles only when every
-    /// object proves out.
+/// Observes one baseline identity against `pinned`: the full opened
+/// identity of any pin equal to `baseline`, if one is pinned now, plus
+/// whether any pin names the baseline file's maps key with a different
+/// identity (the file diverged mid-window). File-bound: object ids are
+/// never consulted, so a remint or rebuild that mints a fresh id for
+/// the same file still matches, and a different file under a reused id
+/// cannot. Mount ids compare only within their boundary (a resolved id
+/// never equals an unresolvable zero): straddling fails closed.
+fn observe_baseline_identity(
+    pinned: &PinnedObjects,
+    baseline: &PinnedTimingKey,
+    now: u64,
+) -> (Option<PinRejoin>, bool) {
+    let mut rejoin = None;
+    let mut diverged = false;
+    for summary in pinned.pinned() {
+        let Some(timing) = pinned.owned_timing_key(summary.id) else {
+            continue;
+        };
+        if timing == *baseline {
+            if rejoin.is_none() {
+                rejoin = Some(PinRejoin { ns: now, timing });
+            }
+        } else if timing.maps_key() == baseline.maps_key() {
+            diverged = true;
+        }
+    }
+    (rejoin, diverged)
+}
+
+impl CaptureFacts {
+    /// Records one filed pin-omission gap's window: resolves the
+    /// identity baseline and snapshots the module's loss surfaces from
+    /// the committing plan plus the visible history. First filing wins
+    /// per (history key, object, slot): a re-filed omission keeps its
+    /// earliest window (the longest and strictest), while a second
+    /// object sharing the path records separately, so their shared
+    /// history entry settles only when every object proves out.
+    ///
+    /// `pin_baseline` is the same-generation live pin timing the filing
+    /// site holds, if any (S4/S5: the committed pin; dropped-slot: the
+    /// live slot pin): same-generation object lookups are exact, so it
+    /// is used directly. Module windows without one resolve through the
+    /// stable module registry (S1/S2/S3); orphan slots without one are
+    /// unprovable.
     fn record_pin_omission(
         &mut self,
         plan: &plan::AttachPlan,
         provenance: PinGapProvenance,
         skip: &Skipped,
+        pin_baseline: Option<PinnedTimingKey>,
+        dropped_slot: bool,
     ) {
         let history_key = scan_gap_key(skip);
         if self.pin_omission_windows.iter().any(|known| {
@@ -3595,49 +3729,90 @@ impl CaptureFacts {
         }) {
             return;
         }
+        let baseline = if dropped_slot {
+            match (
+                pin_baseline,
+                self.module_keys.get(&provenance.module_id).cloned(),
+            ) {
+                (Some(slot), Some(module)) => OmissionBaseline::DroppedSlot { slot, module },
+                _ => OmissionBaseline::Unprovable,
+            }
+        } else if provenance.slot_index.is_some() {
+            // Orphan slot: only a same-generation live pin proves the
+            // file; the module registry never names slots.
+            match pin_baseline {
+                Some(identity) => OmissionBaseline::Identity(identity),
+                None => OmissionBaseline::Unprovable,
+            }
+        } else if let Some(identity) = pin_baseline {
+            // S4: the committed pin is the freshest pre-omission
+            // observation of the file.
+            OmissionBaseline::Identity(identity)
+        } else {
+            // S1/S2/S3-module: the stable module registry's first-seen
+            // key. Stable ids are bijective with timing keys
+            // (`resolve_module_id` bails on conflict; ids are never
+            // reused for another file), so the lookup cannot name the
+            // wrong file — at worst a stale one, which fails closed
+            // (the rejoin must equal it exactly).
+            match self.module_keys.get(&provenance.module_id).cloned() {
+                Some(identity) => OmissionBaseline::Identity(identity),
+                None => OmissionBaseline::Unprovable,
+            }
+        };
         let history = self.visible_history();
-        let module_entries_skipped = plan
+        let entries_skipped: BTreeSet<(String, String)> = plan
             .modules
             .iter()
             .find(|module| module.id == provenance.module_id)
-            .map(|module| module.skipped.len())
-            .unwrap_or(0);
-        let module_history_skips = history
+            .map(|module| {
+                module
+                    .skipped
+                    .iter()
+                    .map(|skip| (skip.subject.clone(), skip.reason.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let history_skips: BTreeMap<DecodedOccurrence, Skipped> = history
             .skips
-            .keys()
-            .filter(|occurrence| occurrence.module() == provenance.module_id)
-            .count();
-        let module_refused = history.refusals.contains_key(&provenance.module_id);
-        let module_lowered = history.lowerings.contains_key(&provenance.module_id);
+            .iter()
+            .filter(|(occurrence, _)| occurrence.module() == provenance.module_id)
+            .map(|(occurrence, skip)| (occurrence.clone(), skip.clone()))
+            .collect();
+        let refusal = history.refusals.get(&provenance.module_id).cloned();
+        let lowering = history.lowerings.get(&provenance.module_id).cloned();
         self.pin_omission_windows.push(PinOmissionWindow {
             provenance,
             history_key,
-            // A failed clock reads 0; the window endpoints are
-            // informational only (the proof is identity plus loss
-            // counters), so a failed read weakens no verdict.
             omitted_ns: crate::attach::monotonic_ns().unwrap_or(0),
-            module_entries_skipped,
-            last_seen_entries_skipped: module_entries_skipped,
-            key_stable: true,
+            baseline,
+            entries_skipped: entries_skipped.clone(),
+            history_skips,
+            refusal,
+            lowering,
+            loss_moved: false,
+            identity_diverged: false,
             rejoined: None,
-            module_history_skips,
-            module_refused,
-            module_lowered,
+            module_rejoined: None,
+            last_seen_entries_skipped: entries_skipped,
+            key_stable: true,
         });
     }
 
     /// Files one live-candidate omission gap: records its settlement
     /// window and stages the skip. Single filing point for all
     /// live-candidate omission sites, so recording can never drift from
-    /// filing between the module and slot loops.
+    /// filing between the module and slot loops. `pin_baseline` is the
+    /// committed pin timing the Engine site holds (S4/S5).
     fn file_pin_omission_gap(
         &mut self,
         plan: &plan::AttachPlan,
         provenance: PinGapProvenance,
         skip: Skipped,
         gaps: &mut Vec<Skipped>,
+        pin_baseline: Option<PinnedTimingKey>,
     ) {
-        self.record_pin_omission(plan, provenance, &skip);
+        self.record_pin_omission(plan, provenance, &skip, pin_baseline, false);
         gaps.push(skip);
     }
 
@@ -3887,7 +4062,13 @@ impl CaptureFacts {
         let (current, pin_gaps) = discovery_evidence(plan, pinned, counters, prearm, learned);
         for gap in pin_gaps {
             if let Some(provenance) = gap.provenance {
-                self.record_pin_omission(plan, provenance, &gap.skip);
+                self.record_pin_omission(
+                    plan,
+                    provenance,
+                    &gap.skip,
+                    gap.slot_baseline,
+                    gap.dropped_slot,
+                );
             }
             history
                 .losses
@@ -11463,19 +11644,41 @@ pub(crate) struct PinGapProvenance {
 pub(crate) struct PinEvidenceGap {
     pub skip: Skipped,
     pub provenance: Option<PinGapProvenance>,
+    /// The dropped-slot arm only: the live slot pin's full opened
+    /// identity at filing (the filing filter proves the pin present;
+    /// `None` for an unhashed pin, whose gap stays a skip). Every other
+    /// arm leaves this `None` and resolves baselines at recording.
+    pub slot_baseline: Option<PinnedTimingKey>,
+    /// True only for the dropped-slot context subtype (hg F2): the gap
+    /// needs the publisher module's baseline in addition to the slot's.
+    pub dropped_slot: bool,
 }
 
 /// Pin-omission filing sites. Every site files
 /// [`PLANNED_OBJECT_WITHOUT_PIN_SUBJECT`] into history losses and records
 /// a [`PinOmissionWindow`]; every window settles at capture end
-/// ([`Engine::settle_healed_pin_omissions`]) or stands as a skip:
-/// - initial plan build: `discovery_evidence` pin gaps (row planned before
-///   its first pin lands);
-/// - `merge_current` projection merges: same, per merge;
-/// - start-publication rollback restore: same;
-/// - `live_candidate` module omission: committed row dropped from the
-///   candidate while pinless with a live owner;
-/// - `live_candidate` slot omission: orphan pinless slot of a kept module.
+/// ([`Engine::settle_healed_pin_omissions`]) or stands as a skip.
+/// Each site's baseline (the pre-omission identity the rejoin must
+/// equal like-for-like; no baseline means the skip stands permanently):
+/// - initial plan build (S2): `discovery_evidence` pin gaps (row planned
+///   before its first pin lands); module rows resolve the just-bound
+///   module registry, orphan slots are unprovable;
+/// - `merge_current` projection merges (S1): same, per merge; module
+///   rows resolve the stable module registry, orphan slots are
+///   unprovable;
+/// - start-publication rollback restore (S3): same; module rows resolve
+///   the pre-attempt module registry, orphan slots are unprovable;
+/// - `live_candidate` module omission (S4): committed row dropped from
+///   the candidate while pinless with a live owner; baseline is the
+///   committed pin the candidate replaces;
+/// - `live_candidate` slot omission (S5): orphan pinless slot of a kept
+///   module; baseline is the committed slot pin. Currently unreachable
+///   (extend retains every committed slot, so the absence check never
+///   passes); kept defensive and tested directly via
+///   `file_live_slot_omissions`;
+/// - dropped-slot context (in `discovery_evidence`, hg F2): a
+///   pin-bearing slot dropped with its module; baseline is the slot's
+///   live pin at filing plus the publisher module's registry key.
 ///
 /// A pin still missing at the last merge never heals, so its gap stands.
 /// The manifest-fallback subject is a sibling class (manifest replacement
@@ -11497,9 +11700,15 @@ fn discovery_evidence(
                 ),
             },
             provenance: Some(provenance),
+            slot_baseline: None,
+            dropped_slot: false,
         }
     }
-    fn dropped_slot_gap(provenance: PinGapProvenance, path: &str) -> PinEvidenceGap {
+    fn dropped_slot_gap(
+        provenance: PinGapProvenance,
+        slot_baseline: Option<PinnedTimingKey>,
+        path: &str,
+    ) -> PinEvidenceGap {
         PinEvidenceGap {
             skip: Skipped {
                 subject: PLANNED_OBJECT_WITHOUT_PIN_SUBJECT.into(),
@@ -11509,6 +11718,8 @@ fn discovery_evidence(
                 ),
             },
             provenance: Some(provenance),
+            slot_baseline,
+            dropped_slot: true,
         }
     }
     fn missing_replacement_gap(fallback: &ManifestFallback) -> PinEvidenceGap {
@@ -11521,6 +11732,8 @@ fn discovery_evidence(
                 ),
             },
             provenance: None,
+            slot_baseline: None,
+            dropped_slot: false,
         }
     }
     let summary_of = |id, path: &str| {
@@ -11605,9 +11818,9 @@ fn discovery_evidence(
                 // (rendered above into a row that now vanishes) file
                 // one context gap each, first occurrence wins on
                 // shared objects; pinless ones already filed in the
-                // objects loop. A dropped slot heals exactly when its
-                // module heals (the slot was never the problem), so it
-                // carries the module's provenance under its own reason.
+                // objects loop. Each dropped slot carries its own slot
+                // index, object, path and live-pin baseline: module
+                // healing alone never settles a slot-object skip.
                 let module_provenance = PinGapProvenance {
                     module_id: m.id,
                     object: m.object,
@@ -11624,7 +11837,17 @@ fn discovery_evidence(
                         continue;
                     }
                     gapped.push(s.object);
-                    gaps.push(dropped_slot_gap(module_provenance.clone(), &s.object_path));
+                    gaps.push(dropped_slot_gap(
+                        PinGapProvenance {
+                            module_id: m.id,
+                            object: s.object,
+                            key: None,
+                            slot_index: Some(s.index),
+                            path: s.object_path.clone(),
+                        },
+                        pinned.owned_timing_key(s.object),
+                        &s.object_path,
+                    ));
                 }
                 gaps.push(missing_pin_gap(module_provenance, &m.path));
                 None
@@ -13065,9 +13288,13 @@ fn rebuild_discovered(discovered: &mut Engine) -> Result<()> {
     );
     for gap in pin_gaps {
         if let Some(provenance) = gap.provenance {
-            discovered
-                .capture_facts
-                .record_pin_omission(&plan, provenance, &gap.skip);
+            discovered.capture_facts.record_pin_omission(
+                &plan,
+                provenance,
+                &gap.skip,
+                gap.slot_baseline,
+                gap.dropped_slot,
+            );
         }
         discovered
             .capture_facts
@@ -20434,8 +20661,13 @@ impl Engine {
             self.discovery = discovery;
             for gap in pin_gaps {
                 if let Some(provenance) = gap.provenance {
-                    self.capture_facts
-                        .record_pin_omission(&self.plan, provenance, &gap.skip);
+                    self.capture_facts.record_pin_omission(
+                        &self.plan,
+                        provenance,
+                        &gap.skip,
+                        gap.slot_baseline,
+                        gap.dropped_slot,
+                    );
                 }
                 self.capture_facts
                     .visible_history_mut()
@@ -20531,6 +20763,80 @@ impl Engine {
             retired,
             pre_carriers,
         )
+    }
+
+    /// Files orphan-slot omission gaps (S5) for committed active slots
+    /// the candidate dropped while pinless, published by a kept module
+    /// with a live owner. Currently unreachable through
+    /// `live_candidate_with_pending`: extend retains every committed
+    /// slot (retiring at most), so a committed active index is always
+    /// present in the candidate plan. Kept defensive with the
+    /// committed-pin baseline so a future extend change that drops
+    /// slots files sound windows; tested directly, since unreachable
+    /// sites admit no production-path driver.
+    fn file_live_slot_omissions(
+        &mut self,
+        candidate_plan: &plan::AttachPlan,
+        candidate_pins: &PinnedObjects,
+        exited_views: &BTreeSet<ProcessViewId>,
+        omission_gaps: &mut Vec<Skipped>,
+    ) {
+        for slot in self
+            .plan
+            .slots
+            .iter()
+            .filter(|slot| self.plan.is_active(slot.index))
+        {
+            if candidate_plan
+                .slots
+                .iter()
+                .any(|kept| kept.index == slot.index)
+            {
+                continue;
+            }
+            if candidate_pins.summary(slot.object).is_some() {
+                continue;
+            }
+            let publisher = slot
+                .module_ids
+                .iter()
+                .find_map(|id| candidate_plan.modules.iter().find(|kept| kept.id == *id));
+            let Some(publisher) = publisher else {
+                continue;
+            };
+            if !omitted_key_has_live_owner(
+                &self.views,
+                candidate_pins,
+                exited_views,
+                &publisher.key,
+            ) {
+                continue;
+            }
+            let skip = Skipped {
+                subject: PLANNED_OBJECT_WITHOUT_PIN_SUBJECT.into(),
+                reason: format!(
+                    "planned object '{}' lost its comparable pin before evidence rendered; its calls are unattributed",
+                    crate::render::escape_controls(&slot.object_path),
+                ),
+            };
+            let provenance = PinGapProvenance {
+                module_id: publisher.id,
+                object: slot.object,
+                key: None,
+                slot_index: Some(slot.index),
+                path: slot.object_path.clone(),
+            };
+            // The candidate is pinless for this slot (checked above);
+            // the committed slot pin it replaces is the baseline.
+            let baseline = self.pinned.owned_timing_key(slot.object);
+            self.capture_facts.file_pin_omission_gap(
+                &self.plan,
+                provenance,
+                skip,
+                omission_gaps,
+                baseline,
+            );
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -20996,60 +21302,19 @@ impl Engine {
                 slot_index: None,
                 path: module.path.clone(),
             };
+            // The candidate is pinless for this row (checked above); the
+            // committed pin it replaces is the baseline, when the
+            // committed generation still holds one.
+            let baseline = self.pinned.owned_timing_key(module.object);
             self.capture_facts.file_pin_omission_gap(
                 &self.plan,
                 provenance,
                 skip,
                 &mut omission_gaps,
+                baseline,
             );
         }
-        for slot in self
-            .plan
-            .slots
-            .iter()
-            .filter(|slot| self.plan.is_active(slot.index))
-        {
-            if candidate_plan
-                .slots
-                .iter()
-                .any(|kept| kept.index == slot.index)
-            {
-                continue;
-            }
-            if pinned.summary(slot.object).is_some() {
-                continue;
-            }
-            let publisher = slot
-                .module_ids
-                .iter()
-                .find_map(|id| candidate_plan.modules.iter().find(|kept| kept.id == *id));
-            let Some(publisher) = publisher else {
-                continue;
-            };
-            if !omitted_key_has_live_owner(&self.views, &pinned, &exited_views, &publisher.key) {
-                continue;
-            }
-            let skip = Skipped {
-                subject: PLANNED_OBJECT_WITHOUT_PIN_SUBJECT.into(),
-                reason: format!(
-                    "planned object '{}' lost its comparable pin before evidence rendered; its calls are unattributed",
-                    crate::render::escape_controls(&slot.object_path),
-                ),
-            };
-            let provenance = PinGapProvenance {
-                module_id: publisher.id,
-                object: slot.object,
-                key: None,
-                slot_index: Some(slot.index),
-                path: slot.object_path.clone(),
-            };
-            self.capture_facts.file_pin_omission_gap(
-                &self.plan,
-                provenance,
-                skip,
-                &mut omission_gaps,
-            );
-        }
+        self.file_live_slot_omissions(&candidate_plan, &pinned, &exited_views, &mut omission_gaps);
         for gap in omission_gaps {
             self.capture_facts
                 .history
@@ -32049,68 +32314,110 @@ impl Engine {
     /// The typed healing proof for one omission window, from merge
     /// observations only (no end-state plan rows: retired rows leave the
     /// live plan). The window proves healed when a merge observed the
-    /// object re-pinned after the omission with the same identity
-    /// (recorded key, hashed content), that identity never wavered
-    /// (stable row key, clean continuity sets), and no per-module loss
-    /// surface moved (last-seen entries plus the sticky history
-    /// surfaces). `None` keeps the skip.
+    /// baseline file re-pinned after the omission with exactly the same
+    /// full opened identity (like-for-like timing key: maps key,
+    /// held-fd identity, content digest), that identity never wavered
+    /// (stable row key, no same-key divergence, clean continuity sets),
+    /// and no per-module loss surface moved (mid-window latch plus
+    /// last-seen entries and the sticky history surfaces). `None` keeps
+    /// the skip.
     fn pin_omission_proof(
         &self,
         window: &PinOmissionWindow,
         settled_ns: u64,
     ) -> Option<render::PinOmissionNote> {
-        let rejoin = window.rejoined.as_ref()?;
-        if rejoin.sha256.is_empty() {
-            return None;
-        }
+        // The rejoin must equal the baseline exactly: a same-key file
+        // with changed bytes (or a touch, which moves ctime) never
+        // proves the same object. Dropped-slot windows need both files.
+        let (rejoin, rejoined_ns) = match (&window.baseline, &window.rejoined) {
+            (OmissionBaseline::Identity(identity), Some(rejoin)) if rejoin.timing == *identity => {
+                (rejoin, rejoin.ns)
+            }
+            (OmissionBaseline::DroppedSlot { slot, module }, Some(rejoin))
+                if rejoin.timing == *slot =>
+            {
+                let module_rejoin = window.module_rejoined.as_ref()?;
+                if module_rejoin.timing != *module {
+                    return None;
+                }
+                (rejoin, rejoin.ns.max(module_rejoin.ns))
+            }
+            _ => return None,
+        };
         if !window.key_stable {
             return None;
         }
-        let key = window.provenance.key.unwrap_or(rejoin.key);
-        if self.pinned.rejects(key)
-            || self.pinned.supersedes(key)
-            || self.pinned.key_is_ambiguous(key)
-        {
+        if window.loss_moved {
             return None;
         }
-        if window.last_seen_entries_skipped != window.module_entries_skipped {
+        if window.identity_diverged {
+            return None;
+        }
+        // Continuity on every baseline file: an identity the pins
+        // registry refused, superseded or left ambiguous cannot prove
+        // sameness.
+        let mut baseline_keys = vec![rejoin.timing.maps_key()];
+        if let OmissionBaseline::DroppedSlot { module, .. } = &window.baseline {
+            baseline_keys.push(module.maps_key());
+        }
+        for key in baseline_keys {
+            if self.pinned.rejects(key)
+                || self.pinned.supersedes(key)
+                || self.pinned.key_is_ambiguous(key)
+            {
+                return None;
+            }
+        }
+        if window.last_seen_entries_skipped != window.entries_skipped {
             return None;
         }
         let history = self.capture_facts.visible_history();
-        let skips_now = history
+        let skips_now: BTreeMap<DecodedOccurrence, Skipped> = history
             .skips
-            .keys()
-            .filter(|occurrence| occurrence.module() == window.provenance.module_id)
-            .count();
-        if skips_now != window.module_history_skips {
+            .iter()
+            .filter(|(occurrence, _)| occurrence.module() == window.provenance.module_id)
+            .map(|(occurrence, skip)| (occurrence.clone(), skip.clone()))
+            .collect();
+        if skips_now != window.history_skips {
             return None;
         }
-        let refused_now = history.refusals.contains_key(&window.provenance.module_id);
-        if refused_now != window.module_refused {
+        let refused_now = history.refusals.get(&window.provenance.module_id).cloned();
+        if refused_now != window.refusal {
             return None;
         }
-        let lowered_now = history.lowerings.contains_key(&window.provenance.module_id);
-        if lowered_now != window.module_lowered {
+        let lowered_now = history.lowerings.get(&window.provenance.module_id).cloned();
+        if lowered_now != window.lowering {
+            return None;
+        }
+        // A failed clock reads 0; the note's stamps must be present and
+        // ordered, else the capture oracle would reject the document.
+        if window.omitted_ns == 0 || rejoined_ns == 0 || settled_ns == 0 {
+            return None;
+        }
+        if !(window.omitted_ns <= rejoined_ns && rejoined_ns <= settled_ns) {
             return None;
         }
         Some(render::PinOmissionNote {
             kind: render::PIN_OMISSION_NOTE_KIND,
             path: window.provenance.path.clone(),
-            dev: (rejoin.key.device.major, rejoin.key.device.minor),
-            ino: rejoin.key.inode,
-            sha256: rejoin.sha256.clone(),
+            dev: (
+                rejoin.timing.maps_key().device.major,
+                rejoin.timing.maps_key().device.minor,
+            ),
+            ino: rejoin.timing.maps_key().inode,
+            sha256: rejoin.timing.sha256().to_string(),
             omitted_ns: window.omitted_ns,
-            rejoined_ns: rejoin.ns,
+            rejoined_ns,
             settled_ns,
-            duration_ns: rejoin.ns.saturating_sub(window.omitted_ns),
-            module_entries_skipped_at_omission: window.module_entries_skipped,
-            module_entries_skipped_at_settle: window.last_seen_entries_skipped,
-            module_history_skips_at_omission: window.module_history_skips,
-            module_history_skips_at_settle: skips_now,
-            module_refused_at_omission: window.module_refused,
-            module_refused_at_settle: refused_now,
-            module_lowered_at_omission: window.module_lowered,
-            module_lowered_at_settle: lowered_now,
+            duration_ns: rejoined_ns.saturating_sub(window.omitted_ns),
+            module_entries_skipped_at_omission: window.entries_skipped.len(),
+            module_entries_skipped_at_settle: window.last_seen_entries_skipped.len(),
+            module_history_skips_at_omission: window.history_skips.len(),
+            module_history_skips_at_settle: skips_now.len(),
+            module_refused_at_omission: window.refusal.is_some(),
+            module_refused_at_settle: refused_now.is_some(),
+            module_lowered_at_omission: window.lowering.is_some(),
+            module_lowered_at_settle: lowered_now.is_some(),
         })
     }
 

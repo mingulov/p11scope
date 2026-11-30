@@ -1133,6 +1133,18 @@ pub(crate) struct PinnedTimingKey {
     sha256: String,
 }
 
+impl PinnedTimingKey {
+    /// The maps key half, for key-indexed latches over a full identity.
+    pub(crate) fn maps_key(&self) -> ObjectKey {
+        object_key(self.mapping)
+    }
+
+    /// The whole-file digest half, for evidence notes over a full identity.
+    pub(crate) fn sha256(&self) -> &str {
+        &self.sha256
+    }
+}
+
 /// `ovl_statfs` reports the underlying filesystem's numbers but overrides
 /// `f_type` with the overlay's own magic, so this answers "was this file
 /// reached *through* an overlay mount", which is the question, and not "what

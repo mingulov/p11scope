@@ -7814,13 +7814,23 @@ pub(crate) mod tests {
             metrics["evidence"]["attach_backend"],
             profile["evidence"]["attach_backend"]
         );
-        for field in [
-            "interface_selection",
-            "attach_mechanisms",
-            "pid_descendant_gaps",
-            "multi_rebuild_gaps",
-        ] {
+        // v0.7.2 metrics disclosure (controller ruling, option B):
+        // only selection state stays profile-only; the gap and
+        // learned counts ride the metrics evidence too.
+        for field in ["interface_selection", "attach_mechanisms"] {
             assert!(metrics["evidence"].get(field).is_none(), "{field}");
+        }
+        for field in [
+            "pid_descendant_gaps",
+            "pid_descendant_gaps_admitted",
+            "member_stop_attached",
+            "member_stop_unattached",
+            "multi_rebuild_gaps",
+            "learned_staged_files",
+            "learned_event_loss",
+            "learned_cap_skipped",
+        ] {
+            assert_eq!(metrics["evidence"][field], 0, "{field}");
         }
     }
 

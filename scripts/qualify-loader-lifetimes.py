@@ -716,7 +716,7 @@ def check_profile_report(report, *, pin, expected, cell):
 def parse_trace(text):
     """Strictly parse a Detailed trace; unknown lines are errors."""
     rows, counts, evidence, errors = [], [], [], []
-    for line in text.splitlines():
+    for lineno, line in enumerate(text.splitlines(), 1):
         match = TRACE_ROW.fullmatch(line)
         if match:
             row = match.groupdict()
@@ -750,7 +750,9 @@ def parse_trace(text):
         elif _is_trace_tail_line(line):
             continue
         else:
-            errors.append(f"unexpected trace record: {line[:160]}")
+            errors.append(
+                f"unexpected trace record at line {lineno}: "
+                f"{len(line)} bytes")
     if len(counts) != 1 or len(evidence) != 1:
         errors.append("expected exactly one terminal count and evidence record")
     return rows, counts, evidence, errors

@@ -18,18 +18,23 @@ NON_EVENT_PREFIXES = ("CAPTURE ", "TRUNCATED ", "COUNT_EVIDENCE ", "EVIDENCE ", 
 
 
 def check(lines):
+    # Failure messages carry typed counts and indices only, never trace
+    # line text: an unexpected line must not reach stdio even in full.
     events = [line for line in lines if line and not line.startswith(NON_EVENT_PREFIXES)]
-    assert any(line.startswith("CAPTURE ") for line in lines), lines
-    assert len(events) <= 1, events
+    assert any(line.startswith("CAPTURE ") for line in lines), \
+        f"no CAPTURE header in {len(lines)} lines"
+    assert len(events) <= 1, f"{len(events)} event lines, want at most 1"
     # src/trace.rs truncation_line cites the explicit cap.
-    assert sum(line == "TRUNCATED at 1 events (--max-events 1)" for line in lines) == 1, lines
+    truncated = sum(line == "TRUNCATED at 1 events (--max-events 1)" for line in lines)
+    assert truncated == 1, f"{truncated} truncation lines, want 1"
     evidence = [index for index, line in enumerate(lines) if line.startswith("EVIDENCE ")]
     assert len(evidence) == 1, evidence
     counts = [index for index, line in enumerate(lines) if line.startswith("COUNT_EVIDENCE ")]
     assert len(counts) == 1, f"expected one COUNT_EVIDENCE record, got {len(counts)}"
     assert counts[0] + 1 == evidence[0], "COUNT_EVIDENCE must immediately precede EVIDENCE"
     json.loads(lines[counts[0]].removeprefix("COUNT_EVIDENCE "))
-    assert json.loads(lines[evidence[0]].removeprefix("EVIDENCE "))["trace_truncated"] is True, lines[evidence[0]]
+    truncated_flag = json.loads(lines[evidence[0]].removeprefix("EVIDENCE "))["trace_truncated"]
+    assert truncated_flag is True, f"EVIDENCE trace_truncated is {truncated_flag!r}, want True"
 
 
 def self_test():

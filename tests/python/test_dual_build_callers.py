@@ -1003,8 +1003,14 @@ raise SystemExit({checker_status})
             (self.repo / "scripts/check-capture-evidence.py").write_text(wrapper, encoding="utf-8")
 
     def assert_first_lane_failed(self, result, status=1):
+        # Fix8: no capture-derived text is printed on a failure, ever. The
+        # checker failure surfaces only as the constant summary line; the
+        # validator diagnostic ("discovery skips: ...") must be absent.
         self.assertEqual(result.returncode, status, result.stderr)
-        self.assertIn("discovery skips: want 0, got", result.stderr)
+        self.assertIn(
+            "privacy canary failed: 1 hits in 1 files; diagnostics withheld",
+            result.stderr)
+        self.assertNotIn("discovery skips: want 0, got", result.stderr)
         self.assertNotIn("=== discover", result.stdout)
         self.assertNotIn("manifest corroborated against the scan", result.stdout)
         self.assertNotIn("ALL OK", result.stdout)

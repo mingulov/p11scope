@@ -24,12 +24,17 @@
  * every child and exits 0. With no writer at all the opens hang and
  * the harness timeout fails loud; the barrier takes precedence over
  * MT_MIXED_HOLD when both are set.
+ * MT_FORK_SABOTAGE_SKIP_BARRIER=1 is test-only sabotage: child zero
+ * skips the barrier drain and exits 0 right after reporting counts,
+ * so the early-exit refusal is testable for a clean-looking exit.
+ * Production never sets it.
  */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/prctl.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 
@@ -97,9 +102,17 @@ static int mf_barrier_eof(int bfd, int timeout_ms)
 
 static int mf_barrier_open(const char *path)
 {
+    struct stat st;
     int bfd = open(path, O_RDONLY);
     if (bfd < 0) {
         fprintf(stderr, "mt_fork: barrier open %s failed: %s\n", path, strerror(errno));
+        return -1;
+    }
+    /* A regular file reads EOF at once and would silently skip the
+     * hold; only a fifo (or pipe) blocks to the harness release. */
+    if (fstat(bfd, &st) != 0 || !S_ISFIFO(st.st_mode)) {
+        fprintf(stderr, "mt_fork: barrier %s is not a fifo\n", path);
+        close(bfd);
         return -1;
     }
     return bfd;
@@ -251,6 +264,11 @@ int main(int argc, char **argv)
                  * The barrier instead holds every child past LEDGER until
                  * the harness closes its fifo writer. */
                 if (bar_fd >= 0) {
+                    const char *sabotage = getenv("MT_FORK_SABOTAGE_SKIP_BARRIER");
+                    if (p == 0 && sabotage && !strcmp(sabotage, "1")) {
+                        close(bar_fd);
+                        _exit(0);
+                    }
                     mf_child_barrier(bar_fd);
                     _exit(0);
                 }

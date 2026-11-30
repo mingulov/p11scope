@@ -123,6 +123,11 @@ pub(crate) struct RefreshQueue {
     /// from absence. Never in release bytes; recording cannot fail.
     #[cfg(test)]
     refresh_ledger: Vec<RefreshLedgerEntry>,
+    /// Test-only provenance for the next `complete` call: set only by
+    /// the repeated-drop escalation immediately before it completes,
+    /// consumed by that call. Never in release bytes.
+    #[cfg(test)]
+    next_complete_escalated: bool,
 }
 
 /// Test-only kind of one queue membership event. Never in release bytes.
@@ -135,8 +140,14 @@ pub(crate) enum RefreshEventKind {
     Admitted,
     /// Consumed re-queue of a queued pid: fresh serial, same work.
     Renewed,
-    /// Dropped by `complete`: the pass serviced this generation.
+    /// Dropped by `complete` after a genuinely serviced pass: the
+    /// pass serviced this generation. Only this kind proves service.
     Completed,
+    /// Dropped by `complete` under the repeated-drop escalation
+    /// (`complete_serviced_after_repeated_drops`): the inventory
+    /// transaction failed and the request was shed so a poisoned tick
+    /// stops blocking later discovery. Removal, never service.
+    CompletedEscalated,
     /// Dropped without service, with the cause.
     Removed,
 }
@@ -159,7 +170,8 @@ pub(crate) struct RefreshLedgerEntry {
     pub(crate) ordinal: usize,
     pub(crate) pid: u32,
     /// Current serial: the fresh serial (Admitted), the new serial
-    /// (Renewed), or the dropped serial (Completed/Removed).
+    /// (Renewed), or the dropped serial
+    /// (Completed/CompletedEscalated/Removed).
     pub(crate) serial: u64,
     /// Renewed only: the superseded serial.
     pub(crate) prev_serial: Option<u64>,
@@ -180,7 +192,19 @@ impl RefreshQueue {
             relief_allowance: RELIEF_SCAN_PER_PASS,
             #[cfg(test)]
             refresh_ledger: Vec::new(),
+            #[cfg(test)]
+            next_complete_escalated: false,
         }
+    }
+
+    /// Test-only provenance mark: the next `complete` call sheds its
+    /// entries under the repeated-drop escalation, so their records
+    /// must read `CompletedEscalated`, never `Completed`. Called only
+    /// by `complete_serviced_after_repeated_drops`, immediately
+    /// before it completes. Never in release bytes.
+    #[cfg(test)]
+    pub(crate) fn mark_next_complete_escalated_for_test(&mut self) {
+        self.next_complete_escalated = true;
     }
 
     /// Test-only event ledger: every queue membership change in
@@ -478,6 +502,8 @@ impl RefreshQueue {
     pub(crate) fn complete(&mut self, serviced: &BTreeMap<u32, u64>, failed: &BTreeSet<u32>) {
         #[cfg(test)]
         let mut completed = Vec::new();
+        #[cfg(test)]
+        let escalated = std::mem::replace(&mut self.next_complete_escalated, false);
         self.queue.retain(|pid, request| {
             let keep = failed.contains(pid) || serviced.get(pid) != Some(&request.serial);
             #[cfg(test)]
@@ -488,7 +514,12 @@ impl RefreshQueue {
         });
         #[cfg(test)]
         for (pid, serial) in completed {
-            self.record_refresh_event(pid, serial, None, 0, RefreshEventKind::Completed, None);
+            let kind = if escalated {
+                RefreshEventKind::CompletedEscalated
+            } else {
+                RefreshEventKind::Completed
+            };
+            self.record_refresh_event(pid, serial, None, 0, kind, None);
         }
     }
 

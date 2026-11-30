@@ -18295,6 +18295,11 @@ impl Engine {
         failed: &BTreeSet<u32>,
     ) {
         if self.consecutive_dropped_passes > DROPPED_PASS_RETAIN_LIMIT {
+            // Test-only provenance: this completion sheds requests
+            // whose inventory transaction failed, so the ledger must
+            // not mistake it for service.
+            #[cfg(test)]
+            self.refresh_queue.mark_next_complete_escalated_for_test();
             self.complete_refresh_requests(serviced, failed);
         }
     }

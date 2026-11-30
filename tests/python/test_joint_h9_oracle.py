@@ -579,11 +579,16 @@ class SnapshotTwins(unittest.TestCase):
                                           "completions": 0}
                 row["inferred_size"] = {"status": "unknown", "detail": None,
                                         "completions": 0}
+            if version >= 9:
+                for row in snapshot["unknown_key_operations"]:
+                    row["mechanisms"] = []
             return snapshot
 
         with self.subTest("v9 unknown-row shape validates"):
             snapshot = promoted(9)
-            snapshot["unknown_key_operations"] = [dict(nested_row)]
+            row = dict(nested_row)
+            row["mechanisms"] = []
+            snapshot["unknown_key_operations"] = [row]
             snapshot["budgets"]["unknown_rows"]["occupied"] = 1
             oracle.validate_snapshot(snapshot)
         with self.subTest("v9 model-gap shape validates"):
@@ -593,11 +598,26 @@ class SnapshotTwins(unittest.TestCase):
         with self.subTest("v9 mechanisms breakdown validates"):
             snapshot = promoted(9)
             row = dict(nested_row)
+            row["completed"] = 3
             row["mechanisms"] = [{"mechanism": 1, "terminals": 2},
                                  {"mechanism": 9, "terminals": 1}]
             snapshot["unknown_key_operations"] = [row]
             snapshot["budgets"]["unknown_rows"]["occupied"] = 1
             oracle.validate_snapshot(snapshot)
+        with self.subTest("v9 unknown row without mechanisms refused"):
+            snapshot = promoted(9)
+            snapshot["unknown_key_operations"] = [dict(nested_row)]
+            snapshot["budgets"]["unknown_rows"]["occupied"] = 1
+            with self.assertRaises(oracle.LedgerError):
+                oracle.validate_snapshot(snapshot)
+        with self.subTest("v9 mechanisms over row terminals refused"):
+            snapshot = promoted(9)
+            row = dict(nested_row)
+            row["mechanisms"] = [{"mechanism": 1, "terminals": 99}]
+            snapshot["unknown_key_operations"] = [row]
+            snapshot["budgets"]["unknown_rows"]["occupied"] = 1
+            with self.assertRaises(oracle.LedgerError):
+                oracle.validate_snapshot(snapshot)
         with self.subTest("v9 mechanisms breakdown shape refused"):
             bad_breakdowns = (
                 [{"mechanism": 1}],
@@ -1895,6 +1915,9 @@ class StreamTwins(unittest.TestCase):
                                           "completions": 0}
                 row["inferred_size"] = {"status": "unknown", "detail": None,
                                         "completions": 0}
+            if version >= 9:
+                for row in snapshot["unknown_key_operations"]:
+                    row["mechanisms"] = []
             return snapshot
 
         version_only = promoted(9)

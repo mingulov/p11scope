@@ -729,14 +729,19 @@ def _check_key_row(row, where, roles=ROLES, labels=LABELS, version=1):
             row["metadata_at_use"])
 
 
-def _check_unknown_mechanisms(value, where):
+def _check_unknown_mechanisms(row, where):
     """v9 unknown-row mechanism breakdown: the producer's exact shape.
 
     One {mechanism, terminals} entry per observed mechanism id
     (src/key_operation_projection.rs UNKNOWN_MECH_ROW_KEYS): numeric
     ids, positive terminal counts, sorted by id with no duplicates
-    and no name key, within the per-row budget.
+    and no name key, within the per-row budget. Terminals never exceed
+    the row's terminal outcomes: the producer mints each mechanism
+    terminal alongside one completed/failed/cancelled/unknown bump and
+    only ever decrements active (src/semantics_key_use.rs unknown_add
+    and absorb_bucket).
     """
+    value = row["mechanisms"]
     _require(type(value) is list, f"{where}: mechanisms must be an array")
     _require(len(value) <= MAX_UNKNOWN_MECHANISMS,
              f"{where}: mechanisms past the {MAX_UNKNOWN_MECHANISMS}-id budget")
@@ -753,15 +758,23 @@ def _check_unknown_mechanisms(value, where):
     _require(ids == sorted(ids), f"{where}: mechanisms out of id order")
     _require(len(set(ids)) == len(ids),
              f"{where}: duplicate mechanism id")
+    bound = sum(row[name] for name in ("completed", "failed",
+                                       "cancelled", "unknown"))
+    total = sum(entry["terminals"] for entry in value)
+    _require(total <= bound,
+             f"{where}: mechanisms claim {total} terminals over "
+             f"{bound} row terminals")
 
 
 def _check_unknown_row(row, where, version=1):
     _require(type(row) is dict, f"{where}: unknown row must be an object")
-    # v9 rows may carry the mechanisms breakdown (by-number terminal
-    # counts); the key is optional here so hand-built v9 fixtures
-    # without it still compare, and refused below v9 by exact keys.
+    # v9 rows carry the mechanisms breakdown (by-number terminal
+    # counts): the schema requires all nine keys on every v9 unknown
+    # row (docs/schema/inventory-v1-object-observations-v9.schema.json
+    # unknown_row), matching the producer's UNKNOWN_ROW_KEYS_V9. The
+    # key may be an empty array, never absent; refused below v9.
     expected = {"category", "reason", "unit"} | set(UNKNOWN_COUNTERS)
-    if version >= 9 and "mechanisms" in row:
+    if version >= 9:
         expected |= {"mechanisms"}
     _keys(row, expected)
     _require(row["category"] in CATEGORIES,
@@ -778,7 +791,7 @@ def _check_unknown_row(row, where, version=1):
              f" category {row['category']}")
     _check_counters(row, UNKNOWN_COUNTERS, where)
     if "mechanisms" in row:
-        _check_unknown_mechanisms(row["mechanisms"], where)
+        _check_unknown_mechanisms(row, where)
     return (row["category"], row["reason"])
 
 

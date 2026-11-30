@@ -893,11 +893,16 @@ class PairedPathTwins(unittest.TestCase):
                                           "completions": 0}
                 row["inferred_size"] = {"status": "unknown", "detail": None,
                                         "completions": 0}
+            if version >= 9:
+                for row in snapshot["unknown_key_operations"]:
+                    row["mechanisms"] = []
             return snapshot
 
         with self.subTest("v9 unknown-row shape validates"):
             snapshot = promoted(9)
-            snapshot["unknown_key_operations"].append(dict(nested_row))
+            row = dict(nested_row)
+            row["mechanisms"] = []
+            snapshot["unknown_key_operations"].append(row)
             snapshot["unknown_key_operations"].sort(
                 key=lambda row: (row["category"], row["reason"]))
             snapshot["budgets"]["unknown_rows"]["occupied"] = len(
@@ -910,6 +915,7 @@ class PairedPathTwins(unittest.TestCase):
         with self.subTest("v9 mechanisms breakdown validates"):
             snapshot = promoted(9)
             row = dict(nested_row)
+            row["completed"] = 3
             row["mechanisms"] = [{"mechanism": 1, "terminals": 2},
                                  {"mechanism": 9, "terminals": 1}]
             snapshot["unknown_key_operations"].append(row)
@@ -918,6 +924,26 @@ class PairedPathTwins(unittest.TestCase):
             snapshot["budgets"]["unknown_rows"]["occupied"] = len(
                 snapshot["unknown_key_operations"])
             oracle.validate_snapshot(snapshot, "joint")
+        with self.subTest("v9 unknown row without mechanisms refused"):
+            snapshot = promoted(9)
+            snapshot["unknown_key_operations"].append(dict(nested_row))
+            snapshot["unknown_key_operations"].sort(
+                key=lambda row: (row["category"], row["reason"]))
+            snapshot["budgets"]["unknown_rows"]["occupied"] = len(
+                snapshot["unknown_key_operations"])
+            with self.assertRaises(oracle.LedgerError):
+                oracle.validate_snapshot(snapshot, "joint")
+        with self.subTest("v9 mechanisms over row terminals refused"):
+            snapshot = promoted(9)
+            row = dict(nested_row)
+            row["mechanisms"] = [{"mechanism": 1, "terminals": 99}]
+            snapshot["unknown_key_operations"].append(row)
+            snapshot["unknown_key_operations"].sort(
+                key=lambda row: (row["category"], row["reason"]))
+            snapshot["budgets"]["unknown_rows"]["occupied"] = len(
+                snapshot["unknown_key_operations"])
+            with self.assertRaises(oracle.LedgerError):
+                oracle.validate_snapshot(snapshot, "joint")
         with self.subTest("v9 mechanisms breakdown shape refused"):
             bad_breakdowns = (
                 [{"mechanism": 1}],
@@ -1689,6 +1715,9 @@ class AsyncStreamTwins(unittest.TestCase):
                                           "completions": 0}
                 row["inferred_size"] = {"status": "unknown", "detail": None,
                                         "completions": 0}
+            if version >= 9:
+                for row in snapshot["unknown_key_operations"]:
+                    row["mechanisms"] = []
             return snapshot
 
         version_only = promoted(9)

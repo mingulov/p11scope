@@ -1323,19 +1323,13 @@ impl SegmentPolicy {
         }
     }
 
-    /// The confirmation policy when the fd census fails: serial
-    /// single-pid segments that keep the overlay witness. Unknown
-    /// headroom forbids parallelism (one worker, one retained pin —
-    /// the immediate path's fd profile, reserved 3 + 1 + 2 = 6), but
-    /// must not forbid proof: a witness-less fallback refuses every
-    /// overlay range (run17).
+    /// The confirmation policy when the fd census fails is the bounded
+    /// immediate `(3, 0, 0)` shape (see the `identity_confirmation_policy`
+    /// fallback arm and `snapshot`'s failure arm): unknown headroom
+    /// forbids parallelism, and the witness is consulted per pid inside
+    /// the immediate path itself, so proof never depends on segments.
     pub(crate) fn fallback_proving() -> Self {
-        Self {
-            headroom: 6,
-            workers: 1,
-            retained: 1,
-            max_ranges: crate::discovery::scan::MapsReadLimits::LIVE.max_entries,
-        }
+        Self::from_headroom(3, 0, 0)
     }
 
     /// Census is taken at the quiescent attribution boundary. The census

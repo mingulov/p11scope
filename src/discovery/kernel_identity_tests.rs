@@ -7315,7 +7315,8 @@ mod sweep_witness_mixed {
     use crate::discovery::caller_registry::ExeIdentity;
     use crate::discovery::confirm_shards::{
         AcceptedBatch, SegmentProof, attribute_failed_install_sweep,
-        attribute_unselected_with_policy, attribute_unselected_with_segment_proof,
+        attribute_unselected_capture_excluded_with_witness, attribute_unselected_with_policy,
+        attribute_unselected_with_segment_proof,
         attribute_unselected_with_segment_proof_with_witness,
     };
     use crate::discovery::identity::ExaminedObject;
@@ -7875,15 +7876,12 @@ mod sweep_witness_mixed {
         );
     }
 
-    fn run_with_policy(
+    fn run_capture_excluded_with_policy(
         sweep: &[(u32, Vec<MapEntry>)],
         index: &KnownKeyIndex,
         pins: &PinnedObjects,
-        reason: super::RunFailure,
         reads: &IoReads,
         witness: &mut dyn SweepWitness,
-        window_start: u64,
-        window_denominator: usize,
         policy: SegmentPolicy,
     ) -> crate::discovery::sweep_attribution::SweepAttribution {
         let make_io = || MixedIo {
@@ -7894,8 +7892,7 @@ mod sweep_witness_mixed {
         };
         let owner = ReservationOwner::new(policy);
         let mut budget = CaptureWorkBudget::default();
-        let mut hook = ReasonHook { reason };
-        attribute_unselected_with_segment_proof_with_witness(
+        attribute_unselected_capture_excluded_with_witness(
             sweep,
             &BTreeSet::new(),
             &BTreeSet::new(),
@@ -7905,35 +7902,69 @@ mod sweep_witness_mixed {
             &owner,
             1,
             &make_io,
-            &mut hook,
             pins,
             witness,
-            window_start,
-            window_denominator,
+            0,
+            1,
         )
         .0
     }
 
-    /// Fallback confirmation keeps the overlay witness (run17): with the
-    /// census-failure policy, a SameFile witness verdict still joins the
-    /// refused overlay key. A witness-less fallback (retained 0) runs no
-    /// query and keeps the loss — every assertion below goes RED on it.
+    /// Custody census-failure fallback keeps the overlay witness
+    /// (run17 site i): the policy comes from the real fallback arm on
+    /// an injected census failure, and a SameFile witness verdict still
+    /// joins the refused overlay key through the immediate path. A
+    /// witness-less immediate path runs no query and keeps the loss —
+    /// every assertion below goes RED on it.
     #[test]
-    fn fallback_policy_still_queries_the_overlay_witness() {
+    fn custody_fallback_still_queries_the_overlay_witness() {
         let (pins, index, sweep) = world();
+        let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 1);
+        let mut custody =
+            crate::discovery::kernel_identity::ExaminedCustody::new(owner, BTreeMap::new());
+        let policy = crate::inspect_system::identity_confirmation_policy_for_test(
+            &mut custody,
+            Err("injected census failure".to_string()),
+        )
+        .expect("fallback policy");
+        assert_eq!(
+            (policy.headroom, policy.workers, policy.retained),
+            (3, 0, 0),
+            "the custody fallback stays the bounded immediate shape"
+        );
         let reads = Arc::new(Mutex::new(Vec::new()));
         let (mut witness, calls) = ScriptedSweepWitness::new(WitnessVerdict::SameFile);
-        let out = run_with_policy(
-            &sweep,
-            &index,
-            &pins,
-            super::RunFailure::AnchorNotInstalled,
-            &reads,
-            &mut witness,
-            0,
-            1,
-            crate::discovery::sweep_attribution::SegmentPolicy::fallback_proving(),
+        let out =
+            run_capture_excluded_with_policy(&sweep, &index, &pins, &reads, &mut witness, policy);
+        assert_eq!(out.members.len(), 1, "{:?}", out.member_losses);
+        let mut keys: Vec<_> = out.members[0].objects.iter().map(|o| o.key).collect();
+        keys.sort();
+        let mut expected = vec![key(OVERLAY_INO), key(PLAIN_INO)];
+        expected.sort();
+        assert_eq!(keys, expected, "{:?}", out.member_losses);
+        assert!(out.losses.is_empty(), "{:?}", out.member_losses);
+        assert_eq!(
+            calls.lock().unwrap().as_slice(),
+            &[(PID, key(OVERLAY_INO), vec![OVERLAY_RANGE])],
+            "the fallback queries the refused overlay key"
         );
+    }
+
+    /// Snapshot-failure fallback keeps the overlay witness (run17 site
+    /// ii): the non-custody path's documented failure value behaves the
+    /// same through the immediate path. The census failure itself is
+    /// fd/timing-dependent and cannot be forced deterministically, so
+    /// the twin pins the failure value's behavior, citing its source.
+    #[test]
+    fn snapshot_fallback_still_queries_the_overlay_witness() {
+        let (pins, index, sweep) = world();
+        // SegmentPolicy::snapshot()'s failure arm
+        // (sweep_attribution.rs): from_headroom(IMMEDIATE_FDS, 0, N).
+        let policy = SegmentPolicy::from_headroom(3, 0, sweep.len());
+        let reads = Arc::new(Mutex::new(Vec::new()));
+        let (mut witness, calls) = ScriptedSweepWitness::new(WitnessVerdict::SameFile);
+        let out =
+            run_capture_excluded_with_policy(&sweep, &index, &pins, &reads, &mut witness, policy);
         assert_eq!(out.members.len(), 1, "{:?}", out.member_losses);
         let mut keys: Vec<_> = out.members[0].objects.iter().map(|o| o.key).collect();
         keys.sort();

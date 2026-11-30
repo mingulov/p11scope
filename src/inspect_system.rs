@@ -1980,6 +1980,14 @@ fn collect_identity(
     Ok((catalog, custody))
 }
 
+#[cfg(test)]
+pub(crate) fn identity_confirmation_policy_for_test(
+    held: &mut ExaminedCustody,
+    census: Result<SegmentPolicy, String>,
+) -> Result<SegmentPolicy, String> {
+    identity_confirmation_policy(held, census)
+}
+
 /// The exact post-bind integration branch. A strict refusal closes custody
 /// and permits only the bounded immediate fallback on the same owner. It
 /// cannot trigger another census or restore batch workers.
@@ -1991,11 +1999,12 @@ fn identity_confirmation_policy(
     if held.reconcile_census(census).is_ok() {
         Ok(strict_policy.expect("successful reconciliation has a complete census"))
     } else {
-        // Unknown headroom serializes confirmation but must not mute the
-        // overlay witness: a witness-less fallback refuses every overlay
-        // range (run17). Always-on and rare: only census failures land here.
+        // Unknown headroom serializes confirmation to the bounded
+        // immediate path, which still consults the overlay witness per
+        // pid; a witness-less fallback would refuse every overlay range
+        // (run17). Always-on and rare: only census failures land here.
         eprintln!(
-            "p11scope: sweep confirmation fell back to serial proving segments: {}",
+            "p11scope: sweep confirmation fell back to serial immediate proving: {}",
             crate::discovery::sweep_attribution::FD_CENSUS_REASON
         );
         let policy = SegmentPolicy::fallback_proving();

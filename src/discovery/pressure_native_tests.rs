@@ -38,8 +38,10 @@
 //! - `pressure_live256_all_blocked_twin_refuses_once` (privileged): the
 //!   separately declared all-blocked/N+1 twin: exactly one head deferral
 //!   (no truncation, no dropped age, one unfinished row), FIFO progress,
-//!   and eventual head-service admission (first request) once a kill-one
-//!   leg frees a map slot.
+//!   and eventual head-service admission (first request), latching
+//!   wherever it appears: pre-kill below map capacity (Shape C
+//!   ruling) pins post-admission service, otherwise a kill-one leg
+//!   frees a map slot.
 //!   No capacity reset. (Keeps its historical name; the refusal body was
 //!   re-cut to defer-not-drop per the r5 controller ruling on r3 PARTIAL
 //!   62dd42525, which accepts approved design section 5.2 over the
@@ -1597,6 +1599,7 @@ struct SuffixTickStart {
     ledger_len: usize,
     trace_len: usize,
     viewlog_len: usize,
+    map_start: usize,
 }
 
 /// Snapshot the suffix census start state, read side-effect-free from
@@ -1641,6 +1644,7 @@ fn suffix_tick_snapshot(engine: &Engine, head_pid: Option<u32>) -> SuffixTickSta
         ledger_len: engine.loader_registry.attempts().len(),
         trace_len: engine.arm_outcomes().len(),
         viewlog_len: engine.view_log().len(),
+        map_start: engine.refresh_queue.len(),
     }
 }
 
@@ -1682,6 +1686,43 @@ fn head_loader_ids(engine: &Engine, head_pid: u32) -> Vec<u16> {
 /// head is governed by [`head_service_state`] instead.
 fn head_viewless(engine: &Engine, head_pid: u32) -> bool {
     head_view_ids(engine, head_pid).is_empty()
+}
+
+/// Sticky unfinished rows for consumed refresh overflows: the
+/// defer-not-drop accounting ("work remains unfinished") filed when
+/// the all-blocked head deferred. Sticky by design: later service
+/// never erases it, and retry overflows file a distinct reason, so
+/// exactly one row names the head's deferral for the episode.
+fn unfinished_rows(engine: &Engine) -> usize {
+    engine
+        .counters
+        .object_skips
+        .iter()
+        .filter(|skip| {
+            skip.subject == "live discovery refresh"
+                && skip.reason
+                    == "refresh requests exceeded the bounded pending queue; work remains unfinished"
+        })
+        .count()
+}
+
+/// Whether a pre-kill head-request admission is legitimate: the
+/// refresh map showed below capacity at the tick's start or end, so
+/// free space verifiably existed for the §5.2 retry (controller
+/// ruling). At capacity on both bounds the request is unexplained
+/// (replacement and queue-jump are indistinguishable there), so it
+/// stays a failure; anything above capacity fails closed too.
+fn head_admission_legitimate(map_start: usize, map_end: usize) -> bool {
+    map_start < MAX_PENDING_REFRESH || map_end < MAX_PENDING_REFRESH
+}
+
+/// Whether a post-admission head request is accounted: serviced
+/// (drained from the queue) or still queued carrying its sticky
+/// unfinished row (controller ruling). A queued request with no row,
+/// or a drained request whose row vanished, is silent admission or
+/// silent loss.
+fn head_request_accounted(requested: bool, unfinished_rows: usize) -> bool {
+    !requested || unfinished_rows == 1
 }
 
 /// Typed head-service state at a live boundary: loader tickets held
@@ -1735,10 +1776,12 @@ fn head_service_state(engine: &Engine, head_pid: u32, trace_floor: usize) -> Hea
 /// retirements (tombstoned slots overwritten in place), whether every
 /// view's ids balance against the slice, the widest per-view load,
 /// and the head service state (loader contexts held, request queued,
-/// arm attempts recorded). Identity, minted counts and per-view maps
-/// exclude the head's views (tracking is legitimate); the head is
-/// governed solely by its three service fields. Read side-effect-free
-/// from the engine by
+/// arm attempts recorded), the refresh map occupancy at both tick
+/// bounds, the sticky unfinished-row count, and whether the head's
+/// request already admitted on an earlier tick. Identity, minted
+/// counts and per-view maps exclude the head's views (tracking is
+/// legitimate); the head is governed solely by its service fields.
+/// Read side-effect-free from the engine by
 /// [`suffix_tick_census`]; never from log text.
 #[derive(Debug, Clone, Copy)]
 struct SuffixTickCensus {
@@ -1757,6 +1800,10 @@ struct SuffixTickCensus {
     head_contexts: usize,
     head_requested: bool,
     head_arm_attempts: usize,
+    map_start: usize,
+    map_end: usize,
+    unfinished_rows: usize,
+    head_admitted: bool,
 }
 
 /// What one suffix tick did. Recycled-slot rearm is ordinary service,
@@ -1800,6 +1847,7 @@ fn suffix_tick_census(
     owned: &BTreeSet<u32>,
     head_pid: Option<u32>,
     start: &SuffixTickStart,
+    head_admitted: bool,
 ) -> SuffixTickCensus {
     let end = suffix_tick_snapshot(engine, head_pid);
     let entries = engine.loader_registry.attempts();
@@ -1985,6 +2033,10 @@ fn suffix_tick_census(
         head_contexts,
         head_requested,
         head_arm_attempts,
+        map_start: start.map_start,
+        map_end: engine.refresh_queue.len(),
+        unfinished_rows: unfinished_rows(engine),
+        head_admitted,
     }
 }
 
@@ -1994,8 +2046,11 @@ fn suffix_tick_census(
 /// never-resident ids are benign and uncounted); then an unstable
 /// resident set (a lost view is not a retirement); failed rearm
 /// attempts fail (no silent loss); the deferred head must suffer no
-/// arm attempt and must hold no loader contexts and no queued request
-/// (tracking views are legitimate; service is deferred);
+/// arm attempt and must hold no loader contexts (tracking views are
+/// legitimate; service is deferred); a pre-admission head request is
+/// legitimate only below map capacity (the §5.2 retry needs free
+/// space; at capacity on both bounds it stays a failure), and a
+/// post-admission request must be serviced or carry its sticky row;
 /// foreign and occupied prepares fail (rearm is owned-only onto
 /// retired slots); the global conservation equation must hold exactly
 /// (every net-new context proven by a successful prepare, counting
@@ -2022,8 +2077,17 @@ fn suffix_tick_verdict(census: SuffixTickCensus) -> Result<SuffixTickVerdict, &'
     if census.head_contexts > 0 {
         return Err("the deferred head holds loader contexts");
     }
-    if census.head_requested {
+    if !census.head_admitted
+        && census.head_requested
+        && !head_admission_legitimate(census.map_start, census.map_end)
+    {
         return Err("the deferred head holds a queued request");
+    }
+    if census.head_admitted && census.head_requested && census.unfinished_rows != 1 {
+        return Err("the admitted head holds a queued request without its unfinished row");
+    }
+    if census.head_admitted && !census.head_requested && census.unfinished_rows != 1 {
+        return Err("the admitted head lost its unfinished row");
     }
     if census.foreign_prepares > 0 {
         return Err("a rearm prepared a non-owned view");
@@ -2736,6 +2800,10 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
                 head_contexts,
                 head_requested,
                 head_arm_attempts: 0,
+                map_start: 256,
+                map_end: 256,
+                unfinished_rows: 1,
+                head_admitted: false,
             }),
             verdict,
             "minted={minted_before}->{minted_after} events={resident_view_events} stable={views_stable} failed={failed_attempts} \
@@ -2763,6 +2831,10 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
         head_contexts: 0,
         head_requested: false,
         head_arm_attempts: 0,
+        map_start: 256,
+        map_end: 256,
+        unfinished_rows: 1,
+        head_admitted: false,
     };
     for (attempts, failed, contexts, requested, verdict) in [
         (
@@ -2815,6 +2887,125 @@ fn suffix_tick_verdict_classifies_typed_suffix_census() {
             "attempts={attempts} failed={failed} ctx={contexts} req={requested}"
         );
     }
+    // Admission legitimacy and post-admission service: (requested,
+    // admitted, map start/end, unfinished rows, failed, contexts,
+    // verdict). Pre-admission requests fail only at capacity on both
+    // bounds; post-admission the request must drain or carry exactly
+    // one row. Order: failed first, then contexts, then the
+    // request family (admission, post-admission row).
+    for (requested, admitted, map_start, map_end, rows, failed, contexts, verdict) in [
+        (
+            true,
+            false,
+            256,
+            256,
+            1,
+            0,
+            0,
+            Err("the deferred head holds a queued request"),
+        ),
+        (true, false, 255, 256, 1, 0, 0, Ok(Steady)),
+        (true, false, 256, 255, 1, 0, 0, Ok(Steady)),
+        (true, false, 234, 234, 1, 0, 0, Ok(Steady)),
+        (
+            true,
+            false,
+            257,
+            257,
+            1,
+            0,
+            0,
+            Err("the deferred head holds a queued request"),
+        ),
+        (true, true, 256, 256, 1, 0, 0, Ok(Steady)),
+        (
+            true,
+            true,
+            256,
+            256,
+            0,
+            0,
+            0,
+            Err("the admitted head holds a queued request without its unfinished row"),
+        ),
+        (
+            true,
+            true,
+            256,
+            256,
+            2,
+            0,
+            0,
+            Err("the admitted head holds a queued request without its unfinished row"),
+        ),
+        (
+            false,
+            true,
+            256,
+            256,
+            0,
+            0,
+            0,
+            Err("the admitted head lost its unfinished row"),
+        ),
+        (false, true, 256, 256, 1, 0, 0, Ok(Steady)),
+        (
+            true,
+            false,
+            256,
+            256,
+            1,
+            0,
+            1,
+            Err("the deferred head holds loader contexts"),
+        ),
+        (
+            true,
+            true,
+            256,
+            256,
+            0,
+            1,
+            0,
+            Err("a loader rearm attempt failed"),
+        ),
+        (
+            true,
+            true,
+            256,
+            256,
+            0,
+            0,
+            1,
+            Err("the deferred head holds loader contexts"),
+        ),
+    ]
+        as [(
+            bool,
+            bool,
+            usize,
+            usize,
+            usize,
+            usize,
+            usize,
+            Result<SuffixTickVerdict, &'static str>,
+        ); 13]
+    {
+        assert_eq!(
+            suffix_tick_verdict(SuffixTickCensus {
+                failed_attempts: failed,
+                head_contexts: contexts,
+                head_requested: requested,
+                head_admitted: admitted,
+                map_start,
+                map_end,
+                unfinished_rows: rows,
+                ..clean
+            }),
+            verdict,
+            "req={requested} adm={admitted} map={map_start}->{map_end} rows={rows} failed={failed} ctx={contexts}"
+        );
+    }
 }
 
 /// Arm-outcome mapping truth table: ordinary and generation-lost
@@ -2834,6 +3025,41 @@ fn arm_outcome_failed_classifies_arm_kinds() {
         (Invariant, true),
     ] {
         assert_eq!(arm_outcome_failed(kind), failed, "{kind:?}");
+    }
+}
+
+/// Admission-legitimacy and request-accounting truth tables: free
+/// space at either tick bound legitimizes (fail closed at and above
+/// capacity); a request must drain or carry exactly one row.
+#[test]
+fn head_admission_predicates_classify() {
+    for (start, end, legitimate) in [
+        (256, 256, false),
+        (255, 256, true),
+        (256, 255, true),
+        (234, 234, true),
+        (0, 0, true),
+        (257, 257, false),
+        (256, 257, false),
+    ] {
+        assert_eq!(
+            head_admission_legitimate(start, end),
+            legitimate,
+            "map={start}->{end}"
+        );
+    }
+    for (requested, rows, accounted) in [
+        (false, 0, true),
+        (false, 1, true),
+        (true, 1, true),
+        (true, 0, false),
+        (true, 2, false),
+    ] {
+        assert_eq!(
+            head_request_accounted(requested, rows),
+            accounted,
+            "req={requested} rows={rows}"
+        );
     }
 }
 
@@ -2936,7 +3162,7 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
     assert_eq!(minted_ids(&engine).len(), 256);
     engine.loader_registry.tombstone(id_a).unwrap();
     engine.loader_registry.remove(id_a).unwrap();
-    let census = suffix_tick_census(&engine, &owned, None, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start, false);
     assert_eq!((census.minted_before, census.minted_after), (256, 255));
     assert_eq!((census.prepares_ok, census.removes_ok), (0, 1));
     assert_eq!(census.failed_attempts, 0);
@@ -2958,7 +3184,7 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
             .is_some(),
         "{WHAT}: the reused slot stamps its incarnation"
     );
-    let census = suffix_tick_census(&engine, &owned, None, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start, false);
     assert_eq!((census.minted_before, census.minted_after), (255, 256));
     assert_eq!((census.prepares_ok, census.removes_ok), (1, 0));
     assert_eq!(census.failed_attempts, 0);
@@ -2976,7 +3202,7 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
         refusal,
         crate::discovery::loader::LOADER_CAPACITY_EXHAUSTED_REASON
     );
-    let census = suffix_tick_census(&engine, &owned, None, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start, false);
     assert_eq!(census.failed_attempts, 1);
     assert_eq!(
         suffix_tick_verdict(census),
@@ -2997,7 +3223,7 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
         .loader_registry
         .preflight(spec(view_a))
         .expect("a freed slot preflights");
-    let census = suffix_tick_census(&engine, &owned, None, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start, false);
     assert_eq!((census.prepares_ok, census.removes_ok), (0, 1));
     assert_eq!(census.failed_attempts, 0);
     assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Retired));
@@ -3006,7 +3232,7 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
     let start = suffix_tick_snapshot(&engine, None);
     let foreign_id = prepare_on(&mut engine, view_b);
     assert_eq!(foreign_id.get(), 3, "{WHAT}: the freed slot recycles");
-    let census = suffix_tick_census(&engine, &owned, None, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start, false);
     assert_eq!(census.foreign_prepares, 1);
     assert_eq!(census.max_contexts_per_view, 2);
     assert_eq!(
@@ -3020,7 +3246,7 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
     let start = suffix_tick_snapshot(&engine, None);
     engine.loader_registry.remove(filler_four).unwrap();
     let _second_on_a = prepare_on(&mut engine, view_a);
-    let census = suffix_tick_census(&engine, &owned, None, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start, false);
     assert_eq!(census.occupied_prepares, 1);
     assert_eq!(census.max_contexts_per_view, 2);
     assert_eq!(
@@ -3033,7 +3259,7 @@ fn suffix_tick_census_accounts_ledger_events_on_a_scripted_engine() {
     // first: a lost view is not a retirement.
     let start = suffix_tick_snapshot(&engine, None);
     engine.views.retain(|view| view.id() != view_a);
-    let census = suffix_tick_census(&engine, &owned, None, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start, false);
     assert!(!census.views_stable);
     assert_eq!(
         suffix_tick_verdict(census),
@@ -3137,7 +3363,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
             .is_some(),
         "{WHAT}: the reused slot stamps its incarnation"
     );
-    let census = suffix_tick_census(&engine, &owned, None, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start, false);
     assert_eq!((census.minted_before, census.minted_after), (2, 2));
     assert_eq!((census.prepares_ok, census.removes_ok), (1, 0));
     assert_eq!(census.implicit_retires, 1);
@@ -3163,7 +3389,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
     assert_eq!(rolled.get(), 7, "{WHAT}: the freed slot recycles");
     engine.loader_registry.cancel_prepared(rolled).unwrap();
     engine.loader_registry.remove(rolled).unwrap();
-    let census = suffix_tick_census(&engine, &owned, None, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start, false);
     assert_eq!((census.prepares_ok, census.removes_ok), (1, 1));
     assert_eq!(census.failed_attempts, 1);
     assert!(census.views_balanced);
@@ -3194,7 +3420,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
         "{WHAT}: the pin cannot tell the generations apart"
     );
     engine.views.push(replacement);
-    let census = suffix_tick_census(&engine, &owned, None, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start, false);
     assert_eq!(census.resident_view_events, 1);
     assert!(!census.views_stable);
     assert_eq!(
@@ -3214,7 +3440,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
         2,
         "{WHAT}: both transient entries are visible in the slice"
     );
-    let census = suffix_tick_census(&engine, &owned, None, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start, false);
     assert_eq!(census.resident_view_events, 0);
     assert!(census.views_stable);
     assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Steady));
@@ -3242,7 +3468,7 @@ fn suffix_tick_census_accepts_contract_recycling_shapes() {
         skips_before + 1,
         "{WHAT}: the identical reason dedupes to one skip row"
     );
-    let census = suffix_tick_census(&engine, &owned, None, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start, false);
     assert_eq!(census.failed_attempts, 2);
     assert_eq!(
         suffix_tick_verdict(census),
@@ -3354,25 +3580,27 @@ fn suffix_head_view_pins_service_without_tracking() {
         .views
         .push(ProcessView::open(view_head, head_pid).expect("head view"));
     assert_eq!(head_view_ids(&engine, head_pid), vec![view_head]);
-    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start);
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start, false);
     assert!(census.views_stable);
     assert_eq!(census.head_contexts, 0);
     assert!(!census.head_requested);
     assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Steady));
 
-    // Queued request on the head fails as head service (before foreign).
+    // Queued request below capacity is legitimate admission (Shape C
+    // ruling): the scripted map is nearly empty, so free space
+    // verifiably exists and the verdict passes; the live loop would
+    // latch here. At-capacity requests still fail (next test).
     let start = suffix_tick_snapshot(&engine, Some(head_pid));
     assert!(
         engine.request_refresh_consumed(head_pid, Some(1_000)),
         "{WHAT}: the head request queues"
     );
-    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start);
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start, false);
     assert!(census.head_requested);
+    assert_eq!(census.map_start, 0);
+    assert_eq!(census.map_end, 1);
     assert_eq!(census.foreign_prepares, 0);
-    assert_eq!(
-        suffix_tick_verdict(census),
-        Err("the deferred head holds a queued request")
-    );
+    assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Steady));
 
     // Armed head fails as head service with the contexts message
     // first (the request is still queued from above).
@@ -3394,12 +3622,307 @@ fn suffix_head_view_pins_service_without_tracking() {
         .loader_registry
         .prepare(prepared)
         .expect("head prepare succeeds");
-    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start);
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start, false);
     assert_eq!(census.head_contexts, 1);
     assert_eq!(census.foreign_prepares, 0);
     assert_eq!(
         suffix_tick_verdict(census),
         Err("the deferred head holds loader contexts")
+    );
+}
+
+/// Fill the refresh queue scripted: `others` distinct fake pids plus
+/// optionally the head, asserting every intake is accepted (a refusal
+/// would mean the premise miscounted). Fake pids never touch /proc:
+/// admission short of capacity is pure map insertion.
+fn fill_refresh_queue(
+    engine: &mut Engine,
+    head_pid: u32,
+    others: usize,
+    with_head: bool,
+    base: u32,
+) {
+    for i in 0..others {
+        assert!(
+            engine.request_refresh_consumed(base + i as u32, Some(1_000_000 + i as u64)),
+            "filler {i} queues"
+        );
+    }
+    if with_head {
+        assert!(
+            engine.request_refresh_consumed(head_pid, Some(2_000_000)),
+            "the head request queues"
+        );
+    }
+    assert_eq!(engine.refresh_queue.len(), others + usize::from(with_head));
+}
+
+/// Killing test 1 (brief): a head request at map == 256 pre-kill is
+/// RED. Full queue with the head occupying a slot: replacement and
+/// queue-jump are indistinguishable at capacity, so the verdict
+/// fails closed with the historical reason.
+#[test]
+fn suffix_head_request_at_capacity_fails() {
+    struct Sleeper {
+        child: Child,
+    }
+    impl Drop for Sleeper {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+    let owned_peer = Sleeper {
+        child: Command::new("sleep")
+            .arg("120")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("an owned sleeper"),
+    };
+    let head_peer = Sleeper {
+        child: Command::new("sleep")
+            .arg("120")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("a head sleeper"),
+    };
+    let owned_pid = owned_peer.child.id();
+    let head_pid = head_peer.child.id();
+    let owned: BTreeSet<u32> = BTreeSet::from([owned_pid]);
+    let mut engine = Engine::empty();
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(0), owned_pid).expect("owned view"));
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
+    engine.next_view_id = 2;
+    // 255 fillers plus the head: the map is exactly full WITH the
+    // head inside. The 257th intake refuses, proving the bound.
+    fill_refresh_queue(&mut engine, head_pid, 255, true, 4_000_000);
+    assert!(
+        !engine.request_refresh_consumed(4_000_255, Some(3_000_000)),
+        "the 257th request refuses at capacity"
+    );
+    let start = suffix_tick_snapshot(&engine, Some(head_pid));
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start, false);
+    assert!(census.head_requested);
+    assert_eq!(census.map_start, MAX_PENDING_REFRESH);
+    assert_eq!(census.map_end, MAX_PENDING_REFRESH);
+    assert_eq!(census.unfinished_rows, 0);
+    assert_eq!(
+        suffix_tick_verdict(census),
+        Err("the deferred head holds a queued request")
+    );
+}
+
+/// Killing test 2 (brief): the run 46325124434 shape (head request
+/// at map 234) is GREEN, and stays GREEN only while service follows:
+/// the request drains (serviced) or persists carrying exactly one
+/// sticky row.
+#[test]
+fn suffix_head_request_below_capacity_admits_then_pins_service() {
+    struct Sleeper {
+        child: Child,
+    }
+    impl Drop for Sleeper {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+    let owned_peer = Sleeper {
+        child: Command::new("sleep")
+            .arg("120")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("an owned sleeper"),
+    };
+    let head_peer = Sleeper {
+        child: Command::new("sleep")
+            .arg("120")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("a head sleeper"),
+    };
+    let owned_pid = owned_peer.child.id();
+    let head_pid = head_peer.child.id();
+    let owned: BTreeSet<u32> = BTreeSet::from([owned_pid]);
+    let mut engine = Engine::empty();
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(0), owned_pid).expect("owned view"));
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
+    engine.next_view_id = 2;
+    // The deferral row, as filed live at dispatch.
+    engine
+        .counters
+        .object_skips
+        .push(crate::discovery::scan::Skipped {
+            subject: "live discovery refresh".to_string(),
+            reason: "refresh requests exceeded the bounded pending queue; work remains unfinished"
+                .to_string(),
+        });
+    // Tick A (admission): 233 fillers plus the head at map 234.
+    fill_refresh_queue(&mut engine, head_pid, 233, true, 4_000_000);
+    let start = suffix_tick_snapshot(&engine, Some(head_pid));
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start, false);
+    assert!(census.head_requested);
+    assert_eq!(census.map_start, 234);
+    assert_eq!(census.map_end, 234);
+    assert_eq!(census.unfinished_rows, 1);
+    assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Steady));
+    // Tick B1 (serviced): the request drains; the row stays sticky.
+    engine.refresh_queue.remove_for_test(&head_pid);
+    let start = suffix_tick_snapshot(&engine, Some(head_pid));
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start, true);
+    assert!(!census.head_requested);
+    assert_eq!(census.map_end, 233);
+    assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Steady));
+    // Tick B2 (carried): the request persists with its row.
+    assert!(
+        engine.request_refresh_consumed(head_pid, Some(2_000_001)),
+        "the head request re-queues"
+    );
+    let start = suffix_tick_snapshot(&engine, Some(head_pid));
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start, true);
+    assert!(census.head_requested);
+    assert_eq!(census.map_end, 234);
+    assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Steady));
+    // Tick C (fill-to-capacity appearance): the request arrives as
+    // the map fills 255->256. Start bound shows space, so the
+    // admission is legitimate.
+    engine.refresh_queue.remove_for_test(&head_pid);
+    for i in 0..22 {
+        assert!(
+            engine.request_refresh_consumed(5_000_000 + i, Some(1_100_000 + i as u64)),
+            "top-up filler {i} queues"
+        );
+    }
+    assert_eq!(engine.refresh_queue.len(), 255);
+    let start = suffix_tick_snapshot(&engine, Some(head_pid));
+    assert!(
+        engine.request_refresh_consumed(head_pid, Some(2_000_002)),
+        "the head request arrives last"
+    );
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start, false);
+    assert!(census.head_requested);
+    assert_eq!(census.map_start, 255);
+    assert_eq!(census.map_end, 256);
+    assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Steady));
+    // Tick D (drain-to-space appearance): full with the head, then a
+    // filler drains; the end bound shows space.
+    let start = suffix_tick_snapshot(&engine, Some(head_pid));
+    engine.refresh_queue.remove_for_test(&4_000_000);
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start, false);
+    assert!(census.head_requested);
+    assert_eq!(census.map_start, 256);
+    assert_eq!(census.map_end, 255);
+    assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Steady));
+    // Tick E (carried at capacity): admitted, still queued at a full
+    // map, row present. Post-admission accounting, not absence.
+    assert!(
+        engine.request_refresh_consumed(4_000_000, Some(1_000_000)),
+        "the filler re-queues"
+    );
+    assert_eq!(engine.refresh_queue.len(), 256);
+    let start = suffix_tick_snapshot(&engine, Some(head_pid));
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start, true);
+    assert!(census.head_requested);
+    assert_eq!(census.map_start, 256);
+    assert_eq!(census.map_end, 256);
+    assert_eq!(census.unfinished_rows, 1);
+    assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Steady));
+}
+
+/// Killing test 3 (brief): a head request with no service and no
+/// row is RED, in every combination: queued without a row, queued
+/// with a duplicated row, and drained with the row vanished.
+#[test]
+fn suffix_head_request_without_service_or_row_fails() {
+    struct Sleeper {
+        child: Child,
+    }
+    impl Drop for Sleeper {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+    let owned_peer = Sleeper {
+        child: Command::new("sleep")
+            .arg("120")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("an owned sleeper"),
+    };
+    let head_peer = Sleeper {
+        child: Command::new("sleep")
+            .arg("120")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("a head sleeper"),
+    };
+    let owned_pid = owned_peer.child.id();
+    let head_pid = head_peer.child.id();
+    let owned: BTreeSet<u32> = BTreeSet::from([owned_pid]);
+    let mut engine = Engine::empty();
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(0), owned_pid).expect("owned view"));
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
+    engine.next_view_id = 2;
+    let row = || crate::discovery::scan::Skipped {
+        subject: "live discovery refresh".to_string(),
+        reason: "refresh requests exceeded the bounded pending queue; work remains unfinished"
+            .to_string(),
+    };
+    fill_refresh_queue(&mut engine, head_pid, 233, true, 4_000_000);
+    // Queued, admitted, no row: silent admission.
+    let start = suffix_tick_snapshot(&engine, Some(head_pid));
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start, true);
+    assert!(census.head_requested);
+    assert_eq!(census.unfinished_rows, 0);
+    assert_eq!(
+        suffix_tick_verdict(census),
+        Err("the admitted head holds a queued request without its unfinished row")
+    );
+    // Queued, admitted, duplicated row: double accounting.
+    engine.counters.object_skips.push(row());
+    engine.counters.object_skips.push(row());
+    let start = suffix_tick_snapshot(&engine, Some(head_pid));
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start, true);
+    assert_eq!(census.unfinished_rows, 2);
+    assert_eq!(
+        suffix_tick_verdict(census),
+        Err("the admitted head holds a queued request without its unfinished row")
+    );
+    // Drained, admitted, row vanished: silent loss of accounting.
+    engine.refresh_queue.remove_for_test(&head_pid);
+    engine.counters.object_skips.clear();
+    let start = suffix_tick_snapshot(&engine, Some(head_pid));
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start, true);
+    assert!(!census.head_requested);
+    assert_eq!(census.unfinished_rows, 0);
+    assert_eq!(
+        suffix_tick_verdict(census),
+        Err("the admitted head lost its unfinished row")
     );
 }
 
@@ -3475,7 +3998,7 @@ fn suffix_head_arm_attempts_fail_regardless_of_kind() {
 
     // Clean slice: the tolerated tracking view with no service.
     let start = suffix_tick_snapshot(&engine, Some(head_pid));
-    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start);
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start, false);
     assert_eq!(census.head_arm_attempts, 0);
     assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Steady));
 
@@ -3494,7 +4017,7 @@ fn suffix_head_arm_attempts_fail_regardless_of_kind() {
     {
         let start = suffix_tick_snapshot(&engine, Some(head_pid));
         engine.record_arm_outcome(view_head, Some(head_pid), kind);
-        let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start);
+        let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start, false);
         assert_eq!(census.head_arm_attempts, 1, "{kind:?}");
         assert_eq!(census.head_contexts, 0, "{kind:?}");
         assert_eq!(suffix_tick_verdict(census), verdict, "{kind:?}");
@@ -3505,21 +4028,21 @@ fn suffix_head_arm_attempts_fail_regardless_of_kind() {
     let start = suffix_tick_snapshot(&engine, Some(head_pid));
     engine.record_arm_outcome(view_owned, Some(owned_pid), Changed);
     engine.record_arm_outcome(view_owned, None, OrdinaryFailure);
-    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start);
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start, false);
     assert_eq!(census.head_arm_attempts, 0);
     assert_eq!(census.failed_attempts, 1);
 
     // Slicing is exact: a pre-snapshot head record stays out.
     engine.record_arm_outcome(view_head, Some(head_pid), Deferred);
     let start = suffix_tick_snapshot(&engine, Some(head_pid));
-    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start);
+    let census = suffix_tick_census(&engine, &owned, Some(head_pid), &start, false);
     assert_eq!(census.head_arm_attempts, 0);
     assert_eq!(suffix_tick_verdict(census), Ok(SuffixTickVerdict::Steady));
 
     // No head, no attribution: the same record reads zero.
     let start = suffix_tick_snapshot(&engine, None);
     engine.record_arm_outcome(view_head, Some(head_pid), NotArmable);
-    let census = suffix_tick_census(&engine, &owned, None, &start);
+    let census = suffix_tick_census(&engine, &owned, None, &start, false);
     assert_eq!(census.head_arm_attempts, 0);
 }
 
@@ -6695,6 +7218,15 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         .count();
     let mut minted_floor = minted_before_suffix;
     let mut tick_start = views_before_suffix.clone();
+    // Admission latch: the first head request, wherever it appears.
+    // Pre-kill admission is legitimate exactly below map capacity
+    // (controller ruling, design §5.2: the pass cursor retries the
+    // member into freed space); at capacity it stays a failure. Once
+    // latched, later ticks pin post-admission service (serviced or
+    // carrying the sticky row) instead of pre-kill absence.
+    let mut head_admitted = false;
+    let mut suffix_admission_tick = None;
+    let mut suffix_admission_maps = None;
     for tick in 0..8u32 {
         engine
             .drain_discovery_shallow(&mut session, true)
@@ -6709,7 +7241,13 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         // identical. The head may hold a tracking view (ruling), so
         // identity excludes it; the head pins below govern its
         // service instead (unarmed, requestless).
-        let census = suffix_tick_census(&engine, &owned, Some(head_pid), &tick_start);
+        let census =
+            suffix_tick_census(&engine, &owned, Some(head_pid), &tick_start, head_admitted);
+        if census.head_requested && !head_admitted {
+            head_admitted = true;
+            suffix_admission_tick = Some(tick);
+            suffix_admission_maps = Some((census.map_start, census.map_end));
+        }
         let verdict = suffix_tick_verdict(census).unwrap_or_else(|reason| {
             // Failure-path-only blame: which resident views left or
             // joined, and the tick's view-log slice (bounded).
@@ -6725,6 +7263,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
                 "{WHAT}: suffix tick {tick}: {reason} \
                  (minted {}->{} prepares={} removes={} implicit={} failed={} foreign={} occupied={} \
                  resident_events={} stable={} balanced={} max_per_view={} head_arms={} \
+                 map={}->{} rows={} admitted={} \
                  missing={missing:?} extra={extra:?} vlog_tail={vtail:?})",
                 census.minted_before,
                 census.minted_after,
@@ -6739,12 +7278,16 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
                 census.views_balanced,
                 census.max_contexts_per_view,
                 census.head_arm_attempts,
+                census.map_start,
+                census.map_end,
+                census.unfinished_rows,
+                census.head_admitted,
             )
         });
         minted_floor = minted_floor.min(census.minted_after);
         tick_start = suffix_tick_snapshot(&engine, Some(head_pid));
         println!(
-            "t8: {WHAT}: suffix tick {tick}: map={} views={} minted={} arms={} verdict={verdict:?} prepares={} removes={} implicit={} resident_events={} failed={} head_arms={} scans={} truncated={} dropped={} head_pid={head_pid}",
+            "t8: {WHAT}: suffix tick {tick}: map={} views={} minted={} arms={} verdict={verdict:?} prepares={} removes={} implicit={} resident_events={} failed={} head_arms={} admit={} scans={} truncated={} dropped={} head_pid={head_pid}",
             engine.refresh_queue.len(),
             engine.views.len(),
             census.minted_after,
@@ -6755,6 +7298,7 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
             census.resident_view_events,
             census.failed_attempts,
             census.head_arm_attempts,
+            suffix_admission_tick.map_or_else(|| "-".to_string(), |t| t.to_string()),
             engine.deep_scans,
             engine.discovery_truncated,
             engine.newcomer_ages.dropped_unknown
@@ -6825,15 +7369,25 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // The deferred head may hold a tracking view (ruling: tracking
     // is legitimate observer behaviour), but no service: unarmed,
     // requestless and ticketless, with no loader delta and no arm
-    // attempt; every head view stays arming-gated.
+    // attempt; every head view stays arming-gated. A head request
+    // admitted pre-kill below map capacity (Shape C ruling) is
+    // legitimate: the per-tick verdicts already pinned its service
+    // (serviced or carrying the sticky row), so the boundary only
+    // demands the latch caught it.
+    if let (Some(tick), Some((map_start, map_end))) = (suffix_admission_tick, suffix_admission_maps)
+    {
+        println!(
+            "t8: {WHAT}: head request admitted pre-kill at suffix tick {tick} (map {map_start}->{map_end})"
+        );
+    }
     let head_service = head_service_state(&engine, head_pid, 0);
     assert_eq!(
         head_service.contexts, 0,
         "{WHAT}: the deferred head holds no loader context at capacity"
     );
     assert!(
-        !head_service.requested,
-        "{WHAT}: the deferred head holds no queued request at capacity"
+        head_admitted || !head_service.requested,
+        "{WHAT}: every suffix head request latches admission"
     );
     assert_eq!(
         head_service.arm_attempts, 0,
@@ -6938,19 +7492,27 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // Admission is head SERVICE (first request), not view appearance:
     // a tracking view for the deferred head is legitimate observer
     // behaviour (ruling), so the loop latches on the head's request
-    // entering the map. The request must be absent at kill start (the
-    // post-suffix pins plus the post drain cover the gap); anything
-    // latched later was admitted by the freed slot.
+    // entering the map, wherever that happens. A suffix admission
+    // below map capacity is legitimate (Shape C ruling); anything
+    // unlatched here was admitted in the uncensored gap (the post
+    // drain) and fails closed, since its map bounds are unknown.
     assert!(
-        !head_service_state(&engine, head_pid, 0).requested,
-        "{WHAT}: the deferred head holds no queued request at kill start"
+        head_admitted || !head_service_state(&engine, head_pid, 0).requested,
+        "{WHAT}: no unlatched head request reaches the kill leg (map={} rows={})",
+        engine.refresh_queue.len(),
+        unfinished_rows(&engine),
     );
+    if head_admitted {
+        println!("t8: {WHAT}: head request admitted pre-kill; the leg pins post-admission service");
+    }
     let mut admitted_tick = None;
     let mut engine_ticks = 0u32;
     let mut worker_pending_ticks = 0u32;
     let mut link_total = 0usize;
     let mut waits = RetirementWaits::default();
-    let mut head_request_seen = false;
+    let mut head_request_seen = head_admitted;
+    let mut kill_prev_map = engine.refresh_queue.len();
+    let mut kill_prev_ticket = engine.pending_global_retirement.is_some();
     for tick in 0u32.. {
         let tick_wait =
             wait_for_global_retirement(&mut engine, &mut session, &mut waits, tick, WHAT);
@@ -6977,6 +7539,28 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
             head_service.all_gated,
             "{WHAT}: every head view stays arming-gated at tick {tick}"
         );
+        // Post-admission service (Shape C ruling): an admitted
+        // request is serviced (drained) or carries its sticky row.
+        // Pre-admission ticks hold this vacuously (no request yet).
+        assert!(
+            head_request_accounted(head_service.requested, unfinished_rows(&engine)),
+            "{WHAT}: the admitted head request is serviced or carries its row at tick {tick}"
+        );
+        // Kill-leg admission needs free map space at or before this
+        // tick, exactly like the suffix rule — or the freed slot
+        // itself completing this tick (retirement processed and head
+        // admitted in one quantum): the freed slot is the designed
+        // path, anything else at capacity fails closed.
+        if !head_request_seen && head_service.requested {
+            let map_now = engine.refresh_queue.len();
+            let ticket_cleared = kill_prev_ticket && engine.pending_global_retirement.is_none();
+            assert!(
+                head_admission_legitimate(kill_prev_map, map_now) || ticket_cleared,
+                "{WHAT}: the kill-leg head admission needs free map space at tick {tick} (prev {kill_prev_map} now {map_now} cleared={ticket_cleared})"
+            );
+        }
+        kill_prev_map = engine.refresh_queue.len();
+        kill_prev_ticket = engine.pending_global_retirement.is_some();
         head_request_seen |= engine.refresh_queue.contains_key(&head_pid);
         let ticket = engine.pending_global_retirement.as_ref();
         if link_total == 0
@@ -6993,7 +7577,8 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         });
         let elapsed_ms = u64::try_from(kill_instant.elapsed().as_millis()).unwrap_or(u64::MAX);
         println!(
-            "t8: {WHAT}: admission tick {tick}: views={} head_req={} phase={phase:?} engine={engine_ticks} worker_pending={worker_pending_ticks} links={link_total} close_ms={elapsed_ms} minted={} truncated={} close_wait={tick_wait:?} close_waits_total={:?}",
+            "t8: {WHAT}: admission tick {tick}: map={} views={} head_req={} phase={phase:?} engine={engine_ticks} worker_pending={worker_pending_ticks} links={link_total} close_ms={elapsed_ms} minted={} truncated={} close_wait={tick_wait:?} close_waits_total={:?}",
+            engine.refresh_queue.len(),
             engine.views.len(),
             engine.refresh_queue.contains_key(&head_pid),
             minted_ids(&engine).len(),
@@ -7055,17 +7640,35 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
                 );
             }
         }
-        if head_request_seen {
+        // Exit at first sight normally (admission observed); when
+        // pre-admitted, at service completion (request drained) or at
+        // budget end carrying the sticky row (controller ruling).
+        if head_request_seen && (!head_admitted || !head_service.requested) {
+            admitted_tick = Some(tick);
+            break;
+        }
+        if head_admitted && engine_ticks >= 30 {
+            assert_eq!(
+                unfinished_rows(&engine),
+                1,
+                "{WHAT}: the carried head request keeps its unfinished row"
+            );
             admitted_tick = Some(tick);
             break;
         }
     }
-    println!(
-        "t8: {WHAT}: head request admitted after {engine_ticks} engine and {worker_pending_ticks} worker-pending ticks ({link_total} links)"
-    );
+    if head_admitted {
+        println!(
+            "t8: {WHAT}: head request admitted pre-kill; kill leg observed {engine_ticks} engine and {worker_pending_ticks} worker-pending ticks ({link_total} links)"
+        );
+    } else {
+        println!(
+            "t8: {WHAT}: head request admitted after {engine_ticks} engine and {worker_pending_ticks} worker-pending ticks ({link_total} links)"
+        );
+    }
     assert!(
         admitted_tick.is_some(),
-        "{WHAT}: the deferred head's request admits once a slot frees"
+        "{WHAT}: the head request admits in the suffix or the kill leg"
     );
     let head_service = head_service_state(&engine, head_pid, 0);
     assert_eq!(
@@ -7084,8 +7687,10 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // refilled requests may rearm retired owned views through recycled
     // slots (3c), so the cumulative arm count legitimately grows past
     // 256. The head-service pins above (no ticket, no attributed arm
-    // record, every view gated) prove the head itself consumed no
-    // service; the no-ambient-arms check below proves no one else did.
+    // record, every view gated) prove the head itself took no
+    // ticketed or armed service — its queued request is the
+    // accounted admission above; the no-ambient-arms check below
+    // proves no one else did.
     assert_eq!(
         engine.newcomer_ages.dropped_unknown, 0,
         "{WHAT}: the kill leg drops no age"

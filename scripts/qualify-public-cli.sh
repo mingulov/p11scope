@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 # qualify-public-cli.sh P11SCOPE OUTDIR: independently ledgered public cells.
 # Requires root for live cells. --control-gated OBSERVER OUTDIR FIXTURE [CELL]
-# executes one bounded profile-pid, mt-exact or system lifecycle unprivileged.
+# executes one bounded profile-pid, mt-exact, system or mt-system lifecycle unprivileged.
 # P11SCOPE_PUBLIC_CLI_CELLS="cell ..." runs only the named gated lifecycle
 # cells (profile-pid, metrics-pid, trace-pid, mt-exact, system) instead of
 # the full campaign; anything else fails closed here as a usage error.
@@ -148,7 +148,7 @@ generation() {
 alive() {
   local line rest; IFS= read -r line 2>/dev/null < "/proc/$1/stat" || return 1
   rest=${line##*) }; read -ra fields <<< "$rest"
-  [ "${fields[0]:-Z}" != Z ] && [ "${fields[19]:-}" = "${CHILDREN[$1]:-unknown}" ]
+  [ "${fields[0]:-Z}" != Z ] && [ "${fields[0]:-Z}" != X ] && [ "${fields[19]:-}" = "${CHILDREN[$1]:-unknown}" ]
 }
 terminate() {
   local pid=$1
@@ -402,11 +402,14 @@ gated() {
   case "$cell" in mt-system)
     # The writer holder spawns after the workload (never before): its
     # starttime then cannot precede the workload root, so the census
-    # baseline never counts it as ambient allowance. The holder is one
-    # exec'd sleep: no grandchildren to leak the writer past the
-    # release; register it for the EXIT trap. A setup failure here
-    # must also stop the waiting workload.
+    # baseline never counts it as ambient allowance. The 10ms pause
+    # forces at least one jiffy between the two spawns on any HZ>=100
+    # kernel, so the ordering is strictly observable rather than a
+    # usual tie. The holder is one exec'd sleep: no grandchildren to
+    # leak the writer past the release; register it for the EXIT trap.
+    # A setup failure here must also stop the waiting workload.
     if [ -n "${CHILDREN[$wl]:-}" ]; then
+      sleep 0.01
       (exec sleep 86400 9<>"$barrier") & holder=$!
       if ! register "$holder"; then
         wait "$holder" 2>/dev/null || true
@@ -565,9 +568,27 @@ gated() {
           terminate "$wl" || true
           result "$cell" 0 'workload root died before release' failed; return 1
         fi
+        # The four expected pids come from the typed CHILD records;
+        # each must be a live direct child of this root: zombies and
+        # recycled pids fail closed (the children file lists zombies,
+        # so a bare count would call them live).
+        local _cline _crest _cpid barrier_ok=1
+        local -a _cf barrier_want
+        barrier_want=()
+        while IFS= read -r _cline; do
+          [[ $_cline =~ ^CHILD\ pid=([0-9]+)$ ]] && barrier_want+=( "${BASH_REMATCH[1]}" )
+        done < "$cell.wl" 2>/dev/null
+        [ "${#barrier_want[@]}" = 4 ] || barrier_ok=0
+        for _cpid in "${barrier_want[@]}"; do
+          _cline=
+          IFS= read -r _cline < "/proc/$_cpid/stat" 2>/dev/null || { barrier_ok=0; break; }
+          _crest=${_cline##*) }; read -ra _cf <<< "$_crest"
+          [ "${_cf[0]:-Z}" != Z ] && [ "${_cf[0]:-Z}" != X ] && [ "${_cf[1]:-}" = "$wl" ] || { barrier_ok=0; break; }
+        done
         # shellcheck disable=SC2207 # word splitting is intentional: one entry per child pid
         barrier_kids=( $(cat /proc/$wl/task/*/children 2>/dev/null) )
-        if [ "${#barrier_kids[@]}" != 4 ]; then
+        [ "${#barrier_kids[@]}" = 4 ] || barrier_ok=0
+        if [ "$barrier_ok" != 1 ]; then
           terminate "$holder" || true
           terminate "$wl" || true
           result "$cell" 0 'workload children died before release' failed; return 1

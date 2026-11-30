@@ -1399,6 +1399,57 @@ class SchemaOracleAgreement(unittest.TestCase):
                     evidence_schema()["properties"][field],
                     {"type": "integer", "minimum": 0})
 
+    def test_metrics_gap_counts_are_exact(self):
+        """The v0.7.2 metrics disclosure exactness rules: nothing
+        stages in metrics, the admitted split never exceeds its
+        total, a descendant gap cannot be COMPLETE, and the scope
+        row files exactly when a non-owned metrics capture loses
+        short-lived processes."""
+        doc = self.metrics_document()
+        ev = doc["evidence"]
+        ev["learned_staged_files"] = 1
+        with self.assertRaises(AssertionError):
+            CHECKER["exact_metrics_schema"](doc)
+        doc = self.metrics_document()
+        doc["evidence"]["pid_descendant_gaps_admitted"] = 1
+        with self.assertRaises(AssertionError):
+            CHECKER["exact_metrics_schema"](doc)
+
+        def settled(gaps, rows):
+            base = CHECKER["evidence_fixture"]({})
+            base["pid_descendant_gaps"] = gaps
+            base["skipped"] = list(rows)
+            shaped = CHECKER["document_fixture"](
+                base, schema=CHECKER["METRICS_SCHEMA"],
+                mode="metrics", privacy="aggregate-only")
+            shaped = CHECKER["settle_fixture_verdict"](shaped)
+            shaped["evidence"]["completeness"] = (
+                "PARTIAL" if gaps else
+                shaped["evidence"]["completeness"])
+            return shaped
+
+        row = {"name": "metrics short-lived scope",
+               "reason": "providers loaded only by short-lived processes "
+                         "are not attached in metrics mode (no file learning)"}
+        gapped = settled(2, [dict(row)])
+        CHECKER["exact_metrics_schema"](gapped)
+        quiet = settled(0, [])
+        CHECKER["exact_metrics_schema"](quiet)
+        missing = settled(2, [])
+        with self.assertRaises(AssertionError):
+            CHECKER["exact_metrics_schema"](missing)
+        stray = settled(0, [dict(row)])
+        with self.assertRaises(AssertionError):
+            CHECKER["exact_metrics_schema"](stray)
+        dupe = settled(2, [dict(row), dict(row)])
+        with self.assertRaises(AssertionError):
+            CHECKER["exact_metrics_schema"](dupe)
+        owned = settled(2, [dict(row)])
+        owned["evidence"]["child_still_running"] = False
+        owned["evidence"]["run_tree_handed_back"] = 0
+        with self.assertRaises(AssertionError):
+            CHECKER["exact_metrics_schema"](owned, run=True)
+
     def test_function_row_identity_matches_oracle(self):
         """`functions[].target` and `.ordinals` keys and bounds match the
         oracle's closed row-identity shape (review answer (c))."""

@@ -8914,6 +8914,10 @@ pub(crate) mod tests {
         let line = coverage_line(&ev, false);
         assert!(line.contains(reason), "{line}");
         assert!(line.contains("3 short-lived process gaps"), "{line}");
+        assert!(
+            !line.contains("function skipped"),
+            "the named row is not a skipped function: {line}"
+        );
     }
 
     fn discovered_fixture() -> DiscoveredModule {

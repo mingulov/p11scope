@@ -1330,7 +1330,12 @@ impl SegmentPolicy {
     /// must not forbid proof: a witness-less fallback refuses every
     /// overlay range (run17).
     pub(crate) fn fallback_proving() -> Self {
-        Self::from_headroom(3, 0, 0)
+        Self {
+            headroom: 6,
+            workers: 1,
+            retained: 1,
+            max_ranges: crate::discovery::scan::MapsReadLimits::LIVE.max_entries,
+        }
     }
 
     /// Census is taken at the quiescent attribution boundary. The census

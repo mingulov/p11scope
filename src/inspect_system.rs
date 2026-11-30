@@ -1991,7 +1991,14 @@ fn identity_confirmation_policy(
     if held.reconcile_census(census).is_ok() {
         Ok(strict_policy.expect("successful reconciliation has a complete census"))
     } else {
-        let policy = SegmentPolicy::from_headroom(3, 0, 0);
+        // Unknown headroom serializes confirmation but must not mute the
+        // overlay witness: a witness-less fallback refuses every overlay
+        // range (run17). Always-on and rare: only census failures land here.
+        eprintln!(
+            "p11scope: sweep confirmation fell back to serial proving segments: {}",
+            crate::discovery::sweep_attribution::FD_CENSUS_REASON
+        );
+        let policy = SegmentPolicy::fallback_proving();
         held.owner.reconcile(policy)?;
         Ok(policy)
     }

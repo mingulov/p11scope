@@ -43921,10 +43921,10 @@ impl Engine {
     /// what ended the run nonzero. The failure itself is counted once by
     /// the accompanying terminal-discovery-failure row; this adds naming,
     /// not a second count.
-    pub(crate) fn note_terminal_observer_fatal(&mut self, error: &anyhow::Error) {
+    pub(crate) fn note_terminal_observer_fatal(&mut self, fatal: &ObserverFatal) {
         self.mark_live_loss(
             "terminal discovery drain",
-            &format!("terminal observer fatal, report sealed from partial state: {error:#}"),
+            &format!("terminal observer fatal, report sealed from partial state: {fatal:#}"),
         );
     }
 

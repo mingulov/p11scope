@@ -700,7 +700,11 @@ fn terminal_completed_root_reduces_and_retires_before_ordinary_drain_in_both_mod
                 |context: &mut TerminalContext, _, quiesced| {
                     assert_eq!(quiesced, None);
                     context.phases.push("discovery");
-                    Ok((false, &context.plan))
+                    Ok(TerminalDiscoveryOutcome {
+                        plan_changed: false,
+                        plan: &context.plan,
+                        fatal: None,
+                    })
                 },
                 |context, consumers| {
                     context.phases.push("root");
@@ -863,7 +867,13 @@ fn terminal_absent_and_cancelled_roots_retain_pending_state() {
                 &mut consumers,
                 None,
                 &mut diagnostics,
-                |context: &mut TickContext, _, _| Ok((false, &context.plan)),
+                |context: &mut TickContext, _, _| {
+                    Ok(TerminalDiscoveryOutcome {
+                        plan_changed: false,
+                        plan: &context.plan,
+                        fatal: None,
+                    })
+                },
                 |_, _| {
                     (
                         Ok(if cancelled {
@@ -939,7 +949,11 @@ fn terminal_deferred_trace_writer_error_retires_then_skips_later_phases() {
             &mut diagnostics,
             |context: &mut TerminalContext, _, _| {
                 context.phases.push("discovery");
-                Ok((false, &context.plan))
+                Ok(TerminalDiscoveryOutcome {
+                    plan_changed: false,
+                    plan: &context.plan,
+                    fatal: None,
+                })
             },
             |context, consumers| {
                 context.phases.push("root");
@@ -1019,7 +1033,11 @@ fn terminal_discovery_error_stops_but_root_and_drain_errors_still_seal() {
                     if failure == "discovery" {
                         anyhow::bail!("discovery failure");
                     }
-                    Ok((false, &context.plan))
+                    Ok(TerminalDiscoveryOutcome {
+                        plan_changed: false,
+                        plan: &context.plan,
+                        fatal: None,
+                    })
                 },
                 |_, _| {
                     phases.borrow_mut().push("root");
@@ -1089,7 +1107,13 @@ fn terminal_discovery_error_stops_but_root_and_drain_errors_still_seal() {
             &mut consumers,
             None,
             &mut diagnostics,
-            |context: &mut TickContext, _, _| Ok((false, &context.plan)),
+            |context: &mut TickContext, _, _| {
+                Ok(TerminalDiscoveryOutcome {
+                    plan_changed: false,
+                    plan: &context.plan,
+                    fatal: None,
+                })
+            },
             |_, _| {
                 (
                     Ok(OriginalRootDrain::Cancelled {
@@ -1139,7 +1163,13 @@ fn terminal_discovery_syncs_new_and_downgraded_slots_for_both_consumers() {
             &mut consumers,
             None,
             &mut diagnostics,
-            |context: &mut TickContext, _, _| Ok((true, &context.plan)),
+            |context: &mut TickContext, _, _| {
+                Ok(TerminalDiscoveryOutcome {
+                    plan_changed: true,
+                    plan: &context.plan,
+                    fatal: None,
+                })
+            },
             |_, _| (Ok(OriginalRootDrain::Absent), None),
             |_| {},
             |context, consumers| drain_tick(context, consumers),
@@ -1172,7 +1202,13 @@ fn terminal_discovery_syncs_new_and_downgraded_slots_for_both_consumers() {
             &mut consumers,
             None,
             &mut diagnostics,
-            |context: &mut TickContext, _, _| Ok((true, &context.plan)),
+            |context: &mut TickContext, _, _| {
+                Ok(TerminalDiscoveryOutcome {
+                    plan_changed: true,
+                    plan: &context.plan,
+                    fatal: None,
+                })
+            },
             |_, _| (Ok(OriginalRootDrain::Absent), None),
             |_| {},
             |context, consumers| drain_tick(context, consumers),
@@ -1403,7 +1439,11 @@ fn capture_tick_limit_skips_live_snapshot_and_check_but_terminal_reduces_remaind
             &mut diagnostics,
             |context: &mut TickContext, _, quiesced| {
                 assert_eq!(quiesced, None);
-                Ok((false, &context.plan))
+                Ok(TerminalDiscoveryOutcome {
+                    plan_changed: false,
+                    plan: &context.plan,
+                    fatal: None,
+                })
             },
             |_, _| (Ok(OriginalRootDrain::Absent), None),
             |_| {},
@@ -3741,7 +3781,13 @@ fn terminal_events_drain_failure_still_seals_with_a_named_gap() {
         &mut consumers,
         None,
         &mut diagnostics,
-        |context, _, _| Ok((false, &context.plan)),
+        |context, _, _| {
+            Ok(TerminalDiscoveryOutcome {
+                plan_changed: false,
+                plan: &context.plan,
+                fatal: None,
+            })
+        },
         |_, _| (Ok(OriginalRootDrain::Absent), None),
         |context| context.root_gap = true,
         |_, _| Err(anyhow::anyhow!("ring read failed")),
@@ -3780,7 +3826,13 @@ fn terminal_events_drain_success_seals_without_a_gap() {
         &mut consumers,
         None,
         &mut diagnostics,
-        |context, _, _| Ok((false, &context.plan)),
+        |context, _, _| {
+            Ok(TerminalDiscoveryOutcome {
+                plan_changed: false,
+                plan: &context.plan,
+                fatal: None,
+            })
+        },
         |_, _| (Ok(OriginalRootDrain::Absent), None),
         |context| context.root_gap = true,
         |_, _| Ok(()),
@@ -3812,7 +3864,13 @@ fn terminal_root_drain_failure_still_seals_with_a_named_gap() {
         &mut consumers,
         None,
         &mut diagnostics,
-        |context, _, _| Ok((false, &context.plan)),
+        |context, _, _| {
+            Ok(TerminalDiscoveryOutcome {
+                plan_changed: false,
+                plan: &context.plan,
+                fatal: None,
+            })
+        },
         |_, _| (Err(anyhow::anyhow!("root ring read failed")), None),
         |context| context.root_gap = true,
         |_, _| Ok(()),
@@ -3845,7 +3903,13 @@ fn terminal_root_drain_success_seals_without_a_gap() {
         &mut consumers,
         None,
         &mut diagnostics,
-        |context, _, _| Ok((false, &context.plan)),
+        |context, _, _| {
+            Ok(TerminalDiscoveryOutcome {
+                plan_changed: false,
+                plan: &context.plan,
+                fatal: None,
+            })
+        },
         |_, _| (Ok(OriginalRootDrain::Absent), None),
         |context| context.root_gap = true,
         |_, _| Ok(()),

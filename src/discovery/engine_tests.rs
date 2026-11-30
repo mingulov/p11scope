@@ -105313,9 +105313,9 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     assert_eq!(
         splits,
         [
-            ("src/discovery/engine_tests.rs".to_string(), 23499),
-            ("src/discovery/engine_tests.rs".to_string(), 23510),
-            ("src/discovery/engine_tests.rs".to_string(), 23860),
+            ("src/discovery/engine_tests.rs".to_string(), 23505),
+            ("src/discovery/engine_tests.rs".to_string(), 23516),
+            ("src/discovery/engine_tests.rs".to_string(), 23866),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 104),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 378),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 878),
@@ -105333,19 +105333,19 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     // Per-split custody needles: (file, split line, guard statement
     // that must appear within `window` lines below, dangerous ops
     // that must not appear between the split and the guard).
-    // Pure builders (22971, trace:104, wl:1985) construct no `Child`,
+    // Pure builders (22977, trace:104, wl:1985) construct no `Child`,
     // so they carry no needle; their spawn halves do.
     const SPLIT_GUARDS: [(&str, usize, &str, usize, &[&str]); 5] = [
         (
             "src/discovery/engine_tests.rs",
-            23510,
+            23516,
             "child: Some(child),",
             12,
             &[],
         ),
         (
             "src/discovery/engine_tests.rs",
-            23860,
+            23866,
             "child: Some(child),",
             6,
             &[],

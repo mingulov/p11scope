@@ -163,14 +163,37 @@ _MAP_SHOW_JSON_BOUND = 4096
 # ({"cpu":N,"value":[...]}), 4 KiB of top-level slack. A per-map dump
 # bound derived from live kernel geometry scales with entries, value
 # width and CPU count instead of refusing large-but-legitimate maps on
-# wide hosts. Measured on um790: a full frozen STATS dump
-# (2112 x 296 B x 16 CPUs) is 70,809,026 bytes against a 71,972,608
-# bound. The normalized receipt uses the same "0xNN" rendering, so it
-# fits the same bound; there is no second ceiling above it.
+# wide hosts. The normalized receipt uses the same "0xNN" rendering,
+# so it fits the same bound; there is no second ceiling above it.
 _JSON_BYTES_PER_BYTE = 7
 _JSON_BYTES_PER_ENTRY = 128
 _JSON_BYTES_PER_CPU_VALUE = 48
 _JSON_SLACK_BYTES = 4096
+
+# Formatted ("formatted" key) pretty-print allowance, derived from our
+# shipped objects' BTF, not guessed. Survey (bpftool btf dump over
+# every shipped object; maxima pinned by the derivation test): map
+# key/value types use only INT (signed/unsigned, <=8 B, no CHAR/BOOL),
+# STRUCT (<=13 members, <=20-char identifier names, depth <=2), and
+# INT arrays (<=64 elements); no UNION/ENUM/FLOAT/STRING/PTR/VOID, no
+# bitfields, no empty structs or arrays (every member owns >=1 byte).
+# Per-byte worst inside those maxima: a 1-byte member with a 20-char
+# name renders `"name":<-128>,` = 28 chars, plus <=2 ancestor braces
+# per nesting level (<=2 levels), so 32 bytes per input byte covers
+# EVERY joint combination of in-envelope shapes — not just the
+# surveyed instances (measured max ratio 6.25). Entry/per-CPU
+# structure is measured <=32/<=25 bytes against live dumps
+# (`,"formatted":{"key":..,"value(s)":..}}` and `{"cpu":..,"value":..}`
+# wrappers), covered 2x by the 64s. BTF presence is NOT tracked per
+# map: legacy maps carry phantom allowance (documented
+# over-approximation; replay reads stay file-limited). If BTF ever
+# drifts past the surveyed vocabulary, real dumps exceed this term
+# and refuse LOUDLY at acquisition (fail closed), forcing explicit
+# re-derivation — never silent overrun. bpftool-version-independent:
+# toolchains that omit "formatted" simply leave the term unused.
+_FMT_BYTES_PER_BYTE = 32
+_FMT_BYTES_PER_ENTRY = 64
+_FMT_BYTES_PER_CPU_VALUE = 64
 
 # One retained refused-lookup cell, compact JSON, exact:
 # {"key":["0x00","0x00","0x00","0x00"],"errno":524} is 49 bytes
@@ -185,27 +208,29 @@ def map_dump_json_bound(item, ncpu):
     item carries live bytes_key/bytes_value/max_entries from the kernel
     (START and task-storage maps are additionally exact-matched against
     their pinned definitions before acquisition); percpu maps repeat the
-    value per possible CPU. The bound covers the complete accepted cell
-    grammar ({key,value} / {key,values}) by construction: the normalizer
-    rejects a "formatted" cell outright, so no formatted term exists and
-    a BTF-bearing map would refuse loudly instead of overflowing this
-    bound. bpftool emits formatted output only for maps carrying BTF
-    type IDs (verified live: a populated BTF-less map dumps with no
-    formatted key), and owned-map creation passes no BTF
-    (MapData::create(..., None) at the native sites). The bound is a
-    safe over-estimate: real dumps land well under it, and the aggregate
-    below still caps total retained bytes.
+    value per possible CPU. Each entry has two bounded parts: the raw
+    "0xNN" rendering and, for BTF-typed maps (our objects ship BTF
+    DATASEC maps; verified live), the "formatted" pretty-print of the
+    same bytes, bounded by the _FMT allowance derived from our shipped
+    BTF vocabulary (see above). Legacy maps carry phantom formatted
+    allowance; toolchains that omit "formatted" leave the term unused.
+    The bound is a safe over-estimate: real dumps land well under it,
+    and the aggregate below still caps total retained bytes.
     """
     if "percpu" in item["type"]:
         values_per_key = ncpu
         cpu_overhead = ncpu * _JSON_BYTES_PER_CPU_VALUE
+        fmt_cpu = ncpu * _FMT_BYTES_PER_CPU_VALUE
     else:
         values_per_key = 1
         cpu_overhead = 0
+        fmt_cpu = 0
     entry_bytes = item["bytes_key"] + values_per_key * item["bytes_value"]
     return (item["max_entries"]
             * (_JSON_BYTES_PER_BYTE * entry_bytes + _JSON_BYTES_PER_ENTRY
-               + cpu_overhead)
+               + cpu_overhead
+               + _FMT_BYTES_PER_BYTE * entry_bytes + _FMT_BYTES_PER_ENTRY
+               + fmt_cpu)
             + _JSON_SLACK_BYTES)
 
 
@@ -715,14 +740,15 @@ def possible_cpu_ids(path=Path("/sys/devices/system/cpu/possible")):
 
 
 def normalize_map_dump(entries, metadata, *, possible_cpus=None):
-    """Retain complete raw bpftool cells; BTF formatting is refused.
+    """Retain complete raw bpftool cells while discarding BTF formatting.
 
-    bpftool emits "formatted" output only for maps carrying BTF type
-    IDs, which owned maps do not have (creation passes no BTF); a
-    formatted cell is therefore foreign output, and accepting it would
-    leave the geometry bound — which has no formatted term — incomplete.
-    Refusal here is what makes map_dump_json_bound a safe upper bound
-    on the complete accepted grammar.
+    bpftool emits "formatted" pretty-print for maps carrying BTF type
+    IDs, which ours do (BTF DATASEC maps in every shipped object;
+    verified live), so a formatted cell is legitimate output, not
+    foreign. It is validated as a dict and then discarded: receipts
+    keep the raw key/value bytes only, and the acquisition bound
+    covers the formatted bytes via its derived _FMT term (see above).
+    A non-dict "formatted" is malformed output and refuses.
     """
     snapshot_map_metadata(metadata)
     if metadata["oracle"] != "dump" or not isinstance(entries, list):
@@ -743,12 +769,11 @@ def normalize_map_dump(entries, metadata, *, possible_cpus=None):
     keys = set()
     for entry in entries:
         expected_fields = {"key", "values" if per_cpu else "value"}
-        if not isinstance(entry, dict) or set(entry) != expected_fields:
-            if isinstance(entry, dict) and "formatted" in entry:
-                raise RuntimeError(
-                    "raw map dump: formatted BTF output is not in the "
-                    "acquisition grammar (owned maps carry no BTF)")
+        if not isinstance(entry, dict) or set(entry) not in (expected_fields,
+                                                             expected_fields | {"formatted"}):
             raise RuntimeError("raw map dump: malformed cell")
+        if "formatted" in entry and not isinstance(entry["formatted"], dict):
+            raise RuntimeError("raw map dump: malformed formatted metadata")
         key = _raw_bytes(entry["key"], metadata["bytes_key"])
         identity = tuple(key)
         if identity in keys:

@@ -884,7 +884,7 @@ class TaskStorageReaderTests(unittest.TestCase):
             bounds = {item["id"]: dumper.map_dump_acquisition_bound(
                 {**item, "oracle": "dump"}, possible_cpus=(0, 1))
                 for item in inventory if item["id"] in dumped_ids}
-            self.assertEqual(bounds[97], 4644)
+            self.assertEqual(bounds[97], 6628)
             self.assertEqual(dumped_bounds, bounds)
             self.assertEqual(probes, [(96, None)])
             manifest = json.loads((root / "mapdump_manifest_case.json").read_text())
@@ -911,14 +911,12 @@ class TaskStorageReaderTests(unittest.TestCase):
                 json.loads(Path(owner_control["file"]).read_text()),
                 [{"key": ["0x00"] * 4, "value": ["0x00"] * 56}])
 
-    def test_main_refuses_formatted_btf_cells(self):
-        """A formatted cell is foreign output: the run fails, loudly.
+    def test_main_strips_formatted_btf_cells(self):
+        """Formatted cells are legitimate output: validated, stripped, kept.
 
-        bpftool emits "formatted" only for maps carrying BTF type IDs,
-        which owned maps do not have. Refusal here is what keeps the
-        geometry bound (which has no formatted term) a safe upper
-        bound. Partial failure is precise: earlier receipts stay, the
-        refused map leaves no dump file, and no manifest is written.
+        Our objects ship BTF DATASEC maps, so bpftool emits "formatted"
+        for them (verified live); receipts keep the raw bytes only. A
+        malformed (non-dict) formatted cell still refuses the run.
         """
         dumper = load_dumper()
         with tempfile.TemporaryDirectory() as directory:
@@ -942,6 +940,8 @@ class TaskStorageReaderTests(unittest.TestCase):
                             if item["id"] == int(args[-1]))]
 
             def fake_dump(args, _sink, **_kwargs):
+                if int(args[-1]) == 99:
+                    return []
                 return [{"key": ["0x00"] * 4, "value": ["0x00"] * 56,
                          "formatted": {"key": 0, "value": {"limit": 0}}}]
 
@@ -959,12 +959,11 @@ class TaskStorageReaderTests(unittest.TestCase):
                     mock.patch.object(dumper, "run_json_to_file", side_effect=fake_dump), \
                     mock.patch.object(dumper, "probe_refused_lookup", side_effect=fake_probe), \
                     mock.patch.object(sys, "argv", argv):
-                with self.assertRaisesRegex(RuntimeError, "formatted BTF output"):
-                    dumper.main()
-            self.assertTrue((root / "mapdump_CGROUP_FILTER_case.json").is_file())
-            self.assertEqual(list(root.glob("mapdump_OWNER_CTL*")), [])
-            self.assertEqual(list(root.glob("mapdump_START*")), [])
-            self.assertFalse((root / "mapdump_manifest_case.json").exists())
+                dumper.main()
+            self.assertEqual(
+                json.loads((root / "mapdump_OWNER_CTL_case.json").read_text()),
+                [{"key": ["0x00"] * 4, "value": ["0x00"] * 56}])
+            self.assertTrue((root / "mapdump_manifest_case.json").is_file())
             self.assertEqual(list(root.glob(".mapdump_*.raw.tmp")), [])
 
     def test_main_refuses_to_publish_an_invented_cgroup_array_value(self):
@@ -1043,30 +1042,32 @@ class TaskStorageReaderTests(unittest.TestCase):
                         dumper.main()
                 self.assertFalse((root / "mapdump_manifest_case.json").exists())
 
-    def test_raw_dump_normalization_refuses_formatted_and_preserves_percpu(self):
+    def test_raw_dump_normalization_strips_dict_formatted_and_preserves_percpu(self):
+        # "formatted" is legitimate output (our objects ship BTF DATASEC
+        # maps; verified live): a dict is validated and stripped, keeping
+        # raw bytes only. Anything else shaped is malformed and refuses.
         dumper = load_dumper()
         metadata = {"id": 7, "name": "COUNTERS", "type": "percpu_array",
                     "oracle": "dump", "bytes_key": 4, "bytes_value": 8,
                     "max_entries": 1, "map_flags": 0}
         cell = {"key": ["0x00"] * 4,
                 "values": [{"cpu": 0, "value": ["0x01"] * 8},
-                           {"cpu": 1, "value": ["0x02"] * 8}]}
+                           {"cpu": 1, "value": ["0x02"] * 8}],
+                "formatted": {"key": 0, "values": [1, 2]}}
         normalized = dumper.normalize_map_dump([cell], metadata, possible_cpus=(0, 1))
         self.assertEqual(normalized, [{"key": cell["key"], "values": cell["values"]}])
         reversed_cell = {**cell, "values": list(reversed(cell["values"]))}
         self.assertEqual(dumper.normalize_map_dump(
             [reversed_cell], metadata, possible_cpus=(0, 1)), normalized)
-        # "formatted" is foreign output (owned maps carry no BTF): any cell
-        # carrying it refuses, whatever else it holds. Refusal here is what
-        # keeps the geometry bound — which has no formatted term — complete.
         for formatted in ({"key": 0, "values": [1, 2]}, {}, {"x": "y" * 8192}):
             with self.subTest(formatted=str(formatted)[:24]):
-                with self.assertRaisesRegex(RuntimeError, "formatted BTF output"):
-                    dumper.normalize_map_dump(
-                        [{**cell, "formatted": formatted}], metadata,
-                        possible_cpus=(0, 1))
+                kept = dumper.normalize_map_dump(
+                    [{**cell, "formatted": formatted}], metadata,
+                    possible_cpus=(0, 1))
+                self.assertEqual(kept, normalized)
         mutations = [
-            {"key": cell["key"]},
+            {"key": cell["key"], "formatted": {}},
+            {**cell, "formatted": []},
             {**cell, "value": ["0x00"] * 8},
             {**cell, "values": [cell["values"][0], dict(cell["values"][0])]},
             {**cell, "values": [{"cpu": 0, "value": ["0x01"] * 7}]},
@@ -1078,7 +1079,7 @@ class TaskStorageReaderTests(unittest.TestCase):
                     dumper.normalize_map_dump([mutation], metadata, possible_cpus=(0, 1))
         control = {"id": 8, "name": "OWNER_CTL", "type": "array", "oracle": "dump",
                    "bytes_key": 4, "bytes_value": 56, "max_entries": 1, "map_flags": 0}
-        with self.assertRaisesRegex(RuntimeError, "formatted BTF output"):
+        with self.assertRaisesRegex(RuntimeError, "raw map dump"):
             dumper.normalize_map_dump([{"formatted": {"key": 0, "value": {}}}], control)
         for invalid_byte in (True, -1, 256):
             with self.subTest(invalid_byte=invalid_byte):
@@ -1192,6 +1193,30 @@ class TaskStorageReaderTests(unittest.TestCase):
                 dumper.run_json_to_file(
                     [sys.executable, "-c", "print('x' * 100000)"],
                     sink, timeout_seconds=5, max_bytes=1024)
+            self.assertFalse(sink.exists())
+
+    def test_json_to_file_refuses_oversized_formatted_output(self):
+        # The geometry bound covers formatted bytes too: a formatted
+        # blob past the term refuses at acquisition (mid-stream), and
+        # the partial sink is unlinked.
+        dumper = load_dumper()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            feed = root / "feed.json"
+            feed.write_text(json.dumps([{
+                "key": ["0x00"] * 4, "value": ["0x00"] * 8,
+                "formatted": {"key": 0, "value": {"blob": "y" * 50000}}}]))
+            sink = root / "oversized.json"
+            item = {"type": "array", "bytes_key": 4, "bytes_value": 8,
+                    "max_entries": 1}
+            bound = dumper.map_dump_json_bound(item, 1)
+            self.assertGreater(len(feed.read_bytes()), bound)
+            with self.assertRaises(dumper.OutputBoundExceeded):
+                dumper.run_json_to_file(
+                    [sys.executable, "-I", "-c",
+                     f"print(open({str(feed)!r}).read(), end='')"],
+                    sink, require_list=True, timeout_seconds=5,
+                    max_bytes=bound)
             self.assertFalse(sink.exists())
 
     def test_json_to_file_unlinks_sink_on_post_acquisition_failure(self):

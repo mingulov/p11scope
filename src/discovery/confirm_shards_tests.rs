@@ -16,7 +16,7 @@ use crate::discovery::scan::{
 use crate::discovery::sweep_attribution::{
     AttributeGate, AttributionLoss, Confirmation, FD_RESOURCE_REASON, MappedIdentities,
     ObjectChecks, PreparationKind, RANGE_NOT_MAPPED, RangeProof, attribute_unselected,
-    finish_confirmation, preparation_kind, prepare_confirmation,
+    finish_confirmation, preparation_kind, prepare_confirmation, unreached_confirmation,
 };
 use crate::fixture_guard::DieWithParent as _;
 use p11scope_manifest::maps::{Device, ObjectKey};
@@ -607,6 +607,54 @@ fn collection_stop_counts_the_tail(policy: SegmentPolicy) {
                 })
         }),
         "the admission gate filed a stopped pid: {attribution:?}"
+    );
+}
+
+/// An Idle snapshot replayed with a Failed stopped-before-work
+/// confirmation still files its Budget loss: the early-return branch
+/// must drain the carried failure instead of dropping it as
+/// examined-clean.
+#[test]
+fn idle_replay_after_a_collection_stop_files_its_budget_loss() {
+    let world = world(10);
+    let index = index();
+    let prove = index.map_files_keys();
+    // A libc-only pid: no usable matches, pending examined ranges.
+    let pid = 209u32;
+    let phase_one = world[&pid].phase_one.clone();
+    let mut budget = legacy(u64::MAX, u64::MAX)();
+    let none = BTreeSet::new();
+    let mut out = SweepAttribution::default();
+    let mut probe = FinishedProbe {
+        confirmation: Some(unreached_confirmation()),
+        mapped: MappedIdentities::new(),
+    };
+    attribute_one(
+        &mut out,
+        pid,
+        &phase_one,
+        &none,
+        &none,
+        &index,
+        &prove,
+        &mut probe,
+        &mut budget,
+        AttributeGate::Replay,
+    );
+    assert!(
+        out.member_losses.get(&pid).is_some_and(|(loss, reason)| {
+            *loss == AttributionLoss::Budget
+                && reason == "the pass collection budget stopped before its mappings were examined"
+        }),
+        "the stopped Idle pid files its Budget loss: {out:?}"
+    );
+    assert!(
+        out.unexamined.get(&pid).copied().unwrap_or(0) > 0,
+        "the stopped Idle pid keeps its unexamined keys: {out:?}"
+    );
+    assert!(
+        !out.members.iter().any(|m| m.pid == pid),
+        "no member without proof: {out:?}"
     );
 }
 

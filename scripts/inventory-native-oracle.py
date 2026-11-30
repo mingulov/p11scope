@@ -2204,6 +2204,14 @@ UNBOUND_EXE_RESOLUTIONS = frozenset({
     "proc_alive", "scan_learned", "system_index", "path_unknown",
     "exe_unavailable", "no_exec_record", "exec_record_lost",
 })
+# The producer's exact executable-record key set (src/inventory/mod.rs
+# module_json `executables` emission; docs/schema/inventory-v1.md
+# `executables` paragraph): the identity pair rides every record, so a
+# record without it is not producer output. Never a bare key count.
+UNBOUND_EXE_KEYS = frozenset({
+    "exe", "dev", "ino", "resolution", "identity_ambiguous",
+    "identity_candidates", "pid_host", "first_call_ns", "calls_at_least",
+})
 UNBOUND_EXE_RESOLVED = frozenset({"proc_alive", "scan_learned", "system_index"})
 UNBOUND_EXE_JOINED = frozenset(
     {"proc_alive", "scan_learned", "system_index", "path_unknown"})
@@ -2213,10 +2221,14 @@ def check_unbound_exes(view, res):
     """Unidentified-caller executables: the optional `executables`
     array (absent in captures that predate exe naming) carries one
     complete record per image — exe path, dev {major, minor}, ino,
-    resolution, pid, first call, call lower bound — in the same
-    order as `pids`, with the finite resolution vocabulary. A path
-    reads exactly on the resolved verdicts; a nonzero triple reads
-    exactly when an EXEC joined (resolved or path-unknown)."""
+    resolution, the identity pair, pid, first call, call lower bound —
+    in the same order as `pids`, with the finite resolution vocabulary.
+    A path reads exactly on the resolved verdicts; a nonzero triple reads
+    exactly when an EXEC joined (resolved or path-unknown). The identity
+    pair mirrors the resolver (src/discovery/unbound_exe.rs): candidates
+    are the sorted distinct verified spellings, present exactly when a
+    path shows with the shown path among them, and the flag reads
+    ambiguous exactly past one candidate."""
     for mid in sorted(view.modules):
         use = (view.modules[mid] or {}).get("unbound_use")
         if use is None or "executables" not in use:
@@ -2228,9 +2240,16 @@ def check_unbound_exes(view, res):
             and type(images) is int and 0 <= images <= U64_MAX
             and type(pids) is list
             and all(type(e) is dict
-                    and set(e) == {"exe", "dev", "ino", "resolution",
-                                   "pid_host", "first_call_ns", "calls_at_least"}
+                    and set(e) == UNBOUND_EXE_KEYS
                     and (e["exe"] is None or type(e["exe"]) is str)
+                    and type(e["identity_ambiguous"]) is bool
+                    and type(e["identity_candidates"]) is list
+                    and all(type(c) is str for c in e["identity_candidates"])
+                    and e["identity_candidates"] == sorted(e["identity_candidates"])
+                    and len(set(e["identity_candidates"])) == len(e["identity_candidates"])
+                    and e["identity_ambiguous"] == (len(e["identity_candidates"]) > 1)
+                    and (len(e["identity_candidates"]) == 0) == (e["exe"] is None)
+                    and (e["exe"] in e["identity_candidates"]) == (e["exe"] is not None)
                     and type(e["dev"]) is dict and set(e["dev"]) == {"major", "minor"}
                     and type(e["dev"]["major"]) is int and 0 <= e["dev"]["major"] <= 0xFFF
                     and type(e["dev"]["minor"]) is int and 0 <= e["dev"]["minor"] <= 0xFFFFF
@@ -6914,15 +6933,19 @@ def self_test():
         # --- Unidentified-caller executables ---------------------------
         # The optional `executables` array (src/inventory/mod.rs
         # module_json): one complete record per image in pid order —
-        # exe, dev {major, minor}, ino, resolution, pid_host,
-        # first_call_ns, calls_at_least — with the finite resolution
-        # vocabulary, a path exactly on resolved verdicts, and a
-        # nonzero triple exactly when an EXEC joined. Absent in old
-        # captures.
+        # exe, dev {major, minor}, ino, resolution, the identity pair,
+        # pid_host, first_call_ns, calls_at_least — with the finite
+        # resolution vocabulary, a path exactly on resolved verdicts, a
+        # nonzero triple exactly when an EXEC joined, and the identity
+        # pair mirroring the resolver (sorted distinct candidates, present
+        # exactly when a path shows with the shown path among them, the
+        # flag past one candidate). Absent in old captures.
         def _exes(s, d, **kw):
             exes = [{"exe": "/usr/bin/tool", "dev": {"major": 0, "minor": 8}, "ino": 99, "resolution": "system_index",
+                     "identity_ambiguous": False, "identity_candidates": ["/usr/bin/tool"],
                      "pid_host": 11, "first_call_ns": T0, "calls_at_least": 2},
                     {"exe": None, "dev": {"major": 0, "minor": 0}, "ino": 0, "resolution": "exec_record_lost",
+                     "identity_ambiguous": False, "identity_candidates": [],
                      "pid_host": 12, "first_call_ns": T0 + 10, "calls_at_least": 1}]
             _unbound(s, d, executables=exes, **kw)
         case("unbound-exes-valid", None, lambda s, d, dash: _exes(s, d))
@@ -6930,63 +6953,143 @@ def self_test():
 
         def exes_len(s, d, dash):
             _unbound(s, d, executables=[{"exe": "/usr/bin/tool", "dev": {"major": 0, "minor": 8}, "ino": 99,
-                                          "resolution": "system_index", "pid_host": 11,
-                                          "first_call_ns": T0, "calls_at_least": 2}])
+                                          "resolution": "system_index",
+                                          "identity_ambiguous": False, "identity_candidates": ["/usr/bin/tool"],
+                                          "pid_host": 11, "first_call_ns": T0, "calls_at_least": 2}])
         case("unbound-exes-len", "UNBOUND-EXES", exes_len)
 
         def exes_keys(s, d, dash):
             _unbound(s, d, executables=[{"exe": "/usr/bin/tool", "dev": {"major": 0, "minor": 8}, "ino": 99,
-                                          "resolution": "system_index", "pid_host": 11,
-                                          "first_call_ns": T0},
+                                          "resolution": "system_index",
+                                          "identity_ambiguous": False, "identity_candidates": ["/usr/bin/tool"],
+                                          "pid_host": 11, "first_call_ns": T0},
                                          {"exe": None, "dev": {"major": 0, "minor": 0}, "ino": 0,
-                                          "resolution": "exec_record_lost", "pid_host": 12,
-                                          "first_call_ns": T0 + 10, "calls_at_least": 1}])
+                                          "resolution": "exec_record_lost",
+                                          "identity_ambiguous": False, "identity_candidates": [],
+                                          "pid_host": 12, "first_call_ns": T0 + 10, "calls_at_least": 1}])
         case("unbound-exes-keys", "UNBOUND-EXES", exes_keys)
 
         def exes_resolution(s, d, dash):
             _unbound(s, d, executables=[{"exe": "/usr/bin/tool", "dev": {"major": 0, "minor": 8}, "ino": 99,
-                                          "resolution": "guessed", "pid_host": 11,
-                                          "first_call_ns": T0, "calls_at_least": 2},
+                                          "resolution": "guessed",
+                                          "identity_ambiguous": False, "identity_candidates": ["/usr/bin/tool"],
+                                          "pid_host": 11, "first_call_ns": T0, "calls_at_least": 2},
                                          {"exe": None, "dev": {"major": 0, "minor": 0}, "ino": 0,
-                                          "resolution": "exec_record_lost", "pid_host": 12,
-                                          "first_call_ns": T0 + 10, "calls_at_least": 1}])
+                                          "resolution": "exec_record_lost",
+                                          "identity_ambiguous": False, "identity_candidates": [],
+                                          "pid_host": 12, "first_call_ns": T0 + 10, "calls_at_least": 1}])
         case("unbound-exes-resolution", "UNBOUND-EXES", exes_resolution)
 
         def exes_path_mismatch(s, d, dash):
             _unbound(s, d, executables=[{"exe": "/usr/bin/tool", "dev": {"major": 0, "minor": 8}, "ino": 99,
-                                          "resolution": "path_unknown", "pid_host": 11,
-                                          "first_call_ns": T0, "calls_at_least": 2},
+                                          "resolution": "path_unknown",
+                                          "identity_ambiguous": False, "identity_candidates": ["/usr/bin/tool"],
+                                          "pid_host": 11, "first_call_ns": T0, "calls_at_least": 2},
                                          {"exe": None, "dev": {"major": 0, "minor": 0}, "ino": 0,
-                                          "resolution": "exec_record_lost", "pid_host": 12,
-                                          "first_call_ns": T0 + 10, "calls_at_least": 1}])
+                                          "resolution": "exec_record_lost",
+                                          "identity_ambiguous": False, "identity_candidates": [],
+                                          "pid_host": 12, "first_call_ns": T0 + 10, "calls_at_least": 1}])
         case("unbound-exes-path-mismatch", "UNBOUND-EXES", exes_path_mismatch)
 
         def exes_pair_mismatch(s, d, dash):
             _unbound(s, d, executables=[{"exe": None, "dev": {"major": 0, "minor": 0}, "ino": 0,
-                                          "resolution": "path_unknown", "pid_host": 11,
-                                          "first_call_ns": T0, "calls_at_least": 2},
+                                          "resolution": "path_unknown",
+                                          "identity_ambiguous": False, "identity_candidates": [],
+                                          "pid_host": 11, "first_call_ns": T0, "calls_at_least": 2},
                                          {"exe": None, "dev": {"major": 0, "minor": 0}, "ino": 0,
-                                          "resolution": "exec_record_lost", "pid_host": 12,
-                                          "first_call_ns": T0 + 10, "calls_at_least": 1}])
+                                          "resolution": "exec_record_lost",
+                                          "identity_ambiguous": False, "identity_candidates": [],
+                                          "pid_host": 12, "first_call_ns": T0 + 10, "calls_at_least": 1}])
         case("unbound-exes-pair-mismatch", "UNBOUND-EXES", exes_pair_mismatch)
 
         def exes_order(s, d, dash):
             _unbound(s, d, executables=[{"exe": None, "dev": {"major": 0, "minor": 0}, "ino": 0,
-                                          "resolution": "exec_record_lost", "pid_host": 12,
-                                          "first_call_ns": T0 + 10, "calls_at_least": 1},
+                                          "resolution": "exec_record_lost",
+                                          "identity_ambiguous": False, "identity_candidates": [],
+                                          "pid_host": 12, "first_call_ns": T0 + 10, "calls_at_least": 1},
                                          {"exe": "/usr/bin/tool", "dev": {"major": 0, "minor": 8}, "ino": 99,
-                                          "resolution": "system_index", "pid_host": 11,
-                                          "first_call_ns": T0, "calls_at_least": 2}])
+                                          "resolution": "system_index",
+                                          "identity_ambiguous": False, "identity_candidates": ["/usr/bin/tool"],
+                                          "pid_host": 11, "first_call_ns": T0, "calls_at_least": 2}])
         case("unbound-exes-order", "UNBOUND-EXES", exes_order)
 
         def exes_calls_bool(s, d, dash):
             _unbound(s, d, executables=[{"exe": "/usr/bin/tool", "dev": {"major": 0, "minor": 8}, "ino": 99,
+                                          "resolution": "system_index",
+                                          "identity_ambiguous": False, "identity_candidates": ["/usr/bin/tool"],
+                                          "pid_host": 11, "first_call_ns": T0, "calls_at_least": True},
+                                         {"exe": None, "dev": {"major": 0, "minor": 0}, "ino": 0,
+                                          "resolution": "exec_record_lost",
+                                          "identity_ambiguous": False, "identity_candidates": [],
+                                          "pid_host": 12, "first_call_ns": T0 + 10, "calls_at_least": 1}])
+        case("unbound-exes-calls-bool", "UNBOUND-EXES", exes_calls_bool)
+
+        def exes_ambiguous_valid(s, d, dash):
+            _unbound(s, d, executables=[{"exe": "/snap/a/tool", "dev": {"major": 0, "minor": 8}, "ino": 99,
+                                          "resolution": "scan_learned",
+                                          "identity_ambiguous": True,
+                                          "identity_candidates": ["/snap/a/tool", "/snap/b/tool"],
+                                          "pid_host": 11, "first_call_ns": T0, "calls_at_least": 2},
+                                         {"exe": None, "dev": {"major": 0, "minor": 0}, "ino": 0,
+                                          "resolution": "exec_record_lost",
+                                          "identity_ambiguous": False, "identity_candidates": [],
+                                          "pid_host": 12, "first_call_ns": T0 + 10, "calls_at_least": 1}])
+        case("unbound-exes-ambiguous-valid", None, exes_ambiguous_valid)
+
+        def exes_legacy_keys(s, d, dash):
+            _unbound(s, d, executables=[{"exe": "/usr/bin/tool", "dev": {"major": 0, "minor": 8}, "ino": 99,
                                           "resolution": "system_index", "pid_host": 11,
-                                          "first_call_ns": T0, "calls_at_least": True},
+                                          "first_call_ns": T0, "calls_at_least": 2},
                                          {"exe": None, "dev": {"major": 0, "minor": 0}, "ino": 0,
                                           "resolution": "exec_record_lost", "pid_host": 12,
                                           "first_call_ns": T0 + 10, "calls_at_least": 1}])
-        case("unbound-exes-calls-bool", "UNBOUND-EXES", exes_calls_bool)
+        case("unbound-exes-legacy-keys", "UNBOUND-EXES", exes_legacy_keys)
+
+        def exes_identity_unsorted(s, d, dash):
+            _unbound(s, d, executables=[{"exe": "/snap/a/tool", "dev": {"major": 0, "minor": 8}, "ino": 99,
+                                          "resolution": "scan_learned",
+                                          "identity_ambiguous": True,
+                                          "identity_candidates": ["/snap/b/tool", "/snap/a/tool"],
+                                          "pid_host": 11, "first_call_ns": T0, "calls_at_least": 2},
+                                         {"exe": None, "dev": {"major": 0, "minor": 0}, "ino": 0,
+                                          "resolution": "exec_record_lost",
+                                          "identity_ambiguous": False, "identity_candidates": [],
+                                          "pid_host": 12, "first_call_ns": T0 + 10, "calls_at_least": 1}])
+        case("unbound-exes-identity-unsorted", "UNBOUND-EXES", exes_identity_unsorted)
+
+        def exes_identity_flag(s, d, dash):
+            _unbound(s, d, executables=[{"exe": "/snap/a/tool", "dev": {"major": 0, "minor": 8}, "ino": 99,
+                                          "resolution": "scan_learned",
+                                          "identity_ambiguous": False,
+                                          "identity_candidates": ["/snap/a/tool", "/snap/b/tool"],
+                                          "pid_host": 11, "first_call_ns": T0, "calls_at_least": 2},
+                                         {"exe": None, "dev": {"major": 0, "minor": 0}, "ino": 0,
+                                          "resolution": "exec_record_lost",
+                                          "identity_ambiguous": False, "identity_candidates": [],
+                                          "pid_host": 12, "first_call_ns": T0 + 10, "calls_at_least": 1}])
+        case("unbound-exes-identity-flag", "UNBOUND-EXES", exes_identity_flag)
+
+        def exes_identity_shown(s, d, dash):
+            _unbound(s, d, executables=[{"exe": "/usr/bin/other", "dev": {"major": 0, "minor": 8}, "ino": 99,
+                                          "resolution": "system_index",
+                                          "identity_ambiguous": False, "identity_candidates": ["/usr/bin/tool"],
+                                          "pid_host": 11, "first_call_ns": T0, "calls_at_least": 2},
+                                         {"exe": None, "dev": {"major": 0, "minor": 0}, "ino": 0,
+                                          "resolution": "exec_record_lost",
+                                          "identity_ambiguous": False, "identity_candidates": [],
+                                          "pid_host": 12, "first_call_ns": T0 + 10, "calls_at_least": 1}])
+        case("unbound-exes-identity-shown", "UNBOUND-EXES", exes_identity_shown)
+
+        def exes_identity_unresolved(s, d, dash):
+            _unbound(s, d, executables=[{"exe": None, "dev": {"major": 0, "minor": 0}, "ino": 0,
+                                          "resolution": "exe_unavailable",
+                                          "identity_ambiguous": False, "identity_candidates": ["/usr/bin/tool"],
+                                          "pid_host": 11, "first_call_ns": T0, "calls_at_least": 2},
+                                         {"exe": None, "dev": {"major": 0, "minor": 0}, "ino": 0,
+                                          "resolution": "exec_record_lost",
+                                          "identity_ambiguous": False, "identity_candidates": [],
+                                          "pid_host": 12, "first_call_ns": T0 + 10, "calls_at_least": 1}])
+        case("unbound-exes-identity-unresolved", "UNBOUND-EXES", exes_identity_unresolved)
 
         # --- O8: receipt boundary proof (astra A7, corrected round 2) ----
         # The C_GetFunctionList exclusion is acquisition-only AND

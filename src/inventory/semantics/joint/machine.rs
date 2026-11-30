@@ -1119,6 +1119,7 @@ impl CollectedReports {
                 joined_across_global: 0,
                 reload_shed: 0,
                 take_refresh_shed: 0,
+                take_refresh_stale: 0,
             }),
             refused: None,
             receipt_limit: budgets.receipt_limit,
@@ -1176,6 +1177,7 @@ impl CollectedReports {
                 joined_across_global: 0,
                 reload_shed: 0,
                 take_refresh_shed: 0,
+                take_refresh_stale: 0,
             }),
             refused: None,
             receipt_limit: budgets.receipt_limit,
@@ -1275,6 +1277,9 @@ impl CollectedReports {
         batch.take_refresh_shed = batch
             .take_refresh_shed
             .saturating_add(std::mem::take(&mut incoming.take_refresh_shed));
+        batch.take_refresh_stale = batch
+            .take_refresh_stale
+            .saturating_add(std::mem::take(&mut incoming.take_refresh_stale));
         batch.observed_ns = batch.observed_ns.max(incoming.observed_ns);
         // A resolved old floor must not strand its own collection forever.
         batch.awaiting_floor = incoming.awaiting_floor;
@@ -1355,6 +1360,9 @@ impl CollectedReports {
         batch.take_refresh_shed = batch
             .take_refresh_shed
             .saturating_add(std::mem::take(&mut incoming.take_refresh_shed));
+        batch.take_refresh_stale = batch
+            .take_refresh_stale
+            .saturating_add(std::mem::take(&mut incoming.take_refresh_stale));
         incoming.continued_across_global = 0;
         incoming.joined_across_global = 0;
         let mut outcomes = incoming.take_outcomes();
@@ -6780,9 +6788,10 @@ mod binding_reservation_tests {
             .expect("a measurable watched copy");
         let budgets = collected_budgets(0, 0, 0, watched_bound, 0).expect("empty-tick budgets");
         let mut reports = accumulator(domain, budgets);
-        for shed in [2u32, 3u32] {
+        for (shed, stale) in [(2u32, 4u32), (3u32, 1u32)] {
             let mut report = TickReport::scripted(Vec::new(), Vec::new());
             report.take_refresh_shed = shed;
+            report.take_refresh_stale = stale;
             let batch = SemanticBatch::from_tick_report(domain, report, Vec::new(), 0)
                 .expect("a scripted batch respects lane bounds");
             reports.merge(batch).expect("quiet batches merge");
@@ -6793,6 +6802,12 @@ mod binding_reservation_tests {
             .expect("the accumulator retains its batch")
             .take_refresh_shed();
         assert_eq!(carried, 5, "both ticks' shed accumulate");
+        let stale = reports
+            .batch
+            .as_mut()
+            .expect("the accumulator retains its batch")
+            .take_refresh_stale();
+        assert_eq!(stale, 5, "both ticks' stale counts accumulate");
     }
 
     /// The pending-Q merge carries the report's take-drain shed onto
@@ -6808,6 +6823,7 @@ mod binding_reservation_tests {
         let mut reports = accumulator(domain, budgets);
         let mut report = TickReport::default();
         report.take_refresh_shed = 3;
+        report.take_refresh_stale = 4;
         reports
             .merge_pending_q(domain, &mut report)
             .expect("a quiet pending report merges");
@@ -6817,6 +6833,12 @@ mod binding_reservation_tests {
             .expect("the accumulator retains its batch")
             .take_refresh_shed();
         assert_eq!(carried, 3, "the pending shed joins the accumulator");
+        let stale = reports
+            .batch
+            .as_mut()
+            .expect("the accumulator retains its batch")
+            .take_refresh_stale();
+        assert_eq!(stale, 4, "the pending stale count joins the accumulator");
     }
 
     /// Outcome-owned invalidation id lists count toward the same

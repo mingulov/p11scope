@@ -1841,6 +1841,11 @@ note has the gap fields (`caller`, `module`, `pid`, `subject`, `reason`,
   the member completes.
 - `fold_deferred_oversized`: a departed caller too costly to fold in one
   window stays in inventory, unfolded, with its evidence.
+- `refresh_interests_shed`: take-requested refresh interests the queue
+  dropped as stale, moved or custody-lost (including queued interests
+  dropped at stop). Non-events, not loss: refusals (requeue- or
+  ingress-refused) keep the `refresh interests refused` loss gap
+  instead. One aggregate note row per capture with the summed total.
 
 `notes_suppressed` (present with `notes`) counts distinct notes dropped past
 the `--max-gaps` bound, which notes share with gaps; it is not a loss.

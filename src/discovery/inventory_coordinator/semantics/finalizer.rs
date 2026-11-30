@@ -38,18 +38,11 @@ pub(in crate::discovery::engine::inventory_coordinator) struct SessionFinalizerS
     /// file slot), holding the watched slot plus the continued
     /// instance IDs. First disclosure wins; the router queues each
     /// identity once. Capped at the batch bound: past the cap new
-    /// identities shed (counted below, disclosed as a named gap).
-    /// Dropped with the namespace at retire.
+    /// identities shed (returned, disclosed through the lane-wide
+    /// aggregate row). Dropped with the namespace at retire.
     #[cfg_attr(not(test), allow(dead_code))]
     // Staged: tested only; no production render path reads it yet.
     pub(super) reload_not_excluded: BTreeMap<(u64, u64, u32), (u32, Vec<u64>)>,
-    /// Cumulative identities shed past the ledger cap: saturating,
-    /// disclosed through the shed gap's running total.
-    pub(super) reload_shed: u64,
-    /// Cumulative take-drain refresh interests shed at the take
-    /// boundary: saturating, disclosed through the shed gap's
-    /// running total.
-    pub(super) take_refresh_shed: u64,
     /// Latest carried router count snapshots: capture-monotonic, so
     /// the maximum wins.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -177,8 +170,6 @@ impl SessionFinalizerState {
             pending_drop_shed: BTreeMap::new(),
             seal_admission: None,
             reload_not_excluded: BTreeMap::new(),
-            reload_shed: 0,
-            take_refresh_shed: 0,
             continued_across_global: 0,
             joined_across_global: 0,
             pre_binding: PreBindingHold::new(),
@@ -195,14 +186,13 @@ impl SessionFinalizerState {
 
     /// Stage one batch's disclosure quadrant into the namespace
     /// ledger: the first disclosure per identity wins, and the count
-    /// snapshots take the maximum. The batch's carried upstream shed
-    /// joins the same cumulative counter, so every disclosure drop
-    /// in the capture lands under one counter. Called for every
-    /// same-domain staged batch, including backpressure drops, so a
-    /// drained-once disclosure is never silently lost: ledgered, or
-    /// shed past a cap with a counted return the stager discloses as
-    /// a named gap. Refused and foreign batches drop theirs with the
-    /// batch at the namespace boundary. Returns shed identities.
+    /// snapshots take the maximum. Called for every same-domain
+    /// staged batch, including backpressure drops, so a drained-once
+    /// disclosure is never silently lost: ledgered, or shed past a
+    /// cap with a counted return the stager discloses through the
+    /// lane-wide aggregate row. Refused and foreign batches drop
+    /// theirs with the batch at the namespace boundary. Returns shed
+    /// identities.
     pub(super) fn accumulate_reload_disclosures(
         &mut self,
         disclosures: Vec<crate::semantic_capture::ReloadNotExcludedReport>,
@@ -233,7 +223,6 @@ impl SessionFinalizerState {
                 ),
             );
         }
-        self.reload_shed = self.reload_shed.saturating_add(shed);
         self.continued_across_global = self.continued_across_global.max(continued_across_global);
         self.joined_across_global = self.joined_across_global.max(joined_across_global);
         shed

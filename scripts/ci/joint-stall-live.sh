@@ -104,6 +104,27 @@ wait_bounded() {
     return "$killed"
 }
 
+log() { echo "joint-stall-live: $*"; }
+
+wave_once() {
+    # wave_once OUT_PREFIX: one wave of WAVE_MIN..WAVE_MAX short callers,
+    # waited here so churn and hammer keep running in the background.
+    span=$((WAVE_MAX - WAVE_MIN + 1))
+    count=$((WAVE_MIN + RANDOM % span))
+    wave_pids=""
+    i=0
+    while [ "$i" -lt "$count" ]; do
+        SOFTHSM2_CONF=$SOFTHSM2_CONF "$BIN/refresh-churn" --short "$MODULE" \
+            >> "$1-wave.log" 2>> "$1-wave.stderr" &
+        wave_pids="$wave_pids $!"
+        i=$((i + 1))
+    done
+    # shellcheck disable=SC2086
+    if ! wait_bounded "${WAVE_WAIT_SECS:-120}" $wave_pids; then
+        log "wave $1: killed a stuck short caller past ${WAVE_WAIT_SECS:-120}s"
+    fi
+}
+
 # --- Single-run oracle (also the --check-run entry point) ---
 # Prints one JSON object to stdout; exit 0 pass, 1 fail, 2 harness error.
 check_run() {
@@ -398,6 +419,19 @@ PY
     wait "$stuck" 2>/dev/null || true
     if kill -0 "$stuck" 2>/dev/null; then fail=$((fail + 1)); echo "self-test FAIL: wait_bounded left it alive"; else pass=$((pass + 1)); fi
     if wait_bounded 5; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "self-test FAIL: wait_bounded empty"; fi
+    mkdir -p "$work/wbin"
+    printf '#!/bin/sh\nsleep 60\n' > "$work/wbin/refresh-churn"
+    chmod +x "$work/wbin/refresh-churn"
+    start=$(date +%s)
+    if (BIN=$work/wbin MODULE=x WAVE_MIN=1 WAVE_MAX=1 WAVE_WAIT_SECS=2 \
+            SOFTHSM2_CONF=x wave_once "$work/stuck" >/dev/null 2>&1); then
+        elapsed=$(($(date +%s) - start))
+        if [ "$elapsed" -lt 20 ]; then pass=$((pass + 1));
+        else fail=$((fail + 1)); echo "self-test FAIL: wave_once took ${elapsed}s"; fi
+    else
+        fail=$((fail + 1)); echo "self-test FAIL: wave_once rc"
+    fi
+    pkill -KILL -f "$work/wbin/refresh-churn" 2>/dev/null || true
     echo "self-test: pass=$pass fail=$fail"
     [ "$fail" -eq 0 ]
 }
@@ -548,7 +582,6 @@ HAMMER_SRC=$REPO/scripts/fixtures/hammer.c
 umask 022
 setup_outdir
 
-log() { echo "joint-stall-live: $*"; }
 
 log "building drivers"
 gcc -std=c11 -O2 -Wall -Wextra -Werror -o "$BIN/refresh-churn" "$CHURN_SRC" -ldl \
@@ -623,25 +656,6 @@ cleanup_run() {
     fi
 }
 trap 'cleanup_run' EXIT INT TERM
-
-wave_once() {
-    # wave_once OUT_PREFIX: one wave of WAVE_MIN..WAVE_MAX short callers,
-    # waited here so churn and hammer keep running in the background.
-    span=$((WAVE_MAX - WAVE_MIN + 1))
-    count=$((WAVE_MIN + RANDOM % span))
-    wave_pids=""
-    i=0
-    while [ "$i" -lt "$count" ]; do
-        SOFTHSM2_CONF=$SOFTHSM2_CONF "$BIN/refresh-churn" --short "$MODULE" \
-            >> "$1-wave.log" 2>> "$1-wave.stderr" &
-        wave_pids="$wave_pids $!"
-        i=$((i + 1))
-    done
-    # shellcheck disable=SC2086
-    if ! wait_bounded 120 $wave_pids; then
-        log "wave $1: killed a stuck short caller past 120s"
-    fi
-}
 
 hammer_once() {
     # hammer_once OUT_PREFIX: HAMMER_JOBS parallel fault bursts.

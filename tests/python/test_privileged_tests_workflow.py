@@ -465,7 +465,7 @@ _IGNORED_SPEC.loader.exec_module(_IGNORED)
 
 
 def run_list_integration_with_fake_binaries(temp, runner_source, match_fake_tools=None,
-                                             truncate_find=False):
+                                             truncate_find=False, fake_tools=None):
     root = temp / "mirror-root"
     script = root / "scripts/run-privileged-lib-tests.sh"
     script.parent.mkdir(parents=True, exist_ok=True)
@@ -476,6 +476,8 @@ def run_list_integration_with_fake_binaries(temp, runner_source, match_fake_tool
     install_match_fakes(fakebin, match_fake_tools)
     if truncate_find:
         write_truncating_find_fake(fakebin)
+    for tool, fail_on in dict(fake_tools or {}).items():
+        write_failing_tool_fake(fakebin, tool, fail_on)
     deps = temp / "deps"
     deps.mkdir(exist_ok=True)
     by_stem = {}
@@ -2426,6 +2428,34 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             self.assertEqual(2, outcome["run"].returncode,
                              outcome["run"].stdout + outcome["run"].stderr)
             self.assertIn("candidate sort failed", outcome["run"].stderr)
+            self.assertNotIn("verify:", outcome["run"].stdout)
+    def test_run_traps_an_unhandled_tool_failure(self):
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, selector, "pass",
+                fake_tools={"date": 2})
+            self.assertEqual(2, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("unexpected command failure", outcome["run"].stderr)
+            self.assertNotIn("PASS ", outcome["run"].stdout)
+            self.assertNotIn("SUMMARY ", outcome["run"].stdout)
+    def test_list_integration_refuses_a_missing_candidate_store(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_list_integration_with_fake_binaries(
+                Path(temporary), self.source, fake_tools={"mktemp": 1})
+            self.assertEqual(2, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("cannot create integration temp dir", outcome["run"].stderr)
+            self.assertNotIn("verify:", outcome["run"].stdout)
+    def test_list_integration_refuses_an_unreadable_candidate_store(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_list_integration_with_fake_binaries(
+                Path(temporary), self.source,
+                match_fake_tools={"sort": ("candidates.sorted", "", 0)})
+            self.assertEqual(2, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn("cannot read sorted candidates", outcome["run"].stderr)
             self.assertNotIn("verify:", outcome["run"].stdout)
     def test_run_selects_the_stub_only_alternative(self):
         alts = shell_array(self.source, "ALTERNATIVE_TESTS")

@@ -27,25 +27,38 @@ PROVIDER = "/mod/libsofthsm2.so"
 
 
 def write_obs(obs, cell, ready, edged, live_lines=None, fake=(), scan=None, gaps=None,
-              losses=None, retired=(), stderr_line="pass 9 maps-matched 299"):
+              losses=None, retired=(), stderr_line="pass 9 maps-matched 299",
+              live_pre_lines=None, edge_states=None, members=None, callextra=(),
+              extra_paths=(), module_extra_paths=()):
     """Write a minimal synthetic observation directory for one cell.
 
-    ready: READY pids; edged: pids with a mapped provider edge; live_lines:
-    <cell>.liveness lines or None for no file; fake: collide fake pids.
+    ready: READY pids; edged: pids with a provider edge; live_lines:
+    <cell>.liveness (post-observer) lines or None for no file;
+    live_pre_lines: <cell>.liveness.pre lines or None; fake: collide fake
+    pids; edge_states: pid -> mapping state override (default mapped);
+    members: inspect processes rows (default none); callextra: pids with
+    a caller row but no edge; extra_paths: appended to the paths file;
+    module_extra_paths: appended to m0's paths (bind cell).
     """
     (obs / f"{cell}.nprocs").write_text("501\n", encoding="utf-8")
     (obs / f"{cell}.rc").write_text("inspect rc=0\ninventory rc=0\n", encoding="utf-8")
     (obs / f"{cell}.ready").write_text(
         "".join(f"READY pid={pid}\n" for pid in sorted(ready)), encoding="utf-8"
     )
-    (obs / f"{cell}.paths").write_text(f"{PROVIDER}\n", encoding="utf-8")
+    (obs / f"{cell}.paths").write_text(
+        "".join(f"{p}\n" for p in [PROVIDER, *extra_paths]), encoding="utf-8"
+    )
+    edge_states = edge_states or {}
     callers = [
-        {"id": f"c{pid}", "pid": pid, "retired": pid in retired} for pid in sorted(edged)
+        {"id": f"c{pid}", "pid": pid, "retired": pid in retired}
+        for pid in sorted(set(edged) | set(callextra))
     ]
-    modules = [{"id": "m0", "paths": [PROVIDER]}]
+    modules = [{"id": "m0", "paths": [PROVIDER, *module_extra_paths]}]
     edges = [
         {"caller": f"c{pid}", "module": "m0",
-         "mapping": {"state": "mapped", "evidence": "maps_match"}}
+         "mapping": {"state": edge_states.get(pid, "mapped"), "evidence": "maps_match",
+                     **({"reason": "member was not scanned this pass; the mapping is neither confirmed nor refuted"}
+                        if edge_states.get(pid) == "uncertain" else {})}}
         for pid in sorted(edged)
     ]
     if gaps is None:
@@ -60,12 +73,17 @@ def write_obs(obs, cell, ready, edged, live_lines=None, fake=(), scan=None, gaps
                 "maps_matched": 299, "unexamined": 0, "unexamined_objects": 0,
                 "snapshots_unavailable": 0, "attribution_losses": losses or {}}
     (obs / f"{cell}.inspect.json").write_text(
-        json.dumps({"scan": scan, "skipped": [], "processes": []}), encoding="utf-8"
+        json.dumps({"scan": scan, "skipped": [], "processes": members or []}),
+        encoding="utf-8",
     )
     (obs / f"{cell}.stderr").write_text(stderr_line + "\n", encoding="utf-8")
     if live_lines is not None:
         (obs / f"{cell}.liveness").write_text(
             "".join(line + "\n" for line in live_lines), encoding="utf-8"
+        )
+    if live_pre_lines is not None:
+        (obs / f"{cell}.liveness.pre").write_text(
+            "".join(line + "\n" for line in live_pre_lines), encoding="utf-8"
         )
     if fake:
         (obs / "collide.fake").write_text(
@@ -101,22 +119,23 @@ def check_has(record, fragment):
 
 class C1bLivenessJudgeTests(unittest.TestCase):
     def test_departed_caller_excluded_and_named(self):
-        """The red shape with liveness: 299 edges + 1 reaped caller passes."""
+        """Dead in both probes and absent everywhere: invisible, excluded."""
         ready = list(range(6, 306))
         victim = ready[100]
         edged = [pid for pid in ready if pid != victim]
-        live = [f"pid={victim} alive=0 evidence=esrch"]
-        live += [live_line(pid) for pid in edged]
+        dead = f"pid={victim} alive=0 evidence=esrch"
+        live = [dead] + [live_line(pid) for pid in edged]
+        pre = [dead] + [live_line(pid) for pid in edged]
         with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
             obs = Path(tmp)
-            write_obs(obs, "cap", ready, edged, live)
+            write_obs(obs, "cap", ready, edged, live, live_pre_lines=pre)
             result = run_judge(obs, "cap")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(result.record["missing"], [])
         self.assertEqual(result.record["departed"],
-                         [{"pid": victim, "state": "reaped", "evidence": "esrch"}])
+                         [{"pid": victim, "pre": "reaped", "post": "reaped"}])
         self.assertTrue(check_ok(result.record, "every fixture pid"))
-        self.assertTrue(check_has(result.record, "fixture callers live"))
+        self.assertTrue(check_has(result.record, "live or attributed"))
         self.assertIn("VERDICT: PASS", result.stdout)
 
     def test_live_but_missed_caller_fails(self):
@@ -125,9 +144,10 @@ class C1bLivenessJudgeTests(unittest.TestCase):
         victim = ready[100]
         edged = [pid for pid in ready if pid != victim]
         live = [live_line(pid) for pid in ready]
+        pre = [live_line(pid) for pid in ready]
         with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
             obs = Path(tmp)
-            write_obs(obs, "cap", ready, edged, live)
+            write_obs(obs, "cap", ready, edged, live, live_pre_lines=pre)
             result = run_judge(obs, "cap")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertEqual(result.record["missing"], [victim])
@@ -154,9 +174,10 @@ class C1bLivenessJudgeTests(unittest.TestCase):
         victim = ready[100]
         edged = [pid for pid in ready if pid != victim]
         live = [live_line(pid) for pid in edged]  # victim line missing
+        pre = [live_line(pid) for pid in ready]
         with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
             obs = Path(tmp)
-            write_obs(obs, "cap", ready, edged, live)
+            write_obs(obs, "cap", ready, edged, live, live_pre_lines=pre)
             result = run_judge(obs, "cap")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertEqual(result.record["missing"], [victim])
@@ -170,9 +191,10 @@ class C1bLivenessJudgeTests(unittest.TestCase):
         edged = [pid for pid in ready if pid != victim]
         live = [live_line(pid) for pid in edged]
         live.append(f"pid={victim} alive=1 comm=bash maps=1")
+        pre = [live_line(pid) for pid in ready]
         with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
             obs = Path(tmp)
-            write_obs(obs, "cap", ready, edged, live)
+            write_obs(obs, "cap", ready, edged, live, live_pre_lines=pre)
             result = run_judge(obs, "cap")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertEqual(result.record["suspects"],
@@ -180,46 +202,62 @@ class C1bLivenessJudgeTests(unittest.TestCase):
         self.assertFalse(check_ok(result.record, "no pid-slot reuse"))
 
     def test_zombie_unmapped_excluded(self):
-        """Alive but unmapped (zombie) is departed: unenumerable, excluded."""
+        """Zombie in both probes (dead before any observation): excluded."""
         ready = list(range(6, 306))
         victim = ready[100]
         edged = [pid for pid in ready if pid != victim]
-        live = [live_line(pid) for pid in edged]
-        live.append(f"pid={victim} alive=1 comm=gated maps=0 evidence=alive_unmapped")
+        zombie = f"pid={victim} alive=1 comm=gated maps=0 evidence=alive_unmapped"
+        live = [live_line(pid) for pid in edged] + [zombie]
+        pre = [live_line(pid) for pid in edged] + [zombie]
         with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
             obs = Path(tmp)
-            write_obs(obs, "cap", ready, edged, live)
+            write_obs(obs, "cap", ready, edged, live, live_pre_lines=pre)
             result = run_judge(obs, "cap")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(result.record["missing"], [])
         self.assertEqual(result.record["departed"],
-                         [{"pid": victim, "state": "unmapped", "comm": "gated",
-                           "evidence": "alive_unmapped"}])
+                         [{"pid": victim, "pre": "unmapped", "post": "unmapped"}])
 
     def test_mass_departure_breaks_live_floor(self):
         """Ten departures name every pid and fail the scenario floor."""
         ready = list(range(6, 306))
         dead = ready[:10]
         edged = [pid for pid in ready if pid not in dead]
-        live = [f"pid={pid} alive=0 evidence=esrch" for pid in dead]
-        live += [live_line(pid) for pid in edged]
+        lines = [f"pid={pid} alive=0 evidence=esrch" for pid in dead]
+        live = lines + [live_line(pid) for pid in edged]
+        pre = lines + [live_line(pid) for pid in edged]
         with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
             obs = Path(tmp)
-            write_obs(obs, "cap", ready, edged, live)
+            write_obs(obs, "cap", ready, edged, live, live_pre_lines=pre)
             result = run_judge(obs, "cap")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertEqual(result.record["missing"], [])
         self.assertEqual(len(result.record["departed"]), 10)
-        self.assertFalse(check_has(result.record, "fixture callers live"))
+        self.assertFalse(check_has(result.record, "live or attributed"))
 
     def test_malformed_liveness_fails_loud(self):
         """A corrupt liveness file fails the cell, never degrades silently."""
         ready = list(range(6, 306))
         live = [live_line(pid) for pid in ready]
         live.append("pid=600 alive=2 evidence=esrch")
+        pre = [live_line(pid) for pid in ready]
         with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
             obs = Path(tmp)
-            write_obs(obs, "cap", ready, ready, live)
+            write_obs(obs, "cap", ready, ready, live, live_pre_lines=pre)
+            result = run_judge(obs, "cap")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(result.record["liveness"], "malformed")
+        self.assertFalse(check_ok(result.record, "liveness file malformed"))
+
+    def test_malformed_pre_liveness_fails_loud(self):
+        """A corrupt pre-observer file fails the cell just like post."""
+        ready = list(range(6, 306))
+        live = [live_line(pid) for pid in ready]
+        pre = [live_line(pid) for pid in ready]
+        pre.append("pid=600 alive=2 evidence=esrch")
+        with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
+            obs = Path(tmp)
+            write_obs(obs, "cap", ready, ready, live, live_pre_lines=pre)
             result = run_judge(obs, "cap")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertEqual(result.record["liveness"], "malformed")
@@ -240,9 +278,11 @@ class C1bLivenessJudgeTests(unittest.TestCase):
         live = [live_line(pid) for pid in kept]
         live += [f"pid={doomed[0]} alive=0 evidence=esrch"]
         live += [live_line(pid) for pid in doomed[1:]]
+        pre = [live_line(pid) for pid in ready]
         with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
             obs = Path(tmp)
-            write_obs(obs, "deleted", ready, kept, live, scan=scan, gaps=gaps)
+            write_obs(obs, "deleted", ready, kept, live, live_pre_lines=pre,
+                      scan=scan, gaps=gaps)
             result = run_judge(obs, "deleted")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertFalse(check_ok(result.record, "every doomed caller stayed live"))
@@ -254,10 +294,12 @@ class C1bLivenessJudgeTests(unittest.TestCase):
         live = [live_line(pid) for pid in ready]
         live.append("pid=1000 alive=0 evidence=esrch")
         live += [f"pid={pid} alive=1 comm=sleep maps=1" for pid in fake[1:]]
+        pre = [live_line(pid) for pid in ready]
+        pre += [f"pid={pid} alive=1 comm=sleep maps=1" for pid in fake]
         with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
             obs = Path(tmp)
-            write_obs(obs, "collide", ready, ready, live, fake=fake,
-                      losses={"identity_mismatch": 150})
+            write_obs(obs, "collide", ready, ready, live, live_pre_lines=pre,
+                      fake=fake, losses={"identity_mismatch": 150})
             result = run_judge(obs, "collide")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertEqual(result.record["dead_fake"], [1000])
@@ -268,15 +310,212 @@ class C1bLivenessJudgeTests(unittest.TestCase):
         ready = list(range(6, 306))
         victim = ready[100]
         edged = [pid for pid in ready if pid != victim]
-        live = [f"pid={victim} alive=0 evidence=esrch"]
-        live += [live_line(pid) for pid in edged]
+        dead = f"pid={victim} alive=0 evidence=esrch"
+        live = [dead] + [live_line(pid) for pid in edged]
+        pre = [dead] + [live_line(pid) for pid in edged]
         with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
             obs = Path(tmp)
-            write_obs(obs, "overlay", ready, edged, live)
+            write_obs(obs, "overlay", ready, edged, live, live_pre_lines=pre)
             result = run_judge(obs, "overlay")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(result.record["missing"], [])
         self.assertEqual([r["pid"] for r in result.record["departed"]], [victim])
+
+    def test_observed_departed_with_uncertain_edge_fails(self):
+        """The sm1-254 shape: caller row + uncertain edge + inspect member.
+
+        A departed pid the product observed (unretired caller, uncertain
+        maps_match edge, maps_matched inspect row) is an observed miss,
+        never excludable — post-observer death proves nothing about
+        pre-enumeration invisibility (Devin fix2 #2, killing test ii).
+        """
+        ready = list(range(6, 306))
+        victim = ready[100]
+        edged = [pid for pid in ready if pid != victim]
+        live = [f"pid={victim} alive=0 evidence=esrch"]
+        live += [live_line(pid) for pid in edged]
+        pre = [live_line(pid) for pid in ready]
+        members = [{"pid": victim, "status": "maps_matched"}]
+        with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
+            obs = Path(tmp)
+            write_obs(obs, "cap", ready, ready, live, live_pre_lines=pre,
+                      edge_states={victim: "uncertain"}, members=members)
+            result = run_judge(obs, "cap")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(result.record["missing"], [victim])
+        self.assertEqual(result.record["departed"], [])
+        observed = {o["pid"]: o["kinds"] for o in result.record["observed"]}
+        self.assertIn(victim, observed)
+        self.assertTrue({"caller", "edge", "member"} <= set(observed[victim]),
+                        observed[victim])
+
+    def test_observed_departed_caller_without_edge_fails(self):
+        """An unretired caller row vetoes exclusion even with no edge.
+
+        The caller row proves the product observed the pid; post-death
+        cannot un-observe it (Devin fix2 #2, killing test i).
+        """
+        ready = list(range(6, 306))
+        victim = ready[100]
+        edged = [pid for pid in ready if pid != victim]
+        live = [f"pid={victim} alive=0 evidence=esrch"]
+        live += [live_line(pid) for pid in edged]
+        pre = [live_line(pid) for pid in ready]
+        with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
+            obs = Path(tmp)
+            write_obs(obs, "cap", ready, edged, live, live_pre_lines=pre,
+                      callextra=[victim])
+            result = run_judge(obs, "cap")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(result.record["missing"], [victim])
+        self.assertEqual(result.record["departed"], [])
+
+    def test_observed_pre_dead_post_dead_vetoes_exclusion(self):
+        """Dead in both probes but present in records: vetoed, FAIL.
+
+        Pre+post death cannot exclude a pid the product observed (here
+        a caller row + uncertain edge + member: reuse-shaped evidence).
+        The veto, not the probes, has the last word.
+        """
+        ready = list(range(6, 306))
+        victim = ready[100]
+        dead = f"pid={victim} alive=0 evidence=esrch"
+        live = [dead] + [live_line(pid) for pid in ready if pid != victim]
+        pre = [dead] + [live_line(pid) for pid in ready if pid != victim]
+        members = [{"pid": victim, "status": "maps_matched"}]
+        with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
+            obs = Path(tmp)
+            write_obs(obs, "cap", ready, ready, live, live_pre_lines=pre,
+                      edge_states={victim: "uncertain"}, members=members)
+            result = run_judge(obs, "cap")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(result.record["missing"], [victim])
+        self.assertEqual(result.record["departed"], [])
+        observed = {o["pid"]: o["kinds"] for o in result.record["observed"]}
+        self.assertIn(victim, observed)
+
+    def test_departure_during_observation_fails(self):
+        """Alive pre-observer, dead post-observer, absent everywhere: FAIL.
+
+        The death cannot be ordered before enumeration — no typed
+        pre-enumeration record of invisibility exists — so the run
+        must fail named, never pass by exclusion.
+        """
+        ready = list(range(6, 306))
+        victim = ready[100]
+        edged = [pid for pid in ready if pid != victim]
+        live = [f"pid={victim} alive=0 evidence=esrch"]
+        live += [live_line(pid) for pid in edged]
+        pre = [live_line(pid) for pid in ready]
+        with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
+            obs = Path(tmp)
+            write_obs(obs, "cap", ready, edged, live, live_pre_lines=pre)
+            result = run_judge(obs, "cap")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(result.record["missing"], [victim])
+        self.assertEqual(result.record["departed"], [])
+        unproven = {u["pid"]: u for u in result.record["unproven"]}
+        self.assertIn(victim, unproven)
+
+    def test_zombie_during_observation_fails(self):
+        """Alive pre-observer, zombie post-observer, edgeless: FAIL.
+
+        A zombie is dead but its death is unordered relative to
+        enumeration; only a pre-observer zombie (dead before any
+        observation) is excludable.
+        """
+        ready = list(range(6, 306))
+        victim = ready[100]
+        edged = [pid for pid in ready if pid != victim]
+        live = [live_line(pid) for pid in edged]
+        live.append(f"pid={victim} alive=1 comm=gated maps=0 evidence=alive_unmapped")
+        pre = [live_line(pid) for pid in ready]
+        with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
+            obs = Path(tmp)
+            write_obs(obs, "cap", ready, edged, live, live_pre_lines=pre)
+            result = run_judge(obs, "cap")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(result.record["missing"], [victim])
+        self.assertEqual(result.record["departed"], [])
+
+    def test_mapped_then_departed_counts_as_attributed(self):
+        """Death after attribution is fine: the edge proves the claim.
+
+        Five callers attributed (mapped edges) then dead post-observer
+        keep the cell green: missing is empty and the floor counts
+        mapped-then-departed alongside live (Devin fix2 #2, test iii).
+        """
+        ready = list(range(6, 306))
+        dead = ready[:5]
+        live = [f"pid={pid} alive=0 evidence=esrch" for pid in dead]
+        live += [live_line(pid) for pid in ready[5:]]
+        pre = [live_line(pid) for pid in ready]
+        with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
+            obs = Path(tmp)
+            write_obs(obs, "cap", ready, ready, live, live_pre_lines=pre)
+            result = run_judge(obs, "cap")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.record["missing"], [])
+        self.assertTrue(check_has(result.record, "live or attributed"))
+
+    def test_read_error_never_excludes(self):
+        """A failed maps read is strictness, never a departure (hy4f F5).
+
+        alive=1 with maps=error (transient /proc failure, not a zombie)
+        cannot prove unmappability: the pid is judged strictly, and a
+        missing edge still fails.
+        """
+        ready = list(range(6, 306))
+        victim = ready[100]
+        edged = [pid for pid in ready if pid != victim]
+        live = [live_line(pid) for pid in edged]
+        live.append(f"pid={victim} alive=1 comm=gated maps=error evidence=maps_read_error")
+        pre = [live_line(pid) for pid in ready]
+        with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
+            obs = Path(tmp)
+            write_obs(obs, "cap", ready, edged, live, live_pre_lines=pre)
+            result = run_judge(obs, "cap")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(result.record["missing"], [victim])
+        self.assertEqual(result.record["liveness"], "present")
+        self.assertEqual(result.record["departed"], [])
+
+    def test_bind_departed_excluded(self):
+        """Bind shares cap's invisible-departure exclusion (hy4f F3)."""
+        ready = list(range(6, 306))
+        victim = ready[100]
+        edged = [pid for pid in ready if pid != victim]
+        dead = f"pid={victim} alive=0 evidence=esrch"
+        live = [dead] + [live_line(pid) for pid in edged]
+        pre = [dead] + [live_line(pid) for pid in edged]
+        bindpath = "/wl/bindmnt/libsofthsm2.so"
+        with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
+            obs = Path(tmp)
+            write_obs(obs, "bind", ready, edged, live, live_pre_lines=pre,
+                      extra_paths=[bindpath], module_extra_paths=[bindpath])
+            result = run_judge(obs, "bind")
+        self.assertEqual(result.record["missing"], [])
+        self.assertEqual([r["pid"] for r in result.record["departed"]], [victim])
+
+    def test_collide_caller_departure_excluded(self):
+        """Collide callers share the exclusion; fakes still need life (F3)."""
+        ready = list(range(6, 156))
+        victim = ready[10]
+        edged = [pid for pid in ready if pid != victim]
+        fake = [1000, 1001, 1002]
+        dead = f"pid={victim} alive=0 evidence=esrch"
+        live = [dead] + [live_line(pid) for pid in edged]
+        live += [f"pid={pid} alive=1 comm=sleep maps=1" for pid in fake]
+        pre = [dead] + [live_line(pid) for pid in edged]
+        pre += [f"pid={pid} alive=1 comm=sleep maps=1" for pid in fake]
+        with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
+            obs = Path(tmp)
+            write_obs(obs, "collide", ready, edged, live, live_pre_lines=pre,
+                      fake=fake, losses={"identity_mismatch": 150})
+            result = run_judge(obs, "collide")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.record["missing"], [])
+        self.assertEqual(result.record["dead_fake"], [])
 
 
 if __name__ == "__main__":

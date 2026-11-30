@@ -150,6 +150,7 @@ RUN = [
     ("test_docker_e2e_cleanup.py", []),
     ("test_docker_runtime_workflow.py", []),
     ("test_dump_owned_bpf_maps_receipts.py", []),
+    ("test_gate_counts.py", []),
     ("test_h6_cgroup_operator_path.py", []),
     ("test_h6_initial_exec_controller.py", []),
     ("test_h6_initial_exec_process.py", []),

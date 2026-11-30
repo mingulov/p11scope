@@ -68,6 +68,10 @@ usage() {
 }
 
 die() { echo "joint-stall-live: $1" >&2; exit "${2:-2}"; }
+is_positive_int() {
+    case $1 in ''|*[!0-9]*) return 1 ;; esac
+    [ "$1" -gt 0 ]
+}
 
 setup_outdir() {
     mkdir -p "$OUTDIR" || exit 2
@@ -443,8 +447,10 @@ PY
 # lane_stop_runs, not joint_finish_runs: they passed without ever
 # running a joint finish, so they are not finish evidence.
 summarize() {
-    python3 -I - "$@" <<'PY'
-import glob, json, sys
+    P11SCOPE_CI_LIB=$HERE python3 -I - "$@" <<'PY'
+import glob, json, os, sys
+sys.path.insert(0, os.environ["P11SCOPE_CI_LIB"])
+from gate_counts import valid_selection
 if len(sys.argv) != 14:
     print("usage: --summarize RUNS_DIR RESULTS SUFFIX HOST KERNEL SEED RUNS LONG KEY_OPS WALL PASSED FAILED LONG_RC",
           file=sys.stderr)
@@ -479,8 +485,9 @@ for _, c in checks:
         max_delay = delay if max_delay is None else max(max_delay, delay)
     except (KeyError, TypeError, ValueError):
         pass
-stall_pass = all(c.get("stall_ok") for _, c in checks) and len(checks) == int(runs)
-wedge_pass = all(c.get("wedge_ok") for _, c in checks) and len(checks) == int(runs)
+populated = valid_selection(runs, checks)
+stall_pass = populated and all(c.get("stall_ok") for _, c in checks) and len(checks) == int(runs)
+wedge_pass = populated and all(c.get("wedge_ok") for _, c in checks) and len(checks) == int(runs)
 rows = [
     ("stall-short-stops" + suffix, stall_pass, "qualified",
      "host=%s kernel=%s seed=%s runs=%s passed=%s failed=%s abandons=%d no_progress_runs=%d lane_stop_runs=%d joint_finish_runs=%d max_delay=%ss wall=%ss"
@@ -532,7 +539,7 @@ SLACK_SHORT=${SLACK_SHORT:-60}; SLACK_LONG=${SLACK_LONG:-180}
 CHURN_CALLERS=${CHURN_CALLERS:-4}; WAVE_MIN=${WAVE_MIN:-32}; WAVE_MAX=${WAVE_MAX:-64}
 HAMMER_CALLS=${HAMMER_CALLS:-200000}; HAMMER_JOBS=${HAMMER_JOBS:-2}
 SIGINT_MIN=${SIGINT_MIN:-8}; SIGINT_END_MARGIN=${SIGINT_END_MARGIN:-5}
-case $RUNS in ''|*[!0-9]*) die "RUNS must be a number" 2 ;; esac
+is_positive_int "$RUNS" || die "RUNS must be a positive integer" 2
 case $KEY_OPS in 0|1) ;; *) die "KEY_OPS must be 0 or 1" 2 ;; esac
 case $LONG in 0|1800) ;; *) die "LONG must be 0 or 1800" 2 ;; esac
 [ "$DMIN" -ge 15 ] 2>/dev/null || die "DMIN too small" 2

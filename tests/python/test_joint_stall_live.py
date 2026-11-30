@@ -456,6 +456,61 @@ class ScriptOracleTests(unittest.TestCase):
         self.assertTrue(rows["stall-short-stops"]["pass"], rows)
         self.assertFalse(rows["wedge-no-abandon"]["pass"], rows)
 
+    def test_summarize_refuses_zero_run_selection(self):
+        # An empty run directory with runs=0 must fail closed: no
+        # observed run ever qualifies.
+        runs = self.work / "runs0"
+        runs.mkdir()
+        results = self.work / "results0.jsonl"
+        proc = run_ok([str(SCRIPT), "--summarize", str(runs),
+                       str(results), "", "testhost", "k6", "testseed",
+                       "0", "0", "0", "100", "0", "0", "skip"])
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        rows = [json.loads(line) for line in
+                results.read_text(encoding="utf-8").splitlines()]
+        self.assertTrue(rows, "empty selection wrote no rows")
+        for row in rows:
+            self.assertFalse(row["pass"], row)
+
+    def test_live_refuses_zero_runs(self):
+        # RUNS=0 never reaches the live campaign: the shell refuses it
+        # before any probe runs.
+        env = dict(os.environ, RUNS="0")
+        proc = subprocess.run(
+            [str(SCRIPT), "/bin/true", str(self.work / "out")],
+            capture_output=True, text=True, timeout=30, env=env)
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("RUNS must be a positive integer",
+                      proc.stdout + proc.stderr)
+
+    def test_live_accepts_positive_runs(self):
+        # A positive RUNS passes validation (it fails later on the
+        # missing observer, which proves the check ran first).
+        env = dict(os.environ, RUNS="50")
+        proc = subprocess.run(
+            [str(SCRIPT), "/nonexistent-observer", str(self.work / "out")],
+            capture_output=True, text=True, timeout=30, env=env)
+        self.assertEqual(proc.returncode, 77, proc.stdout + proc.stderr)
+
+    def test_summarize_accepts_single_valid_run(self):
+        runs = self.work / "runs1"
+        runs.mkdir()
+        (runs / "run-001.check.json").write_text(json.dumps(
+            {"stall_ok": True, "wedge_ok": True, "run_json_ok": True,
+             "subjects": [], "abandons": 0, "no_progress": False,
+             "wall": 35, "duration": 30, "lane_stop": False}),
+            encoding="utf-8")
+        results = self.work / "results1.jsonl"
+        proc = run_ok([str(SCRIPT), "--summarize", str(runs),
+                       str(results), "", "testhost", "k6.1", "7",
+                       "1", "0", "0", "100", "1", "0", "skip"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        rows = {row["cell"]: row for row in
+                (json.loads(line) for line in
+                 results.read_text(encoding="utf-8").splitlines())}
+        self.assertTrue(rows["stall-short-stops"]["pass"], rows)
+        self.assertTrue(rows["wedge-no-abandon"]["pass"], rows)
+
 
 if __name__ == "__main__":
     unittest.main()

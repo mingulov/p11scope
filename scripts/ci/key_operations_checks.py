@@ -18,8 +18,14 @@ Checks (each prints one human-readable detail line):
 Exit 2 on usage errors.
 """
 import json
+import os
 import re
 import sys
+
+# Sibling import that also works under `python3 -I` (which omits the
+# script directory from sys.path): resolve via this file's own dir.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gate_counts import is_nonnegative_int  # noqa: E402
 
 # Kernel-side loss vocabulary. Each token names dropped kernel data (a
 # ring that overwrote unread records, events that never arrived, a
@@ -87,7 +93,7 @@ def check_no_loss_gap(document):
     dropped unseen, so a suppressed gap is still a gap.
     """
     suppressed = document.get("gaps_suppressed", 0)
-    if not isinstance(suppressed, int) or suppressed > 0:
+    if not is_nonnegative_int(suppressed) or suppressed > 0:
         return False, (
             "gap suppression active "
             f"({suppressed!r} dropped): unseen gaps may name loss"

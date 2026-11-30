@@ -409,6 +409,11 @@ class CheckHelperTests(unittest.TestCase):
         ok, detail = checks.check_no_loss_gap(malformed)
         self.assertFalse(ok, detail)
         self.assertIn("suppression active", detail)
+        negative = self.doc()
+        negative["gaps_suppressed"] = -1
+        ok, detail = checks.check_no_loss_gap(negative)
+        self.assertFalse(ok, detail)
+        self.assertIn("suppression active", detail)
         gap = {"subject": "discovery ring loss",
                "reason": "the ring was not serviced"}
         ok, detail = checks.check_no_loss_gap(self.doc(gaps=[gap]))

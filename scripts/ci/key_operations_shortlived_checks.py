@@ -26,7 +26,14 @@ privilege, no SoftHSM, no observer: pure functions over a parsed
 doc. Suite: tests/python/test_key_operations_shortlived.py.
 """
 import json
+import os
 import re
+import sys
+
+# Sibling import that also works under `python3 -I` (which omits the
+# script directory from sys.path): resolve via this file's own dir.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gate_counts import is_nonnegative_int  # noqa: E402
 
 NEVER_ADMITTED_SUBJECT = "callers never admitted"
 WITHOUT_JOINS_SUBJECT = "admitted callers with no joined calls"
@@ -131,7 +138,7 @@ def expectations(doc, fixture_path, provider_path):
         if isinstance(count, int) and count > 0:
             joined.add(row.get("caller"))
     suppressed = doc.get("gaps_suppressed", 0)
-    if not isinstance(suppressed, int):
+    if not is_nonnegative_int(suppressed):
         raise ValueError("missing or unparsable observer doc: gaps_suppressed")
     exp = {"D": 0, "D_retired": 0, "E1": 0, "E2": 0, "A1": 0, "A2": 0,
            "G1": gap_count(doc, NEVER_ADMITTED_SUBJECT),
@@ -170,9 +177,9 @@ def check_shaped(exp):
     caller either rowed or counted in a named gap. No miss is
     required: a future admission fix that rows every caller passes.
     """
-    if exp["suppressed"] > 0:
+    if not is_nonnegative_int(exp["suppressed"]) or exp["suppressed"] > 0:
         return False, (
-            f"gap suppression active ({exp['suppressed']} dropped): "
+            f"gap suppression active ({exp['suppressed']!r} dropped): "
             "terminal gaps may be missing")
     if exp["D"] < 1:
         return False, f"no fixture caller records discovered (D={exp['D']})"

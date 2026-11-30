@@ -413,10 +413,12 @@ class CheckHelperTests(unittest.TestCase):
     def test_expectations_rejects_bad_docs(self):
         bad_suppressed = self.doc()
         bad_suppressed["gaps_suppressed"] = "many"
+        negative_suppressed = self.doc()
+        negative_suppressed["gaps_suppressed"] = -1
         bad_callers = self.doc()
         bad_callers["callers"] = None
         for bad in (None, {}, {"callers": []},
-                    bad_callers, bad_suppressed):
+                    bad_callers, bad_suppressed, negative_suppressed):
             with self.assertRaises(ValueError, msg=repr(bad)[:60]):
                 checks.expectations(bad, "/f/signer", "/p/provider.so")
 
@@ -436,6 +438,9 @@ class CheckHelperTests(unittest.TestCase):
         ok, detail = checks.check_shaped({**base, "E1": 0, "E2": 0})
         self.assertTrue(ok, detail)
         ok, detail = checks.check_shaped({**base, "suppressed": 5})
+        self.assertFalse(ok)
+        self.assertIn("suppression active", detail)
+        ok, detail = checks.check_shaped({**base, "suppressed": -1})
         self.assertFalse(ok)
         self.assertIn("suppression active", detail)
         ok, detail = checks.check_shaped(

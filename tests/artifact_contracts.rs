@@ -15039,7 +15039,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "entry-classification paragraph",
     },
-    // docs/schema/inventory-v1.md:1810-1811 [para]
+    // docs/schema/inventory-v1.md:1847-1851 [bullet]
     KeyopsUnitRow {
         id: "inv1-class#u13",
         class: "F",
@@ -15050,11 +15050,11 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 13,
         parts: &[
-            "`notes_suppressed` (present with `notes`) counts distinct notes dropped past the `--max-gaps` bound, which notes share with gaps; it is not a loss.",
+            "- `coverage_superseded`: an \"attribution complete\" row a later pass superseded by filing a capped-loss row. The earlier row was true for its pass but would falsely claim final completeness beside the loss, so it renders here (history kept, verdict withdrawn). Final completeness holds only when every observed caller has its edge.",
         ],
         evidence: "entry-classification paragraph",
     },
-    // docs/schema/inventory-v1.md:1813-1824 [para]
+    // docs/schema/inventory-v1.md:1853-1854 [para]
     KeyopsUnitRow {
         id: "inv1-class#u14",
         class: "F",
@@ -15064,6 +15064,21 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("## Example (abridged)"),
         shape_is_table: false,
         index: 14,
+        parts: &[
+            "`notes_suppressed` (present with `notes`) counts distinct notes dropped past the `--max-gaps` bound, which notes share with gaps; it is not a loss.",
+        ],
+        evidence: "entry-classification paragraph",
+    },
+    // docs/schema/inventory-v1.md:1856-1867 [para]
+    KeyopsUnitRow {
+        id: "inv1-class#u15",
+        class: "F",
+        file: "docs/schema/inventory-v1.md",
+        after: None,
+        start: "Top-level `layer_totals` (always present) splits entry counts:",
+        end: Some("## Example (abridged)"),
+        shape_is_table: false,
+        index: 15,
         parts: &[
             "A gap's or note's `caller` names a `callers[]` row or is `null`: a caller that folded out of `callers[]` keeps its `pid`, never a dangling id. Under the cgroup scope, membership walks that stop on the shared work limit while decode cursors are still resuming are counted in one `cgroup membership walk incomplete` gap until a complete walk follows. Resume cursors and resume history of member generations a complete walk no longer sees (or a metered generation proof shows gone) are dropped after each accepted pass. Each generation that loses an unfinished cursor names it as one counted `member exited before its scan finished` gap (attributed by pid). Its reason counts the generation's held decode cursors (`D of its T held decode cursors complete`): objects whose cursors the bounded cache did not hold (evicted under pressure, or never retained) are not counted, and the reason says so. A member that exits mid-decode never reads as converged — only its lasting `scan_in_progress` row is gone.",
         ],

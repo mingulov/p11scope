@@ -87,6 +87,14 @@ class SigkillTests(unittest.TestCase):
                 label="sigkill-report", timeout=1)
         self.assertIn("timed_out=True", str(raised.exception))
 
+    def test_timeout_without_orphans_still_reports(self):
+        """Empty-group twin: a lone leader timeout stays a CheckError."""
+        with self.assertRaises(self.driver.CheckError) as raised:
+            self.driver.run_command(
+                ["sleep", "30"], cwd=ROOT, env=dict(os.environ),
+                evidence=self.evidence, label="sigkill-lone", timeout=1)
+        self.assertIn("timed_out=True", str(raised.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

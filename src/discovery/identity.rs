@@ -3051,6 +3051,29 @@ impl PinnedObjects {
         self.bump_revision();
     }
 
+    /// Fault injection for the pin-omission settlement twins: latch an
+    /// identity divergence for `key`, as a mid-window rotation, rejection
+    /// or ambiguity would. Each latch is fail-closed on its own.
+    #[cfg(test)]
+    pub(crate) fn reject_key_for_test(&mut self, key: ObjectKey) {
+        self.rejected_keys.insert(key);
+        self.bump_revision();
+    }
+
+    /// Fault injection: latch a same-file generation rotation for `key`.
+    #[cfg(test)]
+    pub(crate) fn supersede_key_for_test(&mut self, key: ObjectKey) {
+        self.superseded_keys.insert(key);
+        self.bump_revision();
+    }
+
+    /// Fault injection: latch a physical-identity ambiguity for `key`.
+    #[cfg(test)]
+    pub(crate) fn mark_key_ambiguous_for_test(&mut self, key: ObjectKey) {
+        self.ambiguous_keys.insert(key);
+        self.bump_revision();
+    }
+
     /// Test-only real-proof backfill: inspect `elf_path` through
     /// production ELF parsing and merge its proven function starts
     /// (`STT_FUNC`/FDE in `PF_X`) into every pin here. For synthetic
@@ -3511,6 +3534,14 @@ impl PinnedObjects {
     /// rejection.
     pub(crate) fn supersedes(&self, key: ObjectKey) -> bool {
         self.superseded_keys.contains(&key)
+    }
+
+    /// Whether `key` carries an unresolved physical-identity ambiguity
+    /// (equal mapping keys, unequal or unproven opened-file identities).
+    /// Like rejection and rotation this latches for the capture, so a
+    /// capture-end read covers the whole omission window.
+    pub(crate) fn key_is_ambiguous(&self, key: ObjectKey) -> bool {
+        self.ambiguous_keys.contains(&key)
     }
 
     /// Keys this set superseded that `committed` has not: the

@@ -1410,6 +1410,11 @@ pub struct Evidence {
     /// when discovery never retried.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub discovery_retry_classes: BTreeMap<String, u64>,
+    /// Pin omissions that healed with proof (same identity regained, no
+    /// per-object loss moved): notes, never skips. Absent — never null —
+    /// when no omission settled. Never feeds verdicts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pin_omission_notes: Vec<PinOmissionNote>,
     /// Planned slots whose names are not authorized for semantic
     /// interpretation (every scan-found slot, whatever its linkage). Counts
     /// through them are exact; only their semantics are withheld, so this is
@@ -1723,6 +1728,37 @@ pub struct Evidence {
 pub struct SkippedOut {
     pub name: String,
     pub reason: String,
+}
+
+/// Settled transient pin omissions: a planned object whose row a merge
+/// omitted while pinless, proven whole at capture end (same identity
+/// regained, no per-object loss moved). A note, never a skip: it carries
+/// the proof (identity, window, loss counts at both ends) and never feeds
+/// shares, verdicts, `gap_classes` or `completeness`.
+pub const PIN_OMISSION_NOTE_KIND: &str = "transient_pin_omission";
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct PinOmissionNote {
+    pub kind: &'static str,
+    /// The planned path, as the omitted row named it.
+    pub path: String,
+    pub dev: (u64, u64),
+    pub ino: u64,
+    pub sha256: String,
+    pub omitted_ns: u64,
+    pub rejoined_ns: u64,
+    pub settled_ns: u64,
+    pub duration_ns: u64,
+    /// Per-module loss surfaces at omission vs settle: equal pairs prove
+    /// nothing for this object moved while its row was omitted.
+    pub module_entries_skipped_at_omission: usize,
+    pub module_entries_skipped_at_settle: usize,
+    pub module_history_skips_at_omission: usize,
+    pub module_history_skips_at_settle: usize,
+    pub module_refused_at_omission: bool,
+    pub module_refused_at_settle: bool,
+    pub module_lowered_at_omission: bool,
+    pub module_lowered_at_settle: bool,
 }
 
 /// The declared slow-sink policy: a stalled stdout flush waits at most the
@@ -7679,6 +7715,7 @@ pub(crate) mod tests {
             aliased: vec![],
             skipped: vec![],
             discovery_retry_classes: BTreeMap::new(),
+            pin_omission_notes: vec![],
             semantic_unverified_slots: 0,
             in_flight_at_end: 0,
             surfaces: vec![ok_surface()],
@@ -8452,6 +8489,85 @@ pub(crate) mod tests {
             metrics["evidence"]
                 .get("instance_reload_not_excluded")
                 .is_none()
+        );
+    }
+
+    // Settled transient pin omissions publish as notes with their proof
+    // (identity, window, loss counts at both ends) without moving the
+    // verdict in either lane; the key is absent when none settled.
+    #[test]
+    fn pin_omission_notes_render_exact_shape_and_hold_complete() {
+        let mut ev = evidence();
+        ev.drain_proven = true;
+        ev.pin_omission_notes = vec![PinOmissionNote {
+            kind: PIN_OMISSION_NOTE_KIND,
+            path: "/opt/p11.so".into(),
+            dev: (0, 37),
+            ino: 150603,
+            sha256: "611254bf118e3c4ef0f3ef3dd25667d984202ef10055b7d6d5da20d60898c5a5".into(),
+            omitted_ns: 100,
+            rejoined_ns: 150,
+            settled_ns: 200,
+            duration_ns: 50,
+            module_entries_skipped_at_omission: 0,
+            module_entries_skipped_at_settle: 0,
+            module_history_skips_at_omission: 0,
+            module_history_skips_at_settle: 0,
+            module_refused_at_omission: false,
+            module_refused_at_settle: false,
+            module_lowered_at_omission: false,
+            module_lowered_at_settle: false,
+        }];
+        ev.verdict();
+        assert_eq!(ev.completeness, "COMPLETE");
+        assert_eq!(ev.verdict_detail, VERDICT_CLEAN_PROVEN);
+        let profile = profile_json(
+            &reports_fixture(),
+            VersionedEvidence::wrap(&ev),
+            &state_fixture(),
+            &capture_fixture(),
+        );
+        assert_eq!(
+            profile["evidence"]["pin_omission_notes"],
+            serde_json::json!([{
+                "kind": "transient_pin_omission",
+                "path": "/opt/p11.so",
+                "dev": [0, 37],
+                "ino": 150603,
+                "sha256": "611254bf118e3c4ef0f3ef3dd25667d984202ef10055b7d6d5da20d60898c5a5",
+                "omitted_ns": 100,
+                "rejoined_ns": 150,
+                "settled_ns": 200,
+                "duration_ns": 50,
+                "module_entries_skipped_at_omission": 0,
+                "module_entries_skipped_at_settle": 0,
+                "module_history_skips_at_omission": 0,
+                "module_history_skips_at_settle": 0,
+                "module_refused_at_omission": false,
+                "module_refused_at_settle": false,
+                "module_lowered_at_omission": false,
+                "module_lowered_at_settle": false,
+            }])
+        );
+        assert_eq!(profile["evidence"]["completeness"], "COMPLETE");
+        let metrics = json(&reports_fixture(), &ev, &capture_fixture());
+        assert_eq!(
+            metrics["evidence"]["pin_omission_notes"][0]["kind"], "transient_pin_omission",
+            "metrics carries the settled note too"
+        );
+        assert_eq!(metrics["evidence"]["completeness"], "COMPLETE");
+        let clean = evidence();
+        let clean_profile = profile_json(
+            &reports_fixture(),
+            VersionedEvidence::wrap(&clean),
+            &state_fixture(),
+            &capture_fixture(),
+        );
+        assert!(
+            clean_profile["evidence"]
+                .get("pin_omission_notes")
+                .is_none(),
+            "absent when none settled"
         );
     }
 

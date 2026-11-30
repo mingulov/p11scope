@@ -267,6 +267,12 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- A planned row a merge omits while pinless no longer forces `PARTIAL`
+  when capture end proves nothing was lost: the same object holds a
+  comparable pin with the same identity and no per-module loss moved,
+  so the row settles to a `pin_omission_notes` note (with its window
+  and counts) instead of a `skipped` row, and the verdict is
+  unaffected. Unproven omissions keep their skip as before.
 - The observer caps glibc allocator arenas at startup, so long quiet
   runs no longer grow RSS through unbounded arena creation; the cap
   does nothing on the shipped musl build, which has no arenas.

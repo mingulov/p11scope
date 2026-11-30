@@ -1854,6 +1854,19 @@ SLOT_SIZING_KEYS = {
     "requested_slots", "effective_slots", "possible_cpus",
     "mem_total_bytes", "budget_bytes", "stats_bytes",
 }
+# Transient pin-omission settlement fix1: settled omissions publish as
+# proof notes (`evidence.pin_omission_notes`, render.rs
+# `PinOmissionNote`). Present if and only if an omission settled;
+# absent, never null, otherwise. Each note names the healed object,
+# the omission window, and the per-module loss counts at both ends.
+PIN_OMISSION_NOTE_KEYS = {
+    "kind", "path", "dev", "ino", "sha256",
+    "omitted_ns", "rejoined_ns", "settled_ns", "duration_ns",
+    "module_entries_skipped_at_omission", "module_entries_skipped_at_settle",
+    "module_history_skips_at_omission", "module_history_skips_at_settle",
+    "module_refused_at_omission", "module_refused_at_settle",
+    "module_lowered_at_omission", "module_lowered_at_settle",
+}
 # View-collapse fix1: the initial deep-scan selection counted gap
 # (`evidence.deep_scan_selection`, render.rs `DeepScanSelection`).
 # Present only over the cap; absent, never null, under it. Counts
@@ -2393,6 +2406,13 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False, histo
     if not historical and "discovery_retry_classes" in evidence:
         wanted.add("discovery_retry_classes")
         exact_discovery_retry_classes(evidence["discovery_retry_classes"])
+    # Transient pin-omission settlement fix1: settled omissions publish
+    # as proof notes (schema v3 `pin_omission_notes`): additive in every
+    # current lane that renders them, while retained v2-metrics
+    # documents predate them.
+    if not historical and "pin_omission_notes" in evidence:
+        wanted.add("pin_omission_notes")
+        exact_pin_omission_notes(evidence["pin_omission_notes"])
     # The refused-pause annotation, additive in every lane that renders
     # it (owned runs only in practice; the key stays absent elsewhere).
     if not historical and "pause_refused" in evidence:
@@ -2667,6 +2687,70 @@ def exact_discovery_retry_classes(breakdown):
             u64(breakdown[label], positive=True),
             f"invalid discovery_retry_classes.{label}: {breakdown!r}",
         )
+
+
+def exact_pin_omission_notes(notes):
+    """The additive settled-omission notes (schema v3 `pin_omission_notes`):
+    a nonempty list of closed-shape proof notes. Each note names the healed
+    object (path, dev, ino, digest), the omission window (omitted and
+    rejoined stamps plus their exact duration, settled no earlier), and
+    the per-module loss counts at both ends — equal pairs, the proof that
+    nothing moved. Present only when an omission settled, so a
+    present-but-empty list fails closed. Notes only; they never feed
+    verdicts."""
+    require(
+        isinstance(notes, list) and bool(notes),
+        f"pin_omission_notes must be a nonempty list: {notes!r}",
+    )
+    for note in notes:
+        exact_keys(note, PIN_OMISSION_NOTE_KEYS, "pin_omission_notes[]")
+        require(
+            note["kind"] == "transient_pin_omission",
+            f"invalid pin_omission_notes[].kind: {note!r}",
+        )
+        require(
+            isinstance(note["path"], str) and bool(note["path"]),
+            f"invalid pin_omission_notes[].path: {note!r}",
+        )
+        dev = note["dev"]
+        require(
+            isinstance(dev, list) and len(dev) == 2 and all(u64(part) for part in dev),
+            f"invalid pin_omission_notes[].dev: {note!r}",
+        )
+        uint(note["ino"], U64_MAX, "pin_omission_notes[].ino")
+        require(digest_ok(note), f"invalid pin_omission_notes[].sha256: {note!r}")
+        uint(note["omitted_ns"], U64_MAX, "pin_omission_notes[].omitted_ns")
+        uint(note["rejoined_ns"], U64_MAX, "pin_omission_notes[].rejoined_ns")
+        uint(note["settled_ns"], U64_MAX, "pin_omission_notes[].settled_ns")
+        uint(note["duration_ns"], U64_MAX, "pin_omission_notes[].duration_ns")
+        require(
+            note["omitted_ns"] <= note["rejoined_ns"] <= note["settled_ns"],
+            f"pin_omission_notes[] window runs backward: {note!r}",
+        )
+        require(
+            note["duration_ns"] == note["rejoined_ns"] - note["omitted_ns"],
+            f"pin_omission_notes[].duration_ns is not the window: {note!r}",
+        )
+        for stem in ("module_entries_skipped", "module_history_skips"):
+            uint(note[f"{stem}_at_omission"], U64_MAX, f"pin_omission_notes[].{stem}_at_omission")
+            uint(note[f"{stem}_at_settle"], U64_MAX, f"pin_omission_notes[].{stem}_at_settle")
+            require(
+                note[f"{stem}_at_omission"] == note[f"{stem}_at_settle"],
+                f"pin_omission_notes[].{stem} moved during the window: {note!r}",
+            )
+        for stem in ("module_refused", "module_lowered"):
+            require(
+                type(note[f"{stem}_at_omission"]) is bool,
+                f"invalid pin_omission_notes[].{stem}_at_omission: {note!r}",
+            )
+            require(
+                type(note[f"{stem}_at_settle"]) is bool,
+                f"invalid pin_omission_notes[].{stem}_at_settle: {note!r}",
+            )
+            require(
+                note[f"{stem}_at_omission"] == note[f"{stem}_at_settle"],
+                f"pin_omission_notes[].{stem} moved during the window: {note!r}",
+            )
 
 
 def exact_counter_bank_gaps(gaps):

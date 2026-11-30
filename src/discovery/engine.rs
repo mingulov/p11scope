@@ -1959,6 +1959,52 @@ struct CaptureFacts {
     module_keys: BTreeMap<plan::ModuleId, PinnedTimingKey>,
     history: CaptureHistory,
     staged: Option<CaptureHistory>,
+    /// Open pin-omission windows (one per filed planned-object gap,
+    /// first filing wins per history key and object): each settles at
+    /// capture end with proof or stands as its skip.
+    pin_omission_windows: Vec<PinOmissionWindow>,
+    /// Omissions proven healed at capture end, published as notes.
+    settled_pin_omission_notes: Vec<render::PinOmissionNote>,
+}
+
+/// One filed pin-omission gap awaiting capture-end settlement: the
+/// provenance to re-identify the planned object, the per-module loss
+/// surfaces snapshotted at omission, and the merge-observed heal state
+/// below. The window proves healed only when a merge observed the
+/// object re-pinned with the same identity, that identity never
+/// wavered, and no per-module loss surface moved. Nothing here reads
+/// end-state plan rows: retired rows leave the live plan while their
+/// rendered history and sticky loss records persist.
+#[derive(Debug, Clone)]
+struct PinOmissionWindow {
+    provenance: PinGapProvenance,
+    history_key: (String, String),
+    omitted_ns: u64,
+    module_entries_skipped: usize,
+    module_history_skips: usize,
+    module_refused: bool,
+    module_lowered: bool,
+    /// First merge that observed the object pinned after the omission,
+    /// if any. None means the pin never came back.
+    rejoined: Option<PinRejoin>,
+    /// Entries-skipped count at the last merge whose plan still carried
+    /// the row (the omission snapshot while the row was never seen
+    /// again): entry losses land on live plan rows, so the last
+    /// sighting bounds the window; the unobserved tail past retirement
+    /// carries no live claimant to lose entries for.
+    last_seen_entries_skipped: usize,
+    /// False once any merge saw the module row re-keyed to a different
+    /// file. Slots carry no key baseline, so only module rows move this.
+    key_stable: bool,
+}
+
+/// One observed post-omission pinning: when a merge saw the object
+/// pinned, under which key, and with what content hash.
+#[derive(Debug, Clone)]
+struct PinRejoin {
+    ns: u64,
+    key: ObjectKey,
+    sha256: String,
 }
 
 /// Equality of two names (§8.3): length first, then a same-address
@@ -3475,6 +3521,126 @@ impl CaptureFacts {
         insert_selection_loss(self.visible_history_mut(), reason);
     }
 
+    /// Observes heals for open omission windows against one merge's
+    /// plan and pins: records the first post-omission pinning per window
+    /// (module rows join by recorded key under any lineage id, since a
+    /// re-pin may mint a fresh id for the same file; slot rows rejoin
+    /// only under their recorded object id, since slots carry no key of
+    /// their own), refreshes the last-seen entry count while the row is
+    /// still planned, and latches any module re-key. Runs at live merges
+    /// and once more at settle, so the final committed state is always
+    /// observed. Not run at initial build (no window can predate the
+    /// first merge) nor at start rollback (restored pins predate any
+    /// window filed by the failed attempt, so they can never rejoin).
+    fn observe_pin_rejoins(&mut self, plan: &plan::AttachPlan, pinned: &PinnedObjects) {
+        if self.pin_omission_windows.is_empty() {
+            return;
+        }
+        let now = crate::attach::monotonic_ns().unwrap_or(0);
+        for window in &mut self.pin_omission_windows {
+            if let Some(module) = plan
+                .modules
+                .iter()
+                .find(|module| module.id == window.provenance.module_id)
+            {
+                window.last_seen_entries_skipped = module.skipped.len();
+                if window.provenance.key.is_some_and(|key| module.key != key) {
+                    window.key_stable = false;
+                }
+            }
+            if window.rejoined.is_some() {
+                continue;
+            }
+            let rejoin = match window.provenance.key {
+                Some(key) => pinned
+                    .pinned()
+                    .find(|pin| pin.key == key)
+                    .map(|pin| PinRejoin {
+                        ns: now,
+                        key: pin.key,
+                        sha256: pin.sha256.to_string(),
+                    }),
+                None => pinned
+                    .summary(window.provenance.object)
+                    .map(|pin| PinRejoin {
+                        ns: now,
+                        key: pin.key,
+                        sha256: pin.sha256.to_string(),
+                    }),
+            };
+            if let Some(rejoin) = rejoin {
+                window.rejoined = Some(rejoin);
+            }
+        }
+    }
+
+    /// Records one filed pin-omission gap's window: snapshots the
+    /// module's loss surfaces from the committing plan plus the visible
+    /// history. First filing wins per (history key, object, slot): a
+    /// re-filed omission keeps its earliest window (the longest and
+    /// strictest), while a second object sharing the path records
+    /// separately, so their shared history entry settles only when every
+    /// object proves out.
+    fn record_pin_omission(
+        &mut self,
+        plan: &plan::AttachPlan,
+        provenance: PinGapProvenance,
+        skip: &Skipped,
+    ) {
+        let history_key = scan_gap_key(skip);
+        if self.pin_omission_windows.iter().any(|known| {
+            known.history_key == history_key
+                && known.provenance.object == provenance.object
+                && known.provenance.slot_index == provenance.slot_index
+        }) {
+            return;
+        }
+        let history = self.visible_history();
+        let module_entries_skipped = plan
+            .modules
+            .iter()
+            .find(|module| module.id == provenance.module_id)
+            .map(|module| module.skipped.len())
+            .unwrap_or(0);
+        let module_history_skips = history
+            .skips
+            .keys()
+            .filter(|occurrence| occurrence.module() == provenance.module_id)
+            .count();
+        let module_refused = history.refusals.contains_key(&provenance.module_id);
+        let module_lowered = history.lowerings.contains_key(&provenance.module_id);
+        self.pin_omission_windows.push(PinOmissionWindow {
+            provenance,
+            history_key,
+            // A failed clock reads 0; the window endpoints are
+            // informational only (the proof is identity plus loss
+            // counters), so a failed read weakens no verdict.
+            omitted_ns: crate::attach::monotonic_ns().unwrap_or(0),
+            module_entries_skipped,
+            last_seen_entries_skipped: module_entries_skipped,
+            key_stable: true,
+            rejoined: None,
+            module_history_skips,
+            module_refused,
+            module_lowered,
+        });
+    }
+
+    /// Files one live-candidate omission gap: records its settlement
+    /// window and stages the skip. Single filing point for all
+    /// live-candidate omission sites, so recording can never drift from
+    /// filing between the module and slot loops.
+    fn file_pin_omission_gap(
+        &mut self,
+        plan: &plan::AttachPlan,
+        provenance: PinGapProvenance,
+        skip: Skipped,
+        gaps: &mut Vec<Skipped>,
+    ) {
+        self.record_pin_omission(plan, provenance, &skip);
+        gaps.push(skip);
+    }
+
     fn invalidate_discovery_proofs(
         &mut self,
         modules: impl IntoIterator<Item = plan::ModuleId>,
@@ -3720,11 +3886,15 @@ impl CaptureFacts {
         prune_selection_inventory(&mut history, &live_views);
         let (current, pin_gaps) = discovery_evidence(plan, pinned, counters, prearm, learned);
         for gap in pin_gaps {
+            if let Some(provenance) = gap.provenance {
+                self.record_pin_omission(plan, provenance, &gap.skip);
+            }
             history
                 .losses
-                .entry((gap.subject.clone(), gap.reason.clone()))
-                .or_insert(gap);
+                .entry((gap.skip.subject.clone(), gap.skip.reason.clone()))
+                .or_insert(gap.skip);
         }
+        self.observe_pin_rejoins(plan, pinned);
 
         // §4.12 by capture end. Each fresh reading replaces the retained one;
         // a publication with nothing to read keeps what the capture already
@@ -11272,38 +11442,85 @@ impl Engine {
 const PLANNED_OBJECT_WITHOUT_PIN_SUBJECT: &str = "planned provider object";
 const MANIFEST_FALLBACK_WITHOUT_PIN_SUBJECT: &str = "manifest object fallback";
 
+/// Where one pin-omission gap came from: enough to re-identify the planned
+/// object at capture end and prove nothing was lost while it was omitted.
+/// Module rows anchor on the stable module id plus the plan-row key;
+/// slot rows anchor on the append-only slot index plus the object id
+/// (slots carry no key of their own).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PinGapProvenance {
+    pub module_id: plan::ModuleId,
+    pub object: PinnedObjectId,
+    pub key: Option<ObjectKey>,
+    pub slot_index: Option<u32>,
+    pub path: String,
+}
+
+/// One `discovery_evidence` gap with optional pin-omission provenance.
+/// `None` marks gaps outside the planned-object class (manifest fallback
+/// replacement pins), which never settle.
+#[derive(Debug)]
+pub(crate) struct PinEvidenceGap {
+    pub skip: Skipped,
+    pub provenance: Option<PinGapProvenance>,
+}
+
+/// Pin-omission filing sites. Every site files
+/// [`PLANNED_OBJECT_WITHOUT_PIN_SUBJECT`] into history losses and records
+/// a [`PinOmissionWindow`]; every window settles at capture end
+/// ([`Engine::settle_healed_pin_omissions`]) or stands as a skip:
+/// - initial plan build: `discovery_evidence` pin gaps (row planned before
+///   its first pin lands);
+/// - `merge_current` projection merges: same, per merge;
+/// - start-publication rollback restore: same;
+/// - `live_candidate` module omission: committed row dropped from the
+///   candidate while pinless with a live owner;
+/// - `live_candidate` slot omission: orphan pinless slot of a kept module.
+///
+/// A pin still missing at the last merge never heals, so its gap stands.
+/// The manifest-fallback subject is a sibling class (manifest replacement
+/// pins need manifest-expectation proof) and never settles here.
 fn discovery_evidence(
     plan: &plan::AttachPlan,
     pinned: &PinnedObjects,
     counters: &DiscoveryCounters,
     prearm: &crate::prearm_module::PrearmState,
     learned: &BTreeMap<ObjectKey, render::FirstLoadedBy>,
-) -> (render::DiscoveryEvidence, Vec<Skipped>) {
-    fn missing_pin_gap(path: &str) -> Skipped {
-        Skipped {
-            subject: PLANNED_OBJECT_WITHOUT_PIN_SUBJECT.into(),
-            reason: format!(
-                "planned object '{}' lost its comparable pin before evidence rendered; its calls are unattributed",
-                crate::render::escape_controls(path),
-            ),
+) -> (render::DiscoveryEvidence, Vec<PinEvidenceGap>) {
+    fn missing_pin_gap(provenance: PinGapProvenance, path: &str) -> PinEvidenceGap {
+        PinEvidenceGap {
+            skip: Skipped {
+                subject: PLANNED_OBJECT_WITHOUT_PIN_SUBJECT.into(),
+                reason: format!(
+                    "planned object '{}' lost its comparable pin before evidence rendered; its calls are unattributed",
+                    crate::render::escape_controls(path),
+                ),
+            },
+            provenance: Some(provenance),
         }
     }
-    fn dropped_slot_gap(path: &str) -> Skipped {
-        Skipped {
-            subject: PLANNED_OBJECT_WITHOUT_PIN_SUBJECT.into(),
-            reason: format!(
-                "planned slot object '{}' dropped with its unrenderable module; its calls are unattributed",
-                crate::render::escape_controls(path),
-            ),
+    fn dropped_slot_gap(provenance: PinGapProvenance, path: &str) -> PinEvidenceGap {
+        PinEvidenceGap {
+            skip: Skipped {
+                subject: PLANNED_OBJECT_WITHOUT_PIN_SUBJECT.into(),
+                reason: format!(
+                    "planned slot object '{}' dropped with its unrenderable module; its calls are unattributed",
+                    crate::render::escape_controls(path),
+                ),
+            },
+            provenance: Some(provenance),
         }
     }
-    fn missing_replacement_gap(fallback: &ManifestFallback) -> Skipped {
-        Skipped {
-            subject: MANIFEST_FALLBACK_WITHOUT_PIN_SUBJECT.into(),
-            reason: format!(
-                "manifest {} object {} lost its replacement pin before evidence rendered; the fallback row is unattributed",
-                fallback.manifest, fallback.object,
-            ),
+    fn missing_replacement_gap(fallback: &ManifestFallback) -> PinEvidenceGap {
+        PinEvidenceGap {
+            skip: Skipped {
+                subject: MANIFEST_FALLBACK_WITHOUT_PIN_SUBJECT.into(),
+                reason: format!(
+                    "manifest {} object {} lost its replacement pin before evidence rendered; the fallback row is unattributed",
+                    fallback.manifest, fallback.object,
+                ),
+            },
+            provenance: None,
         }
     }
     let summary_of = |id, path: &str| {
@@ -11325,7 +11542,7 @@ fn discovery_evidence(
             sources: pinned.sources(id),
         })
     };
-    let mut gaps: Vec<Skipped> = Vec::new();
+    let mut gaps: Vec<PinEvidenceGap> = Vec::new();
     // Fold split learned notes onto their same-file planned rows: a note
     // the exact pin-key join below misses may still name a planned
     // object across the proved pre-6.8 overlay split (fd-domain note
@@ -11369,7 +11586,16 @@ fn discovery_evidence(
                 })
                 .filter_map(|s| {
                     summary_of(s.object, &s.object_path).or_else(|| {
-                        gaps.push(missing_pin_gap(&s.object_path));
+                        gaps.push(missing_pin_gap(
+                            PinGapProvenance {
+                                module_id: m.id,
+                                object: s.object,
+                                key: None,
+                                slot_index: Some(s.index),
+                                path: s.object_path.clone(),
+                            },
+                            &s.object_path,
+                        ));
                         None
                     })
                 })
@@ -11379,7 +11605,16 @@ fn discovery_evidence(
                 // (rendered above into a row that now vanishes) file
                 // one context gap each, first occurrence wins on
                 // shared objects; pinless ones already filed in the
-                // objects loop.
+                // objects loop. A dropped slot heals exactly when its
+                // module heals (the slot was never the problem), so it
+                // carries the module's provenance under its own reason.
+                let module_provenance = PinGapProvenance {
+                    module_id: m.id,
+                    object: m.object,
+                    key: Some(m.key),
+                    slot_index: None,
+                    path: m.path.clone(),
+                };
                 let mut gapped: Vec<PinnedObjectId> = Vec::new();
                 for s in &plan.slots {
                     if !(plan.is_active(s.index) && s.module_ids.contains(&m.id)) {
@@ -11389,9 +11624,9 @@ fn discovery_evidence(
                         continue;
                     }
                     gapped.push(s.object);
-                    gaps.push(dropped_slot_gap(&s.object_path));
+                    gaps.push(dropped_slot_gap(module_provenance.clone(), &s.object_path));
                 }
-                gaps.push(missing_pin_gap(&m.path));
+                gaps.push(missing_pin_gap(module_provenance, &m.path));
                 None
             })?;
             let pre_copy_up = pinned.summary(m.object).is_some_and(|pin| pin.pre_copy_up);
@@ -12829,12 +13064,17 @@ fn rebuild_discovered(discovered: &mut Engine) -> Result<()> {
         &BTreeMap::new(),
     );
     for gap in pin_gaps {
+        if let Some(provenance) = gap.provenance {
+            discovered
+                .capture_facts
+                .record_pin_omission(&plan, provenance, &gap.skip);
+        }
         discovered
             .capture_facts
             .visible_history_mut()
             .losses
-            .entry((gap.subject.clone(), gap.reason.clone()))
-            .or_insert(gap);
+            .entry((gap.skip.subject.clone(), gap.skip.reason.clone()))
+            .or_insert(gap.skip);
     }
     discovered.stage_timings.span(
         crate::timing::StageKind::Projection,
@@ -20193,11 +20433,15 @@ impl Engine {
             );
             self.discovery = discovery;
             for gap in pin_gaps {
+                if let Some(provenance) = gap.provenance {
+                    self.capture_facts
+                        .record_pin_omission(&self.plan, provenance, &gap.skip);
+                }
                 self.capture_facts
                     .visible_history_mut()
                     .losses
-                    .entry((gap.subject.clone(), gap.reason.clone()))
-                    .or_insert(gap);
+                    .entry((gap.skip.subject.clone(), gap.skip.reason.clone()))
+                    .or_insert(gap.skip);
             }
         } else {
             self.project_capture_facts();
@@ -20738,13 +20982,26 @@ impl Engine {
             if !omitted_key_has_live_owner(&self.views, &pinned, &exited_views, &module.key) {
                 continue;
             }
-            omission_gaps.push(Skipped {
+            let skip = Skipped {
                 subject: PLANNED_OBJECT_WITHOUT_PIN_SUBJECT.into(),
                 reason: format!(
                     "planned object '{}' lost its comparable pin before evidence rendered; its calls are unattributed",
                     crate::render::escape_controls(&module.path),
                 ),
-            });
+            };
+            let provenance = PinGapProvenance {
+                module_id: module.id,
+                object: module.object,
+                key: Some(module.key),
+                slot_index: None,
+                path: module.path.clone(),
+            };
+            self.capture_facts.file_pin_omission_gap(
+                &self.plan,
+                provenance,
+                skip,
+                &mut omission_gaps,
+            );
         }
         for slot in self
             .plan
@@ -20772,13 +21029,26 @@ impl Engine {
             if !omitted_key_has_live_owner(&self.views, &pinned, &exited_views, &publisher.key) {
                 continue;
             }
-            omission_gaps.push(Skipped {
+            let skip = Skipped {
                 subject: PLANNED_OBJECT_WITHOUT_PIN_SUBJECT.into(),
                 reason: format!(
                     "planned object '{}' lost its comparable pin before evidence rendered; its calls are unattributed",
                     crate::render::escape_controls(&slot.object_path),
                 ),
-            });
+            };
+            let provenance = PinGapProvenance {
+                module_id: publisher.id,
+                object: slot.object,
+                key: None,
+                slot_index: Some(slot.index),
+                path: slot.object_path.clone(),
+            };
+            self.capture_facts.file_pin_omission_gap(
+                &self.plan,
+                provenance,
+                skip,
+                &mut omission_gaps,
+            );
         }
         for gap in omission_gaps {
             self.capture_facts
@@ -20787,6 +21057,7 @@ impl Engine {
                 .entry((gap.subject.clone(), gap.reason.clone()))
                 .or_insert(gap);
         }
+        self.capture_facts.observe_pin_rejoins(&self.plan, &pinned);
         record_object_skips(
             &mut candidate_plan,
             &self.counters.object_skips,
@@ -31717,6 +31988,132 @@ impl Engine {
         Ok(())
     }
 
+    /// Pin omissions proven healed at capture end, published as notes.
+    pub(crate) fn settled_pin_omission_notes(&self) -> &[render::PinOmissionNote] {
+        &self.capture_facts.settled_pin_omission_notes
+    }
+
+    /// Capture end: withdraw pin-omission gaps proven healed. A window
+    /// settles only with the typed proof that nothing was lost: a merge
+    /// observed the same planned object re-pinned with the same identity
+    /// after the omission, that identity never wavered, and no
+    /// per-module loss surface moved ([`Self::pin_omission_proof`]).
+    /// Settled windows leave history losses and plan skips and publish
+    /// one proof note each; unproven windows keep their skip and stay
+    /// queued. A history entry shared by several windows settles only
+    /// when every window proves out. Nothing here reads end-state plan
+    /// rows: retired rows leave the live plan while their rendered
+    /// history and sticky loss records persist.
+    fn settle_healed_pin_omissions(&mut self) {
+        self.capture_facts
+            .observe_pin_rejoins(&self.plan, &self.pinned);
+        // Settled after the sweep above, so its stamp never precedes a
+        // rejoin the sweep just recorded.
+        let settled_ns = crate::attach::monotonic_ns().unwrap_or(0);
+        let windows = std::mem::take(&mut self.capture_facts.pin_omission_windows);
+        if windows.is_empty() {
+            return;
+        }
+        let mut by_key: BTreeMap<(String, String), Vec<PinOmissionWindow>> = BTreeMap::new();
+        for window in windows {
+            by_key
+                .entry(window.history_key.clone())
+                .or_default()
+                .push(window);
+        }
+        for (key, group) in by_key {
+            let mut notes = Vec::new();
+            let mut healed = true;
+            for window in &group {
+                match self.pin_omission_proof(window, settled_ns) {
+                    Some(note) => notes.push(note),
+                    None => {
+                        healed = false;
+                        break;
+                    }
+                }
+            }
+            if !healed {
+                self.capture_facts.pin_omission_windows.extend(group);
+                continue;
+            }
+            // Staging is a capture-start transaction, always resolved
+            // before the capture runs; at settle only .history holds gaps.
+            debug_assert!(self.capture_facts.staged.is_none());
+            self.capture_facts.history.losses.remove(&key);
+            self.plan.skipped.retain(|skip| scan_gap_key(skip) != key);
+            self.capture_facts.settled_pin_omission_notes.extend(notes);
+        }
+    }
+
+    /// The typed healing proof for one omission window, from merge
+    /// observations only (no end-state plan rows: retired rows leave the
+    /// live plan). The window proves healed when a merge observed the
+    /// object re-pinned after the omission with the same identity
+    /// (recorded key, hashed content), that identity never wavered
+    /// (stable row key, clean continuity sets), and no per-module loss
+    /// surface moved (last-seen entries plus the sticky history
+    /// surfaces). `None` keeps the skip.
+    fn pin_omission_proof(
+        &self,
+        window: &PinOmissionWindow,
+        settled_ns: u64,
+    ) -> Option<render::PinOmissionNote> {
+        let rejoin = window.rejoined.as_ref()?;
+        if rejoin.sha256.is_empty() {
+            return None;
+        }
+        if !window.key_stable {
+            return None;
+        }
+        let key = window.provenance.key.unwrap_or(rejoin.key);
+        if self.pinned.rejects(key)
+            || self.pinned.supersedes(key)
+            || self.pinned.key_is_ambiguous(key)
+        {
+            return None;
+        }
+        if window.last_seen_entries_skipped != window.module_entries_skipped {
+            return None;
+        }
+        let history = self.capture_facts.visible_history();
+        let skips_now = history
+            .skips
+            .keys()
+            .filter(|occurrence| occurrence.module() == window.provenance.module_id)
+            .count();
+        if skips_now != window.module_history_skips {
+            return None;
+        }
+        let refused_now = history.refusals.contains_key(&window.provenance.module_id);
+        if refused_now != window.module_refused {
+            return None;
+        }
+        let lowered_now = history.lowerings.contains_key(&window.provenance.module_id);
+        if lowered_now != window.module_lowered {
+            return None;
+        }
+        Some(render::PinOmissionNote {
+            kind: render::PIN_OMISSION_NOTE_KIND,
+            path: window.provenance.path.clone(),
+            dev: (rejoin.key.device.major, rejoin.key.device.minor),
+            ino: rejoin.key.inode,
+            sha256: rejoin.sha256.clone(),
+            omitted_ns: window.omitted_ns,
+            rejoined_ns: rejoin.ns,
+            settled_ns,
+            duration_ns: rejoin.ns.saturating_sub(window.omitted_ns),
+            module_entries_skipped_at_omission: window.module_entries_skipped,
+            module_entries_skipped_at_settle: window.last_seen_entries_skipped,
+            module_history_skips_at_omission: window.module_history_skips,
+            module_history_skips_at_settle: skips_now,
+            module_refused_at_omission: window.module_refused,
+            module_refused_at_settle: refused_now,
+            module_lowered_at_omission: window.module_lowered,
+            module_lowered_at_settle: lowered_now,
+        })
+    }
+
     /// Judge the failed-drain record at capture end. It announces a *retry* —
     /// "the exact terminal batch remains tombstoned for retry" — which is true
     /// only while the journal that owes it is still pending. Once the journal
@@ -31736,6 +32133,10 @@ impl Engine {
             &self.counters.object_skips,
             &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
         );
+        // After every settle step that files skips; the steps below only
+        // withdraw other records or close coverage, so the proof below
+        // judges the final filed state.
+        self.settle_healed_pin_omissions();
         let pending_views = self.pending_leader_exit_views.clone();
         // Terminal re-poll: mid-capture settlement samples the retained
         // pidfd once, so a group torn down across the sample counts

@@ -214,6 +214,21 @@ that matched no mapped file, in operator order. Captures without the
 flag, or whose every declaration matched, omit it. Like the keys above,
 it never feeds shares, verdicts, `gap_classes` or `completeness`.
 
+When a merge omits a planned row while pinless and capture end proves
+nothing was lost — the same object holds a comparable pin with the same
+`dev`, `ino` and content hash, and no per-module loss moved — the
+evidence also contains the optional additive `pin_omission_notes` key
+instead of the `skipped` row. Captures with no settled omission omit it
+(absent, never null). Each note carries `kind`
+(`transient_pin_omission`), the healed identity (`path`, `dev`, `ino`,
+`sha256`), the omission window (`omitted_ns`, `rejoined_ns`,
+`settled_ns`, with `duration_ns` covering omission to rejoin), and the
+per-module loss counts at both ends (equal pairs: entries skipped,
+history skips, refused, lowered). Like the keys above, it never feeds
+shares, verdicts, `gap_classes` or `completeness`, and an unproven
+omission keeps its `skipped` row as before. It is a v3-additive
+disclosure that introduces no new schema revision.
+
 When a capture passes `--module`, its evidence also contains the
 optional additive `unmatched_modules` key, listing the inputs that
 matched no mapped file, in operator order. Captures without the flag,

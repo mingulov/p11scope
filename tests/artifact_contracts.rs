@@ -29347,6 +29347,7 @@ fn the_real_renderer_output_satisfies_the_extended_checker_contract() {
         aliased: vec![],
         skipped: vec![],
         discovery_retry_classes: BTreeMap::new(),
+        pin_omission_notes: vec![],
         semantic_unverified_slots: 0,
         in_flight_at_end: 0,
         surfaces: vec![SurfaceSummary {
@@ -29862,6 +29863,120 @@ print("accepted")
         assert!(
             !refused.status.success(),
             "the checker accepted a {mode} discovery_retry_classes object",
+        );
+    }
+}
+
+/// The settled-omission producer renders `evidence.pin_omission_notes`,
+/// and the capture checker admits it: a real Rust-rendered proof note
+/// rides the checker's metrics and profile lanes through
+/// `exact_evidence_keys`, while malformed notes (a wrong kind, a broken
+/// window, a moved loss pair, present-but-empty, null) are refused.
+#[test]
+fn rendered_pin_omission_note_satisfies_the_notes_consumer() {
+    use p11scope::render::{PIN_OMISSION_NOTE_KIND, PinOmissionNote};
+    let note = PinOmissionNote {
+        kind: PIN_OMISSION_NOTE_KIND,
+        path: "/usr/lib64/pkcs11/libsofthsm2.so".into(),
+        dev: (0, 37),
+        ino: 150603,
+        sha256: "611254bf118e3c4ef0f3ef3dd25667d984202ef10055b7d6d5da20d60898c5a5".into(),
+        omitted_ns: 100,
+        rejoined_ns: 150,
+        settled_ns: 200,
+        duration_ns: 50,
+        module_entries_skipped_at_omission: 0,
+        module_entries_skipped_at_settle: 0,
+        module_history_skips_at_omission: 0,
+        module_history_skips_at_settle: 0,
+        module_refused_at_omission: false,
+        module_refused_at_settle: false,
+        module_lowered_at_omission: false,
+        module_lowered_at_settle: false,
+    };
+    let rendered = serde_json::to_value(vec![note]).expect("notes serialize");
+
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("checker-pin-omission");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("notes.json");
+    fs::write(&path, serde_json::to_vec(&rendered).unwrap()).unwrap();
+
+    // The driver builds the checker's own fixtures, injects the
+    // Rust-rendered notes (or a mutation of them), and runs the real
+    // consumer lane in both document lanes.
+    let driver = r#"
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("checker", "scripts/check-capture-evidence.py")
+checker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(checker)
+rendered = json.load(open(sys.argv[1]))
+mode = sys.argv[2]
+def metrics_document():
+    evidence = checker.evidence_fixture(checker.LEGACY_SURFACES)
+    evidence.update(table_entries=68, slots=68, active_slots=68, attached_probes=136)
+    return checker.document_fixture(
+        evidence, schema=checker.METRICS_SCHEMA, mode="metrics", privacy="aggregate-only")
+def profile_document():
+    evidence = checker.evidence_fixture(checker.LEGACY_SURFACES)
+    evidence.update(table_entries=68, slots=68, active_slots=68, attached_probes=136)
+    return checker.document_fixture(evidence)
+notes = [dict(entry) for entry in rendered]
+if mode == "broken-kind":
+    notes[0]["kind"] = "settled"
+elif mode == "broken-window":
+    notes[0]["duration_ns"] = 99
+elif mode == "broken-moved":
+    notes[0]["module_entries_skipped_at_settle"] = 1
+elif mode == "broken-empty":
+    notes = []
+elif mode == "broken-null":
+    notes = None
+elif mode != "sized" and mode != "absent":
+    raise AssertionError(f"unknown driver mode: {mode}")
+for lane in ("metrics", "profile"):
+    document = metrics_document() if lane == "metrics" else profile_document()
+    if mode != "absent":
+        document["evidence"]["pin_omission_notes"] = notes
+    if lane == "metrics":
+        checker.exact_metrics_schema(document)
+    else:
+        checker.exact_profile_v3_selection(document)
+print("accepted")
+"#;
+    for mode in ["sized", "absent"] {
+        let accepted = Command::new("python3")
+            .args(["-c", driver])
+            .arg(&path)
+            .arg(mode)
+            .output()
+            .expect("running python3");
+        assert!(
+            accepted.status.success(),
+            "the checker refused a real rendered {mode} document:\n{}\n{}",
+            String::from_utf8_lossy(&accepted.stdout),
+            String::from_utf8_lossy(&accepted.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&accepted.stdout).contains("accepted"),
+            "the {mode} driver run printed no acceptance marker",
+        );
+    }
+    for mode in [
+        "broken-kind",
+        "broken-window",
+        "broken-moved",
+        "broken-empty",
+        "broken-null",
+    ] {
+        let refused = Command::new("python3")
+            .args(["-c", driver])
+            .arg(&path)
+            .arg(mode)
+            .output()
+            .expect("running python3");
+        assert!(
+            !refused.status.success(),
+            "the checker accepted a {mode} pin_omission_notes object",
         );
     }
 }

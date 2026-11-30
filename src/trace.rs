@@ -1445,6 +1445,7 @@ mod tests {
             aliased: vec![],
             skipped: vec![],
             discovery_retry_classes: BTreeMap::new(),
+            pin_omission_notes: vec![],
             semantic_unverified_slots: 0,
             in_flight_at_end: 0,
             surfaces: vec![],

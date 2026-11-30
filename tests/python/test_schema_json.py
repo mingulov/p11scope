@@ -1091,8 +1091,8 @@ class SchemaOracleAgreement(unittest.TestCase):
         universe: base keys + profile-only keys + run-only child flag +
         the optional additive envelopes (counter, selection, excludes,
         forwarding, module misses, legacy, short-lived splits, deep-scan
-        selection, retry breakdown) and the two additive annotations
-        (refused pause, snapshot failure)."""
+        selection, retry breakdown, settled pin omissions) and the two
+        additive annotations (refused pause, snapshot failure)."""
         wanted = (
             set(CHECKER["BASE_EVIDENCE_KEYS"])
             | set(CHECKER["PROFILE_V3_FIELDS"])
@@ -1102,9 +1102,23 @@ class SchemaOracleAgreement(unittest.TestCase):
                "gap_exe_hints", "target_exec_hints", "gap_exit_mappings",
                "unmatched_forwarding", "unmatched_modules",
                "pause_refused", "snapshot_failure",
-               "deep_scan_selection", "discovery_retry_classes"}
+               "deep_scan_selection", "discovery_retry_classes",
+               "pin_omission_notes"}
         )
         self.assertEqual(set(evidence_schema()["properties"]), wanted)
+
+    def test_pin_omission_notes_schema_matches_oracle_shape(self):
+        notes = evidence_schema()["properties"]["pin_omission_notes"]
+        self.assertEqual(notes["type"], "array")
+        self.assertEqual(notes["minItems"], 1)
+        items = notes["items"]
+        self.assertEqual(
+            set(items["required"]), set(CHECKER["PIN_OMISSION_NOTE_KEYS"]))
+        self.assertEqual(
+            set(items["properties"]), set(CHECKER["PIN_OMISSION_NOTE_KEYS"]))
+        self.assertFalse(items["additionalProperties"])
+        self.assertNotIn("pin_omission_notes", evidence_schema()["required"])
+        self.assertEqual(items["properties"]["kind"], {"const": "transient_pin_omission"})
 
     def test_deep_scan_selection_shape_twins(self):
         """The additive deep-scan selection gap: closed four-count shape

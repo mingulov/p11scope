@@ -81,7 +81,17 @@ def iter_loss_gaps(document):
 
 
 def check_no_loss_gap(document):
-    """No gap may name kernel-side loss."""
+    """No gap may name kernel-side loss.
+
+    Suppression voids the verdict: gaps past the retained bound are
+    dropped unseen, so a suppressed gap is still a gap.
+    """
+    suppressed = document.get("gaps_suppressed", 0)
+    if not isinstance(suppressed, int) or suppressed > 0:
+        return False, (
+            "gap suppression active "
+            f"({suppressed!r} dropped): unseen gaps may name loss"
+        )
     hits = list(iter_loss_gaps(document))
     if hits:
         subject, reason = hits[0]

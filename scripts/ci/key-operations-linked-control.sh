@@ -94,6 +94,7 @@ is_positive_int "$FIXTURE_TIMEOUT_S" || { echo "usage: FIXTURE_TIMEOUT_S is a po
 is_positive_int "$FIXTURE_ALARM_MS" || { echo "usage: P11SCOPE_KEY_FIXTURE_TIMEOUT_MS is a positive integer" >&2; exit 2; }
 case $P11SCOPE in /*) : ;; *) P11SCOPE=$REPO/$P11SCOPE ;; esac
 mkdir -p "$OUTDIR" || die "cannot create $OUTDIR"
+: > "$OUTDIR/results.jsonl" || die "cannot truncate $OUTDIR/results.jsonl"
 
 CHECKS=$REPO/scripts/ci/key_operations_checks.py
 DRIVER=$REPO/scripts/ci/key_operations_fixture.py
@@ -792,12 +793,16 @@ if run_linked_flow "$CELLDIR" "$P11SCOPE" --pid-from-driver --capture native \
             row linked-pid 0 failed \
                 "object_observations unavailable (journal_unavailable): stale pin on a linked lane (want bootstrap_unavailable while no Joint feed exists); the named pid exec'd before the seal and PID scope pins an existing process"
             FAILURES=$((FAILURES + 1))
-        else
+        elif [ "$oo_status" = unavailable ] && [ "$oo_reason" = bootstrap_unavailable ]; then
             # The only namable pid exec'd before the seal: PID scope pins an
             # existing process, so no post-closure birth is observable there.
             # Linked lanes read bootstrap_unavailable while no Joint feed exists.
             row linked-pid 0 nonqualifying \
                 "object_observations $oo_status ($oo_reason): the named pid exec'd before the seal and PID scope pins an existing process, so a post-closure exec is unobservable (linked lanes read bootstrap_unavailable while no Joint feed exists)"
+        else
+            row linked-pid 0 failed \
+                "object_observations $oo_status/$oo_reason (linked-pid.json kept)"
+            FAILURES=$((FAILURES + 1))
         fi
     fi
 else

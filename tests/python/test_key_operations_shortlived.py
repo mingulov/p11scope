@@ -307,6 +307,14 @@ class ShortlivedScriptTests(unittest.TestCase):
         self.assertIn("observer exit 124",
                       rows["shortlived-shaped"]["detail"])
 
+    def test_rerun_truncates_results(self):
+        _, outdir, _ = self.run_script()
+        first = (outdir / "results.jsonl").read_text().splitlines()
+        self.assertGreater(len(first), 0)
+        self.run_script()
+        second = (outdir / "results.jsonl").read_text().splitlines()
+        self.assertEqual(len(second), len(first))
+
     def test_sudo_preserves_token_conf(self):
         text = SCRIPT.read_text()
         self.assertIn('SUDO="sudo -n --preserve-env=SOFTHSM2_CONF"', text)

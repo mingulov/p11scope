@@ -199,6 +199,14 @@ class SystemScriptTests(unittest.TestCase):
                     results.read_text().splitlines()]
         return proc, outdir, {row["cell"]: row for row in rows}
 
+    def test_rerun_truncates_results(self):
+        _, outdir, _ = self.run_script()
+        first = (outdir / "results.jsonl").read_text().splitlines()
+        self.assertGreater(len(first), 0)
+        self.run_script()
+        second = (outdir / "results.jsonl").read_text().splitlines()
+        self.assertEqual(len(second), len(first))
+
     def test_all_pass(self):
         proc, outdir, rows = self.run_script(
             extra_env={"FAKE_EXIT": "1", "FAKE_TEXT": "unavailable: none"})
@@ -391,6 +399,16 @@ class CheckHelperTests(unittest.TestCase):
     def test_no_loss_gap(self):
         ok, _ = checks.check_no_loss_gap(self.doc())
         self.assertTrue(ok)
+        suppressed = self.doc()
+        suppressed["gaps_suppressed"] = 3
+        ok, detail = checks.check_no_loss_gap(suppressed)
+        self.assertFalse(ok, detail)
+        self.assertIn("suppression active", detail)
+        malformed = self.doc()
+        malformed["gaps_suppressed"] = "many"
+        ok, detail = checks.check_no_loss_gap(malformed)
+        self.assertFalse(ok, detail)
+        self.assertIn("suppression active", detail)
         gap = {"subject": "discovery ring loss",
                "reason": "the ring was not serviced"}
         ok, detail = checks.check_no_loss_gap(self.doc(gaps=[gap]))

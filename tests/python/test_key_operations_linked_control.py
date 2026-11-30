@@ -45,7 +45,8 @@ def _restore_int_quit():
 FAKE_OBSERVER = """#!/usr/bin/env python3
 # Fake observer: seal line on stderr, canned doc on -o, SIGINT-stop.
 # KEYOPS_SELFTEST_SCENARIO: populated | unavailable | unavailable-empty |
-# unavailable-bootstrap | unavailable-bootstrap-gaps | diag-gaps-16 |
+# unavailable-bootstrap | unavailable-authority | partial-feed |
+# unavailable-bootstrap-gaps | diag-gaps-16 |
 # diag-gaps-unreadable | garbage-doc | accept-with-token |
 # refuse-CODE:MESSAGE | die-at-3 | exit-0-silent
 # Python (not shell): an async-launched bourne shell cannot trap SIGINT
@@ -80,6 +81,8 @@ sys.stderr.flush()
 DOCS = {"populated": ("populated", "rev 1"),
         "unavailable-empty": ("unavailable", ""),
         "unavailable-bootstrap": ("unavailable", "bootstrap_unavailable"),
+        "unavailable-authority": ("unavailable", "authority_lost"),
+        "partial-feed": ("partial", "live_joint_feed_absent"),
         "unavailable-bootstrap-gaps": ("unavailable", "bootstrap_unavailable"),
         "diag-gaps-16": ("unavailable", "journal_unavailable"),
         "diag-gaps-unreadable": ("unavailable", "journal_unavailable")}
@@ -356,6 +359,36 @@ class LinkedControlTests(unittest.TestCase):
         self.assertIn("before the seal", pid_row["detail"])
         self.assertIn("bootstrap_unavailable", pid_row["detail"])
         self.assertIn("while no Joint feed exists", pid_row["detail"])
+
+    def test_rerun_truncates_results(self):
+        _, outdir, _ = self.run_script(
+            {"linked-system": "populated", "linked-pid": "populated"})
+        first = (outdir / "results.jsonl").read_text().splitlines()
+        self.assertGreater(len(first), 0)
+        self.run_script(
+            {"linked-system": "populated", "linked-pid": "populated"})
+        second = (outdir / "results.jsonl").read_text().splitlines()
+        self.assertEqual(len(second), len(first))
+
+    def test_pid_authority_lost_is_failed_row(self):
+        proc, outdir, rows = self.run_script(
+            {"linked-system": "populated",
+             "linked-pid": "unavailable-authority"})
+        self.assertEqual(proc.returncode, 1, proc.stderr[-2000:])
+        pid_row = rows["linked-pid"]
+        self.assertEqual((pid_row["pass"], pid_row["qualification"]),
+                         (False, "failed"))
+        self.assertIn("authority_lost", pid_row["detail"])
+
+    def test_pid_partial_feed_is_failed_row(self):
+        proc, outdir, rows = self.run_script(
+            {"linked-system": "populated",
+             "linked-pid": "partial-feed"})
+        self.assertEqual(proc.returncode, 1, proc.stderr[-2000:])
+        pid_row = rows["linked-pid"]
+        self.assertEqual((pid_row["pass"], pid_row["qualification"]),
+                         (False, "failed"))
+        self.assertIn("live_joint_feed_absent", pid_row["detail"])
 
     def test_pid_populated_pass_nonzero_exit_is_failed(self):
         proc, outdir, rows = self.run_script(

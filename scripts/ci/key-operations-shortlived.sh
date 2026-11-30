@@ -141,6 +141,7 @@ is_positive_int "$N_CALLERS" || { echo "usage: N_CALLERS is a positive integer" 
 is_non_negative_int "$SLEEP_MS" || { echo "usage: SLEEP_MS is a non-negative integer" >&2; exit 2; }
 case $P11SCOPE in /*) : ;; *) P11SCOPE=$REPO/$P11SCOPE ;; esac
 mkdir -p "$OUTDIR" || die "cannot create $OUTDIR"
+: > "$OUTDIR/results.jsonl" || die "cannot truncate $OUTDIR/results.jsonl"
 
 CHECKS=$REPO/scripts/ci/key_operations_shortlived_checks.py
 SIGNER_SRC=$REPO/tests/fixtures/shortlived-sign/shortlived-sign.c

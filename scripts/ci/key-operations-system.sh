@@ -103,6 +103,7 @@ is_positive_int "$FIXTURE_TIMEOUT_S" || { echo "usage: FIXTURE_TIMEOUT_S is a po
 is_positive_int "$FIXTURE_ALARM_MS" || { echo "usage: P11SCOPE_KEY_FIXTURE_TIMEOUT_MS is a positive integer" >&2; exit 2; }
 case $P11SCOPE in /*) : ;; *) P11SCOPE=$REPO/$P11SCOPE ;; esac
 mkdir -p "$OUTDIR" || die "cannot create $OUTDIR"
+: > "$OUTDIR/results.jsonl" || die "cannot truncate $OUTDIR/results.jsonl"
 
 CHECKS=$REPO/scripts/ci/key_operations_checks.py
 DRIVER=$REPO/scripts/ci/key_operations_fixture.py

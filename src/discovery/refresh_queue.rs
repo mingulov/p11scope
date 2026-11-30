@@ -117,6 +117,58 @@ pub(crate) struct RefreshQueue {
     queue: BTreeMap<u32, RefreshRequest>,
     last_serial: u64,
     relief_allowance: u32,
+    /// Test-only event ledger: one record per queue membership
+    /// change, so test witnesses can prove service (a completion
+    /// record for the exact pid+generation) instead of inferring it
+    /// from absence. Never in release bytes; recording cannot fail.
+    #[cfg(test)]
+    refresh_ledger: Vec<RefreshLedgerEntry>,
+}
+
+/// Test-only kind of one queue membership event. Never in release bytes.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RefreshEventKind {
+    /// Fresh insert: pid was absent. Carries the intake map
+    /// occupancy (queue length before insert), so witnesses judge
+    /// capacity at intake rather than at tick bounds.
+    Admitted,
+    /// Consumed re-queue of a queued pid: fresh serial, same work.
+    Renewed,
+    /// Dropped by `complete`: the pass serviced this generation.
+    Completed,
+    /// Dropped without service, with the cause.
+    Removed,
+}
+
+/// Test-only cause of a non-service queue removal. Never in release bytes.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RefreshRemovalCause {
+    ExitReclaim,
+    OwnerClear,
+    ReliefEvict,
+}
+
+/// Test-only queue event record: one per membership change (plus
+/// nothing for idempotent retries, refusals and flag-only clears,
+/// which change nothing). Never in release bytes.
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RefreshLedgerEntry {
+    pub(crate) ordinal: usize,
+    pub(crate) pid: u32,
+    /// Current serial: the fresh serial (Admitted), the new serial
+    /// (Renewed), or the dropped serial (Completed/Removed).
+    pub(crate) serial: u64,
+    /// Renewed only: the superseded serial.
+    pub(crate) prev_serial: Option<u64>,
+    /// Admitted only: the queue length before insert (intake map
+    /// occupancy for capacity judgment).
+    pub(crate) occupancy: usize,
+    pub(crate) kind: RefreshEventKind,
+    /// Removed only: which path dropped the entry.
+    pub(crate) cause: Option<RefreshRemovalCause>,
 }
 
 impl RefreshQueue {
@@ -126,7 +178,55 @@ impl RefreshQueue {
             queue: BTreeMap::new(),
             last_serial: 0,
             relief_allowance: RELIEF_SCAN_PER_PASS,
+            #[cfg(test)]
+            refresh_ledger: Vec::new(),
         }
+    }
+
+    /// Test-only event ledger: every queue membership change in
+    /// append-only order. Never in release bytes.
+    #[cfg(test)]
+    pub(crate) fn refresh_ledger(&self) -> &[RefreshLedgerEntry] {
+        &self.refresh_ledger
+    }
+
+    #[cfg(test)]
+    fn record_refresh_event(
+        &mut self,
+        pid: u32,
+        serial: u64,
+        prev_serial: Option<u64>,
+        occupancy: usize,
+        kind: RefreshEventKind,
+        cause: Option<RefreshRemovalCause>,
+    ) {
+        let ordinal = self.refresh_ledger.len() + 1;
+        self.refresh_ledger.push(RefreshLedgerEntry {
+            ordinal,
+            pid,
+            serial,
+            prev_serial,
+            occupancy,
+            kind,
+            cause,
+        });
+    }
+
+    /// Test-only staging: injects a forged ledger entry (a record the
+    /// production paths below can never emit, e.g. a completion for
+    /// a foreign generation). Models adversarial/corrupt shapes for
+    /// witness tests; production code never calls this.
+    #[cfg(test)]
+    pub(crate) fn inject_refresh_event_for_test(
+        &mut self,
+        pid: u32,
+        serial: u64,
+        prev_serial: Option<u64>,
+        occupancy: usize,
+        kind: RefreshEventKind,
+        cause: Option<RefreshRemovalCause>,
+    ) {
+        self.record_refresh_event(pid, serial, prev_serial, occupancy, kind, cause);
     }
 
     /// A new pass restores the relief sweep.
@@ -153,6 +253,8 @@ impl RefreshQueue {
         collected_finish: bool,
     ) -> RefreshIntake {
         let existing = self.queue.get(&pid).cloned();
+        #[cfg(test)]
+        let occupancy = self.queue.len();
         if existing.is_some() && !consumed {
             return RefreshIntake::Accepted {
                 serial: existing.as_ref().map_or(0, |request| request.serial),
@@ -179,6 +281,10 @@ impl RefreshQueue {
                 .find(|view| view.pid() == pid && view.still_the_same())
                 .map(ProcessView::id)
         });
+        #[cfg(test)]
+        let prev_serial = existing.as_ref().map(|request| request.serial);
+        #[cfg(test)]
+        let renewed = existing.is_some();
         self.queue.insert(
             pid,
             RefreshRequest {
@@ -202,6 +308,26 @@ impl RefreshQueue {
                 deferred_rearm: None,
             },
         );
+        #[cfg(test)]
+        if renewed {
+            self.record_refresh_event(
+                pid,
+                serial,
+                prev_serial,
+                occupancy,
+                RefreshEventKind::Renewed,
+                None,
+            );
+        } else {
+            self.record_refresh_event(
+                pid,
+                serial,
+                None,
+                occupancy,
+                RefreshEventKind::Admitted,
+                None,
+            );
+        }
         RefreshIntake::Accepted {
             serial,
             owner,
@@ -261,7 +387,18 @@ impl RefreshQueue {
             }
         }
         if let Some(victim) = victim {
+            #[cfg(test)]
+            let victim_serial = self.queue.get(&victim).map_or(0, |request| request.serial);
             self.queue.remove(&victim);
+            #[cfg(test)]
+            self.record_refresh_event(
+                victim,
+                victim_serial,
+                None,
+                0,
+                RefreshEventKind::Removed,
+                Some(RefreshRemovalCause::ReliefEvict),
+            );
         }
         victim
     }
@@ -277,7 +414,18 @@ impl RefreshQueue {
                 && request.renewed_ns.is_some_and(|renewed| renewed < hook_ts)
         });
         if reclaims {
+            #[cfg(test)]
+            let serial = self.queue.get(&pid).map_or(0, |request| request.serial);
             self.queue.remove(&pid);
+            #[cfg(test)]
+            self.record_refresh_event(
+                pid,
+                serial,
+                None,
+                0,
+                RefreshEventKind::Removed,
+                Some(RefreshRemovalCause::ExitReclaim),
+            );
         }
         reclaims
     }
@@ -290,7 +438,18 @@ impl RefreshQueue {
             .get(&pid)
             .is_some_and(|request| request.owner == Some(view))
         {
+            #[cfg(test)]
+            let serial = self.queue.get(&pid).map_or(0, |request| request.serial);
             self.queue.remove(&pid);
+            #[cfg(test)]
+            self.record_refresh_event(
+                pid,
+                serial,
+                None,
+                0,
+                RefreshEventKind::Removed,
+                Some(RefreshRemovalCause::OwnerClear),
+            );
         }
     }
 
@@ -317,9 +476,20 @@ impl RefreshQueue {
     /// snapshot and that did not fail leave the queue; re-queued
     /// (renewed serial) and failed entries stay.
     pub(crate) fn complete(&mut self, serviced: &BTreeMap<u32, u64>, failed: &BTreeSet<u32>) {
+        #[cfg(test)]
+        let mut completed = Vec::new();
         self.queue.retain(|pid, request| {
-            failed.contains(pid) || serviced.get(pid) != Some(&request.serial)
+            let keep = failed.contains(pid) || serviced.get(pid) != Some(&request.serial);
+            #[cfg(test)]
+            if !keep {
+                completed.push((*pid, request.serial));
+            }
+            keep
         });
+        #[cfg(test)]
+        for (pid, serial) in completed {
+            self.record_refresh_event(pid, serial, None, 0, RefreshEventKind::Completed, None);
+        }
     }
 
     pub(crate) fn get(&self, pid: &u32) -> Option<&RefreshRequest> {
@@ -360,13 +530,16 @@ impl RefreshQueue {
         self.queue.clone()
     }
 
-    /// Test-only staging: drops one entry unconditionally.
+    /// Test-only staging: drops one entry unconditionally and
+    /// records nothing, modelling an unrecorded disappearance. Latch
+    /// witnesses must treat such a removal as unserviced.
     #[cfg(test)]
     pub(crate) fn remove_for_test(&mut self, pid: &u32) {
         self.queue.remove(pid);
     }
 
-    /// Test-only staging: empties the queue unconditionally.
+    /// Test-only staging: empties the queue unconditionally and
+    /// records nothing (see `remove_for_test`).
     #[cfg(test)]
     pub(crate) fn clear_for_test(&mut self) {
         self.queue.clear();

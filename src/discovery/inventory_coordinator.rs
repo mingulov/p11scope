@@ -21880,6 +21880,198 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn refused_rematch_files_a_per_pid_gap_for_the_demoted_member() {
+        use crate::discovery::inventory_attach_set::tests as fx;
+        // Fix3 (sm1 smoke B miss, pid 254): a maps-matched member whose
+        // next pass refuses the rematch (member loss, e.g. the overlay
+        // witness unavailable for its range) is demoted to uncertain —
+        // and that demotion must file a per-pid maps gap naming the
+        // loss, never go silent. Members the sweep already gapped keep
+        // exactly their sweep gap (no double). Treating the demotion
+        // as self-explanatory turns every gap assertion below RED.
+        let dir = tempfile::tempdir().unwrap();
+        let a = fx::provider(&dir, "a.so", "provider-a");
+        let pins = fx::pass_pins(&[(&a, "sha-a")]);
+        let modules = [fx::module(&pins, &a, &fx::offsets(3))];
+        let mut coordinator = coordinator();
+        let policy = crate::plan::AdmissionPolicy::Inventory(coordinator.attach_set.budget());
+        let plan = fx::lower_named(&modules, &pins, policy);
+        let absorbed = coordinator.attach_set.absorb(&plan, &pins);
+        let verdicts = absorbed.verdicts;
+        let pid = std::process::id();
+        let caller = coordinator
+            .adapter
+            .admit(pid, ImageAuthority::ScanPinned, 50)
+            .unwrap();
+        // A second live process, admitted but never mapped: refused the
+        // same way in pass 2, it must get the same per-pid gap.
+        let mut sleeper = std::process::Command::new("sleep")
+            .arg("30")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("sleep spawns");
+        let pid_never_mapped = sleeper.id();
+        let caller_never_mapped = coordinator
+            .adapter
+            .admit(pid_never_mapped, ImageAuthority::ScanPinned, 50)
+            .unwrap();
+        let generation = Some(crate::inspect_system::MemberGeneration {
+            start_time: crate::process::process_start_time(pid).ok(),
+            exe: crate::discovery::caller_registry::read_exe_identity(pid),
+        });
+        // Pass 1: maps-matched (the smoke run's passes 0-1 for pid 254).
+        let mut first = capture_catalog(&pins, &[&a], pid, generation.clone());
+        first.processes[0].status = crate::inspect_system::MemberStatus::MapsMatched;
+        first.objects[0].observations[0].evidence =
+            crate::inspect_system::ObservationEvidence::MapsMatch;
+        coordinator.project_catalog(&first, &verdicts, 60);
+        coordinator.registry.publish();
+        let edge = coordinator
+            .registry
+            .edges()
+            .find(|edge| edge.caller == caller)
+            .expect("pass 1 maps the edge");
+        assert_eq!(edge.mapping, MappingState::Mapped);
+        assert_eq!(
+            edge.mapping_evidence,
+            crate::discovery::caller_registry::MappingEvidence::MapsMatch,
+            "the pass-1 edge is maps-matched like pid 254's"
+        );
+        // Pass 2: the rematch is refused (witness unavailable) with no
+        // sweep-filed per-pid gap — the smoke run's pass 2. A second
+        // admitted-but-never-mapped pid is refused the same way: the
+        // class is "loss without a per-pid record", not the demotion.
+        let loss = "overlay_kernel_unavailable: the range 7f000000-7f001000 needs the kernel proof (overlayfs or an unproven filesystem) and no kernel proof covered it";
+        let mut second = capture_catalog(&pins, &[&a], pid, generation);
+        second.processes[0].status = crate::inspect_system::MemberStatus::NotSelected {
+            loss: Some(loss.into()),
+        };
+        second.processes.push(crate::inspect_system::ProcessRecord {
+            pid: pid_never_mapped,
+            status: crate::inspect_system::MemberStatus::NotSelected {
+                loss: Some(loss.into()),
+            },
+            work_disposition: crate::inspect_system::MemberWorkDisposition::NoBudgetStop,
+            own_work: 0,
+            objects: Vec::new(),
+            generation: None,
+            complete_scan: None,
+            application: crate::inspect_identity::InspectApplicationResult::Unknown(
+                crate::inspect_identity::InspectIdentityUnknown::NotExamined,
+            ),
+            hints_examined: false,
+        });
+        assert!(
+            second.skipped.is_empty(),
+            "the sweep filed no per-pid gap (the 254 shape)"
+        );
+        coordinator.project_catalog(&second, &verdicts, 65);
+        coordinator.registry.publish();
+        let edge = coordinator
+            .registry
+            .edges()
+            .find(|edge| edge.caller == caller)
+            .expect("the refused edge is kept");
+        assert_eq!(
+            edge.mapping,
+            MappingState::Uncertain,
+            "a refused rematch demotes the edge"
+        );
+        for (pid, caller) in [(pid, caller), (pid_never_mapped, caller_never_mapped)] {
+            let gaps: Vec<_> = coordinator
+                .registry
+                .gaps()
+                .iter()
+                .filter(|gap| gap.pid == Some(pid) && gap.subject == "maps attribution")
+                .collect();
+            assert_eq!(
+                gaps.len(),
+                1,
+                "exactly one per-pid gap for pid {pid}: {:?}",
+                coordinator.registry.gaps()
+            );
+            assert!(
+                gaps[0].reason.contains("overlay_kernel_unavailable"),
+                "the gap names the refusing loss: {:?}",
+                gaps[0].reason
+            );
+            assert_eq!(
+                gaps[0].caller,
+                Some(caller),
+                "the gap binds the refused caller"
+            );
+        }
+        let _ = sleeper.kill();
+        let _ = sleeper.wait();
+    }
+
+    #[test]
+    fn refused_rematch_never_doubles_a_sweep_filed_gap() {
+        use crate::discovery::inventory_attach_set::tests as fx;
+        // Guard: when the sweep already filed the per-pid gap, the
+        // demotion path must not file a second one. Dropping the
+        // already-gapped check turns the count below RED.
+        let dir = tempfile::tempdir().unwrap();
+        let a = fx::provider(&dir, "a.so", "provider-a");
+        let pins = fx::pass_pins(&[(&a, "sha-a")]);
+        let modules = [fx::module(&pins, &a, &fx::offsets(3))];
+        let mut coordinator = coordinator();
+        let policy = crate::plan::AdmissionPolicy::Inventory(coordinator.attach_set.budget());
+        let plan = fx::lower_named(&modules, &pins, policy);
+        let absorbed = coordinator.attach_set.absorb(&plan, &pins);
+        let verdicts = absorbed.verdicts;
+        let pid = std::process::id();
+        let caller = coordinator
+            .adapter
+            .admit(pid, ImageAuthority::ScanPinned, 50)
+            .unwrap();
+        let generation = Some(crate::inspect_system::MemberGeneration {
+            start_time: crate::process::process_start_time(pid).ok(),
+            exe: crate::discovery::caller_registry::read_exe_identity(pid),
+        });
+        let mut first = capture_catalog(&pins, &[&a], pid, generation.clone());
+        first.processes[0].status = crate::inspect_system::MemberStatus::MapsMatched;
+        first.objects[0].observations[0].evidence =
+            crate::inspect_system::ObservationEvidence::MapsMatch;
+        coordinator.project_catalog(&first, &verdicts, 60);
+        coordinator.registry.publish();
+        let loss = "overlay_kernel_unavailable: the range 7f000000-7f001000 needs the kernel proof (overlayfs or an unproven filesystem) and no kernel proof covered it";
+        let mut second = capture_catalog(&pins, &[&a], pid, generation);
+        second.processes[0].status = crate::inspect_system::MemberStatus::NotSelected {
+            loss: Some(loss.into()),
+        };
+        second.skipped.push(crate::inspect_system::PidGap {
+            pid: Some(pid),
+            subject: "maps attribution".into(),
+            reason: "maps 1 shared object no deep scan examined this pass; it may be an undiscovered provider"
+                .into(),
+            generic: false,
+        });
+        coordinator.project_catalog(&second, &verdicts, 65);
+        coordinator.registry.publish();
+        let edge = coordinator
+            .registry
+            .edges()
+            .find(|edge| edge.caller == caller)
+            .expect("the refused edge is kept");
+        assert_eq!(edge.mapping, MappingState::Uncertain);
+        let gaps: Vec<_> = coordinator
+            .registry
+            .gaps()
+            .iter()
+            .filter(|gap| gap.pid == Some(pid) && gap.subject == "maps attribution")
+            .collect();
+        assert_eq!(
+            gaps.len(),
+            1,
+            "the sweep gap stands alone, no double: {:?}",
+            coordinator.registry.gaps()
+        );
+    }
+
+    #[test]
     fn complete_rescan_still_ends_a_gone_edge() {
         use crate::discovery::inventory_attach_set::tests as fx;
         // Healthy twin: a genuinely complete rescan that no longer

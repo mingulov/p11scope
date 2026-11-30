@@ -9763,6 +9763,76 @@ int main(int argc, char **argv) {
             );
         }
 
+        /// A pass whose sweep refused joins (losses counted) but left
+        /// nothing unexamined must still file a capped-loss coverage
+        /// record: otherwise an earlier pass's "attribution complete"
+        /// note stands stale and false (run75: one complete claim over
+        /// two uncertain callers; sm1-254: same shape). Silence here
+        /// turns every assertion below RED.
+        #[test]
+        fn losses_only_pass_files_a_capped_loss_gap() {
+            let mut collection = over_cap(&[]);
+            let bound = bind_collection(&mut collection);
+            assert!(collection.cap_hit, "the fixture is over the cap");
+            let mut attribution = crate::discovery::sweep_attribution::SweepAttribution::default();
+            attribution.losses.insert(
+                crate::discovery::sweep_attribution::AttributionLoss::OverlayKernelUnavailable,
+                1,
+            );
+            attribution.member_losses.insert(
+                254,
+                (
+                    crate::discovery::sweep_attribution::AttributionLoss::OverlayKernelUnavailable,
+                    "the range 7f000000-7f001000 needs the kernel proof (overlayfs or an unproven filesystem) and no kernel proof covered it".into(),
+                ),
+            );
+            assert!(
+                attribution.unexamined.is_empty(),
+                "keys examined, join refused: the 254 shape"
+            );
+            let attributed = Attributed {
+                attribution,
+                refused: Vec::new(),
+                changed: Vec::new(),
+            };
+            let catalog = assemble(
+                collection,
+                bound,
+                Some(attributed),
+                AdmissionPolicy::detailed(),
+                crate::plan::AdmissionScope::Shared,
+            );
+            let capped: Vec<_> = catalog
+                .skipped
+                .iter()
+                .filter(|gap| gap.subject == "discovery capped")
+                .collect();
+            assert_eq!(
+                capped.len(),
+                1,
+                "a losses-only pass files exactly one capped record: {:?}",
+                catalog.skipped
+            );
+            assert!(
+                !capped[0].reason.starts_with("attribution complete"),
+                "the record reads loss, never complete: {:?}",
+                capped[0].reason
+            );
+            assert!(
+                capped[0].reason.contains("overlay_kernel_unavailable"),
+                "the record names the refusing loss: {:?}",
+                capped[0].reason
+            );
+            assert!(
+                !catalog
+                    .notes
+                    .iter()
+                    .any(|note| note.reason.starts_with("attribution complete")),
+                "no completeness claim over refused joins: {:?}",
+                catalog.notes
+            );
+        }
+
         /// Scripted shard IO over the sweep snapshots: every pid's
         /// confirmation re-read shows the same mappings, and every
         /// map_files read answers the fixture identity.

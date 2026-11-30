@@ -12809,9 +12809,7 @@ fn capture_trace(
                                 &mut terminal,
                             );
                             Ok(TerminalDiscoveryOutcome {
-                                plan_changed,
-                                plan: context.0.plan(),
-                                fatal,
+                                plan_changed, plan: context.0.plan(), fatal,
                             })
                         },
                         |context, consumers| {

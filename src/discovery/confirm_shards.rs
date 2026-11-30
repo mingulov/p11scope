@@ -1629,6 +1629,11 @@ where
             continue;
         }
         if policy.retained == 0 {
+            // Split the witness pair for the immediate call; either half
+            // missing means pure-userspace there.
+            let w = witness
+                .as_mut()
+                .map(|(pins, runner)| (index, *pins, &mut **runner as &mut dyn SweepWitness));
             immediate_one(
                 &mut out,
                 position,
@@ -1641,6 +1646,10 @@ where
                 &immediate,
                 make_io,
                 hook.as_deref_mut(),
+                w,
+                window_start,
+                window_denominator,
+                &mut refused_counter,
             );
             position += 1;
             continue;
@@ -1678,6 +1687,9 @@ where
         }
         if prepared.is_empty() {
             // An oversized single caller is a one-PID immediate segment.
+            let w = witness
+                .as_mut()
+                .map(|(pins, runner)| (index, *pins, &mut **runner as &mut dyn SweepWitness));
             immediate_one(
                 &mut out,
                 position,
@@ -1690,6 +1702,10 @@ where
                 &immediate,
                 make_io,
                 hook.as_deref_mut(),
+                w,
+                window_start,
+                window_denominator,
+                &mut refused_counter,
             );
             position += 1;
             continue;
@@ -1916,7 +1932,11 @@ fn immediate_one<Io: ShardableIo, F: Fn() -> Io>(
     budget: &mut CaptureWorkBudget,
     resources: &IoResources,
     make_io: &F,
-    hook: Option<&mut (dyn SegmentProof + '_)>,
+    mut hook: Option<&mut (dyn SegmentProof + '_)>,
+    witness: Option<(&KnownKeyIndex, &PinnedObjects, &mut dyn SweepWitness)>,
+    window_start: u64,
+    window_denominator: usize,
+    refused_counter: &mut usize,
 ) {
     let (pid, entries) = &sweep[position];
     // Ordered collection admission, like the segment path: a stop files
@@ -1971,16 +1991,40 @@ fn immediate_one<Io: ShardableIo, F: Fn() -> Io>(
         );
         return;
     }
+    // Witness-capable immediate: with a hook and a witness available,
+    // Confirm preparations prove through them exactly like the segment
+    // path, so a census-failure fallback still proves overlay ranges
+    // instead of refusing them all (run17). Pure-userspace keeps
+    // today's direct reads, byte-identical.
+    let witness_proving = hook.is_some() && witness.is_some();
     match &mut prepared.state {
         PreparedState::Idle { io, ranges } => {
             prepared.mapped = read_ranges_reserved(io, *pid, ranges, Some(resources))
         }
-        PreparedState::Confirm { io, plan } => {
+        PreparedState::Confirm { io, plan } if !witness_proving => {
             prepared.mapped = read_ranges_reserved(io, *pid, &plan.ranges, Some(resources))
         }
         _ => {}
     }
     let (confirmation, mapped) = match prepared.state {
+        PreparedState::Confirm { mut io, plan } if witness_proving => {
+            let hook = hook.as_deref_mut().expect("witness_proving implies hook");
+            (
+                Some(prove_and_finish_prepared_with_witness(
+                    &mut io,
+                    *pid,
+                    plan,
+                    hook,
+                    resources,
+                    budget,
+                    witness,
+                    window_start,
+                    window_denominator,
+                    refused_counter,
+                )),
+                MappedIdentities::new(),
+            )
+        }
         PreparedState::Confirm { io, plan } => (
             Some(finish_confirmation(
                 &io,
@@ -1999,12 +2043,23 @@ fn immediate_one<Io: ShardableIo, F: Fn() -> Io>(
             // retained pin, prove through the shared hook (counting the
             // attempt on the borrowed pidfd), and finish. Pure-userspace
             // (`None`) keeps the direct confirmation below, byte-identical.
+            // A witness, when plumbed, proves refused overlay keys exactly
+            // like the segment path; without one this is the plain call.
             let confirmation = match hook {
                 Some(hook) => {
                     let mut io = make_io();
                     match prepare_confirmation(&mut io, *pid, prove, budget, Some(resources)) {
-                        Ok(prepared) => prove_and_finish_prepared(
-                            &mut io, *pid, prepared, hook, resources, budget,
+                        Ok(prepared) => prove_and_finish_prepared_with_witness(
+                            &mut io,
+                            *pid,
+                            prepared,
+                            hook,
+                            resources,
+                            budget,
+                            witness,
+                            window_start,
+                            window_denominator,
+                            refused_counter,
                         ),
                         Err(confirmation) => confirmation,
                     }

@@ -696,8 +696,11 @@ class MatrixContract(unittest.TestCase):
         "scripts/fixtures/exec_churn.c": "build_bins hashes it in the checkout; staged as artifacts/lib-source",
     }
     # Modes that read no repository input.
-    INPUT_FREE = {("scripts/run-privileged-lib-tests.sh", "list"): "--list modes print the curation; the verdict judge ships via run",
-                  ("scripts/ci/prepare-btrfs-tmpdir.sh", "run"): "loop-mounts a btrfs image; reads no repository file"}
+    INPUT_FREE = {("scripts/ci/prepare-btrfs-tmpdir.sh", "run"): "loop-mounts a btrfs image; reads no repository file"}
+    # Modes whose inputs the whole-file closure cannot see precisely:
+    # the list modes read exactly the verdict judge (verified by the
+    # refusal probes, which remove it and watch the preflight refuse).
+    MODE_PRECISE = {("scripts/run-privileged-lib-tests.sh", "list"): {"scripts/privileged_verdict.py"}}
     # Every runner's modes, enumerated independently of the declaration.
     MODES = {
         "scripts/qualify-public-cli.sh": {"run"},
@@ -785,6 +788,8 @@ class MatrixContract(unittest.TestCase):
                     # mode also not the host-only files; a named mode nothing.
                     if (runner, mode) in self.INPUT_FREE:
                         expected = set()
+                    elif (runner, mode) in self.MODE_PRECISE:
+                        expected = set(self.MODE_PRECISE[(runner, mode)])
                     elif mode == "self-test":
                         expected = self.closure(runner, self_test=True) | {
                             name for (owner, name) in self.SELF_TEST_OBSERVED if owner == runner} | canary(runner)

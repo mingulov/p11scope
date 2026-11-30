@@ -124,11 +124,11 @@ RUNNERS = {
         "run": (STAGE, _NATIVE),
         "self-test": (CHECKOUT, _NATIVE + ("tests/python/test_inventory_capacity_oracle.py", _STRICT))},
     # run: the campaign, judged by the verdict module; list:
-    # --list/--list-integration print the curation and run no helper
-    # besides that same judge (staged via run).
+    # --list/--list-integration print the curation, judged by that
+    # same module and nothing else.
     "scripts/run-privileged-lib-tests.sh": {
         "run": (STAGE, _LIB),
-        "list": (STAGE, ())},
+        "list": (STAGE, ("scripts/privileged_verdict.py",))},
     "scripts/ci/build-counter-fixtures.sh": {"run": (STAGE, _COUNTER)},
     "scripts/ci/build-wrap-fixtures.sh": {"run": (STAGE, _WRAP)},
     "scripts/ci/prepare-btrfs-tmpdir.sh": {"run": (STAGE, ())},

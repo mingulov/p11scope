@@ -4232,16 +4232,6 @@ enum Mutation {
         /// `terminal_phase` captured at stage time (see `RecordGap`).
         terminal: bool,
     },
-    RecordAggregatedInfoLane {
-        /// One receipt's degraded-INFO-lane report: the permanent
-        /// startup cause (first one wins) and that receipt's newly
-        /// downgraded endpoints, merged into the one lane-wide
-        /// INFO-lane row at apply time, never one row per receipt.
-        cause: String,
-        downgraded: u64,
-        /// `terminal_phase` captured at stage time (see `RecordGap`).
-        terminal: bool,
-    },
 }
 
 /// A publication is applied but its original frame has not finished. This
@@ -4390,30 +4380,6 @@ struct ExhaustionAggregate {
 /// The exhaustion aggregate's subject: the only gap row this
 /// condition ever retains.
 const HOLDER_SCAN_POOL_EXHAUSTED_SUBJECT: &str = "holder scan pool exhausted";
-
-/// The one lane-wide degraded-INFO-lane aggregate: the first
-/// startup cause with the run-total downgraded endpoints and the
-/// retained row's index once it lands. The lane fails once, but
-/// every receipt re-reports its newly downgraded endpoints, so
-/// stagings sum into this row instead of one row per receipt
-/// count. Bounded by construction (a single condition).
-struct InfoLaneAggregate {
-    cause: String,
-    downgraded: u64,
-    gap_index: Option<usize>,
-}
-
-/// The INFO-lane aggregate's subject: the only gap row this
-/// condition ever retains.
-const INFO_LANE_UNAVAILABLE_SUBJECT: &str = "provider info";
-
-/// Format the INFO-lane aggregate reason: the permanent startup
-/// cause with the exact run-total downgraded endpoints.
-fn aggregated_info_lane_reason(cause: &str, downgraded: u64) -> String {
-    format!(
-        "provider info unavailable: {cause}; {downgraded} info endpoint(s) kept usage entries only"
-    )
-}
 
 /// One aggregated per-module demoted-placement marker: the placement
 /// count with the retained row's index once it lands. Keyed by
@@ -4574,12 +4540,6 @@ pub(crate) struct CallerRegistry {
     /// The exhaustion aggregate already counted as suppressed: a
     /// suppressed aggregate counts once, not once per merged staging.
     suppressed_exhaustion: bool,
-    /// The one lane-wide degraded-INFO-lane aggregate, if any
-    /// staging filed it yet.
-    info_lane_aggregate: Option<InfoLaneAggregate>,
-    /// The INFO-lane aggregate already counted as suppressed: a
-    /// suppressed aggregate counts once, not once per merged staging.
-    suppressed_info_lane: bool,
     /// Aggregated demoted-placement markers by (module, subject):
     /// repeated placements sum into one counted row instead of one
     /// row per caller. Bounded by distinct (module, subject) pairs
@@ -4992,8 +4952,6 @@ impl CallerRegistry {
             terminal_aggregate_retained: 0,
             exhaustion_aggregate: None,
             suppressed_exhaustion: false,
-            info_lane_aggregate: None,
-            suppressed_info_lane: false,
             demoted_placed_aggregates: BTreeMap::new(),
             suppressed_demoted_placed: BTreeSet::new(),
             terminal_phase: false,
@@ -6632,22 +6590,6 @@ impl CallerRegistry {
         });
     }
 
-    /// Stage one receipt's degraded-INFO-lane report for the
-    /// lane-wide INFO-lane aggregate: receipts sharing the
-    /// condition merge into one counted row at apply time, never
-    /// one row per receipt count. The row keeps repeats 1
-    /// (consumers multiply count by repeats, so a summed row must
-    /// not count stagings there); the first startup cause and the
-    /// run-total downgraded endpoints ride the reason.
-    pub(crate) fn record_aggregated_info_lane(&mut self, cause: String, downgraded: u64) {
-        let terminal = self.terminal_phase;
-        self.staged.push(Mutation::RecordAggregatedInfoLane {
-            cause,
-            downgraded,
-            terminal,
-        });
-    }
-
     /// Enter the terminal/stop-time phase: gaps staged from now on
     /// carry the terminal flag and may use the [`TERMINAL_GAP_RESERVE`]
     /// headroom above the bound. Idempotent; the lane enters it when
@@ -6737,8 +6679,7 @@ impl CallerRegistry {
                     | Mutation::RecordNote { .. }
                     | Mutation::ClassifyGap { .. }
                     | Mutation::RecordAggregatedUnrouted { .. }
-                    | Mutation::RecordAggregatedExhaustion { .. }
-                    | Mutation::RecordAggregatedInfoLane { .. } => false,
+                    | Mutation::RecordAggregatedExhaustion { .. } => false,
                 }
             })
             .count()
@@ -7439,81 +7380,6 @@ impl CallerRegistry {
         }
     }
 
-    /// Merge one receipt's degraded-INFO-lane report into the one
-    /// lane-wide row: the first startup cause wins, downgraded
-    /// endpoints sum. A suppressed aggregate counts once, never
-    /// once per merged staging.
-    fn push_aggregated_info_lane(&mut self, cause: String, downgraded: u64, terminal: bool) {
-        let subject = String::from(INFO_LANE_UNAVAILABLE_SUBJECT);
-        let (reason, retained_index) = {
-            let aggregate = self.info_lane_aggregate.get_or_insert(InfoLaneAggregate {
-                cause,
-                downgraded: 0,
-                gap_index: None,
-            });
-            aggregate.downgraded = aggregate.downgraded.saturating_add(downgraded);
-            let reason = aggregated_info_lane_reason(&aggregate.cause, aggregate.downgraded);
-            (reason, aggregate.gap_index)
-        };
-        // A retained row rewrites in place (the dedupe key follows
-        // the new reason); repeats stays 1.
-        if let Some(index) = retained_index
-            && let Some(retained) = self.gaps.get_mut(index)
-            && retained.subject == subject
-        {
-            let old = std::mem::replace(&mut retained.reason, reason.clone());
-            self.gap_index.remove(&RegistryGap {
-                caller: None,
-                module: None,
-                pid: None,
-                subject: subject.clone(),
-                reason: old,
-                budget: None,
-                units: None,
-            });
-            self.gap_index.insert(
-                RegistryGap {
-                    caller: None,
-                    module: None,
-                    pid: None,
-                    subject,
-                    reason,
-                    budget: None,
-                    units: None,
-                },
-                index,
-            );
-            return;
-        }
-        // First landing (or a lost index): retain one row through
-        // the budgeted path. An aggregate suppressed once stays
-        // suppressed without recounting per merged staging.
-        if self.suppressed_info_lane {
-            return;
-        }
-        let gap = RegistryGap {
-            caller: None,
-            module: None,
-            pid: None,
-            subject,
-            reason,
-            budget: None,
-            units: None,
-        };
-        let before = self.gaps.len();
-        self.push_gap_as(gap.clone(), terminal, false);
-        if let Some(&index) = self.gap_index.get(&gap) {
-            if let Some(aggregate) = self.info_lane_aggregate.as_mut() {
-                aggregate.gap_index = Some(index);
-            }
-            debug_assert!(self.gaps.len() == before + 1 || self.gap_repeats[index] > 1);
-        } else {
-            // `push_gap` counted this distinct suppression; later
-            // merges of the same aggregate return early above.
-            self.suppressed_info_lane = true;
-        }
-    }
-
     fn apply(
         &mut self,
         mutation: Mutation,
@@ -7911,11 +7777,6 @@ impl CallerRegistry {
                 limit,
                 terminal,
             } => self.push_aggregated_exhaustion(deferrals, max_attempted, limit, terminal),
-            Mutation::RecordAggregatedInfoLane {
-                cause,
-                downgraded,
-                terminal,
-            } => self.push_aggregated_info_lane(cause, downgraded, terminal),
             Mutation::RecordKeyedGap {
                 key,
                 caller,
@@ -12519,69 +12380,6 @@ pub(crate) mod tests {
         });
         registry.publish();
         assert_eq!(registry.gaps().len(), 1, "{:?}", registry.gaps());
-        assert_eq!(registry.gaps_suppressed(), 1);
-    }
-
-    #[test]
-    fn info_lane_filings_aggregate_into_one_counted_row() {
-        // Distinct per-receipt downgrade counts merge into the one
-        // lane-wide INFO-lane row: the first startup cause wins,
-        // the endpoints sum, and repeats stays 1 (consumers
-        // multiply count by repeats).
-        let mut registry = registry();
-        registry.record_aggregated_info_lane("program p11_info_return refused".into(), 2);
-        registry.publish();
-        registry.record_aggregated_info_lane("program p11_info_return refused".into(), 3);
-        registry.publish();
-        registry.record_aggregated_info_lane("a later cause must not win".into(), 1);
-        registry.publish();
-        assert_eq!(registry.gaps().len(), 1, "{:?}", registry.gaps());
-        let gap = &registry.gaps()[0];
-        assert_eq!(gap.subject, "provider info");
-        assert!(
-            gap.reason.contains("p11_info_return refused"),
-            "first cause wins: {}",
-            gap.reason
-        );
-        assert!(
-            !gap.reason.contains("must not win"),
-            "later cause ignored: {}",
-            gap.reason
-        );
-        assert!(
-            gap.reason.contains("6 info endpoint(s)"),
-            "summed downgrades: {}",
-            gap.reason
-        );
-        assert_eq!(registry.gap_repeats(), &[1]);
-        assert_eq!(registry.gaps_suppressed(), 0);
-    }
-
-    #[test]
-    fn info_lane_suppressed_aggregate_counts_once() {
-        // Under a one-entry gap cap filled by an unrelated gap,
-        // every INFO-lane filing suppresses — but the condition
-        // counts one suppression, never one per merged staging.
-        let mut registry =
-            CallerRegistry::new(RegistryLimits::new(64, 64, 64, 1, 1 << 20, 64).unwrap());
-        registry.record_gap(RegistryGap {
-            caller: None,
-            module: None,
-            pid: None,
-            subject: "unrelated".into(),
-            reason: "the gap that fills the cap".into(),
-            budget: None,
-            units: None,
-        });
-        registry.publish();
-        registry.record_aggregated_info_lane("program p11_info_return refused".into(), 2);
-        registry.publish();
-        registry.record_aggregated_info_lane("program p11_info_return refused".into(), 3);
-        registry.publish();
-        registry.record_aggregated_info_lane("program p11_info_return refused".into(), 1);
-        registry.publish();
-        assert_eq!(registry.gaps().len(), 1, "{:?}", registry.gaps());
-        assert_eq!(registry.gaps()[0].subject, "unrelated");
         assert_eq!(registry.gaps_suppressed(), 1);
     }
 

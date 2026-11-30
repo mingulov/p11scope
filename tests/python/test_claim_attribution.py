@@ -100,9 +100,17 @@ class ClaimAttribution(unittest.TestCase):
         data = self._mutated_table(mutate)
         self._fails_with(data, "duplicated unit")
 
+    # Fixture SHAs must be fetched by every clone that runs this suite:
+    # unpushed lane branches resolve locally but read as "unknown commit"
+    # in CI. Both pins below ride pushed branches (the v0.7.2 candidate
+    # line and a preserved lane branch); neither is an ancestor of TIP.
+    OFFLINE_SHA = "49fc2a810c7faf0a37d477f60ad12e659508f353"
+    LANE_SHA = "9cc5662b071e"
+    LANE_TWIN = "eff962346e6a0959885786c89697eea56e6b7eac"
+
     def test_offline_sha_fails(self):
         def mutate(rows):
-            rows[0]["commits"][0]["sha"] = "584d66f022678f8b24542d123c09d410fb8e45d9"
+            rows[0]["commits"][0]["sha"] = self.OFFLINE_SHA
             rows[0]["commits"][0]["symbols"] = ["validate_schema"]
 
         data = self._mutated_table(mutate)
@@ -110,13 +118,13 @@ class ClaimAttribution(unittest.TestCase):
 
     def test_lane_sha_fails_with_hint(self):
         def mutate(rows):
-            rows[0]["commits"][0]["sha"] = "7eca4d448"
+            rows[0]["commits"][0]["sha"] = self.LANE_SHA
 
         data = self._mutated_table(mutate)
         self._fails_with(
             data,
             "not an ancestor of tip",
-            "cite e51b568843236688834daabf1c03963ee5802b07 instead",
+            f"cite {self.LANE_TWIN} instead",
         )
 
     def test_absent_symbol_fails(self):

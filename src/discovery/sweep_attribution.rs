@@ -747,6 +747,41 @@ fn key_detail(key: ObjectKey) -> String {
     )
 }
 
+/// Whether `attribute_one` enforces the pre-work collection budget
+/// gate. The serial executor confirms inside the call, so a stop means
+/// the pid was never examined. The sharded driver confirms first and
+/// replays the finished probe after, so its replays must classify on
+/// merits: gating a replay would discard finished confirmations (and
+/// cancelled/refused causes) as budget losses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AttributeGate {
+    /// Gate before the probe runs; a stop files exactly one named
+    /// `Budget` loss and runs nothing.
+    PreWork,
+    /// Classify the probe's finished answers; never consult the hook.
+    Replay,
+}
+
+/// The stopped-before-work reason, shared by the serial gate and the
+/// sharded admission gates so one pid reads the same everywhere.
+const UNREACHED_PID_REASON: &str =
+    "the pass collection budget stopped before its mappings were examined";
+
+/// One pid the pass never reached: exactly one named `Budget` loss, no
+/// member, no unexamined keys (nothing was examined at all).
+pub(crate) fn note_unreached_pid(out: &mut SweepAttribution, pid: u32) {
+    let mut seen = BTreeSet::new();
+    out.note_loss(pid, AttributionLoss::Budget, UNREACHED_PID_REASON.into(), &mut seen);
+}
+
+/// The stopped-before-work confirmation the sharded admission gates
+/// replay: the Lost branch files the named `Budget` loss (plus honest
+/// unexamined keys from the phase-1 snapshot, which the serial gate
+/// never classifies).
+pub(crate) fn unreached_confirmation() -> Confirmation {
+    Confirmation::Lost(AttributionLoss::Budget, UNREACHED_PID_REASON.into())
+}
+
 /// Attribute every unselected, swept process to this pass's pinned
 /// objects. `sweep` is the phase-1 snapshot per pid (`unavailable` pids
 /// carry an empty one); `selected` pids were deep-scanned and are never
@@ -775,6 +810,7 @@ pub(crate) fn attribute_unselected(
             &prove,
             probe,
             budget,
+            AttributeGate::PreWork,
         );
     }
     out
@@ -784,7 +820,9 @@ pub(crate) fn attribute_unselected(
 /// only inputs beyond the pid's own phase-1 snapshot and the pass's index
 /// are the probe's answers and the budget, so the sharded confirmation
 /// (C7 A5) can run it once against a shard's recorded reads and again,
-/// in pid order, against the capture budget.
+/// in pid order, against the capture budget. The [`AttributeGate`]
+/// decides whether a collection stop short-circuits the probe (pre-work)
+/// or the probe's finished answers classify on merits (replay).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn attribute_one(
     out: &mut SweepAttribution,
@@ -796,6 +834,7 @@ pub(crate) fn attribute_one(
     prove: &BTreeSet<ObjectKey>,
     probe: &mut dyn MemberProbe,
     budget: &mut CaptureWorkBudget,
+    gate: AttributeGate,
 ) {
     if selected.contains(&pid) {
         return;
@@ -804,18 +843,15 @@ pub(crate) fn attribute_one(
         out.unavailable += 1;
         return;
     }
-    if budget.has_collection_work() && !budget.poll_collection(phase_one.len() as u64 + 1) {
-        // The pass stopped before this pid was reached: count it as a
-        // named budget loss (its phase-1 snapshot was never examined),
-        // never let it fall into the implicit examined-clean bucket a
-        // reached pid with no matches lands in.
-        let mut seen = BTreeSet::new();
-        out.note_loss(
-            pid,
-            AttributionLoss::Budget,
-            "the pass collection budget stopped before its mappings were examined".into(),
-            &mut seen,
-        );
+    if matches!(gate, AttributeGate::PreWork)
+        && budget.has_collection_work()
+        && !budget.poll_collection(phase_one.len() as u64 + 1)
+    {
+        // The pass stopped before this pid's turn: count it as a named
+        // budget loss (its phase-1 snapshot was never examined), never
+        // let it fall into the implicit examined-clean bucket a reached
+        // pid with no matches lands in.
+        note_unreached_pid(out, pid);
         return;
     }
     let mut seen = BTreeSet::new();

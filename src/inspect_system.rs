@@ -8474,15 +8474,22 @@ int main(int argc, char **argv) {
 
     mod c1b {
         use super::super::*;
+        use crate::discovery::confirm_shards::{
+            ShardableIo, attribute_unselected_with_policy,
+        };
         use crate::discovery::identity::test_fixture::{
             PATH, SHA, large_owned_object, module, view_pin,
         };
         use crate::discovery::identity::{FileIdentity, MappedFile};
+        use crate::discovery::scan::{CollectionWork, read_maps_or_refuse};
         use crate::discovery::sweep_attribution::{
-            Confirmation, ConfirmedRead, MappedIdentities, RangeProof,
+            ConfirmIo, Confirmation, ConfirmedRead, MappedIdentities, RangeProof, ReservationOwner,
+            SegmentPolicy,
         };
         use p11scope_manifest::maps::{Device, ObjectKey};
+        use std::cell::Cell;
         use std::collections::HashMap;
+        use std::sync::atomic::{AtomicU64, Ordering};
 
         const PROVIDER: ObjectKey = ObjectKey {
             device: Device { major: 8, minor: 1 },
@@ -9748,6 +9755,214 @@ int main(int argc, char **argv) {
             assert!(
                 catalog.maps_matched < 299,
                 "the cut really happened: {} matched",
+                catalog.maps_matched
+            );
+        }
+
+        /// Scripted shard IO over the sweep snapshots: every pid's
+        /// confirmation re-read shows the same mappings, and every
+        /// map_files read answers the fixture identity.
+        struct ShardIo<'s> {
+            snapshots: &'s HashMap<u32, Vec<MapEntry>>,
+            pid: Cell<u32>,
+        }
+
+        fn maps_text(entries: &[MapEntry]) -> Vec<u8> {
+            let mut text = String::new();
+            for entry in entries {
+                text.push_str(&format!(
+                    "{:x}-{:x} {} {:08x} {:02x}:{:02x} {} {}\n",
+                    entry.start,
+                    entry.end,
+                    std::str::from_utf8(&entry.permissions).unwrap_or("----"),
+                    entry.file_offset,
+                    entry.device.major,
+                    entry.device.minor,
+                    entry.inode,
+                    String::from_utf8_lossy(entry.raw_path.as_deref().unwrap_or(b"")),
+                ));
+            }
+            text.into_bytes()
+        }
+
+        impl ConfirmIo for ShardIo<'_> {
+            type Pin = u32;
+
+            fn mapped_file(
+                &mut self,
+                pid: u32,
+                start: u64,
+                _end: u64,
+            ) -> Result<FileIdentity, String> {
+                self.pid.set(pid);
+                self.snapshots
+                    .get(&pid)
+                    .and_then(|entries| entries.iter().find(|entry| entry.start == start))
+                    .map(vm_file)
+                    .ok_or_else(|| "range not mapped".to_string())
+            }
+
+            fn open(&mut self, pid: u32) -> Result<u32, String> {
+                self.pid.set(pid);
+                Ok(pid)
+            }
+
+            fn start_time(&self, pin: &u32) -> Option<u64> {
+                Some(9_000 + u64::from(*pin))
+            }
+
+            fn still_the_same(&self, _pin: &u32) -> bool {
+                true
+            }
+
+            fn exe(&self, _pid: u32) -> Option<ExeIdentity> {
+                Some(exe())
+            }
+
+            fn maps(
+                &mut self,
+                pid: u32,
+                budget: &mut CaptureWorkBudget,
+            ) -> Result<Vec<MapEntry>, String> {
+                read_maps_or_refuse(self.open_maps(pid).unwrap(), budget, || self.maps_now())
+            }
+
+            fn gone(&self, _pid: u32) -> bool {
+                false
+            }
+        }
+
+        impl ShardableIo for ShardIo<'_> {
+            type Maps = std::io::Cursor<Vec<u8>>;
+
+            fn open_maps(&mut self, pid: u32) -> std::io::Result<Self::Maps> {
+                self.pid.set(pid);
+                Ok(std::io::Cursor::new(maps_text(
+                    self.snapshots.get(&pid).map_or(&[], Vec::as_slice),
+                )))
+            }
+
+            fn maps_now(&self) -> Option<u64> {
+                Some(1_000_000 + 10 * u64::from(self.pid.get()))
+            }
+        }
+
+        /// The production sharded executor under a collection stop: the
+        /// same over-cap collection attributed through the sharded
+        /// driver (single worker: fully ordered) instead of the serial
+        /// loop. The stop bites mid-sweep: every unreached caller is a
+        /// counted Budget loss, finished callers stay matched, and the
+        /// catalog reads partial with no completeness claim.
+        #[test]
+        fn sharded_executor_collection_stop_counts_the_tail_and_stays_partial() {
+            let mut collection = over_cap(&[]);
+            // Stop mid-sweep at admission granularity (see the driver
+            // twin): units<=1 consults never refuse, so only ordered
+            // per-pid admission polls can latch.
+            let polls = AtomicU64::new(0);
+            collection.budget.set_collection_work(CollectionWork::new(move |units| {
+                units <= 1 || polls.fetch_add(1, Ordering::SeqCst) < 40
+            }));
+            let snapshots: HashMap<u32, Vec<MapEntry>> =
+                collection.sweep.iter().cloned().collect();
+            let bound = bind_collection(&mut collection);
+            let checks = Checks {
+                changed: false,
+                nonunique: None,
+            };
+            let attributed = attribute_sweep_with(
+                &mut collection,
+                &bound,
+                &checks,
+                |sweep, unavailable, selected, index, budget| {
+                    let policy = SegmentPolicy::from_headroom(12, 2, sweep.len());
+                    let owner = ReservationOwner::new(policy);
+                    attribute_unselected_with_policy(
+                        sweep,
+                        unavailable,
+                        selected,
+                        index,
+                        budget,
+                        policy,
+                        &owner,
+                        1,
+                        &|| ShardIo {
+                            snapshots: &snapshots,
+                            pid: Cell::new(0),
+                        },
+                    )
+                },
+            );
+            let catalog = assemble(
+                collection,
+                bound,
+                attributed,
+                AdmissionPolicy::detailed(),
+                crate::plan::AdmissionScope::Shared,
+            );
+            assert_eq!(catalog.scan_status, "partial", "{:?}", catalog.skipped);
+            assert!(
+                !catalog
+                    .notes
+                    .iter()
+                    .any(|note| note.reason.starts_with("attribution complete")),
+                "no completeness claim over an unreached tail: {:?}",
+                catalog.notes
+            );
+            let budget_pids: Vec<u32> = catalog
+                .processes
+                .iter()
+                .filter(|process| {
+                    process.status.label() == "not_selected"
+                        && process
+                            .status
+                            .reason()
+                            .is_some_and(|reason| reason.starts_with("budget"))
+                })
+                .map(|process| process.pid)
+                .collect();
+            assert!(
+                !budget_pids.is_empty(),
+                "the stop bites: {:?}",
+                catalog.attribution_losses
+            );
+            assert_eq!(
+                catalog
+                    .attribution_losses
+                    .get(&crate::discovery::sweep_attribution::AttributionLoss::Budget)
+                    .copied()
+                    .unwrap_or(0),
+                budget_pids.len(),
+                "Budget counted once per unreached caller: {:?}",
+                catalog.attribution_losses
+            );
+            let early = catalog
+                .processes
+                .iter()
+                .find(|process| process.pid == 10_001)
+                .unwrap();
+            assert_eq!(
+                early.status.label(),
+                "maps_matched",
+                "the early caller stays matched: {:?}",
+                early.status
+            );
+            let tail = catalog
+                .processes
+                .iter()
+                .find(|process| process.pid == 10_299)
+                .unwrap();
+            assert_eq!(tail.status.label(), "not_selected");
+            assert!(
+                tail.status
+                    .reason()
+                    .is_some_and(|reason| reason.starts_with("budget")),
+                "the last caller names its budget loss: {:?}",
+                tail.status
+            );
+            assert!(
+                catalog.maps_matched > 0,
+                "finished work kept: {} matched",
                 catalog.maps_matched
             );
         }

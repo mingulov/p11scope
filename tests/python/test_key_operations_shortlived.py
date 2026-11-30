@@ -288,6 +288,25 @@ class ShortlivedScriptTests(unittest.TestCase):
         self.assertEqual(rows["shortlived-counted"]["qualification"],
                          "qualified")
 
+    def test_self_test_passes(self):
+        proc = subprocess.run(
+            ["sh", str(SCRIPT), "--self-test"],
+            capture_output=True, text=True, timeout=60,
+            env={**os.environ, "TMPDIR": str(self.directory)})
+        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+        self.assertIn("self-test: OK", proc.stdout)
+
+    def test_hung_observer_records_timeout(self):
+        proc, outdir, rows = self.run_script(
+            "clean", extra_env={"FAKE_OBSERVE_S": "15",
+                                "OBSERVER_TIMEOUT_S": "4"})
+        self.assertEqual(proc.returncode, 1, proc.stderr[-2000:])
+        self.assertEqual(set(rows), {"shortlived-shaped", "shortlived-counted"})
+        self.assertFalse(rows["shortlived-shaped"]["pass"])
+        self.assertFalse(rows["shortlived-counted"]["pass"])
+        self.assertIn("observer exit 124",
+                      rows["shortlived-shaped"]["detail"])
+
     def test_sudo_preserves_token_conf(self):
         text = SCRIPT.read_text()
         self.assertIn('SUDO="sudo -n --preserve-env=SOFTHSM2_CONF"', text)
@@ -450,6 +469,53 @@ class CheckHelperTests(unittest.TestCase):
         ok, detail = checks.check_counted({**base, "G1": 2, "G3": 1})
         self.assertFalse(ok)
         self.assertIn("above fixture+ambient", detail)
+
+    def test_joins_ignore_other_providers(self):
+        # c0 is instanced on the subset provider m0 but joined only via
+        # m1: the subset join is missing, so E2 counts it.
+        doc = self.doc(
+            callers=(self.caller("c0", "/f/signer"),),
+            edges=({"caller": "c0", "module": "m0"},),
+            instances=({"caller": "c0", "module": "m0"},),
+            sedges=({"caller": "c0", "module": "m1",
+                     "api_returns": {"count": 4}},))
+        doc["modules"].append({"id": "m1", "paths": ["/p/other.so"]})
+        exp = checks.expectations(doc, "/f/signer", "/p/provider.so")
+        self.assertEqual((exp["E2"], exp["unaccounted"]), (1, []))
+        ok, detail = checks.check_counted(exp)
+        self.assertFalse(ok, detail)
+        self.assertIn("below fixture", detail)
+
+    def test_join_on_other_provider_leaves_unaccounted(self):
+        # c0 rowed nowhere but joined via another provider: the subset
+        # has no join for it, so it is unaccounted, not joined.
+        doc = self.doc(
+            callers=(self.caller("c0", "/f/signer"),),
+            sedges=({"caller": "c0", "module": "m1",
+                     "api_returns": {"count": 4}},))
+        doc["modules"].append({"id": "m1", "paths": ["/p/other.so"]})
+        exp = checks.expectations(doc, "/f/signer", "/p/provider.so")
+        self.assertEqual(exp["unaccounted"], ["c0"])
+        ok, detail = checks.check_shaped(exp)
+        self.assertFalse(ok, detail)
+        self.assertIn("neither shown nor counted", detail)
+
+    def test_unparsable_published_gap_fails(self):
+        # A published gap row without a leading integer is malformed
+        # presence, never a zero: absence still reads as zero.
+        for subject in (checks.NEVER_ADMITTED_SUBJECT,
+                        checks.WITHOUT_JOINS_SUBJECT,
+                        checks.REFUSED_SUBJECT):
+            doc = self.doc(gaps=[{"subject": subject,
+                                   "reason": "oops, no integer"}])
+            exp = checks.expectations(doc, "/f/signer", "/p/provider.so")
+            ok, detail = checks.check_counted(exp)
+            self.assertFalse(ok, f"{subject}: {detail}")
+            self.assertIn("unparsable", detail)
+        exp = checks.expectations(self.doc(), "/f/signer", "/p/provider.so")
+        ok, _ = checks.check_counted({**exp, "E1": 0, "E2": 0,
+                                      "A1": 0, "A2": 0})
+        self.assertTrue(ok)
 
     def test_expectations_unaccounted_and_refused(self):
         # c0: edged, uninstanced -> E1. c1: retired fixture with no

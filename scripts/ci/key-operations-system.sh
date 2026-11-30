@@ -67,6 +67,31 @@ say() { echo "key-operations-system: $*"; }
 die() { echo "key-operations-system: harness error: $*" >&2; exit 2; }
 missing() { echo "key-operations-system: missing prerequisite: $*" >&2; exit 77; }
 
+# pid_alive PID: true while PID exists and has not exited. Not kill -0:
+# the observer runs under sudo, whose front-end briefly holds every uid
+# as root, and kill -0 from the caller then fails with EPERM although
+# the observer lives (a false "observer died" with an empty stderr).
+pid_alive() {
+    [ -n "$1" ] || return 1
+    state=$(sed -n 's/.*) \([A-Za-z]\) .*/\1/p' "/proc/$1/stat" 2>/dev/null)
+    [ -n "$state" ] && [ "$state" != Z ] && [ "$state" != X ]
+}
+
+# signal_observer SIG: deliver SIG to the observer exactly once. A send
+# refused with EPERM during sudo's root window was never delivered, so
+# it is retried while the observer lives; one delivered signal stays one.
+signal_observer() {
+    [ -n "$OBSERVER_PID" ] || return 0
+    tries=0
+    while ! kill "-$1" "$OBSERVER_PID" 2>/dev/null; do
+        pid_alive "$OBSERVER_PID" || return 0
+        tries=$((tries + 1))
+        [ "$tries" -lt 100 ] || { echo "could not signal observer $OBSERVER_PID with $1" >&2; return 1; }
+        sleep 0.05
+    done
+    return 0
+}
+
 [ "$#" -eq 2 ] || { echo "usage: $0 P11SCOPE OUTDIR" >&2; exit 2; }
 P11SCOPE=$1 OUTDIR=$2
 [ -x "$P11SCOPE" ] || { echo "usage: P11SCOPE is not executable: $P11SCOPE" >&2; exit 2; }
@@ -106,7 +131,7 @@ cleanup() {
     [ -z "$EXEC_PID" ] || kill -TERM "$EXEC_PID" 2>/dev/null || true
     [ -z "$SEED_PID" ] || kill -TERM "$SEED_PID" 2>/dev/null || true
     [ -z "$DRIVER_PID" ] || kill -TERM "$DRIVER_PID" 2>/dev/null || true
-    [ -z "$OBSERVER_PID" ] || kill -TERM "$OBSERVER_PID" 2>/dev/null || true
+    signal_observer TERM || true
     [ -z "$CALLER_PID" ] || wait "$CALLER_PID" 2>/dev/null || true
     [ -z "$EXEC_PID" ] || wait "$EXEC_PID" 2>/dev/null || true
     [ -z "$SEED_PID" ] || wait "$SEED_PID" 2>/dev/null || true
@@ -245,7 +270,7 @@ SUDO="sudo -n --preserve-env=SOFTHSM2_CONF"
 wait_for_line() {
     end=$(( $(date +%s) + $3 ))
     while ! grep -Fq "$2" "$1" 2>/dev/null; do
-        if [ -n "$OBSERVER_PID" ] && ! kill -0 "$OBSERVER_PID" 2>/dev/null; then
+        if [ -n "$OBSERVER_PID" ] && ! pid_alive "$OBSERVER_PID"; then
             echo "observer died before [$2]" >&2
             return 1
         fi
@@ -356,7 +381,7 @@ run_churn_window() {
     admitted=no
     while ! grep -Fq "admitted (pid $fixture_pid)" "$dir/observer.stderr" 2>/dev/null; do
         kill -0 "$DRIVER_PID" 2>/dev/null || { echo "driver exited before admission" >&2; return 1; }
-        kill -0 "$OBSERVER_PID" 2>/dev/null || { echo "observer exited before admission" >&2; return 1; }
+        pid_alive "$OBSERVER_PID" || { echo "observer exited before admission" >&2; return 1; }
         if [ "$(date +%s)" -ge "$admit_end" ]; then
             break
         fi
@@ -370,7 +395,7 @@ run_churn_window() {
     end=$(( $(date +%s) + FIXTURE_TIMEOUT_S ))
     while [ ! -f "$dir/donefile" ]; do
         kill -0 "$DRIVER_PID" 2>/dev/null || { echo "driver exited before done" >&2; return 1; }
-        kill -0 "$OBSERVER_PID" 2>/dev/null || { echo "observer exited before done" >&2; return 1; }
+        pid_alive "$OBSERVER_PID" || { echo "observer exited before done" >&2; return 1; }
         [ "$(date +%s)" -lt "$end" ] || { echo "fixture never done" >&2; return 1; }
         sleep 0.2
     done
@@ -380,7 +405,7 @@ run_churn_window() {
     # The observer stops itself at --duration; the churn ends by its own
     # clock. Reap everything with a bound (DURATION + 300 s margin).
     end=$(( $(date +%s) + DURATION + 300 ))
-    while kill -0 "$OBSERVER_PID" 2>/dev/null; do
+    while pid_alive "$OBSERVER_PID"; do
         [ "$(date +%s)" -lt "$end" ] || { echo "observer never stopped" >&2; return 1; }
         sleep 1
     done

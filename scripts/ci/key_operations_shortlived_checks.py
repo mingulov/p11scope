@@ -35,6 +35,17 @@ REFUSED_SUBJECT = "callers refused admission"
 _COUNT_PREFIX = re.compile(r"\s*(\d+)\b")
 
 
+def gap_present(doc, subject):
+    """True when a gap row with this subject is published (whatever it says)."""
+    if not isinstance(doc, dict):
+        return False
+    gaps = doc.get("gaps")
+    if not isinstance(gaps, list):
+        return False
+    return any(isinstance(gap, dict) and gap.get("subject") == subject
+               for gap in gaps)
+
+
 def gap_count(doc, subject):
     """Published count for a terminal gap subject, or None if absent.
 
@@ -113,6 +124,8 @@ def expectations(doc, fixture_path, provider_path):
     for row in doc["semantic_edges"]:
         if not isinstance(row, dict):
             continue
+        if row.get("module") not in subset:
+            continue
         returns = row.get("api_returns") or {}
         count = returns.get("count")
         if isinstance(count, int) and count > 0:
@@ -124,6 +137,12 @@ def expectations(doc, fixture_path, provider_path):
            "G1": gap_count(doc, NEVER_ADMITTED_SUBJECT),
            "G2": gap_count(doc, WITHOUT_JOINS_SUBJECT),
            "G3": gap_count(doc, REFUSED_SUBJECT),
+           "G1_bad": gap_present(doc, NEVER_ADMITTED_SUBJECT)
+           and gap_count(doc, NEVER_ADMITTED_SUBJECT) is None,
+           "G2_bad": gap_present(doc, WITHOUT_JOINS_SUBJECT)
+           and gap_count(doc, WITHOUT_JOINS_SUBJECT) is None,
+           "G3_bad": gap_present(doc, REFUSED_SUBJECT)
+           and gap_count(doc, REFUSED_SUBJECT) is None,
            "unaccounted": [],
            "suppressed": suppressed}
     for cid, record in callers.items():
@@ -176,9 +195,16 @@ def check_counted(exp):
 
     The never-admitted and refused gaps partition the retired
     edged-but-uninstanced callers, which the oracle cannot split per
-    caller, so their union conserves E1 within ambient headroom.
+    caller, so their union conserves E1 within ambient headroom. A
+    published but unparsable gap row fails: absence reads as zero,
+    malformed presence never does.
     """
     problems = []
+    for key, subject in (("G1_bad", NEVER_ADMITTED_SUBJECT),
+                         ("G2_bad", WITHOUT_JOINS_SUBJECT),
+                         ("G3_bad", REFUSED_SUBJECT)):
+        if exp.get(key):
+            problems.append(f"published {subject} gap is unparsable")
     g1 = exp["G1"] if exp["G1"] is not None else 0
     g3 = exp.get("G3") if exp.get("G3") is not None else 0
     union, low, high = g1 + g3, exp["E1"], exp["E1"] + exp["A1"]

@@ -32,8 +32,10 @@
 # prerequisite is missing.
 #
 # Environment: MODULE (default: release-matrix-contract --select-module),
-# LOCK, DURATION (default 90), SETTLE_S (default 2), N_CALLERS
-# (default 6), SLEEP_MS (default 6000), PIN (default 1234), TMPDIR.
+# LOCK, DURATION (default 90), OBSERVER_TIMEOUT_S (default 270: bound on
+# waiting for the observer to exit; a timeout stops it and records exit
+# 124), SETTLE_S (default 2), N_CALLERS (default 6), SLEEP_MS (default
+# 6000), PIN (default 1234), TMPDIR.
 #
 # Apt prerequisites on an ubuntu-26.04 runner: gcc, softhsm2,
 # libp11-kit-dev (a real pkcs11.h), python3, sudo, flock (util-linux).
@@ -51,6 +53,7 @@ REPO=$PWD
 
 LOCK=${LOCK:-/var/tmp/p11scope-ws-tmp/privileged.lock}
 DURATION=${DURATION:-90}
+OBSERVER_TIMEOUT_S=${OBSERVER_TIMEOUT_S:-270}
 SETTLE_S=${SETTLE_S:-2}
 N_CALLERS=${N_CALLERS:-6}
 SLEEP_MS=${SLEEP_MS:-6000}
@@ -72,10 +75,67 @@ say() { echo "key-operations-shortlived: $*"; }
 die() { echo "key-operations-shortlived: harness error: $*" >&2; exit 2; }
 missing() { echo "key-operations-shortlived: missing prerequisite: $*" >&2; exit 77; }
 
+# pid_alive PID: true while PID exists and has not exited. Not kill -0:
+# the observer runs under sudo, whose front-end briefly holds every uid
+# as root, and kill -0 from the caller then fails with EPERM although
+# the observer lives (a false "observer died" with an empty stderr).
+pid_alive() {
+    [ -n "$1" ] || return 1
+    state=$(sed -n 's/.*) \([A-Za-z]\) .*/\1/p' "/proc/$1/stat" 2>/dev/null)
+    [ -n "$state" ] && [ "$state" != Z ] && [ "$state" != X ]
+}
+
+# signal_observer SIG: deliver SIG to the observer exactly once. A send
+# refused with EPERM during sudo's root window was never delivered, so
+# it is retried while the observer lives; one delivered signal stays one.
+signal_observer() {
+    [ -n "$OBSERVER_PID" ] || return 0
+    tries=0
+    while ! kill "-$1" "$OBSERVER_PID" 2>/dev/null; do
+        pid_alive "$OBSERVER_PID" || return 0
+        tries=$((tries + 1))
+        [ "$tries" -lt 100 ] || { echo "could not signal observer $OBSERVER_PID with $1" >&2; return 1; }
+        sleep 0.05
+    done
+    return 0
+}
+
+self_test_units() {
+    # pid_alive: self alive, reaped child dead, init alive (kill -0 on
+    # init fails EPERM for non-root callers, which is the premise).
+    pid_alive "$$" || { echo "self-test FAIL: self not alive" >&2; return 1; }
+    sleep 0.05 &
+    dead=$!
+    wait "$dead" 2>/dev/null || true
+    pid_alive "$dead" 2>/dev/null && { echo "self-test FAIL: dead pid alive" >&2; return 1; }
+    pid_alive 1 || { echo "self-test FAIL: init not alive" >&2; return 1; }
+    if [ "$(id -u)" -ne 0 ]; then
+        kill -0 1 2>/dev/null && { echo "self-test FAIL: kill -0 on init unexpectedly worked" >&2; return 1; }
+    fi
+    # signal_observer: empty pid is a no-op; TERM stops a sleeper exactly once.
+    OBSERVER_PID=
+    signal_observer TERM || { echo "self-test FAIL: empty pid" >&2; return 1; }
+    sleep 30 &
+    OBSERVER_PID=$!
+    signal_observer TERM || { echo "self-test FAIL: TERM undelivered" >&2; return 1; }
+    sleep 0.2
+    pid_alive "$OBSERVER_PID" && { echo "self-test FAIL: sleeper survived TERM" >&2; kill -KILL "$OBSERVER_PID" 2>/dev/null || true; return 1; }
+    wait "$OBSERVER_PID" 2>/dev/null || true
+    OBSERVER_PID=
+    echo "key-operations-shortlived self-test: OK"
+    return 0
+}
+
+if [ "${1-}" = "--self-test" ]; then
+    self_test_units
+    exit $?
+fi
+
 [ "$#" -eq 2 ] || { echo "usage: $0 P11SCOPE OUTDIR" >&2; exit 2; }
 P11SCOPE=$1 OUTDIR=$2
 [ -x "$P11SCOPE" ] || { echo "usage: P11SCOPE is not executable: $P11SCOPE" >&2; exit 2; }
 is_positive_int "$DURATION" || { echo "usage: DURATION is a positive integer" >&2; exit 2; }
+is_positive_int "$OBSERVER_TIMEOUT_S" || { echo "usage: OBSERVER_TIMEOUT_S is a positive integer" >&2; exit 2; }
 is_non_negative_int "$SETTLE_S" || { echo "usage: SETTLE_S is a non-negative integer" >&2; exit 2; }
 is_positive_int "$N_CALLERS" || { echo "usage: N_CALLERS is a positive integer" >&2; exit 2; }
 is_non_negative_int "$SLEEP_MS" || { echo "usage: SLEEP_MS is a non-negative integer" >&2; exit 2; }
@@ -98,7 +158,7 @@ cleanup() {
     status=$?
     trap - EXIT INT TERM
     [ -z "$SEED_PID" ] || kill -TERM "$SEED_PID" 2>/dev/null || true
-    [ -z "$OBSERVER_PID" ] || kill -TERM "$OBSERVER_PID" 2>/dev/null || true
+    signal_observer TERM || true
     [ -z "$SEED_PID" ] || wait "$SEED_PID" 2>/dev/null || true
     [ -z "$OBSERVER_PID" ] || wait "$OBSERVER_PID" 2>/dev/null || true
     exit "$status"
@@ -224,7 +284,7 @@ SUDO="sudo -n --preserve-env=SOFTHSM2_CONF"
 wait_for_line() {
     end=$(( $(date +%s) + $3 ))
     while ! grep -Fq "$2" "$1" 2>/dev/null; do
-        if [ -n "$OBSERVER_PID" ] && ! kill -0 "$OBSERVER_PID" 2>/dev/null; then
+        if [ -n "$OBSERVER_PID" ] && ! pid_alive "$OBSERVER_PID"; then
             echo "observer died before [$2]" >&2
             return 1
         fi
@@ -280,15 +340,39 @@ while [ "$i" -le "$N_CALLERS" ]; do
     i=$((i + 1))
 done
 OBS_EXIT=0
-wait "$OBSERVER_PID" || OBS_EXIT=$?
+obs_end=$(($(date +%s) + OBSERVER_TIMEOUT_S))
+while pid_alive "$OBSERVER_PID" && [ "$(date +%s)" -lt "$obs_end" ]; do
+    sleep 1
+done
+if pid_alive "$OBSERVER_PID"; then
+    say "observer still alive after ${OBSERVER_TIMEOUT_S}s; stopping it"
+    signal_observer TERM || true
+    sleep 5
+    if pid_alive "$OBSERVER_PID"; then
+        signal_observer KILL || true
+        sleep 2
+    fi
+    OBS_EXIT=124
+fi
+wrc=0
+wait "$OBSERVER_PID" 2>/dev/null || wrc=$?
+if [ "$OBS_EXIT" -eq 0 ]; then OBS_EXIT=$wrc; fi
 OBSERVER_PID=
 stop_seed
 say "spawned=$spawned sign_fail=$sign_fail observer_exit=$OBS_EXIT"
 if [ "$SELFTEST" != 1 ]; then
-    reclaim_root_output "$dir/out.json" || die "cannot reclaim out.json"
+    if [ -f "$dir/out.json" ]; then
+        reclaim_root_output "$dir/out.json" || die "cannot reclaim out.json"
+    elif [ "$OBS_EXIT" -ne 124 ]; then
+        die "cannot reclaim out.json"
+    fi
     reclaim_root_output "$dir/observer.stderr" || die "cannot reclaim observer.stderr"
 fi
-cp "$dir/out.json" "$OUTDIR/out.json" || die "cannot copy out.json"
+if [ -f "$dir/out.json" ]; then
+    cp "$dir/out.json" "$OUTDIR/out.json" || die "cannot copy out.json"
+elif [ "$OBS_EXIT" -ne 124 ]; then
+    die "cannot copy out.json"
+fi
 cp "$dir/observer.stderr" "$OUTDIR/observer.stderr" || die "cannot copy observer.stderr"
 cp "$dir/signers.log" "$OUTDIR/signers.log" || die "cannot copy signers.log"
 

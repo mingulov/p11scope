@@ -5,15 +5,21 @@
 
 Gate 5 needs packages built from this tree to upgrade from the official
 v0.7.1 DEB/RPM. The official packager (scripts/package-release.py) needs a
-trusted build-release.sh receipt; this helper reuses its DEB/RPM layout
-(build_deb/build_rpm) with locally built binaries and a test RELEASE.json,
-so the upgrade mechanics (install old, upgrade to new, doctor+capture,
-state survival) can be exercised without the full official build.
+trusted build-release.sh receipt; this helper reuses its exact layout
+(system_docs_bundle plus build_deb/build_rpm) with locally built binaries,
+a test RELEASE.json, and TEST-marked descriptions, so the upgrade mechanics
+(install old, upgrade to new, doctor+capture, state survival, clean erase)
+can be exercised without the full sealed build. The notice bundle comes
+from scripts/release-notices.py, the same input the official packager
+validates, so both producers install the identical file list; only the
+binaries, the release record bytes, and the TEST marking differ.
 
 Usage:
+  python3 -I scripts/release-notices.py --cargo-about ... --musl-archive ... --output /tmp/notices
   python3 -I scripts/upgrade-build-packages.py \
     --observer target/.../p11scope \
     --helper target/.../p11scope-discover \
+    --notices /tmp/notices \
     --output-dir /tmp/out
 """
 from __future__ import annotations
@@ -45,11 +51,11 @@ def version_from_manifest() -> str:
     return found[1]
 
 
-def git_head() -> str:
+def git_revision(*args: str) -> str:
     env = {k: v for k, v in __import__("os").environ.items() if not k.startswith("GIT_")}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=__import__("os").devnull)
     out = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
+        ["git", "rev-parse", *args],
         cwd=ROOT,
         env=env,
         stdout=subprocess.PIPE,
@@ -62,28 +68,35 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--observer", required=True, type=Path)
     parser.add_argument("--helper", required=True, type=Path)
+    parser.add_argument("--notices", required=True, type=Path)
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--capture-mode", default="full", choices=["full", "p0"])
     args = parser.parse_args()
     observer = PACKAGE.regular(args.observer)
     helper = PACKAGE.regular(args.helper)
     version = version_from_manifest()
-    head = git_head()
+    head = git_revision("HEAD")
+    tree = git_revision("HEAD^{tree}")
     try:
         epoch = PACKAGE.commit_epoch(ROOT)
     except ValueError:
         import time
 
         epoch = int(time.time())
-    docs = {name: (PACKAGE.regular(ROOT / name), 0o644) for name in PACKAGE.LICENSES}
+    # The same notice bundle the official packager validates: shared
+    # assembly below then yields the identical installed file list.
+    notices_files, notices_hash, notice_manifest = PACKAGE.notices_payload(
+        ROOT, args.notices, head, tree)
     test_release = {
         "schema_version": 1,
         "version": version,
         "head": head,
         "test_build": True,
+        "notices_manifest_sha256": notices_hash,
         "note": "upgrade-gate5 test package; not an official release",
     }
-    docs["RELEASE.json"] = (PACKAGE.encoded(test_release), 0o644)
+    _, docs, rollup = PACKAGE.system_docs_bundle(
+        ROOT, notices_files, PACKAGE.encoded(test_release), notice_manifest)
     import tempfile
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -93,13 +106,9 @@ def main() -> int:
             staging, observer, helper, docs, version, args.capture_mode, epoch,
             test_build=True
         )
-        # Test packages carry the first-party license only (no notice
-        # inventory exists for them); the helper derives it from the
-        # workspace manifests so it cannot drift.
-        rpm_license = PACKAGE.workspace_crate_licenses(ROOT)[ROOT / "Cargo.toml"][1]
         rpm_data = PACKAGE.build_rpm(
             staging, observer, helper, docs, version, args.capture_mode, epoch,
-            rpm_license, test_build=True
+            rollup["rpm_license"], test_build=True
         )
     deb_name = f"p11scope_{version}_amd64.deb"
     rpm_name = f"p11scope-{version}-1.x86_64.rpm"
@@ -110,7 +119,8 @@ def main() -> int:
         for n in sorted([deb_name, rpm_name])
     )
     (args.output_dir / "SHA256SUMS").write_text(sums)
-    print(json.dumps({"deb": deb_name, "rpm": rpm_name, "version": version, "head": head}))
+    print(json.dumps({"deb": deb_name, "rpm": rpm_name, "version": version, "head": head,
+                      "notices_manifest_sha256": notices_hash}))
     return 0
 
 

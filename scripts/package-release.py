@@ -496,6 +496,25 @@ def debian_copyright(rollup) -> bytes:
     return ("\n".join(lines)).encode()
 
 
+def system_docs_bundle(root: Path, notices_files, release_doc: bytes, notice_manifest):
+    """Assemble the /usr/share/doc/p11scope payload every producer ships.
+
+    The official packager and the upgrade test packager share this exact
+    assembly (first-party licenses, the validated notice tree, the release
+    record, the Debian copyright): only the release record bytes and the
+    TEST/official description marking differ downstream, so both producers
+    install the identical file list. Returns (licenses, system_docs, rollup)
+    where licenses is the tarball subset without the release record.
+    """
+    licenses = {name: (regular(root / name), 0o644) for name in LICENSES}
+    licenses.update({"notices/" + name: (data, 0o644) for name, data in notices_files.items()})
+    system_docs = dict(licenses)
+    system_docs["RELEASE.json"] = (release_doc, 0o644)
+    rollup = license_rollup(root, notice_manifest)
+    system_docs["copyright"] = (debian_copyright(rollup), 0o644)
+    return licenses, system_docs, rollup
+
+
 def command_first_line(arguments, what: str) -> str:
     result = subprocess.run(arguments, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if result.returncode != 0:
@@ -655,12 +674,7 @@ def package(root: Path, receipt: Path, notices: Path, source: Path, output: Path
     # their own hashes); the top-level and tarball RELEASE.json records the
     # final hashes below.
     pre_public = encoded(pre_provenance)
-    licenses = {name: (regular(root / name), 0o644) for name in LICENSES}
-    licenses.update({"notices/" + name: (data, 0o644) for name, data in notices_files.items()})
-    system_docs = dict(licenses)
-    system_docs["RELEASE.json"] = (pre_public, 0o644)
-    rollup = license_rollup(root, notice_manifest)
-    system_docs["copyright"] = (debian_copyright(rollup), 0o644)
+    licenses, system_docs, rollup = system_docs_bundle(root, notices_files, pre_public, notice_manifest)
     epoch = commit_epoch(root)
     package_version = artifact_version
     deb_name = f"p11scope_{package_version}_amd64.deb"

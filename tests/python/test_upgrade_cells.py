@@ -5080,34 +5080,9 @@ class UpgradeTestPackageTests(unittest.TestCase):
         self.assertIn("TEST build", description)
         self.assertNotIn("official build", description)
 
-    def test_upgrade_build_packages_smoke_builds_both_test_packages(self):
-        package = load_package_release()
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            observer = tmp / "observer"
-            helper = tmp / "helper"
-            observer.write_bytes(b"observer")
-            helper.write_bytes(b"helper")
-            outdir = tmp / "out"
-            completed = subprocess.run(
-                [sys.executable, "-I", str(ROOT / "scripts/upgrade-build-packages.py"),
-                 "--observer", str(observer), "--helper", str(helper),
-                 "--output-dir", str(outdir), "--capture-mode", "full"],
-                capture_output=True, text=True, timeout=120,
-            )
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-            summary = json.loads(completed.stdout)
-            deb = outdir / summary["deb"]
-            rpm = outdir / summary["rpm"]
-            self.assertTrue(deb.is_file())
-            self.assertTrue(rpm.is_file())
-            expected = package.workspace_crate_licenses(ROOT)[ROOT / "Cargo.toml"][1]
-            actual = subprocess.run(
-                ["rpm", "-qp", "--queryformat", "%{LICENSE}", str(rpm)],
-                check=True, capture_output=True, text=True,
-                timeout=30,
-            ).stdout
-            self.assertEqual(actual, expected)
+    # The upgrade-build CLI file-list parity case lives in
+    # test_package_release.py, whose fixture notices satisfy the
+    # real-repo recipe check the CLI shares with the official packager.
 
 
 class UpgradeSchemaDeltaTests(unittest.TestCase):

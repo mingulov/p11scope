@@ -23,6 +23,10 @@ RELEASE_RUST = (ROOT / ".release-rust-version").read_text(encoding="utf-8").stri
 SPEC = importlib.util.spec_from_file_location("package_release", ROOT / "scripts/package-release.py")
 PACKAGE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PACKAGE)
+UPGRADE_SPEC = importlib.util.spec_from_file_location(
+    "upgrade_build_packages", ROOT / "scripts/upgrade-build-packages.py")
+UPGRADE_BUILD = importlib.util.module_from_spec(UPGRADE_SPEC)
+UPGRADE_SPEC.loader.exec_module(UPGRADE_BUILD)
 
 
 def digest(data):
@@ -471,6 +475,75 @@ License: Apache-2.0 and MIT and (MIT OR BSD-3-Clause)
                               f"{directory} is created but not owned")
         self.assertGreaterEqual(max(depths), 2,
                                 "the fixtures must nest docs to pin multi-level %dir")
+
+    def test_upgrade_test_packages_share_the_official_file_list(self):
+        # Gate-5 false-red trap, pinned shut: the upgrade test packager
+        # used to assemble its own doc subset (no notices/, no copyright),
+        # so its RPM could not clean the official old package's unowned
+        # notices skeleton on erase. Both producers now share
+        # system_docs_bundle: the same fixture inputs must install the
+        # identical file list on both formats. Only the TEST description
+        # marking, the release record bytes, and the binaries differ.
+        self.package()
+        test_out = self.base / "test-packages"
+        argv = ["upgrade-build-packages.py",
+               "--observer", str(self.dist / "p11scope"),
+               "--helper", str(self.dist / "p11scope-discover"),
+               "--notices", str(self.notices),
+               "--output-dir", str(test_out),
+               "--capture-mode", "full"]
+        with patch.object(UPGRADE_BUILD, "ROOT", self.root), patch.object(sys, "argv", argv):
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(UPGRADE_BUILD.main(), 0)
+        official_deb = self.output / "p11scope_0.1.0_amd64.deb"
+        official_rpm = self.output / "p11scope-0.1.0-1.x86_64.rpm"
+        test_deb = test_out / "p11scope_0.1.0_amd64.deb"
+        test_rpm = test_out / "p11scope-0.1.0-1.x86_64.rpm"
+
+        def deb_paths(path):
+            listing = subprocess.run(
+                ["dpkg-deb", "-c", str(path)],
+                check=True, capture_output=True, text=True, timeout=30).stdout
+            # dpkg trails a slash on directories; rpm lists none.
+            return {line.split()[-1].removeprefix("./").removesuffix("/")
+                    for line in listing.splitlines()}
+
+        def rpm_paths(path):
+            listing = subprocess.run(
+                ["rpm", "-qpl", str(path)],
+                check=True, capture_output=True, text=True, timeout=30).stdout
+            return {line.removeprefix("/") for line in listing.splitlines()}
+
+        # dpkg carries its implicit payload parents (plus the tar root)
+        # while rpm lists only owned entries; that format gap is fixed.
+        deb_implicit = {"", "usr", "usr/bin", "usr/share", "usr/share/doc"}
+        expected = rpm_paths(official_rpm)
+        self.assertEqual(deb_paths(official_deb) - deb_implicit, expected)
+        self.assertEqual(deb_paths(test_deb) - deb_implicit, expected)
+        self.assertEqual(rpm_paths(test_rpm), expected)
+        # The shared assembly must nest (multi-level ownership comes from
+        # the notice tree) and must ship the copyright file on both.
+        self.assertIn("usr/share/doc/p11scope/notices/licenses", expected)
+        self.assertIn("usr/share/doc/p11scope/copyright", expected)
+        # Only the marking differs, on both formats.
+        for path in (official_deb, test_deb):
+            description = subprocess.run(
+                ["dpkg-deb", "-f", str(path), "Description"],
+                check=True, capture_output=True, text=True, timeout=30).stdout
+            self.assertEqual("TEST build" in description, path == test_deb)
+        for path in (official_rpm, test_rpm):
+            description = subprocess.run(
+                ["rpm", "-qp", "--qf", "%{DESCRIPTION}", str(path)],
+                check=True, capture_output=True, text=True, timeout=30).stdout
+            self.assertEqual("TEST build" in description, path == test_rpm)
+        # ... while the license expression is the shared rollup on both.
+        licenses = {
+            subprocess.run(["rpm", "-qp", "--qf", "%{LICENSE}", str(path)],
+                           check=True, capture_output=True, text=True,
+                           timeout=30).stdout
+            for path in (official_rpm, test_rpm)
+        }
+        self.assertEqual(len(licenses), 1)
 
     def test_license_rollup_matches_manifests_and_owner_boundaries(self):
         rollup = PACKAGE.license_rollup(self.root, self.notice_manifest)

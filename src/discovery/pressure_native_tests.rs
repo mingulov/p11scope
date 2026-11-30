@@ -4595,6 +4595,8 @@ fn suffix_head_request_below_capacity_admits_then_pins_service() {
         "the head admits at map 233"
     );
     let out = suffix_quantum_post(&engine, &owned, head_pid, &start, &latch);
+    assert_eq!(out.census.map_start, 233);
+    assert_eq!(out.census.map_end, 234);
     assert_eq!(out.verdict, Ok(SuffixTickVerdict::Steady));
     assert_eq!(out.latch_violation, None);
     assert_eq!(
@@ -4608,6 +4610,8 @@ fn suffix_head_request_below_capacity_admits_then_pins_service() {
     // its row and the latch holds.
     let start = suffix_tick_snapshot(&engine, Some(head_pid));
     let out = suffix_quantum_post(&engine, &owned, head_pid, &start, &latch);
+    assert_eq!(out.census.map_start, 234);
+    assert_eq!(out.census.map_end, 234);
     assert_eq!(out.verdict, Ok(SuffixTickVerdict::Steady));
     assert_eq!(out.latch_violation, None);
     assert!(matches!(out.latch, HeadLatch::Admitted { .. }));
@@ -4629,6 +4633,8 @@ fn suffix_head_request_below_capacity_admits_then_pins_service() {
     engine.refresh_queue.complete(&serviced, &BTreeSet::new());
     assert!(!engine.refresh_queue.contains_key(&head_pid));
     let out = suffix_quantum_post(&engine, &owned, head_pid, &start, &latch);
+    assert_eq!(out.census.map_start, 234);
+    assert_eq!(out.census.map_end, 233);
     assert_eq!(out.verdict, Ok(SuffixTickVerdict::Steady));
     assert_eq!(out.latch_violation, None);
     assert_eq!(out.latch, HeadLatch::Serviced);
@@ -4636,6 +4642,8 @@ fn suffix_head_request_below_capacity_admits_then_pins_service() {
     // Tick D (carried after service): nothing queued, row sticky.
     let start = suffix_tick_snapshot(&engine, Some(head_pid));
     let out = suffix_quantum_post(&engine, &owned, head_pid, &start, &latch);
+    assert_eq!(out.census.map_start, 233);
+    assert_eq!(out.census.map_end, 233);
     assert_eq!(out.verdict, Ok(SuffixTickVerdict::Steady));
     assert_eq!(out.latch_violation, None);
     assert_eq!(out.latch, HeadLatch::Serviced);

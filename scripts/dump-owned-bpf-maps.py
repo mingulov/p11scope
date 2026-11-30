@@ -150,6 +150,7 @@ DIAGNOSTIC_HEAD = (DIAGNOSTIC_LIMIT - DIAGNOSTIC_MARKER_BUDGET) // 2
 DIAGNOSTIC_TAIL = DIAGNOSTIC_LIMIT - DIAGNOSTIC_MARKER_BUDGET - DIAGNOSTIC_HEAD
 JSON_TIMEOUT_SECONDS = 8
 JSON_OUTPUT_MAX_BYTES = TASK_STORAGE_MAX_BYTES
+JSON_OUTPUT_SANITY_MAX_BYTES = 1024 * 1024 * 1024
 
 
 def map_ids_from_fdinfo(texts):
@@ -208,10 +209,13 @@ def bounded_diagnostic(value):
 def run_json(args, require_list=False, map_identity=None, *,
              timeout_seconds=JSON_TIMEOUT_SECONDS, max_bytes=JSON_OUTPUT_MAX_BYTES):
     """Acquire JSON under the caller preconditions of _run_bounded_bytes."""
+    # Callers pass explicit bounds (inventory constant, task record/byte
+    # caps, geometry-derived map bounds); the ceiling here is a sanity cap
+    # against unbounded callers, not the acquisition budget itself.
     if (type(timeout_seconds) not in (int, float) or not math.isfinite(timeout_seconds)
             or not 0 < timeout_seconds <= JSON_TIMEOUT_SECONDS
             or not snapshot_uint(max_bytes, 63, positive=True)
-            or max_bytes > JSON_OUTPUT_MAX_BYTES):
+            or max_bytes > JSON_OUTPUT_SANITY_MAX_BYTES):
         raise RuntimeError("bpftool JSON acquisition has invalid bounds")
     returncode, output, diagnostic = _run_bounded_bytes(
         args, timeout_seconds=timeout_seconds, max_bytes=max_bytes,

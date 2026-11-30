@@ -1064,11 +1064,16 @@ class TaskStorageReaderTests(unittest.TestCase):
             unrelated.terminate()
             unrelated.wait()
         for timeout, maximum in ((0, 1024), (float("inf"), 1024), (1, 0),
-                                 (1, dumper.JSON_OUTPUT_MAX_BYTES + 1)):
+                                 (1, dumper.JSON_OUTPUT_SANITY_MAX_BYTES + 1)):
             with self.subTest(timeout=timeout, maximum=maximum):
                 with self.assertRaisesRegex(RuntimeError, "invalid bounds"):
                     dumper.run_json([sys.executable, "-c", "print('[]')"],
                                     timeout_seconds=timeout, max_bytes=maximum)
+        # Geometry-derived map bounds legitimately exceed the old flat
+        # ceiling; the sanity cap only stops unbounded callers.
+        dumper.run_json([sys.executable, "-c", "print('[]')"],
+                        timeout_seconds=1,
+                        max_bytes=dumper.JSON_OUTPUT_MAX_BYTES + 1)
 
     def test_json_acquisition_deadline_includes_exit_after_pipe_eof(self):
         dumper = load_dumper()

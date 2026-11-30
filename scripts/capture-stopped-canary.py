@@ -133,13 +133,17 @@ MAX_LOG_BYTES = 4 * 1024 * 1024
 # Membership still comes only from the observer fdinfo census.
 INVENTORY_LISTING_MAX_BYTES = 8 * 1024 * 1024
 # bpftool -j renders every map byte as "0xNN" plus separators in one
-# compact line: at most 7 bytes of JSON per dumped byte, 64 bytes of
-# structure per entry, 4 KiB of top-level slack. A per-map dump bound
-# derived from live geometry (validated exact before acquisition)
+# compact line: at most 7 bytes of JSON per dumped byte, 128 bytes of
+# structure per entry, 48 bytes per per-CPU value object
+# ({"cpu":N,"value":[...]}), 4 KiB of top-level slack. A per-map dump
+# bound derived from live geometry (validated exact before acquisition)
 # scales with entries, value width and CPU count instead of refusing
-# large-but-legitimate maps on wide hosts.
+# large-but-legitimate maps on wide hosts. Measured: a full frozen
+# STATS dump (2112 x 296 B x 16 CPUs) is 70,809,026 bytes against a
+# 72,002,176 bound.
 _JSON_BYTES_PER_BYTE = 7
-_JSON_BYTES_PER_ENTRY = 64
+_JSON_BYTES_PER_ENTRY = 128
+_JSON_BYTES_PER_CPU_VALUE = 48
 _JSON_SLACK_BYTES = 4096
 
 
@@ -152,11 +156,28 @@ def map_dump_json_bound(item, ncpu):
     real dumps land well under it, and the aggregate below still caps
     total retained bytes.
     """
-    values_per_key = ncpu if "percpu" in item["type"] else 1
+    if "percpu" in item["type"]:
+        values_per_key = ncpu
+        cpu_overhead = ncpu * _JSON_BYTES_PER_CPU_VALUE
+    else:
+        values_per_key = 1
+        cpu_overhead = 0
     entry_bytes = item["bytes_key"] + values_per_key * item["bytes_value"]
     return (item["max_entries"]
-            * (_JSON_BYTES_PER_BYTE * entry_bytes + _JSON_BYTES_PER_ENTRY)
+            * (_JSON_BYTES_PER_BYTE * entry_bytes + _JSON_BYTES_PER_ENTRY
+               + cpu_overhead)
             + _JSON_SLACK_BYTES)
+
+
+def ring_retain_bound(item):
+    """Upper bound on staged bytes for one retained ring, from geometry.
+
+    A ringbuf's max_entries is its byte capacity; every retained record
+    gains an 8-byte frame header. Rings stage decoded records, never
+    more than the ring holds.
+    """
+    records = item["max_entries"] // 368 + 1
+    return item["max_entries"] + records * 8
 
 
 def map_dump_budget(maps, ncpu):
@@ -170,6 +191,18 @@ def map_dump_budget(maps, ncpu):
         MAX_BYTES,
         sum(map_dump_json_bound(item, ncpu)
             for item in maps if item["oracle"] == "dump"))
+
+
+def acquisition_budget(maps, ncpu):
+    """Total retained-byte budget: dumps, rings, frames allowance, slack.
+
+    Task-storage frames carry their own flat cap (the reader enforces
+    it); the allowance keeps them independent of map-dump consumption.
+    """
+    rings = sum(ring_retain_bound(item) for item in maps
+                if "ringbuf" in item["type"])
+    return (map_dump_budget(maps, ncpu) + rings
+            + dumper.TASK_STORAGE_MAX_BYTES + (1 << 20))
 
 
 DIAGNOSTIC_SCRIPTS = {str(Path(__file__).resolve().parent / name): name for name in (
@@ -984,6 +1017,7 @@ class AcquisitionFiles:
         self.stage_identity = None
         self.owned = []
         self.total = 0
+        self.budget = MAX_BYTES
 
     def create_stage(self):
         self.stage = Path(tempfile.mkdtemp(prefix=f'.{self.config.lane}.', dir=self.config.out_dir))
@@ -991,7 +1025,7 @@ class AcquisitionFiles:
         self.stage_identity = (identity.st_dev, identity.st_ino)
 
     def write(self, path, raw):
-        require(len(raw) <= MAX_BYTES - self.total, 'aggregate acquisition byte bound exceeded')
+        require(len(raw) <= self.budget - self.total, 'aggregate acquisition byte bound exceeded')
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         try:
             # The private, exclusively-created pathname is also usable if the
@@ -1316,6 +1350,9 @@ class Coordinator:
         ordinary, values = {}, {}
         ncpu = len(source.cpus)
         dump_budget = map_dump_budget(maps, ncpu)
+        # The aggregate covers geometry-sized dumps and rings plus slack
+        # for receipts and metadata.
+        self.files.budget = acquisition_budget(maps, ncpu)
         mapped = 0
         for item in maps:
             if item['oracle'] == 'dump':
@@ -1337,9 +1374,9 @@ class Coordinator:
                 values[item['name']] = raw
         task_maps = [item for item in maps if item['type'] == 'task_storage']
         self.check('task-frames', deadline)
-        frames = source.frames(observer.popen.pid, task_maps, deadline, MAX_BYTES - self.files.total)
+        frames = source.frames(observer.popen.pid, task_maps, deadline, dumper.TASK_STORAGE_MAX_BYTES)
         records = dumper.parse_task_storage_frames(frames, task_maps,
-                    max_records=dumper.TASK_STORAGE_MAX_RECORDS, max_bytes=MAX_BYTES - self.files.total)
+                    max_records=dumper.TASK_STORAGE_MAX_RECORDS, max_bytes=dumper.TASK_STORAGE_MAX_BYTES)
         for item in task_maps:
             # Idle owners are retained storage without a lease: reconcile binds
             # only the leased population, so the staged bytes must use the same

@@ -4370,7 +4370,92 @@ def surface_signature(evidence):
         all(surface["acquisition"] == "ok" for surface in surfaces),
         f"surface acquisition failure: {surfaces}",
     )
+    # Deliberately blind to source: the version-matrix lanes pin every
+    # source label in exact_canary_surface_records (their counter-neutrality
+    # self-tests pin this layering), while single-table lanes pin sources
+    # in exact_single_table_sources below. A new exact_shape lane must pin
+    # sources one of those two ways; (walk, functions) alone never suffices.
     return Counter((surface["walk"], surface["functions"]) for surface in surfaces)
+
+
+# SoftHSM table versions a clean or single-table induced lane may scan. A
+# label is derived from the document's own scan tables only inside this
+# admitted set; anything else is refused, never echoed into an expectation.
+ADMITTED_SCAN_TABLE_VERSIONS = frozenset({(2, 40), (3, 2)})
+
+
+def exact_single_table_sources(evidence):
+    """Pin every surface source on single-table SoftHSM-style lanes.
+
+    One legacy row per manifest table plus one scan row per scan table;
+    each scan label names its table's own admitted version under the
+    table's module path. Refuses (never echoes) unadmitted versions.
+    """
+    manifest_tables = [
+        table
+        for module in evidence["discovery"]
+        for table in module["tables"]
+        if table.get("source") == "manifest"
+    ]
+    scan_tables = [
+        table
+        for module in evidence["discovery"]
+        for table in module["tables"]
+        if table.get("source") == "scan"
+    ]
+    for table in manifest_tables:
+        require(
+            table.get("entries") == 68,
+            f"manifest table is not a 68-entry table: {table!r}",
+        )
+    wanted = Counter({("legacy_function_list", "full", 68): len(manifest_tables)})
+    for table in scan_tables:
+        version = table.get("version")
+        require(
+            isinstance(version, list)
+            and len(version) == 2
+            and all(type(value) is int for value in version)
+            and tuple(version) in ADMITTED_SCAN_TABLE_VERSIONS,
+            f"scan table version is not an admitted SoftHSM table: {table!r}",
+        )
+        require(
+            table.get("entries") == 68,
+            f"scan table is not a 68-entry table: {table!r}",
+        )
+        path = next(
+            module["path"]
+            for module in evidence["discovery"]
+            if table in module["tables"]
+        )
+        wanted[(f"{path} table {version[0]}.{version[1]}", "full", 68)] += 1
+    actual = Counter(
+        (surface["source"], surface["walk"], surface["functions"])
+        for surface in evidence["surfaces"]
+    )
+    require(actual == wanted, f"unexpected surface sources: {evidence['surfaces']!r}")
+
+
+def exact_g1_surface_sources(evidence):
+    """Pin every G1 surface source: the manifest legacy walk, the v30
+    interface walk, the null-list interface nothing is walked from, and
+    one scan walk per provider table under the observed path. The vendor
+    interface (index 1) carries no surface; vendor_interfaces counts it.
+    """
+    path = evidence["discovery"][0]["path"]
+    wanted = Counter(
+        {
+            ("legacy_function_list", "full", 68): 1,
+            ("interface[0] exact_standard", "full", 92): 1,
+            ("interface[2] exact_standard", "not_walked", 0): 1,
+            (f"{path} table 2.40", "full", 68): 1,
+            (f"{path} table 3.0", "full", 92): 1,
+        }
+    )
+    actual = Counter(
+        (surface["source"], surface["walk"], surface["functions"])
+        for surface in evidence["surfaces"]
+    )
+    require(actual == wanted, f"unexpected G1 surface sources: {evidence['surfaces']!r}")
 
 
 def table_signature(evidence):
@@ -5663,14 +5748,33 @@ def validate_proxy_capacity_fallback(document, module_path=None):
     # attached leading templates short-accept theirs.
     soft_surfaces = Counter()
     proxy_surfaces = Counter()
+    soft_sources = []
+    proxy_sources = []
     for surface in evidence["surfaces"]:
         require(surface["acquisition"] == "ok", f"surface acquisition failure: {surface}")
         if surface["source"].startswith(f"{soft['path']} "):
             soft_surfaces[(surface["walk"], surface["functions"])] += 1
+            soft_sources.append(surface["source"])
         elif surface["source"].startswith(f"{proxy['path']} "):
             proxy_surfaces[(surface["walk"], surface["functions"])] += 1
+            proxy_sources.append(surface["source"])
         else:
             require(False, f"surface belongs to neither module: {surface}")
+    # Prefix routing is not enough: each surface must name its module's
+    # validated table exactly, or a relabeled row hides in the shape.
+    soft_version = tuple(soft_tables[0]["version"])
+    require(
+        soft_sources == [f"{soft['path']} table {soft_version[0]}.{soft_version[1]}"],
+        f"unexpected SoftHSM2 surface sources: {soft_sources!r}",
+    )
+    require(
+        proxy_sources
+        and all(
+            source == f"{proxy['path']} table {shape[0]}.{shape[1]}"
+            for source in proxy_sources
+        ),
+        f"unexpected proxy surface sources: {proxy_sources!r}",
+    )
     require(
         soft_surfaces in (Counter({("full", 68): 1}), Counter({("known_prefix", 68): 1})),
         f"unexpected SoftHSM2 surfaces: {dict(soft_surfaces)}",
@@ -5832,6 +5936,7 @@ def validate_clean_metrics(
         else LEGACY_SURFACES
     )
     exact_shape(evidence, 68, 68, 136, surfaces, 0, "absent")
+    exact_single_table_sources(evidence)
     exact_common(
         evidence,
         aliases=[],
@@ -5848,25 +5953,11 @@ def validate_clean_metrics(
         corroborated == [discovery == "corroborated"],
         f"unexpected corroboration: {evidence['discovery']}",
     )
-    if discovery == "corroborated":
-        wanted_surface_sources = Counter(
-            ("legacy_function_list", f"{evidence['discovery'][0]['path']} table 2.40")
-        )
-        surface_sources = Counter(surface["source"] for surface in evidence["surfaces"])
-        require(
-            surface_sources == wanted_surface_sources,
-            f"unexpected corroborated surface sources: {evidence['surfaces']}",
-        )
-    elif discovery == "manifest-only":
+    if discovery == "manifest-only":
         require(
             [object_["sources"] for object_ in evidence["discovery"][0]["objects"]]
             == [wanted_sources],
             f"unexpected manifest-only object sources: {evidence['discovery']}",
-        )
-        require(
-            Counter(surface["source"] for surface in evidence["surfaces"])
-            == Counter({"legacy_function_list": 1}),
-            f"unexpected manifest-only surface sources: {evidence['surfaces']}",
         )
     exact_capture_modules(document)
 
@@ -6273,6 +6364,7 @@ def validate_induced(lane, document):
         # the live scan walk each report the provider's single NULL entry.
         skipped = [{"name": "C_GetFunctionStatus", "reason": "null pointer"}] * 2
         exact_shape(evidence, 161, 93, 186, G1_SURFACES, 1, "ok")
+        exact_g1_surface_sources(evidence)
         exact_common(evidence, aliases=aliases, skipped=skipped, in_flight=0)
         exact_counters(evidence)
     elif lane == "G2":
@@ -6281,10 +6373,12 @@ def validate_induced(lane, document):
         require(len(groups[0]) == len(set(groups[0])) == 67, f"G2 alias group: {groups}")
         require("C_WaitForSlotEvent" not in groups[0], f"G2 stranded name was aliased: {groups}")
         exact_shape(evidence, 68, 2, 4, LEGACY_SURFACES + LEGACY_SURFACES, 0, "absent")
+        exact_single_table_sources(evidence)
         exact_common(evidence, aliases=groups, skipped=[], in_flight=1)
         exact_counters(evidence)
     elif lane == "G3":
         exact_shape(evidence, 68, 68, 136, LEGACY_SURFACES + LEGACY_SURFACES, 0, "absent")
+        exact_single_table_sources(evidence)
         exact_common(evidence, aliases=[], skipped=[], in_flight=0)
         require(evidence["event_loss"] > 0, f"event_loss: {evidence['event_loss']}")
         require(evidence["unmatched_closes"] in (0, 1), evidence["unmatched_closes"])
@@ -6995,6 +7089,11 @@ def self_test():
     rejected(lambda: exact_role_counts(reversed_roles))
     print("observer and inspect make zero calls; only the offline helper makes ten: OK")
     clean_evidence = evidence_fixture(LEGACY_SURFACES)
+    # Scan-only surfaces carry the scanned table's label (real captures:
+    # "{path} table 2.40", never the manifest-only legacy label).
+    clean_evidence["surfaces"][0]["source"] = (
+        f"{clean_evidence['discovery'][0]['path']} table 2.40"
+    )
     clean_evidence.update(table_entries=68, slots=68, active_slots=68, attached_probes=136)
     clean = document_fixture(
         clean_evidence,
@@ -8125,6 +8224,8 @@ def self_test():
     # fully-walked SoftHSM2 surface, and ambient discovery races.
     soft32 = copy.deepcopy(proxy)
     soft32["evidence"]["discovery"][0]["tables"][0]["version"] = [3, 2]
+    # The 3.2 table's surface carries the 3.2 label, like the 2.40 one does.
+    soft32["evidence"]["surfaces"][0]["source"] = f"{soft_path} table 3.2"
     validate_proxy_capacity_fallback(soft32, module_path=soft_path)
     softfull = copy.deepcopy(proxy)
     softfull["evidence"]["surfaces"][0]["walk"] = "full"
@@ -9870,6 +9971,18 @@ def self_test():
 
     induced = {}
     g1 = evidence_fixture(G1_SURFACES, sources=("scan", "manifest"))
+    # True G1 provenance per the discover manifest over provider.c: legacy
+    # and v30 interface walks, the null-list interface with nothing walked,
+    # and one scan walk per provider table (vendor index 1 has no surface).
+    g1_path = g1["discovery"][0]["path"]
+    for surface, source in zip(g1["surfaces"], [
+        "legacy_function_list",
+        f"{g1_path} table 2.40",
+        "interface[0] exact_standard",
+        f"{g1_path} table 3.0",
+        "interface[2] exact_standard",
+    ]):
+        surface["source"] = source
     g1.update(
         table_entries=161,
         slots=93,
@@ -9881,6 +9994,9 @@ def self_test():
     )
     induced["G1"] = document_fixture(g1)
     g2 = evidence_fixture(LEGACY_SURFACES + LEGACY_SURFACES, sources=("scan", "manifest"))
+    # Corroborated single-table lanes scan exactly what clean corroborated
+    # scans: one legacy walk plus one 2.40 table walk under the same path.
+    g2["surfaces"][0]["source"] = f"{g2['discovery'][0]['path']} table 2.40"
     g2.update(
         table_entries=68,
         slots=2,
@@ -9890,6 +10006,8 @@ def self_test():
     )
     induced["G2"] = document_fixture(g2)
     g3 = evidence_fixture(LEGACY_SURFACES + LEGACY_SURFACES, sources=("scan", "manifest"))
+    # Same corroborated single-table shape as G2 (legacy plus 2.40 walks).
+    g3["surfaces"][0]["source"] = f"{g3['discovery'][0]['path']} table 2.40"
     g3.update(
         table_entries=68,
         slots=68,

@@ -67,13 +67,14 @@ module, procs, threads, iters, gate, errors = sys.argv[1:]
 root = pathlib.Path(gate).parent
 (root / 'fixture.pid').write_text(str(os.getpid()))
 barrier = os.environ.get('MT_FORK_BARRIER')
+nkids = 3 if os.environ.get('CONTROL_FORK_THREE') == '1' else 4
 names = ['C_GenerateRandom','C_DigestInit','C_DigestUpdate','C_DigestFinal',
  'C_FindObjectsInit','C_FindObjects','C_FindObjectsFinal','C_GetSessionInfo']
 dev, ino = mapped_identity(module)
 for i, name in enumerate(names):
  print('TARGET '+json.dumps({'name':name,'dev':dev,'ino':ino,'file_offset':4096+i*16}), flush=True)
 kids = []
-for _ in range(4):
+for _ in range(nkids):
  pid = os.fork()
  if pid == 0:
   fd = os.open(barrier, os.O_RDONLY) if barrier else None
@@ -374,6 +375,75 @@ class BarrierControlTests(unittest.TestCase):
                         os.kill(int(path.read_text()), 9)
                     except (ProcessLookupError, ValueError):
                         pass
+
+    def kill_recorded_tree(self):
+        # Reap stragglers the harness did not own: recorded fixture,
+        # observer and workload-child pids.
+        for name in ("fixture.pid", "observer.pid"):
+            path = self.out / name
+            if path.exists():
+                try:
+                    os.kill(int(path.read_text()), 9)
+                except (ProcessLookupError, ValueError):
+                    pass
+        wl_path = self.out / "mt-system.wl"
+        if wl_path.exists():
+            for line in wl_path.read_text().splitlines():
+                if line.startswith("CHILD pid="):
+                    try:
+                        os.kill(int(line.split("=")[1]), 9)
+                    except (ProcessLookupError, ValueError):
+                        pass
+
+    def test_workload_root_death_is_typed_refusal(self):
+        # Killing the workload root after LEDGER (holder alive, gate
+        # released) must fail loudly with the typed root reason: the
+        # gate checks the root generation, not just the holder. (A
+        # pre-release death already fails at the capturing gate via
+        # the oracle's gate_released refusal; this twin targets the
+        # post-release window the gate owns.)
+        proc = subprocess.Popen(
+            self.control_argv(), env=self.env, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            self.await_wl_text(proc, "LEDGER ")
+            launched = int((self.out / "mt-system.wl").read_text()
+                           .split("READY pid=")[1].split()[0])
+            os.kill(launched, signal.SIGKILL)
+            stdout, stderr = proc.communicate(timeout=90)
+            self.assertNotEqual(proc.returncode, 0, stdout + stderr)
+            rows = [json.loads(line) for line in
+                    (self.out / "results.jsonl").read_text().splitlines()]
+            self.assertEqual(len(rows), 1, rows)
+            self.assertFalse(rows[0]["pass"], rows)
+            self.assertEqual(rows[0]["detail"], "workload root died before release", rows)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=10)
+            self.kill_recorded_tree()
+
+    def test_missing_child_is_typed_refusal(self):
+        # A workload that reaches release with three live children
+        # instead of four must fail loudly with the typed children
+        # reason: the gate counts the root's live children.
+        env = dict(self.env, CONTROL_FORK_THREE="1")
+        proc = subprocess.Popen(
+            self.control_argv(), env=env, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            stdout, stderr = proc.communicate(timeout=90)
+            self.assertNotEqual(proc.returncode, 0, stdout + stderr)
+            rows = [json.loads(line) for line in
+                    (self.out / "results.jsonl").read_text().splitlines()]
+            self.assertEqual(len(rows), 1, rows)
+            self.assertFalse(rows[0]["pass"], rows)
+            self.assertEqual(rows[0]["detail"], "workload children died before release", rows)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=10)
+            self.kill_recorded_tree()
 
     def test_holder_row_consumes_no_ambient_allowance(self):
         # The oracle side of the interaction: a holder-shaped row

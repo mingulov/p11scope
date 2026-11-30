@@ -292,20 +292,25 @@ capture, and a consumer must dispatch on the top-level `lane` field
 
 - The **profile** lane (`render::profile_json`, verdict
   `verdict_with_selection(true)`) embeds `versioned_evidence`: the full base
-  set plus the profile-only fields `interface_selection`,
-  `attach_mechanisms`, `pid_descendant_gaps`, `multi_rebuild_gaps`,
-  `pid_descendant_gaps_admitted`, `member_stop_attached`,
-  `member_stop_unattached`, and the learned-file counts
-  `learned_staged_files`, `learned_event_loss`, and
+  set plus the profile-only selection fields `interface_selection` and
+  `attach_mechanisms` and the shared gap counts `pid_descendant_gaps`,
+  `multi_rebuild_gaps`, `pid_descendant_gaps_admitted`,
+  `member_stop_attached`, `member_stop_unattached`, and the learned-file
+  counts `learned_staged_files`, `learned_event_loss`, and
   `learned_cap_skipped`. Its
   verdict is selection-aware: a descendant gap, a rebuild gap, or any
   selection loss forces `PARTIAL`.
 - The **metrics** lane (`render::json`, verdict
-  `verdict_with_selection(false)`) embeds `Evidence` directly, so the
-  `#[serde(skip)]` profile-only fields above are absent. Its verdict is
-  selection-blind by construction: the same capture that reads `PARTIAL` as
-  profile over a descendant gap reads `COMPLETE`-eligible as metrics, with no
-  contradiction — the metrics verdict never saw the selection state.
+  `verdict_with_selection(false)`) embeds `Evidence` directly plus the
+  shared gap counts above, so only the two `#[serde(skip)]`
+  profile-only selection fields are absent. Its verdict is blind to
+  selection state by construction but gates on descendant gaps like
+  the profile lane: a metrics capture that loses short-lived
+  processes reads `PARTIAL` with the `pid_descendant_gaps` cause and
+  the `metrics short-lived scope` gap row (metrics-lane only, never
+  filed on profile/trace or owned runs, which learn with their own
+  rows). A metrics capture that loses nothing stays
+  `COMPLETE`-eligible.
 
 Both current v3 lanes include `attach_backend`: the existing Session's
 `selection`, `fallback`, and `scope_filter` metadata. This disclosure does not
@@ -452,8 +457,11 @@ facts are complete; this disclaims attribute coverage instead of claiming it:
 
 `learned_staged_files`, `learned_event_loss`, and `learned_cap_skipped`
 are saturating u64 counts from kernel file-open learning (the fanotify
-drain, system scope, profile/trace lanes), always present on the profile
-lane and zero when nothing was learned. `learned_staged_files` counts
+drain, system scope, profile/trace lanes), always present on both the
+profile and metrics lanes and zero when nothing was learned. On the
+metrics lane the staged count always reads zero (file learning never
+arms there); the loss and cap counts can carry owned-run learning
+loss. `learned_staged_files` counts
 provider files the drain proved on held bytes and staged for later runs;
 it is informational and never a verdict input. `learned_event_loss`
 counts queue overflows, lost drain tails, and unexpected drain deaths
@@ -504,7 +512,8 @@ hides its multiplicity either way; the concise coverage line stays
 one line with it. This is a v3-additive disclosure that introduces
 no new schema revision.
 
-`pid_descendant_gaps` and `multi_rebuild_gaps` are saturating u64 counts.
+`pid_descendant_gaps` and `multi_rebuild_gaps` are saturating u64 counts,
+present on both the profile and metrics lanes.
 `pid_descendant_gaps` is zero for exact PID scope because process-creation
 tracking is not attached there. For cgroup scope it counts destination-
 authenticated ingress gaps: a newly admitted child `ProcessView` after a
@@ -531,7 +540,7 @@ gaps, and the lifecycle floor) was never observed — members sighted in
 a walk but never scanned land in the remainder too. The text row splits
 the count (`<total> short-lived process gaps (<admitted> seen after
 start, <rest> never seen)`); the total still gates the
-verdict, and the split never feeds shares, verdicts, or completeness.
+verdict on both lanes, and the split never feeds shares, verdicts, or completeness.
 
 `member_stop_attached` counts run-tree provider mappers the member-stop
 backstop held until their probes attached; `member_stop_unattached`
@@ -571,9 +580,9 @@ result presented as complete). Every publication carries
 `"D-transitive depth=2 objects<=32 edges<=128 exe-bytes<=1MiB
 capture-bytes<=64MiB names<=255B verdicts<=1024"`. The four counts are
 saturating u64s summing to the analyzed subpopulation, never to
-`pid_descendant_gaps` itself. Under `--mode metrics` the
-`pid_descendant_gaps` denominator key itself is absent
-(profile-only); the split still classifies the same subpopulation.
+`pid_descendant_gaps` itself. The `pid_descendant_gaps` denominator
+key rides both lanes, so the split classifies the same
+subpopulation under `--mode metrics` too.
 Hints are never calls, never verdicts,
 never merged into call or attribution shares, and settle no birth,
 admission, absence, or call (R57). `dlopen`-only provider use is
@@ -1352,6 +1361,22 @@ the thirteen reasons below:
 No path, pid, or executable ever appears in these rows: anything else
 filed under the subject redacts to the generic `discovery subject` /
 `discovery unavailable` pair.
+
+Metrics short-lived scope gaps file under their own subject, on the
+metrics lane only. Each record is
+`{name: "metrics short-lived scope", reason}` with `reason` exactly:
+
+- `providers loaded only by short-lived processes are not attached in
+  metrics mode (no file learning)`: the metrics capture lost
+  short-lived processes, and metrics never arms file learning, so
+  providers mapped only by those processes were never attached. Filed
+  once per capture, only when `evidence.pid_descendant_gaps` is
+  nonzero; a metrics capture that scanned every short-lived mapper
+  attached its providers through the scan and files no row. Profile,
+  trace, and owned-run captures never file it (they learn with their
+  own rows). The gap count rides in `evidence.pid_descendant_gaps`,
+  and the row forces `PARTIAL` through the `skipped` observation
+  cause beside the gap cause itself.
 
 Counting-coverage retirements file under their own subject. Each record
 is `{name: "counting coverage", reason}` with `reason` exactly:

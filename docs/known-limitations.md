@@ -682,8 +682,9 @@ listed with its path, the program that first loaded it
 (`first_loaded_by`), and its missed first use as an unobserved
 window; the capture stays `PARTIAL` with the fixed learned-file gap
 row. The first use itself is still missed. Learning covers detailed
-`profile`/`trace` under `--system` only (cgroup, pid, inventory and
-counter scopes keep their existing gaps), needs privilege for
+`profile`/`trace` under `--system` only (cgroup, pid, inventory,
+counter and `--mode metrics` scopes keep their existing gaps), needs
+privilege for
 fanotify filesystem marks (a capture without it keeps today's gaps
 and files the unavailable-learning gap), caps at 32 learned files per
 capture (named aggregate refusal beyond), and cannot see providers
@@ -691,6 +692,13 @@ only on filesystems invisible to the observer's mount namespace (such
 as a container-private tmpfs): those stay unknown, never guessed.
 Wrap such tools in `sudo p11scope run --user $USER -- <tool>` (or
 pass `--prearm-module PATH`) when first-run coverage matters.
+`--mode metrics` never learns at all: providers mapped only by
+short-lived processes are never attached there, and a metrics
+capture that loses short-lived processes files the
+`metrics short-lived scope` gap row with its `pid_descendant_gaps`
+count (`PARTIAL`). Capture in profile mode instead, or pass
+`--prearm-module PATH` for each provider file — metrics with a
+prearmed provider counts every short-lived run exactly.
 
 `run` learns the same way from its own tree, without fanotify: the
 observer watches its owned descendants, proves a mapped provider

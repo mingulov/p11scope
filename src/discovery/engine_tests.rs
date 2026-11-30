@@ -98513,6 +98513,11 @@ fn no_context_row_stays_at_capture_end_when_the_filed_view_leaves() {
     // The filed view leaves through the production release path before
     // any context attaches for it.
     engine.release_view_id(view);
+    assert!(
+        engine.loader_context_gap_views.is_empty(),
+        "release folds the owed filing out of the list ({} left)",
+        engine.loader_context_gap_views.len()
+    );
     engine.views.retain(|candidate| candidate.id() != view);
     engine.settle_terminal_drain();
     child.close();
@@ -98523,11 +98528,6 @@ fn no_context_row_stays_at_capture_end_when_the_filed_view_leaves() {
         }),
         "a filed view that left keeps its row: {:?}",
         engine.counters.object_skips
-    );
-    assert!(
-        engine.loader_context_gap_views.is_empty(),
-        "release folds the owed filing out of the list ({} left)",
-        engine.loader_context_gap_views.len()
     );
 }
 

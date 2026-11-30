@@ -5003,6 +5003,27 @@ fn gap_quantum_post_covers_gap_service() {
             "the head request lacks its unfinished row"
         ))
     );
+    // Relief intake in the gap fails: no twin ticket exists pre-kill,
+    // so the exemption never applies here.
+    let mut engine = Engine::empty();
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
+    engine.next_view_id = 2;
+    engine.counters.object_skips.push(row());
+    fill_refresh_queue(&mut engine, head_pid, 256, false, 5_000_000);
+    let floor = engine.refresh_queue.refresh_ledger().len();
+    assert!(
+        engine.request_refresh_consumed(head_pid, Some(2_000_000)),
+        "the head relief-admits"
+    );
+    let out = gap_quantum_post(&engine, head_pid, floor, &HeadLatch::Unadmitted);
+    assert_eq!(
+        out.violation,
+        Some(ServiceQuantumViolation::Latch(
+            HeadLatchViolation::AtCapacity { occupancy: 256 }
+        ))
+    );
 }
 
 /// Kill quanta: normal sighting latches, the freed-slot exemption
@@ -5085,6 +5106,22 @@ fn kill_quantum_post_covers_kill_service() {
         }
     }
     drop(latch);
+    // Row loss in a kill tick fails with the row reason, not the
+    // latch: the request is legitimately admitted and carried.
+    let mut engine = Engine::empty();
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(1), head_pid).expect("head view"));
+    engine.next_view_id = 2;
+    fill_refresh_queue(&mut engine, head_pid, 100, true, 5_000_000);
+    let floor = 0;
+    let out = kill_quantum_post(&engine, head_pid, floor, &HeadLatch::Unadmitted, false);
+    assert_eq!(
+        out.violation,
+        Some(ServiceQuantumViolation::Rows(
+            "the head request lacks its unfinished row"
+        ))
+    );
 }
 
 /// Slow host (brief): the completion record arrives after the

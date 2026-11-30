@@ -35,6 +35,10 @@ def hosted_job():
     return ci_text().split("\n  privileged-e2e:\n", 1)[1].split("\n  release-preview:\n", 1)[0]
 
 
+def release_job():
+    return ci_text().split("\n  release-preview:\n", 1)[1].split("\n  coverage:\n", 1)[0]
+
+
 def hosted_step(name):
     marker = f"      - name: {name}\n"
     block = hosted_job()
@@ -48,6 +52,32 @@ def hosted_step(name):
 
 def hosted_python(name):
     return hosted_step(name).split("<<'PY'\n", 1)[1].split("\nPY", 1)[0]
+
+
+def wrapped_step_script(job_text, name):
+    """Resolve a run-private.sh step to its extracted step-script text.
+
+    Privacy-boundary steps are single wrapper invocations; their bodies
+    live in scripts/ci/*-step.sh. Follows the actual wiring so the test
+    always executes what the workflow runs.
+    """
+    marker = f"      - name: {name}\n"
+    if marker not in job_text:
+        raise AssertionError(f"capture step missing: {name}")
+    step = job_text.split(marker, 1)[1].split("\n      - ", 1)[0]
+    match = re.search(
+        r"run: scripts/ci/run-private\.sh \S+ -- (scripts/ci/\S+\.sh)\n",
+        step + "\n",
+    )
+    if match is None:
+        raise AssertionError(f"capture step is not a wrapped call: {name}")
+    return (ROOT / match.group(1)).read_text(encoding="utf-8")
+
+
+def wrapped_step_python(job_text, name):
+    """Extract the <<'PY' heredoc from a wrapped step's script file."""
+    return wrapped_step_script(job_text, name).split(
+        "<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
 
 
 class PackagedBpftool(unittest.TestCase):
@@ -267,8 +297,9 @@ class ResidualGates(unittest.TestCase):
         """F-04: one privileged CI E2E job running the gated capture cells."""
         text = ci_text()
         self.assertIn("privileged-e2e", text)
-        self.assertIn("system-scope-measure", text)
         block = hosted_job()
+        cells = wrapped_step_script(block, "Run four gated system-scope cells")
+        self.assertIn("scripts/system-scope-measure.sh", cells)
         self.assertIn("runs-on: ubuntu-26.04", block)
         self.assertNotIn("self-hosted", block)
         timeout = re.search(r"(?m)^    timeout-minutes: (\d+)$", block)
@@ -280,7 +311,8 @@ class ResidualGates(unittest.TestCase):
         self.assertIn("--release -p p11scope -p p11scope-discover", block)
 
     def test_hosted_system_cell_validator_refuses_missing_or_unproven(self):
-        program = hosted_python("Validate four required capture records")
+        program = wrapped_step_python(
+            hosted_job(), "Validate four required capture records")
         expected = ("pid/metrics", "pid/profile", "system/metrics", "system/profile")
         records = {}
         for key in expected:
@@ -340,7 +372,8 @@ class ResidualGates(unittest.TestCase):
                         self.assertEqual(result.stdout.count("PASS "), 4)
 
     def test_hosted_capture_step_uses_prebuilt_pair_and_propagates_failure(self):
-        program = hosted_step("Run four gated system-scope cells")
+        program = wrapped_step_script(
+            hosted_job(), "Run four gated system-scope cells")
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             tools = root / "bin"
@@ -375,7 +408,8 @@ class ResidualGates(unittest.TestCase):
                 '#!/bin/sh\nprintf "%s\\n" "$@" > "$TMPDIR/argv.txt"\nexit "${CAPTURE_EXIT:-0}"\n')
             harness.chmod(0o755)
             environment = os.environ | {"PATH": str(tools) + os.pathsep + os.environ["PATH"],
-                                        "TMPDIR": str(root)}
+                                        "TMPDIR": str(root),
+                                        "RUN_PRIVATE_ACTIVE": "1"}
             result = subprocess.run(["bash", "-c", program], cwd=root, env=environment,
                                     text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -430,17 +464,34 @@ class ResidualGates(unittest.TestCase):
                                         text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 outputs = list((root / "hosted-context").iterdir())
-                self.assertEqual(len(outputs), 4 if failed else 2)
+                self.assertEqual(sorted(path.name for path in outputs),
+                                 ["doctor-status.txt", "doctor.txt"])
                 for output in outputs:
                     self.assertLessEqual(output.stat().st_size, 16384)
                     self.assertNotIn(b"PRIVATE_UNSELECTED_CONTENT", output.read_bytes())
 
+    def test_hosted_uploads_carry_no_cell_tails(self):
+        """Cell stderr/workload tails must be absent everywhere under the
+        hosted-system-cells upload root: neither collected nor uploaded."""
+        block = hosted_job().split("      - name: Retain bounded hosted capture results\n", 1)[1]
+        paths = re.findall(r"^            (\S.*)$", block, flags=re.MULTILINE)
+        self.assertTrue(paths, "upload block lists no paths")
+        for path in paths:
+            self.assertNotIn("stderr", path)
+            self.assertNotIn("workload", path)
+
     def test_hosted_step_env_does_not_call_if_only_status_functions(self):
         # GitHub Context availability permits these functions in steps.if,
         # not steps.env. YAML and shell parsing cannot validate that API.
-        block = hosted_job().split("      - name: Collect bounded capture context\n", 1)[1]
-        environment = block.split("        env:\n", 1)[1].split("        run:", 1)[0]
-        self.assertNotRegex(environment, r"\b(?:always|cancelled|failure|success)\s*\(")
+        marker = "      - name: Collect bounded capture context\n"
+        step = hosted_job().split(marker, 1)[1].split("\n      - ", 1)[0]
+        self.assertIn("if: ${{ !cancelled() }}", step,
+                      "the status function lives in if:, the only place it is available")
+        self.assertNotIn("env:", step,
+                         "the collection step takes its root via argv, not env")
+        if "        env:\n" in step:
+            environment = step.split("        env:\n", 1)[1].split("        run:", 1)[0]
+            self.assertNotRegex(environment, r"\b(?:always|cancelled|failure|success)\s*\(")
 
     def test_release_preview_job_exists(self):
         """F-28: release-preview CI job (musl/docker/SBOM/build-release)."""
@@ -468,15 +519,22 @@ class ResidualGates(unittest.TestCase):
     def test_release_preview_passes_an_evidence_root(self):
         """F-28: build-release.sh exits 2 without its one evidence-root
         argument, whose parent also supplies the private temporary directory."""
-        block = ci_text().split("\n  release-preview:\n", 1)[1]
-        block = block.split("\n  coverage:\n", 1)[0]
+        block = release_job()
         self.assertIn('mkdir -m 700 "$RUNNER_TEMP/release-evidence"', block)
-        self.assertIn(
-            '- run: TMPDIR="$RUNNER_TEMP/release-evidence" '
-            'scripts/build-release.sh "$RUNNER_TEMP/release-evidence/receipt"',
+        invocations = re.findall(
+            r"run-private\.sh \S+ -- env TMPDIR=(\S+) scripts/build-release\.sh"
+            r"((?: --capture-mode \S+)?) (\S+)",
             block,
         )
-        self.assertNotIn("- run: scripts/build-release.sh\n", block)
+        self.assertEqual(len(invocations), 2,
+                         "FULL and p0 receipts each get one wrapped build-release call")
+        for tmpdir, _, receipt in invocations:
+            self.assertEqual(tmpdir, "$RUNNER_TEMP/release-evidence")
+            self.assertTrue(receipt.startswith("$RUNNER_TEMP/release-evidence/receipt"),
+                            f"evidence-root argument missing: {receipt}")
+        bare = [line for line in block.splitlines()
+                if "scripts/build-release.sh" in line and "release-evidence" not in line]
+        self.assertEqual(bare, [])
 
     def test_advisory_gate_exists(self):
         """F-27: cargo audit/deny CI gate + deny.toml."""
@@ -490,10 +548,7 @@ class ResidualGates(unittest.TestCase):
         self.assertTrue(DENY_TOML.is_file(), "deny.toml missing")
 
     def test_release_summary_exposes_fixed_diagnostics_without_private_log_text(self):
-        block = ci_text().split("      - name: Release receipt summary\n", 1)[1]
-        program = textwrap.dedent(
-            block.split("<<'PY'\n", 1)[1].split("\n          PY\n", 1)[0]
-        )
+        program = wrapped_step_python(release_job(), "Release receipt summary")
         private = "PRIVATE_CANARY_/secret-path/::error::untrusted"
         cases = (
             (
@@ -541,10 +596,7 @@ class ResidualGates(unittest.TestCase):
                 self.assertNotIn("private compiler input", rendered)
 
     def test_release_summary_locates_canary_assertions_without_their_values(self):
-        block = ci_text().split("      - name: Release receipt summary\n", 1)[1]
-        program = textwrap.dedent(
-            block.split("<<'PY'\n", 1)[1].split("\n          PY\n", 1)[0]
-        )
+        program = wrapped_step_python(release_job(), "Release receipt summary")
         private = "PRIVATE_::error::canary-bytes"
         stderr = (
             "Traceback (most recent call last):\n"
@@ -585,10 +637,7 @@ class ResidualGates(unittest.TestCase):
         self.assertIn("ruff", text)
 
     def test_caught_capture_rejection_reports_fixed_signature_without_publishing_its_data(self):
-        block = ci_text().split("      - name: Release receipt summary\n", 1)[1]
-        program = textwrap.dedent(
-            block.split("<<'PY'\n", 1)[1].split("\n          PY\n", 1)[0]
-        )
+        program = wrapped_step_python(release_job(), "Release receipt summary")
         private = "PRIVATE_CAPTURE_SCHEMA_AND_PATH"
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -627,8 +676,7 @@ class ResidualGates(unittest.TestCase):
         import runpy
 
         checker = runpy.run_path(str(ROOT / "scripts/check-capture-evidence.py"))
-        block = ci_text().split("      - name: Release receipt summary\n", 1)[1]
-        program = textwrap.dedent(block.split("<<'PY'\n", 1)[1].split("\n          PY\n", 1)[0])
+        program = wrapped_step_python(release_job(), "Release receipt summary")
         errors = []
         for name in checker["COUNTERS"]:
             values = dict.fromkeys(checker["COUNTERS"], 0)

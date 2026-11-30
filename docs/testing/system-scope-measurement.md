@@ -67,7 +67,11 @@ Each condition produces `record.json` using schema
 `p11scope/system-scope-measurement/v1` and `summary.txt`; the matrix collects
 its conditions in `matrix.json`. Preserve the raw report or trace, stderr
 markers, workload ledger, mapping receipts and resource samples alongside
-those summaries. Records include:
+those summaries. The full records stay runner-local: CI uploads only
+`public-matrix.json`, a strict allowlist projection (schema
+`p11scope/system-scope-public-matrix/v1`) carrying typed verdicts,
+counters, digests and fixed reason codes — never argv, paths, notes or
+stderr-derived text. Records include:
 
 - exact commands, revision/cleanliness, binary/provider identities, kernel,
   CPU topology, configuration, workload seed and actual burst clocks;

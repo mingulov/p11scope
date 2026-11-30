@@ -84,7 +84,8 @@ class WorkflowTests(unittest.TestCase):
             (work / "tmp").mkdir(mode=0o700)
             (root / "spike").mkdir()
             shutil.copy(ROOT / "spike/expected.txt", root / "spike/expected.txt")
-            for script in ("check-capture-evidence.py", "qualify-return-probe-admission.py"):
+            for script in ("check-capture-evidence.py", "qualify-return-probe-admission.py",
+                           "_canary_emit.py"):
                 shutil.copy(ROOT / "scripts" / script, scripts / script)
             shutil.copy(ROOT / "scripts/matrix/check-count-multiset.py", scripts / "matrix")
             fixture = runpy.run_path(str(ROOT / "scripts/check-capture-evidence.py"))

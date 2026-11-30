@@ -864,26 +864,10 @@ for scope in $SCOPES; do
     done
 done
 
-python3 -I -c "
-import glob, json
-records = {}
-for path in sorted(glob.glob('$WORK/*/record.json')):
-    with open(path) as handle:
-        record = json.load(handle)
-    key = record['condition']['scope'] + '/' + record['condition']['mode']
-    records[key] = record
-with open('$WORK/matrix.json', 'w') as handle:
-    with open('$WORK/observer.identity.json') as observer_handle:
-        observer_identity = json.load(observer_handle)
-    json.dump({'schema': 'p11scope/system-scope-matrix/v1',
-               'harness_git_rev': '$GIT_REV',
-               'observer_source_revision': None,
-               'observer_binary_identity': observer_identity,
-               'records': records}, handle, indent=2)
-try:
-    print('matrix: $WORK/matrix.json', flush=True)
-except BrokenPipeError:
-    pass
-"
+# Assemble the local matrix.json (full records, runner-local) and render
+# public-matrix.json, the typed schema-checked upload copy. A refused
+# render fails the step loudly instead of publishing a partial matrix.
+python3 -I scripts/assemble-system-scope-matrix.py \
+    --work "$WORK" --harness-git-rev "$GIT_REV"
 
 echo "=== system-scope-measure: DONE ==="

@@ -197,6 +197,7 @@ RUN = [
     ("test_public_cli_breadth.py", []),
     ("test_public_cli_oracle.py", []),
     ("test_public_cli_qualifier.py", []),
+    ("test_public_matrix.py", []),
     ("test_qualifier_guard_blocks.py", []),
     ("test_p11kit_transparency_oracle.py", []),
     ("test_real_provider_oracle.py", []),

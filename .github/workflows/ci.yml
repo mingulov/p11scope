@@ -1333,8 +1333,7 @@ jobs:
             /var/tmp/p11scope-ws-tmp/hosted-capabilities.txt
             /var/tmp/p11scope-ws-tmp/hosted-context/doctor.txt
             /var/tmp/p11scope-ws-tmp/hosted-context/doctor-status.txt
-            /var/tmp/p11scope-ws-tmp/hosted-system-e2e/matrix.json
-            /var/tmp/p11scope-ws-tmp/hosted-system-e2e/*/summary.txt
+            /var/tmp/p11scope-ws-tmp/hosted-system-e2e/public-matrix.json
           if-no-files-found: warn
           retention-days: 7
   # SYSPLAN residual F-28: release preview (musl FULL and P0 builds,

@@ -170,7 +170,8 @@ class CoordinatorTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         (self.root / "scripts").mkdir()
         shutil.copy2(HELPER, self.root / "scripts/kubernetes-runtime.py")
-        for name in ("qualify-return-probe-admission.py", "check-capture-evidence.py"):
+        for name in ("qualify-return-probe-admission.py", "check-capture-evidence.py",
+                     "_canary_emit.py"):
             shutil.copy2(ROOT / "scripts" / name, self.root / "scripts" / name)
         (self.root / "mise.toml").write_text('[tools]\nkind = "0.33.0"\n')
         self.binary = self.root / "p11scope"

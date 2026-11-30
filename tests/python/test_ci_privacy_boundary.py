@@ -62,6 +62,7 @@ _LANE_STRINGS = (
     "dump-owned-bpf-maps",
     "capture-stopped-canary",
     "system-scope-measure",
+    "assemble-system-scope-matrix",
     "qualify-task-storage-canary",
 )
 
@@ -118,13 +119,15 @@ _AUDITED_UPLOADS = {
     "${{ runner.temp }}/release-evidence/${{ matrix.public }}/":
         "package binaries",
     "${{ runner.temp }}/sbom-observer-container-preview.spdx.json": "SBOM",
-    # E2E verdicts: capabilities, doctor labels, matrix verdicts, counts.
+    # E2E verdicts: capabilities, doctor labels, and the typed public
+    # matrix (schema-checked verdicts/counts/codes; the full matrix.json
+    # and cell summary.txt stay runner-local).
     "/var/tmp/p11scope-ws-tmp/hosted-capabilities.txt": "capabilities",
     "/var/tmp/p11scope-ws-tmp/hosted-context/doctor.txt": "doctor labels",
     "/var/tmp/p11scope-ws-tmp/hosted-context/doctor-status.txt":
         "doctor labels",
-    "/var/tmp/p11scope-ws-tmp/hosted-system-e2e/matrix.json": "verdicts",
-    "/var/tmp/p11scope-ws-tmp/hosted-system-e2e/*/summary.txt": "counts",
+    "/var/tmp/p11scope-ws-tmp/hosted-system-e2e/public-matrix.json":
+        "typed verdicts and counts",
 }
 
 
@@ -132,15 +135,15 @@ def _normalize(path):
     return path.replace("$RUNNER_TEMP", "${{ runner.temp }}").strip()
 
 
-def _parse_workflow(name):
-    """Map job -> (run steps, upload paths) for one workflow file.
+def _parse_workflow_text(text):
+    """Map job -> (run steps, upload paths) for workflow text.
 
     A run step is (step_name_or_None, body_text). Upload paths come from
     every actions/upload-artifact step's path key (scalar or block).
     Only the listed jobs' shapes below are trusted; anything else is
     returned best-effort and ignored by the tests.
     """
-    lines = (WORKFLOWS / name).read_text().splitlines()
+    lines = text.splitlines()
     jobs, job = {}, None
     i = 0
     while i < len(lines):
@@ -216,8 +219,138 @@ def _parse_workflow(name):
     return jobs
 
 
+def _parse_workflow(name):
+    return _parse_workflow_text((WORKFLOWS / name).read_text())
+
+
+# Pinned parser output per listed job: exact run-step count, exact
+# named-step set, exact normalized upload set. A workflow edit that
+# adds, drops or renames a step updates these pins in the same patch;
+# a silently misparsed job (dropped steps, lost uploads) fails here
+# instead of passing the boundary checks vacuously.
+_PINNED_RUN_COUNTS = {
+    ("upgrade-cells.yml", "package-v072"): 13,
+    ("package-preview.yml", "package"): 13,
+    ("ci.yml", "scripts"): 96,
+    ("ci.yml", "privileged-e2e"): 13,
+    ("ci.yml", "release-preview"): 23,
+}
+_PINNED_NAMED_STEPS = {
+    ("upgrade-cells.yml", "package-v072"): frozenset({
+        "Verify package checkout",
+        "Install packaged bpftool",
+        "Reconstruct pinned dependency sources",
+        "Download verified package tools",
+        "Build and assemble the official release package",
+        "Retain package digest list",
+    }),
+    ("package-preview.yml", "package"): frozenset({
+        "Verify package checkout",
+        "Install build packages",
+        "Install clang-18 from the pinned Ubuntu snapshot",
+        "Install packaged bpftool",
+        "Reconstruct pinned dependency sources",
+        "Download verified package tools",
+        "Build and assemble public package",
+    }),
+    ("ci.yml", "scripts"): frozenset({
+        "Cache keys",
+        "Install packaged bpftool",
+        "Reconstruct pinned dependency sources",
+        "tests/python suites (help-drift, schema, residual gates, "
+        "every standalone suite)",
+    }),
+    ("ci.yml", "privileged-e2e"): frozenset({
+        "Prepare owned hosted test storage",
+        "Check hosted capture prerequisites",
+        "Reconstruct pinned dependency sources",
+        "Build observer and discovery helper",
+        "Run four gated system-scope cells",
+        "Validate four required capture records",
+        "Collect bounded capture context",
+    }),
+    ("ci.yml", "release-preview"): frozenset({
+        "Install packaged bpftool",
+        "Reconstruct pinned dependency sources",
+        "Download verified release tools",
+        "Release receipt summary",
+        "Assemble public release candidate",
+        "Validate Kubernetes and Knative manifests",
+    }),
+}
+_PINNED_UPLOADS = {
+    ("upgrade-cells.yml", "package-v072"): frozenset({
+        "${{ runner.temp }}/release-evidence/receipt/canary.summary",
+        "${{ runner.temp }}/release-evidence/public/",
+    }),
+    ("package-preview.yml", "package"): frozenset({
+        "${{ runner.temp }}/release-evidence/${{ matrix.public }}/",
+    }),
+    ("ci.yml", "scripts"): frozenset(),
+    ("ci.yml", "privileged-e2e"): frozenset({
+        "/var/tmp/p11scope-ws-tmp/system-cells.summary",
+        "/var/tmp/p11scope-ws-tmp/system-records.summary",
+        "/var/tmp/p11scope-ws-tmp/hosted-capabilities.txt",
+        "/var/tmp/p11scope-ws-tmp/hosted-context/doctor.txt",
+        "/var/tmp/p11scope-ws-tmp/hosted-context/doctor-status.txt",
+        "/var/tmp/p11scope-ws-tmp/hosted-system-e2e/public-matrix.json",
+    }),
+    ("ci.yml", "release-preview"): frozenset({
+        "${{ runner.temp }}/release-evidence/public/",
+        "${{ runner.temp }}/release-evidence/public-p0/",
+        "${{ runner.temp }}/sbom-observer-container-preview.spdx.json",
+    }),
+}
+
+
+def _assert_job_pins(testcase, parsed, workflow, job):
+    testcase.assertEqual(
+        len(parsed["run"]), _PINNED_RUN_COUNTS[(workflow, job)],
+        f"{workflow} {job}: parsed run-step count drifted")
+    named = frozenset(name for name, _ in parsed["run"] if name)
+    testcase.assertEqual(
+        named, _PINNED_NAMED_STEPS[(workflow, job)],
+        f"{workflow} {job}: parsed named steps drifted")
+    testcase.assertEqual(
+        frozenset(_normalize(path) for path in parsed["uploads"]),
+        _PINNED_UPLOADS[(workflow, job)],
+        f"{workflow} {job}: parsed upload set drifted")
+
+
 class BoundaryTests(unittest.TestCase):
     maxDiff = 8192
+
+    def test_parsed_counts_match_pins(self):
+        for workflow, wanted_jobs in _CANARY_JOBS.items():
+            jobs = _parse_workflow(workflow)
+            for job in wanted_jobs:
+                with self.subTest(workflow=workflow, job=job):
+                    self.assertIn(job, jobs)
+                    _assert_job_pins(self, jobs[job], workflow, job)
+
+    def test_dropped_step_parse_breaks_pins(self):
+        # The pins are sensitive: a step the indentation parser drops
+        # (de-indented marker) and an upload line lost from a path
+        # block both fail the pin assertions instead of passing
+        # vacuously over a truncated parse.
+        text = (WORKFLOWS / "ci.yml").read_text()
+        marker = "      - name: Run four gated system-scope cells\n"
+        self.assertEqual(text.count(marker), 1)
+        dropped = _parse_workflow_text(
+            text.replace(marker, " " + marker))["privileged-e2e"]
+        self.assertEqual(len(dropped["run"]),
+                         _PINNED_RUN_COUNTS[("ci.yml", "privileged-e2e")] - 1)
+        with self.assertRaises(AssertionError):
+            _assert_job_pins(self, dropped, "ci.yml", "privileged-e2e")
+        upload_line = ("            /var/tmp/p11scope-ws-tmp/hosted-system-e2e/"
+                       "public-matrix.json\n")
+        self.assertEqual(text.count(upload_line), 1)
+        lost = _parse_workflow_text(
+            text.replace(upload_line, ""))["privileged-e2e"]
+        self.assertEqual(len(lost["uploads"]),
+                         len(_PINNED_UPLOADS[("ci.yml", "privileged-e2e")]) - 1)
+        with self.assertRaises(AssertionError):
+            _assert_job_pins(self, lost, "ci.yml", "privileged-e2e")
 
     def test_wrapped_steps_are_single_wrapper_calls(self):
         for workflow, wanted_jobs in _CANARY_JOBS.items():
@@ -387,6 +520,28 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(result.stdout, b"")
         self.assertEqual(result.stderr, (FIXED_FAILURE + "\n").encode())
         self.assertEqual(summary, (FIXED_FAILURE + "\n").encode())
+
+    def test_wrapper_keeps_exit_code_when_emit_fails(self):
+        # F5 note: a summary write failure loses the artifact file (the
+        # upload warns) but never the verdict: the step exit code is
+        # preserved and the console carries the failure lines, so the
+        # loss is diagnosable redundancy, not silent evidence loss.
+        for argv, code in ((["true"], 0), (["sh", "-c", "exit 7"], 7)):
+            with self.subTest(argv=argv), tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                summary = directory / "is-a-directory"
+                summary.mkdir()
+                env = dict(os.environ, RUNNER_TEMP=str(directory))
+                result = subprocess.run(
+                    [str(ROOT / "scripts/ci/run-private.sh"), str(summary),
+                     "--", *argv],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    env=env, cwd=ROOT)
+                self.assertEqual(result.returncode, code)
+                self.assertEqual(result.stdout, b"")
+                self.assertIn(b"cannot write summary", result.stderr)
+                self.assertIn(b"run-private.sh: summary emitter failed",
+                              result.stderr)
 
     def test_step_scripts_refuse_direct_run(self):
         for rel in ("scripts/ci/release-build-step.sh",

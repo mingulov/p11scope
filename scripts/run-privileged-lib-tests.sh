@@ -2080,6 +2080,8 @@ main() {
             done
         fi
     done
+    # test-anchor: selector-validation-block-end (parsed by
+    # selector_validation_block; keep attached to the loop above).
 
     logdir=$outdir/logs
     eviddir=$outdir/evidence

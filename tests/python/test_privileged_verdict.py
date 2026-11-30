@@ -2829,6 +2829,60 @@ class PrivilegedVerdictTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("overlaps the output directory", result.stderr)
 
+    def test_fresh_outdir_enforces_private_mode(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            target = temp / "campaign-out"
+            target.mkdir()
+            os.chmod(target, 0o755)
+            result = run_verdict("ensure-fresh-outdir", "--path", str(target))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(os.stat(target).st_mode & 0o777, 0o700)
+
+    def test_fresh_outdir_creates_missing_parents(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            target = temp / "nested" / "parents" / "campaign-out"
+            result = run_verdict("ensure-fresh-outdir", "--path", str(target))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(target.is_dir())
+
+    def test_overlap_follows_symlinked_input_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            outdir = temp / "out"
+            inner = outdir / "inner"
+            inner.mkdir(parents=True)
+            link = temp / "link"
+            link.symlink_to(inner)
+            result = run_verdict(
+                "refuse-input-overlap",
+                "--outdir",
+                str(outdir),
+                "--input",
+                str(link),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("overlaps the output directory", result.stderr)
+
+    def test_overlap_accepts_symlink_resolving_outside(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            outdir = temp / "out"
+            outdir.mkdir()
+            outside = temp / "outside"
+            outside.mkdir()
+            link = outdir / "link"
+            link.symlink_to(outside)
+            result = run_verdict(
+                "refuse-input-overlap",
+                "--outdir",
+                str(outdir),
+                "--input",
+                str(link),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_overlap_accepts_disjoint_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)

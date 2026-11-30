@@ -7981,20 +7981,25 @@ def self_test():
     for reason in (LEARNED_NOTE_AMBIGUOUS_REASON, LEARNED_NOTE_UNPINNED_REASON):
         exact_capture_modules(minimal_row_doc(reason))
     bad_minimal = [
-        minimal_row_doc(None),
-        minimal_row_doc(LEARNED_UNJOINED_REASON),
-        minimal_row_doc(LEARNED_FIRST_RUN_REASON),
-        minimal_row_doc(LEARNED_NOTE_AMBIGUOUS_REASON, sources=("scan",)),
-        minimal_row_doc(LEARNED_NOTE_AMBIGUOUS_REASON, mirror=False),
+        (minimal_row_doc(None),
+         "digest-less module row without a minimal-row gap"),
+        (minimal_row_doc(LEARNED_UNJOINED_REASON),
+         "digest-less module row without a minimal-row gap"),
+        (minimal_row_doc(LEARNED_FIRST_RUN_REASON),
+         "digest-less module row without a minimal-row gap"),
+        (minimal_row_doc(LEARNED_NOTE_AMBIGUOUS_REASON, sources=("scan",)),
+         "digest-less non-prearm module row"),
+        (minimal_row_doc(LEARNED_NOTE_AMBIGUOUS_REASON, mirror=False),
+         "module skip is absent from top-level evidence"),
     ]
-    for bad in bad_minimal:
-        # Counts are coherent by sync_discovery_counts, so each
-        # negative must fail for its own missing/wrong/unmirrored
-        # gap — never merely for an inconsistent count.
+    for bad, pattern in bad_minimal:
+        # Each negative pins its intended refusal reason: counts are
+        # coherent by sync_discovery_counts, so a failure here names
+        # the missing/wrong/unmirrored gap — never the count.
         try:
             exact_capture_modules(bad)
         except AssertionError as error:
-            assert "discovery_uncorroborated" not in str(error), error
+            assert pattern in str(error), error
         else:
             raise AssertionError("mutated fixture was accepted")
     # The gap covers only the missing digest: device, inode and build

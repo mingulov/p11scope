@@ -226,6 +226,33 @@ class InventoryMtOracleTests(unittest.TestCase):
         result = self.run_case(mutate, cell="inventory-mt-pid", want=1)
         self.assertIn("differs from the snapshot row", result["detail"])
 
+    def test_stream_coverage_reason_contradiction_fails(self):
+        def mutate(d, l, r, e):
+            e[1]["event"]["entries"]["coverage"]["reason"] = "loss"
+        result = self.run_case(mutate, cell="inventory-mt-pid", want=1)
+        self.assertIn("differs from the snapshot row", result["detail"])
+
+    def test_stream_coverage_detail_contradiction_fails(self):
+        def mutate(d, l, r, e):
+            e[1]["event"]["entries"]["coverage"]["detail"] = "the PID target exited"
+        result = self.run_case(mutate, cell="inventory-mt-pid", want=1)
+        self.assertIn("differs from the snapshot row", result["detail"])
+
+    def test_stream_coverage_since_contradiction_fails(self):
+        def mutate(d, l, r, e):
+            e[1]["event"]["entries"]["coverage"]["since_ns"] = 999
+        result = self.run_case(mutate, cell="inventory-mt-pid", want=1)
+        self.assertIn("differs from the snapshot row", result["detail"])
+
+    def test_stream_derived_states_still_pass(self):
+        def mutate(d, l, r, e):
+            e[1]["event"]["presence"] = "mapped"
+            e[1]["event"]["capture"] = "live"
+            e[1]["event"]["activity"] = "active"
+            e[1]["event"]["identity_context"] = {"caller": {"pid": 123}}
+        result = self.run_case(mutate, cell="inventory-mt-pid")
+        self.assertEqual(result["qualification"], "owned-edge-usage-counts")
+
     def test_v1_ledger_refused(self):
         def mutate(d, l, r, e):
             payload = ledger_payload(l)

@@ -32,6 +32,15 @@ import sys
 MT_NAMES = ("C_GenerateRandom", "C_DigestInit", "C_DigestUpdate", "C_DigestFinal",
             "C_FindObjectsInit", "C_FindObjects", "C_FindObjectsFinal", "C_GetSessionInfo")
 CELLS = {"inventory-mt-pid": "pid", "inventory-mt-system": "system"}
+# The only keys an edge_observed payload may add over the snapshot edge
+# it replays: the three derived presentation states plus the reviewed
+# compact identity context (src/inventory/events.rs edge_payload —
+# "never new capture"). The pre-ended sweep rewrites every edge whose
+# exact payload differs from its last record, so on a clean stream the
+# last retained record per edge equals the snapshot entry verbatim
+# plus exactly these keys (EdgeEmitter sweep guarantee, same file).
+STREAM_ONLY_ROW_KEYS = frozenset(
+    {"presence", "capture", "activity", "identity_context"})
 
 
 class EvidenceError(Exception):
@@ -253,16 +262,14 @@ def check_event_log(text, edges, total):
         require(integer(stream_count) and stream_count == snap_count,
                 "streamed edge total differs from the snapshot row: %r" % (key,))
         # The last record per edge equals the snapshot row: a stream
-        # that agrees on the count but contradicts the observation or
-        # coverage judges a different edge than the snapshot scored.
-        for field in ("observation",):
-            require(stream_entries.get(field) == snap_entries.get(field),
-                    "streamed edge %s differs from the snapshot row: %r" % (field, key))
-        stream_coverage = stream_entries.get("coverage", {})
-        snap_coverage = snap_entries.get("coverage", {})
-        for field in ("state", "lossy"):
-            require(stream_coverage.get(field) == snap_coverage.get(field),
-                    "streamed edge coverage %s differs from the snapshot row: %r" % (field, key))
+        # that agrees on the count but contradicts any other replayed
+        # field — observation, coverage, mapping — judges a different
+        # edge than the snapshot scored. Only the documented derived
+        # presentation states may ride along.
+        stream_row = {name: value for name, value in last[key].items()
+                      if name not in STREAM_ONLY_ROW_KEYS}
+        require(stream_row == snap[key],
+                "streamed edge row differs from the snapshot row: %r" % (key,))
     streamed = sum(last[key]["entries"]["count"] for key in snap)
     require(streamed == total,
             "streamed edge usage %d differs from the independent ledger total %d" % (streamed, total))

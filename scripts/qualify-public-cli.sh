@@ -53,8 +53,8 @@ fi
 # shellcheck disable=SC2086
 for _cell in ${P11SCOPE_PUBLIC_CLI_CELLS:-}; do
   case $_cell in
-    profile-pid|metrics-pid|trace-pid|mt-exact|system|mt-metrics|mt-errors|mt-shared|mt-churn|mt-trace|mt-system|mt-system-metrics|mt-system-trace|counter-latency-mt|inventory-mt-pid|inventory-mt-system|inventory-provider-info-pid) ;;
-    *) echo "unsupported subset cell: $_cell (supported: profile-pid metrics-pid trace-pid mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace mt-system mt-system-metrics mt-system-trace counter-latency-mt inventory-mt-pid inventory-mt-system inventory-provider-info-pid)" >&2; exit 64 ;;
+    profile-pid|metrics-pid|trace-pid|mt-exact|system|mt-metrics|mt-errors|mt-shared|mt-churn|mt-trace|mt-system|mt-system-metrics|mt-system-trace|metrics-shortlived-scope|counter-latency-mt|inventory-mt-pid|inventory-mt-system|inventory-provider-info-pid) ;;
+    *) echo "unsupported subset cell: $_cell (supported: profile-pid metrics-pid trace-pid mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace mt-system mt-system-metrics mt-system-trace metrics-shortlived-scope counter-latency-mt inventory-mt-pid inventory-mt-system inventory-provider-info-pid)" >&2; exit 64 ;;
   esac
 done
 unset _cell
@@ -674,6 +674,119 @@ counter_cell() {
 system_cell() {
   gated system system "$GATED" profile --system --module "$MODULE" --duration 25 -o "$OUT/system.json"
 }
+# One metrics short-lived twin: a --system metrics capture beside N
+# short-lived gated runs over a private provider copy, then the typed
+# disclosure judge. Args: base priv iters gap dur prearm(0|1).
+# Sets TWIN_DETAIL; returns 0 when the twin passes.
+metrics_shortlived_twin() {
+  local base=$1 priv=$2 iters=$3 gap=$4 dur=$5 prearm=$6
+  local output; output=$(product_output "$base.json")
+  rm -f -- "$output" "$base.stdout" "$base.stderr" "$base.wl".*
+  TWIN_DETAIL='harness error'
+  local -a args=(profile --system --mode metrics)
+  if [ "$prearm" = 1 ]; then args+=(--prearm-module "$priv"); fi
+  args+=(--duration "$dur" -o "$output")
+  "$P" "${args[@]}" > "$base.stdout" 2> "$base.stderr" & local pp=$!; register "$pp" || true
+  local n=0 ok=0 g
+  if waitfor_quiet "$base.stderr" 'p11scope: capturing:' "$pp" "$READY_TICKS"; then
+    while [ $n -lt "$iters" ]; do
+      n=$((n+1))
+      asuser "$GATED" "$priv" 1 0 - > "$base.wl.$n" 2>&1 & g=$!
+      if wait "$g"; then ok=$((ok+1)); fi
+      sleep "$gap"
+    done
+  fi
+  local observer_rc=125
+  if [ -n "${CHILDREN[$pp]:-}" ] && finish_quiet "$pp" "$EXIT_TICKS"; then observer_rc=$LAST_EXIT; fi
+  if [ "$ok" != "$iters" ] || [ "$observer_rc" != 0 ]; then
+    TWIN_DETAIL="workload ok=$ok/$iters observer_rc=$observer_rc"
+    return 1
+  fi
+  publish_output "$base.json" || { TWIN_DETAIL='output copy failed'; return 1; }
+  TWIN_DETAIL=$(python3 -I - "$output" "$base.stdout" "$base.wl" "$priv" "$iters" "$prearm" "$HERE/public-cli-oracle.py" <<'PY'
+import glob, json, runpy, sys
+report_path, stdout_path, wl_prefix, priv, iters, prearm, oracle_path = sys.argv[1:]
+iters = int(iters)
+oracle = runpy.run_path(oracle_path)
+ROW = oracle["METRICS_SHORT_LIVED_SKIP"]
+doc = json.load(open(report_path))
+ev = doc["evidence"]
+failures = []
+def check(cond, msg):
+    if not cond:
+        failures.append(msg)
+check(doc.get("schema") == "p11scope/observed-profile/v3-metrics", "schema")
+check(ev.get("completeness") == "PARTIAL", "PARTIAL")
+gaps = ev.get("pid_descendant_gaps")
+check(type(gaps) is int and gaps >= 1, "gaps>=1")
+causes = ev.get("gap_classes", {}).get("observation", {}).get("causes", [])
+check("skipped" in causes and "pid_descendant_gaps" in causes, "causes")
+rows = [s for s in ev.get("skipped", []) if s == ROW]
+check(len(rows) == 1, "one scope row")
+stdout_text = open(stdout_path, errors="replace").read()
+check(ROW["reason"] in stdout_text, "cli names the row")
+if prearm == "1":
+    found = [m for m in ev.get("discovery", []) if m.get("path") == priv]
+    check(len(found) == 1 and found[0].get("sources") == ["prearm"], "prearm discovery")
+    if len(found) == 1:
+        def key(dev, ino):
+            return (tuple(dev) if isinstance(dev, list) else dev, ino)
+        owners = {key(m.get("dev"), m.get("ino")): m.get("path")
+                  for m in ev.get("discovery", [])}
+        observed = {}
+        for row in doc.get("functions", []):
+            module = row.get("module")
+            if not module:
+                continue
+            if owners.get(key(module.get("dev"), module.get("ino"))) != priv:
+                continue
+            for name in row.get("names", []):
+                observed[name] = observed.get(name, 0) + row.get("calls", 0)
+        observed = {name: count for name, count in observed.items() if count > 0}
+        ledger = {}
+        complete = 0
+        for path in sorted(glob.glob(wl_prefix + ".*")):
+            for line in open(path, errors="replace"):
+                if line.startswith("LEDGER "):
+                    entry = json.loads(line[7:])
+                    complete += entry.get("complete") is True
+                    for fn in entry.get("functions", []):
+                        ledger[fn["name"]] = ledger.get(fn["name"], 0) + fn["successful"]
+        check(complete == iters, "ledgers complete")
+        expected = dict(ledger)
+        for name in ("C_Initialize", "C_GetSlotList", "C_OpenSession", "C_Login",
+                     "C_Logout", "C_CloseSession", "C_Finalize", "C_GetFunctionList"):
+            expected[name] = expected.get(name, 0) + iters
+        check(observed == expected, "exact priv counts")
+print(("FAIL " if failures else "PASS ") + ";".join(failures) +
+      f" gaps={gaps} rows={len(rows)}")
+PY
+  ) || { TWIN_DETAIL="judge crashed: $TWIN_DETAIL"; return 1; }
+  [ "${TWIN_DETAIL#PASS }" != "$TWIN_DETAIL" ]
+}
+# Metrics short-lived scope (v0.7.2 disclosure): a private SoftHSM copy
+# mapped only by short-lived gated runs. The no-prearm twin must file
+# the typed scope row with nonzero gaps (PARTIAL, providers unseen);
+# the prearm twin must count every short-lived run exactly at the
+# private module while keeping the row, the gaps and PARTIAL.
+metrics_shortlived_scope_cell() {
+  local cell=metrics-shortlived-scope
+  local priv=$OUT/metrics-shortlived-scope-priv.so
+  rm -f -- "$priv"
+  cp -- "$MODULE" "$priv" || { result "$cell" 0 'private provider copy failed' failed; return 1; }
+  chmod 644 "$priv" || { result "$cell" 0 'private provider chmod failed' failed; return 1; }
+  local iters=6 gap=2 dur=30
+  local a_detail='' b_detail='' a_ok=0 b_ok=0
+  if metrics_shortlived_twin "$cell.a" "$priv" "$iters" "$gap" "$dur" 0; then a_ok=1; fi
+  a_detail=$TWIN_DETAIL
+  if metrics_shortlived_twin "$cell.b" "$priv" "$iters" "$gap" "$dur" 1; then b_ok=1; fi
+  b_detail=$TWIN_DETAIL
+  if [ "$a_ok" = 1 ] && [ "$b_ok" = 1 ]; then
+    result "$cell" 1 "noprearm: [$a_detail]; prearm: [$b_detail]"
+  else
+    result "$cell" 0 "noprearm: [$a_detail]; prearm: [$b_detail]" failed
+  fi
+}
 summary() {
   python3 -I - "$@" <<'PY' | tee summary.txt
 import json,sys
@@ -1099,6 +1212,7 @@ if [ -n "${P11SCOPE_PUBLIC_CLI_CELLS:-}" ]; then
       mt-system) gated mt-system system "$MTF" profile --system --module "$MODULE" --duration 25 -o "$OUT/mt-system.json" ;;
       mt-system-metrics) gated mt-system-metrics system "$MTF" profile --mode metrics --system --module "$MODULE" --duration 25 -o "$OUT/mt-system-metrics.json" ;;
       mt-system-trace) gated mt-system-trace system "$MTF" trace --system --module "$MODULE" --duration 25 -o "$OUT/mt-system-trace.txt" ;;
+      metrics-shortlived-scope) metrics_shortlived_scope_cell ;;
       inventory-mt-pid) MT_MIXED_HOLD=1 gated inventory-mt-pid pid "$MTM" inventory --pid @PID@ --capture native --duration 120 --event-log "$OUT/inventory-mt-pid.eventlog.jsonl" -o "$OUT/inventory-mt-pid.json" ;;
       inventory-mt-system) MT_MIXED_HOLD=1 gated inventory-mt-system system "$MTF" inventory --system --module "$MODULE" --capture native --duration 120 --event-log "$OUT/inventory-mt-system.eventlog.jsonl" -o "$OUT/inventory-mt-system.json" ;;
       inventory-provider-info-pid) gated inventory-provider-info-pid pid "$PINFO" inventory --pid @PID@ --capture native --provider-info --duration 120 --event-log "$OUT/inventory-provider-info-pid.eventlog.jsonl" -o "$OUT/inventory-provider-info-pid.json" ;;
@@ -1164,6 +1278,9 @@ gated mt-system system "$MTF" profile --system --module "$MODULE" --duration 25 
 # (mt-system-trace) is subset-only: its strict trace judge has no
 # runner-noise arm for the hosted runner's ambient descendant exits.
 gated mt-system-metrics system "$MTF" profile --mode metrics --system --module "$MODULE" --duration 25 -o "$OUT/mt-system-metrics.json"
+# Metrics short-lived scope (v0.7.2 disclosure): private provider mapped
+# only by short-lived gated runs, without and with --prearm-module.
+metrics_shortlived_scope_cell
 # Inventory MT-exact cells: the held workload keeps its process alive across
 # inventory passes; per-edge usage and the event-log stream are judged exact.
 # The observer runs until the harness stops it after the ledger settles
@@ -1285,5 +1402,5 @@ startup_cell() {
   result "$cell" 1 "$detail"
 }
 startup_cell
-summary doctor profile-pid names-pid verdict-pid metrics-pid trace-pid run-short run-cover run-prearm parent-chain mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace counter-latency-mt mt-system mt-system-metrics inventory-mt-pid inventory-mt-system inventory-provider-info-pid sigint second-sigint fifo-refused inventory-event-stdout profile-cgroup metrics-cgroup trace-cgroup inventory-cgroup counter-counts-pid counter-timestamps-pid counter-latency-pid counter-counts-system counter-timestamps-system counter-latency-system select-endpoint-pid select-endpoint-system profile-pid-ia32 run-ia32 startup-to-capturing
+summary doctor profile-pid names-pid verdict-pid metrics-pid trace-pid run-short run-cover run-prearm parent-chain mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace counter-latency-mt mt-system mt-system-metrics metrics-shortlived-scope inventory-mt-pid inventory-mt-system inventory-provider-info-pid sigint second-sigint fifo-refused inventory-event-stdout profile-cgroup metrics-cgroup trace-cgroup inventory-cgroup counter-counts-pid counter-timestamps-pid counter-latency-pid counter-counts-system counter-timestamps-system counter-latency-system select-endpoint-pid select-endpoint-system profile-pid-ia32 run-ia32 startup-to-capturing
 exit $?

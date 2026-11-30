@@ -601,6 +601,7 @@ class MatrixContract(unittest.TestCase):
     }
     LITERAL = re.compile(r'''['"/ ]((?:scripts|tests|crates|src)/[A-Za-z0-9_./-]+\.(?:py|sh|c))\b''')
     SIBLING = re.compile(r'''(?:with_name\(\s*|parent\s*/\s*)['"]([A-Za-z0-9_.-]+\.(?:py|sh|c))['"]''')
+    SIBLING_IMPORT = re.compile(r"""^\s*(?:from\s+([A-Za-z0-9_]+)\s+import\b|import\s+([A-Za-z0-9_]+)(?=\s*(?:,|as\b|#|$)))""", re.M)
     SELF_TEST_ONLY = {"tests/python/test_inventory_capacity_oracle.py", "tests/python/test_release_matrix_contract.py",
                       "scripts/strict-selftest.py"}
     # (runner, file): self-test inputs the text scan cannot see. The strict
@@ -653,6 +654,10 @@ class MatrixContract(unittest.TestCase):
         found.update(cls.LITERAL.findall(text))
         here = str(Path(owner).parent)
         found.update(here + "/" + name for name in cls.SIBLING.findall(text))
+        for from_module, plain_module in cls.SIBLING_IMPORT.findall(text):
+            candidate = "scripts/%s.py" % (from_module or plain_module)
+            if (ROOT / candidate).is_file():
+                found.add(candidate)
         return found | cls.TRANSITIVE.get(owner, set())
 
     def test_every_staged_script_reference_is_staged(self):
@@ -685,8 +690,88 @@ class MatrixContract(unittest.TestCase):
                       self.references("tests/fixtures/operator-output/prepare-diagnostics-wrap.py"))
         self.assertIn("scripts/qualify_records.py", self.references("scripts/qualify-public-cli.sh"))
         self.assertIn("tests/fixtures/catalog-driver.c", self.references("scripts/inventory-native-oracle.py"))
+        self.assertIn("scripts/_canary_emit.py", self.references("scripts/check-capture-evidence.py"))
+        self.assertIn("scripts/_canary_emit.py", self.references("scripts/check-canary-evidence.py"))
+        self.assertIn("scripts/_canary_emit.py", self.references("scripts/qualify-e16-surfaces.py"))
         # A commented mention is not a reference.
         self.assertNotIn("scripts/check-ignored-tests.py", self.references("scripts/run-privileged-lib-tests.sh"))
+
+    def test_checker_stage_without_emit_helper_refuses_to_run(self):
+        # The checkers import the shared failure gate (_canary_emit) at
+        # module top; a stage carrying a checker without it must fail
+        # loudly at import instead of running unguarded. Qualify stages
+        # with its earlier sibling (_loader) so the missing helper, not
+        # the loader, is what the import failure names.
+        checkers = {"scripts/check-capture-evidence.py": (),
+                    "scripts/check-canary-evidence.py": (),
+                    "scripts/qualify-e16-surfaces.py": ("scripts/_loader.py",)}
+        for checker, siblings in checkers.items():
+            with self.subTest(checker=checker), tempfile.TemporaryDirectory() as tmp:
+                stage = Path(tmp) / "scripts"
+                stage.mkdir(parents=True)
+                shutil.copy2(ROOT / checker, stage / Path(checker).name)
+                for sibling in siblings:
+                    shutil.copy2(ROOT / sibling, stage / Path(sibling).name)
+                missing = subprocess.run(
+                    [sys.executable, "-I", str(stage / Path(checker).name), "--self-test"],
+                    capture_output=True, text=True, check=False)
+                self.assertNotEqual(missing.returncode, 0)
+                self.assertIn("_canary_emit", missing.stderr)
+                shutil.copy2(ROOT / "scripts/_canary_emit.py", stage / "_canary_emit.py")
+                present = subprocess.run(
+                    [sys.executable, "-I", "-c",
+                     "import runpy, sys; sys.path.insert(0, %r); runpy.run_path(%r)"
+                     % (str(stage), str(stage / Path(checker).name))],
+                    capture_output=True, text=True, check=False)
+                self.assertEqual(present.returncode, 0, present.stderr)
+                self.assertNotIn("_canary_emit", present.stderr)
+
+    def test_every_staged_checker_list_carries_emit_helper(self):
+        # Each staging list that carries a checker must also carry the
+        # shared failure gate: stage the list verbatim and the checker
+        # imports (its failure collapses to the fixed line); stage it
+        # without the helper and the import names the missing module.
+        # Per-list, never a union: the per-mode test proves only that
+        # some list carries it, so a dropped listing would stay green.
+        helper = "scripts/_canary_emit.py"
+        fixed = b"privacy canary failed: 1 hits in 1 files; diagnostics withheld\n"
+        cases = (
+            (INPUTS["CANARY_SOURCE_FILES"], "scripts/check-canary-evidence.py",
+             ["--hostile-starts", "/nonexistent/manifest.json",
+              "/nonexistent/workload.log", "4242", "64"]),
+            (INPUTS["CANARY_SOURCE_FILES"], "scripts/check-capture-evidence.py", []),
+            (INPUTS["_MATRIX_STAGE"], "scripts/check-capture-evidence.py", []),
+            (INPUTS["_MATRIX_SELF_TEST"], "scripts/check-canary-evidence.py",
+             ["--hostile-starts", "/nonexistent/manifest.json",
+              "/nonexistent/workload.log", "4242", "64"]),
+        )
+        for names, checker, argv in cases:
+            with self.subTest(checker=checker, argv=bool(argv)), \
+                    tempfile.TemporaryDirectory() as tmp:
+                self.assertIn(checker, names)
+                self.assertIn(helper, names)
+                full, minus = Path(tmp) / "full", Path(tmp) / "minus"
+                for name in names:
+                    src = ROOT / name
+                    self.assertTrue(src.is_file(), name)
+                    for stage in (full, minus):
+                        if stage == minus and name == helper:
+                            continue
+                        target = stage / name
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src, target)
+                present = subprocess.run(
+                    [sys.executable, "-I", str(full / checker), *argv],
+                    capture_output=True, check=False)
+                self.assertEqual(present.returncode, 1, present.stderr)
+                self.assertEqual(present.stdout, b"")
+                self.assertEqual(present.stderr, fixed)
+                missing = subprocess.run(
+                    [sys.executable, "-I", str(minus / checker), *argv],
+                    capture_output=True, text=True, check=False)
+                self.assertNotEqual(missing.returncode, 0)
+                self.assertIn("_canary_emit", missing.stderr)
+                self.assertNotIn("privacy canary failed", missing.stderr)
 
     # Read only by the host driver in a source checkout, never in a stage.
     HOST_ONLY = {
@@ -709,16 +794,24 @@ class MatrixContract(unittest.TestCase):
         "scripts/qualify-release-matrix.sh": {"stage", "checkout", "self-test"},
     }
     # Text that names a file without reading it from the stage: an
-    # unscheduled cell's reason, a workflow-token match, or a read from
-    # the validated checkout (--root) the checker qualifies. Never a
-    # stage input; every pair here has an OUTSIDE_STAGE row whose
-    # staleness guard fails if the reference goes away.
+    # unscheduled cell's reason, a workflow-token match, a read from
+    # the validated checkout (--root) the checker qualifies, or a
+    # contract-suite probe that copies a checker's bytes from the
+    # checkout without loading it. Never a stage input. The checker
+    # rows each have an OUTSIDE_STAGE row whose staleness guard fails
+    # if the reference goes away; the suite row below cannot (an
+    # unstaged owner is never walked there), and needs none: a
+    # surplus PROSE row exempts an edge that no longer exists, which
+    # changes no closure.
     PROSE = {
         ("scripts/check-known-failing.py", "scripts/cargo.sh"),
         ("scripts/check-known-failing.py", "scripts/typed-python-suite.py"),
         ("scripts/check-known-failing.py", "scripts/run-python-suites.py"),
         ("scripts/check-known-failing.py", "scripts/ci/check-cell-results.py"),
         ("scripts/check-known-failing.py", "scripts/ci/run-cell-script.sh"),
+        # The refuse-to-run probe and the closure-scan positive control
+        # name qualify's path; the staged self-test never loads it.
+        ("tests/python/test_release_matrix_contract.py", "scripts/qualify-e16-surfaces.py"),
     }
 
     def closure(self, owner, self_test=False):

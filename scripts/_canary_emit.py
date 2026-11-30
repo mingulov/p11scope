@@ -41,3 +41,30 @@ def emit_privacy_failure(hits=1, files=1):
     """
     print(render_privacy_failure(hits=hits, files=files), file=sys.stderr)
     raise SystemExit(1)
+
+
+def guarded_main(main):
+    """Run a checker CLI entry, collapsing every failure to the constant.
+
+    Returns main()'s exit code when it is None or an int (success and
+    pre-capture usage paths). Anything else -- any exception, a
+    message-carrying SystemExit, a non-integer return -- emits only the
+    fixed failure message. In particular a traceback can never reach
+    uploaded logs through this entry point: tracebacks render the very
+    exception text this gate exists to withhold.
+    """
+    try:
+        code = main()
+    except SystemExit as stop:
+        if stop.code is None or stop.code == 0:
+            return 0
+        if type(stop.code) is int:
+            return stop.code
+        emit_privacy_failure()
+    except Exception:
+        emit_privacy_failure()
+    if code is None or code == 0:
+        return 0
+    if type(code) is int:
+        return code
+    emit_privacy_failure()

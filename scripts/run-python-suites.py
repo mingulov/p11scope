@@ -123,6 +123,7 @@ RUN = [
     ("test_capture_counter_percentiles.py", []),
     ("test_capture_prearm_oracle.py", []),
     ("test_capture_proxy_targets.py", []),
+    ("test_capture_surface_source.py", []),
     ("test_ci_dependency_selection.py", []),
     ("test_ci_privacy_boundary.py", []),
     ("test_ci_stop_races.py", []),

@@ -120,6 +120,22 @@ class ProxyTargetTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.check(document)
 
+    def test_relabelled_soft_surface_refused(self):
+        """Killing test: a relabeled SoftHSM2 surface is refused."""
+        document = build_proxy(self.oracle)
+        document["evidence"]["surfaces"][0]["source"] = (
+            f"{SOFT_PATH} table 9.9")
+        with self.assertRaises(AssertionError):
+            self.check(document)
+
+    def test_relabelled_proxy_surface_refused(self):
+        """Killing test: a relabeled proxy surface is refused."""
+        document = build_proxy(self.oracle)
+        document["evidence"]["surfaces"][-1]["source"] = (
+            f"{self.oracle.PROXY_MODULE_FIXTURE['path']} table 9.9")
+        with self.assertRaises(AssertionError):
+            self.check(document)
+
 
 if __name__ == "__main__":
     unittest.main()

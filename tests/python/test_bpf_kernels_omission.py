@@ -127,10 +127,17 @@ if name=='observer':
     if key=='profile' and os.environ.get('FAKE_COUNTER_REFUSAL'):
         # Omitted-build refusal: the exact finite reason on stdout (which the
         # driver redirects to the counter text), exit 1, and a probe stream
-        # that is either complete-but-empty (healthy) or empty (red).
+        # that is complete-but-empty (healthy), empty (red), or complete
+        # with one true counter load (red: the omission control must count
+        # it and fail naming the nonzero count).
         print('counter-mode-unavailable-in-build: this build omits counter objects')
         if not os.environ.get('FAKE_COUNTER_PROBE_EMPTY'):
-            os.write(9,(json.dumps({'record':'probe-summary','pid':111,'records':0,'write_failures':0,'overflow':False})+'\n').encode())
+            if os.environ.get('FAKE_COUNTER_PROBE_LOAD'):
+                rows=json.loads((root/'rows.json').read_text())['profile'][:1]
+                for row in rows: os.write(9,(json.dumps(row)+'\n').encode())
+            else:
+                rows=[]
+            os.write(9,(json.dumps({'record':'probe-summary','pid':111,'records':len(rows),'write_failures':0,'overflow':False})+'\n').encode())
         sys.exit(1)
     rows=json.loads((root/'rows.json').read_text())[key]
     for row in rows: os.write(9,(json.dumps(row)+'\n').encode())
@@ -174,6 +181,18 @@ raise SystemExit('unknown owned tool '+name)
             f"empty probe passed omission control (false green):\n{result.stdout}")
         self.assertIn("# OVERALL: FAIL", result.stdout)
         self.assertIn("probe rows", result.stdout)
+
+    def test_omission_counter_load_fails_naming_the_count(self):
+        """Killing test: one true counter load in omission mode must fail loud."""
+        result = self.run_driver(extra={
+            "FAKE_COUNTER_REFUSAL": "1", "FAKE_COUNTER_PROBE_LOAD": "1"})
+        self.assertEqual(
+            result.returncode, 1,
+            f"counter load passed omission control (false green):\n{result.stdout}")
+        self.assertIn("# OVERALL: FAIL", result.stdout)
+        self.assertIn(
+            "1 counter programs loaded although the build omits them",
+            result.stdout)
 
     def test_omission_complete_empty_probe_passes(self):
         """Healthy twin: refused + complete-but-empty probe passes."""

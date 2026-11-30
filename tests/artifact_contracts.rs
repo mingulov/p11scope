@@ -10830,7 +10830,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 19,
         parts: &[
-            "- A key-operations view whose only evidence is per-key loss now degrades to partial instead of voiding to unavailable: pending-key H3 loss counts one named `outcome_lost` loss per pending key.",
+            "- A key-operations view whose only evidence is per-key loss now degrades to partial instead of voiding to unavailable: pending-key loss counts one named `outcome_lost` loss per pending key.",
         ],
         evidence: "528619e35 partial instead of voiding + fb3bed61e/30fd5f408 per-key H3 outcome_lost (fix3 restore)",
     },
@@ -10908,6 +10908,21 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
             "- `run --pause never` now stops descendants at first map (intended change from v0.7.1).",
         ],
         evidence: "0.7.2 Changed incl fold + watchdog claims",
+    },
+    // CHANGELOG.md:230-233 on c13 (packaging bullet; absent pre-integration) [bullet]
+    KeyopsUnitRow {
+        id: "cl-changed#u25",
+        class: "F",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Changed",
+        end: Some("### Fixed"),
+        shape_is_table: false,
+        index: 25,
+        parts: &[
+            "- The `--version` first line names the build flavour in parentheses (`p11scope <semver> (full)`, or what a limited build cannot do), so the operator can tell which build they have; scripts must parse only the `p11scope <semver>` prefix.",
+        ],
+        evidence: "8d3eee680 --version flavour bullet (packaging lane; green once both lanes are integrated)",
     },
     // CHANGELOG.md:161-164 [bullet]
     KeyopsUnitRow {
@@ -11966,7 +11981,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 20,
         parts: &[
-            "- [KI-20](docs/known-limitations.md#ki-20): a reused internal process slot can inherit old state in long system captures.",
+            "- [KI-20](docs/known-limitations.md#ki-20): a late record can be credited to the wrong process in long system captures.",
         ],
         evidence: "0.7.2 KI index",
     },
@@ -12657,7 +12672,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 17,
         parts: &[
-            "- Key-operations recovery is more precise: scoped interruptions count the calls they discard, per-key loss can degrade the section to partial instead of removing it, and pending-key H3 loss records one `outcome_lost` loss per pending key.",
+            "- Key-operations recovery is more precise: scoped interruptions count the calls they discard, per-key loss can degrade the section to partial instead of removing it, and pending-key loss records one `outcome_lost` loss per pending key.",
         ],
         evidence: "c5c833a3e scoping + 528619e35 partial + fb3bed61e/30fd5f408 per-key H3 outcome_lost (fix3 restore)",
     },
@@ -13145,7 +13160,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 19,
         parts: &[
-            "- [KI-20](../known-limitations.md#ki-20): a reused internal process slot can inherit old state in long system captures.",
+            "- [KI-20](../known-limitations.md#ki-20): a late record can be credited to the wrong process in long system captures.",
         ],
         evidence: "release-notes KI index",
     },

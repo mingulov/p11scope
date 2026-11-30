@@ -59,7 +59,7 @@ available and never calls `C_Initialize`; live observation remains passive.
 
 After installing, check host readiness, then start with a whole-machine
 inventory and inspect a process you found there. Below is real output
-from the v0.7.2 release candidate binary (integration c12 577fda009)
+from the v0.7.2 release candidate binary
 staged at /tmp/p11scope on Ubuntu 26.04 (kernel 7.0.0-44-generic,
 `perf_event_paranoid=4`, lockdown `integrity`); the `--system` window
 is shortened to 15 s here and the `--pid` target is a long-lived

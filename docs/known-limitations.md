@@ -248,15 +248,17 @@ Getter-only manifests stay PARTIAL. On a small host an extra
 Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 
 <a id="ki-20"></a>
-### KI-20: Long system-wide captures can reuse an internal process slot with old state
+### KI-20: Long system-wide captures can credit a late record to the wrong process
 
-Found in code review, not reproduced live. After many processes have come
-and gone, a new process can take an internal slot that still carries marks
-from the old one. A missed admission may then not add to the gap count, a
-provider can be refused for the new process, and a late record can be
-credited to the old process. Shorter captures and `run` are not affected.
+Found in code review, not reproduced live. Export records match their
+process by pid only, so after pid reuse a late record can be credited
+to the wrong generation. Refusal marks no longer carry over: since
+0.7.2 a retiring view prunes its refusal marks, so a reused numeric id
+cannot contradict its successor's filings. Shorter captures and `run`
+are not affected.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
+Since: the pid-only match behaves the same in v0.7.1; refusal-mark
+pruning is new in 0.7.2. Planned fix: 0.8.0 for the attribution half.
 
 <a id="ki-21"></a>
 ### KI-21: Calls completed just before stop can be missing on a very busy host
@@ -3068,10 +3070,12 @@ The old bounds are measurements, not a product startup SLA.
 - Planned: v0.3.0 (initial tuning in C3, re-tune in C5 R2 after occupancy
   measurements).
 
-### Loader contexts 256 per capture, never recycled (X-1)
+### Loader contexts: 256 live per capture, freed slots recycled under pressure (X-1)
 
-- What the user sees: a capture that arms more than 256 provider loads
-  refuses the 257th with a named gap: `evidence.discovery_truncated`
+- What the user sees: freed and tombstoned loader slots are reused
+  under pressure (lowest freed slot first), so churn alone no longer
+  exhausts the registry. Only 256 simultaneously live contexts refuse
+  further arms, with a named gap: `evidence.discovery_truncated`
   counts it (`N discovery records truncated`), `evidence.skipped` keeps
   the entry (`live loader arming`, or `owned initial-set discovery` on
   the owned path, with `loader context capacity 256 is exhausted`; an
@@ -3084,8 +3088,9 @@ The old bounds are measurements, not a product startup SLA.
   (`OneProcess` scope, deep-scanned views only).
 - Disclosure: `discovery_truncated`, `evidence.skipped`, `PARTIAL`.
 - Workaround: narrower scope, longer-lived providers.
-- Planned: reusable loader contexts are not in 0.6.0; v0.6.0 keeps
-  the 256 limit with the named gap above.
+- Planned: reusable loader contexts are not in 0.6.0; they landed in
+  0.7.2 (freed slots recycle under pressure; only 256 simultaneously
+  live contexts exhaust the registry).
 
 ### Stop-time graph pool is one fixed 384 MiB accounting limit
 

@@ -232,7 +232,7 @@ versioned separately and are opaque, exact dispatch keys.
   exact beside the line `per-key tracking lost some calls; exact rows continue`;
   only a counts-only section reads `per-key tracking stopped`.
 - A key-operations view whose only evidence is per-key loss now
-  degrades to partial instead of voiding to unavailable: pending-key H3
+  degrades to partial instead of voiding to unavailable: pending-key
   loss counts one named `outcome_lost` loss per pending key.
 - Some calls are slightly slower in rare cases than in v0.7.1;
   optimization is planned.
@@ -490,7 +490,7 @@ Known issues in 0.7.2 (details in [Known limitations in 0.7.2](docs/known-limita
 - [KI-17](docs/known-limitations.md#ki-17): a late-loaded provider can attach late under churn.
 - [KI-18](docs/known-limitations.md#ki-18): a key row can be lost when a process exits mid-call.
 - [KI-19](docs/known-limitations.md#ki-19): getter-only manifests can show extra skips.
-- [KI-20](docs/known-limitations.md#ki-20): a reused internal process slot can inherit old state in long system captures.
+- [KI-20](docs/known-limitations.md#ki-20): a late record can be credited to the wrong process in long system captures.
 - [KI-21](docs/known-limitations.md#ki-21): calls completed just before stop can be missing on a very busy host.
 - [KI-22](docs/known-limitations.md#ki-22): counters miss calls made while a probe is being attached.
 - [KI-23](docs/known-limitations.md#ki-23): `--provider-info` can drop unreadable facts without naming them.

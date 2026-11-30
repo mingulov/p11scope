@@ -1,10 +1,8 @@
 {
- "version": 1,
- "base": "v0.7.1",
  "rows": [
   {
    "id": "KI-15",
-   "site": "docs/known-limitations.md:199",
+   "site": "docs/known-limitations.md:197",
    "claim": "post-void coverage remainder",
    "commits": [
     {
@@ -21,7 +19,9 @@
     }
    ],
    "measurement": null,
-   "guard": "waived:no-new-scopes ruling (unregistered KI body)"
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "unit": "KI-15",
+   "limits": []
   },
   {
    "id": "KI-27",
@@ -37,7 +37,9 @@
     }
    ],
    "measurement": null,
-   "guard": "waived:no-new-scopes ruling (unregistered KI body)"
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "unit": "KI-27",
+   "limits": []
   },
   {
    "id": "WN-15",
@@ -53,7 +55,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-new#u01"
+   "guard": "notes-new#u01",
+   "unit": "notes:whatsnew:0",
+   "limits": []
   },
   {
    "id": "WN-16",
@@ -69,7 +73,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-new#u02"
+   "guard": "notes-new#u02",
+   "unit": "notes:whatsnew:1",
+   "limits": []
   },
   {
    "id": "WN-17",
@@ -85,7 +91,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-new#u03"
+   "guard": "notes-new#u03",
+   "unit": "notes:whatsnew:2",
+   "limits": []
   },
   {
    "id": "WN-18",
@@ -106,7 +114,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-new#u04"
+   "guard": "notes-new#u04",
+   "unit": "notes:whatsnew:3",
+   "limits": []
   },
   {
    "id": "WN-19",
@@ -129,7 +139,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-new#u05"
+   "guard": "notes-new#u05",
+   "unit": "notes:whatsnew:4",
+   "limits": []
   },
   {
    "id": "WN-20",
@@ -145,7 +157,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-new#u06"
+   "guard": "notes-new#u06",
+   "unit": "notes:whatsnew:5",
+   "limits": []
   },
   {
    "id": "WN-21",
@@ -160,7 +174,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-new#u07"
+   "guard": "notes-new#u07",
+   "unit": "notes:whatsnew:6",
+   "limits": []
   },
   {
    "id": "WN-22",
@@ -175,7 +191,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-new#u08"
+   "guard": "notes-new#u08",
+   "unit": "notes:whatsnew:7",
+   "limits": []
   },
   {
    "id": "WN-23",
@@ -191,7 +209,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-new#u09"
+   "guard": "notes-new#u09",
+   "unit": "notes:whatsnew:8",
+   "limits": []
   },
   {
    "id": "WN-24",
@@ -214,7 +234,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-new#u10"
+   "guard": "notes-new#u10",
+   "unit": "notes:whatsnew:9",
+   "limits": []
   },
   {
    "id": "WN-25",
@@ -230,7 +252,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-new#u11"
+   "guard": "notes-new#u11",
+   "unit": "notes:whatsnew:10",
+   "limits": []
   },
   {
    "id": "WN-26",
@@ -245,7 +269,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-new#u12"
+   "guard": "notes-new#u12",
+   "unit": "notes:whatsnew:11",
+   "limits": []
   },
   {
    "id": "WN-27",
@@ -266,7 +292,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-new#u13"
+   "guard": "notes-new#u13",
+   "unit": "notes:whatsnew:12",
+   "limits": []
   },
   {
    "id": "WN-28",
@@ -282,7 +310,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-new#u14"
+   "guard": "notes-new#u14",
+   "unit": "notes:whatsnew:13",
+   "limits": []
   },
   {
    "id": "WN-29",
@@ -303,7 +333,9 @@
     }
    ],
    "measurement": "release plan e.1 (100/100 6.6; 20/20 6.12, 7.4-rc2; 7.3.1 not re-run)",
-   "guard": "notes-new#u15"
+   "guard": "notes-new#u15",
+   "unit": "notes:whatsnew:14",
+   "limits": []
   },
   {
    "id": "WN-30",
@@ -318,12 +350,14 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-new#u16"
+   "guard": "notes-new#u16",
+   "unit": "notes:whatsnew:15",
+   "limits": []
   },
   {
    "id": "WN-31",
    "site": "docs/releases/v0.7.2.md:31",
-   "claim": "scoped recovery + partial + H3",
+   "claim": "scoped recovery + partial",
    "commits": [
     {
      "sha": "c5c833a3e",
@@ -351,7 +385,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-new#u17"
+   "guard": "notes-new#u17",
+   "unit": "notes:whatsnew:16",
+   "limits": []
   },
   {
    "id": "WN-cgroup",
@@ -367,7 +403,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-new#u18"
+   "guard": "notes-new#u18",
+   "unit": "notes:whatsnew:17",
+   "limits": []
   },
   {
    "id": "WN-reentry",
@@ -394,7 +432,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-new#u19"
+   "guard": "notes-new#u19",
+   "unit": "notes:whatsnew:18",
+   "limits": []
   },
   {
    "id": "WN-learned",
@@ -410,7 +450,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-new#u20"
+   "guard": "notes-new#u20",
+   "unit": "notes:whatsnew:19",
+   "limits": []
   },
   {
    "id": "UP-compat",
@@ -426,7 +468,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-upgrade#u01"
+   "guard": "notes-upgrade#u01",
+   "unit": "notes:upgrade:0",
+   "limits": []
   },
   {
    "id": "UP-keysizes",
@@ -441,7 +485,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-upgrade#u02"
+   "guard": "notes-upgrade#u02",
+   "unit": "notes:upgrade:1",
+   "limits": []
   },
   {
    "id": "UP-fold",
@@ -457,7 +503,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-upgrade#u03"
+   "guard": "notes-upgrade#u03",
+   "unit": "notes:upgrade:2",
+   "limits": []
   },
   {
    "id": "UP-notes",
@@ -472,7 +520,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-upgrade#u04"
+   "guard": "notes-upgrade#u04",
+   "unit": "notes:upgrade:3",
+   "limits": []
   },
   {
    "id": "UP-versions",
@@ -499,7 +549,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-upgrade#u05"
+   "guard": "notes-upgrade#u05",
+   "unit": "notes:upgrade:4",
+   "limits": []
   },
   {
    "id": "UP-opcounts",
@@ -509,12 +561,15 @@
     {
      "sha": "a7ee2e5dd",
      "symbols": [
-      "length query (no operation, no terminal)"
+      "OUTPUT_NULL",
+      "OUTPUT_MASK"
      ]
     }
    ],
    "measurement": null,
-   "guard": "notes-upgrade#u06"
+   "guard": "notes-upgrade#u06",
+   "unit": "notes:upgrade:5",
+   "limits": []
   },
   {
    "id": "UP-v1v5",
@@ -529,7 +584,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-upgrade#u07"
+   "guard": "notes-upgrade#u07",
+   "unit": "notes:upgrade:6",
+   "limits": []
   },
   {
    "id": "UP-B3",
@@ -550,7 +607,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-upgrade#u08"
+   "guard": "notes-upgrade#u08",
+   "unit": "notes:upgrade:7",
+   "limits": []
   },
   {
    "id": "UP-mixed",
@@ -572,7 +631,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-upgrade#u09"
+   "guard": "notes-upgrade#u09",
+   "unit": "notes:upgrade:8",
+   "limits": []
   },
   {
    "id": "UP-prefold",
@@ -588,7 +649,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-upgrade#u10"
+   "guard": "notes-upgrade#u10",
+   "unit": "notes:upgrade:9",
+   "limits": []
   },
   {
    "id": "UP-textrows",
@@ -616,7 +679,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-upgrade#u11"
+   "guard": "notes-upgrade#u11",
+   "unit": "notes:upgrade:10",
+   "limits": []
   },
   {
    "id": "UP-reasons",
@@ -656,7 +721,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-upgrade#u12"
+   "guard": "notes-upgrade#u12",
+   "unit": "notes:upgrade:11",
+   "limits": []
   },
   {
    "id": "UP-v7",
@@ -671,7 +738,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-upgrade#u13"
+   "guard": "notes-upgrade#u13",
+   "unit": "notes:upgrade:12",
+   "limits": []
   },
   {
    "id": "UP-slower",
@@ -686,7 +755,9 @@
     }
    ],
    "measurement": "directional observation consistent with first-map-stop work; no single measurement",
-   "guard": "notes-upgrade#u14"
+   "guard": "notes-upgrade#u14",
+   "unit": "notes:upgrade:13",
+   "limits": []
   },
   {
    "id": "UP-pausenever",
@@ -702,7 +773,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-upgrade#u15"
+   "guard": "notes-upgrade#u15",
+   "unit": "notes:upgrade:14",
+   "limits": []
   },
   {
    "id": "UP-stophold",
@@ -723,7 +796,9 @@
     }
    ],
    "measurement": null,
-   "guard": "notes-upgrade#u16"
+   "guard": "notes-upgrade#u16",
+   "unit": "notes:upgrade:15",
+   "limits": []
   },
   {
    "id": "UP-churn",
@@ -739,7 +814,9 @@
     }
    ],
    "measurement": "controller-answers 11-27 04:14 (N=60 A/B 31/60 vs 16/60 on 9b3a31a6e); owner kept line 11-27 04:16",
-   "guard": "notes-upgrade#u17"
+   "guard": "notes-upgrade#u17",
+   "unit": "notes:upgrade:16",
+   "limits": []
   },
   {
    "id": "CL-A-orecovery",
@@ -754,7 +831,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-added#u01"
+   "guard": "cl-added#u01",
+   "unit": "CHANGELOG:Added:0",
+   "limits": []
   },
   {
    "id": "CL-A-v6",
@@ -769,7 +848,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-added#u02"
+   "guard": "cl-added#u02",
+   "unit": "CHANGELOG:Added:1",
+   "limits": []
   },
   {
    "id": "CL-A-v7",
@@ -790,7 +871,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-added#u03"
+   "guard": "cl-added#u03",
+   "unit": "CHANGELOG:Added:2",
+   "limits": []
   },
   {
    "id": "CL-A-provinfo",
@@ -805,7 +888,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-added#u04"
+   "guard": "cl-added#u04",
+   "unit": "CHANGELOG:Added:3",
+   "limits": []
   },
   {
    "id": "CL-A-pq",
@@ -826,7 +911,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-added#u05"
+   "guard": "cl-added#u05",
+   "unit": "CHANGELOG:Added:4",
+   "limits": []
   },
   {
    "id": "CL-A-vendor",
@@ -847,7 +934,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-added#u06"
+   "guard": "cl-added#u06",
+   "unit": "CHANGELOG:Added:5",
+   "limits": []
   },
   {
    "id": "CL-A-kmatrix",
@@ -862,7 +951,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-added#u07"
+   "guard": "cl-added#u07",
+   "unit": "CHANGELOG:Added:6",
+   "limits": []
   },
   {
    "id": "CL-C-fold",
@@ -878,7 +969,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u01"
+   "guard": "cl-changed#u01",
+   "unit": "CHANGELOG:Changed:0",
+   "limits": []
   },
   {
    "id": "CL-C-mixeddiff",
@@ -893,7 +986,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u02"
+   "guard": "cl-changed#u02",
+   "unit": "CHANGELOG:Changed:1",
+   "limits": []
   },
   {
    "id": "CL-C-downgrade",
@@ -909,7 +1004,9 @@
     }
    ],
    "measurement": "behavioral consequence of the fold; downgrade test coverage via v0.7.1 reader suites",
-   "guard": "cl-changed#u03"
+   "guard": "cl-changed#u03",
+   "unit": "CHANGELOG:Changed:2",
+   "limits": []
   },
   {
    "id": "CL-C-cbomfewer",
@@ -925,7 +1022,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u04"
+   "guard": "cl-changed#u04",
+   "unit": "CHANGELOG:Changed:3",
+   "limits": []
   },
   {
    "id": "CL-C-B3",
@@ -946,7 +1045,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u05"
+   "guard": "cl-changed#u05",
+   "unit": "CHANGELOG:Changed:4",
+   "limits": []
   },
   {
    "id": "CL-C-coverage",
@@ -967,7 +1068,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u06"
+   "guard": "cl-changed#u06",
+   "unit": "CHANGELOG:Changed:5",
+   "limits": []
   },
   {
    "id": "CL-C-notes",
@@ -982,7 +1085,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u07"
+   "guard": "cl-changed#u07",
+   "unit": "CHANGELOG:Changed:6",
+   "limits": []
   },
   {
    "id": "CL-C-native",
@@ -998,7 +1103,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u08"
+   "guard": "cl-changed#u08",
+   "unit": "CHANGELOG:Changed:7",
+   "limits": []
   },
   {
    "id": "CL-C-eventout",
@@ -1014,7 +1121,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u09"
+   "guard": "cl-changed#u09",
+   "unit": "CHANGELOG:Changed:8",
+   "limits": []
   },
   {
    "id": "CL-C-doctor",
@@ -1029,7 +1138,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u10"
+   "guard": "cl-changed#u10",
+   "unit": "CHANGELOG:Changed:9",
+   "limits": []
   },
   {
    "id": "CL-C-opcounts",
@@ -1039,12 +1150,15 @@
     {
      "sha": "a7ee2e5dd",
      "symbols": [
-      "length query (no operation, no terminal)"
+      "OUTPUT_NULL",
+      "OUTPUT_MASK"
      ]
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u11"
+   "guard": "cl-changed#u11",
+   "unit": "CHANGELOG:Changed:10",
+   "limits": []
   },
   {
    "id": "CL-C-skipped",
@@ -1083,7 +1197,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u12"
+   "guard": "cl-changed#u12",
+   "unit": "CHANGELOG:Changed:11",
+   "limits": []
   },
   {
    "id": "CL-C-pidsplit",
@@ -1104,7 +1220,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u13"
+   "guard": "cl-changed#u13",
+   "unit": "CHANGELOG:Changed:12",
+   "limits": []
   },
   {
    "id": "CL-C-inspect",
@@ -1120,7 +1238,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u14"
+   "guard": "cl-changed#u14",
+   "unit": "CHANGELOG:Changed:13",
+   "limits": []
   },
   {
    "id": "CL-C-strictproof",
@@ -1141,7 +1261,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u15"
+   "guard": "cl-changed#u15",
+   "unit": "CHANGELOG:Changed:14",
+   "limits": []
   },
   {
    "id": "CL-C-diffflags",
@@ -1156,7 +1278,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u16"
+   "guard": "cl-changed#u16",
+   "unit": "CHANGELOG:Changed:15",
+   "limits": []
   },
   {
    "id": "CL-C-cbompreinfo",
@@ -1172,7 +1296,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u17"
+   "guard": "cl-changed#u17",
+   "unit": "CHANGELOG:Changed:16",
+   "limits": []
   },
   {
    "id": "CL-C-watchdog",
@@ -1188,12 +1314,14 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u18"
+   "guard": "cl-changed#u18",
+   "unit": "CHANGELOG:Changed:17",
+   "limits": []
   },
   {
    "id": "CL-C-keyopspartial",
    "site": "CHANGELOG.md:234",
-   "claim": "partial + H3 outcome",
+   "claim": "partial outcome",
    "commits": [
     {
      "sha": "528619e35",
@@ -1215,7 +1343,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u19"
+   "guard": "cl-changed#u19",
+   "unit": "CHANGELOG:Changed:18",
+   "limits": []
   },
   {
    "id": "CL-C-slower",
@@ -1230,7 +1360,9 @@
     }
    ],
    "measurement": "directional observation consistent with first-map-stop work; no single measurement",
-   "guard": "cl-changed#u20"
+   "guard": "cl-changed#u20",
+   "unit": "CHANGELOG:Changed:19",
+   "limits": []
   },
   {
    "id": "CL-C-discretries",
@@ -1245,7 +1377,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u21"
+   "guard": "cl-changed#u21",
+   "unit": "CHANGELOG:Changed:20",
+   "limits": []
   },
   {
    "id": "CL-C-arenas",
@@ -1260,7 +1394,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u22"
+   "guard": "cl-changed#u22",
+   "unit": "CHANGELOG:Changed:21",
+   "limits": []
   },
   {
    "id": "CL-C-cbommac",
@@ -1275,7 +1411,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u23"
+   "guard": "cl-changed#u23",
+   "unit": "CHANGELOG:Changed:22",
+   "limits": []
   },
   {
    "id": "CL-C-pausenever",
@@ -1290,7 +1428,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-changed#u24"
+   "guard": "cl-changed#u24",
+   "unit": "CHANGELOG:Changed:23",
+   "limits": []
   },
   {
    "id": "CL-F-arenas",
@@ -1305,7 +1445,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u01"
+   "guard": "cl-fixed#u01",
+   "unit": "CHANGELOG:Fixed:0",
+   "limits": []
   },
   {
    "id": "CL-F-flood",
@@ -1321,7 +1463,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u02"
+   "guard": "cl-fixed#u02",
+   "unit": "CHANGELOG:Fixed:1",
+   "limits": []
   },
   {
    "id": "CL-F-handover",
@@ -1338,7 +1482,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u03"
+   "guard": "cl-fixed#u03",
+   "unit": "CHANGELOG:Fixed:2",
+   "limits": []
   },
   {
    "id": "CL-F-disctemps",
@@ -1354,7 +1500,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u04"
+   "guard": "cl-fixed#u04",
+   "unit": "CHANGELOG:Fixed:3",
+   "limits": []
   },
   {
    "id": "CL-F-rv",
@@ -1375,7 +1523,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u05"
+   "guard": "cl-fixed#u05",
+   "unit": "CHANGELOG:Fixed:4",
+   "limits": []
   },
   {
    "id": "CL-F-ostdout",
@@ -1391,7 +1541,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u06"
+   "guard": "cl-fixed#u06",
+   "unit": "CHANGELOG:Fixed:5",
+   "limits": []
   },
   {
    "id": "CL-F-turnover",
@@ -1412,7 +1564,9 @@
     }
    ],
    "measurement": "release plan e.1 (100/100 6.6; 20/20 6.12, 7.4-rc2; 7.3.1 not re-run)",
-   "guard": "cl-fixed#u07"
+   "guard": "cl-fixed#u07",
+   "unit": "CHANGELOG:Fixed:6",
+   "limits": []
   },
   {
    "id": "CL-F-cgroupverdict",
@@ -1427,7 +1581,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u08"
+   "guard": "cl-fixed#u08",
+   "unit": "CHANGELOG:Fixed:7",
+   "limits": []
   },
   {
    "id": "CL-F-reentry",
@@ -1454,7 +1610,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u09"
+   "guard": "cl-fixed#u09",
+   "unit": "CHANGELOG:Fixed:8",
+   "limits": []
   },
   {
    "id": "CL-F-learned",
@@ -1475,7 +1633,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u10"
+   "guard": "cl-fixed#u10",
+   "unit": "CHANGELOG:Fixed:9",
+   "limits": []
   },
   {
    "id": "CL-F-sandbox",
@@ -1547,7 +1707,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u11"
+   "guard": "cl-fixed#u11",
+   "unit": "CHANGELOG:Fixed:10",
+   "limits": []
   },
   {
    "id": "CL-F-rebind",
@@ -1563,7 +1725,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u12"
+   "guard": "cl-fixed#u12",
+   "unit": "CHANGELOG:Fixed:11",
+   "limits": []
   },
   {
    "id": "CL-F-voidfold",
@@ -1585,7 +1749,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u13"
+   "guard": "cl-fixed#u13",
+   "unit": "CHANGELOG:Fixed:12",
+   "limits": []
   },
   {
    "id": "CL-F-pausearm",
@@ -1613,7 +1779,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u14"
+   "guard": "cl-fixed#u14",
+   "unit": "CHANGELOG:Fixed:13",
+   "limits": []
   },
   {
    "id": "CL-F-cbomrobust",
@@ -1640,7 +1808,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u15"
+   "guard": "cl-fixed#u15",
+   "unit": "CHANGELOG:Fixed:14",
+   "limits": []
   },
   {
    "id": "CL-F-sighup",
@@ -1656,7 +1826,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u16"
+   "guard": "cl-fixed#u16",
+   "unit": "CHANGELOG:Fixed:15",
+   "limits": []
   },
   {
    "id": "CL-F-stoploss",
@@ -1672,7 +1844,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u17"
+   "guard": "cl-fixed#u17",
+   "unit": "CHANGELOG:Fixed:16",
+   "limits": []
   },
   {
    "id": "CL-F-jointfeed",
@@ -1693,7 +1867,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u18"
+   "guard": "cl-fixed#u18",
+   "unit": "CHANGELOG:Fixed:17",
+   "limits": []
   },
   {
    "id": "CL-F-foldcustody",
@@ -1708,7 +1884,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u19"
+   "guard": "cl-fixed#u19",
+   "unit": "CHANGELOG:Fixed:18",
+   "limits": []
   },
   {
    "id": "CL-F-streamwait",
@@ -1724,7 +1902,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u20"
+   "guard": "cl-fixed#u20",
+   "unit": "CHANGELOG:Fixed:19",
+   "limits": []
   },
   {
    "id": "CL-F-foldcallback",
@@ -1739,7 +1919,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u21"
+   "guard": "cl-fixed#u21",
+   "unit": "CHANGELOG:Fixed:20",
+   "limits": []
   },
   {
    "id": "CL-F-foldgate",
@@ -1755,7 +1937,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u22"
+   "guard": "cl-fixed#u22",
+   "unit": "CHANGELOG:Fixed:21",
+   "limits": []
   },
   {
    "id": "CL-F-concise",
@@ -1770,7 +1954,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u23"
+   "guard": "cl-fixed#u23",
+   "unit": "CHANGELOG:Fixed:22",
+   "limits": []
   },
   {
    "id": "CL-F-diffjoin",
@@ -1786,7 +1972,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u24"
+   "guard": "cl-fixed#u24",
+   "unit": "CHANGELOG:Fixed:23",
+   "limits": []
   },
   {
    "id": "CL-F-diffread",
@@ -1802,7 +1990,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u25"
+   "guard": "cl-fixed#u25",
+   "unit": "CHANGELOG:Fixed:24",
+   "limits": []
   },
   {
    "id": "CL-F-cbomcount",
@@ -1818,7 +2008,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u26"
+   "guard": "cl-fixed#u26",
+   "unit": "CHANGELOG:Fixed:25",
+   "limits": []
   },
   {
    "id": "CL-F-recertify",
@@ -1834,7 +2026,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u27"
+   "guard": "cl-fixed#u27",
+   "unit": "CHANGELOG:Fixed:26",
+   "limits": []
   },
   {
    "id": "CL-F-ticket",
@@ -1849,7 +2043,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u28"
+   "guard": "cl-fixed#u28",
+   "unit": "CHANGELOG:Fixed:27",
+   "limits": []
   },
   {
    "id": "CL-F-rowbudget",
@@ -1864,7 +2060,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u29"
+   "guard": "cl-fixed#u29",
+   "unit": "CHANGELOG:Fixed:28",
+   "limits": []
   },
   {
    "id": "CL-F-planpaces",
@@ -1880,7 +2078,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u30"
+   "guard": "cl-fixed#u30",
+   "unit": "CHANGELOG:Fixed:29",
+   "limits": []
   },
   {
    "id": "CL-F-ticketindex",
@@ -1896,7 +2096,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u31"
+   "guard": "cl-fixed#u31",
+   "unit": "CHANGELOG:Fixed:30",
+   "limits": []
   },
   {
    "id": "CL-F-foldadmit",
@@ -1911,7 +2113,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u32"
+   "guard": "cl-fixed#u32",
+   "unit": "CHANGELOG:Fixed:31",
+   "limits": []
   },
   {
    "id": "CL-F-pidfd",
@@ -1927,7 +2131,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u33"
+   "guard": "cl-fixed#u33",
+   "unit": "CHANGELOG:Fixed:32",
+   "limits": []
   },
   {
    "id": "CL-F-plansizes",
@@ -1943,7 +2149,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u34"
+   "guard": "cl-fixed#u34",
+   "unit": "CHANGELOG:Fixed:33",
+   "limits": []
   },
   {
    "id": "CL-F-termcert",
@@ -1959,7 +2167,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u35"
+   "guard": "cl-fixed#u35",
+   "unit": "CHANGELOG:Fixed:34",
+   "limits": []
   },
   {
    "id": "CL-F-oversized",
@@ -1974,7 +2184,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u36"
+   "guard": "cl-fixed#u36",
+   "unit": "CHANGELOG:Fixed:35",
+   "limits": []
   },
   {
    "id": "CL-F-partialret",
@@ -1989,7 +2201,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u37"
+   "guard": "cl-fixed#u37",
+   "unit": "CHANGELOG:Fixed:36",
+   "limits": []
   },
   {
    "id": "CL-F-highrate",
@@ -2005,7 +2219,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u38"
+   "guard": "cl-fixed#u38",
+   "unit": "CHANGELOG:Fixed:37",
+   "limits": []
   },
   {
    "id": "CL-F-unidentified",
@@ -2021,7 +2237,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u39"
+   "guard": "cl-fixed#u39",
+   "unit": "CHANGELOG:Fixed:38",
+   "limits": []
   },
   {
    "id": "CL-F-departedtasks",
@@ -2037,7 +2255,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u40"
+   "guard": "cl-fixed#u40",
+   "unit": "CHANGELOG:Fixed:39",
+   "limits": []
   },
   {
    "id": "CL-F-gaprepeats",
@@ -2058,7 +2278,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u41"
+   "guard": "cl-fixed#u41",
+   "unit": "CHANGELOG:Fixed:40",
+   "limits": []
   },
   {
    "id": "CL-F-nested",
@@ -2073,7 +2295,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u42"
+   "guard": "cl-fixed#u42",
+   "unit": "CHANGELOG:Fixed:41",
+   "limits": []
   },
   {
    "id": "CL-F-newcomer",
@@ -2089,7 +2313,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u43"
+   "guard": "cl-fixed#u43",
+   "unit": "CHANGELOG:Fixed:42",
+   "limits": []
   },
   {
    "id": "CL-F-stopsignals",
@@ -2111,7 +2337,9 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u44"
+   "guard": "cl-fixed#u44",
+   "unit": "CHANGELOG:Fixed:43",
+   "limits": []
   },
   {
    "id": "KI-30",
@@ -2127,7 +2355,9 @@
     }
    ],
    "measurement": null,
-   "guard": "kl-ki30#u02"
+   "guard": "kl-ki30#u02",
+   "unit": "KI-30",
+   "limits": []
   },
   {
    "id": "KI-36",
@@ -2142,28 +2372,519 @@
     }
    ],
    "measurement": null,
-   "guard": "kl-ki36#u02"
+   "guard": "kl-ki36#u02",
+   "unit": "KI-36",
+   "limits": [
+    {
+     "symbol": "DUPLICATE_STOP_WINDOW",
+     "v071": "present"
+    }
+   ]
   },
   {
-   "id": "KI-FIXED",
-   "site": "docs/known-limitations.md:1374",
-   "claim": "turnover measured fix",
-   "commits": [
+   "id": "KI-01",
+   "unit": "KI-01",
+   "site": "docs/known-limitations.md:50",
+   "claim": "proxy calls missed on some hosts",
+   "commits": [],
+   "limits": [
     {
-     "sha": "a6e83fe6c",
-     "symbols": [
-      "loader_work_pending"
-     ]
+     "symbol": "p11-kit-proxy",
+     "v071": "present"
     },
     {
-     "sha": "c2053dd7f",
+     "symbol": "skip reason",
+     "v071": "present"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "PLAN release-plan-2026-11-24 \u00a7c:265 (Fedora/kryoptic: none counted)"
+  },
+  {
+   "id": "KI-02",
+   "unit": "KI-02",
+   "site": "docs/known-limitations.md:62",
+   "claim": "wrapper zero calls",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "late_discovery",
+     "v071": "present"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "PLAN \u00a7c:266"
+  },
+  {
+   "id": "KI-03",
+   "unit": "KI-03",
+   "site": "docs/known-limitations.md:73",
+   "claim": "phantom inflight",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "in_flight_at_end",
+     "v071": "present"
+    }
+   ],
+   "guard": "kl-ki03#u02",
+   "measurement": "PLAN \u00a7c:267"
+  },
+  {
+   "id": "KI-04",
+   "unit": "KI-04",
+   "site": "docs/known-limitations.md:84",
+   "claim": "Firefox NSS missing",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "libsoftokn",
+     "v071": "present"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "PLAN \u00a7c:268"
+  },
+  {
+   "id": "KI-05",
+   "unit": "KI-05",
+   "site": "docs/known-limitations.md:97",
+   "claim": "mechanism rows empty",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "CKM_SHA256_HMAC",
+     "v071": "present"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "PLAN \u00a7c:269 (fewer calls on v0.7.1)"
+  },
+  {
+   "id": "KI-06",
+   "unit": "KI-06",
+   "site": "docs/known-limitations.md:106",
+   "claim": "trickle undercount",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "CALLER_USE",
+     "v071": "present"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "PLAN \u00a7c:270 (same numbers)"
+  },
+  {
+   "id": "KI-07",
+   "unit": "KI-07",
+   "site": "docs/known-limitations.md:118",
+   "claim": "key-ops flag needed",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "key_operations",
+     "v071": "present"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "by design"
+  },
+  {
+   "id": "KI-08",
+   "unit": "KI-08",
+   "site": "docs/known-limitations.md:128",
+   "claim": "browser pid-only",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "program name",
+     "v071": "present"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "PLAN \u00a7c:272"
+  },
+  {
+   "id": "KI-09",
+   "unit": "KI-09",
+   "site": "docs/known-limitations.md:139",
+   "claim": "no sudo in run",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "no_new_privs",
+     "v071": "present"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "by design since run exists"
+  },
+  {
+   "id": "KI-11",
+   "unit": "KI-11",
+   "site": "docs/known-limitations.md:149",
+   "claim": "short-lived Chromium key rows",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "key rows",
+     "v071": "present"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "PLAN \u00a7c:278 (v0.7.0 at least)"
+  },
+  {
+   "id": "KI-12",
+   "unit": "KI-12",
+   "site": "docs/known-limitations.md:160",
+   "claim": "threaded loss",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "lost_events",
+     "v071": "present"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "PLAN \u00a7c:279"
+  },
+  {
+   "id": "KI-13",
+   "unit": "KI-13",
+   "site": "docs/known-limitations.md:169",
+   "claim": "slow VM children",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "counter slot",
+     "v071": "any"
+    }
+   ],
+   "guard": "kl-ki13#u02",
+   "measurement": "PLAN \u00a7c:280 (new shape; v0.7.1 untested)"
+  },
+  {
+   "id": "KI-14",
+   "unit": "KI-14",
+   "site": "docs/known-limitations.md:186",
+   "claim": "Firefox RSA rows",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "CKM_RSA_PKCS",
+     "v071": "present"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "PLAN \u00a7c:283"
+  },
+  {
+   "id": "KI-16",
+   "unit": "KI-16",
+   "site": "docs/known-limitations.md:213",
+   "claim": "memory growth",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "max_callers",
+     "v071": "present"
+    }
+   ],
+   "guard": "kl-ki16#u02",
+   "measurement": "PLAN \u00a7c:285"
+  },
+  {
+   "id": "KI-17",
+   "unit": "KI-17",
+   "site": "docs/known-limitations.md:223",
+   "claim": "late attach",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "prearm",
+     "v071": "present"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "PLAN \u00a7c:286 (v0.7.0)"
+  },
+  {
+   "id": "KI-18",
+   "unit": "KI-18",
+   "site": "docs/known-limitations.md:234",
+   "claim": "exit mid-call key loss",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "key rows",
+     "v071": "present"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "PLAN \u00a7c:287; code-review race window"
+  },
+  {
+   "id": "KI-19",
+   "unit": "KI-19",
+   "site": "docs/known-limitations.md:243",
+   "claim": "getter skips",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "discovery unavailable",
+     "v071": "present"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "PLAN \u00a7c:288"
+  },
+  {
+   "id": "KI-20",
+   "unit": "KI-20",
+   "site": "docs/known-limitations.md:251",
+   "claim": "pid-reuse misattribution",
+   "commits": [
+    {
+     "sha": "7e299ee2a",
      "symbols": [
-      "whatever the pause policy"
+      "refused_keys.retain",
+      "pruned_refused"
      ]
     }
    ],
-   "measurement": "release plan e.1 (100/100 6.6; 20/20 6.12, 7.4-rc2; 7.3.1 not re-run)",
-   "guard": "kl-fixed#u01"
+   "limits": [
+    {
+     "symbol": "process_export_record",
+     "v071": "present"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "HIST: 7e299ee2a prunes refusal marks; pid-only match same as v0.7.1"
+  },
+  {
+   "id": "KI-21",
+   "unit": "KI-21",
+   "site": "docs/known-limitations.md:264",
+   "claim": "stop sweep loss",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "terminal_sweep_budget",
+     "v071": "present"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "HIST: identical deadline-break loop"
+  },
+  {
+   "id": "KI-22",
+   "unit": "KI-22",
+   "site": "docs/known-limitations.md:272",
+   "claim": "attach-commit window",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "attach_inactive",
+     "v071": "present"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "HIST: identical order"
+  },
+  {
+   "id": "KI-23",
+   "unit": "KI-23",
+   "site": "docs/known-limitations.md:281",
+   "claim": "provider-info silent drop",
+   "commits": [
+    {
+     "sha": "0c1840352",
+     "symbols": [
+      "decode_info_record",
+      "InfoRecord"
+     ]
+    }
+   ],
+   "limits": [
+    {
+     "symbol": "InfoRecord",
+     "v071": "absent"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "new with --provider-info"
+  },
+  {
+   "id": "KI-24",
+   "unit": "KI-24",
+   "site": "docs/known-limitations.md:290",
+   "claim": "default crowding",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "attach slots",
+     "v071": "present"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "PLAN \u00a7c:289 (v0.7.0)"
+  },
+  {
+   "id": "KI-25",
+   "unit": "KI-25",
+   "site": "docs/known-limitations.md:301",
+   "claim": "FF-NOMOD first-use gap",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "unproven_resumes",
+     "v071": "present"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "HIST: same intake arm"
+  },
+  {
+   "id": "KI-26",
+   "unit": "KI-26",
+   "site": "docs/known-limitations.md:315",
+   "claim": "CR-NODELAY unreadable scan",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "scan_unavailable",
+     "v071": "any"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "first-report; strict cell (test:true)"
+  },
+  {
+   "id": "KI-28",
+   "unit": "KI-28",
+   "site": "docs/known-limitations.md:347",
+   "claim": "proxy zero calls",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "zero calls",
+     "v071": "present"
+    }
+   ],
+   "guard": "kl-ki28#u02",
+   "measurement": "OWNER 2026-11-25 19:52 wording"
+  },
+  {
+   "id": "KI-31",
+   "unit": "KI-31",
+   "site": "docs/known-limitations.md:365",
+   "claim": "churn zero calls",
+   "commits": [
+    {
+     "sha": "cb3d18eca",
+     "symbols": [
+      "src/discovery/identity.rs:rotate_same_file_generation",
+      "src/discovery/member_stop.rs:stop_staged_key_superseded"
+     ]
+    }
+   ],
+   "limits": [],
+   "guard": "kl-ki31#u02",
+   "measurement": "CTRL N=60 11-27 (v0.7.1 16/60 vs 9b3a31a6e 31/60); longer holds accepted"
+  },
+  {
+   "id": "KI-32",
+   "unit": "KI-32",
+   "site": "docs/known-limitations.md:378",
+   "claim": "departed overcount",
+   "commits": [
+    {
+     "sha": "df1c6bd5d",
+     "symbols": [
+      "departed_use",
+      "DepartedUse"
+     ]
+    }
+   ],
+   "limits": [
+    {
+     "symbol": "exec successor minted",
+     "v071": "present"
+    }
+   ],
+   "guard": "kl-ki32#u02",
+   "measurement": "CTRL controller-answers:1676 (since 11-18, post-tag regression)"
+  },
+  {
+   "id": "KI-33",
+   "unit": "KI-33",
+   "site": "docs/known-limitations.md:390",
+   "claim": "cgroup gaps",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "unknown (lossy)",
+     "v071": "any"
+    }
+   ],
+   "guard": "kl-ki33#u02",
+   "measurement": "first-report on candidate"
+  },
+  {
+   "id": "KI-34",
+   "unit": "KI-34",
+   "site": "docs/known-limitations.md:400",
+   "claim": "exit truncation",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "discovery_truncated",
+     "v071": "any"
+    }
+   ],
+   "guard": "kl-ki34#u02",
+   "measurement": "first-report on candidate"
+  },
+  {
+   "id": "KI-35",
+   "unit": "KI-35",
+   "site": "docs/known-limitations.md:409",
+   "claim": "FF mid-flight PARTIAL",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "candidate generation changed before mutation",
+     "v071": "present"
+    }
+   ],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "HIST: identical mark_partial arm"
+  },
+  {
+   "id": "X-1",
+   "unit": "X-1",
+   "site": "docs/known-limitations.md:3072",
+   "claim": "loader recycle",
+   "commits": [
+    {
+     "sha": "ae5c961ba",
+     "symbols": [
+      "free_slot",
+      "incarnation_start_ns"
+     ]
+    },
+    {
+     "sha": "c8693eef1",
+     "symbols": [
+      "reusing_retired"
+     ]
+    }
+   ],
+   "limits": [],
+   "guard": "waived:fix2-brief-controller-ruling (no new contract tests; unregistered KI body)",
+   "measurement": "CTRL 17:04 fix6; reuse new in 0.7.2"
   }
  ]
 }

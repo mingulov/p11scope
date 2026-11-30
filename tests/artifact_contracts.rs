@@ -10699,6 +10699,21 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Changed incl fold + watchdog claims",
     },
+    // CHANGELOG.md:230-233 [bullet]
+    KeyopsUnitRow {
+        id: "cl-changed#u22",
+        class: "F",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Changed",
+        end: Some("### Fixed"),
+        shape_is_table: false,
+        index: 22,
+        parts: &[
+            "- The `--version` first line names the build flavour in parentheses (`p11scope <semver> (full)`, or what a limited build cannot do), so the operator can tell which build they have; scripts must parse only the `p11scope <semver>` prefix.",
+        ],
+        evidence: "0.7.2 Changed incl flavour claim",
+    },
     // CHANGELOG.md:122-128 [bullet]
     KeyopsUnitRow {
         id: "cl-changed#u02",
@@ -10967,7 +10982,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
-    // CHANGELOG.md:203-209 [bullet]
+    // CHANGELOG.md:240-247 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u01",
         class: "A",
@@ -10978,7 +10993,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 2,
         parts: &[
-            "- A capture under a flood of short-lived processes no longer stops counting partway: a scan bracket starved of discovery work drops its decoded modules with the failure named (the v0.7.0 contract) instead of publishing modules whose identity checks cannot succeed and tripping the fail-closed key rejection for the whole capture (the v0.7.1 newcomer-flood regression). Brackets starved on other budgets still publish with the failure named.",
+            "- A capture under a flood of short-lived processes no longer stops counting partway: a scan bracket starved of discovery work drops its decoded modules with the failure named (the v0.7.0 contract) instead of publishing modules whose identity checks cannot succeed and tripping the fail-closed key rejection for the whole capture (the v0.7.1 newcomer-flood regression). Brackets starved on other budgets still publish with the failure named, as do single-shot scans and scans that prove their process exited: no later pass can recover those, so they publish as v0.7.1 did.",
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
@@ -12434,7 +12449,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
     },
     // docs/releases/v0.7.2.md:29-29 [bullet]
     KeyopsUnitRow {
-        id: "notes-new#u15",
+        id: "notes-new#u18",
         class: "A",
         file: "docs/releases/v0.7.2.md",
         after: None,
@@ -12445,13 +12460,13 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 15,
         parts: &[
-            "- A `run` capture with many short-lived children no longer misses seconds of calls without a gap row (verified on 6.6, 6.12 and 7.4-rc2; 7.3.1 was not re-run).",
+            "- Work-starved single-shot scans and scans of processes that exit mid-scan publish their decoded modules with the failure named instead of deferring to a next pass that never comes.",
         ],
         evidence: "What's-new claim bullets",
     },
     // docs/releases/v0.7.2.md:30-30 [bullet]
     KeyopsUnitRow {
-        id: "notes-new#u16",
+        id: "notes-new#u15",
         class: "A",
         file: "docs/releases/v0.7.2.md",
         after: None,
@@ -12462,11 +12477,28 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 16,
         parts: &[
-            "- Same-thread nested provider calls can bind their outer outputs; the inner terminal is counted separately as `same_thread_nested`.",
+            "- A `run` capture with many short-lived children no longer misses seconds of calls without a gap row (verified on 6.6, 6.12 and 7.4-rc2; 7.3.1 was not re-run).",
         ],
         evidence: "What's-new claim bullets",
     },
     // docs/releases/v0.7.2.md:31-31 [bullet]
+    KeyopsUnitRow {
+        id: "notes-new#u16",
+        class: "A",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "What's new:",
+        end: Some(
+            "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        ),
+        shape_is_table: false,
+        index: 17,
+        parts: &[
+            "- Same-thread nested provider calls can bind their outer outputs; the inner terminal is counted separately as `same_thread_nested`.",
+        ],
+        evidence: "What's-new claim bullets",
+    },
+    // docs/releases/v0.7.2.md:32-32 [bullet]
     KeyopsUnitRow {
         id: "notes-new#u17",
         class: "A",
@@ -12477,7 +12509,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
             "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
         ),
         shape_is_table: false,
-        index: 17,
+        index: 18,
         parts: &[
             "- Key-operations recovery is more precise: scoped interruptions count the calls they discard, per-key loss can degrade the section to partial instead of removing it, and an audit-history loss records one `outcome_lost` loss per pending key.",
         ],
@@ -14461,9 +14493,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "entry-classification paragraph",
     },
-    // docs/schema/inventory-v1.md:1810-1811 [para]
+    // docs/schema/inventory-v1.md:1844-1848 [bullet]
     KeyopsUnitRow {
-        id: "inv1-class#u13",
+        id: "inv1-class#u15",
         class: "F",
         file: "docs/schema/inventory-v1.md",
         after: None,
@@ -14472,11 +14504,26 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 13,
         parts: &[
+            "- `refresh_interests_shed`: take-requested refresh interests the queue dropped as stale, moved or custody-lost (including queued interests dropped at stop). Non-events, not loss: refusals (requeue- or ingress-refused) keep the `refresh interests refused` loss gap instead. One aggregate note row per capture with the summed total.",
+        ],
+        evidence: "entry-classification paragraph",
+    },
+    // docs/schema/inventory-v1.md:1850-1851 [para]
+    KeyopsUnitRow {
+        id: "inv1-class#u13",
+        class: "F",
+        file: "docs/schema/inventory-v1.md",
+        after: None,
+        start: "Top-level `layer_totals` (always present) splits entry counts:",
+        end: Some("## Example (abridged)"),
+        shape_is_table: false,
+        index: 14,
+        parts: &[
             "`notes_suppressed` (present with `notes`) counts distinct notes dropped past the `--max-gaps` bound, which notes share with gaps; it is not a loss.",
         ],
         evidence: "entry-classification paragraph",
     },
-    // docs/schema/inventory-v1.md:1813-1824 [para]
+    // docs/schema/inventory-v1.md:1853-1864 [para]
     KeyopsUnitRow {
         id: "inv1-class#u14",
         class: "F",
@@ -14485,7 +14532,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "Top-level `layer_totals` (always present) splits entry counts:",
         end: Some("## Example (abridged)"),
         shape_is_table: false,
-        index: 14,
+        index: 15,
         parts: &[
             "A gap's or note's `caller` names a `callers[]` row or is `null`: a caller that folded out of `callers[]` keeps its `pid`, never a dangling id. Under the cgroup scope, membership walks that stop on the shared work limit while decode cursors are still resuming are counted in one `cgroup membership walk incomplete` gap until a complete walk follows. Resume cursors and resume history of member generations a complete walk no longer sees (or a metered generation proof shows gone) are dropped after each accepted pass. Each generation that loses an unfinished cursor names it as one counted `member exited before its scan finished` gap (attributed by pid). Its reason counts the generation's held decode cursors (`D of its T held decode cursors complete`): objects whose cursors the bounded cache did not hold (evicted under pressure, or never retained) are not counted, and the reason says so. A member that exits mid-decode never reads as converged — only its lasting `scan_in_progress` row is gone.",
         ],

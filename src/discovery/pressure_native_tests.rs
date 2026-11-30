@@ -1738,8 +1738,9 @@ fn head_row_violation(
 
 /// Admission latch for the deferred head request: every head queue
 /// event replays here in ledger order, every quantum, with no
-/// uncensored window. Service is proven only by a completion record
-/// for an exact lineage serial — never by absence.
+/// uncensored window. Service is proven only by a `Completed` record
+/// for an exact lineage serial — never by absence, and never by an
+/// escalation shed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum HeadLatch {
     /// No head admission observed yet.
@@ -1747,7 +1748,7 @@ enum HeadLatch {
     /// Head request admitted; lineage holds every serial the
     /// request held (admission plus renewals).
     Admitted { lineage: BTreeSet<u64> },
-    /// A completion record matched the lineage: service proven.
+    /// A `Completed` record matched the lineage: service proven.
     Serviced,
 }
 
@@ -1761,6 +1762,10 @@ enum HeadLatchViolation {
     SilentRemoval { cause: Option<RefreshRemovalCause> },
     /// A completion names a serial outside the lineage.
     ForeignGeneration { serial: u64 },
+    /// The request was shed by the repeated-drop escalation: its
+    /// inventory transaction failed, so the removal proves nothing
+    /// about service even when the serial matches the lineage.
+    DroppedPassEscalation { serial: u64 },
     /// Queue and ledger disagree; the detail names the trigger.
     LedgerGap { detail: &'static str },
 }
@@ -1780,6 +1785,11 @@ impl HeadLatchViolation {
             HeadLatchViolation::ForeignGeneration { serial } => {
                 format!("the head completion names a foreign generation ({serial})")
             }
+            HeadLatchViolation::DroppedPassEscalation { serial } => {
+                format!(
+                    "the head request was shed by the repeated-drop escalation after failed inventory (serial {serial})"
+                )
+            }
             HeadLatchViolation::LedgerGap { detail } => {
                 format!("head queue and ledger disagree ({detail})")
             }
@@ -1791,11 +1801,13 @@ impl HeadLatchViolation {
 /// ledger slice in order (non-head entries skipped), then applies
 /// the end-state checks. `freed_slot` (kill ticks only: the twin's
 /// retirement completed this tick) excuses an at-capacity intake.
-/// Service is proven only by a completion record matching the
-/// lineage; disappearance without one is a silent removal even when
-/// the sticky row is present (the row proves deferral carriage, not
-/// service). Returns the new latch plus the first violation, if any.
-/// Pure: scripted tests drive every transition.
+/// Service is proven only by a `Completed` record matching the
+/// lineage; a `CompletedEscalated` record (repeated-drop shed after
+/// failed inventory) is removal, and disappearance without either is
+/// a silent removal even when the sticky row is present (the row
+/// proves deferral carriage, not service). Returns the new latch
+/// plus the first violation, if any. Pure: scripted tests drive
+/// every transition.
 fn head_latch_tick(
     state: &HeadLatch,
     head_pid: u32,
@@ -1813,6 +1825,14 @@ fn head_latch_tick(
                 return (
                     state,
                     Some(HeadLatchViolation::SilentRemoval { cause: entry.cause }),
+                );
+            }
+            (_, RefreshEventKind::CompletedEscalated) => {
+                return (
+                    state,
+                    Some(HeadLatchViolation::DroppedPassEscalation {
+                        serial: entry.serial,
+                    }),
                 );
             }
             (HeadLatch::Unadmitted, RefreshEventKind::Admitted) => {
@@ -3466,13 +3486,18 @@ fn refresh_test_entry(
 /// Latch transition table: every state/input edge of
 /// `head_latch_tick` over synthetic ledger slices. Admission needs
 /// below-capacity intake (or a kill freed slot); service needs an
-/// exact-lineage completion; every removal, foreign generation and
-/// queue/ledger divergence fails closed with its exact violation.
+/// exact-lineage `Completed` record; every removal, escalation shed,
+/// foreign generation and queue/ledger divergence fails closed with
+/// its exact violation.
 #[test]
 fn head_latch_transitions_classify() {
     use HeadLatch::{Admitted, Serviced, Unadmitted};
-    use HeadLatchViolation::{AtCapacity, ForeignGeneration, LedgerGap, SilentRemoval};
-    use RefreshEventKind::{Admitted as EvAdmitted, Completed, Removed, Renewed};
+    use HeadLatchViolation::{
+        AtCapacity, DroppedPassEscalation, ForeignGeneration, LedgerGap, SilentRemoval,
+    };
+    use RefreshEventKind::{
+        Admitted as EvAdmitted, Completed, CompletedEscalated, Removed, Renewed,
+    };
     use RefreshRemovalCause::{ExitReclaim, OwnerClear};
     const HEAD: u32 = 4242;
     const OTHER: u32 = 777;
@@ -3483,6 +3508,8 @@ fn head_latch_transitions_classify() {
         refresh_test_entry(pid, serial, None, occ, EvAdmitted, None)
     };
     let comp = |pid: u32, serial: u64| refresh_test_entry(pid, serial, None, 0, Completed, None);
+    let esc =
+        |pid: u32, serial: u64| refresh_test_entry(pid, serial, None, 0, CompletedEscalated, None);
     // (state, requested, freed, entries, next, violation)
     type LatchRow = (
         HeadLatch,
@@ -3740,6 +3767,33 @@ fn head_latch_transitions_classify() {
             vec![adm(HEAD, 11, 256)],
             lin(&[11]),
             None,
+        ),
+        // An escalation shed is removal in every latch state, even
+        // when the serial matches the lineage: the inventory
+        // transaction failed, so it proves no service.
+        (
+            Unadmitted,
+            false,
+            false,
+            vec![esc(HEAD, 10)],
+            Unadmitted,
+            Some(DroppedPassEscalation { serial: 10 }),
+        ),
+        (
+            lin(&[10]),
+            false,
+            false,
+            vec![esc(HEAD, 10)],
+            lin(&[10]),
+            Some(DroppedPassEscalation { serial: 10 }),
+        ),
+        (
+            Serviced,
+            false,
+            false,
+            vec![esc(HEAD, 10)],
+            Serviced,
+            Some(DroppedPassEscalation { serial: 10 }),
         ),
     ];
     for (i, (state, requested, freed, entries, next, violation)) in rows.into_iter().enumerate() {
@@ -4532,8 +4586,9 @@ fn suffix_head_request_at_capacity_fails() {
 /// Killing test 2 (brief): the run 46325124434 shape (head request
 /// at map 234) is GREEN, and stays GREEN only while service follows.
 /// Driven through the real suffix post function with chained floors:
-/// admission latches the exact serial, production completion proves
-/// service, renewal extends the lineage, and carriage persists.
+/// admission latches the exact serial, a serviced production
+/// completion proves service, renewal extends the lineage, and
+/// carriage persists.
 /// Every quantum asserts verdict and latch separately (layered).
 #[test]
 fn suffix_head_request_below_capacity_admits_then_pins_service() {
@@ -4617,8 +4672,9 @@ fn suffix_head_request_below_capacity_admits_then_pins_service() {
     assert!(matches!(out.latch, HeadLatch::Admitted { .. }));
     latch = out.latch;
     // Tick C (renewed then serviced): a consumed re-queue bumps the
-    // serial (lineage extends), then production completion drops the
-    // renewed generation and the latch proves service.
+    // serial (lineage extends), then a serviced production
+    // completion drops the renewed generation and the latch proves
+    // service.
     let start = suffix_tick_snapshot(&engine, Some(head_pid));
     assert!(
         engine.request_refresh_consumed(head_pid, Some(2_000_001)),
@@ -4779,9 +4835,10 @@ fn suffix_head_request_without_service_or_row_fails() {
 
 /// Ledger completeness: every production queue mutation records
 /// exactly its event (admission with intake occupancy, renewal with
-/// both serials, completion on drop, each removal cause), while
-/// idempotent retries, mismatched completions, failed reclaims and
-/// foreign clears record nothing. The latch trusts only this ledger.
+/// both serials, serviced completion, escalation-shed completion,
+/// each removal cause), while idempotent retries, mismatched
+/// completions, failed reclaims and foreign clears record nothing.
+/// The latch trusts only this ledger.
 #[test]
 fn refresh_ledger_records_every_queue_event() {
     struct Sleeper {
@@ -4840,6 +4897,33 @@ fn refresh_ledger_records_every_queue_event() {
     assert_eq!(entry.kind, RefreshEventKind::Completed);
     assert_eq!(entry.pid, head_pid);
     assert_eq!(entry.serial, 2);
+    // A marked completion (the repeated-drop escalation) records the
+    // shed generation as escalated, never serviced; the mark is
+    // consumed by that call, so the next completion reads plain.
+    assert!(engine.request_refresh_consumed(head_pid, Some(5_000)));
+    engine.refresh_queue.mark_next_complete_escalated_for_test();
+    let snapshot = engine.refresh_queue.snapshot();
+    engine.refresh_queue.complete(&snapshot, &BTreeSet::new());
+    assert!(!engine.refresh_queue.contains_key(&head_pid));
+    let entry = engine
+        .refresh_queue
+        .refresh_ledger()
+        .last()
+        .expect("row")
+        .clone();
+    assert_eq!(entry.kind, RefreshEventKind::CompletedEscalated);
+    assert_eq!(entry.pid, head_pid);
+    assert_eq!(entry.serial, 3);
+    assert!(engine.request_refresh_consumed(head_pid, Some(6_000)));
+    let snapshot = engine.refresh_queue.snapshot();
+    engine.refresh_queue.complete(&snapshot, &BTreeSet::new());
+    let entry = engine
+        .refresh_queue
+        .refresh_ledger()
+        .last()
+        .expect("row")
+        .clone();
+    assert_eq!(entry.kind, RefreshEventKind::Completed);
     // Stale-snapshot completion drops nothing and records nothing.
     assert!(engine.request_refresh_consumed(head_pid, Some(4_000)));
     let mut stale = BTreeMap::new();
@@ -4965,7 +5049,7 @@ fn gap_quantum_post_covers_gap_service() {
     assert!(engine.request_refresh_consumed(head_pid, Some(2_000_000)));
     let out = gap_quantum_post(&engine, head_pid, floor, &HeadLatch::Unadmitted);
     assert_eq!(out.violation, None);
-    // Completion in the gap proves service.
+    // Serviced completion in the gap proves service.
     let snapshot = engine.refresh_queue.snapshot();
     let mut serviced = BTreeMap::new();
     serviced.insert(head_pid, *snapshot.get(&head_pid).expect("snapshotted"));
@@ -5036,8 +5120,8 @@ fn gap_quantum_post_covers_gap_service() {
 
 /// Kill quanta: normal sighting latches, the freed-slot exemption
 /// covers only the designed single-tick free+admit path, and
-/// completion proves service. Every arm runs through the real kill
-/// post function.
+/// serviced completion proves service. Every arm runs through the
+/// real kill post function.
 #[test]
 fn kill_quantum_post_covers_kill_service() {
     struct Sleeper {
@@ -5077,7 +5161,7 @@ fn kill_quantum_post_covers_kill_service() {
     let out = kill_quantum_post(&engine, head_pid, floor, &HeadLatch::Unadmitted, false);
     assert_eq!(out.violation, None);
     let latch = out.latch;
-    // Completion proves service.
+    // Serviced completion proves service.
     let snapshot = engine.refresh_queue.snapshot();
     let mut serviced = BTreeMap::new();
     serviced.insert(head_pid, *snapshot.get(&head_pid).expect("snapshotted"));
@@ -5132,8 +5216,93 @@ fn kill_quantum_post_covers_kill_service() {
     );
 }
 
-/// Slow host (brief): the completion record arrives after the
-/// suffix. Carried quanta stay green across suffix, gap and kill
+/// Total dropped passes filed on this engine (diagnostic
+/// aggregates by error text). The live twin pins zero at every
+/// boundary; the escalation twin pins its three forced drops.
+fn dropped_pass_total(engine: &Engine) -> u64 {
+    engine.dropped_pass_gaps.values().map(|gap| gap.count).sum()
+}
+
+/// Drop escalation (false-green close): three consecutive dropped
+/// passes shed the head request through the real
+/// `complete_serviced_after_repeated_drops` path. The shed
+/// generation records `CompletedEscalated`, never `Completed`; the
+/// shared kill post fails the quantum with the typed escalation
+/// violation and the latch never reaches `Serviced`. RED by typed
+/// record, not by terminal state alone.
+#[test]
+fn head_request_drop_escalation_completion_is_not_service() {
+    const HEAD_PID: u32 = 6_000_001;
+    let row = || crate::discovery::scan::Skipped {
+        subject: "live discovery refresh".to_string(),
+        reason: "refresh requests exceeded the bounded pending queue; work remains unfinished"
+            .to_string(),
+    };
+    let mut engine = Engine::empty();
+    engine.counters.object_skips.push(row());
+    assert!(
+        engine.request_refresh_consumed(HEAD_PID, Some(1_000_000)),
+        "the head request admits"
+    );
+    let serial = *engine
+        .refresh_queue
+        .snapshot()
+        .get(&HEAD_PID)
+        .expect("snapshotted");
+    let out = kill_quantum_post(&engine, HEAD_PID, 0, &HeadLatch::Unadmitted, false);
+    assert_eq!(out.violation, None);
+    let latch = out.latch;
+    let floor = engine.refresh_queue.refresh_ledger().len();
+    // Two drops retain the serviced request for retry (transient
+    // recovery); the third sheds it (escalation).
+    let error = anyhow::anyhow!("test-forced escalation drop");
+    let serviced = engine.refresh_queue.snapshot();
+    let failed = BTreeSet::new();
+    engine.note_dropped_tick(&error, &serviced, &failed);
+    engine.note_dropped_tick(&error, &serviced, &failed);
+    assert!(
+        engine.refresh_queue.contains_key(&HEAD_PID),
+        "fewer than three drops retain the serviced request for retry"
+    );
+    engine.note_dropped_tick(&error, &serviced, &failed);
+    assert!(
+        !engine.refresh_queue.contains_key(&HEAD_PID),
+        "the third consecutive drop sheds the serviced request"
+    );
+    // Provenance: the shed generation reads escalated; no serviced
+    // completion exists for the head; three drops were filed.
+    let ledger = engine.refresh_queue.refresh_ledger();
+    assert!(
+        ledger.iter().any(|entry| entry.pid == HEAD_PID
+            && entry.serial == serial
+            && entry.kind == RefreshEventKind::CompletedEscalated),
+        "the escalation shed records its provenance"
+    );
+    assert!(
+        !ledger
+            .iter()
+            .any(|entry| entry.pid == HEAD_PID && entry.kind == RefreshEventKind::Completed),
+        "no serviced completion exists for the shed head"
+    );
+    assert_eq!(
+        dropped_pass_total(&engine),
+        3,
+        "three drops ran through the real drop path"
+    );
+    // The shared kill post fails the shed quantum with the typed
+    // escalation violation; the latch never claims service.
+    let out = kill_quantum_post(&engine, HEAD_PID, floor, &latch, false);
+    assert_eq!(
+        out.violation,
+        Some(ServiceQuantumViolation::Latch(
+            HeadLatchViolation::DroppedPassEscalation { serial }
+        ))
+    );
+    assert_ne!(out.latch, HeadLatch::Serviced);
+}
+
+/// Slow host (brief): the serviced completion record arrives after
+/// the suffix. Carried quanta stay green across suffix, gap and kill
 /// boundaries, and the record proves service when it lands.
 #[test]
 fn head_request_slow_host_completes_late() {
@@ -8688,8 +8857,9 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     let mut tick_start = views_before_suffix.clone();
     // Admission latch: every head queue event replays in ledger
     // order through the shared post function (same one the scripted
-    // tests drive). Service is proven only by a completion record
-    // for an exact lineage serial, never by absence.
+    // tests drive). Service is proven only by a `Completed` record
+    // for an exact lineage serial, never by absence, and never by an
+    // escalation shed.
     let mut latch = HeadLatch::Unadmitted;
     for tick in 0..8u32 {
         engine
@@ -8815,6 +8985,13 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         arming_skips_before_suffix,
         "{WHAT}: the suffix files no loader arming loss"
     );
+    // A dropped pass would degrade the service the latch judges
+    // while leaving no queue record, so any dropped-pass row fails
+    // the cell (no aggregate and no published gap).
+    assert!(
+        dropped_pass_total(&engine) == 0 && engine.dropped_pass_gap.is_none(),
+        "{WHAT}: the suffix files no dropped pass"
+    );
     // At-capacity wait (negative control, part 2): all 256 owned
     // views stay resident (every owned child lives). Resident views
     // are not refresh-queue slots: ordinary service may complete
@@ -8840,7 +9017,8 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     // service: unarmed, ticketless, with no loader delta and no arm
     // attempt; every head view stays arming-gated. A head request
     // admitted pre-kill is governed by the latch (intake occupancy
-    // plus completion lineage), already judged every tick above.
+    // plus serviced-completion lineage), already judged every tick
+    // above.
     println!("t8: {WHAT}: head latch at suffix end: {latch:?}");
     let head_service = head_service_state(&engine, head_pid, 0);
     assert_eq!(
@@ -8896,6 +9074,10 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         }
     }
     println!("t8: {WHAT}: head latch after post-suffix drain: {latch:?}");
+    assert!(
+        dropped_pass_total(&engine) == 0 && engine.dropped_pass_gap.is_none(),
+        "{WHAT}: the post-suffix drain files no dropped pass"
+    );
     for child in &population.children {
         if child.role == "head" {
             continue;
@@ -8982,9 +9164,12 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
     let mut waits = RetirementWaits::default();
     let mut kill_floor = engine.refresh_queue.refresh_ledger().len();
     for tick in 0u32.. {
+        // Sampled before the wait: the wait drains the ticket, so a
+        // post-wait sample is always false and the freed-slot input
+        // below would be dead.
+        let ticket_before = engine.pending_global_retirement.is_some();
         let tick_wait =
             wait_for_global_retirement(&mut engine, &mut session, &mut waits, tick, WHAT);
-        let ticket_before = engine.pending_global_retirement.is_some();
         engine
             .drain_discovery_shallow(&mut session, true)
             .unwrap_or_else(|error| panic!("{WHAT}: admission drain {tick} failed: {error:#}"));
@@ -9010,7 +9195,8 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         );
         // Admission and service through the shared post function
         // (same one the scripted tests drive): intake occupancy
-        // judges admission, completion lineage judges service.
+        // judges admission, serviced-completion lineage judges
+        // service.
         let freed_slot =
             slot_freed_this_tick(ticket_before, engine.pending_global_retirement.is_some());
         let kill_out = kill_quantum_post(&engine, head_pid, kill_floor, &latch, freed_slot);
@@ -9041,10 +9227,11 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         });
         let elapsed_ms = u64::try_from(kill_instant.elapsed().as_millis()).unwrap_or(u64::MAX);
         println!(
-            "t8: {WHAT}: admission tick {tick}: map={} views={} head_req={} phase={phase:?} engine={engine_ticks} worker_pending={worker_pending_ticks} links={link_total} close_ms={elapsed_ms} minted={} truncated={} close_wait={tick_wait:?} close_waits_total={:?}",
+            "t8: {WHAT}: admission tick {tick}: map={} views={} head_req={} freed={} phase={phase:?} engine={engine_ticks} worker_pending={worker_pending_ticks} links={link_total} close_ms={elapsed_ms} minted={} truncated={} close_wait={tick_wait:?} close_waits_total={:?}",
             engine.refresh_queue.len(),
             engine.views.len(),
             engine.refresh_queue.contains_key(&head_pid),
+            freed_slot,
             minted_ids(&engine).len(),
             engine.discovery_truncated,
             waits,
@@ -9129,6 +9316,10 @@ fn pressure_live256_all_blocked_twin_refuses_once() {
         );
     }
     println!("t8: {WHAT}: final head latch: {latch:?}");
+    assert!(
+        dropped_pass_total(&engine) == 0 && engine.dropped_pass_gap.is_none(),
+        "{WHAT}: the kill leg files no dropped pass"
+    );
     // The leg exits only on observed admission (sight, service, or
     // carried pre-admission): an Unadmitted latch here means the
     // exit fired before any admission was ever witnessed.

@@ -744,6 +744,12 @@ class MatrixContract(unittest.TestCase):
             (INPUTS["_MATRIX_SELF_TEST"], "scripts/check-canary-evidence.py",
              ["--hostile-starts", "/nonexistent/manifest.json",
               "/nonexistent/workload.log", "4242", "64"]),
+            (INPUTS["CANARY_SOURCE_FILES"], "scripts/dump-owned-bpf-maps.py",
+             ["999999", "/nonexistent/out", "case", "0", "1",
+              "/nonexistent/reader", "/nonexistent/object"]),
+            (INPUTS["_MATRIX_SELF_TEST"], "scripts/dump-owned-bpf-maps.py",
+             ["999999", "/nonexistent/out", "case", "0", "1",
+              "/nonexistent/reader", "/nonexistent/object"]),
         )
         for names, checker, argv in cases:
             with self.subTest(checker=checker, argv=bool(argv)), \

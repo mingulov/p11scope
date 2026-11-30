@@ -199,10 +199,25 @@ run_lane() {
     fi
     reclaim_root_output "$WORK/$lane.json"
     if python3 -I scripts/check-capture-evidence.py "$mode" \
-        "$WORK/$lane.json" spike/expected.txt; then
+        "$WORK/$lane.json" spike/expected.txt \
+        --diagnostic-log "$WORK/$lane.checker-diagnostic.log"; then
         :
     else
         checker_status=$?
+        # The checker's stdio stays collapsed; its diagnostic arrives only
+        # via the explicit file channel above. Bounded dump: at most five
+        # 2048-byte lines. Validator text never carries the skip-attribution
+        # marker vocabulary (no such string in the checker), so the clipped
+        # attribution count below is unaffected.
+        if [ -f "$WORK/$lane.checker-diagnostic.log" ]; then
+            LC_ALL=C awk '
+                NR > 5 { print "[diagnostic clipped: too many lines]"; exit }
+                { marker = " [line clipped]"
+                  if (length($0) > 2048)
+                      print substr($0, 1, 2048 - length(marker)) marker
+                  else print }
+            ' "$WORK/$lane.checker-diagnostic.log" >&2 2>/dev/null || :
+        fi
         if [ "$diagnose_skips" -eq 1 ]; then
             # Existing internal stderr only, bounded independently of the log.
             # Diagnostic I/O must never replace the checker failure.

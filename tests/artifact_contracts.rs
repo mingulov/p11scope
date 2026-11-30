@@ -9192,7 +9192,7 @@ fn capture_privacy_redaction_holds() {
         output.status.success(),
         "capture privacy redaction tests failed: {report}"
     );
-    assert_clean_python_suite(&report, "CapturePrivacyRedactionTests", 24);
+    assert_clean_python_suite(&report, "CapturePrivacyRedactionTests", 32);
 }
 
 #[test]

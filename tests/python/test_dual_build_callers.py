@@ -866,7 +866,8 @@ if "--object-pilot" in args:
                                   require_completed_live=False, workload_status=0,
                                   omit_completion=False):
         """Keep the actual gate, waits and checker; fake only external commands."""
-        for name in ("check-capture-evidence.py", "lane-attach-e2e-oracle.py"):
+        for name in ("check-capture-evidence.py", "_canary_emit.py",
+                     "lane-attach-e2e-oracle.py"):
             shutil.copy2(ROOT / "scripts" / name, self.repo / "scripts" / name)
         (self.repo / "spike").mkdir()
         shutil.copy2(ROOT / "spike/expected.txt", self.repo / "spike/expected.txt")

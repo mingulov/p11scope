@@ -20,6 +20,10 @@ import tempfile
 import threading
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.dont_write_bytecode = True
+from _canary_emit import guarded_main
+
 
 MAP_ID = re.compile(r"^map_id:\s*(\d+)\s*$", re.MULTILINE)
 TASK_STORAGE_MAGIC = b"P11TSV1\0"
@@ -1452,8 +1456,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-        print(f"dump-owned-bpf-maps: {error}", file=sys.stderr)
-        sys.exit(1)
+    raise SystemExit(guarded_main(main))

@@ -90,6 +90,13 @@ class WorkflowTests(unittest.TestCase):
             shutil.copy(ROOT / "scripts/matrix/check-count-multiset.py", scripts / "matrix")
             fixture = runpy.run_path(str(ROOT / "scripts/check-capture-evidence.py"))
             evidence = fixture["evidence_fixture"](fixture["LEGACY_SURFACES"])
+            # Scan-sourced discovery carries scan-labeled surfaces
+            # ("{path} table 2.40", never the manifest-only legacy
+            # label): the producer labels scanned tables at their own
+            # path and version (src/plan.rs scanned-table surfaces).
+            evidence["surfaces"][0]["source"] = (
+                f"{evidence['discovery'][0]['path']} table 2.40"
+            )
             evidence.update(table_entries=68, slots=68, active_slots=68, attached_probes=136)
             profile = fixture["document_fixture"](evidence, schema=fixture["METRICS_SCHEMA"],
                                                    mode="metrics", privacy="aggregate-only")

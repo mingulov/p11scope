@@ -3217,9 +3217,17 @@ fn assemble(
                 .iter()
                 .map(|(loss, count)| format!("{count} {}", loss.label()))
                 .collect();
+            // Unique pids, not the per-category sum: one pid carrying two
+            // loss categories counts once (hy4f F1). Every recorded loss
+            // names its pid in member_losses, so a positive sum always
+            // has pids behind it.
+            let lost_pids = attributed
+                .as_ref()
+                .map_or(0, |a| a.attribution.member_losses.len());
+            debug_assert!(lost_pids > 0);
             let _ = write!(
                 reason,
-                "; {lost} processes were not attributed ({})",
+                "; {lost_pids} processes were not attributed ({})",
                 parts.join(", ")
             );
         }

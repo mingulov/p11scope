@@ -11055,12 +11055,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 self.binder.finish(domain);
                 self.disclose_info_deferred_fold();
                 self.disclose_info_cut_at_finish();
-                // The ONE emitter for every aggregated gap: drains
-                // the unrouted, exhaustion, demoted-placement and
-                // INFO-lane accumulators into one immutable row per
-                // entry. Staged last so the disclosure applies
-                // after every other Finish staging.
-                self.registry.stage_settled_aggregates();
+                // No settled-aggregate staging here: every terminal
+                // path discloses through the one shared finish
+                // function at the final tails instead, so late
+                // accumulation (semantic stop drains landing after a
+                // native Finish) still folds into the single
+                // disclosure instead of fragmenting across two.
             }
             NativeBatch::Semantic(batch) => self.stage_semantic_batch(batch),
             // Keymeta Task 7 (spec §17.5): decode, resolve and join
@@ -11257,6 +11257,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 units: None,
             });
         }
+    }
+
+    /// THE shared finish function for settled-aggregate disclosure:
+    /// every terminal path (capture, scan-only, scan-fallback,
+    /// failed-startup tails) calls exactly this to publish the
+    /// unrouted, exhaustion, demoted-placement and INFO-lane
+    /// accumulators as one immutable row per entry. Returns whether
+    /// anything staged (callers commit only then); a repeat finds
+    /// drained accumulators and stages nothing, so calling twice
+    /// (or from overlapping tails) can never duplicate a row.
+    pub(crate) fn disclose_settled_aggregates_for_final(&mut self) -> bool {
+        self.registry.stage_settled_aggregates()
     }
 
     /// Whether this witness batch may resolve rows through a witnessed
@@ -36794,6 +36806,15 @@ exit 0
         let domain = native.domain;
         native.stage(NativeBatch::Finish { domain });
         native.scene.coordinator.commit_batch(false).unwrap();
+        // The shared finish function (what every terminal tail
+        // calls) discloses the settled aggregates.
+        assert!(
+            native
+                .scene
+                .coordinator
+                .disclose_settled_aggregates_for_final()
+        );
+        native.scene.coordinator.commit_batch(false).unwrap();
         let registry = &native.scene.coordinator.registry;
         let edge = registry
             .edges()
@@ -37067,6 +37088,15 @@ exit 0
         // disclosed marker row.
         let domain = native.domain;
         native.stage(NativeBatch::Finish { domain });
+        native.scene.coordinator.commit_batch(false).unwrap();
+        // The shared finish function (what every terminal tail
+        // calls) discloses the settled aggregates.
+        assert!(
+            native
+                .scene
+                .coordinator
+                .disclose_settled_aggregates_for_final()
+        );
         native.scene.coordinator.commit_batch(false).unwrap();
         let registry = &native.scene.coordinator.registry;
         let edge = registry
@@ -39754,6 +39784,15 @@ exit 0
         // disclose one immutable row.
         let domain = native.domain;
         native.stage(NativeBatch::Finish { domain });
+        native.scene.coordinator.commit_batch(false).unwrap();
+        // The shared finish function (what every terminal tail
+        // calls) discloses the settled aggregates.
+        assert!(
+            native
+                .scene
+                .coordinator
+                .disclose_settled_aggregates_for_final()
+        );
         native.scene.coordinator.commit_batch(false).unwrap();
         let registry = &native.scene.coordinator.registry;
         let id_of = |needle: &str| {
@@ -46449,6 +46488,15 @@ int main(void) {
             let domain = native.domain;
             native.stage(NativeBatch::Finish { domain });
             native.scene.coordinator.commit_batch(false).unwrap();
+            // The shared finish function (what every terminal tail
+            // calls) discloses the settled aggregates.
+            assert!(
+                native
+                    .scene
+                    .coordinator
+                    .disclose_settled_aggregates_for_final()
+            );
+            native.scene.coordinator.commit_batch(false).unwrap();
             assert!(
                 native
                     .scene
@@ -46494,6 +46542,15 @@ int main(void) {
             // disclosed aggregate row.
             let domain = native.domain;
             native.stage(NativeBatch::Finish { domain });
+            native.scene.coordinator.commit_batch(false).unwrap();
+            // The shared finish function (what every terminal tail
+            // calls) discloses the settled aggregates.
+            assert!(
+                native
+                    .scene
+                    .coordinator
+                    .disclose_settled_aggregates_for_final()
+            );
             native.scene.coordinator.commit_batch(false).unwrap();
             assert!(
                 native
@@ -46542,6 +46599,15 @@ int main(void) {
             // disclosed aggregate row.
             let domain = native.domain;
             native.stage(NativeBatch::Finish { domain });
+            native.scene.coordinator.commit_batch(false).unwrap();
+            // The shared finish function (what every terminal tail
+            // calls) discloses the settled aggregates.
+            assert!(
+                native
+                    .scene
+                    .coordinator
+                    .disclose_settled_aggregates_for_final()
+            );
             native.scene.coordinator.commit_batch(false).unwrap();
             assert!(
                 native
@@ -46592,6 +46658,15 @@ int main(void) {
             // disclosed aggregate row.
             let domain = native.domain;
             native.stage(NativeBatch::Finish { domain });
+            native.scene.coordinator.commit_batch(false).unwrap();
+            // The shared finish function (what every terminal tail
+            // calls) discloses the settled aggregates.
+            assert!(
+                native
+                    .scene
+                    .coordinator
+                    .disclose_settled_aggregates_for_final()
+            );
             native.scene.coordinator.commit_batch(false).unwrap();
             assert!(
                 native
@@ -46688,6 +46763,15 @@ int main(void) {
             // disclosed aggregate row.
             let domain = native.domain;
             native.stage(NativeBatch::Finish { domain });
+            native.scene.coordinator.commit_batch(false).unwrap();
+            // The shared finish function (what every terminal tail
+            // calls) discloses the settled aggregates.
+            assert!(
+                native
+                    .scene
+                    .coordinator
+                    .disclose_settled_aggregates_for_final()
+            );
             native.scene.coordinator.commit_batch(false).unwrap();
             assert!(
                 native
@@ -48129,6 +48213,15 @@ int main(void) {
             // disclosed aggregate row.
             let domain = native.domain;
             native.stage(NativeBatch::Finish { domain });
+            native.scene.coordinator.commit_batch(false).unwrap();
+            // The shared finish function (what every terminal tail
+            // calls) discloses the settled aggregates.
+            assert!(
+                native
+                    .scene
+                    .coordinator
+                    .disclose_settled_aggregates_for_final()
+            );
             native.scene.coordinator.commit_batch(false).unwrap();
             let gaps = native.scene.coordinator.registry.gaps();
             let exhausted: Vec<&RegistryGap> = gaps
@@ -55303,12 +55396,12 @@ int main(void) {
         assert_eq!(observations.gaps.return_refused_hazard, 3);
     }
 
-    /// A degraded INFO lane discloses exactly once at Finish:
+    /// A degraded INFO lane discloses exactly once at settle:
     /// receipts accumulate the first cause and the run total but
-    /// stage nothing mid-run, and the settle point emits one
-    /// immutable `provider info` row with the final count. A
-    /// second disclosure is a silent no-op, and a healthy lane
-    /// stays silent.
+    /// stage nothing mid-run — not even at Finish — and the shared
+    /// finish function emits one immutable `provider info` row
+    /// with the final count. A second disclosure is a silent
+    /// no-op, and a healthy lane stays silent.
     #[test]
     fn note_extend_receipt_names_the_info_lane_gap() {
         let (mut native, _) = NativeScene::new();
@@ -55351,9 +55444,24 @@ int main(void) {
                 "nothing stages before the lane settles"
             );
         }
-        // Settle: exactly one immutable row with the final total.
+        // Finish alone discloses nothing: every terminal path
+        // funnels through the one shared finish function.
         let domain = native.domain;
         native.stage(NativeBatch::Finish { domain });
+        native.scene.coordinator.commit_batch(false).unwrap();
+        assert!(
+            !native.scene.coordinator.registry.gaps().iter().any(|gap| {
+                gap.subject == "provider info" && gap.reason.contains("kept usage entries only")
+            }),
+            "Finish alone stages no aggregate row"
+        );
+        // Settle: exactly one immutable row with the final total.
+        assert!(
+            native
+                .scene
+                .coordinator
+                .disclose_settled_aggregates_for_final()
+        );
         native.scene.coordinator.commit_batch(false).unwrap();
         let gaps = native.scene.coordinator.registry.gaps();
         let lane: Vec<_> = gaps
@@ -55380,7 +55488,12 @@ int main(void) {
         );
         // A second settle discloses nothing more (the
         // accumulators drained): still one row, repeats still 1.
-        native.stage(NativeBatch::Finish { domain });
+        assert!(
+            !native
+                .scene
+                .coordinator
+                .disclose_settled_aggregates_for_final()
+        );
         native.scene.coordinator.commit_batch(false).unwrap();
         let registry = &native.scene.coordinator.registry;
         let gaps = registry.gaps();
@@ -55401,12 +55514,20 @@ int main(void) {
     }
 
     /// A healthy lane (no degraded-INFO receipts) discloses no
-    /// INFO-lane row at Finish.
+    /// INFO-lane row: neither Finish nor the shared finish
+    /// function (which reports nothing staged) emits anything.
     #[test]
     fn healthy_lane_discloses_no_info_lane_gap_at_finish() {
         let (mut native, _) = NativeScene::new();
         let domain = native.domain;
         native.stage(NativeBatch::Finish { domain });
+        native.scene.coordinator.commit_batch(false).unwrap();
+        assert!(
+            !native
+                .scene
+                .coordinator
+                .disclose_settled_aggregates_for_final()
+        );
         native.scene.coordinator.commit_batch(false).unwrap();
         assert!(
             !native
@@ -55491,10 +55612,18 @@ int main(void) {
                     .contains("kept usage entries only");
             assert!(!is_lane_record, "mid-run lane identity: {line}");
         }
-        // Settle through the real Finish arm, then the real
-        // terminal path: flush, then `ended`.
+        // Finish alone discloses nothing; the shared finish
+        // function (what every terminal tail calls) emits the rows.
+        // Then the real terminal path: flush, then `ended`.
         let domain = native.domain;
         native.stage(NativeBatch::Finish { domain });
+        native.scene.coordinator.commit_batch(false).unwrap();
+        assert!(
+            native
+                .scene
+                .coordinator
+                .disclose_settled_aggregates_for_final()
+        );
         native.scene.coordinator.commit_batch(false).unwrap();
         let last = Presentation::capture(&native.scene.coordinator, "pid", 0, 3, 3);
         let mut sink = Vec::new();
@@ -55575,6 +55704,111 @@ int main(void) {
             "stream replay == snapshot"
         );
         assert_eq!(kinds.last().map(String::as_str), Some("ended"));
+    }
+
+    /// Count-before-cause INFO receipts keep every endpoint: a
+    /// count-only receipt opens the lane entry and its count sums
+    /// with the later cause-bearing receipts; the first reported
+    /// cause still wins the row.
+    #[test]
+    fn info_lane_count_before_cause_keeps_every_endpoint() {
+        let (mut native, _) = NativeScene::new();
+        for receipt in [
+            ExtendReceipt {
+                info_lane_unavailable: 2,
+                ..ExtendReceipt::default()
+            },
+            ExtendReceipt {
+                info_lane_unavailable: 3,
+                info_lane_reason: Some("first cause wins".into()),
+                ..ExtendReceipt::default()
+            },
+        ] {
+            native
+                .scene
+                .coordinator
+                .note_extend_receipt(&receipt, ReceiptKind::Pass);
+            native.scene.coordinator.commit_batch(false).unwrap();
+        }
+        assert!(
+            native
+                .scene
+                .coordinator
+                .registry()
+                .gaps()
+                .iter()
+                .all(|gap| gap.subject != "provider info"),
+            "no mid-run lane row"
+        );
+        assert!(
+            native
+                .scene
+                .coordinator
+                .disclose_settled_aggregates_for_final()
+        );
+        native.scene.coordinator.commit_batch(false).unwrap();
+        let rows: Vec<_> = native
+            .scene
+            .coordinator
+            .registry()
+            .gaps()
+            .iter()
+            .filter(|gap| gap.subject == "provider info")
+            .collect();
+        assert_eq!(rows.len(), 1, "one lane row");
+        assert!(
+            rows[0].reason.contains("5 info endpoint(s)"),
+            "the count-only receipt sums in: {}",
+            rows[0].reason
+        );
+        assert!(
+            rows[0].reason.contains("first cause wins"),
+            "the first cause wins: {}",
+            rows[0].reason
+        );
+    }
+
+    /// Counts without ever a cause still disclose: the row keeps
+    /// the run total and names the missing cause explicitly
+    /// instead of dropping the counts or inventing one.
+    #[test]
+    fn info_lane_count_without_ever_a_cause_names_the_gap() {
+        let (mut native, _) = NativeScene::new();
+        let receipt = ExtendReceipt {
+            info_lane_unavailable: 4,
+            ..ExtendReceipt::default()
+        };
+        native
+            .scene
+            .coordinator
+            .note_extend_receipt(&receipt, ReceiptKind::Pass);
+        native.scene.coordinator.commit_batch(false).unwrap();
+        assert!(
+            native
+                .scene
+                .coordinator
+                .disclose_settled_aggregates_for_final()
+        );
+        native.scene.coordinator.commit_batch(false).unwrap();
+        let rows: Vec<_> = native
+            .scene
+            .coordinator
+            .registry()
+            .gaps()
+            .iter()
+            .filter(|gap| gap.subject == "provider info")
+            .collect();
+        assert_eq!(rows.len(), 1, "one lane row");
+        assert!(
+            rows[0].reason.contains("4 info endpoint(s)"),
+            "the count discloses: {}",
+            rows[0].reason
+        );
+        assert!(
+            rows[0].reason.contains("cause not reported"),
+            "the missing cause is explicit: {}",
+            rows[0].reason
+        );
     }
 
     /// MECHANICAL: every settled aggregate kind (unrouted ×2 keys,
@@ -55695,10 +55929,18 @@ int main(void) {
                 );
             }
         }
-        // Settle through the real Finish arm, then the real
-        // terminal path: flush, then `ended`.
+        // Finish alone discloses nothing; the shared finish
+        // function (what every terminal tail calls) emits the rows.
+        // Then the real terminal path: flush, then `ended`.
         let domain = native.domain;
         native.stage(NativeBatch::Finish { domain });
+        native.scene.coordinator.commit_batch(false).unwrap();
+        assert!(
+            native
+                .scene
+                .coordinator
+                .disclose_settled_aggregates_for_final()
+        );
         native.scene.coordinator.commit_batch(false).unwrap();
         let last = Presentation::capture(&native.scene.coordinator, "pid", 0, 3, 3);
         let mut sink = Vec::new();
@@ -55779,6 +56021,45 @@ int main(void) {
         for row in snapshot {
             assert_eq!(row["repeats"], 1, "repeats stay 1: {row}");
         }
+        // Fixed disclosure order: byte-equal replay alone would also
+        // pass with a nondeterministic accumulator map, so pin the
+        // exact retained sequence — unrouted keys in key order, the
+        // exhaustion condition, demoted modules in key order, the
+        // INFO lane last.
+        let registry = native.scene.coordinator.registry();
+        let ma = registry.module_id_for(&key_a).map(|id| id.0).unwrap();
+        let mb = registry.module_id_for(&key_b).map(|id| id.0).unwrap();
+        let settled: Vec<(String, Option<u32>)> = registry
+            .gaps()
+            .iter()
+            .filter(|gap| {
+                matches!(
+                    gap.subject.as_str(),
+                    "semantic calls unrouted"
+                        | "semantic calls unrouted from other callers"
+                        | "holder scan pool exhausted"
+                        | DEMOTED_COUNT_PLACED
+                        | "provider info"
+                )
+            })
+            .map(|gap| (gap.subject.clone(), gap.module.map(|id| id.0)))
+            .collect();
+        assert_eq!(
+            settled,
+            vec![
+                ("semantic calls unrouted".to_string(), None),
+                (
+                    "semantic calls unrouted from other callers".to_string(),
+                    None
+                ),
+                ("holder scan pool exhausted".to_string(), None),
+                (DEMOTED_COUNT_PLACED.to_string(), Some(ma)),
+                (DEMOTED_COUNT_PLACED.to_string(), Some(mb)),
+                ("provider info".to_string(), None),
+            ],
+            "the settle disclosure order is fixed"
+        );
+        assert!(ma < mb, "mapping order keys the demoted order");
         // Replay the whole stream; every gap row must match exactly.
         let mut replayed: Vec<serde_json::Value> = Vec::new();
         for line in std::fs::read_to_string(&path).unwrap().lines() {

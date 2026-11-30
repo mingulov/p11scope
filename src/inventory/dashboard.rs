@@ -611,13 +611,29 @@ fn render_minimal(
     } else {
         String::new()
     };
+    // Settled aggregates awaiting disclosure read beside the
+    // retained gaps, so a live view with known-but-undisclosed
+    // loss never reports a clean zero. Zero stays out everywhere,
+    // like every concise segment. Compact letter `a` (pending
+    // aggregates) joins the g/r/s/p family.
+    let pending = presentation.pending_aggregate_loss;
+    let pending_words = if pending > 0 {
+        format!(" {pending} pending")
+    } else {
+        String::new()
+    };
+    let pending_compact = if pending > 0 {
+        format!(" {pending}a")
+    } else {
+        String::new()
+    };
     let coverage = if frame.log.dropped_lines > 0 || frame.log.dropped_bytes > 0 {
         let dropped = format!(
             "; dropped {}L {}B",
             frame.log.dropped_lines, frame.log.dropped_bytes,
         );
         let coverage = format!(
-            "coverage: {}g {}r {}s{provider_compact}",
+            "coverage: {}g {}r {}s{provider_compact}{pending_compact}",
             presentation.gaps.len(),
             budgets.refusals(),
             presentation.gaps_suppressed,
@@ -631,8 +647,9 @@ fn render_minimal(
         )
     } else {
         format!(
-            "coverage: {} gaps {} refusals {} suppressed{provider_words}",
+            "coverage: {} gaps{} {} refusals {} suppressed{provider_words}",
             presentation.gaps.len(),
+            pending_words,
             budgets.refusals(),
             presentation.gaps_suppressed,
         )
@@ -877,6 +894,12 @@ fn render_full(
     } else {
         String::new()
     };
+    let pending = presentation.pending_aggregate_loss;
+    let pending_words = if pending > 0 {
+        format!(" {pending} pending")
+    } else {
+        String::new()
+    };
     let total = state.items_total(presentation);
     let scroll = state.scroll.min(total.saturating_sub(1));
     // The H9 projection line shows only while a publication exists
@@ -914,8 +937,9 @@ fn render_full(
         ),
         truncate_cell(
             &format!(
-                "coverage: {} gaps {} refusals {} suppressed{} | endpoints {}/{} | attach {}/{} | semantic {} ({} held, {} unknown, {} refused)",
+                "coverage: {} gaps{} {} refusals {} suppressed{} | endpoints {}/{} | attach {}/{} | semantic {} ({} held, {} unknown, {} refused)",
                 presentation.gaps.len(),
+                pending_words,
                 budgets.refusals(),
                 presentation.gaps_suppressed,
                 provider_words,

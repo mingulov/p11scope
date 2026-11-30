@@ -735,6 +735,14 @@ pub(crate) struct Presentation {
     pub(crate) render_index: PresentationRenderIndex,
     pub gaps: Vec<GapView>,
     pub gaps_suppressed: u64,
+    /// Typed pending-aggregate loss count: accumulator entries
+    /// awaiting settle disclosure (unrouted keys, the exhaustion
+    /// condition, demoted keys, the INFO lane). Coverage reads this
+    /// instead of waiting for rows, so a mid-run view with
+    /// known-but-undisclosed loss reports partial without
+    /// publishing a mutable gap identity. Always zero once the
+    /// settle disclosure ran.
+    pub pending_aggregate_loss: u64,
     /// Typed non-loss rows (additive within v1): never counted toward
     /// PARTIAL. Empty on most runs.
     pub notes: Vec<NoteView>,
@@ -1207,6 +1215,7 @@ impl Presentation {
             render_index,
             gaps,
             gaps_suppressed: registry.gaps_suppressed(),
+            pending_aggregate_loss: registry.pending_aggregate_loss(),
             notes,
             notes_suppressed: registry.notes_suppressed(),
             excluded_modules,
@@ -5029,15 +5038,20 @@ fn render_snapshot_inner(
     // One coverage format everywhere (profile, inspect, inventory):
     // `coverage: complete`, or `coverage: partial` with the nonzero
     // segments — loss gaps, refusals, provider-info gaps,
-    // suppressed-but-unretained. Zero counts stay out; the gaps block
-    // below names the reasons. Never `complete` while the JSON
-    // `provider_observations.gaps` hold counts.
+    // pending aggregates, suppressed-but-unretained. Zero counts
+    // stay out; the gaps block below names the reasons. Never
+    // `complete` while the JSON `provider_observations.gaps` hold
+    // counts, and never while settled aggregates await disclosure:
+    // known-but-undisclosed loss is partial without publishing a
+    // mutable gap identity.
     let gaps = loss_gap_count(&presentation.gaps);
     let provider_gaps = provider_gap_total(presentation);
+    let pending = presentation.pending_aggregate_loss;
     if gaps == 0
         && budgets.refusals() == 0
         && presentation.gaps_suppressed == 0
         && provider_gaps == 0
+        && pending == 0
     {
         let _ = writeln!(out, "coverage: complete");
     } else {
@@ -5050,6 +5064,12 @@ fn render_snapshot_inner(
         }
         if provider_gaps > 0 {
             segments.push(format!("provider info: {provider_gaps} refused"));
+        }
+        if pending > 0 {
+            segments.push(format!(
+                "{pending} pending aggregate{}",
+                if pending == 1 { "" } else { "s" }
+            ));
         }
         if presentation.gaps_suppressed > 0 {
             segments.push(format!("{} more not shown", presentation.gaps_suppressed));

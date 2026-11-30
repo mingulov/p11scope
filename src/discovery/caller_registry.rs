@@ -3924,12 +3924,15 @@ pub(crate) const DEFAULT_MAX_GAPS: usize = 8192;
 /// `max_gaps`, and terminal gaps (staged after
 /// [`CallerRegistry::enter_terminal_phase`]) may use up to `max_gaps +
 /// TERMINAL_GAP_RESERVE` rows, so terminal disclosures staged last are
-/// never crowded out by a per-drain flood (a full-suite run retained
-/// 746 per-drain unrouted rows and suppressed every terminal gap).
-/// Measured terminal need is ~15 rows (post-pass newcomers, short-lived
-/// count, pre-arm close, winding, terminal commits, joint finish); 64 is
-/// 4x with headroom for future terminal disclosures. A bounded raise of
-/// the stop-time retention ceiling (LIM-1 allows raises, never lowerings).
+/// never crowded out by an in-run flood. Settled aggregate rows (one
+/// per unrouted key, the exhaustion condition, one per demoted module)
+/// disclose through this same reserve: past a full reserve, named rows
+/// become counted suppressions, never silent loss (the INFO row rides
+/// its own headroom below). Measured terminal need is ~15 rows
+/// (post-pass newcomers, short-lived count, pre-arm close, winding,
+/// terminal commits, joint finish); 64 is 4x with headroom for future
+/// terminal disclosures. A bounded raise of the stop-time retention
+/// ceiling (LIM-1 allows raises, never lowerings).
 pub(crate) const TERMINAL_GAP_RESERVE: usize = 64;
 /// Terminal INFO aggregate headroom above the shared stop-time
 /// reserve (spec §17.4): the cut row, one run-total row per nonzero
@@ -4381,11 +4384,13 @@ struct ExhaustionAggregate {
     limit: u64,
 }
 
-/// The degraded INFO lane's settled state: the first startup
-/// cause with the run-total downgraded endpoints. Accumulated
-/// per receipt, disclosed once at settle.
+/// The degraded INFO lane's settled state: the first reported
+/// startup cause, if any arrived yet, with the run-total
+/// downgraded endpoints. Accumulated per receipt (counts alone
+/// open the entry: a count-only receipt must never drop its
+/// count for want of a cause yet), disclosed once at settle.
 struct InfoLanePending {
-    cause: String,
+    cause: Option<String>,
     downgraded: u64,
 }
 
@@ -6600,33 +6605,55 @@ impl CallerRegistry {
         });
     }
 
-    /// Note one degraded-INFO-lane receipt: the first startup cause
-    /// wins and downgraded endpoints sum into the lane pending
-    /// state; the settle disclosure retains one row. Plain
-    /// accumulator fields (no rows touched), so receipts note
-    /// directly instead of staging.
+    /// Note one degraded-INFO-lane receipt: the first reported
+    /// startup cause wins and downgraded endpoints sum into the
+    /// lane pending state; the settle disclosure retains one row.
+    /// Counts alone open the entry, so a count-only receipt never
+    /// drops its count for want of a cause yet. Plain accumulator
+    /// fields (no rows touched), so receipts note directly instead
+    /// of staging.
     pub(crate) fn note_info_lane_receipt(&mut self, cause: Option<String>, downgraded: u64) {
-        if self.info_lane_pending.is_none()
-            && let Some(cause) = cause
-        {
+        if self.info_lane_pending.is_none() && (cause.is_some() || downgraded > 0) {
             self.info_lane_pending = Some(InfoLanePending {
-                cause,
+                cause: None,
                 downgraded: 0,
             });
         }
         if let Some(pending) = self.info_lane_pending.as_mut() {
+            if pending.cause.is_none() {
+                pending.cause = cause;
+            }
             pending.downgraded = pending.downgraded.saturating_add(downgraded);
         }
+    }
+
+    /// Typed pending-aggregate loss count for live presentation:
+    /// accumulator entries awaiting settle disclosure (unrouted
+    /// keys, the exhaustion condition, demoted keys, the INFO
+    /// lane). Coverage reads this instead of waiting for rows, so
+    /// a mid-run view with known-but-undisclosed loss reports
+    /// partial without publishing a mutable gap identity.
+    pub(crate) fn pending_aggregate_loss(&self) -> u64 {
+        self.unrouted_aggregates.len() as u64
+            + u64::from(self.exhaustion_aggregate.is_some())
+            + self.demoted_placed_aggregates.len() as u64
+            + u64::from(self.info_lane_pending.is_some())
     }
 
     /// Stage the settle disclosure: the ONE emitter for every
     /// aggregated gap (unrouted, exhaustion, demoted-placement,
     /// INFO lane). Applying it drains the accumulators and retains
-    /// one immutable row per entry with its final count. Called
-    /// once at settle (the coordinator Finish arm); a repeat finds
-    /// empty accumulators and retains nothing.
-    pub(crate) fn stage_settled_aggregates(&mut self) {
+    /// one immutable row per entry with its final count. Returns
+    /// whether anything staged (callers commit only then; the
+    /// budgeted retain can still suppress under a filled reserve,
+    /// counted like any terminal row); a repeat finds empty
+    /// accumulators and stages nothing.
+    pub(crate) fn stage_settled_aggregates(&mut self) -> bool {
+        if self.pending_aggregate_loss() == 0 {
+            return false;
+        }
         self.staged.push(Mutation::DiscloseSettledAggregates);
+        true
     }
 
     /// Test-only: unrouted accumulator keys awaiting settle
@@ -7347,14 +7374,18 @@ impl CallerRegistry {
             self.push_gap_as(gap, true, false);
         }
         if let Some(pending) = self.info_lane_pending.take() {
+            // Counts alone open the entry, so a cause may never have
+            // arrived: mark that narrow case explicitly rather than
+            // dropping the counts or inventing a cause.
+            let cause = pending.cause.as_deref().unwrap_or("cause not reported");
             let gap = RegistryGap {
                 caller: None,
                 module: None,
                 pid: None,
                 subject: String::from("provider info"),
                 reason: format!(
-                    "provider info unavailable: {}; {} info endpoint(s) kept usage entries only",
-                    pending.cause, pending.downgraded
+                    "provider info unavailable: {cause}; {} info endpoint(s) kept usage entries only",
+                    pending.downgraded
                 ),
                 budget: None,
                 units: None,
@@ -12327,15 +12358,21 @@ pub(crate) mod tests {
     }
 
     /// MECHANICAL: no code path mutates a published gap row, so
-    /// a `gap_recorded` identity can never go stale: retained-row
-    /// mutation primitives are absent, and rows are retained at
-    /// exactly one site. Allowed constructors (the documented
-    /// funnel — every gap row is born here, never edited after):
-    /// `push_gap` / `push_gap_as` / `push_gap_classified`, with
-    /// `disclose_settled_aggregates` the one emitter for every
+    /// a `gap_recorded` identity can never go stale. Two layers:
+    /// the `gaps` field is private with a shared-only accessor
+    /// (`gaps(&self)`), so no `&mut` escapes the module; inside
+    /// the module this lint forbids every direct-receiver mutation
+    /// spelling plus any direct `&mut` borrow of the field (which
+    /// closes aliased receivers at the borrow site), and rows are
+    /// retained at exactly one site. Allowed constructors (the
+    /// documented funnel — every gap row is born here, never edited
+    /// after): `push_gap` / `push_gap_as` / `push_gap_classified`,
+    /// with the settle disclosure the one emitter for every
     /// aggregated gap. (`gap_repeats` bumps and `gap_classes`
     /// updates are parallel-vector state, not row identity: the
-    /// stream's `gap_repeated` channel carries repeats by design.)
+    /// stream's `gap_repeated` channel carries repeats by design.
+    /// Residual: a source-text lint, not a type proof — interior
+    /// `unsafe` or a new `&mut` accessor would need review.)
     #[test]
     fn no_code_path_mutates_a_published_gap_row() {
         let source = include_str!("caller_registry.rs");
@@ -12343,12 +12380,34 @@ pub(crate) mod tests {
         // test's own literals never match themselves.
         for (left, right) in [
             ("mem::replace(&mut retain", "ed"),
+            ("mem::replace(&mut self.ga", "ps"),
+            ("mem::take(&mut self.ga", "ps"),
+            ("&mut self.ga", "ps"),
             (".gaps.get", "_mut("),
+            (".gaps.iter", "_mut("),
+            (".gaps.first", "_mut("),
+            (".gaps.last", "_mut("),
             ("gap_index.rem", "ove("),
+            (".gaps.rem", "ove("),
             (".gaps.ins", "ert("),
             (".gaps.app", "end("),
             (".gaps.ext", "end("),
             (".gaps.sw", "ap("),
+            (".gaps.swap_rem", "ove("),
+            (".gaps.ret", "ain("),
+            (".gaps.cl", "ear("),
+            (".gaps.trun", "cate("),
+            (".gaps.so", "rt("),
+            (".gaps.sort", "_by("),
+            (".gaps.sort_uns", "table("),
+            (".gaps.de", "dup("),
+            (".gaps.de", "dup_by("),
+            (".gaps.po", "p("),
+            (".gaps.dra", "in("),
+            (".gaps.res", "ize("),
+            (".gaps.split", "_off("),
+            (".gaps.as_mut", "_ptr("),
+            (".gaps.spare_capacity", "_mut("),
             ("mem::sw", "ap("),
             ("self.ga", "ps["),
         ] {
@@ -12385,7 +12444,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn pool_exhaustion_suppressed_aggregate_counts_once() {
+    fn pool_exhaustion_aggregate_discloses_once_at_settle() {
         // Under a one-entry gap cap filled by an unrelated gap, the
         // exhaustion filings accumulate silently and the settle
         // disclosure retains the condition exactly once through the
@@ -12595,6 +12654,92 @@ pub(crate) mod tests {
                 "terminal gap {n} survives the staged flood"
             );
         }
+    }
+
+    #[test]
+    fn settled_aggregates_past_a_full_shared_reserve_suppress_honestly() {
+        // The saturated-reserve shape: bound plus shared reserve
+        // filled with ordinary rows, then one aggregate of each
+        // kind settles. The three shared-reserve rows (unrouted,
+        // exhaustion, demoted) suppress into the counted total —
+        // named loss becomes counted loss, never silent loss — while
+        // the INFO row still retains through its own headroom.
+        let mut registry = registry();
+        for n in 0..DEFAULT_MAX_GAPS {
+            registry.record_gap(RegistryGap {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: format!("flood-{n}"),
+                reason: "x".into(),
+                budget: None,
+                units: None,
+            });
+        }
+        registry.publish();
+        registry.enter_terminal_phase();
+        for n in 0..TERMINAL_GAP_RESERVE {
+            registry.record_gap(RegistryGap {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: format!("terminal-{n}"),
+                reason: "y".into(),
+                budget: None,
+                units: None,
+            });
+        }
+        registry.publish();
+        assert_eq!(
+            registry.gaps().len(),
+            DEFAULT_MAX_GAPS + TERMINAL_GAP_RESERVE
+        );
+        assert_eq!(registry.gaps_suppressed(), 0);
+        let info = module_info("/lib/sat.so", 21, AdmissionState::Admitted);
+        let key = info.key.clone();
+        registry.note_mapping(CallerId(0), 60, info, 100);
+        registry.publish();
+        registry.record_aggregated_unrouted(
+            "semantic calls unrouted".into(),
+            5,
+            vec![("NoFile".into(), 5)],
+            0,
+        );
+        registry.record_aggregated_exhaustion(2, 66_000, 65_536);
+        registry.note_counted_use(CallerId(0), &key, 5, 110, 120, 3);
+        registry.note_info_lane_receipt(Some("injected".into()), 3);
+        registry.publish();
+        assert_eq!(
+            registry.pending_aggregate_loss(),
+            4,
+            "one pending entry per kind"
+        );
+        let retained_before = registry.gaps().len();
+        let suppressed_before = registry.gaps_suppressed();
+        registry.stage_settled_aggregates();
+        registry.publish();
+        assert_eq!(
+            registry.gaps_suppressed() - suppressed_before,
+            3,
+            "the three shared-reserve rows suppress counted"
+        );
+        assert_eq!(
+            registry.gaps().len() - retained_before,
+            1,
+            "only the INFO row retains past the full reserve"
+        );
+        assert!(
+            registry
+                .gaps()
+                .iter()
+                .any(|gap| gap.subject == "provider info"),
+            "the INFO row rides its own headroom"
+        );
+        assert_eq!(
+            registry.pending_aggregate_loss(),
+            0,
+            "settle drains every accumulator even past the reserve"
+        );
     }
 
     #[test]

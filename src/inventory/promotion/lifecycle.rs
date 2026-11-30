@@ -1304,6 +1304,7 @@ pub(crate) fn scripted_promotion_view_for_test() -> std::sync::Arc<super::Promot
         render_index: Default::default(),
         gaps: Vec::new(),
         gaps_suppressed: 0,
+        pending_aggregate_loss: 0,
         notes: Vec::new(),
         notes_suppressed: 0,
         excluded_modules: Vec::new(),

@@ -623,6 +623,111 @@ fn dashboard_states_match_the_presentation_edge_for_edge() {
     assert_frame_matches_presentation(&presentation);
 }
 
+/// Render the dashboard coverage line after accumulating one
+/// settled aggregate (never settling): the shared harness for the
+/// pending-coverage dashboard twins below.
+fn pending_coverage_line(accumulate: impl FnOnce(&mut Harness)) -> String {
+    let mut harness = harness();
+    let spec = ScaleSpec {
+        name: "dash-pending",
+        callers: 2,
+        modules: 1,
+        edges_per_caller: 1,
+        endpoints_per_module: 2,
+        first_pid: 83_000,
+    };
+    harness.stage_scale(&spec);
+    harness.commit();
+    accumulate(&mut harness);
+    harness.commit();
+    let presentation = capture_from_harness(&harness);
+    assert_eq!(presentation.pending_aggregate_loss, 1);
+    let frame = frame_for(&presentation);
+    let text = frame_text(&render_frame(
+        &frame,
+        Viewport {
+            width: 200,
+            height: 24,
+        },
+        &DashboardState::new(),
+    ));
+    text.lines()
+        .find(|line| line.starts_with("coverage:"))
+        .expect("a coverage line renders")
+        .to_string()
+}
+
+/// Pending unrouted sheds read on the dashboard coverage line.
+#[test]
+fn dashboard_coverage_shows_pending_unrouted() {
+    let line = pending_coverage_line(|harness| {
+        harness
+            .coordinator_mut()
+            .registry_mut()
+            .record_aggregated_unrouted(
+                "semantic calls unrouted".into(),
+                5,
+                vec![("NoFile".into(), 5)],
+                0,
+            );
+    });
+    assert!(line.contains("1 pending"), "{line}");
+}
+
+/// Pending exhaustion filings read on the dashboard coverage line.
+#[test]
+fn dashboard_coverage_shows_pending_exhaustion() {
+    let line = pending_coverage_line(|harness| {
+        harness
+            .coordinator_mut()
+            .registry_mut()
+            .record_aggregated_exhaustion(2, 66_000, 65_536);
+    });
+    assert!(line.contains("1 pending"), "{line}");
+}
+
+/// Pending demoted placements read on the dashboard coverage line.
+#[test]
+fn dashboard_coverage_shows_pending_demoted() {
+    let line = pending_coverage_line(|harness| {
+        let live = harness.coordinator().adapter().live_id(83_000).unwrap();
+        let key = ModuleKey::physical(8, 1, 830_001, Some("sha830001".into()), "/lib/md.so");
+        harness.coordinator_mut().registry_mut().note_mapping(
+            live,
+            83_000,
+            ModuleInfo {
+                path: "/lib/md.so".into(),
+                key: key.clone(),
+                double_loaded: false,
+                build_id: None,
+                identity_source: Some("workload".into()),
+                admission: AdmissionState::Admitted,
+                admission_class: Some("exact".into()),
+                admission_endpoints: Some(3),
+                admission_reasons: Vec::new(),
+            },
+            10,
+        );
+        harness
+            .coordinator_mut()
+            .registry_mut()
+            .note_counted_use(live, &key, 5, 110, 120, 3);
+    });
+    assert!(line.contains("1 pending"), "{line}");
+}
+
+/// A pending degraded INFO lane reads on the dashboard coverage line.
+#[test]
+fn dashboard_coverage_shows_pending_info_lane() {
+    let line = pending_coverage_line(|harness| {
+        harness
+            .coordinator_mut()
+            .registry_mut()
+            .note_info_lane_receipt(Some("injected".into()), 3);
+    });
+    assert!(line.contains("1 pending"), "{line}");
+}
+
 #[test]
 fn dashboard_agrees_with_json_on_canonical_churn_storm() {
     // E2 (verbatim Phase-4 replay): the canonical churn-storm spec

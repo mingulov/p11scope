@@ -3052,6 +3052,10 @@ fn finish_failed_startup_guarded<Source: ProcessSource>(
     coordinator.freeze_prearm_stop(crate::attach::monotonic_ns());
     coordinator.finish_prearm_watches(crate::render::PrearmWatchEnd::Stop, None);
     coordinator.note_scope_gap("inventory capture failed".into(), format!("{error:#}"));
+    // The failed-startup tail is a terminal path too: settled
+    // aggregates disclose through the one shared finish function
+    // (usually a silent no-op this early) before the commit below.
+    coordinator.disclose_settled_aggregates_for_final();
     if let Err(error) = coordinator.commit_batch(false) {
         coordinator.note_scope_gap(
             "failed startup terminal commit failed".into(),
@@ -4457,16 +4461,31 @@ impl ClassicDriver<'_> {
 
     /// The final disclosure dispatcher shared by the classic and dashboard
     /// finals: the scan-only legs run only while no stop finalized, the
-    /// reclaim disclosure always. `stopped` is whether a native-lane stop
+    /// reclaim disclosure always, and the settled-aggregate disclosure
+    /// always (every run mode — capture, scan-only, scan-fallback —
+    /// funnels here). `stopped` is whether a native-lane stop
     /// finalized this run. Both tails call this unconditionally; the gate
     /// lives HERE (tested per stopped shape) rather than at the call
-    /// sites, so a misplaced gate cannot silently drop the reclaim
-    /// disclosure again.
+    /// sites, so a misplaced gate cannot silently drop a disclosure
+    /// again.
     fn commit_terminal_disclosures_for_final(&mut self, stopped: bool, capture_failed: bool) {
         if !stopped {
             self.commit_scan_terminal_disclosures(capture_failed);
         }
         self.commit_reclaim_stall_disclosure();
+        self.commit_settled_aggregate_disclosure();
+    }
+
+    /// The settled-aggregate leg of the final dispatcher: every
+    /// aggregated gap (unrouted, exhaustion, demoted-placement,
+    /// INFO lane) publishes once here with its final count, after
+    /// every lane stopped, through the one shared finish function.
+    /// Commits only when something staged, so an unaccumulated run
+    /// keeps its commit count.
+    fn commit_settled_aggregate_disclosure(&mut self) {
+        if self.coordinator.disclose_settled_aggregates_for_final() {
+            self.commit_tail_disclosure("settled aggregate disclosure");
+        }
     }
 
     /// One warning through a split display borrow (the stop
@@ -22865,6 +22884,53 @@ mod tests {
     }
 
     #[test]
+    fn failed_startup_discloses_settled_aggregates() {
+        // The failed-startup tail is a terminal path too: pending
+        // aggregates disclose through the one shared finish
+        // function into the failure report (no native Finish ever
+        // stages here). Fresh view (nothing pends), one unrouted
+        // filing plus one INFO note.
+        let mut coordinator = coordinator();
+        stage_two_pending_aggregates(&mut coordinator);
+        let dir = private_tempdir();
+        let report_path = dir.path().join("report.json");
+        let events_path = dir.path().join("events.jsonl");
+        let writer = EventWriter::anonymous_test_sink(std::fs::File::create(&events_path).unwrap());
+        let mut stream = EventLogState::new(Some(writer));
+        let mut stdout: Vec<u8> = Vec::new();
+        let error = anyhow::anyhow!("scripted native failure");
+        finish_failed_startup_guarded(
+            false,
+            None,
+            &mut coordinator,
+            "system",
+            1,
+            Some(crate::output::atomic_file_test_fixture(&report_path)),
+            &mut stream,
+            None,
+            true,
+            &mut crate::inventory_output::WriterStdout(&mut stdout),
+            &error,
+            &|| false,
+            &|| false,
+            None,
+        );
+        assert_eq!(
+            coordinator.registry().pending_aggregate_loss(),
+            0,
+            "failed startup drains every pending aggregate"
+        );
+        let document: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+        let gaps = document["gaps"].as_array().unwrap();
+        for subject in ["semantic calls unrouted", "provider info"] {
+            assert!(
+                gaps.iter().any(|gap| gap["subject"] == subject),
+                "failed startup discloses {subject}: {gaps:?}"
+            );
+        }
+    }
+
+    #[test]
     fn presentation_guard_failed_startup_final_advances_without_pending() {
         // Twin: with no publication pending, the failed-startup
         // final reads fresh (ignoring any prior) and reports the
@@ -25456,6 +25522,29 @@ mod tests {
         );
     }
 
+    /// Stage the two pending settled aggregates the terminal
+    /// twins share (one unrouted filing, one INFO-lane receipt,
+    /// never settled): every terminal path must disclose both.
+    fn stage_two_pending_aggregates<Source: ProcessSource>(
+        coordinator: &mut InventoryCoordinator<Source>,
+    ) {
+        coordinator.registry_mut().record_aggregated_unrouted(
+            "semantic calls unrouted".into(),
+            5,
+            vec![("NoFile".into(), 5)],
+            0,
+        );
+        coordinator.registry_mut().publish();
+        coordinator
+            .registry_mut()
+            .note_info_lane_receipt(Some("injected".into()), 3);
+        assert_eq!(
+            coordinator.registry().pending_aggregate_loss(),
+            2,
+            "both aggregates stage pending"
+        );
+    }
+
     #[test]
     fn final_dispatcher_stopped_shape_discloses_reclaim_only() {
         // The stopped (native-lane) final path through the production
@@ -25537,6 +25626,375 @@ mod tests {
             .filter(|(subject, _)| subject == "key operations unavailable")
             .collect();
         assert_eq!(seal.len(), 1, "the unstopped shape publishes its seal");
+    }
+
+    #[test]
+    fn final_dispatcher_stopped_shape_discloses_settled_aggregates() {
+        // The stopped (native-lane) shape discloses settled
+        // aggregates through the one shared finish function: one
+        // staged filing (unrouted) plus one direct note (INFO lane)
+        // publish exactly two immutable rows with one extra commit.
+        // Nothing else is posed, so the settle leg owns the commit.
+        let mut coordinator = coordinator();
+        stage_two_pending_aggregates(&mut coordinator);
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.commit_terminal_disclosures_for_final(true, false);
+        assert_eq!(driver.commit_calls, 1, "only the settle leg commits");
+        let published = gaps(&mut driver);
+        let settled: Vec<(String, String)> = published
+            .into_iter()
+            .filter(|(subject, _)| {
+                subject == "semantic calls unrouted" || subject == "provider info"
+            })
+            .collect();
+        assert_eq!(
+            settled,
+            vec![
+                (
+                    "semantic calls unrouted".to_string(),
+                    "5 calls shed without a route (NoFile=5) with 0 bindings".to_string()
+                ),
+                (
+                    "provider info".to_string(),
+                    "provider info unavailable: injected; 3 info endpoint(s) kept usage entries only"
+                        .to_string()
+                ),
+            ],
+            "the stopped shape discloses every pending aggregate exactly once"
+        );
+    }
+
+    #[test]
+    fn final_dispatcher_unstopped_shape_discloses_settled_aggregates() {
+        // The unstopped (scan-only/fallback) shape discloses settled
+        // aggregates exactly like the stopped shape: no native
+        // Finish exists on these paths, so the dispatcher leg is the
+        // only disclosure. Same accumulation, same two rows, one
+        // settle commit beside the scan legs' own (none posed here).
+        let mut coordinator = coordinator();
+        stage_two_pending_aggregates(&mut coordinator);
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.commit_terminal_disclosures_for_final(false, false);
+        assert_eq!(driver.commit_calls, 1, "only the settle leg commits");
+        let published = gaps(&mut driver);
+        let settled: Vec<(String, String)> = published
+            .into_iter()
+            .filter(|(subject, _)| {
+                subject == "semantic calls unrouted" || subject == "provider info"
+            })
+            .collect();
+        assert_eq!(settled.len(), 2, "both aggregates disclose: {settled:?}");
+    }
+
+    #[test]
+    fn every_terminal_dispatcher_shape_discloses_pending_aggregates() {
+        // The fix4 terminal-path self-check: the classic and
+        // dashboard finals both call the one shared dispatcher
+        // with only these two flags, whose four shapes cover
+        // every successful run mode (capture, scan-only,
+        // scan-fallback; the capture-failure flag marks the
+        // fallback tail). Each row stages the same two pending
+        // aggregates and finishes through the production
+        // dispatcher: every shape must disclose both rows exactly
+        // once with nothing pending after. The remaining terminal
+        // path, the failed-startup guard, is the fifth row, pinned
+        // by failed_startup_discloses_settled_aggregates.
+        for (stopped, capture_failed) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let shape = format!("stopped={stopped} capture_failed={capture_failed}");
+            let mut coordinator = coordinator();
+            stage_two_pending_aggregates(&mut coordinator);
+            let headless = headless_display();
+            let mut driver = driver_with_display(&mut coordinator, headless.display);
+            driver.commit_terminal_disclosures_for_final(stopped, capture_failed);
+            assert_eq!(
+                driver.coordinator.registry().pending_aggregate_loss(),
+                0,
+                "the {shape} tail drains every pending aggregate"
+            );
+            let published = gaps(&mut driver);
+            let settled: Vec<(String, String)> = published
+                .into_iter()
+                .filter(|(subject, _)| {
+                    subject == "semantic calls unrouted" || subject == "provider info"
+                })
+                .collect();
+            assert_eq!(
+                settled.len(),
+                2,
+                "the {shape} tail discloses both aggregates: {settled:?}"
+            );
+        }
+    }
+
+    /// The code half of a source line: anything past a `//`
+    /// comment never counts as a call site in the sweep below.
+    fn sweep_code(line: &str) -> &str {
+        line.split("//").next().unwrap_or("")
+    }
+
+    /// The nearest enclosing function above a source line: the
+    /// first `fn` definition scanning upward, by name.
+    fn sweep_enclosing_fn(lines: &[&str], site: usize) -> String {
+        (0..site)
+            .rev()
+            .find_map(|index| {
+                let trimmed = lines[index].trim_start();
+                ["pub(crate) fn ", "pub fn ", "fn "]
+                    .iter()
+                    .find_map(|prefix| trimmed.strip_prefix(prefix))
+                    .map(|rest| {
+                        rest.split(['(', '<'])
+                            .next()
+                            .unwrap_or_default()
+                            .to_string()
+                    })
+            })
+            .unwrap_or_default()
+    }
+
+    /// The closing line of the module opened at `open`: brace
+    /// matching over comment-stripped code. The close must be a
+    /// bare `}` at column zero (every swept module is top-level),
+    /// so brace-shaped strings fail loudly instead of drifting.
+    fn sweep_mod_close(lines: &[&str], open: usize) -> usize {
+        let mut depth = 0usize;
+        for (offset, line) in lines.iter().enumerate().skip(open) {
+            let code = sweep_code(line);
+            depth += code.matches('{').count();
+            depth = depth.saturating_sub(code.matches('}').count());
+            if offset > open && depth == 0 {
+                assert!(
+                    lines[offset].eq("}"),
+                    "the swept module must close at column zero"
+                );
+                return offset;
+            }
+        }
+        panic!("unbalanced module opened at line {}", open + 1);
+    }
+
+    /// MECHANICAL (the fix4 terminal-path sweep): settled
+    /// aggregates reach the event stream through exactly one
+    /// funnel — every terminal tail calls the one shared finish
+    /// function, staging reaches the registry only through it,
+    /// and no production code follows the test modules. The
+    /// production scan covers the code before the first test
+    /// module in each file; this test's own body sits inside the
+    /// test module, so its literals never self-match.
+    #[test]
+    fn every_terminal_path_funnels_through_the_shared_finish_function() {
+        let source = include_str!("mod.rs");
+        let lines: Vec<&str> = source.lines().collect();
+        let tests_open = lines
+            .iter()
+            .position(|line| line.trim() == "mod tests {")
+            .expect("the test module opens");
+        let production = &lines[..tests_open];
+        // A1: exactly two shared-finish call sites in production:
+        // the dispatcher leg and the failed-startup guard.
+        let settle: Vec<usize> = production
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| sweep_code(line).contains("disclose_settled_aggregates_for_final("))
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(settle.len(), 2, "two shared-finish call sites: {settle:?}");
+        let mut enclosing: Vec<String> = settle
+            .iter()
+            .map(|site| sweep_enclosing_fn(production, *site))
+            .collect();
+        enclosing.sort();
+        assert_eq!(
+            enclosing,
+            vec![
+                "commit_settled_aggregate_disclosure",
+                "finish_failed_startup_guarded",
+            ],
+            "the dispatcher leg and the failed-startup guard own the calls"
+        );
+        // A2: exactly two dispatcher call sites: the classic and
+        // dashboard final tails.
+        let tails: Vec<usize> = production
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| {
+                let code = sweep_code(line);
+                code.contains("commit_terminal_disclosures_for_final(")
+                    && !code.contains("fn commit_terminal_disclosures_for_final")
+            })
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(tails.len(), 2, "two dispatcher call sites: {tails:?}");
+        let mut tail_fns: Vec<String> = tails
+            .iter()
+            .map(|site| sweep_enclosing_fn(production, *site))
+            .collect();
+        tail_fns.sort();
+        assert_eq!(
+            tail_fns,
+            vec!["run_dashboard", "run_with_terminal_budget"],
+            "the classic and dashboard tails own the dispatcher calls"
+        );
+        // A3: the dispatcher settle leg sits at body top level,
+        // outside the stopped gate an indent deeper would nest it in.
+        let legs: Vec<usize> = production
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| **line == "        self.commit_settled_aggregate_disclosure();")
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(legs.len(), 1, "one top-level settle leg: {legs:?}");
+        // A4: the failed-startup guard settles before its terminal
+        // commit, so the failure report carries the disclosure.
+        let guard = production
+            .iter()
+            .position(|line| line.contains("fn finish_failed_startup_guarded"))
+            .expect("the failed-startup guard");
+        let settled = settle
+            .iter()
+            .find(|site| **site > guard)
+            .expect("the guard settles");
+        let committed = production[guard..]
+            .iter()
+            .position(|line| sweep_code(line).contains("commit_batch("))
+            .map(|offset| guard + offset)
+            .expect("the guard commits");
+        assert!(settled < &committed, "the guard settles before it commits");
+        // A5: past the test module only test modules follow — no
+        // production tail can hide another terminal path.
+        for (offset, line) in lines.iter().enumerate().skip(tests_open) {
+            if line.starts_with("fn ")
+                || line.starts_with("pub(crate) fn ")
+                || line.starts_with("pub fn ")
+            {
+                panic!("a production function follows the test module: {line}");
+            }
+            if line.starts_with("mod ")
+                || line.starts_with("pub(crate) mod ")
+                || line.starts_with("pub mod ")
+            {
+                let gated = (offset.saturating_sub(5)..offset)
+                    .any(|above| lines[above].trim() == "#[cfg(test)]");
+                assert!(gated, "the tail module is test-gated: {line}");
+            }
+        }
+        // B1: staging reaches the registry only through the shared
+        // finish function: its body holds the one production call,
+        // and the definition is the only other production mention
+        // (no Finish arm stages anything).
+        let coord = include_str!("../discovery/inventory_coordinator.rs");
+        let coord_lines: Vec<&str> = coord.lines().collect();
+        let coord_tests = coord_lines
+            .iter()
+            .position(|line| line.trim() == "pub(crate) mod tests {")
+            .expect("the coordinator test module opens");
+        let coord_production = &coord_lines[..coord_tests];
+        let staged: Vec<usize> = coord_production
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| sweep_code(line).contains("stage_settled_aggregates("))
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(staged.len(), 1, "one production staging call: {staged:?}");
+        assert_eq!(
+            sweep_enclosing_fn(coord_production, staged[0]),
+            "disclose_settled_aggregates_for_final",
+            "staging lives inside the shared finish function"
+        );
+        let mentions: Vec<usize> = coord_production
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| sweep_code(line).contains("disclose_settled_aggregates_for_final("))
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(mentions.len(), 1, "one production mention: {mentions:?}");
+        assert!(
+            coord_production[mentions[0]].contains("fn "),
+            "the one mention is the definition"
+        );
+        // B2: the coordinator tail past its test module is tests only.
+        for (offset, line) in coord_lines.iter().enumerate().skip(coord_tests) {
+            if line.starts_with("fn ")
+                || line.starts_with("pub(crate) fn ")
+                || line.starts_with("pub fn ")
+            {
+                panic!("a production function follows the coordinator tests: {line}");
+            }
+            if line.starts_with("mod ")
+                || line.starts_with("pub(crate) mod ")
+                || line.starts_with("pub mod ")
+            {
+                let gated = (offset.saturating_sub(5)..offset)
+                    .any(|above| coord_lines[above].trim() == "#[cfg(test)]");
+                assert!(gated, "the tail module is test-gated: {line}");
+            }
+        }
+        // B3: every staging call in the registry sits past the test
+        // module open (the module runs to the end of the file, so
+        // nothing production follows it).
+        let registry = include_str!("../discovery/caller_registry.rs");
+        let registry_lines: Vec<&str> = registry.lines().collect();
+        let registry_tests = registry_lines
+            .iter()
+            .position(|line| line.trim() == "pub(crate) mod tests {")
+            .expect("the registry test module opens");
+        for (offset, line) in registry_lines.iter().enumerate() {
+            if line.starts_with("fn ")
+                || line.starts_with("pub(crate) fn ")
+                || line.starts_with("pub fn ")
+                || line.starts_with("mod ")
+                || line.starts_with("pub(crate) mod ")
+                || line.starts_with("pub mod ")
+            {
+                assert!(
+                    offset <= registry_tests,
+                    "no top-level item follows the registry test module: {line}"
+                );
+            }
+            if sweep_code(line).contains("stage_settled_aggregates(")
+                && !line.contains("fn stage_settled_aggregates")
+            {
+                assert!(
+                    offset > registry_tests,
+                    "a production staging call in the registry at line {}",
+                    offset + 1
+                );
+            }
+        }
+        // B4: every staging call in the semantics file sits inside
+        // a test-gated module range.
+        let semantics = include_str!("../discovery/inventory_coordinator/semantics.rs");
+        let semantics_lines: Vec<&str> = semantics.lines().collect();
+        let mut ranges: Vec<(usize, usize)> = Vec::new();
+        for (offset, line) in semantics_lines.iter().enumerate() {
+            if (line.starts_with("mod ") || line.starts_with("pub(crate) mod "))
+                && line.ends_with('{')
+            {
+                let gated = (offset.saturating_sub(3)..offset)
+                    .any(|above| semantics_lines[above].trim() == "#[cfg(test)]");
+                if gated {
+                    ranges.push((offset, sweep_mod_close(&semantics_lines, offset)));
+                }
+            }
+        }
+        assert!(!ranges.is_empty(), "the semantics test ranges exist");
+        for (offset, line) in semantics_lines.iter().enumerate() {
+            if sweep_code(line).contains("stage_settled_aggregates(")
+                && !line.contains("fn stage_settled_aggregates")
+            {
+                assert!(
+                    ranges
+                        .iter()
+                        .any(|(open, close)| *open < offset && offset < *close),
+                    "a production staging call in semantics at line {}",
+                    offset + 1
+                );
+            }
+        }
     }
 
     #[test]

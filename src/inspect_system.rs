@@ -3180,22 +3180,40 @@ fn assemble(
             }));
         }
     }
-    // Discovery capped is a loss only when something was left unexamined:
-    // a process mapping a shared object no deep scan examined, or a
-    // process with no maps snapshot. Otherwise the cap bounded only how
-    // many processes were deep-scanned, and attribution is complete.
-    let capped = collection.cap_hit && (unexamined > 0 || unavailable > 0);
+    // Discovery capped is a loss when the pass left anything uncovered:
+    // a process mapping a shared object no deep scan examined, a process
+    // with no maps snapshot, or a refused join (counted losses with
+    // nothing unexamined — the loss-only shape). Otherwise the cap
+    // bounded only how many processes were deep-scanned, and attribution
+    // is complete. A losses-only pass must still file its coverage
+    // record: without it an earlier pass's "attribution complete" note
+    // stands stale and false (run75/sm1-254).
+    let capped = collection.cap_hit && (unexamined > 0 || unavailable > 0 || lost > 0);
     let total = collection.enumerated.len();
     if capped {
-        let mut reason = format!(
-            "{}; {unexamined} processes map {unexamined_objects} shared objects no deep scan \
-             examined and may use undiscovered providers",
-            coverage_prefix(total, deep, collection.cap, matched_count)
-        );
+        let mut reason = coverage_prefix(total, deep, collection.cap, matched_count);
+        if unexamined > 0 {
+            let _ = write!(
+                reason,
+                "; {unexamined} processes map {unexamined_objects} shared objects no deep scan \
+                 examined and may use undiscovered providers"
+            );
+        }
         if unavailable > 0 {
             let _ = write!(
                 reason,
                 "; {unavailable} processes past the cap had no maps snapshot"
+            );
+        }
+        if lost > 0 {
+            let parts: Vec<String> = losses
+                .iter()
+                .map(|(loss, count)| format!("{count} {}", loss.label()))
+                .collect();
+            let _ = write!(
+                reason,
+                "; {lost} processes were not attributed ({})",
+                parts.join(", ")
             );
         }
         // Under confinement the cap is not what limited the pass: say how
@@ -3229,12 +3247,18 @@ fn assemble(
     if let Some(note) = kernel_thread_absence_note(collection.budget.kernel_thread_absences()) {
         notes.push(note);
     }
-    // Scope of the note below: the live-enumerated set. A process that exits
-    // before a pass enumerates it leaves no member record, loss, or gap, so
-    // the note can hold while a caller the operator knew about went unseen
-    // (lane v072-live-misses, miss 1). Callers that need completeness over a
-    // pre-registered set must reckon liveness themselves; the C1b harness
-    // does so via `<cell>.liveness` (see scripts/qualify_c1b_judge.py).
+    // Scope of the note below: this pass's live-enumerated set with no
+    // counted loss. A process that exits before a pass enumerates it
+    // leaves no member record, loss, or gap, so the note can hold while
+    // a caller the operator knew about went unseen (lane
+    // v072-live-misses, miss 1). Callers that need completeness over a
+    // pre-registered set must reckon departure themselves, and only a
+    // typed pre-enumeration record (not post-hoc liveness) proves a pid
+    // was never observable; the C1b harness does so via its pre/post
+    // probes plus a product-record veto (see
+    // scripts/qualify_c1b_judge.py). The `lost == 0` conjunct is now
+    // implied by `!capped` (a losses-only pass files its own capped
+    // record above) and stays as defense in depth.
     let attribution_complete = collection.cap_hit && !capped && lost == 0;
     if attribution_complete {
         notes.push(PidGap {

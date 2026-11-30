@@ -638,6 +638,8 @@ class IgnoredTestsTests(unittest.TestCase):
             runner.chmod(0o755)
             (layout / "privileged_verdict.py").write_bytes(
                 VERDICT_MOD.read_bytes())
+            (layout / "runner_inputs.py").write_bytes(
+                (ROOT / "scripts/runner_inputs.py").read_bytes())
             negative = subprocess.run([str(runner), "--list", str(binary)], cwd=ROOT,
                                       capture_output=True, text=True)
         self.assertEqual(negative.returncode, 1, negative.stdout + negative.stderr)
@@ -1276,9 +1278,15 @@ class IgnoredTestsTests(unittest.TestCase):
                         "fixture must drop one reason")
         broken = text[:match.start(1)] + dropped + text[match.end(1):]
         with tempfile.TemporaryDirectory() as tmp:
-            runner = Path(tmp) / "run-privileged-lib-tests.sh"
+            layout = Path(tmp) / "mirror" / "scripts"
+            layout.mkdir(parents=True)
+            runner = layout / "run-privileged-lib-tests.sh"
             runner.write_text(broken, encoding="utf-8")
             runner.chmod(0o755)
+            (layout / "privileged_verdict.py").write_bytes(
+                VERDICT_MOD.read_bytes())
+            (layout / "runner_inputs.py").write_bytes(
+                (ROOT / "scripts/runner_inputs.py").read_bytes())
             binary = Path(tmp) / "libtest-empty"
             write_fake_binary(binary, [])
             result = subprocess.run(
@@ -1301,9 +1309,15 @@ class IgnoredTestsTests(unittest.TestCase):
                         "fixture must drop one reason")
         broken = text[:match.start(1)] + dropped + text[match.end(1):]
         with tempfile.TemporaryDirectory() as tmp:
-            runner = Path(tmp) / "run-privileged-lib-tests.sh"
+            layout = Path(tmp) / "mirror" / "scripts"
+            layout.mkdir(parents=True)
+            runner = layout / "run-privileged-lib-tests.sh"
             runner.write_text(broken, encoding="utf-8")
             runner.chmod(0o755)
+            (layout / "privileged_verdict.py").write_bytes(
+                VERDICT_MOD.read_bytes())
+            (layout / "runner_inputs.py").write_bytes(
+                (ROOT / "scripts/runner_inputs.py").read_bytes())
             binary = Path(tmp) / "libtest-empty"
             write_fake_binary(binary, [])
             result = subprocess.run(
@@ -1326,9 +1340,15 @@ class IgnoredTestsTests(unittest.TestCase):
                         "fixture must drop one signature")
         broken = text[:match.start(1)] + dropped + text[match.end(1):]
         with tempfile.TemporaryDirectory() as tmp:
-            runner = Path(tmp) / "run-privileged-lib-tests.sh"
+            layout = Path(tmp) / "mirror" / "scripts"
+            layout.mkdir(parents=True)
+            runner = layout / "run-privileged-lib-tests.sh"
             runner.write_text(broken, encoding="utf-8")
             runner.chmod(0o755)
+            (layout / "privileged_verdict.py").write_bytes(
+                VERDICT_MOD.read_bytes())
+            (layout / "runner_inputs.py").write_bytes(
+                (ROOT / "scripts/runner_inputs.py").read_bytes())
             binary = Path(tmp) / "libtest-empty"
             write_fake_binary(binary, [])
             result = subprocess.run(
@@ -1675,10 +1695,13 @@ class IgnoredTestsTests(unittest.TestCase):
         lines = []
         with tempfile.TemporaryDirectory() as tmp:
             temp = Path(tmp)
+            env = dict(os.environ, PRIVILEGED_VERDICT_NONCE="n")
             (temp / "start.stdout").write_bytes(b"100\n")
             (temp / "start.status").write_text("0\n", encoding="utf-8")
+            (temp / "start.status.nonce").write_text("n", encoding="utf-8")
             (temp / "end.stdout").write_bytes(b"105\n")
             (temp / "end.status").write_text("0\n", encoding="utf-8")
+            (temp / "end.status.nonce").write_text("n", encoding="utf-8")
             counters = temp / "counters.json"
             verdicts = temp / "verdicts.tsv"
             tee = temp / "results.txt"
@@ -1687,6 +1710,8 @@ class IgnoredTestsTests(unittest.TestCase):
                 log.write_text(body, encoding="utf-8")
                 status = temp / ("%d.status" % index)
                 status.write_text("%d\n" % rc, encoding="utf-8")
+                (temp / ("%d.status.nonce" % index)).write_text(
+                    "n", encoding="utf-8")
                 argv = [sys.executable, "-I", str(VERDICT_MOD),
                        "judge-cell", "--name", JOINT_CELL,
                        "--log", str(log), "--log-rc", str(status),
@@ -1708,10 +1733,12 @@ class IgnoredTestsTests(unittest.TestCase):
                     joint_out.write_bytes(probe.stdout)
                     joint_rc.write_text("%d\n" % probe.returncode,
                                         encoding="utf-8")
+                    Path(str(joint_rc) + ".nonce").write_text(
+                        "n", encoding="utf-8")
                     argv += ["--joint-stdout", str(joint_out),
                             "--joint-rc", str(joint_rc)]
                 result = subprocess.run(argv, capture_output=True, text=True,
-                                        timeout=60, cwd=ROOT)
+                                        timeout=60, cwd=ROOT, env=env)
                 self.assertEqual(result.returncode, 0,
                                  result.stdout + result.stderr)
                 relay = result.stdout.splitlines()[0]
@@ -1861,6 +1888,9 @@ class IgnoredTestsTests(unittest.TestCase):
                                           else b"0\n")
             (temp / "a.stderr").write_bytes(b"btrfs: no such device\n")
             (temp / "a.status").write_text("1\n", encoding="utf-8")
+            (temp / "a.status.nonce").write_text("n", encoding="utf-8")
+            (temp / "b.status.nonce").write_text("n", encoding="utf-8")
+            env = dict(os.environ, PRIVILEGED_VERDICT_NONCE="n")
             result = subprocess.run(
                 [sys.executable, "-I", str(VERDICT_MOD), "judge-staging",
                  "--mnt", "/m", "--stage", "subvol",
@@ -1870,7 +1900,7 @@ class IgnoredTestsTests(unittest.TestCase):
                  "--b-stdout", str(temp / "b.stdout"),
                  "--b-stderr", str(temp / "b.stderr"),
                  "--b-rc", str(temp / "b.status")],
-                capture_output=True, text=True, cwd=ROOT)
+                capture_output=True, text=True, cwd=ROOT, env=env)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("cannot create btrfs subvolumes under /m",
                       result.stderr)

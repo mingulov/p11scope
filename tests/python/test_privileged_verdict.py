@@ -158,6 +158,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
         self.assertNotIn(
             "import ",
             text.replace("import argparse", "")
+            .replace("import hashlib", "")
             .replace("import json", "")
             .replace("import os", "")
             .replace("import re", "")
@@ -523,7 +524,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 str(wide),
             )
             self.assertEqual(result.returncode, 1, result.stdout)
-            self.assertIn("curation drift against bin", result.stderr)
+            self.assertIn("curation drift against ", result.stderr)
             self.assertIn("curated but absent from the binary", result.stderr)
             self.assertIn("  cell::a", result.stderr)
             self.assertIn("ignored in the binary but not curated", result.stderr)
@@ -573,7 +574,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 str(wide),
             )
             self.assertEqual(result.returncode, 1, result.stdout)
-            self.assertIn("2 of 2 feature alternatives present in bin", result.stderr)
+            self.assertIn("2 of 2 feature alternatives present in ", result.stderr)
 
     def test_curation_empty_member_refuses_by_array_name(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -644,7 +645,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn(
-                "curation comparison refused: cannot list ignored tests in bin",
+                "curation comparison refused: cannot list ignored tests in ",
                 result.stderr,
             )
 
@@ -683,7 +684,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn(
-                "curation comparison refused: cannot parse ignored-test listing in bin",
+                "curation comparison refused: cannot parse ignored-test listing in ",
                 result.stderr,
             )
 
@@ -1021,10 +1022,8 @@ class PrivilegedVerdictTests(unittest.TestCase):
             result, decision, reason = self.count_selects(temp, b"other: test\n")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(decision.read_text(encoding="utf-8"), "failed\n")
-            self.assertIn(
-                "selects 0 tests in bin (expected exactly 1)",
-                reason.read_text(encoding="utf-8"),
-            )
+            self.assertIn("selects 0 tests in ", reason.read_text(encoding="utf-8"))
+            self.assertIn("(expected exactly 1)", reason.read_text(encoding="utf-8"))
 
     def test_count_duplicated_selects_a_named_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1043,7 +1042,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 temp, b"path::cell: test\n", rc=1
             )
             self.assertEqual(result.returncode, 2, result.stdout)
-            self.assertIn("cannot list ignored tests in bin", result.stderr)
+            self.assertIn("cannot list ignored tests in ", result.stderr)
 
     def test_count_malformed_listing_refuses(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -2268,7 +2267,6 @@ class PrivilegedVerdictTests(unittest.TestCase):
             hout, herr, hrc = write_record(
                 temp, "toolhash", f"{digest}  {other}\n".encode(), b"", 0
             )
-            toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-curation",
                 "--terse-stdout",

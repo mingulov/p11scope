@@ -18,6 +18,7 @@ stdlib only; always run as ``python3 -I``.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -62,12 +63,41 @@ def parse_rc(raw, what):
     return int(text)
 
 
+NONCE_ENV = "PRIVILEGED_VERDICT_NONCE"
+
+
+def check_record_nonce(rc_path, what):
+    """The stamp bash wrote beside the status must match this run.
+
+    A record copied from an earlier run (or written by anything but
+    this run's recorder) refuses instead of judging stale bytes.
+    """
+    expected = os.environ.get(NONCE_ENV, "")
+    if expected == "":
+        raise Refusal("refused: verdict nonce not provided")
+    try:
+        with open(rc_path + ".nonce", "r", encoding="utf-8") as handle:
+            stamped = handle.read()
+    except OSError:
+        raise Refusal(f"cannot read record nonce: {rc_path}.nonce")
+    if stamped != expected:
+        raise Refusal(f"refused: record nonce mismatch for {what}")
+
+
+def read_status_record(rc_path, what):
+    """A nonce-verified status record, parsed strictly."""
+    raw = read_record(rc_path, f"{what} status")
+    check_record_nonce(rc_path, what)
+    return parse_rc(raw, f"{what} status")
+
+
 def tool_record(stdout_path, stderr_path, rc_path, what):
     """The three files bash recorded for one tool invocation."""
+    rc = read_status_record(rc_path, what)
     return (
         read_record(stdout_path, f"{what} stdout"),
         read_record(stderr_path, f"{what} stderr"),
-        parse_rc(read_record(rc_path, f"{what} status"), f"{what} status"),
+        rc,
     )
 
 
@@ -218,6 +248,25 @@ class Judge:
         return exit_code
 
 
+def verify_terse_subject(args):
+    """The listing record must be for the binary asked about, hashed now."""
+    hash_out, _hash_err, hash_rc = tool_record(
+        args.hash_stdout, args.hash_stderr, args.hash_rc, f"hashing {args.tool}"
+    )
+    if hash_rc != 0:
+        raise Refusal(f"refused: cannot hash {args.tool}: sha256sum rc={hash_rc}")
+    words = decode_log(hash_out).split()
+    if not words or re.fullmatch(r"[0-9a-f]{64}", words[0]) is None:
+        raise Refusal(f"refused: cannot parse hash of {args.tool}")
+    try:
+        with open(args.tool, "rb") as handle:
+            fresh = hashlib.sha256(handle.read()).hexdigest()
+    except OSError:
+        raise Refusal(f"refused: cannot re-read {args.tool}")
+    if fresh != words[0]:
+        raise Refusal(f"refused: terse record does not match {args.tool}")
+
+
 def judge_probe_membership(args, judge):
     """0/1/2 membership of one name in a recorded terse listing."""
     stdout_raw, stderr_raw, rc = tool_record(
@@ -232,6 +281,11 @@ def judge_probe_membership(args, judge):
             message += f": {detail}"
         judge.warn(f"{judge.prog}: {message}")
         return judge.finish("refused", 2, message)
+    try:
+        verify_terse_subject(args)
+    except Refusal as exc:
+        judge.warn(f"{judge.prog}: {exc}")
+        return judge.finish("refused", 2, str(exc))
     try:
         names = parse_terse(stdout_raw)
     except Refusal:
@@ -283,7 +337,7 @@ def judge_verify_curation(args, judge):
             if member == "":
                 message = f"curation refused: empty member in {name}"
                 judge.warn(f"{judge.prog}: {message}")
-                return judge.finish("refused", 1, message)
+                return judge.finish("refused", 2, message)
     stdout_raw, _stderr_raw, rc = tool_record(
         args.terse_stdout, args.terse_stderr, args.terse_rc, f"listing {args.tool}"
     )
@@ -292,7 +346,12 @@ def judge_verify_curation(args, judge):
             f"curation comparison refused: cannot list ignored tests in {args.tool}"
         )
         judge.warn(f"{judge.prog}: {message}")
-        return judge.finish("refused", 1, message)
+        return judge.finish("refused", 2, message)
+    try:
+        verify_terse_subject(args)
+    except Refusal as exc:
+        judge.warn(f"{judge.prog}: {exc}")
+        return judge.finish("refused", 2, str(exc))
     try:
         listed = parse_terse(stdout_raw)
     except Refusal:
@@ -301,7 +360,7 @@ def judge_verify_curation(args, judge):
             f"ignored-test listing in {args.tool}"
         )
         judge.warn(f"{judge.prog}: {message}")
-        return judge.finish("refused", 1, message)
+        return judge.finish("refused", 2, message)
     names = set(listed)
     proof_present = any(name.startswith(PROOF_PREFIX) for name in names)
     curated = set()
@@ -367,7 +426,7 @@ def judge_verify_curation(args, judge):
     if len(proof_curated) != 14:
         message = "all 14 private image-proof names must remain static SKIPs"
         judge.warn(f"{judge.prog}: {message}")
-        return judge.finish("refused", 1, message)
+        return judge.finish("refused", 2, message)
     if not proof_present:
         judge.say(
             f"{judge.prog}: private image-bank proof group not built "
@@ -391,13 +450,18 @@ def judge_verify_wide_curation(args, judge):
     if rc != 0:
         message = f"cannot list ignored tests in {args.tool}"
         judge.warn(f"{judge.prog}: {message}")
-        return judge.finish("refused", 1, message)
+        return judge.finish("refused", 2, message)
+    try:
+        verify_terse_subject(args)
+    except Refusal as exc:
+        judge.warn(f"{judge.prog}: {exc}")
+        return judge.finish("refused", 2, str(exc))
     try:
         listed = parse_terse(stdout_raw)
     except Refusal:
         message = f"cannot parse ignored-test listing in {args.tool}"
         judge.warn(f"{judge.prog}: {message}")
-        return judge.finish("refused", 1, message)
+        return judge.finish("refused", 2, message)
     missing = csorted(name for name in members if listed.count(name) == 0)
     multi = csorted(name for name in members if listed.count(name) > 1)
     if missing or multi:
@@ -462,7 +526,7 @@ def write_reason(path, reason):
 
 def judge_resolve_integration_binary(args, judge):
     """Exactly one binary per stem; tool failures refuse (exit 2)."""
-    _raw_out, raw_err, raw_rc = tool_record(
+    raw_out, raw_err, raw_rc = tool_record(
         args.raw_stdout, args.raw_stderr, args.raw_rc, f"discovering {args.stem}-*"
     )
     _sorted_out, sort_err, sort_rc = tool_record(
@@ -496,6 +560,22 @@ def judge_resolve_integration_binary(args, judge):
         )
         judge.warn(f"{judge.prog}: {message}")
         return judge.finish("refused", 2, message)
+    try:
+        raw_records = split_candidates(raw_out)
+    except Refusal:
+        message = (
+            f"candidate discovery failed for {args.stem}-* in "
+            f"{args.depsdir}: torn raw candidate stream"
+        )
+        judge.warn(f"{judge.prog}: {message}")
+        return judge.finish("refused", 2, message)
+    if sorted(raw_records) != sorted(records):
+        message = (
+            f"candidate sort mismatch for {args.stem}-* in {args.depsdir}: "
+            f"sorted store does not match discovery"
+        )
+        judge.warn(f"{judge.prog}: {message}")
+        return judge.finish("refused", 2, message)
     if len(records) == 0:
         line = f"{args.entry} :: no test binary {args.stem}-* in {args.depsdir}"
         write_decision(args.decision, "none")
@@ -523,6 +603,11 @@ def judge_count_integration_selects(args, judge):
         message = f"cannot list ignored tests in {args.tool} for {args.entry}"
         judge.warn(f"{judge.prog}: {message}")
         return judge.finish("refused", 2, message)
+    try:
+        verify_terse_subject(args)
+    except Refusal as exc:
+        judge.warn(f"{judge.prog}: {exc}")
+        return judge.finish("refused", 2, str(exc))
     try:
         listed = parse_terse(stdout_raw)
     except Refusal:
@@ -740,7 +825,7 @@ def judge_cell(args, judge):
         judge.warn(f"{judge.prog}: {message}")
         return judge.finish("refused", 2, message)
     log_text = decode_log(log_raw)
-    rc = parse_rc(read_record(args.log_rc, "cell status"), "cell status")
+    rc = read_status_record(args.log_rc, "cell status")
     _out, _err, start_rc = tool_record(
         args.start_stdout, "/dev/null", args.start_rc, "cell start clock"
     )
@@ -775,9 +860,7 @@ def judge_cell(args, judge):
     if args.joint_stdout is not None:
         try:
             joint_raw = read_record(args.joint_stdout, "joint verdict")
-            joint_rc = parse_rc(
-                read_record(args.joint_rc, "joint status"), "joint status"
-            )
+            joint_rc = read_status_record(args.joint_rc, "joint status")
         except Refusal:
             joint_rc, joint_lines = 99, []
         else:
@@ -894,6 +977,14 @@ def render_cell_skip(args, judge):
     return judge.finish("SKIP", 0, line)
 
 
+def init_counters(args, judge):
+    """Reset the campaign counters so a reused outdir cannot accumulate."""
+    store_counters(
+        args.counters, {"pass": 0, "fail": 0, "skipped": 0, "xfail": 0, "xpass": 0}
+    )
+    return judge.finish("initialized", 0, "campaign counters reset")
+
+
 def render_summary(args, judge):
     """The campaign SUMMARY from the counters plus static skips."""
     static = parse_decimal(args.static_skipped, "static skipped count")
@@ -909,9 +1000,7 @@ def render_summary(args, judge):
 
 def judge_gate_step(args, judge):
     """Short-circuit gate: proceed only when the step's rc is 0."""
-    rc = parse_rc(
-        read_record(args.step_rc, f"{args.step} status"), f"{args.step} status"
-    )
+    rc = read_status_record(args.step_rc, f"{args.step} status")
     if rc == 0:
         write_decision(args.decision, "proceed")
         return judge.finish("proceed", 0, f"{args.step} succeeded")
@@ -1126,12 +1215,14 @@ def build_parser():
     add_record(probe, "terse", "terse listing")
     probe.add_argument("--tool", required=True)
     probe.add_argument("--member", required=True)
+    add_record(probe, "hash", "tool hash")
     probe.set_defaults(func=judge_probe_membership)
 
     curation = sub.add_parser("verify-curation")
     add_common(curation)
     add_record(curation, "terse", "terse listing")
     curation.add_argument("--tool", required=True)
+    add_record(curation, "hash", "tool hash")
     curation.add_argument("--flavor", choices=("default", "full512"), required=True)
     curation.add_argument("--array", action="append", default=[], metavar="NAME=PATH")
     curation.add_argument("--proof-names", required=True)
@@ -1145,6 +1236,7 @@ def build_parser():
     add_common(wide)
     add_record(wide, "terse", "terse listing")
     wide.add_argument("--tool", required=True)
+    add_record(wide, "hash", "tool hash")
     wide.add_argument("--members", required=True)
     wide.add_argument("--total", type=int, default=0)
     wide.add_argument("--verify-label", choices=("none", "wide"), default="none")
@@ -1165,6 +1257,7 @@ def build_parser():
     add_common(count)
     add_record(count, "terse", "terse listing")
     count.add_argument("--tool", required=True)
+    add_record(count, "hash", "tool hash")
     count.add_argument("--entry", required=True)
     count.add_argument("--path", required=True)
     add_decision(count)
@@ -1243,6 +1336,11 @@ def build_parser():
     skip.add_argument("--verdicts", required=True)
     skip.add_argument("--tee", required=True)
     skip.set_defaults(func=render_cell_skip)
+
+    init = sub.add_parser("init-counters")
+    add_common(init)
+    init.add_argument("--counters", required=True)
+    init.set_defaults(func=init_counters)
 
     summary = sub.add_parser("render-summary")
     add_common(summary)

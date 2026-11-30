@@ -148,6 +148,13 @@ REPO_ROOT=$(cd "$root_arg/.." && pwd) || { echo "$PROG: refused: cannot resolve 
 JOINT_VERDICT=$REPO_ROOT/scripts/ci/joint_stop_verdict.py
 VERDICT_MOD=$REPO_ROOT/scripts/privileged_verdict.py
 
+# Per-run artifact nonce: every record is stamped with it, and the
+# judge refuses records stamped for another run. The mktemp name is
+# unique per run; the file itself is removed immediately.
+RUN_NONCE_FILE=$(mktemp) || { echo "$PROG: refused: cannot mint a run nonce" >&2; exit 2; }
+export PRIVILEGED_VERDICT_NONCE=${RUN_NONCE_FILE##*/}
+rm -f "$RUN_NONCE_FILE"
+
 # Record-then-judge: bash runs a tool and writes its raw stdout, stderr
 # and status to files, then scripts/privileged_verdict.py judges those
 # files and decides. Bash never inspects a record's contents: relaying
@@ -159,6 +166,8 @@ record_tool() {
     "$@" >"$out" 2>"$err" || tool_rc=$?
     printf '%s\n' "$tool_rc" >"$status_path" || {
         echo "$PROG: refused: cannot record a tool status" >&2; exit 2; }
+    printf '%s' "$PRIVILEGED_VERDICT_NONCE" >"$status_path.nonce" || {
+        echo "$PROG: refused: cannot stamp a tool record" >&2; exit 2; }
 }
 
 # Merged-output variant for tools whose stderr belongs in the log
@@ -169,6 +178,8 @@ record_tool_merged() {
     "$@" >"$log" 2>&1 || tool_rc=$?
     printf '%s\n' "$tool_rc" >"$status_path" || {
         echo "$PROG: refused: cannot record a tool status" >&2; exit 2; }
+    printf '%s' "$PRIVILEGED_VERDICT_NONCE" >"$status_path.nonce" || {
+        echo "$PROG: refused: cannot stamp a tool record" >&2; exit 2; }
 }
 
 # Read the judge's reason file into mod_reason. An unreadable or empty
@@ -1374,12 +1385,17 @@ binary_has_ignored() {
         echo "$PROG: membership probe failed for $2: cannot create temp file" >&2
         return 2
     }
+    record_tool "$mod_records/hash.stdout" "$mod_records/hash.stderr" \
+        "$mod_records/hash.status" sha256sum "$1"
     record_tool "$mod_records/terse.stdout" "$mod_records/terse.stderr" \
         "$mod_records/terse.status" "$1" --list --ignored --format terse
     python3 -I "$VERDICT_MOD" probe-membership \
         --terse-stdout "$mod_records/terse.stdout" \
         --terse-stderr "$mod_records/terse.stderr" \
         --terse-rc "$mod_records/terse.status" \
+        --hash-stdout "$mod_records/hash.stdout" \
+        --hash-stderr "$mod_records/hash.stderr" \
+        --hash-rc "$mod_records/hash.status" \
         --tool "$1" --member "$2" || mod_rc=$?
     rm -rf "$mod_records"
     return "$mod_rc"
@@ -1464,17 +1480,22 @@ check_curation() {
     check_skip_alignment || return 1
     local bin=$1 flavor=${2:-default} verify=${3:-none} workdir mod_rc=0
     workdir=$(mktemp -d) || { echo "$PROG: cannot create temp dir" >&2; return 1; }
+    record_tool "$workdir/hash.stdout" "$workdir/hash.stderr" \
+        "$workdir/hash.status" sha256sum "$bin"
     record_tool "$workdir/terse.stdout" "$workdir/terse.stderr" \
         "$workdir/terse.status" "$bin" --list --ignored --format terse
     write_verdict_arrays "$workdir" || {
         echo "$PROG: curation comparison refused: cannot serialize the curated list" >&2
         rm -rf "$workdir"
-        return 1
+        return 2
     }
     python3 -I "$VERDICT_MOD" verify-curation \
         --terse-stdout "$workdir/terse.stdout" \
         --terse-stderr "$workdir/terse.stderr" \
         --terse-rc "$workdir/terse.status" \
+        --hash-stdout "$workdir/hash.stdout" \
+        --hash-stderr "$workdir/hash.stderr" \
+        --hash-rc "$workdir/hash.status" \
         --verify-label "$verify" \
         --tool "$bin" --flavor "$flavor" \
         --array DEFAULT_TESTS="$workdir/DEFAULT_TESTS.txt" \
@@ -1499,17 +1520,22 @@ check_curation() {
 check_wide_curation() {
     local bin=$1 verify=${2:-none} workdir mod_rc=0
     workdir=$(mktemp -d) || { echo "$PROG: cannot create temp dir" >&2; return 1; }
+    record_tool "$workdir/hash.stdout" "$workdir/hash.stderr" \
+        "$workdir/hash.status" sha256sum "$bin"
     record_tool "$workdir/terse.stdout" "$workdir/terse.stderr" \
         "$workdir/terse.status" "$bin" --list --ignored --format terse
     write_verdict_arrays "$workdir" || {
         echo "$PROG: curation comparison refused: cannot serialize the curated list" >&2
         rm -rf "$workdir"
-        return 1
+        return 2
     }
     python3 -I "$VERDICT_MOD" verify-wide-curation \
         --terse-stdout "$workdir/terse.stdout" \
         --terse-stderr "$workdir/terse.stderr" \
         --terse-rc "$workdir/terse.status" \
+        --hash-stdout "$workdir/hash.stdout" \
+        --hash-stderr "$workdir/hash.stderr" \
+        --hash-rc "$workdir/hash.status" \
         --tool "$bin" \
         --members "$workdir/WIDE_DETAILED_2112_TESTS.txt" \
         --total "${#WIDE_DETAILED_2112_TESTS[@]}" \
@@ -1536,10 +1562,9 @@ list_mode() {
     if [ "$wide" -eq 1 ]; then
         echo "wide-detailed-2112 (${#WIDE_DETAILED_2112_TESTS[@]})"
         printf '%s\n' "${WIDE_DETAILED_2112_TESTS[@]}"
-        if check_wide_curation "$bin" wide; then
-            return 0
-        fi
-        return 1
+        mod_rc=0
+        check_wide_curation "$bin" wide || mod_rc=$?
+        return "$mod_rc"
     fi
     local -A wide_only=()
     for name in "${WIDE_ONLY_TESTS[@]}"; do wide_only["$name"]=1; done
@@ -1604,15 +1629,13 @@ list_mode() {
         echo "${EXPECTED_FAILURE_TESTS[$i]} :: ${XFAIL_REASONS[$i]} [sig: ${XFAIL_SIGNATURES[$i]}] [owner: ${XFAIL_OWNERS[$i]}]"
     done
     if [ "$full512" -eq 1 ]; then
-        if check_curation "$bin" full512 full512; then
-            return 0
-        fi
-        return 1
+        mod_rc=0
+        check_curation "$bin" full512 full512 || mod_rc=$?
+        return "$mod_rc"
     fi
-    if check_curation "$bin" default default; then
-        return 0
-    fi
-    return 1
+    mod_rc=0
+    check_curation "$bin" default default || mod_rc=$?
+    return "$mod_rc"
 }
 
 # --list-integration mode: print the curated integration selectors and
@@ -1621,7 +1644,7 @@ list_mode() {
 # stem) and select exactly one ignored test there; anything else is
 # refused. Unprivileged-safe; verifies only, never executes.
 list_integration_mode() {
-    local depsdir entry file path stem bin
+    local depsdir entry file path stem bin entry_index=0
     local mod_rc=0 mod_decision mod_reason_file
     local int_tmp
     [ $# -eq 1 ] || { usage >&2; return 2; }
@@ -1639,19 +1662,26 @@ list_integration_mode() {
         path=${entry#*:}
         stem=${file##*/}
         stem=${stem%.rs}
-        record_tool "$int_tmp/candidates.raw" "$int_tmp/candidates.raw.err" "$int_tmp/candidates.raw.status" \
+        entry_index=$((entry_index + 1))
+        # Per-entry artifact paths: a later entry can never read an
+        # earlier entry's store, even if a tool silently stops writing.
+        record_tool "$int_tmp/candidates-$entry_index.raw" "$int_tmp/candidates-$entry_index.raw.err" \
+            "$int_tmp/candidates-$entry_index.raw.status" \
             find "$depsdir" -maxdepth 1 -type f -executable -name "$stem-*" ! -name "*.*" -print0
-        record_tool "$int_tmp/candidates.sort.stdout" "$int_tmp/candidates.sorted.err" "$int_tmp/candidates.sort.status" \
-            env LC_ALL=C sort -z -o "$int_tmp/candidates.sorted" "$int_tmp/candidates.raw"
+        record_tool "$int_tmp/candidates-$entry_index.sort.stdout" \
+            "$int_tmp/candidates-$entry_index.sorted.err" "$int_tmp/candidates-$entry_index.sort.status" \
+            env LC_ALL=C sort -z -o "$int_tmp/candidates-$entry_index.sorted" \
+            "$int_tmp/candidates-$entry_index.raw"
         mod_rc=0
         python3 -I "$VERDICT_MOD" resolve-integration-binary \
             --stem "$stem" --entry "$entry" --depsdir "$depsdir" \
-            --raw-stdout "$int_tmp/candidates.raw" --raw-stderr "$int_tmp/candidates.raw.err" \
-            --raw-rc "$int_tmp/candidates.raw.status" \
-            --sorted-stdout "$int_tmp/candidates.sort.stdout" \
-            --sorted-stderr "$int_tmp/candidates.sorted.err" \
-            --sorted-rc "$int_tmp/candidates.sort.status" \
-            --sorted-path "$int_tmp/candidates.sorted" \
+            --raw-stdout "$int_tmp/candidates-$entry_index.raw" \
+            --raw-stderr "$int_tmp/candidates-$entry_index.raw.err" \
+            --raw-rc "$int_tmp/candidates-$entry_index.raw.status" \
+            --sorted-stdout "$int_tmp/candidates-$entry_index.sort.stdout" \
+            --sorted-stderr "$int_tmp/candidates-$entry_index.sorted.err" \
+            --sorted-rc "$int_tmp/candidates-$entry_index.sort.status" \
+            --sorted-path "$int_tmp/candidates-$entry_index.sorted" \
             --decision "$int_tmp/decision" --reason-file "$mod_reason_file" || mod_rc=$?
         if [ "$mod_rc" -ne 0 ]; then
             rm -rf "$int_tmp"
@@ -1676,13 +1706,19 @@ list_integration_mode() {
                 rm -rf "$int_tmp"
                 return 2 ;;
         esac
-        record_tool "$int_tmp/terse.stdout" "$int_tmp/terse.stderr" "$int_tmp/terse.status" \
+        record_tool "$int_tmp/terse-$entry_index.hash.stdout" "$int_tmp/terse-$entry_index.hash.stderr" \
+            "$int_tmp/terse-$entry_index.hash.status" sha256sum "$bin"
+        record_tool "$int_tmp/terse-$entry_index.stdout" "$int_tmp/terse-$entry_index.stderr" \
+            "$int_tmp/terse-$entry_index.status" \
             "$bin" --list --ignored --format terse
         mod_rc=0
         python3 -I "$VERDICT_MOD" count-integration-selects \
-            --terse-stdout "$int_tmp/terse.stdout" \
-            --terse-stderr "$int_tmp/terse.stderr" \
-            --terse-rc "$int_tmp/terse.status" \
+            --terse-stdout "$int_tmp/terse-$entry_index.stdout" \
+            --terse-stderr "$int_tmp/terse-$entry_index.stderr" \
+            --terse-rc "$int_tmp/terse-$entry_index.status" \
+            --hash-stdout "$int_tmp/terse-$entry_index.hash.stdout" \
+            --hash-stderr "$int_tmp/terse-$entry_index.hash.stderr" \
+            --hash-rc "$int_tmp/terse-$entry_index.hash.status" \
             --tool "$bin" --entry "$entry" --path "$path" \
             --decision "$int_tmp/decision" --reason-file "$mod_reason_file" || mod_rc=$?
         if [ "$mod_rc" -ne 0 ]; then
@@ -1786,6 +1822,15 @@ record_typed_verdict() {
     }
 }
 
+# The --list modes read exactly the verdict judge: refuse a stage
+# without it before any setup, like the run-mode preflight.
+check_list_inputs() {
+    [ -f "$REPO_ROOT/scripts/runner_inputs.py" ] && [ -r "$REPO_ROOT/scripts/runner_inputs.py" ] || {
+        echo "$PROG: required input missing: $REPO_ROOT/scripts/runner_inputs.py" >&2; exit 64; }
+    python3 -I "$REPO_ROOT/scripts/runner_inputs.py" check "$REPO_ROOT" scripts/run-privileged-lib-tests.sh list \
+        || exit 64
+}
+
 main() {
     local bin outdir include_long=0 include_btrfs=0 include_overlay=0 include_xfail=0 wide=0 full512=0
     local selected_runnable=() selected_skipped=()
@@ -1815,8 +1860,8 @@ main() {
         exit 2
     fi
     case $1 in
-        --list) shift; rc=0; list_mode "$@" || rc=$?; exit "$rc" ;;
-        --list-integration) shift; rc=0; list_integration_mode "$@" || rc=$?; exit "$rc" ;;
+        --list) check_list_inputs; shift; rc=0; list_mode "$@" || rc=$?; exit "$rc" ;;
+        --list-integration) check_list_inputs; shift; rc=0; list_integration_mode "$@" || rc=$?; exit "$rc" ;;
         -h|--help) usage; return 0 ;;
     esac
     if [ $# -lt 2 ]; then
@@ -1849,7 +1894,8 @@ main() {
     # Every input of a campaign run (the fixture helpers and their sources)
     # is declared once in runner_inputs.py, the declaration the release
     # stage is built from: refuse by name before any setup. The --list
-    # modes run no helper (runner_inputs.py declares them input-free).
+    # modes preflight their one declared input (the verdict judge) at
+    # dispatch, before any setup.
     [ -f "$REPO_ROOT/scripts/runner_inputs.py" ] && [ -r "$REPO_ROOT/scripts/runner_inputs.py" ] || {
         echo "$PROG: required input missing: $REPO_ROOT/scripts/runner_inputs.py" >&2; exit 64; }
     python3 -I "$REPO_ROOT/scripts/runner_inputs.py" check "$REPO_ROOT" scripts/run-privileged-lib-tests.sh run \
@@ -1880,12 +1926,16 @@ main() {
     # wide-only cell (it cannot exist in that binary).
     local -A wide_only_run=()
     for name in "${WIDE_ONLY_TESTS[@]}"; do wide_only_run["$name"]=1; done
+    mod_rc=0
     if [ "$wide" -eq 1 ]; then
-        check_wide_curation "$bin" || exit 1
+        check_wide_curation "$bin" || mod_rc=$?
     elif [ "$full512" -eq 1 ]; then
-        check_curation "$bin" full512 || exit 1
+        check_curation "$bin" full512 || mod_rc=$?
     else
-        check_curation "$bin" || exit 1
+        check_curation "$bin" || mod_rc=$?
+    fi
+    if [ "$mod_rc" -ne 0 ]; then
+        exit "$mod_rc"
     fi
 
     # Narrow the campaign, preserving curated order and de-duplicating.
@@ -2025,9 +2075,15 @@ main() {
     results=$outdir/results.txt
     verdict_counters=$outdir/verdict-counters.json
     mod_reason_file=$outdir/verdict-reason
-    mkdir -p "$tmpdir" "$logdir" "$eviddir" || exit 1
+    mkdir -p "$outdir" "$logdir" "$eviddir" || exit 1
+    tmpdir=$(mktemp -d "$outdir/tmp.XXXXXXXX") || exit 1
     chmod 0700 "$tmpdir" || exit 1
     export TMPDIR=$tmpdir
+    mod_rc=0
+    python3 -I "$VERDICT_MOD" init-counters --counters "$verdict_counters" || mod_rc=$?
+    if [ "$mod_rc" -ne 0 ]; then
+        exit "$mod_rc"
+    fi
 
     record_tool "$tmpdir/nofile-set.stdout" "$tmpdir/nofile-set.stderr" \
         "$tmpdir/nofile-set.status" ulimit -n 65536

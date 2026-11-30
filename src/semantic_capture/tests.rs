@@ -13437,9 +13437,7 @@ mod b17_wire_projection {
         let shed = coordinator.registry().staged_aggregated_shed_for_test();
         assert!(
             shed.iter().any(|(subject, total, note)| {
-                subject == "reload disclosure identities shed"
-                    && *total == 1
-                    && note.is_none()
+                subject == "reload disclosure identities shed" && *total == 1 && note.is_none()
             }),
             "the shed identity must be a staged aggregate filing: {shed:?}"
         );

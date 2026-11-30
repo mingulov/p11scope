@@ -703,7 +703,7 @@ GAP = Record("gap", {
     "reason": (Nullable(STR), "gap reason")}, closed=False)
 # A typed non-loss row (src/inventory/mod.rs `notes`): never counted
 # toward PARTIAL. Strict: every key, exact types.
-NOTE_KINDS = ("activation_deferred", "activation_unsettled", "member_demoted", "fold_deferred_oversized")
+NOTE_KINDS = ("activation_deferred", "activation_unsettled", "member_demoted", "fold_deferred_oversized", "refresh_interests_shed")
 NOTE = Record("note", {
     "kind": (OneOf(*NOTE_KINDS), "note kind"),
     "caller": (Nullable(STR), "note caller"), "pid": (Nullable(PID), "note pid"),

@@ -1277,6 +1277,21 @@ class CoverageTests(unittest.TestCase):
         self.assertIsNotNone(body, "BudgetView::refusals not found")
         self.assertEqual(tuple(re.findall(r"self\.(\w+)_refused", body.group(1))), COVERAGE_RESOURCES)
 
+    def test_shed_note_kind_qualifies_as_a_typed_note(self):
+        # N2's take-boundary shed note is a typed non-loss row: the
+        # qualifier's note vocabulary carries it, so a record with the
+        # new kind passes the NOTE check exactly like its siblings.
+        # Removing the entry from NOTE_KINDS turns this red.
+        note = {"kind": "refresh_interests_shed", "caller": None, "pid": None,
+                "module": None, "subject": "refresh interests shed",
+                "reason": "3 refresh interests shed at the take boundary (stale, moved or custody-lost)",
+                "repeats": 1}
+        self.assertEqual(Q.NOTE.check(copy.deepcopy(note)), note)
+        # Non-vacuous: an unknown kind still refuses under record.note.
+        with self.assertRaises(Q.Refusal) as raised:
+            Q.NOTE.check(dict(note, kind="activation_maybe"))
+        self.assertEqual(raised.exception.rule, "record.note")
+
     def test_each_input_flips_the_pin_on_its_own(self):
         report = base("cgroup-inventory")["report"]
         self.assertEqual(Q.cgroup_coverage(report), "complete")

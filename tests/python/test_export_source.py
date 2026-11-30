@@ -927,6 +927,33 @@ class ExportSourceTests(unittest.TestCase):
                     EXPORT.ExportError, "missing source export entry"):
                 EXPORT._validate_source_entries(root, [record], scan=False)
 
+    def test_vanishing_scan_entry_is_a_refusal_not_a_traceback(self):
+        root = self.base / "vanishing-scan"
+        (root / "scripts").mkdir(parents=True)
+        (root / "a.txt").write_bytes(b"a\n")
+        (root / "b.txt").write_bytes(b"b\n")
+        (root / "a.txt").chmod(0o644)
+        (root / "b.txt").chmod(0o644)
+        records = [
+            {"path": name, "kind": "file", "mode": "0644", "size": 2,
+             "sha256": hashlib.sha256(
+                 (root / name).read_bytes()).hexdigest()}
+            for name in ("a.txt", "b.txt")]
+        real_lstat = Path.lstat
+        seen = set()
+
+        def flaky_lstat(path, *args, **kwargs):
+            key = str(path)
+            if key.endswith("b.txt") and key in seen:
+                raise FileNotFoundError(key)
+            seen.add(key)
+            return real_lstat(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "lstat", flaky_lstat):
+            with self.assertRaisesRegex(
+                    EXPORT.ExportError, "missing source export entry"):
+                EXPORT._validate_source_entries(root, records, scan=True)
+
     def test_vanishing_source_symlink_is_a_refusal_not_a_traceback(self):
         root = self.base / "vanishing-link"
         (root / "scripts").mkdir(parents=True)
@@ -986,6 +1013,39 @@ class ExportSourceTests(unittest.TestCase):
                                               prepared="forbid")
         self.assertTrue(any(count > 1 for count in reads.values()),
                         "the recipe was never read twice")
+
+    def test_vanishing_generated_config_is_a_refusal_not_a_traceback(self):
+        fixture = self.full_fixture("validator-vanishing-config")
+        archive = fixture.root.parent / "validator-vanishing-config.tar.gz"
+        result = self.full_export(fixture, archive)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        extracted = self.base / "validator vanishing config"
+        extracted.mkdir()
+        unpacked = extract_archive(archive, extracted)
+        self.assertEqual(unpacked.returncode, 0, unpacked.stderr)
+        source = extracted / "p11scope-source"
+        module = load_module(
+            source / "scripts/export-source.py", "vanishing_config"
+        )
+        cargo_home = self.base / "vanishing config cargo home"
+        cargo_home.mkdir(mode=0o700)
+        real_read_bytes = Path.read_bytes
+
+        def vanish(path, *args, **kwargs):
+            if str(path).endswith(".cargo/config.toml"):
+                raise FileNotFoundError(str(path))
+            return real_read_bytes(path, *args, **kwargs)
+
+        clean = {key: value for key, value in os.environ.items()
+                 if not key.startswith(("CARGO_", "RUST", "P11SCOPE_"))
+                 and key not in ("CC", "CFLAGS")}
+        with mock.patch.dict(os.environ, clean, clear=True):
+            with mock.patch.object(Path, "read_bytes", vanish):
+                with self.assertRaisesRegex(
+                        module.ExportError,
+                        "generated Cargo configuration is missing"):
+                    module.validate_extracted(source, cargo_home,
+                                              prepared="forbid")
 
     def test_extracted_validator_refuses_mutated_source_payload_config_and_extra_entries(self):
         fixture = self.full_fixture("validator-mutations")

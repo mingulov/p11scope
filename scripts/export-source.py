@@ -748,7 +748,10 @@ def _validate_source_entries(root: Path, records: object,
                 continue
             if relative == OFFLINE_PAYLOAD_PATH:
                 continue
-            metadata = path.lstat()
+            try:
+                metadata = path.lstat()
+            except OSError as error:
+                raise ExportError(f"missing source export entry {relative}: {error}") from error
             if stat.S_ISDIR(metadata.st_mode):
                 pending.append(path)
             elif stat.S_ISREG(metadata.st_mode) or stat.S_ISLNK(metadata.st_mode):
@@ -1032,7 +1035,10 @@ def validate_extracted(root: Path, cargo_home: Path | None = None, *,
         raise ExportError(f"generated Cargo configuration is missing: {error}") from error
     if not stat.S_ISREG(metadata.st_mode) or stat.S_IMODE(metadata.st_mode) != 0o644:
         raise ExportError("generated Cargo configuration has unsafe type or mode")
-    config = config_path.read_bytes()
+    try:
+        config = config_path.read_bytes()
+    except OSError as error:
+        raise ExportError(f"generated Cargo configuration is missing: {error}") from error
     try:
         expected_config = helper.replacement_config(
             payload, recipe["shared_git"], vendor_path=f"{OFFLINE_PAYLOAD_PATH}/vendor"

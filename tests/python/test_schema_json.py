@@ -642,15 +642,28 @@ class SchemaOracleAgreement(unittest.TestCase):
                     if profile:
                         document = CHECKER["document_fixture"](document["evidence"])
                         check = CHECKER["exact_profile_v3_selection"]
+                    # Producer truth (render.rs latency_out / metrics.rs
+                    # percentile_ns): percentiles publish only with
+                    # samples and read null on zero total, while calls
+                    # counts completed calls — so u64 percentiles need
+                    # calls >= 1 and a zero-call row carries nulls.
+                    calls = 1 if isinstance(timing, dict) and any(
+                        timing[field] is not None
+                        for field in ("p50", "p95", "p99")) else 0
                     row = {
                         "names": ["C_Sign"], "aliased": False, "module": None,
                         "module_ambiguous": False, "module_unresolved": True,
                         "target": {"object": None, "file_offset": 16}, "ordinals": [],
-                        "calls": 0, "errors": 0, "pending_returns": 0, "in_flight": 0,
+                        "calls": calls, "errors": 0, "pending_returns": 0, "in_flight": 0,
                         "rv_counts": {}, "latency_ns": timing,
                     }
                     document["functions"] = [row]
                     check(document)
+                    if calls:
+                        uncalled = copy.deepcopy(document)
+                        uncalled["functions"][0]["calls"] = 0
+                        with self.assertRaises(AssertionError):
+                            check(uncalled)
                     contradictions = (timestamp, histogram_zero) if mode == "counts" else (
                         (None, histogram_zero) if mode == "timestamps" else (None, timestamp))
                     for contradiction in contradictions:

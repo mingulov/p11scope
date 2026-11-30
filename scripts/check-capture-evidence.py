@@ -10901,47 +10901,12 @@ def self_test():
     print("self-test: OK")
 
 
-def _write_diagnostic_log(path, error):
-    """Best-effort failure record for an explicit --diagnostic-log path.
-
-    Disk only, never stdio: the CLI guard still collapses every failure
-    on stdout/stderr. Diagnostic I/O must never replace the checker
-    failure, so write errors are swallowed and the caller re-raises.
-    """
-    if path is None:
-        return
-    try:
-        with open(path, "w", encoding="utf-8") as stream:
-            stream.write(str(error) + "\n")
-    except (OSError, UnicodeError):
-        pass
-
-
-def _extract_diagnostic_log(argv):
-    """Split an optional --diagnostic-log PATH out of the argument list."""
-    if argv.count("--diagnostic-log") > 1:
-        raise AssertionError("usage: --diagnostic-log PATH may be given once")
-    if "--diagnostic-log" not in argv:
-        return None, argv
-    index = argv.index("--diagnostic-log")
-    if index + 1 >= len(argv):
-        raise AssertionError("usage: --diagnostic-log requires a PATH")
-    return argv[index + 1], argv[:index] + argv[index + 2:]
-
-
 def main(argv=None):
     # Guard-compatible entry: argv defaults from the real command line so the
     # module entry point stays exactly `raise SystemExit(guarded_main(main))`.
+    # No diagnostic channel: every failure collapses through the guard, and
+    # only the CI boundary wrapper may publish a summary of a failed step.
     argv = sys.argv[1:] if argv is None else list(argv)
-    diagnostic_log, argv = _extract_diagnostic_log(argv)
-    try:
-        _main_modes(argv)
-    except Exception as error:
-        _write_diagnostic_log(diagnostic_log, error)
-        raise
-
-
-def _main_modes(argv):
     if argv == ["--self-test"]:
         self_test()
         return

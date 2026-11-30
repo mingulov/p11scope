@@ -21,6 +21,10 @@ FAILURE_MESSAGES = {
     ),
 }
 
+PASS_MESSAGES = {
+    "canary_passed": "privacy canary passed",
+}
+
 _MAX_COUNT = 999999
 
 
@@ -41,6 +45,55 @@ def emit_privacy_failure(hits=1, files=1):
     """
     print(render_privacy_failure(hits=hits, files=files), file=sys.stderr)
     raise SystemExit(1)
+
+
+def render_privacy_passed():
+    """The exact pass line; a constant, no capture content."""
+    return PASS_MESSAGES["canary_passed"]
+
+
+def emit_step_summary(returncode, summary_path):
+    """Write the constant step summary for a CI boundary wrapper run.
+
+    The returncode selects the constant (zero passes, anything else
+    fails); only the constant line is written and printed, to stdout on
+    pass and stderr on failure. Renderer only: always succeeds when its
+    arguments parse, so a summary failure can never mask the step code.
+    """
+    if returncode == 0:
+        summary = render_privacy_passed()
+    else:
+        summary = render_privacy_failure()
+    with open(summary_path, "w", encoding="utf-8") as stream:
+        stream.write(summary + "\n")
+    if returncode == 0:
+        print(summary)
+    else:
+        print(summary, file=sys.stderr)
+    return 0
+
+
+def _emit_main(argv):
+    if len(argv) != 3 or argv[0] != "emit":
+        print("usage: _canary_emit.py emit RETURNCODE SUMMARY_PATH",
+              file=sys.stderr)
+        return 2
+    try:
+        returncode = int(argv[1])
+    except ValueError:
+        print("usage: _canary_emit.py emit RETURNCODE SUMMARY_PATH",
+              file=sys.stderr)
+        return 2
+    try:
+        return emit_step_summary(returncode, argv[2])
+    except OSError as error:
+        print(f"_canary_emit.py: cannot write summary: {error}",
+              file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(_emit_main(sys.argv[1:]))
 
 
 def guarded_main(main):

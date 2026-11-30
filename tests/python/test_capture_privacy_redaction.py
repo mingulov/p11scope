@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Uploaded-log privacy: one guard site collapses every failure to fixed text.
+"""Uploaded-log privacy: the CI boundary publishes summaries only.
 
 When any privacy canary fails, nothing derived from the capture is
 uploaded or printed: no diagnostics, no keys, no counts objects, no event
-text. Every checker/qualify CLI entry point is exactly
-'raise SystemExit(guarded_main(main))'; guarded_main (in _canary_emit.py)
-catches every exception, including AssertionError and message-carrying
-SystemExit, and prints only 'privacy canary failed: <N> hits in <M>
-files; diagnostics withheld' with code-formatted integers. Validator
-messages still carry raw content in-process (disk verdicts need it); the
-CLI boundary is the single collapse point, pinned structurally below.
+text. Enforcement lives at the CI boundary: every lane step that can see
+capture bytes runs through scripts/ci/run-private.sh, which hides the
+command's stdio in an unuploaded runner-local file and prints/uploads
+only the constant summary from _canary_emit. The per-script guard
+('raise SystemExit(guarded_main(main))' in every checker/qualify/dump
+entry) remains as a second layer. A fix7 per-script discovery test
+claimed the same closure statically; it was false green (dynamic paths
+escape it) and is deleted rather than kept as a weak gate.
 
 Guard assertions (fixed message, zero planted bytes on stdout/stderr)
 run the REAL scripts as subprocesses, never runpy, and the test never
@@ -359,9 +360,9 @@ class CapturePrivacyRedactionTests(unittest.TestCase):
                 Path(directory), "schema-plant")
         self.assert_fixed_failure(code, stdout, stderr, [pin])
 
-    def test_capture_cli_diagnostic_log_goes_to_file_only(self):
-        # The attach flow's explicit file channel: the validator message
-        # lands on disk (allowed there) while stdio stays collapsed.
+    def test_capture_cli_rejects_diagnostic_log_flag(self):
+        # Fix8 deleted the diagnostic channel: the flag is not accepted,
+        # the failure still collapses, and no diagnostic file is written.
         pin = canary_checker.fixture_sentinels()["PIN"]
         secret = "WRONG-" + pin.decode("ascii")
         with tempfile.TemporaryDirectory() as directory:
@@ -369,9 +370,9 @@ class CapturePrivacyRedactionTests(unittest.TestCase):
             output = directory / "evil.output"
             output.write_text(json.dumps(
                 {"schema": secret, "lane": "x", "evidence": {}}))
-            diagnostic = directory / "checker.diagnostic.log"
-            stdout_log = directory / "diag.stdout.log"
-            stderr_log = directory / "diag.stderr.log"
+            diagnostic = directory / "must-not-exist.log"
+            stdout_log = directory / "reject.stdout.log"
+            stderr_log = directory / "reject.stderr.log"
             with open(stdout_log, "wb") as out, open(stderr_log, "wb") as err:
                 result = subprocess.run(
                     [sys.executable, "-I",
@@ -380,30 +381,8 @@ class CapturePrivacyRedactionTests(unittest.TestCase):
                      "--diagnostic-log", str(diagnostic)],
                     stdout=out, stderr=err, cwd=ROOT)
             stdout, stderr = stdout_log.read_bytes(), stderr_log.read_bytes()
-            logged = diagnostic.read_bytes()
+            self.assertFalse(diagnostic.exists())
         self.assert_fixed_failure(result.returncode, stdout, stderr, [pin])
-        self.assertIn(pin, logged)
-
-    def test_canary_lanes_never_request_diagnostics(self):
-        # The file channel is attach-only: no canary-lane invoker may pass
-        # --diagnostic-log, or canary evidence diagnostics would reach disk
-        # where a bounded dump could print them.
-        allowed = {"scripts/check-capture-evidence.py",
-                   "scripts/verify-attach-e2e.sh"}
-        offenders = []
-        for path in list((ROOT / "scripts").rglob("*.py")) + \
-                list((ROOT / "scripts").rglob("*.sh")) + \
-                list((ROOT / ".github/workflows").glob("*.yml")):
-            rel = str(path.relative_to(ROOT))
-            if rel in allowed:
-                continue
-            if "diagnostic-log" in path.read_text():
-                offenders.append(rel)
-        self.assertEqual(offenders, [])
-
-    def test_diagnostic_log_is_write_only_reraise(self):
-        self.assertEqual(_diagnostic_violations(
-            "scripts/check-capture-evidence.py"), [])
 
     def test_capture_cli_mutant_leaks_schema_plant(self):
         pin = canary_checker.fixture_sentinels()["PIN"]
@@ -626,26 +605,6 @@ class CapturePrivacyRedactionTests(unittest.TestCase):
             with self.subTest(rel=rel):
                 self.assertEqual(_entry_violations(rel), [])
 
-    def test_capture_readers_are_guarded_or_allowlisted(self):
-        discovered = _discover_capture_readers()
-        self.assertTrue(discovered, "discovery found no readers at all")
-        for rel in sorted(discovered):
-            with self.subTest(rel=rel):
-                if rel in _GUARDED_SCRIPTS:
-                    self.assertEqual(_entry_violations(rel), [])
-                else:
-                    self.assertIn(
-                        rel, _CAPTURE_READER_ALLOWLIST,
-                        f"new capture-reading script {rel}: guard its entry "
-                        "or allowlist it with an audited reason")
-        for rel in sorted(_CAPTURE_READER_ALLOWLIST):
-            with self.subTest(rel=f"allowlist:{rel}"):
-                self.assertIn(rel, discovered,
-                              f"allowlist row {rel} matches no discovery "
-                              "signal (stale or mistyped)")
-                self.assertTrue(_CAPTURE_READER_ALLOWLIST[rel].strip(),
-                                f"allowlist row {rel} has no reason")
-
     def test_no_traceback_or_raw_stream_writes(self):
         for rel in list(_EMIT_PIN) + [r for r in _GUARDED_SCRIPTS
                                       if r not in _EMIT_PIN]:
@@ -757,6 +716,17 @@ _EMIT_PIN = {
         ("emit_privacy_failure", "print",
          "print(render_privacy_failure(hits=hits, files=files), file=sys.stderr)"): 1,
         ("emit_privacy_failure", "exit", "SystemExit(1)"): 1,
+        # Step-summary renderer: the constant only, to the summary file
+        # (uploaded) and to stdio (pass) or stderr (failure).
+        ("emit_step_summary", "print", "print(summary)"): 1,
+        ("emit_step_summary", "print", "print(summary, file=sys.stderr)"): 1,
+        ("emit_step_summary", "write", 'stream.write(summary + "\\n")'): 1,
+        # CLI misuse (bad argv) and unwritable summary path: static usage
+        # plus the operator's own path in the IO error. Argv-only inputs;
+        # no capture bytes can reach these prints.
+        ("_emit_main", "print", 'print("usage: _canary_emit.py emit RETURNCODE SUMMARY_PATH", file=sys.stderr)'): 2,
+        ("_emit_main", "print", 'print(f"_canary_emit.py: cannot write summary: {error}", file=sys.stderr)'): 1,
+        ("<module>", "exit", "SystemExit(_emit_main(sys.argv[1:]))"): 1,
     }),
     "scripts/qualify-e16-surfaces.py": Counter({
         # The single CLI entry: failures collapse inside guarded_main.
@@ -887,213 +857,6 @@ _GUARDED_SCRIPTS = (
     "scripts/qualify-e16-surfaces.py",
     "scripts/dump-owned-bpf-maps.py",
 )
-
-
-# Artifacts whose bytes a script opens, and loader modules a script pulls
-# capture bytes through. A script under scripts/ naming either is a
-# capture reader: it fails this test until it is guarded (exact entry)
-# or allowlisted below with an audited reason. Docstrings are excluded
-# (prose, not opens); dynamic argv paths without domain vocabulary escape
-# static discovery and stay a review obligation.
-_CAPTURE_ARTIFACTS = (
-    "capture.json", "e16-record.json", "e16-verdict.json", "ledger.json",
-    "receipt-", "mapdump_", "driver.stderr", "workload.log",
-)
-_CAPTURE_LOADERS = (
-    "dump-owned-bpf-maps.py", "check-capture-evidence.py",
-    "check-canary-evidence.py", "qualify-e16-surfaces.py",
-    "system-scope-receipt.py", "system-scope-measure.py",
-    "capture-stopped-canary.py",
-)
-
-
-def _code_strings(path):
-    """String constants outside docstrings."""
-    tree = ast.parse(path.read_text())
-    docs = set()
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef,
-                             ast.ClassDef)):
-            body = node.body
-            if (body and isinstance(body[0], ast.Expr)
-                    and isinstance(body[0].value, ast.Constant)
-                    and isinstance(body[0].value.value, str)):
-                docs.add(id(body[0].value))
-    return [node.value for node in ast.walk(tree)
-            if isinstance(node, ast.Constant)
-            and isinstance(node.value, str) and id(node) not in docs]
-
-
-def _discover_capture_readers():
-    """Every script under scripts/ that opens capture artifacts or loads
-    capture loaders, plus any loader such a script loads (one hop)."""
-    flagged = set()
-    for path in sorted((ROOT / "scripts").rglob("*.py")):
-        rel = str(path.relative_to(ROOT))
-        strings = _code_strings(path)
-        if (any(any(artifact in text for text in strings)
-                   for artifact in _CAPTURE_ARTIFACTS)
-                or any(Path(text).name in _CAPTURE_LOADERS for text in strings)):
-            flagged.add(rel)
-    for rel in list(flagged):
-        for text in _code_strings(ROOT / rel):
-            if Path(text).name in _CAPTURE_LOADERS:
-                candidate = f"scripts/{Path(text).name}"
-                if (ROOT / candidate).is_file():
-                    flagged.add(candidate)
-    return flagged
-
-
-# Flagged but not guarded, each with its audited output contract. The
-# guarded scripts (above) plus the sanitized producer are the only paths
-# that handle forbidden bytes (payload, pointers, keys); everything below
-# handles allowlisted rows, ledger protocol lines, issuance records, or
-# harness IO, and prints counts, labels, verdicts, or harness diagnostics.
-_CAPTURE_READER_ALLOWLIST = {
-    "scripts/capture-stopped-canary.py":
-        "capture producer; sanitize-at-site (BaseException to phase:Kind "
-        "labels, pinned); collapsing would blind capture triage.",
-    "scripts/check-subset-oracle.py":
-        "subset oracle; loads the evidence oracle for terminal counter "
-        "checks; prints counts/labels; validator messages quote counters "
-        "and attach labels.",
-    "scripts/fixtures/soak-observer-stub.py":
-        "soak-test observer stub; the loader string is --help prose; "
-        "prints static labels and operator argv.",
-    "scripts/ci/joint_stop_verdict.py":
-        "joint verdict renderer over harness cell logs; prints verdict "
-        "fields with bounded repr excerpts (300 chars) plus IO errors.",
-    "scripts/inventory-native-oracle.py":
-        "capacity/inventory oracle over ledgers and receipts; diagnostics "
-        "quote ledger validator text (harness pids/labels); ledgers carry "
-        "protocol lines, not call arguments.",
-    "scripts/lane-build-release-oracle-1.py":
-        "synthetic receipt-case matrix oracle (import-only, silent); "
-        "receipt- is matrix prose; checker strings are framed transcripts, "
-        "never loads.",
-    "scripts/lane-induced-gaps-oracle-6.py":
-        "synthetic receipt-case matrix checker (top-level, silent unless "
-        "rows mismatch); no capture reads.",
-    "scripts/lane-receipt-lane16-oracle-1.py":
-        "synthetic receipt-case matrix oracle (import-only, silent); no "
-        "capture reads.",
-    "scripts/public-cli-oracle.py":
-        "public CLI oracle; loads the evidence oracle in-process; prints "
-        "a verdict JSON whose detail quotes validator text over "
-        "allowlisted rows plus harness IO errors.",
-    "scripts/qualify-abi-execution.py":
-        "ABI campaign driver over fixture ledgers; prints counts and "
-        "verdicts with static ledger-refusal labels; the workload.log "
-        "path is passed to the fixture, never read.",
-    "scripts/qualify-automatic-exec.py":
-        "automatic-exec oracle; prints counts and verdicts; errors are "
-        "backend labels and independent-evidence key/position labels; "
-        "evaluate_* never raises on evidence input.",
-    "scripts/qualify-cgroup-trace.py":
-        "cgroup trace oracle over ledgers; prints selected count keys; "
-        "errors are ledger validator diagnostics.",
-    "scripts/qualify-object-journal.py":
-        "test-driven journal oracle (no lane invoker); stub provider plus "
-        "frozen ledger; prints harness diagnostics.",
-    "scripts/qualify-return-probe-admission.py":
-        "return-probe oracle; calls evidence validators in-process "
-        "(diagnostics quote allowlisted rows); Refused paths are static.",
-    "scripts/qualify-task-storage-canary.py":
-        "seed qualification; loads the stopped-canary coordinator for "
-        "file/receipt infrastructure; prints the issuance document "
-        "(paths/digests/counts) plus harness errors.",
-    "scripts/release-matrix-contract.py":
-        "staging contractor; names capture artifacts without opening "
-        "(hash/copy by name); checker children run guarded; inventory "
-        "raises quote labels.",
-    "scripts/run-first-use-sweep.py":
-        "sweep driver; prints verdicts and counts; SweepError quotes "
-        "argv/paths/labels.",
-    "scripts/runner_inputs.py":
-        "staging declaration; loader strings are staged-file lists, "
-        "never loads; prints staging metadata.",
-    "scripts/system-scope-measure.py":
-        "scope measurement; imports oracle COUNTERS constants only; "
-        "prints counts/verdicts plus import errors.",
-    "scripts/system-scope-soak-oracle.py":
-        "soak oracle; prints verdict labels with count/timing details; "
-        "errors are harness IO.",
-    "scripts/system-scope-supervisor.py":
-        "child supervisor; prints process-management errors; pids are "
-        "recorded to receipts, not printed.",
-    "scripts/system_first_use_receipt.py":
-        "receipt helper (import-only, silent).",
-    "scripts/task-1.6-lane-a.py":
-        "timing lane driver; loads measure aggregation; prints "
-        "counts/labels/verdicts.",
-    "scripts/verify-system-test-manifest.py":
-        "static closure-catalog validator; quotes finding IDs/labels.",
-    "scripts/system-scope-receipt.py":
-        "receipt validator; errors quote receipt issuance fields "
-        "(harness pids/digests) plus IO errors.",
-}
-
-
-def _diagnostic_violations(rel):
-    """The diagnostic channel writes best-effort to disk, then re-raises.
-
-    main() may catch Exception only to record str(error) at the explicit
-    path and re-raise: no print, no swallowed failure, no changed exit.
-    The writer swallows only IO/encoding errors and opens write-only.
-    """
-    src = (ROOT / rel).read_text()
-    tree = ast.parse(src)
-    problems = []
-    mains = [node for node in ast.walk(tree)
-             if isinstance(node, ast.FunctionDef) and node.name == "main"]
-    writers = [node for node in ast.walk(tree)
-               if isinstance(node, ast.FunctionDef)
-               and node.name == "_write_diagnostic_log"]
-    if len(mains) != 1 or len(writers) != 1:
-        return [f"{rel}: want one main and one _write_diagnostic_log"]
-    tries = [node for node in ast.walk(mains[0]) if isinstance(node, ast.Try)]
-    if len(tries) != 1 or len(tries[0].handlers) != 1:
-        problems.append(f"{rel}: main wants exactly one guarded try")
-        return problems
-    handler = tries[0].handlers[0]
-    if not (isinstance(handler.type, ast.Name) and handler.type.id == "Exception"):
-        problems.append(f"{rel}: main must catch exactly Exception")
-    kinds = [type(stmt).__name__ for stmt in handler.body]
-    if kinds != ["Expr", "Raise"] or handler.body[1].exc is not None:
-        problems.append(f"{rel}: handler must write then bare-raise, got {kinds}")
-    else:
-        call = handler.body[0].value
-        if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
-                and call.func.id == "_write_diagnostic_log"):
-            problems.append(f"{rel}: handler must call _write_diagnostic_log")
-    for node in ast.walk(mains[0]):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
-                and node.func.id == "print":
-            problems.append(f"{rel}: main prints (diagnostics go to the file)")
-        if isinstance(node, ast.Return) and node.value is not None:
-            problems.append(f"{rel}: main returns a code from the guarded path")
-    writer = writers[0]
-    wtries = [node for node in ast.walk(writer) if isinstance(node, ast.Try)]
-    if len(wtries) != 1 or len(wtries[0].handlers) != 1:
-        problems.append(f"{rel}: writer wants exactly one guarded try")
-        return problems
-    caught = wtries[0].handlers[0].type
-    names = sorted(e.id for e in caught.elts) if isinstance(caught, ast.Tuple) else []
-    if names != ["OSError", "UnicodeError"]:
-        problems.append(f"{rel}: writer must swallow only OSError/UnicodeError")
-    for node in ast.walk(writer):
-        if isinstance(node, (ast.Raise, ast.Call)) and (
-                isinstance(node, ast.Raise)
-                or (isinstance(node.func, ast.Name) and node.func.id == "print")):
-            problems.append(f"{rel}: writer must never raise or print")
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
-                and node.func.id == "open":
-            modes = [kw.value.value for kw in node.keywords if kw.arg == "mode"]
-            if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant):
-                modes.append(node.args[1].value)
-            if modes != ["w"]:
-                problems.append(f"{rel}: diagnostic file must open write-only")
-    return problems
 
 
 def _entry_violations(rel):

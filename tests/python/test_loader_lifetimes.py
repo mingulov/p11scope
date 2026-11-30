@@ -1145,11 +1145,16 @@ class TraceNoteAndTailTests(unittest.TestCase):
                 self.assertEqual(errors, [])
 
     def test_trailing_garbage_after_evidence_is_still_an_error(self):
+        # Fix8: the error names the offending line by number and length;
+        # trace bytes themselves must not reach the detail.
         text = (self.HEADERS + self.ROW + self.RECORDS
                 + "2 completed calls; 0 returned errors; 0 entries without an observed return.\n"
                 + "smuggled line\n")
         _, _, _, errors = ORACLE.parse_trace(text)
-        self.assertTrue(any("smuggled" in error for error in errors), errors)
+        self.assertTrue(
+            any("line 8" in error and "13 bytes" in error for error in errors),
+            errors)
+        self.assertFalse(any("smuggled" in error for error in errors), errors)
 
 
 if __name__ == "__main__":

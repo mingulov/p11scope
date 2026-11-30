@@ -80,31 +80,16 @@ jobs:
           echo "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4  $tools/musl-1.2.5.tar.gz" | sha256sum --check
       - name: Build and assemble the official release package
         shell: bash
-        run: |
-          set -euo pipefail
-          umask 022
-          evidence="$RUNNER_TEMP/release-evidence"
-          mkdir -m 700 "$evidence"
-          TMPDIR="$evidence" scripts/build-release.sh \
-            --capture-mode full --jobs "$BUILD_JOBS" "$evidence/receipt"
-          python3 -I scripts/export-source.py --output "$evidence/source.tar.gz"
-          python3 -I scripts/release-notices.py \
-            --cargo-about "$RUNNER_TEMP/release-tools/cargo-about" \
-            --musl-archive "$RUNNER_TEMP/release-tools/musl-1.2.5.tar.gz" \
-            --output "$evidence/notices"
-          python3 -I scripts/package-release.py \
-            --capture-mode full --receipt "$evidence/receipt" \
-            --notices "$evidence/notices" --source "$evidence/source.tar.gz" \
-            --output "$evidence/public"
-          cp "$evidence/public/SHA256SUMS" "$RUNNER_TEMP/official-package-sha256sums.txt"
-      - name: Retain release body logs on failure
+        run: scripts/ci/run-private.sh $RUNNER_TEMP/release-evidence/receipt/canary.summary -- scripts/ci/release-build-step.sh $RUNNER_TEMP/release-evidence full public
+      - name: Retain package digest list
+        shell: bash
+        run: cp $RUNNER_TEMP/release-evidence/public/SHA256SUMS $RUNNER_TEMP/official-package-sha256sums.txt
+      - name: Retain release body summary on failure
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: upgrade-v072-release-body-logs
-          path: |
-            ${{ runner.temp }}/release-evidence/receipt/stdout.log
-            ${{ runner.temp }}/release-evidence/receipt/stderr.log
+          name: upgrade-v072-release-body-summary
+          path: ${{ runner.temp }}/release-evidence/receipt/canary.summary
           if-no-files-found: warn
           retention-days: 14
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

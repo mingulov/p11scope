@@ -372,7 +372,7 @@ gated() {
   local output; output=$(product_output "$cell.$ext")
   rm -f -- "$output"
   local before after gen='' readygen='' wl pp='' ready=0 capturing=0 released=0 observer_rc=125 workload_rc=125
-  local barrier=$OUT/$cell.barrier holder=''
+  local barrier=$OUT/$cell.barrier holder='' barrier_kids
   local poll=waitfor settle=finish release=touch
   if [ "$scope" = system ]; then poll=waitfor_quiet settle=finish_quiet release=touch_quiet; fi
   before=$(pin) || { result "$cell" 0 'provider pin failed' failed; return 1; }
@@ -540,6 +540,29 @@ gated() {
   fi
   case "$cell" in
     mt-system)
+      # Pre-release liveness gate: a holder, root or worker that died
+      # before the release must refuse loudly with a typed reason
+      # instead of releasing and judging as normal. (Forks here are
+      # post-capture: the observer settled and the census stopped.)
+      if [ -n "$holder" ] && [ "$released" = 1 ]; then
+        if ! alive "$holder"; then
+          terminate "$wl" || true
+          terminate "$holder" || true
+          result "$cell" 0 'barrier holder died before release' failed; return 1
+        fi
+        if ! alive "$wl"; then
+          terminate "$holder" || true
+          terminate "$wl" || true
+          result "$cell" 0 'workload root died before release' failed; return 1
+        fi
+        # shellcheck disable=SC2207 # word splitting is intentional: one entry per child pid
+        barrier_kids=( $(cat /proc/$wl/task/*/children 2>/dev/null) )
+        if [ "${#barrier_kids[@]}" != 4 ]; then
+          terminate "$holder" || true
+          terminate "$wl" || true
+          result "$cell" 0 'workload children died before release' failed; return 1
+        fi
+      fi
       # Release only now: p11scope has stopped and the census trailer
       # is durable, so no worker exit can land in the capture window;
       # then reap the released workers like any self-exiting workload.

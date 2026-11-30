@@ -29472,11 +29472,7 @@ impl Engine {
             }
             Err(GetterNoOwner::NoUniqueContext) => {
                 let cause = loader_context_gap_cause(self.resolve_loader_attach(view));
-                self.note_loader_context_gap(
-                    view,
-                    cause,
-                    LoaderContextGapSubject::ManifestGetter,
-                );
+                self.note_loader_context_gap(view, cause, LoaderContextGapSubject::ManifestGetter);
                 self.mark_partial(
                     "live manifest getter hook",
                     "a manifest getter's process had no unique attached loader context",

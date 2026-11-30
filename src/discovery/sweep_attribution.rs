@@ -771,7 +771,12 @@ const UNREACHED_PID_REASON: &str =
 /// member, no unexamined keys (nothing was examined at all).
 pub(crate) fn note_unreached_pid(out: &mut SweepAttribution, pid: u32) {
     let mut seen = BTreeSet::new();
-    out.note_loss(pid, AttributionLoss::Budget, UNREACHED_PID_REASON.into(), &mut seen);
+    out.note_loss(
+        pid,
+        AttributionLoss::Budget,
+        UNREACHED_PID_REASON.into(),
+        &mut seen,
+    );
 }
 
 /// The stopped-before-work confirmation the sharded admission gates

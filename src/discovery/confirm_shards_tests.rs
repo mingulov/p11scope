@@ -5,25 +5,25 @@
 
 use super::*;
 use crate::discovery::caller_registry::ExeIdentity;
+use crate::discovery::identity::PinnedObjects;
 use crate::discovery::identity::{ExaminedObject, FileIdentity, MappedFile, PinnedObjectId};
+use crate::discovery::overlay_witness::{SweepWitness, WitnessFailure, WitnessVerdict};
+use crate::discovery::scan::CollectionWork;
 use crate::discovery::scan::{
     InventoryDiscoveryLimits, InventoryRetainedLimits, InventoryWindowLimits, ScanLimits, WindowId,
     read_maps_or_refuse,
 };
-use crate::discovery::identity::PinnedObjects;
-use crate::discovery::overlay_witness::{SweepWitness, WitnessFailure, WitnessVerdict};
-use crate::discovery::scan::CollectionWork;
 use crate::discovery::sweep_attribution::{
     AttributeGate, AttributionLoss, Confirmation, FD_RESOURCE_REASON, MappedIdentities,
     ObjectChecks, PreparationKind, RANGE_NOT_MAPPED, RangeProof, attribute_unselected,
     finish_confirmation, preparation_kind, prepare_confirmation,
 };
-use std::sync::atomic::{AtomicU64, Ordering};
 use crate::fixture_guard::DieWithParent as _;
 use p11scope_manifest::maps::{Device, ObjectKey};
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const PROVIDER: u64 = 7_001;
 const LIBC: u64 = 7_002;
@@ -389,7 +389,9 @@ fn finished_replay_after_a_collection_stop_keeps_the_confirmed_member() {
         AttributeGate::Replay,
     );
     assert!(
-        out.members.iter().any(|m| m.pid == pid && !m.objects.is_empty()),
+        out.members
+            .iter()
+            .any(|m| m.pid == pid && !m.objects.is_empty()),
         "the finished confirmation stays a member: {out:?}"
     );
     assert!(
@@ -486,122 +488,126 @@ fn collection_stop_counts_the_tail(policy: SegmentPolicy) {
     budget.set_collection_work(CollectionWork::new(move |units| {
         units <= 1 || polls.fetch_add(1, Ordering::SeqCst) < 40
     }));
-        let owner = ReservationOwner::new(policy);
-        let pins = PinnedObjects::empty();
-        let mut witness = NullWitness { calls: 0 };
-        let (attribution, refused) = attribute_unselected_capture_excluded_with_witness(
-            &sweep,
-            &unavailable,
-            &selected,
-            &index,
-            &mut budget,
-            policy,
-            &owner,
-            shards,
-            &make_io,
-            &pins,
-            &mut witness,
-            0,
-            0,
-        );
-        assert_eq!(owner.state_for_test().0, [0; 4]);
-        assert_eq!(witness.calls, 0, "no overlay keys, no queries");
-        assert_eq!(refused, 0, "no overlay candidates");
-        // The stop lands between pids, never straddling a journal: no
-        // fail-closed divergence may hide among the losses.
-        assert!(
-            !attribution.member_losses.values().any(|(_, reason)| {
-                reason.as_str() == CANCELLED || reason.as_str() == DIVERGED
-            }),
-            "no cancelled/diverged pids: {attribution:?}"
-        );
-        // No pid disappears: every pid that owes confirmation work
-        // (Confirm-kind, except the scripted unload race whose
-        // provider vanishes before the re-read) lands in a terminal
-        // bucket. Idle pids whose stat proves nothing pending and
-        // settled pids may stay traceless — the implicit
-        // examined-clean bucket, like the serial executor.
-        for (pid, entries) in &sweep {
-            let in_bucket = attribution.members.iter().any(|m| m.pid == *pid)
-                || attribution.member_losses.contains_key(pid)
-                || attribution.exited.contains(pid)
-                || attribution.unexamined.contains_key(pid)
-                || unavailable.contains(pid)
-                || selected.contains(pid);
-            let unloaded_race = pid % 11 == 4;
-            let needs_record = matches!(
-                preparation_kind(*pid, entries, &unavailable, &selected, &index),
-                PreparationKind::Confirm
-            ) && !unloaded_race;
-            assert!(
-                in_bucket || !needs_record,
-                "confirmable pid {pid} disappeared: {attribution:?}"
-            );
-        }
-        // Both sides of the stop are exercised.
-        assert!(
-            !attribution.members.is_empty(),
-            "finished work kept (retained {retained}): {attribution:?}"
-        );
-        let budget_pids: Vec<u32> = attribution
+    let owner = ReservationOwner::new(policy);
+    let pins = PinnedObjects::empty();
+    let mut witness = NullWitness { calls: 0 };
+    let (attribution, refused) = attribute_unselected_capture_excluded_with_witness(
+        &sweep,
+        &unavailable,
+        &selected,
+        &index,
+        &mut budget,
+        policy,
+        &owner,
+        shards,
+        &make_io,
+        &pins,
+        &mut witness,
+        0,
+        0,
+    );
+    assert_eq!(owner.state_for_test().0, [0; 4]);
+    assert_eq!(witness.calls, 0, "no overlay keys, no queries");
+    assert_eq!(refused, 0, "no overlay candidates");
+    // The stop lands between pids, never straddling a journal: no
+    // fail-closed divergence may hide among the losses.
+    assert!(
+        !attribution
             .member_losses
-            .iter()
-            .filter(|(_, (loss, _))| *loss == AttributionLoss::Budget)
-            .map(|(pid, _)| *pid)
-            .collect();
+            .values()
+            .any(|(_, reason)| { reason.as_str() == CANCELLED || reason.as_str() == DIVERGED }),
+        "no cancelled/diverged pids: {attribution:?}"
+    );
+    // No pid disappears: every pid that owes confirmation work
+    // (Confirm-kind, except the scripted unload race whose
+    // provider vanishes before the re-read) lands in a terminal
+    // bucket. Idle pids whose stat proves nothing pending and
+    // settled pids may stay traceless — the implicit
+    // examined-clean bucket, like the serial executor.
+    for (pid, entries) in &sweep {
+        let in_bucket = attribution.members.iter().any(|m| m.pid == *pid)
+            || attribution.member_losses.contains_key(pid)
+            || attribution.exited.contains(pid)
+            || attribution.unexamined.contains_key(pid)
+            || unavailable.contains(pid)
+            || selected.contains(pid);
+        let unloaded_race = pid % 11 == 4;
+        let needs_record = matches!(
+            preparation_kind(*pid, entries, &unavailable, &selected, &index),
+            PreparationKind::Confirm
+        ) && !unloaded_race;
         assert!(
-            !budget_pids.is_empty(),
-            "the stop bites (retained {retained}): {attribution:?}"
+            in_bucket || !needs_record,
+            "confirmable pid {pid} disappeared: {attribution:?}"
         );
-        // Exactly one Budget loss per unreached pid.
-        assert_eq!(
+    }
+    // Both sides of the stop are exercised.
+    assert!(
+        !attribution.members.is_empty(),
+        "finished work kept (retained {retained}): {attribution:?}"
+    );
+    let budget_pids: Vec<u32> = attribution
+        .member_losses
+        .iter()
+        .filter(|(_, (loss, _))| *loss == AttributionLoss::Budget)
+        .map(|(pid, _)| *pid)
+        .collect();
+    assert!(
+        !budget_pids.is_empty(),
+        "the stop bites (retained {retained}): {attribution:?}"
+    );
+    // Exactly one Budget loss per unreached pid.
+    assert_eq!(
+        attribution
+            .losses
+            .get(&AttributionLoss::Budget)
+            .copied()
+            .unwrap_or(0),
+        budget_pids.len(),
+        "Budget counted once per pid: {attribution:?}"
+    );
+    // Failed replays classify through the Lost branch: every
+    // stopped pid keeps its honest unexamined disclosure (a
+    // serial-style early return would drop it).
+    for pid in &budget_pids {
+        assert!(
+            attribution.unexamined.get(pid).copied().unwrap_or(0) > 0,
+            "stopped pid {pid} keeps its unexamined keys: {attribution:?}"
+        );
+    }
+    // Ordered admission: every finished member precedes every
+    // stopped pid, and no stopped pid keeps a member.
+    let max_member = attribution
+        .members
+        .iter()
+        .map(|m| order[&m.pid])
+        .max()
+        .unwrap();
+    let min_budget = budget_pids.iter().map(|pid| order[pid]).min().unwrap();
+    assert!(
+        max_member < min_budget,
+        "members end at {max_member}, stopped pids start at {min_budget}: {attribution:?}"
+    );
+    for pid in &budget_pids {
+        assert!(
+            !attribution.members.iter().any(|m| m.pid == *pid),
+            "stopped pid {pid} keeps no member: {attribution:?}"
+        );
+    }
+    // At least one stopped pid went through the admission gate
+    // itself (its reason), not just a later finish poll: the gate
+    // provably fired.
+    assert!(
+        budget_pids.iter().any(|pid| {
             attribution
-                .losses
-                .get(&AttributionLoss::Budget)
-                .copied()
-                .unwrap_or(0),
-            budget_pids.len(),
-            "Budget counted once per pid: {attribution:?}"
-        );
-        // Failed replays classify through the Lost branch: every
-        // stopped pid keeps its honest unexamined disclosure (a
-        // serial-style early return would drop it).
-        for pid in &budget_pids {
-            assert!(
-                attribution.unexamined.get(pid).copied().unwrap_or(0) > 0,
-                "stopped pid {pid} keeps its unexamined keys: {attribution:?}"
-            );
-        }
-        // Ordered admission: every finished member precedes every
-        // stopped pid, and no stopped pid keeps a member.
-        let max_member = attribution
-            .members
-            .iter()
-            .map(|m| order[&m.pid])
-            .max()
-            .unwrap();
-        let min_budget = budget_pids.iter().map(|pid| order[pid]).min().unwrap();
-        assert!(
-            max_member < min_budget,
-            "members end at {max_member}, stopped pids start at {min_budget}: {attribution:?}"
-        );
-        for pid in &budget_pids {
-            assert!(
-                !attribution.members.iter().any(|m| m.pid == *pid),
-                "stopped pid {pid} keeps no member: {attribution:?}"
-            );
-        }
-        // At least one stopped pid went through the admission gate
-        // itself (its reason), not just a later finish poll: the gate
-        // provably fired.
-        assert!(
-            budget_pids.iter().any(|pid| {
-                attribution.member_losses.get(pid).is_some_and(|(_, reason)| {
+                .member_losses
+                .get(pid)
+                .is_some_and(|(_, reason)| {
                     reason == "the pass collection budget stopped before its mappings were examined"
                 })
-            }),
-            "the admission gate filed a stopped pid: {attribution:?}"
-        );
+        }),
+        "the admission gate filed a stopped pid: {attribution:?}"
+    );
 }
 
 /// A cancelled segment replayed under a collection stop keeps its
@@ -678,7 +684,15 @@ fn headroom_refusals_after_a_collection_stop_keep_their_cause() {
     assert!(policy.headroom < 3);
     let owner = ReservationOwner::new(policy);
     let attribution = attribute_unselected_with_policy(
-        &sweep, &none, &none, &index, &mut budget, policy, &owner, 1, &make_io,
+        &sweep,
+        &none,
+        &none,
+        &index,
+        &mut budget,
+        policy,
+        &owner,
+        1,
+        &make_io,
     );
     assert!(
         !attribution.losses.contains_key(&AttributionLoss::Budget),
@@ -694,9 +708,12 @@ fn headroom_refusals_after_a_collection_stop_keep_their_cause() {
         }
         refused += 1;
         assert!(
-            attribution.member_losses.get(pid).is_some_and(|(loss, reason)| {
-                *loss == AttributionLoss::ConfirmUnreadable && reason == FD_RESOURCE_REASON
-            }),
+            attribution
+                .member_losses
+                .get(pid)
+                .is_some_and(|(loss, reason)| {
+                    *loss == AttributionLoss::ConfirmUnreadable && reason == FD_RESOURCE_REASON
+                }),
             "caller {pid} keeps its FD-resource loss: {attribution:?}"
         );
     }

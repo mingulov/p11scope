@@ -1108,6 +1108,153 @@ fn coverage_line_uses_lowercase_verdict_and_omits_zero_counts() {
     );
 }
 
+/// Capture a mid-run presentation after accumulating one settled
+/// aggregate (never settling): the shared harness for the
+/// pending-coverage twins below.
+fn pending_presentation(accumulate: impl FnOnce(&mut Harness)) -> Presentation {
+    let mut harness = varied_harness();
+    accumulate(&mut harness);
+    harness.commit();
+    Presentation::capture(harness.coordinator(), "workload", 1, 2, 1)
+}
+
+/// Zero every coverage input but the pending count, so the twin's
+/// line assertion pins exactly the pending segment.
+fn isolate_pending_segment(presentation: &mut Presentation) {
+    presentation.gaps.clear();
+    presentation.budgets.callers_refused = 0;
+    presentation.budgets.modules_refused = 0;
+    presentation.budgets.edges_refused = 0;
+    presentation.budgets.endpoints_refused = 0;
+    presentation.gaps_suppressed = 0;
+}
+
+/// The concise coverage line of a presentation.
+fn coverage_line_of(presentation: &Presentation) -> String {
+    render_snapshot(presentation)
+        .lines()
+        .find(|line| line.starts_with("coverage:"))
+        .expect("a coverage line renders")
+        .to_string()
+}
+
+/// Pending unrouted sheds mark coverage partial without rows: the
+/// typed pending count reads 1, the concise line names the
+/// pending aggregate, and no unrouted row is retained yet.
+#[test]
+fn pending_unrouted_marks_coverage_partial_without_rows() {
+    let mut presentation = pending_presentation(|harness| {
+        harness
+            .coordinator_mut()
+            .registry_mut()
+            .record_aggregated_unrouted(
+                "semantic calls unrouted".into(),
+                5,
+                vec![("NoFile".into(), 5)],
+                0,
+            );
+    });
+    assert_eq!(presentation.pending_aggregate_loss, 1);
+    assert!(
+        presentation
+            .gaps
+            .iter()
+            .all(|gap| gap.subject != "semantic calls unrouted")
+    );
+    isolate_pending_segment(&mut presentation);
+    assert_eq!(
+        coverage_line_of(&presentation),
+        "coverage: partial - 1 pending aggregate"
+    );
+}
+
+/// Pending exhaustion filings mark coverage partial without rows.
+#[test]
+fn pending_exhaustion_marks_coverage_partial_without_rows() {
+    let mut presentation = pending_presentation(|harness| {
+        harness
+            .coordinator_mut()
+            .registry_mut()
+            .record_aggregated_exhaustion(2, 66_000, 65_536);
+    });
+    assert_eq!(presentation.pending_aggregate_loss, 1);
+    assert!(
+        presentation
+            .gaps
+            .iter()
+            .all(|gap| gap.subject != "holder scan pool exhausted")
+    );
+    isolate_pending_segment(&mut presentation);
+    assert_eq!(
+        coverage_line_of(&presentation),
+        "coverage: partial - 1 pending aggregate"
+    );
+}
+
+/// Pending demoted placements mark coverage partial without rows.
+#[test]
+fn pending_demoted_marks_coverage_partial_without_rows() {
+    let mut presentation = pending_presentation(|harness| {
+        let live = harness.coordinator().adapter().live_id(70_000).unwrap();
+        let key = ModuleKey::physical(8, 1, 770_001, Some("sha770001".into()), "/lib/mp.so");
+        harness.coordinator_mut().registry_mut().note_mapping(
+            live,
+            70_000,
+            ModuleInfo {
+                path: "/lib/mp.so".into(),
+                key: key.clone(),
+                double_loaded: false,
+                build_id: None,
+                identity_source: Some("workload".into()),
+                admission: AdmissionState::Admitted,
+                admission_class: Some("exact".into()),
+                admission_endpoints: Some(3),
+                admission_reasons: Vec::new(),
+            },
+            10,
+        );
+        harness
+            .coordinator_mut()
+            .registry_mut()
+            .note_counted_use(live, &key, 5, 110, 120, 3);
+    });
+    assert_eq!(presentation.pending_aggregate_loss, 1);
+    assert!(
+        presentation
+            .gaps
+            .iter()
+            .all(|gap| gap.subject != crate::discovery::caller_registry::DEMOTED_COUNT_PLACED)
+    );
+    isolate_pending_segment(&mut presentation);
+    assert_eq!(
+        coverage_line_of(&presentation),
+        "coverage: partial - 1 pending aggregate"
+    );
+}
+
+/// A pending degraded INFO lane marks coverage partial without rows.
+#[test]
+fn pending_info_lane_marks_coverage_partial_without_rows() {
+    let mut presentation = pending_presentation(|harness| {
+        harness
+            .coordinator_mut()
+            .registry_mut()
+            .note_info_lane_receipt(Some("injected".into()), 3);
+    });
+    assert_eq!(presentation.pending_aggregate_loss, 1);
+    assert!(
+        presentation
+            .gaps
+            .iter()
+            .all(|gap| gap.subject != "provider info")
+    );
+    isolate_pending_segment(&mut presentation);
+    assert_eq!(
+        coverage_line_of(&presentation),
+        "coverage: partial - 1 pending aggregate"
+    );
+}
+
 /// Audit test 2: nonzero `provider_observations.gaps` force PARTIAL and
 /// are named in the concise coverage line — never `coverage: complete`
 /// while the JSON gaps hold counts.

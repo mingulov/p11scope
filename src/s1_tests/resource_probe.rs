@@ -939,6 +939,8 @@ fn native_semantic_resource_final_types_pinned() {
             // v0.7.2 typed non-loss rows: notes + notes_suppressed
             + size_of::<Vec<crate::inventory_present::NoteView>>()
             + size_of::<u64>()
+            // fix4 typed pending-aggregate loss: pending_aggregate_loss
+            + size_of::<u64>()
     );
     // Supporting payload: RoutedCall carries one EventRecord.
     pin!(p11scope_ebpf_common::EventRecord, 368);

@@ -71,7 +71,7 @@ if [ "$CONTROL" = 1 ]; then
   else
     [ $# -ge 3 ] && [ $# -le 4 ] || exit 64
     CONTROL_CELL=${4:-profile-pid}
-    [[ "$CONTROL_CELL" = profile-pid || "$CONTROL_CELL" = mt-exact || "$CONTROL_CELL" = system ]] || exit 64
+    [[ "$CONTROL_CELL" = profile-pid || "$CONTROL_CELL" = mt-exact || "$CONTROL_CELL" = system || "$CONTROL_CELL" = mt-system ]] || exit 64
   fi
 else
   [ $# = 2 ] || { echo 'usage: qualify-public-cli.sh P11SCOPE OUTDIR' >&2; exit 64; }
@@ -975,6 +975,7 @@ if [ "$CONTROL" = 1 ]; then
   elif [ "$CONTROL_KIND" = fifo ]; then fifo_refused
   elif [ "$CONTROL_KIND" = event ]; then inventory_event_stdout
   elif [ "$CONTROL_CELL" = system ]; then system_cell
+  elif [ "$CONTROL_CELL" = mt-system ]; then gated mt-system system "$GATED" profile --system --module "$MODULE" --duration 25 -o "$OUT/mt-system.json"
   else gated "$CONTROL_CELL" pid "$GATED" profile --pid @PID@ --duration 1 -o "$OUT/$CONTROL_CELL.json"; fi
   summary "$CONTROL_CELL"; exit $?
 fi

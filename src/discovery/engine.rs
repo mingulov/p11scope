@@ -30383,7 +30383,7 @@ impl Engine {
         }
         let context = match self.manifest_getter_context(view) {
             Ok(GetterOwner::Context(context)) => {
-                self.note_loader_context_attached(view);
+                self.note_loader_context_attached(view, LoaderContextGapSubject::ManifestGetter);
                 context
             }
             Ok(GetterOwner::Ending) => {
@@ -30526,7 +30526,7 @@ impl Engine {
                 }
             }
         };
-        self.note_loader_context_attached(view);
+        self.note_loader_context_attached(view, LoaderContextGapSubject::Export);
         let pinned = self.pinned.clone();
         let collected =
             self.collect_dynamic_export_work(*context, &modules, &pinned, session, false, &[]);
@@ -31801,7 +31801,11 @@ impl Engine {
     /// its view-owned getter owner): its transient filings have landed.
     /// Ambiguity filings are never cleared: a later collapse does not
     /// rewrite the permanent row.
-    fn note_loader_context_attached(&mut self, view: ProcessViewId) {
+    fn note_loader_context_attached(
+        &mut self,
+        view: ProcessViewId,
+        _subject: LoaderContextGapSubject,
+    ) {
         let admission = self
             .views
             .iter()

@@ -29,7 +29,7 @@ PROVIDER = "/mod/libsofthsm2.so"
 def write_obs(obs, cell, ready, edged, live_lines=None, fake=(), scan=None, gaps=None,
               losses=None, retired=(), stderr_line="pass 9 maps-matched 299",
               live_pre_lines=None, edge_states=None, members=None, callextra=(),
-              extra_paths=(), module_extra_paths=()):
+              extra_paths=(), module_extra_paths=(), departed_use=None):
     """Write a minimal synthetic observation directory for one cell.
 
     ready: READY pids; edged: pids with a provider edge; live_lines:
@@ -38,7 +38,8 @@ def write_obs(obs, cell, ready, edged, live_lines=None, fake=(), scan=None, gaps
     pids; edge_states: pid -> mapping state override (default mapped);
     members: inspect processes rows (default none); callextra: pids with
     a caller row but no edge; extra_paths: appended to the paths file;
-    module_extra_paths: appended to m0's paths (bind cell).
+    module_extra_paths: appended to m0's paths (bind cell);
+    departed_use: m0's folded aggregate (default none).
     """
     (obs / f"{cell}.nprocs").write_text("501\n", encoding="utf-8")
     (obs / f"{cell}.rc").write_text("inspect rc=0\ninventory rc=0\n", encoding="utf-8")
@@ -53,7 +54,8 @@ def write_obs(obs, cell, ready, edged, live_lines=None, fake=(), scan=None, gaps
         {"id": f"c{pid}", "pid": pid, "retired": pid in retired}
         for pid in sorted(set(edged) | set(callextra))
     ]
-    modules = [{"id": "m0", "paths": [PROVIDER, *module_extra_paths]}]
+    modules = [{"id": "m0", "paths": [PROVIDER, *module_extra_paths],
+                "departed_use": departed_use}]
     edges = [
         {"caller": f"c{pid}", "module": "m0",
          "mapping": {"state": edge_states.get(pid, "mapped"), "evidence": "maps_match",
@@ -93,6 +95,20 @@ def write_obs(obs, cell, ready, edged, live_lines=None, fake=(), scan=None, gaps
 
 def live_line(pid, comm="gated"):
     return f"pid={pid} alive=1 comm={comm} maps=1"
+
+
+def folded_use(pids, mapped=True, saturated=False, dropped=0):
+    """A departed_use aggregate folding pids (mapped or uncertain)."""
+    n = len(pids)
+    return {
+        "callers": n,
+        "edges": n,
+        "mapping": {"state": {"mapped": n if mapped else 0, "ended": 0,
+                              "uncertain": 0 if mapped else n}},
+        "identities": [{"caller": f"c{pid}", "pid": pid} for pid in pids],
+        "identities_saturated": saturated,
+        "identities_dropped": dropped,
+    }
 
 
 def run_judge(obs, cell):
@@ -439,16 +455,42 @@ class C1bLivenessJudgeTests(unittest.TestCase):
         self.assertEqual(result.record["departed"], [])
 
     def test_mapped_then_departed_counts_as_attributed(self):
-        """Death after attribution is fine: the edge proves the claim.
+        """Folded-mapped callers count: the aggregate proves the claim.
 
-        Five callers attributed (mapped edges) then dead post-observer
-        keep the cell green: missing is empty and the floor counts
-        mapped-then-departed alongside live (Devin fix2 #2, test iii).
+        Five callers attributed, then dead mid-run and folded (no live
+        rows; departed_use proves every folded edge was mapped) keep the
+        cell green: missing is empty and the floor counts them via
+        credit (Devin fix2 #2 test iii in folded form, fix3 #3).
         """
         ready = list(range(6, 306))
         dead = ready[:5]
+        edged = [pid for pid in ready if pid not in dead]
         live = [f"pid={pid} alive=0 evidence=esrch" for pid in dead]
-        live += [live_line(pid) for pid in ready[5:]]
+        live += [live_line(pid) for pid in edged]
+        pre = [live_line(pid) for pid in ready]
+        members = [{"pid": pid, "status": "maps_matched"} for pid in dead]
+        du = folded_use(dead, mapped=True)
+        with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
+            obs = Path(tmp)
+            write_obs(obs, "cap", ready, edged, live, live_pre_lines=pre,
+                      members=members, departed_use=du)
+            result = run_judge(obs, "cap")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.record["missing"], [])
+        self.assertEqual(result.record["credited"], dead)
+        self.assertTrue(check_has(result.record, "live or attributed"))
+
+    def test_mapped_edge_with_post_death_passes_narrow_window(self):
+        """Live mapped edge + post-observer death: attributed, pass.
+
+        Death after the final render (narrow window before the
+        post-probe) leaves the rows live: the mapped edge proves the
+        claim directly, no fold involved.
+        """
+        ready = list(range(6, 306))
+        victim = ready[100]
+        live = [f"pid={victim} alive=0 evidence=esrch"]
+        live += [live_line(pid) for pid in ready if pid != victim]
         pre = [live_line(pid) for pid in ready]
         with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
             obs = Path(tmp)
@@ -456,7 +498,57 @@ class C1bLivenessJudgeTests(unittest.TestCase):
             result = run_judge(obs, "cap")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(result.record["missing"], [])
-        self.assertTrue(check_has(result.record, "live or attributed"))
+
+    def test_folded_uncertain_vetoes_exclusion(self):
+        """A folded-uncertain pid is observed, never excludable (fix3 #3).
+
+        No live rows, no member row (isolating the departed kind): the
+        folded identity alone vetoes, and the uncertain aggregate
+        denies credit. Dead in both probes yet still missing.
+        """
+        ready = list(range(6, 306))
+        victim = ready[100]
+        edged = [pid for pid in ready if pid != victim]
+        dead = f"pid={victim} alive=0 evidence=esrch"
+        live = [dead] + [live_line(pid) for pid in edged]
+        pre = [dead] + [live_line(pid) for pid in edged]
+        du = folded_use([victim], mapped=False)
+        with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
+            obs = Path(tmp)
+            write_obs(obs, "cap", ready, edged, live, live_pre_lines=pre,
+                      departed_use=du)
+            result = run_judge(obs, "cap")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(result.record["missing"], [victim])
+        self.assertEqual(result.record["departed"], [])
+        self.assertEqual(result.record["credited"], [])
+        observed = {o["pid"]: o["kinds"] for o in result.record["observed"]}
+        self.assertEqual(observed.get(victim), ["departed"])
+
+    def test_saturated_fold_disables_exclusions(self):
+        """Dropped folded identities veto everything (fix3 #3).
+
+        identities_dropped > 0 means identities[] is incomplete: a
+        dead-both-absent pid might be a dropped folded caller, so no
+        exclusion is sound. Strict + loud.
+        """
+        ready = list(range(6, 306))
+        victim = ready[100]
+        edged = [pid for pid in ready if pid != victim]
+        dead = f"pid={victim} alive=0 evidence=esrch"
+        live = [dead] + [live_line(pid) for pid in edged]
+        pre = [dead] + [live_line(pid) for pid in edged]
+        du = folded_use([9999], mapped=True, dropped=1)
+        with tempfile.TemporaryDirectory(prefix="p11scope c1b live ") as tmp:
+            obs = Path(tmp)
+            write_obs(obs, "cap", ready, edged, live, live_pre_lines=pre,
+                      departed_use=du)
+            result = run_judge(obs, "cap")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(result.record["missing"], [victim])
+        self.assertEqual(result.record["departed"], [])
+        self.assertTrue(result.record["veto_saturated"])
+        self.assertIn("exclusions disabled", result.stdout)
 
     def test_read_error_never_excludes(self):
         """A failed maps read is strictness, never a departure (hy4f F5).

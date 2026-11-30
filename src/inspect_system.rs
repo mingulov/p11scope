@@ -9857,6 +9857,65 @@ int main(int argc, char **argv) {
             );
         }
 
+        /// The capped-loss count is unique pids, not the per-category
+        /// sum: one pid carrying two loss categories counts once (hy4f
+        /// F1). A sum-based count turns the exact assertion RED.
+        #[test]
+        fn lost_count_is_unique_pids_not_categories() {
+            let mut collection = over_cap(&[]);
+            let bound = bind_collection(&mut collection);
+            let mut attribution = crate::discovery::sweep_attribution::SweepAttribution::default();
+            attribution.losses.insert(
+                crate::discovery::sweep_attribution::AttributionLoss::OverlayKernelUnavailable,
+                1,
+            );
+            attribution.losses.insert(
+                crate::discovery::sweep_attribution::AttributionLoss::MapFilesUnavailable,
+                1,
+            );
+            attribution.member_losses.insert(
+                254,
+                (
+                    crate::discovery::sweep_attribution::AttributionLoss::OverlayKernelUnavailable,
+                    "the range needs the kernel proof".into(),
+                ),
+            );
+            let attributed = Attributed {
+                attribution,
+                refused: Vec::new(),
+                changed: Vec::new(),
+            };
+            let catalog = assemble(
+                collection,
+                bound,
+                Some(attributed),
+                AdmissionPolicy::detailed(),
+                crate::plan::AdmissionScope::Shared,
+            );
+            let capped: Vec<_> = catalog
+                .skipped
+                .iter()
+                .filter(|gap| gap.subject == "discovery capped")
+                .collect();
+            assert_eq!(capped.len(), 1, "{:?}", catalog.skipped);
+            let summary: String = capped[0]
+                .reason
+                .split(';')
+                .map(str::trim)
+                .find(|segment| segment.contains("were not attributed"))
+                .unwrap_or_default()
+                .into();
+            assert!(
+                summary.starts_with("1 processes were not attributed ("),
+                "one pid counted once: {summary:?}",
+            );
+            assert!(
+                summary.contains("overlay_kernel_unavailable")
+                    && summary.contains("map_files_unavailable"),
+                "both categories named: {summary:?}",
+            );
+        }
+
         /// Scripted shard IO over the sweep snapshots: every pid's
         /// confirmation re-read shows the same mappings, and every
         /// map_files read answers the fixture identity.

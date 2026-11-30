@@ -105898,7 +105898,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const SPLIT_GUARDS: [(&str, usize, &str, usize, &[&str]); 5] = [
         (
             "src/discovery/engine_tests.rs",
-            23530,
+            23541,
             "child: Some(child),",
             12,
             &[],

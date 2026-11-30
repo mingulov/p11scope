@@ -69,6 +69,7 @@ root = pathlib.Path(gate).parent
 barrier = os.environ.get('MT_FORK_BARRIER')
 nkids = 3 if os.environ.get('CONTROL_FORK_THREE') == '1' else 4
 zombie = os.environ.get('CONTROL_FORK_ZOMBIE') == '1'
+foreign = os.environ.get('CONTROL_FORK_FOREIGN') == '1'
 names = ['C_GenerateRandom','C_DigestInit','C_DigestUpdate','C_DigestFinal',
  'C_FindObjectsInit','C_FindObjects','C_FindObjectsFinal','C_GetSessionInfo']
 dev, ino = mapped_identity(module)
@@ -89,7 +90,10 @@ for n in range(nkids):
   os.close(fd)
   os._exit(0)
  kids.append(pid)
- print('CHILD pid=%d' % pid, flush=True)
+ if foreign and n == 0:
+  print('CHILD pid=%d' % os.getppid(), flush=True)
+ else:
+  print('CHILD pid=%d' % pid, flush=True)
 pfd = os.open(barrier, os.O_RDONLY) if barrier else None
 print('READY pid=%d' % os.getpid(), flush=True)
 while not pathlib.Path(gate).exists(): time.sleep(.02)
@@ -380,9 +384,10 @@ class BarrierControlTests(unittest.TestCase):
                     except (ProcessLookupError, ValueError):
                         pass
 
-    def kill_recorded_tree(self):
+    def kill_recorded_tree(self, *, exclude=()):
         # Reap stragglers the harness did not own: recorded fixture,
-        # observer and workload-child pids.
+        # observer and workload-child pids. Callers exclude pids that
+        # are alive by design (a foreign CHILD record).
         for name in ("fixture.pid", "observer.pid"):
             path = self.out / name
             if path.exists():
@@ -395,7 +400,13 @@ class BarrierControlTests(unittest.TestCase):
             for line in wl_path.read_text().splitlines():
                 if line.startswith("CHILD pid="):
                     try:
-                        os.kill(int(line.split("=")[1]), 9)
+                        pid = int(line.split("=")[1])
+                    except ValueError:
+                        continue
+                    if pid in exclude:
+                        continue
+                    try:
+                        os.kill(pid, 9)
                     except (ProcessLookupError, ValueError):
                         pass
 
@@ -478,6 +489,30 @@ class BarrierControlTests(unittest.TestCase):
                 proc.kill()
                 proc.communicate(timeout=10)
             self.kill_recorded_tree()
+
+    def test_foreign_child_record_is_typed_refusal(self):
+        # The gate must tie typed records to the workload root: the
+        # first CHILD record names the live harness pid (not a
+        # worker) while all four real workers stay alive, and the
+        # ppid check must refuse loudly. Dropping the ppid clause
+        # lets this run go green.
+        env = dict(self.env, CONTROL_FORK_FOREIGN="1")
+        proc = subprocess.Popen(
+            self.control_argv(), env=env, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            stdout, stderr = proc.communicate(timeout=90)
+            self.assertNotEqual(proc.returncode, 0, stdout + stderr)
+            rows = [json.loads(line) for line in
+                    (self.out / "results.jsonl").read_text().splitlines()]
+            self.assertEqual(len(rows), 1, rows)
+            self.assertFalse(rows[0]["pass"], rows)
+            self.assertEqual(rows[0]["detail"], "workload children died before release", rows)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=10)
+            self.kill_recorded_tree(exclude={proc.pid})
 
     def test_holder_row_consumes_no_ambient_allowance(self):
         # The oracle side of the interaction: a holder-shaped row

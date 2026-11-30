@@ -3132,9 +3132,18 @@ def exact_counter_function_timing(document):
                 "counter mode disagrees with function percentile availability")
         require(u64(timing["total"]) and u64(timing["max"]),
                 "counter timing totals must be measured u64 values")
-        for field in ("p50", "p95", "p99"):
-            require(timing[field] is None or mode == "latency" and u64(timing[field]),
-                    "counter function percentile disagrees with measurement capability")
+        calls = row.get("calls")
+        require(u64(calls), f"counter function call count is not u64: {row!r}")
+        if mode == "latency" and calls:
+            percentiles = [timing[field] for field in ("p50", "p95", "p99")]
+            require(all(u64(value) for value in percentiles),
+                    "a called latency function must publish its percentiles")
+            require(percentiles == sorted(percentiles) and percentiles[-1] <= timing["max"],
+                    "counter function percentiles are unordered or exceed max")
+        else:
+            for field in ("p50", "p95", "p99"):
+                require(timing[field] is None,
+                        "counter function percentile disagrees with measurement capability")
 
 
 def selection_tuple_key(tuple_):
@@ -5721,6 +5730,7 @@ def validate_proxy_capacity_fallback(document, module_path=None):
     called_soft = 0
     called_proxy = 0
     soft_names = set()
+    seen_targets = set()
     for item in functions:
         if item["module"] == soft_id:
             require(
@@ -5730,6 +5740,12 @@ def validate_proxy_capacity_fallback(document, module_path=None):
             soft_names.add(item["names"][0])
         else:
             require(item["names"] == ["unknown"], f"heuristic proxy function must be unnamed: {item}")
+        # One slot per {object, offset}: proxy rows are all ["unknown"], so
+        # only cross-row target uniqueness keeps a doubled slot from masking
+        # a dropped one (targets are well-formed per exact_capture_modules).
+        target = json.dumps(item["target"], sort_keys=True, separators=(",", ":"))
+        require(target not in seen_targets, f"duplicate proxy function target: {item}")
+        seen_targets.add(target)
         require(item["aliased"] is False, item)
         require(item["module_ambiguous"] is False, item)
         require(item["module"] in (soft_id, proxy_id), item)
@@ -5860,7 +5876,8 @@ def validate_clean_metrics(
                 require(table["exports_agreeing"] is None, f"manifest table compared: {table}")
                 continue
             require(
-                table["exports_agreeing"] == 68 and table["linkage"] != "heuristic",
+                table["exports_agreeing"] == table["entries"] == 68
+                and table["linkage"] != "heuristic",
                 f"SoftHSM2 scan table is not export-corroborated: {table}",
             )
 

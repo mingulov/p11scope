@@ -1363,6 +1363,29 @@ def validate_ia32_reader(elf, inventory=False, *, journal=False):
     if (not symbol[5] or symbol[4] % 8 or symbol[5] % 8
             or symbol[4] + symbol[5] > len(elf.sections[".text"][1])):
         raise RuntimeError("ia32 reader has invalid/empty body")
+    bodies, edges, _ = bpf_call_graph(elf)
+    root = (symbol[3], symbol[4])
+    seen, pending = set(), [root]
+    while pending:
+        key = pending.pop()
+        if key in seen:
+            continue
+        seen.add(key)
+        pending.extend(edges.get(key, ()))
+    raw_sections = {elf.indices[label]: raw for label, (_, raw) in elf.sections.items()}
+    total_reads = 0
+    for key in seen:
+        code = checked_slice(raw_sections.get(key[0], b""), key[1], bodies[key][5],
+                             "ia32 reader call closure")
+        for pos in range(0, len(code), 8):
+            op, reg, _, imm = struct.unpack_from("<BBhi", code, pos)
+            if (op, reg, imm) == (0x85, 0, 112):
+                total_reads += 1
+    if total_reads != 1:
+        raise RuntimeError(
+            f"ia32 reader requires exactly one user read, saw {total_reads} "
+            "across its call closure"
+        )
     if ".BTF" not in elf.sections or ".BTF.ext" not in elf.sections:
         raise RuntimeError("ia32 reader requires BTF and BTF.ext")
     btf = Btf(elf.sections[".BTF"][1])

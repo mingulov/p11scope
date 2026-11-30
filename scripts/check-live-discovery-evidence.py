@@ -178,6 +178,14 @@ LANES = {
 LOAD_KINDS = ("initial_set", "dlopen")
 TABLE_KINDS = ("exported", "hidden")
 PAUSE_POLICIES = ("never", "auto", "always")
+# The lane a campaign row of each load kind comes from: dlopen rows run
+# the late-dlopen fixture, initial_set rows the initial-set fixture. The
+# row key carries load kind, so this binding (not the key) is what keeps
+# a row from wearing another lane's label, including a no-marker lane.
+ROW_LANE_BY_LOAD_KIND = {
+    "dlopen": "late-dlopen-provider",
+    "initial_set": "initial-set-provider",
+}
 CHILDREN_PER_ROW = 20
 FALLBACK_PER_KERNEL = 20
 FALLBACK_REASONS = ("hook_absent", "hook_unresolved", "hook_unsafe")
@@ -1254,22 +1262,13 @@ def bind_manifest(manifest, root):
         )
 
     kernels = manifest.get("kernels", [])
-    names = [kernel.get("name") for kernel in kernels]
     check(
         [
-            (len(kernels) == 3, "the campaign is frozen against exactly three kernels"),
-            (len(set(names)) == 3, "the three frozen kernels do not have distinct names"),
             (
-                all(kernel.get("release_prefix") for kernel in kernels),
-                "a frozen kernel has no release prefix",
-            ),
-            (
-                len({kernel.get("release_prefix") for kernel in kernels}) == 3,
-                "the three frozen kernels do not have distinct release prefixes",
-            ),
-            (
-                all(get(kernel, "base", "source") for kernel in kernels),
-                "a frozen kernel has no base identity",
+                [(kernel.get("name"), kernel.get("release_prefix"),
+                  get(kernel, "base", "source")) for kernel in kernels]
+                == [(name, prefix, source) for name, prefix, source in FROZEN_KERNELS],
+                f"the frozen kernel set differs: {[kernel.get('name') for kernel in kernels]}",
             ),
         ]
     )
@@ -1327,16 +1326,17 @@ def bind_manifest(manifest, root):
     )
     check(
         [
-            (bool(manifest.get("caps")), "frozen capability set is missing"),
             (
-                isinstance(get(manifest, "deadlines", "attempt_seconds"), int)
-                and isinstance(get(manifest, "deadlines", "campaign_seconds"), int),
-                "frozen deadlines are missing",
+                manifest.get("caps") == list(FROZEN_CAPS),
+                f"frozen capability set differs: {manifest.get('caps')!r}",
             ),
             (
-                get(manifest, "topology", "cold_boot") is not None
-                and get(manifest, "topology", "containers") is not None,
-                "frozen cold-boot/container topology is missing",
+                manifest.get("deadlines") == dict(FROZEN_DEADLINES),
+                f"frozen deadlines differ: {manifest.get('deadlines')!r}",
+            ),
+            (
+                manifest.get("topology") == dict(FROZEN_TOPOLOGY),
+                f"frozen cold-boot/container topology differs: {manifest.get('topology')!r}",
             ),
         ]
     )
@@ -1571,6 +1571,10 @@ def validate_row(row, manifest, label):
             ),
             (row.get("lane") in manifest["lanes"], f"{label}: row lane is not a frozen lane"),
             (row.get("load_kind") in LOAD_KINDS, f"{label}: row load kind is not frozen"),
+            (
+                row.get("lane") == ROW_LANE_BY_LOAD_KIND.get(row.get("load_kind")),
+                f"{label}: row lane {row.get('lane')!r} is not the {row.get('load_kind')!r} lane",
+            ),
             (row.get("tables") in TABLE_KINDS, f"{label}: row table kind is not frozen"),
             (row.get("pause") in PAUSE_POLICIES, f"{label}: row pause policy is not frozen"),
             (

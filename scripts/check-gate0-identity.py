@@ -82,7 +82,13 @@ INFORMATIONAL_SECTIONS = (".BTF.ext", ".debug_info", ".debug_line")
 
 
 def section_bytes(path: Path, section: str) -> bytes | None:
-    """Raw bytes of one ELF section, or None when the section is absent."""
+    """Raw bytes of one ELF section, or None when absent or undumpable.
+
+    NOBITS sections have no contents to dump (None by design); a dump
+    failure on any other listed section is a tool failure the caller
+    must raise, never a silent skip (compare_object tells them apart
+    via the readelf headers).
+    """
     objcopy = shutil.which("llvm-objcopy")
     if objcopy is None:
         raise RuntimeError("llvm-objcopy not on PATH")
@@ -276,6 +282,8 @@ def compare_object(base_obj: Path, cand_obj: Path) -> list[str]:
     programs = sorted(
         set(program_sections(base_obj)) | set(program_sections(cand_obj))
     )
+    base_headers = readelf_section_headers(base_obj)
+    cand_headers = readelf_section_headers(cand_obj)
     sections: list[str] = []
     for section in list(REQUIRED_SECTIONS) + programs + relocs:
         if section not in sections:
@@ -284,6 +292,15 @@ def compare_object(base_obj: Path, cand_obj: Path) -> list[str]:
         base_bytes = section_bytes(base_obj, section)
         cand_bytes = section_bytes(cand_obj, section)
         if base_bytes is None and cand_bytes is None:
+            listed = [
+                headers[section][0]
+                for headers in (base_headers, cand_headers)
+                if section in headers
+            ]
+            if any(kind != "NOBITS" for kind in listed):
+                raise RuntimeError(
+                    f"{section} listed by readelf but llvm-objcopy could not dump it"
+                )
             continue
         if base_bytes is None or cand_bytes is None:
             problems.append(f"{section} present on one side only")
@@ -292,8 +309,6 @@ def compare_object(base_obj: Path, cand_obj: Path) -> list[str]:
                 f"{section} differs "
                 f"({digest(base_bytes)[:12]} vs {digest(cand_bytes)[:12]})"
             )
-    base_headers = readelf_section_headers(base_obj)
-    cand_headers = readelf_section_headers(cand_obj)
     allocated: set[str] = set()
     for name, (_, flags, _) in list(base_headers.items()) + list(cand_headers.items()):
         if "A" in flags and not name.startswith(".debug") and name != ".BTF.ext":

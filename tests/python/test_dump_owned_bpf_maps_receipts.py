@@ -7,6 +7,10 @@
 `chown(path)` after close lets a rename+symlink swap redirect ownership
 to a victim file; the fix mirrors `write_receipt`: fchown the open fd
 before any byte is written, with symlink refusal and O_NOFOLLOW.
+
+The regression tests are hermetic: root is mocked, so they execute in
+the default unprivileged gate. A separate root-gated integration test
+proves the mocked path confers real ownership where root exists.
 """
 import importlib.util
 import os
@@ -51,43 +55,49 @@ class BinaryReceiptTests(unittest.TestCase):
         self.assertTrue(link.is_symlink(), "refusal must not consume the link")
         self.assertEqual(victim.read_bytes(), b"victim")
 
-    @unittest.skipUnless(NEEDS_ROOT, "receipt ownership needs root")
-    def test_swap_in_chown_window_never_takes_the_victim(self):
-        victim = self.work / "victim.bin"
-        victim.write_bytes(b"victim")
+    def test_ownership_rides_the_open_fd_never_chown_path(self):
         path = self.work / "mapdump_x.bin"
-        real_chown = os.chown
+        fchowns = []
 
-        def swap_then_chown(target, uid, gid, **kw):
-            # The attacker's swap lands exactly in the close..chown
-            # window: rename the receipt away, symlink the path at the
-            # victim, then let the real chown run.
-            os.rename(target, self.work / "stashed.bin")
-            os.symlink(victim, target)
-            return real_chown(target, uid, gid, **kw)
+        def record_fchown(fd, uid, gid):
+            # The fd must still be open: ownership rides the live
+            # descriptor, never a path lookup after close.
+            os.fstat(fd)
+            fchowns.append((fd, uid, gid))
 
         env = {"SUDO_UID": "65534", "SUDO_GID": "65534"}
         with mock.patch.dict(os.environ, env, clear=False):
-            with mock.patch.object(os, "chown",
-                                   side_effect=swap_then_chown) as chown:
-                self.dumper.write_binary_receipt(path, b"receipt-bytes")
-        self.assertEqual(os.lstat(victim).st_uid, 0,
-                         "victim ownership changed through the swap window")
+            with mock.patch.object(os, "getuid", return_value=0):
+                with mock.patch.object(os, "fchown",
+                                       side_effect=record_fchown):
+                    with mock.patch.object(os, "chown") as chown:
+                        self.dumper.write_binary_receipt(
+                            path, b"receipt-bytes")
         self.assertEqual(chown.call_count, 0,
                          "ownership must ride the fd, never chown(path)")
+        self.assertEqual(len(fchowns), 1, fchowns)
+        _fd, uid, gid = fchowns[0]
+        self.assertEqual((uid, gid), (65534, 65534))
         self.assertEqual(path.read_bytes(), b"receipt-bytes")
-        self.assertEqual(os.lstat(path).st_uid, 65534)
         self.assertEqual(stat.S_IMODE(os.lstat(path).st_mode), 0o600)
 
-    @unittest.skipUnless(NEEDS_ROOT, "receipt ownership needs root")
     def test_existing_receipt_is_never_overwritten(self):
         path = self.work / "mapdump_x.bin"
         path.write_bytes(b"first")
+        with self.assertRaises(FileExistsError):
+            self.dumper.write_binary_receipt(path, b"second")
+        self.assertEqual(path.read_bytes(), b"first")
+
+    @unittest.skipUnless(NEEDS_ROOT, "ownership integration needs root")
+    def test_root_receipt_is_owned_by_the_invoking_user(self):
+        path = self.work / "mapdump_x.bin"
         env = {"SUDO_UID": "65534", "SUDO_GID": "65534"}
         with mock.patch.dict(os.environ, env, clear=False):
-            with self.assertRaises(FileExistsError):
-                self.dumper.write_binary_receipt(path, b"second")
-        self.assertEqual(path.read_bytes(), b"first")
+            self.dumper.write_binary_receipt(path, b"receipt-bytes")
+        self.assertEqual(os.lstat(path).st_uid, 65534)
+        self.assertEqual(os.lstat(path).st_gid, 65534)
+        self.assertEqual(path.read_bytes(), b"receipt-bytes")
+        self.assertEqual(stat.S_IMODE(os.lstat(path).st_mode), 0o600)
 
 
 if __name__ == "__main__":

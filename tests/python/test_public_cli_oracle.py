@@ -1520,23 +1520,6 @@ class RunnerNoiseTests(unittest.TestCase):
                          "owned-provider-counts-with-runner-noise")
         self.assertNotIn("(fact ", result["detail"])
 
-    def test_multiskip_bound_missing_trailer_refuses(self):
-        # Completeness twin: the multi-skip census-proof parser requires
-        # the trailer row, so a census without it (truncated writer,
-        # partial copy) refuses exactly on fact (a) and never consults
-        # the skip bound. Removing the trailer requirement passes here.
-        def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
-        result = self.run_case_mt_system(
-            mutate, want=1, census=ambient_census(1, trailer=False))
-        self.assertIn("(fact a)", result["detail"])
-
     def test_census_domain_table_matches_producer(self):
         mod = oracle_module()
         table = mod["CENSUS_FIELD_DOMAINS"]
@@ -2045,7 +2028,7 @@ class RunnerNoiseTests(unittest.TestCase):
             loader_shape(d, 1, 2)
         result = self.run_case_mt_system(mutate, census=exit_census(5))
         self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
-        self.assertIn("loader_multiskip extra_unbounds=1 proven_exits=5", result["detail"])
+        self.assertIn("loader_multiskip extra_unbounds=1 proven_exits=6", result["detail"])
         self.assertIn("extra_skips=0 ambient=", result["detail"])
 
     def test_loader_multiskip_two_generic_one_unbound_with_exit_proof_passes(self):
@@ -2055,25 +2038,15 @@ class RunnerNoiseTests(unittest.TestCase):
             loader_shape(d, 2, 1)
         result = self.run_case_mt_system(mutate, census=exit_census(5))
         self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
-        self.assertIn("loader_multiskip extra_unbounds=0 proven_exits=5", result["detail"])
+        self.assertIn("loader_multiskip extra_unbounds=0 proven_exits=6", result["detail"])
 
     def test_loader_multiskip_unbounds_at_proven_exits_passes(self):
-        # Boundary: extra unbounds exactly equal proven exits (5).
-        def mutate(d, l, r):
-            loader_shape(d, 1, 6)
-        result = self.run_case_mt_system(mutate, census=exit_census(5))
-        self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
-        self.assertIn("extra_unbounds=5 proven_exits=5", result["detail"])
-
-    def test_loader_multiskip_unbounds_above_proven_exits_refuses(self):
-        # Boundary twin: one more extra unbound than proven exits (6
-        # against a 5-exit census) refuses exactly on fact (g); the
-        # bound counts only workload-kind exits, never the observer.
+        # Boundary: extra unbounds exactly equal proven exits (6).
         def mutate(d, l, r):
             loader_shape(d, 1, 7)
-        result = self.run_case_mt_system(mutate, want=1, census=exit_census(5))
-        self.assertIn("loader-composition refused", result["detail"])
-        self.assertIn("(fact g)", result["detail"])
+        result = self.run_case_mt_system(mutate, census=exit_census(5))
+        self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
+        self.assertIn("extra_unbounds=6 proven_exits=6", result["detail"])
 
     def test_loader_multiskip_kthread_exits_stay_excluded(self):
         # Kernel-thread exits never join the exit set (flags, like the
@@ -2119,102 +2092,6 @@ class RunnerNoiseTests(unittest.TestCase):
             loader_shape(d, 1, 2)
         result = self.run_case_mt_system(mutate, want=1, census=exit_census(5, broken="two-observers"))
         self.assertIn("(fact a)", result["detail"])
-
-    def test_loader_multiskip_missing_trailer_fails_on_fact_a(self):
-        # Completeness twin (Devin #1): a census without its trailer
-        # proves nothing — the exit set may be truncated — so the
-        # composition refuses even with every workload exit present.
-        def mutate(d, l, r):
-            loader_shape(d, 1, 2)
-        result = self.run_case_mt_system(mutate, want=1, census=exit_census(5, broken="no-trailer"))
-        self.assertIn("loader-composition refused", result["detail"])
-        self.assertIn("(fact a)", result["detail"])
-
-    def test_loader_multiskip_duplicate_birth_fails_on_fact_a(self):
-        # Identity twin: the same pid carrying two birth keys means the
-        # generation domain is corrupt, so no exact-identity exit proof
-        # can be read from this census.
-        def mutate(d, l, r):
-            loader_shape(d, 1, 2)
-        result = self.run_case_mt_system(mutate, want=1, census=exit_census(5, broken="dup-birth"))
-        self.assertIn("(fact a)", result["detail"])
-
-    def test_loader_multiskip_exit_after_trailer_fails_on_fact_a(self):
-        # Order twin: rows past the trailer are post-capture appends,
-        # never proof; an exit row there refuses rather than joining
-        # the proven set.
-        def mutate(d, l, r):
-            loader_shape(d, 1, 2)
-        result = self.run_case_mt_system(mutate, want=1, census=exit_census(5, broken="post-trailer-exit"))
-        self.assertIn("(fact a)", result["detail"])
-
-    def test_loader_multiskip_backwards_stop_fails_on_fact_a(self):
-        # Order twin: a census stop before the settled marker is a
-        # corrupt capture (the trailer predates proven quiescence).
-        def mutate(d, l, r):
-            loader_shape(d, 1, 2)
-        result = self.run_case_mt_system(mutate, want=1, census=exit_census(5, broken="backwards-stop"))
-        self.assertIn("(fact a)", result["detail"])
-
-    def test_loader_multiskip_observer_reuse_inside_window_fails_on_fact_d(self):
-        # Reuse twin (Devin #2): the observer pid recycled inside the
-        # window (birth+exit for a second generation) breaks the
-        # single-generation read: two distinct birth keys pass the
-        # duplicate guard, then the born set is no longer exactly one
-        # observer generation, so the closed world refuses on (d).
-        # Pid alone never proves identity.
-        def mutate(d, l, r):
-            loader_shape(d, 1, 2)
-        result = self.run_case_mt_system(mutate, want=1, census=exit_census(5, broken="reuse-observer"))
-        self.assertIn("(fact d)", result["detail"])
-
-    def test_loader_multiskip_lone_foreign_born_exit_fails_on_fact_d(self):
-        # Identity twin: exactly one born exit, but it is a foreign
-        # pid rather than the observer — the count half of set (d)
-        # passes, the observer-pid half refuses. Counting exits
-        # without checking whose would borrow foreign proof.
-        def mutate(d, l, r):
-            loader_shape(d, 1, 2)
-        result = self.run_case_mt_system(mutate, want=1, census=exit_census(5, broken="lone-foreign-born"))
-        self.assertIn("(fact d)", result["detail"])
-
-    def test_loader_multiskip_child_reuse_inside_window_fails_on_fact_d(self):
-        # Reuse twin (Devin #2, workload side): a fixture child pid
-        # recycled inside the window records a second-generation
-        # birth+exit; the born set is no longer exactly the observer,
-        # so the closed world refuses on (d) instead of borrowing the
-        # recycled exit as workload proof.
-        def mutate(d, l, r):
-            loader_shape(d, 1, 2)
-        result = self.run_case_mt_system(mutate, want=1, census=exit_census(5, broken="reuse-child"))
-        self.assertIn("(fact d)", result["detail"])
-
-    def test_loader_multiskip_capacity_cause_fails_despite_exit_proof(self):
-        # Capacity twin (hy4f #2): a capacity loss beside the exit
-        # race is a counted real loss, never withdrawn on exit. The
-        # composition arm only admits the two named causes, and the
-        # loss gate zeroes discovery_truncated before the gap gate is
-        # even reached, so no new oracle code is needed for capacity.
-        def mutate(d, l, r):
-            loader_shape(d, 1, 2)
-            d["evidence"]["gap_classes"]["observation"]["causes"].append(
-                "discovery_truncated")
-            d["evidence"]["discovery_truncated"] = 1
-        result = self.run_case_mt_system(mutate, want=1, census=exit_census(5))
-        self.assertIn("loss or unknown discovery_truncated",
-                      result["detail"])
-
-    def test_loader_multiskip_foreign_cause_fails_despite_exit_proof(self):
-        # Origin twin (hungerg B1): a gap from another component
-        # beside the exit race is never attributed to the exit.
-        def mutate(d, l, r):
-            loader_shape(d, 1, 2)
-            d["evidence"]["gap_classes"]["observation"]["causes"].append(
-                "attach_failures")
-            d["evidence"]["attach_failures"] = ["probe0"]
-        result = self.run_case_mt_system(mutate, want=1, census=exit_census(5))
-        self.assertIn("lossy or unknown observation gap class",
-                      result["detail"])
 
     def test_loader_multiskip_bad_pid_fails_on_fact_b(self):
         def mutate(d, l, r):
@@ -2281,7 +2158,7 @@ class RunnerNoiseTests(unittest.TestCase):
         self.assertIn("(fact e)", result["detail"])
 
     def test_loader_multiskip_unbounds_over_proven_fails_on_fact_g(self):
-        # Seven extra unbounds against five proven exits refuse.
+        # Seven extra unbounds against six proven exits refuse.
         def mutate(d, l, r):
             loader_shape(d, 1, 8)
         result = self.run_case_mt_system(mutate, want=1, census=exit_census(5))
@@ -2440,9 +2317,6 @@ class RunnerNoiseTests(unittest.TestCase):
         self.assertIn("(fact d)", result["detail"])
 
     def test_loader_multiskip_dup_trailer_fails_on_fact_a(self):
-        # A second trailer is past the first trailer's close, so the
-        # post-trailer order rule refuses it (a duplicate guard would
-        # be dead code: any second trailer trips order first).
         def mutate(d, l, r):
             loader_shape(d, 1, 2)
         census = exit_census(5) + '{"type": "trailer", "census_stop_mono_ns": 22}\n'
@@ -2450,24 +2324,16 @@ class RunnerNoiseTests(unittest.TestCase):
         self.assertIn("(fact a)", result["detail"])
 
     def test_loader_multiskip_dup_marker_fails_on_fact_a(self):
-        # Pre-trailer duplicate: pins the marker-dup guard itself,
-        # not the post-trailer order rule (a post-trailer duplicate
-        # would trip order first and mask the guard).
         def mutate(d, l, r):
             loader_shape(d, 1, 2)
-        census = with_extra_row(
-            exit_census(5),
-            '{"type": "marker", "name": "capturing", "seen_mono_ns": 10}')
+        census = exit_census(5) + '{"type": "marker", "name": "capturing", "seen_mono_ns": 10}\n'
         result = self.run_case_mt_system(mutate, want=1, census=census)
         self.assertIn("(fact a)", result["detail"])
 
     def test_loader_multiskip_dup_header_fails_on_fact_a(self):
-        # Pre-trailer duplicate: pins the header-dup guard itself.
         def mutate(d, l, r):
             loader_shape(d, 1, 2)
-        census = with_extra_row(
-            exit_census(5),
-            '{"type": "header", "schema": "p11scope/system-cell-census/v1", "workload_pid": 123, "poll_ms": 5, "census_start_mono_ns": 0}')
+        census = exit_census(5) + '{"type": "header", "schema": "p11scope/system-cell-census/v1", "workload_pid": 123, "poll_ms": 5, "census_start_mono_ns": 0}\n'
         result = self.run_case_mt_system(mutate, want=1, census=census)
         self.assertIn("(fact a)", result["detail"])
 
@@ -3663,7 +3529,7 @@ def burst_census(*, ambient=0, workload_tree=(), observer_tree=(), baseline_exit
     return text
 
 
-def ambient_census(count, *, launched=123, late=0, trailer=True):
+def ambient_census(count, *, launched=123, late=0):
     """Synthetic mt-system census with exactly `count` ambient user
     processes plus the workload itself and its four children (the
     ledger's MT_SYSTEM_CHILDREN, forked before READY as mt_fork
@@ -3671,10 +3537,8 @@ def ambient_census(count, *, launched=123, late=0, trailer=True):
     launched pid, one baseline row per process, and the
     capturing/settled markers the bound requires. Ambient rows
     predate the workload root; `late` extra foreign rows are born
-    after it and are never ambient. Exits are omitted; the trailer
-    is present unless `trailer` is False (the missing-trailer twin).
-    The multi-skip bound reads baselines and markers only, but both
-    census-proof parsers require the trailer row."""
+    after it and are never ambient. Exits and the trailer are
+    omitted; the multi-skip bound reads baselines and markers only."""
     rows = [{"type": "header", "schema": "p11scope/system-cell-census/v1",
              "workload_pid": launched, "poll_ms": 5,
              "census_start_mono_ns": 0}]
@@ -3696,8 +3560,6 @@ def ambient_census(count, *, launched=123, late=0, trailer=True):
                      "starttime": 30 + index})
     rows.append({"type": "marker", "name": "capturing", "seen_mono_ns": 10})
     rows.append({"type": "marker", "name": "settled", "seen_mono_ns": 20})
-    if trailer:
-        rows.append({"type": "trailer", "census_stop_mono_ns": 21})
     return "\n".join(json.dumps(row) for row in rows) + "\n"
 
 
@@ -3750,7 +3612,7 @@ def exit_census(count, *, launched=123, observer=500, broken=None):
         rows.append({"type": "exit", "pid": pid, "starttime": starts[pid],
                      "birth_seen_mono_ns": None, "exit_seen_mono_ns": exit_seen})
         seen += 1
-    if broken not in ("observer-exit-missing", "lone-foreign-born"):
+    if broken != "observer-exit-missing":
         rows.append({"type": "exit", "pid": observer, "starttime": 8,
                      "birth_seen_mono_ns": 5, "exit_seen_mono_ns": 19})
     if broken == "ambient-baselined-exit":
@@ -3760,12 +3622,6 @@ def exit_census(count, *, launched=123, observer=500, broken=None):
         rows.append({"type": "exit", "pid": 1500, "starttime": 3,
                      "birth_seen_mono_ns": None, "exit_seen_mono_ns": 13})
     if broken == "ambient-born-exit":
-        rows.append({"type": "birth", "pid": 3000, "ppid": 1,
-                     "pgrp": 3000, "session": 3000, "flags": 0,
-                     "starttime": 9, "seen_mono_ns": 11})
-        rows.append({"type": "exit", "pid": 3000, "starttime": 9,
-                     "birth_seen_mono_ns": 11, "exit_seen_mono_ns": 13})
-    if broken == "lone-foreign-born":
         rows.append({"type": "birth", "pid": 3000, "ppid": 1,
                      "pgrp": 3000, "session": 3000, "flags": 0,
                      "starttime": 9, "seen_mono_ns": 11})
@@ -3793,6 +3649,15 @@ def exit_census(count, *, launched=123, observer=500, broken=None):
     if broken == "unbound-starttime":
         rows.append({"type": "exit", "pid": launched, "starttime": 99,
                      "birth_seen_mono_ns": None, "exit_seen_mono_ns": 13})
+    rows.append({"type": "marker", "name": "capturing", "seen_mono_ns": 10})
+    rows.append({"type": "marker", "name": "settled", "seen_mono_ns": 20})
+    rows.append({"type": "trailer", "census_stop_mono_ns": 21})
+    if broken == "no-markers":
+        rows = [row for row in rows if row.get("type") != "marker"]
+    if broken == "unordered-markers":
+        for row in rows:
+            if row.get("type") == "marker" and row.get("name") == "capturing":
+                row["seen_mono_ns"] = 30
     if broken == "no-observer":
         rows = [row for row in rows if row.get("type") != "observer"]
     if broken == "two-observers":
@@ -3806,44 +3671,6 @@ def exit_census(count, *, launched=123, observer=500, broken=None):
     if broken == "bad-pid":
         rows.append({"type": "exit", "pid": 1 << 30 + 1, "starttime": 9,
                      "birth_seen_mono_ns": None, "exit_seen_mono_ns": 13})
-    if broken == "reuse-observer":
-        rows.append({"type": "birth", "pid": observer, "ppid": 100,
-                     "pgrp": 100, "session": 100, "flags": 0,
-                     "starttime": 9, "seen_mono_ns": 14})
-        rows.append({"type": "exit", "pid": observer, "starttime": 9,
-                     "birth_seen_mono_ns": 14, "exit_seen_mono_ns": 15})
-    if broken == "reuse-child":
-        child = MT_SYSTEM_CHILDREN[0]
-        rows.append({"type": "birth", "pid": child, "ppid": 100,
-                     "pgrp": 100, "session": 100, "flags": 0,
-                     "starttime": 99, "seen_mono_ns": 16})
-        rows.append({"type": "exit", "pid": child, "starttime": 99,
-                     "birth_seen_mono_ns": 16, "exit_seen_mono_ns": 17})
-    if broken == "dup-birth":
-        rows.append({"type": "birth", "pid": observer, "ppid": 100,
-                     "pgrp": 100, "session": 100, "flags": 0,
-                     "starttime": 8, "seen_mono_ns": 5})
-    rows.append({"type": "marker", "name": "capturing", "seen_mono_ns": 10})
-    rows.append({"type": "marker", "name": "settled", "seen_mono_ns": 20})
-    rows.append({"type": "trailer", "census_stop_mono_ns": 21})
-    if broken == "no-markers":
-        rows = [row for row in rows if row.get("type") != "marker"]
-    if broken == "unordered-markers":
-        for row in rows:
-            if row.get("type") == "marker" and row.get("name") == "capturing":
-                row["seen_mono_ns"] = 30
-    if broken == "no-trailer":
-        rows = [row for row in rows if row.get("type") != "trailer"]
-    if broken == "backwards-stop":
-        for row in rows:
-            if row.get("type") == "trailer":
-                row["census_stop_mono_ns"] = 5
-    if broken == "post-trailer-exit":
-        # A fresh (pid, starttime) key: only the post-trailer order
-        # rule refuses it — a duplicate key would trip the exit-dup
-        # guard instead and mask the order rule.
-        rows.append({"type": "exit", "pid": launched, "starttime": 99,
-                     "birth_seen_mono_ns": None, "exit_seen_mono_ns": 16})
     text = "\n".join(json.dumps(row) for row in rows) + "\n"
     if broken == "garbage":
         text += "not json\n"

@@ -13,7 +13,6 @@ sizes are unknown size: they kill every overlapping fact.
 
 import ast
 from pathlib import Path
-import re
 import runpy
 import unittest
 

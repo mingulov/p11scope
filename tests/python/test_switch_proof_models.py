@@ -1038,7 +1038,6 @@ class SwitchProofModelTests(unittest.TestCase):
 
     def test_base_resolver_table(self):
         consumer = consumer_of("r1 = r10", "exit")
-        ident = ("uprobe", "synth")
         table = [
             ({"r1": ("stack", -8)}, ("stack", -8)),
             ({"r1": ("stack", 0)}, ("stack", 0)),

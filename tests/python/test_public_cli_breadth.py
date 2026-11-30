@@ -1378,6 +1378,83 @@ class MtFixtureTests(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertNotIn("LEDGER ", proc.stdout)
 
+    def proc_wchan(self, pid):
+        return Path("/proc/%d/wchan" % pid).read_text().strip()
+
+    def proc_vsize(self, pid):
+        # Virtual size in bytes (load-invariant map accounting; the
+        # synthetic provider's calls are too cheap to separate CPU).
+        parts = Path("/proc/%d/stat" % pid).read_text().rsplit(") ", 1)[1].split()
+        return int(parts[20])
+
+    def test_fork_barrier_opens_precede_counts(self):
+        # Placement twin (W2): every barrier open completes before
+        # the gate, so no opener can arrive after the release. Spawn
+        # with no writer held: all five processes must converge to
+        # the fifo-open block (wchan) with no READY, no LEDGER, and
+        # child maps identical to the parent (nobody ran: running
+        # spawns worker threads whose stacks add megabytes). Then
+        # open the writer and the run completes exactly. Moving a
+        # child open after its counts leaves the children runnable
+        # pre-writer (thread stacks reserved) and fails here.
+        fifo = self.tmp / "barrier-placement"
+        os.mkfifo(fifo)
+        env = dict(os.environ, MT_FORK_BARRIER=str(fifo))
+        proc = subprocess.Popen([str(self.tmp / "mt_fork"), str(self.module),
+                                 "4", "8", "25", str(self.gate), "0"],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, env=env)
+        writer = None
+        try:
+            end = time.time() + 10
+            kids = set()
+            while time.time() < end:
+                if proc.poll() is not None:
+                    break
+                try:
+                    kids = self.fork_children(proc.pid)
+                except FileNotFoundError:
+                    break
+                if len(kids) == 4 and self.proc_wchan(proc.pid) == "wait_for_partner" \
+                        and all(self.proc_wchan(int(k)) == "wait_for_partner" for k in kids):
+                    break
+                time.sleep(0.05)
+            self.assertIsNone(proc.poll(), "fixture exited with no writer held")
+            self.assertEqual(len(kids), 4, "workers did not all reach the open block")
+            for pid in [proc.pid] + sorted(int(k) for k in kids):
+                self.assertEqual(self.proc_wchan(pid), "wait_for_partner",
+                                 "pid %d is not blocked in the barrier open" % pid)
+            parent_vsize = self.proc_vsize(proc.pid)
+            for kid in sorted(kids):
+                self.assertLessEqual(self.proc_vsize(int(kid)), parent_vsize + 1048576,
+                                     "child %s ran before opening" % kid)
+            sel = selectors.DefaultSelector()
+            sel.register(proc.stdout, selectors.EVENT_READ)
+            head = b""
+            for key, _ in sel.select(timeout=0.2):
+                head += os.read(key.fileobj.fileno(), 65536)
+            sel.close()
+            text = head.decode()
+            self.assertNotIn("READY ", text, "READY printed before any writer: %r" % text)
+            self.assertNotIn("LEDGER ", text, "LEDGER printed before any writer: %r" % text)
+            writer = os.open(fifo, os.O_RDWR)
+            rest = self.await_ledger(proc)
+            self.assertIn("LEDGER ", rest, "no ledger after the writer opened")
+            os.close(writer)
+            writer = None
+            stdout, _ = proc.communicate(timeout=10)
+        finally:
+            if writer is not None:
+                os.close(writer)
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=10)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        _, ready, ledgers, scaffolds = parse_mt_output(text + rest + stdout)
+        self.assertEqual(len(ledgers), 1)
+        check_mt_ledger(self, ledgers[0], int(ready[0].split("=")[1]), 4 * 8 * 25, 0)
+        check_mt_scaffold(self, scaffolds, 4 * 8)
+
 
 class MtOracleTests(unittest.TestCase):
     """Multi-threaded same-provider exact cells: every count, error and

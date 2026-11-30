@@ -1,0 +1,415 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+"""mt-system worker-exit barrier: harness wiring, release ordering and
+holder lifetime, through CONTROL gated runs with a barrier-speaking
+fake fixture, plus the ambient-bound interaction pins.
+
+The fake fixture mirrors mt_fork's barrier protocol only (open early,
+drain to EOF with the env set, self-exit without it); mt_fork itself
+is covered by MtFixtureTests. The verdict path uses a co-designed
+LEDGER/report pair (40 calls per function), so the positive run is a
+full-green control cell, not just artifact checks.
+"""
+
+import json
+import os
+import runpy
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+ORACLE = ROOT / "scripts/public-cli-oracle.py"
+SHELL = ROOT / "scripts/qualify-public-cli.sh"
+
+MT_NAMES = ("C_GenerateRandom", "C_DigestInit", "C_DigestUpdate", "C_DigestFinal",
+            "C_FindObjectsInit", "C_FindObjects", "C_FindObjectsFinal", "C_GetSessionInfo")
+MT_CALLS = 40
+# Zeroed verdict counters (mirrors the oracle-test list; the oracle
+# requires each present and the loss subset zero).
+VERDICT_COUNTERS = (
+    "semantic_capture_failures", "unregistered_mechanisms", "template_tail_failures",
+    "process_tracking_fallbacks", "process_tracking_failures", "process_tracking_evictions",
+    "state_reconciliations", "session_cancel_ambiguities", "session_cancel_unknown_flags",
+    "operation_state_imports", "auth_state_ambiguities", "async_target_failures", "async_orphans",
+    "async_duplicates", "async_evictions", "fork_state_ambiguities", "semantic_state_drops",
+    "mechanism_id_overflow",
+    "semantic_history_drops", "pending_at_end", "orphan_ops", "unmatched_closes",
+    "shape_decode_failures", "shape_decode_total_failures", "discovery_conflicts",
+    "discovery_uncorroborated", "module_ambiguous", "semantic_unverified_slots",
+    "module_unresolved_slots", "unprotected_live_windows", "pause_partial", "pause_unavailable",
+    "unpublished_mechanisms", "vendor_interfaces")
+
+# Same /proc/maps identity derivation as the ShellControls fakes:
+# device/inode of the file behind a private mapping.
+FAKE_MAPPING = '''
+def mapped_identity(path):
+ import ctypes,mmap
+ with open(path,'rb') as stream:
+  with mmap.mmap(stream.fileno(),0,access=mmap.ACCESS_COPY) as view:
+   address=ctypes.addressof(ctypes.c_char.from_buffer(view))
+   found=[]
+   for line in pathlib.Path('/proc/self/maps').read_text().splitlines():
+    fields=line.split(); lo,hi=(int(v,16) for v in fields[0].split('-'))
+    if lo<=address<hi: found.append(([int(v,16) for v in fields[3].split(':')],int(fields[4])))
+   assert len(found)==1
+   return found[0]
+'''
+
+FAKE_MT_FIXTURE = '''#!/usr/bin/python3
+import json, os, pathlib, sys, time
+''' + FAKE_MAPPING + '''
+module, procs, threads, iters, gate, errors = sys.argv[1:]
+root = pathlib.Path(gate).parent
+(root / 'fixture.pid').write_text(str(os.getpid()))
+barrier = os.environ.get('MT_FORK_BARRIER')
+names = ['C_GenerateRandom','C_DigestInit','C_DigestUpdate','C_DigestFinal',
+ 'C_FindObjectsInit','C_FindObjects','C_FindObjectsFinal','C_GetSessionInfo']
+dev, ino = mapped_identity(module)
+for i, name in enumerate(names):
+ print('TARGET '+json.dumps({'name':name,'dev':dev,'ino':ino,'file_offset':4096+i*16}), flush=True)
+kids = []
+for _ in range(4):
+ pid = os.fork()
+ if pid == 0:
+  fd = os.open(barrier, os.O_RDONLY) if barrier else None
+  while not pathlib.Path(gate).exists(): time.sleep(.02)
+  if fd is None:
+   os._exit(0)
+  while os.read(fd, 65536): pass
+  os.close(fd)
+  os._exit(0)
+ kids.append(pid)
+ print('CHILD pid=%d' % pid, flush=True)
+pfd = os.open(barrier, os.O_RDONLY) if barrier else None
+print('READY pid=%d' % os.getpid(), flush=True)
+while not pathlib.Path(gate).exists(): time.sleep(.02)
+print('LEDGER '+json.dumps({'schema':'p11scope/public-cli-ledger/v2','pid':os.getpid(),'complete':True,
+ 'functions':[{'name':n,'attempts':40,'successful':40,'rv_counts':{'0x0000000000000000':40}} for n in names]}), flush=True)
+print('SCAFFOLD '+json.dumps({'opens_attempted':32,'opens_ok':32,'closes':32,'finalizes':1}), flush=True)
+if pfd is not None:
+ while os.read(pfd, 65536): pass
+ os.close(pfd)
+for pid in kids:
+ _, status = os.waitpid(pid, 0)
+ if os.waitstatus_to_exitcode(status) != 0: sys.exit(1)
+'''
+
+FAKE_MT_OBSERVER = '''#!/usr/bin/python3
+import hashlib,json,os,pathlib,sys,time
+''' + FAKE_MAPPING + '''
+out=pathlib.Path(sys.argv[sys.argv.index('-o')+1]); root=pathlib.Path(os.environ['CONTROL_OUT'])
+(root / 'observer.pid').write_text(str(os.getpid()))
+(root / 'observer-argv.json').write_text(json.dumps(sys.argv[1:]))
+print('p11scope: capturing: controlled',file=sys.stderr,flush=True)
+while not (root/(out.stem+'.gate')).exists(): time.sleep(.02)
+time.sleep(.1)
+module=pathlib.Path(os.environ['MODULE']); dev,ino=mapped_identity(module)
+obj={'dev':dev,'ino':ino,'sha256':hashlib.sha256(module.read_bytes()).hexdigest()}
+names=['C_GenerateRandom','C_DigestInit','C_DigestUpdate','C_DigestFinal',
+ 'C_FindObjectsInit','C_FindObjects','C_FindObjectsFinal','C_GetSessionInfo']
+report=json.loads(pathlib.Path(os.environ['CONTROL_REPORT']).read_text())
+report['functions']=report['functions'][:len(names)]
+report['evidence']['slots']=len(names)
+for i,row in enumerate(report['functions']):
+ row['target']={'object':obj,'file_offset':4096+i*16}
+ row['module']=obj
+report['evidence']['discovery']=[dict(obj,path=str(module),tables=[{}])]
+out.write_text(json.dumps(report))
+'''
+
+
+def mt_report_template():
+    """Exact mt-system report co-designed with the fake LEDGER (40
+    calls per function, zero loss, exact verdict fields)."""
+    owned = {"dev": [8, 1], "ino": 71, "sha256": "a" * 64}
+    report = {
+        "schema": "p11scope/observed-profile/v3", "lane": "profile",
+        "capture": {"scope": "system", "mode": "profile"},
+        "functions": [
+            {"names": [name], "calls": MT_CALLS, "errors": 0, "in_flight": 0,
+             "pending_returns": 0, "module": dict(owned), "module_ambiguous": False,
+             "module_unresolved": False, "rv_counts": {"0x0000000000000000": MT_CALLS},
+             "target": {"object": dict(owned), "file_offset": 4096 + i * 16}}
+            for i, name in enumerate(MT_NAMES)],
+        "evidence": {
+            "completeness": "COMPLETE", "verdict_detail": "clean_proven",
+            "in_flight_at_end": 0, "event_loss": 0,
+            "discovery": [dict(owned, path="/owned.so", tables=[{}])],
+            "modules_skipped": [],
+            "slots": 8, "scan_unavailable": None, "attach_failures": [],
+            "skipped": [], "surfaces": [], "aliased": [],
+            "interface_list": "absent", "provider_changed": False,
+            "templates_truncated": False,
+            "scheduling": {"terminal_drain_truncated": False, "sink_dropped_bytes": 0},
+            "loader_discovery": {
+                "strategies": {"debug_state_every_hit": 0, "dlopen_return": 0,
+                               "unavailable": 0},
+                "dlopen_timing": {"qualified_pre_constructor": 0, "known_pre_relocation": 0,
+                                  "unproven": 0, "none": 0, "pause_protected": 0},
+                "initial_set_timing": {"qualified_pre_constructor": 0, "known_pre_relocation": 0,
+                                       "unproven": 0, "none": 0, "pause_protected": 0},
+                "initial_set_capture": {"eligible": 0, "none": 0, "pause_protected": 0},
+                "state_read_failures": 0, "hits": 0},
+            "pid_namespace": {"observer": "initial", "kernel_pids": "initial",
+                              "proc_pids": "observer"},
+            "drain_proven": True,
+            "stop_quiescence": {"state": "proven", "post_q_events": False,
+                                "post_q_discovery": False},
+            "gap_classes": {
+                "observation": {"status": "exact", "causes": []},
+                "attribution": {"status": "attested", "causes": []},
+                "semantics": {"status": "complete", "causes": []},
+                "open_calls": 0, "settlement": "proven", "stdout_data_sink": False},
+            "kernel_control": {
+                "capture_halted": False, "owner_poison": [],
+                "owner_admission_failures": 0, "identity_unavailable": 0,
+                "identity_budget_exhausted": False, "root_affiliation_failures": []},
+            "interface_selection": {"selection_truncated": False, "providers": [],
+                                    "standard_exports": [], "inventory_surfaces": [],
+                                    "tuples": []},
+            "attach_mechanisms": ["per-offset"],
+            "attach_backend": {"selection": "singles", "fallback": None, "scope_filter": None},
+            "pid_descendant_gaps": 0, "multi_rebuild_gaps": 0,
+            "pid_descendant_gaps_admitted": 0,
+            "member_stop_attached": 0, "member_stop_unattached": 0,
+            "learned_staged_files": 0, "learned_event_loss": 0,
+            "learned_cap_skipped": 0,
+        },
+    }
+    mod = runpy.run_path(str(ORACLE))
+    for key in mod["LOSS_COUNTERS"]:
+        report["evidence"].setdefault(key, 0)
+    for key in VERDICT_COUNTERS + ("coverage_retired_slots",):
+        report["evidence"].setdefault(key, 0)
+    return report
+
+
+def private_dir(base):
+    """The invocation's one private producer-output directory under base."""
+    found = [path for path in base.iterdir() if path.name.startswith("run-")]
+    if len(found) != 1 or not found[0].is_dir() or found[0].is_symlink():
+        raise AssertionError("expected one private run-* directory in %s, found %r" % (base, found))
+    return found[0]
+
+
+FAILURE_RECORDS = ("results.jsonl", "summary.txt", "selected-output.json",
+                    "readiness-before-release.json")
+FAILURE_SUFFIXES = (".verdict.json", ".receipt.json", ".stderr", ".wl", ".stamp",
+                    ".census.jsonl", ".log")
+
+
+def save_failure_records(test, out):
+    dest = Path(os.environ.get("TMPDIR") or tempfile.gettempdir()) / (
+        "barrier-fail-%s-%d" % (test.id().rsplit(".", 1)[-1], os.getpid()))
+    dest.mkdir(parents=True, exist_ok=True)
+    for path in sorted(out.rglob("*")):
+        if path.is_file() and not path.is_symlink() and (
+                path.name in FAILURE_RECORDS or path.name.endswith(FAILURE_SUFFIXES)):
+            target = dest / path.relative_to(out)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target)
+    return dest
+
+
+def holder_pids(qualify_pid):
+    """Barrier holders: `sleep 86400` processes parented at the harness."""
+    found = []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            parts = Path("/proc/%s/stat" % pid).read_text().rsplit(") ", 1)[1].split()
+            if int(parts[1]) != qualify_pid:
+                continue
+            cmd = Path("/proc/%s/cmdline" % pid).read_bytes().split(b"\0")
+            if cmd[:2] == [b"sleep", b"86400"]:
+                found.append(int(pid))
+        except (FileNotFoundError, ProcessLookupError, IndexError, ValueError):
+            continue
+    return found
+
+
+def census_rows(out):
+    return [json.loads(line) for line in
+            (out / "mt-system.census.jsonl").read_text().splitlines() if line.strip()]
+
+
+def workload_exits(rows, launched, children):
+    wanted = {launched} | set(children)
+    return [row for row in rows if row.get("type") == "exit" and row.get("pid") in wanted]
+
+
+class BarrierControlTests(unittest.TestCase):
+    def setUp(self):
+        self.storage = tempfile.TemporaryDirectory()
+        self.tmp = Path(self.storage.name)
+        self.fixture = self.tmp / "fixture"
+        self.fixture.write_text(FAKE_MT_FIXTURE)
+        self.fixture.chmod(0o700)
+        self.observer = self.tmp / "observer"
+        self.observer.write_text(FAKE_MT_OBSERVER)
+        self.observer.chmod(0o700)
+        self.module = self.tmp / "module"
+        self.module.write_text("independent provider")
+        self.out = self.tmp / "out"
+        self.out.mkdir()
+        template = self.tmp / "report-template.json"
+        template.write_text(json.dumps(mt_report_template()))
+        self.env = dict(os.environ, MODULE=str(self.module),
+                        CONTROL_REPORT=str(template), CONTROL_OUT=str(self.out))
+        self.env.pop("P11SCOPE_LOCAL_OUTPUT_ROOT", None)
+
+    def tearDown(self):
+        for name in ("fixture.pid", "observer.pid"):
+            path = self.out / name
+            if path.exists():
+                try:
+                    os.kill(int(path.read_text()), 9)
+                except (ProcessLookupError, ValueError):
+                    pass
+        self.storage.cleanup()
+
+    def control_argv(self):
+        return ["bash", str(SHELL), "--control-gated", str(self.observer),
+                str(self.out), str(self.fixture), "mt-system"]
+
+    def await_wl_text(self, proc, needle, timeout=30):
+        wl_path = self.out / "mt-system.wl"
+        end = time.time() + timeout
+        while time.time() < end and proc.poll() is None:
+            try:
+                if needle in wl_path.read_text():
+                    return
+            except FileNotFoundError:
+                pass
+            time.sleep(0.02)
+        self.assertIsNone(proc.poll(), "control run exited before %r" % needle)
+        self.fail("timed out waiting for %r" % needle)
+
+    def test_barrier_end_to_end_exact(self):
+        # Full-green control cell with the real census: the verdict
+        # passes, the workload exits zero times in the census, the
+        # receipt records clean exits, and the recorded holder row
+        # starts after the workload root (it consumes no ambient
+        # allowance).
+        proc = subprocess.Popen(
+            self.control_argv(), env=self.env, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            self.await_wl_text(proc, "LEDGER ")
+            holders = holder_pids(proc.pid)
+            self.assertEqual(len(holders), 1, "holder not found: %r" % (holders,))
+            stdout, stderr = proc.communicate(timeout=90)
+            self.assertEqual(proc.returncode, 0, stdout + stderr)
+            rows = [json.loads(line) for line in
+                    (self.out / "results.jsonl").read_text().splitlines()]
+            self.assertEqual(len(rows), 1, rows)
+            self.assertTrue(rows[0]["pass"], rows)
+            self.assertEqual(rows[0]["qualification"], "owned-provider-counts", rows)
+            argv = json.loads((self.out / "observer-argv.json").read_text())
+            self.assertEqual(argv, ["profile", "--system", "--module", str(self.module),
+                                    "--duration", "25", "-o",
+                                    str(private_dir(self.out) / "mt-system.json")])
+            receipt = json.loads((self.out / "mt-system.receipt.json").read_text())
+            self.assertEqual((receipt["observer_exit"], receipt["workload_exit"]), (0, 0))
+            wl = (self.out / "mt-system.wl").read_text().splitlines()
+            children = [int(line.split("=")[1]) for line in wl if line.startswith("CHILD ")]
+            self.assertEqual(len(children), 4)
+            launched = receipt["launched_pid"]
+            census = census_rows(self.out)
+            self.assertEqual(workload_exits(census, launched, children), [])
+            roots = [row for row in census if row.get("type") == "baseline"
+                     and row.get("pid") == launched]
+            self.assertEqual(len(roots), 1)
+            holder_rows = [row for row in census
+                           if row.get("type") in ("baseline", "birth")
+                           and row.get("pid") == holders[0]]
+            self.assertEqual(len(holder_rows), 1, "holder has no census row")
+            self.assertGreaterEqual(holder_rows[0]["starttime"], roots[0]["starttime"],
+                                    "holder predates the workload root (consumes ambient)")
+        except AssertionError as error:
+            dest = save_failure_records(self, self.out)
+            raise AssertionError("%s\nfailure records: %s" % (error, dest)) from error
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=10)
+
+    def test_holder_death_is_typed_refusal(self):
+        # Killing the holder before release must fail loudly with the
+        # typed harness reason (never judge-as-normal): the early
+        # release frees the workers, whose exits land in the census.
+        proc = subprocess.Popen(
+            self.control_argv(), env=self.env, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            self.await_wl_text(proc, "READY pid=")
+            holders = holder_pids(proc.pid)
+            self.assertEqual(len(holders), 1, "holder not found: %r" % (holders,))
+            os.kill(holders[0], signal.SIGKILL)
+            stdout, stderr = proc.communicate(timeout=90)
+            self.assertNotEqual(proc.returncode, 0, stdout + stderr)
+            rows = [json.loads(line) for line in
+                    (self.out / "results.jsonl").read_text().splitlines()]
+            self.assertEqual(len(rows), 1, rows)
+            self.assertFalse(rows[0]["pass"], rows)
+            self.assertEqual(rows[0]["detail"], "barrier holder died before release", rows)
+            wl = (self.out / "mt-system.wl").read_text().splitlines()
+            children = [int(line.split("=")[1]) for line in wl if line.startswith("CHILD ")]
+            launched = int([line for line in wl if line.startswith("READY pid=")][0].split("=")[1])
+            census = census_rows(self.out)
+            self.assertTrue(workload_exits(census, launched, children),
+                            "no workload exits: the kill did not release early")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=10)
+            for name in ("fixture.pid", "observer.pid"):
+                path = self.out / name
+                if path.exists():
+                    try:
+                        os.kill(int(path.read_text()), 9)
+                    except (ProcessLookupError, ValueError):
+                        pass
+
+    def test_holder_row_consumes_no_ambient_allowance(self):
+        # The oracle side of the interaction: a holder-shaped row
+        # before the root flips the multi-skip boundary (the bug the
+        # spawn order avoids); the same row after the root leaves the
+        # verdict unchanged. The e2e test above pins the real order.
+        mod = runpy.run_path(str(ORACLE))
+        verdict = mod["mt_system_multiskip_verdict"]
+        generic = {"name": "discovery subject", "reason": "discovery unavailable"}
+        skips = [dict(generic) for _ in range(4)]
+
+        def census(extra):
+            rows = [{"type": "header", "schema": "p11scope/system-cell-census/v1",
+                     "workload_pid": 123, "poll_ms": 5, "census_start_mono_ns": 0}]
+            rows.append({"type": "baseline", "pid": 123, "ppid": 100, "pgrp": 100,
+                         "session": 100, "flags": 0, "starttime": 100})
+            for pid, start in ((1000, 10), (1001, 20)):
+                rows.append({"type": "baseline", "pid": pid, "ppid": 1, "pgrp": pid,
+                             "session": pid, "flags": 0, "starttime": start})
+            rows.extend(extra)
+            rows.append({"type": "marker", "name": "capturing", "seen_mono_ns": 1000})
+            rows.append({"type": "marker", "name": "settled", "seen_mono_ns": 2000})
+            rows.append({"type": "observer", "pid": 500})
+            return "\n".join(json.dumps(row) for row in rows) + "\n"
+
+        base = census([])
+        pre = census([{"type": "baseline", "pid": 501, "ppid": 100, "pgrp": 100,
+                       "session": 100, "flags": 0, "starttime": 50}])
+        post = census([{"type": "baseline", "pid": 901, "ppid": 100, "pgrp": 100,
+                        "session": 100, "flags": 0, "starttime": 150}])
+        self.assertEqual(verdict(skips, base, launched_pid=123), (False, "e", None))
+        self.assertEqual(verdict(skips, pre, launched_pid=123)[0], True)
+        self.assertEqual(verdict(skips, pre, launched_pid=123)[2], 3)
+        self.assertEqual(verdict(skips, post, launched_pid=123), (False, "e", None))
+
+
+if __name__ == "__main__":
+    unittest.main()
+

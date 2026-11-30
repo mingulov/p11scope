@@ -65,10 +65,19 @@ def shell_function(source, name):
     return match.group(0)
 
 
+SELECTOR_BLOCK_END_ANCHOR = "    # test-anchor: selector-validation-block-end"
+
+
 def selector_validation_block(source):
     start_token = '    for arg in ${SELECTORS[@]+"${SELECTORS[@]}"}; do\n        local matched=0 candidate\n'
     start = source.index(start_token)
-    end = source.index('\n\n    tmpdir=$outdir/tmp', start)
+    try:
+        end = source.index("\n" + SELECTOR_BLOCK_END_ANCHOR, start)
+    except ValueError:
+        raise AssertionError(
+            "selector validation end anchor moved; update "
+            "SELECTOR_BLOCK_END_ANCHOR and the runner marker together"
+        )
     return source[start:end]
 
 
@@ -2104,6 +2113,16 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             failed = run_static_skip_print(self.source, temp, blocked)
             self.assertNotEqual(failed.returncode, 0)
             self.assertIn("static skip print failed", failed.stderr)
+
+    def test_selector_validation_block_extracts_the_loop(self):
+        block = selector_validation_block(self.source)
+        self.assertTrue(block.strip(), "extracted block is empty")
+        self.assertTrue(
+            block.startswith("    for arg in ${SELECTORS[@]+"),
+            "extractor lost the loop header",
+        )
+        self.assertIn("selector matches no curated test", block)
+        self.assertTrue(block.rstrip().endswith("done"), block[-60:])
 
     def test_typed_known_tests_are_curated_selector_vocabulary(self):
         accepted = run_selector_validation(self.source, "typed-known-a")

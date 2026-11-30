@@ -10,13 +10,17 @@ use crate::discovery::scan::{
     InventoryDiscoveryLimits, InventoryRetainedLimits, InventoryWindowLimits, ScanLimits, WindowId,
     read_maps_or_refuse,
 };
+use crate::discovery::identity::PinnedObjects;
+use crate::discovery::overlay_witness::{SweepWitness, WitnessFailure, WitnessVerdict};
 use crate::discovery::scan::CollectionWork;
 use crate::discovery::sweep_attribution::{
-    Confirmation, MappedIdentities, ObjectChecks, RANGE_NOT_MAPPED, RangeProof,
-    attribute_unselected, finish_confirmation, prepare_confirmation,
+    AttributeGate, AttributionLoss, Confirmation, MappedIdentities, ObjectChecks, PreparationKind,
+    RANGE_NOT_MAPPED, RangeProof, attribute_unselected, finish_confirmation, preparation_kind,
+    prepare_confirmation,
 };
+use std::sync::atomic::{AtomicU64, Ordering};
 use crate::fixture_guard::DieWithParent as _;
-use p11scope_manifest::maps::Device;
+use p11scope_manifest::maps::{Device, ObjectKey};
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Mutex;
@@ -382,6 +386,7 @@ fn finished_replay_after_a_collection_stop_keeps_the_confirmed_member() {
         &prove,
         &mut probe,
         &mut budget,
+        AttributeGate::Replay,
     );
     assert!(
         out.members.iter().any(|m| m.pid == pid && !m.objects.is_empty()),
@@ -391,6 +396,177 @@ fn finished_replay_after_a_collection_stop_keeps_the_confirmed_member() {
         !out.member_losses.contains_key(&pid),
         "no loss beside the kept member: {out:?}"
     );
+}
+
+/// A witness that must never be queried: the fixture has no overlay
+/// keys, so any call is a test bug, not a product path.
+struct NullWitness {
+    calls: u32,
+}
+
+impl SweepWitness for NullWitness {
+    fn prove(
+        &mut self,
+        _pid: u32,
+        _file: &std::fs::File,
+        _held: &MappedFile,
+        _key: ObjectKey,
+        _ranges: &[(u64, u64)],
+        _budget: &mut CaptureWorkBudget,
+    ) -> WitnessVerdict {
+        self.calls += 1;
+        WitnessVerdict::Failed(WitnessFailure::Unavailable)
+    }
+}
+
+/// The exact production executor under a collection stop: the hook
+/// admits the first segments' work and refuses past it. Every unreached
+/// pid files exactly one named Budget loss, finished members stay
+/// members, and nothing disappears. Single-shard: worker shadow
+/// consults share the hook counter, so a multi-threaded stop boundary
+/// is timing-dependent by design (production too); accounting stays
+/// honest at every boundary, pinned here deterministically.
+#[test]
+fn sharded_executor_collection_stop_counts_the_tail_and_keeps_finished_work() {
+    let world = world(60);
+    let sweep: Vec<(u32, Vec<p11scope_manifest::maps::MapEntry>)> = world
+        .iter()
+        .map(|(pid, script)| (*pid, script.phase_one.clone()))
+        .collect();
+    let selected: BTreeSet<u32> = sweep
+        .iter()
+        .map(|(pid, _)| *pid)
+        .filter(|pid| pid % 41 == 0)
+        .collect();
+    let unavailable: BTreeSet<u32> = sweep
+        .iter()
+        .map(|(pid, _)| *pid)
+        .filter(|pid| pid % 43 == 1)
+        .collect();
+    let index = index();
+    let order: BTreeMap<u32, usize> = sweep
+        .iter()
+        .enumerate()
+        .map(|(at, (pid, _))| (*pid, at))
+        .collect();
+    // One worker: the caller thread admits, previews, commits,
+    // proves and finishes in sweep order.
+    let shards = 1;
+    let threads = Mutex::new(HashSet::new());
+    let make_io = || FakeIo {
+        world: &world,
+        exe_reads: Cell::new(0),
+        pid: Cell::new(0),
+        threads: &threads,
+    };
+    // Stop mid-sweep at admission granularity: units<=1 consults
+    // (deadline checks, spends, finish polls) never refuse, so only
+    // the ordered per-pid admission polls can latch, and the stop
+    // can never straddle a preview/commit pair. The asserts below
+    // are structural (prefix order, both sides non-empty), never
+    // an exact boundary pid.
+    let polls = AtomicU64::new(0);
+    let mut budget = legacy(u64::MAX, u64::MAX)();
+    budget.set_collection_work(CollectionWork::new(move |units| {
+        units <= 1 || polls.fetch_add(1, Ordering::SeqCst) < 40
+    }));
+        let policy = SegmentPolicy::from_headroom(12, 2, sweep.len());
+        let owner = ReservationOwner::new(policy);
+        let pins = PinnedObjects::empty();
+        let mut witness = NullWitness { calls: 0 };
+        let (attribution, refused) = attribute_unselected_capture_excluded_with_witness(
+            &sweep,
+            &unavailable,
+            &selected,
+            &index,
+            &mut budget,
+            policy,
+            &owner,
+            shards,
+            &make_io,
+            &pins,
+            &mut witness,
+            0,
+            0,
+        );
+        assert_eq!(owner.state_for_test().0, [0; 4]);
+        assert_eq!(witness.calls, 0, "no overlay keys, no queries");
+        assert_eq!(refused, 0, "no overlay candidates");
+        // No pid disappears: every pid that owes confirmation work
+        // (Confirm-kind, except the scripted unload race whose
+        // provider vanishes before the re-read) lands in a terminal
+        // bucket. Idle pids whose stat proves nothing pending and
+        // settled pids may stay traceless — the implicit
+        // examined-clean bucket, like the serial executor.
+        for (pid, entries) in &sweep {
+            let in_bucket = attribution.members.iter().any(|m| m.pid == *pid)
+                || attribution.member_losses.contains_key(pid)
+                || attribution.exited.contains(pid)
+                || attribution.unexamined.contains_key(pid)
+                || unavailable.contains(pid)
+                || selected.contains(pid);
+            let unloaded_race = pid % 11 == 4;
+            let needs_record = matches!(
+                preparation_kind(*pid, entries, &unavailable, &selected, &index),
+                PreparationKind::Confirm
+            ) && !unloaded_race;
+            assert!(
+                in_bucket || !needs_record,
+                "confirmable pid {pid} disappeared: {attribution:?}"
+            );
+        }
+        // Both sides of the stop are exercised.
+        assert!(
+            !attribution.members.is_empty(),
+            "finished work kept: {attribution:?}"
+        );
+        let budget_pids: Vec<u32> = attribution
+            .member_losses
+            .iter()
+            .filter(|(_, (loss, _))| *loss == AttributionLoss::Budget)
+            .map(|(pid, _)| *pid)
+            .collect();
+        assert!(!budget_pids.is_empty(), "the stop bites: {attribution:?}");
+        // Exactly one Budget loss per unreached pid.
+        assert_eq!(
+            attribution
+                .losses
+                .get(&AttributionLoss::Budget)
+                .copied()
+                .unwrap_or(0),
+            budget_pids.len(),
+            "Budget counted once per pid: {attribution:?}"
+        );
+        // Ordered admission: every finished member precedes every
+        // stopped pid, and no stopped pid keeps a member.
+        let max_member = attribution
+            .members
+            .iter()
+            .map(|m| order[&m.pid])
+            .max()
+            .unwrap();
+        let min_budget = budget_pids.iter().map(|pid| order[pid]).min().unwrap();
+        assert!(
+            max_member < min_budget,
+            "members end at {max_member}, stopped pids start at {min_budget}: {attribution:?}"
+        );
+        for pid in &budget_pids {
+            assert!(
+                !attribution.members.iter().any(|m| m.pid == *pid),
+                "stopped pid {pid} keeps no member: {attribution:?}"
+            );
+        }
+        // At least one stopped pid went through the admission gate
+        // itself (its reason), not just a later finish poll: the gate
+        // provably fired.
+        assert!(
+            budget_pids.iter().any(|pid| {
+                attribution.member_losses.get(pid).is_some_and(|(_, reason)| {
+                    reason == "the pass collection budget stopped before its mappings were examined"
+                })
+            }),
+            "the admission gate filed a stopped pid: {attribution:?}"
+        );
 }
 
 /// No ceiling: every shard count gives the serial attribution and budget,
@@ -2024,6 +2200,7 @@ fn d3a_r1_spawn_refusal_phase(preparation: bool) {
             &prove,
             &mut probe,
             &mut budget,
+            AttributeGate::Replay,
         );
     }
     assert_eq!(

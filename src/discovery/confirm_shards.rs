@@ -14,11 +14,12 @@ use crate::discovery::scan::{
     CaptureWorkBudget, ConfirmMark, MapsReadBudget, MapsReadBuffers, MapsReadLimits,
 };
 use crate::discovery::sweep_attribution::{
-    AttributionLoss, ConfirmIo, Confirmation, FD_RESOURCE_REASON, FdLease, IoResources,
-    KnownKeyIndex, MappedIdentities, MemberProbe, PreparationKind, PreparedConfirmation,
-    RangeProof, ReservationOwner, ReservedPin, SegmentPolicy, SweepAttribution, attribute_one,
-    budget_refusal, confirm_with_resources, finish_confirmation, idle_needs_promotion, lost_with,
-    preparation_kind, prepare_confirmation, proof_ranges, read_ranges_reserved,
+    AttributeGate, AttributionLoss, ConfirmIo, Confirmation, FD_RESOURCE_REASON, FdLease,
+    IoResources, KnownKeyIndex, MappedIdentities, MemberProbe, PreparationKind,
+    PreparedConfirmation, RangeProof, ReservationOwner, ReservedPin, SegmentPolicy,
+    SweepAttribution, attribute_one, budget_refusal, confirm_with_resources, finish_confirmation,
+    idle_needs_promotion, lost_with, preparation_kind, prepare_confirmation, proof_ranges,
+    read_ranges_reserved, unreached_confirmation,
 };
 use crate::discovery::sweep_shards::{Transcript, record_read, replay_one};
 use p11scope_manifest::maps::{MapEntry, ObjectKey};
@@ -840,6 +841,11 @@ where
         let mut pending = BTreeMap::new();
         let mut accepted = Vec::new();
         let mut ranges = 0usize;
+        // Ordered collection admission: once the shared hook refuses, it
+        // latches, so every later pid in this and later segments files
+        // the same stopped-before-work loss. Sticky and caller-side, so
+        // the stop boundary never depends on worker timing.
+        let mut collection_stopped = false;
         let dispatch = |position: usize, caller_jobs: &mut VecDeque<usize>| {
             let worker = (position - range.start) % workers;
             if worker == 0 {
@@ -859,6 +865,33 @@ where
         for position in range.clone() {
             if cancel.load(Ordering::Acquire) {
                 break;
+            }
+            // Admit this pid's preview/commit before touching its worker
+            // record: a collection stop files it stopped-before-work
+            // without previewing, and dispatches no further records.
+            // Settled pids need no work, so they never consult the hook
+            // (like the serial gate's membership checks).
+            let (gate_pid, gate_entries) = &sweep[position];
+            let settled = matches!(
+                preparation_kind(*gate_pid, gate_entries, unavailable, selected, index),
+                PreparationKind::Settled
+            );
+            if !settled && !collection_stopped {
+                collection_stopped = budget.has_collection_work()
+                    && !budget.poll_collection(gate_entries.len() as u64 + 1);
+            }
+            if collection_stopped {
+                // Stopped before work: a pid that owes work files exactly
+                // one named Budget loss without previewing; a settled pid
+                // needs no work and keeps its clean classification. Either
+                // way no further records dispatch.
+                let state = if settled {
+                    PreparedState::Settled
+                } else {
+                    PreparedState::Failed(unreached_confirmation())
+                };
+                accepted.push((position, Prepared::new(state)));
+                continue;
             }
             while !pending.contains_key(&position) {
                 if cancel.load(Ordering::Acquire) {
@@ -936,7 +969,7 @@ where
             }
             ranges = next;
             accepted.push((position, prepared));
-            if sent < range.end && !cancel.load(Ordering::Acquire) {
+            if sent < range.end && !cancel.load(Ordering::Acquire) && !collection_stopped {
                 if dispatch(sent, &mut caller_jobs).is_err() {
                     cancel.store(true, Ordering::Release);
                     break;
@@ -1194,6 +1227,7 @@ fn cancel_segment(
             prove,
             &mut probe,
             budget,
+            AttributeGate::Replay,
         );
     }
 }
@@ -1525,6 +1559,7 @@ where
                 &prove,
                 &mut RefusedProbe { reason },
                 budget,
+                AttributeGate::Replay,
             );
             position += 1;
             continue;
@@ -1744,6 +1779,7 @@ where
                 &prove,
                 &mut probe,
                 budget,
+                AttributeGate::Replay,
             );
         }
         drop(decision);
@@ -1798,6 +1834,7 @@ where
                 &prove,
                 &mut probe,
                 budget,
+                AttributeGate::Replay,
             );
         }
         position = next;
@@ -1820,6 +1857,32 @@ fn immediate_one<Io: ShardableIo, F: Fn() -> Io>(
     hook: Option<&mut (dyn SegmentProof + '_)>,
 ) {
     let (pid, entries) = &sweep[position];
+    // Ordered collection admission, like the segment path: a stop files
+    // this pid stopped-before-work without recording any reads.
+    // Settled pids need no work, so they never consult the hook.
+    if !matches!(
+        preparation_kind(*pid, entries, unavailable, selected, index),
+        PreparationKind::Settled
+    ) && budget.has_collection_work()
+        && !budget.poll_collection(entries.len() as u64 + 1)
+    {
+        attribute_one(
+            out,
+            *pid,
+            entries,
+            unavailable,
+            selected,
+            index,
+            prove,
+            &mut FinishedProbe {
+                confirmation: Some(unreached_confirmation()),
+                mapped: MappedIdentities::new(),
+            },
+            budget,
+            AttributeGate::Replay,
+        );
+        return;
+    }
     let recorded = record(
         *pid,
         entries,
@@ -1844,6 +1907,7 @@ fn immediate_one<Io: ShardableIo, F: Fn() -> Io>(
             prove,
             &mut RefusedProbe { reason: DIVERGED },
             budget,
+            AttributeGate::Replay,
         );
         return;
     }
@@ -1906,6 +1970,7 @@ fn immediate_one<Io: ShardableIo, F: Fn() -> Io>(
             mapped,
         },
         budget,
+        AttributeGate::Replay,
     );
 }
 

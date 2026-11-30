@@ -2085,9 +2085,9 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
 # Nullable/omitted schema-site sweep: every schema site the serializers
 # can emit as null (or omit) must carry a guard that a null-carrying (or
 # omitting) document exercises. The walker re-derives the site list from
-# the shipped schemas on every run, so a newly added nullable/optional
-# site is swept automatically. The test reverts each site in memory and
-# requires the mutant to fail with a site-attributed error, while a
+# the covered schemas on every run, so a newly added nullable/optional
+# site is swept automatically. Each test reverts every site in memory
+# and requires the mutant to fail with a site-attributed error, while a
 # non-null-at-site twin still passes (a surgical revert, not schema
 # corruption). A row fails loudly if no base document can host it.
 _SCHEMA_PATTERN_VALUES = {
@@ -2095,62 +2095,140 @@ _SCHEMA_PATTERN_VALUES = {
     "^[a-f0-9]{64}$": "0" * 64,
     "^c[0-9]+$": "c0",
     "^m[0-9]+$": "m0",
+    "^i[0-9]+$": "i0",
 }
 
 
-def _walk_nullable_sites(node, doc_steps=(), schema_steps=(), rows=None):
+def _resolve_pointer(schema, reference):
+    """Follow one local JSON-pointer schema reference."""
+    assert reference.startswith("#/"), reference
+    node = schema
+    for segment in reference[2:].split("/"):
+        segment = segment.replace("~1", "/").replace("~0", "~")
+        node = node[int(segment)] if isinstance(node, list) else node[segment]
+    return node
+
+
+def _pointer_steps(reference):
+    """Compact walker steps for one local reference pointer."""
+    segments = reference[2:].split("/")
+    steps = []
+    index = 0
+    while index < len(segments):
+        segment = segments[index]
+        if segment == "$defs":
+            steps.append(("$defs", segments[index + 1]))
+            index += 2
+        elif segment == "properties":
+            steps.append((segments[index + 1],))
+            index += 2
+        elif segment in ("items", "additionalProperties"):
+            steps.append((segment,))
+            index += 1
+        elif segment in ("anyOf", "oneOf", "allOf"):
+            steps.append((segment, int(segments[index + 1])))
+            index += 2
+        else:
+            steps.append((segment,))
+            index += 1
+    return tuple(steps)
+
+
+def _node_nullable(node):
+    """Whether one schema node accepts JSON null (any clause).
+
+    A null enum entry counts only when the type check lets null reach
+    it: the validator rejects a mistyped instance before consulting
+    the enum, so a string-typed enum carrying null accepts nothing.
+    """
+    node_type = node.get("type", "?")
+    if isinstance(node_type, list) and "null" in node_type:
+        return True
+    if isinstance(node.get("anyOf"), list) and any(
+            arm.get("type") == "null" for arm in node["anyOf"]):
+        return True
+    if isinstance(node.get("enum"), list) and None in node["enum"]:
+        return ("type" not in node or node["type"] == "null"
+                or (isinstance(node_type, list) and "null" in node_type))
+    return False
+
+
+def _walk_nullable_sites(node, schema=None, doc_steps=(), schema_steps=(),
+                           rows=None, chain=()):
     """Every (nullable|optional) site as document/schema step paths.
 
     Document steps use ("key",) and ("items",); schema steps add
-    ("anyOf"|"oneOf"|"allOf", index) arms. Kinds: "null" (a null arm
-    or type) or "opt" (absent from the parent required list).
+    ("anyOf"|"oneOf"|"allOf", index) arms and ("$defs", name) entries.
+    Local $ref nodes resolve to their target (document steps continue
+    through the use site); the chain guards recursive references.
+    Kinds: "null" (a null type, anyOf arm or live enum entry) or "opt"
+    (absent from the parent required list).
     """
     if rows is None:
         rows = []
-    if isinstance(node, dict):
-        if isinstance(node.get("properties"), dict):
-            required = set(node.get("required", []))
-            for key, value in node["properties"].items():
+    if not isinstance(node, dict):
+        return rows
+    if "$ref" in node and isinstance(node["$ref"], str):
+        assert schema is not None
+        target = _resolve_pointer(schema, node["$ref"])
+        if id(target) in chain:
+            return rows
+        _walk_nullable_sites(
+            target, schema, doc_steps, _pointer_steps(node["$ref"]),
+            rows, chain + (id(target),))
+        return rows
+    if isinstance(node.get("properties"), dict):
+        required = set(node.get("required", []))
+        for key, value in node["properties"].items():
+            if not isinstance(value, dict):
+                continue
+            if _node_nullable(value):
                 value_type = value.get("type", "?")
-                null_type = isinstance(value_type, list) and "null" in value_type
-                null_any = isinstance(value.get("anyOf"), list) and any(
-                    arm.get("type") == "null" for arm in value["anyOf"])
-                if null_type or null_any:
-                    rows.append({
-                        "doc": doc_steps + ((key,),),
-                        "schema": schema_steps + ((key,),),
-                        "kind": "null",
-                        "null_type": null_type,
-                        "null_any": null_any,
-                    })
-                if key not in required:
-                    rows.append({
-                        "doc": doc_steps + ((key,),),
-                        "schema": schema_steps + ((key,),),
-                        "kind": "opt",
-                    })
-                _walk_nullable_sites(
-                    value, doc_steps + ((key,),), schema_steps + ((key,),), rows)
-        for key in ("items", "additionalProperties"):
-            if isinstance(node.get(key), dict):
-                _walk_nullable_sites(
-                    node[key], doc_steps + ((key,),),
-                    schema_steps + ((key,),), rows)
-        for key in ("anyOf", "oneOf", "allOf"):
-            if isinstance(node.get(key), list):
-                for index, value in enumerate(node[key]):
-                    if isinstance(value, dict):
-                        _walk_nullable_sites(
-                            value, doc_steps,
-                            schema_steps + ((key, index),), rows)
+                rows.append({
+                    "doc": doc_steps + ((key,),),
+                    "schema": schema_steps + ((key,),),
+                    "kind": "null",
+                    "null_type": (isinstance(value_type, list)
+                                  and "null" in value_type),
+                    "null_any": (
+                        isinstance(value.get("anyOf"), list) and any(
+                            arm.get("type") == "null"
+                            for arm in value["anyOf"])),
+                    "null_enum": (
+                        isinstance(value.get("enum"), list)
+                        and None in value["enum"]),
+                })
+            if key not in required:
+                rows.append({
+                    "doc": doc_steps + ((key,),),
+                    "schema": schema_steps + ((key,),),
+                    "kind": "opt",
+                })
+            _walk_nullable_sites(
+                value, schema, doc_steps + ((key,),),
+                schema_steps + ((key,),), rows, chain)
+    for key in ("items", "additionalProperties"):
+        if isinstance(node.get(key), dict):
+            _walk_nullable_sites(
+                node[key], schema, doc_steps + ((key,),),
+                schema_steps + ((key,),), rows, chain)
+    for key in ("anyOf", "oneOf", "allOf"):
+        if isinstance(node.get(key), list):
+            for index, value in enumerate(node[key]):
+                if isinstance(value, dict):
+                    _walk_nullable_sites(
+                        value, schema, doc_steps,
+                        schema_steps + ((key, index),), rows, chain)
     return rows
 
 
 def _schema_node(schema, steps):
-    """Navigate schema steps (properties/items/anyOf arms) to one node."""
+    """Navigate schema steps (properties/items/arms/$defs) to one node."""
     node = schema
     for step in steps:
-        if len(step) == 2 and step[0] in ("anyOf", "oneOf", "allOf"):
+        if len(step) == 2 and step[0] == "$defs":
+            node = node["$defs"][step[1]]
+        elif len(step) == 2 and step[0] in ("anyOf", "oneOf", "allOf"):
             node = node[step[0]][step[1]]
         elif step[0] in ("items", "additionalProperties"):
             node = node[step[0]]
@@ -2159,41 +2237,62 @@ def _schema_node(schema, steps):
     return node
 
 
-def _minimal_value(node, allow_null=True):
+def _minimal_value(node, schema=None, allow_null=True):
     """A minimal value valid against one schema node (graft filler).
 
     Nullable nodes graft as None when allowed; otherwise the first
-    const/enum arm, an empty array, a pattern-matching string, or the
-    required-keys object. Unknown shapes graft as None and fail loudly
-    on validation when wrong.
+    const/enum arm, an allOf merge, a pattern-matching string, a
+    minimum-sized array, or the required-keys object. Local $refs
+    resolve through the owning schema. Unknown shapes graft as None
+    and fail loudly on validation when wrong.
     """
     if not isinstance(node, dict):
         return None
+    if "$ref" in node and isinstance(node["$ref"], str):
+        assert schema is not None
+        return _minimal_value(
+            _resolve_pointer(schema, node["$ref"]), schema, allow_null)
     if "const" in node:
         return copy.deepcopy(node["const"])
     if isinstance(node.get("enum"), list) and node["enum"]:
-        return copy.deepcopy(node["enum"][0])
-    node_type = node.get("type", "?")
-    nullable = (isinstance(node_type, list) and "null" in node_type) or (
-        isinstance(node.get("anyOf"), list)
-        and any(arm.get("type") == "null" for arm in node["anyOf"]))
-    if nullable and allow_null:
+        values = node["enum"] if allow_null else [
+            value for value in node["enum"] if value is not None]
+        return copy.deepcopy(values[0]) if values else None
+    if _node_nullable(node) and allow_null:
         return None
+    node_type = node.get("type", "?")
     if isinstance(node_type, list):
         node_type = next(
             (name for name in node_type if name != "null"), "null")
+    if "allOf" in node:
+        merged, scalar = {}, None
+        own = {key: value for key, value in node.items() if key != "allOf"}
+        candidates = [_minimal_value(own, schema, allow_null)]
+        candidates.extend(
+            _minimal_value(part, schema, allow_null)
+            for part in node["allOf"] if isinstance(part, dict))
+        for candidate in candidates:
+            if isinstance(candidate, dict):
+                merged.update(candidate)
+            elif candidate is not None and scalar is None:
+                scalar = candidate
+        return merged if merged or scalar is None else scalar
     if node_type == "?" and "anyOf" in node:
         arms = [arm for arm in node["anyOf"] if arm.get("type") != "null"]
-        return _minimal_value(arms[0], allow_null) if arms else None
+        return _minimal_value(arms[0], schema, allow_null) if arms else None
     if node_type == "null":
         return None
     if node_type == "object":
         return {
-            key: _minimal_value(node["properties"][key])
+            key: _minimal_value(node["properties"][key], schema)
             for key in node.get("required", [])
         }
     if node_type == "array":
-        return []
+        items = node.get("items")
+        if not isinstance(items, dict):
+            return []
+        return [_minimal_value(items, schema, allow_null)
+                for _ in range(max(node.get("minItems", 0), 0))]
     if node_type == "integer":
         return max(node.get("minimum", 0), 0)
     if node_type == "number":
@@ -2227,13 +2326,16 @@ def _ensure_ancestors(document, schema, steps):
     """
     node, schema_node = document, schema
     for step in steps:
+        while (isinstance(schema_node, dict) and "$ref" in schema_node
+               and isinstance(schema_node["$ref"], str)):
+            schema_node = _resolve_pointer(schema, schema_node["$ref"])
         schema_node = _resolve_anyof(schema_node)
         if step[0] == "items":
             if not isinstance(node, list):
                 return False
             if not node:
                 node.append(_minimal_value(
-                    schema_node.get("items", {}), allow_null=False))
+                    schema_node.get("items", {}), schema, allow_null=False))
             node = node[0]
             schema_node = schema_node.get("items", {})
         elif step[0] == "additionalProperties":
@@ -2244,7 +2346,7 @@ def _ensure_ancestors(document, schema, steps):
             if step[0] not in node or node[step[0]] is None:
                 node[step[0]] = _minimal_value(
                     schema_node.get("properties", {}).get(step[0], {}),
-                    allow_null=False)
+                    schema, allow_null=False)
             node = node[step[0]]
             schema_node = schema_node.get("properties", {}).get(step[0], {})
     return True
@@ -2278,19 +2380,39 @@ def _site_id(row):
         "items[0]" if step == ("items",) else step[0] for step in row["doc"])
 
 
+def _schema_site_id(steps):
+    """Render schema steps (with $defs and combinator arms) as one id."""
+    parts = []
+    for step in steps:
+        if step == ("items",):
+            parts.append("items[0]")
+        elif (len(step) == 2 and isinstance(step[0], str)
+              and step[0] in ("anyOf", "oneOf", "allOf")):
+            parts.append(f"{step[0]}[{step[1]}]")
+        elif len(step) == 2 and step[0] == "$defs":
+            parts.append(f"$defs/{step[1]}")
+        else:
+            parts.append(step[0])
+    return "/".join(parts)
+
+
 def _revert_site(schema, row):
-    """Drop one site's null arm (or require one optional key), in memory."""
+    """Drop one site's null clauses (or require one optional key)."""
     node = _schema_node(schema, row["schema"])
     if row["kind"] == "null":
-        if row["null_type"]:
-            rest = [name for name in node["type"] if name != "null"]
+        node_type = node.get("type", "?")
+        if isinstance(node_type, list) and "null" in node_type:
+            rest = [name for name in node_type if name != "null"]
             node["type"] = rest[0] if len(rest) == 1 else rest
-        if row["null_any"]:
+        if isinstance(node.get("anyOf"), list):
             node["anyOf"] = [
                 arm for arm in node["anyOf"] if arm.get("type") != "null"]
+        if isinstance(node.get("enum"), list) and None in node["enum"]:
+            node["enum"] = [value for value in node["enum"]
+                            if value is not None]
     else:
         parent = _schema_node(schema, row["schema"][:-1])
-        parent.setdefault("required", []).append(row["doc"][-1][0])
+        parent.setdefault("required", []).append(row["schema"][-1][0])
 
 
 def _inventory_sweep_bases(row):
@@ -2309,6 +2431,72 @@ def _inventory_sweep_bases(row):
             "v071-inventory-keyops.json", None)
 
 
+_OBJECT_OBSERVATIONS_SCHEMA_FILES = {
+    1: "inventory-v1-object-observations.schema.json",
+    **{version: "inventory-v1-object-observations-v"
+        f"{version}.schema.json" for version in range(2, 10)},
+}
+
+_OO_GOLDEN_SECTIONS = {
+    1: "object-observations.json",
+    5: "object-observations-v5.json",
+    6: "object-observations-v6.json",
+}
+
+
+def _dedup_oo_rows(rows):
+    """Collapse walker rows by schema node, keeping every use doc path."""
+    grouped = {}
+    for row in rows:
+        key = (row["kind"], row["schema"])
+        grouped.setdefault(key, []).append(row["doc"])
+    deduped = []
+    for (kind, schema_steps), doc_paths in grouped.items():
+        ordered = list(dict.fromkeys(doc_paths))
+        deduped.append({"kind": kind, "schema": schema_steps,
+                        "docs": ordered})
+    return deduped
+
+
+def _oo_allof_arms(parent):
+    """Every object arm of an allOf discriminated union."""
+    arms = []
+    for part in parent.get("allOf", []):
+        if isinstance(part, dict) and "anyOf" in part:
+            arms.extend(arm for arm in part["anyOf"]
+                        if isinstance(arm, dict))
+        elif isinstance(part, dict):
+            arms.append(part)
+    return arms
+
+
+def _sweep_oo_host(version, schema):
+    """One sweep host section per object-observations version.
+
+    Versions with committed populated sections reuse them (the v1/v5/v6
+    goldens, the v4 keyops capture, the v8 provider golden's inner
+    section); versions without one graft a minimal section from the
+    schema root.
+    """
+    if version in _OO_GOLDEN_SECTIONS:
+        name = _OO_GOLDEN_SECTIONS[version]
+        if name not in _SWEEP_FIXTURE_CACHE:
+            _SWEEP_FIXTURE_CACHE[name] = json.loads(
+                (ROOT / "tests/fixtures/key-operations" / name).read_text())
+        return copy.deepcopy(_SWEEP_FIXTURE_CACHE[name])
+    if version == 4:
+        return _sweep_inventory_base(
+            "v071-inventory-keyops.json")["object_observations"]
+    if version == 8:
+        name = "provider-observations-v8.json"
+        if name not in _SWEEP_FIXTURE_CACHE:
+            _SWEEP_FIXTURE_CACHE[name] = json.loads(
+                (ROOT / "tests/fixtures/key-operations" / name).read_text())
+        return copy.deepcopy(
+            _SWEEP_FIXTURE_CACHE[name]["provider_observations"])
+    return _minimal_value(schema, schema)
+
+
 _SWEEP_FIXTURE_CACHE = {}
 
 
@@ -2325,11 +2513,12 @@ def _sweep_inventory_base(name):
 
 
 
-# Pinned nullable/optional site inventory (v072-docs-truth-c14 fix2): the
-# exact site ids the walker must find in the shipped schemas. A guard
-# removal (dropped null arm, newly required key) or addition changes the
-# walked set and fails the sweep until this list is updated with its
-# review-visible delta. Regenerate from the schemas with the walker.
+# Pinned nullable/optional site inventory for the two top-level schemas:
+# the exact site ids the walker must find in inventory-v1 and
+# inventory-diff-v1. A guard removal (dropped null clause, newly
+# required key) or addition changes the walked set and fails the sweep
+# until this list is updated with its review-visible delta. Regenerate
+# from the schemas with the walker.
 _EXPECTED_SWEEP_SITES = frozenset({
     "diff:null:/after/budgets/inventory_attach_modules",
     "diff:null:/after/budgets/inventory_endpoints",
@@ -2601,6 +2790,188 @@ _EXPECTED_SWEEP_SITES = frozenset({
     "inv:opt:/unmatched_excludes",
     "inv:opt:/unmatched_forwarding",
     "inv:opt:/unmatched_modules",
+})
+
+
+
+# Pinned nullable/optional site inventory for the versioned
+# object-observations schemas (v1 base file plus v2-v9): the exact
+# schema-node ids the walker must find. Ids name schema paths ($defs
+# included) because one shared guard serves every referencing
+# property. A guard removal or addition changes the walked set and
+# fails the sweep until this list is updated with its review-visible
+# delta. Regenerate from the schemas with the walker.
+_EXPECTED_OO_SWEEP_SITES = frozenset({
+    "oov1:null:$defs/metadata_field_class/value",
+    "oov1:null:$defs/metadata_field_curve/value",
+    "oov1:null:$defs/metadata_field_key_type/value",
+    "oov1:null:$defs/metadata_field_modulus_bits/value",
+    "oov1:null:$defs/metadata_field_token/value",
+    "oov1:null:$defs/metadata_field_value_len/value",
+    "oov1:null:$defs/object_row/attribution_reason",
+    "oov1:null:$defs/object_row/birth",
+    "oov1:null:$defs/object_row/creation",
+    "oov1:null:$defs/object_row/label",
+    "oov1:null:$defs/object_row/lifetime_reason",
+    "oov2:null:$defs/metadata_field_class/value",
+    "oov2:null:$defs/metadata_field_curve/value",
+    "oov2:null:$defs/metadata_field_key_type/value",
+    "oov2:null:$defs/metadata_field_modulus_bits/value",
+    "oov2:null:$defs/metadata_field_token/value",
+    "oov2:null:$defs/metadata_field_value_len/value",
+    "oov2:null:$defs/object_row/attribution_reason",
+    "oov2:null:$defs/object_row/birth",
+    "oov2:null:$defs/object_row/creation",
+    "oov2:null:$defs/object_row/label",
+    "oov2:null:$defs/object_row/lifetime_reason",
+    "oov3:null:$defs/metadata_field_class/value",
+    "oov3:null:$defs/metadata_field_curve/value",
+    "oov3:null:$defs/metadata_field_key_type/value",
+    "oov3:null:$defs/metadata_field_modulus_bits/value",
+    "oov3:null:$defs/metadata_field_token/value",
+    "oov3:null:$defs/metadata_field_value_len/value",
+    "oov3:null:$defs/object_row/attribution_reason",
+    "oov3:null:$defs/object_row/birth",
+    "oov3:null:$defs/object_row/creation",
+    "oov3:null:$defs/object_row/label",
+    "oov3:null:$defs/object_row/lifetime_reason",
+    "oov4:null:$defs/metadata_field_class/value",
+    "oov4:null:$defs/metadata_field_curve/value",
+    "oov4:null:$defs/metadata_field_key_type/value",
+    "oov4:null:$defs/metadata_field_modulus_bits/value",
+    "oov4:null:$defs/metadata_field_token/value",
+    "oov4:null:$defs/metadata_field_value_len/value",
+    "oov4:null:$defs/object_row/attribution_reason",
+    "oov4:null:$defs/object_row/birth",
+    "oov4:null:$defs/object_row/creation",
+    "oov4:null:$defs/object_row/label",
+    "oov4:null:$defs/object_row/lifetime_reason",
+    "oov5:null:$defs/metadata_field_class/value",
+    "oov5:null:$defs/metadata_field_curve/value",
+    "oov5:null:$defs/metadata_field_key_type/value",
+    "oov5:null:$defs/metadata_field_modulus_bits/value",
+    "oov5:null:$defs/metadata_field_parameter_set/value",
+    "oov5:null:$defs/metadata_field_token/value",
+    "oov5:null:$defs/metadata_field_value_len/value",
+    "oov5:null:$defs/object_row/attribution_reason",
+    "oov5:null:$defs/object_row/birth",
+    "oov5:null:$defs/object_row/creation",
+    "oov5:null:$defs/object_row/label",
+    "oov5:null:$defs/object_row/lifetime_reason",
+    "oov6:null:$defs/metadata_field_class/reason",
+    "oov6:null:$defs/metadata_field_class/source",
+    "oov6:null:$defs/metadata_field_class/value",
+    "oov6:null:$defs/metadata_field_curve/reason",
+    "oov6:null:$defs/metadata_field_curve/source",
+    "oov6:null:$defs/metadata_field_curve/value",
+    "oov6:null:$defs/metadata_field_key_type/reason",
+    "oov6:null:$defs/metadata_field_key_type/source",
+    "oov6:null:$defs/metadata_field_key_type/value",
+    "oov6:null:$defs/metadata_field_modulus_bits/reason",
+    "oov6:null:$defs/metadata_field_modulus_bits/source",
+    "oov6:null:$defs/metadata_field_modulus_bits/value",
+    "oov6:null:$defs/metadata_field_parameter_set/reason",
+    "oov6:null:$defs/metadata_field_parameter_set/source",
+    "oov6:null:$defs/metadata_field_parameter_set/value",
+    "oov6:null:$defs/metadata_field_token/reason",
+    "oov6:null:$defs/metadata_field_token/source",
+    "oov6:null:$defs/metadata_field_token/value",
+    "oov6:null:$defs/metadata_field_value_len/reason",
+    "oov6:null:$defs/metadata_field_value_len/source",
+    "oov6:null:$defs/metadata_field_value_len/value",
+    "oov6:null:$defs/object_row/attribution_reason",
+    "oov6:null:$defs/object_row/birth",
+    "oov6:null:$defs/object_row/creation",
+    "oov6:null:$defs/object_row/label",
+    "oov6:null:$defs/object_row/lifetime_reason",
+    "oov7:null:$defs/inferred_family/value",
+    "oov7:null:$defs/inferred_size/detail",
+    "oov7:null:$defs/metadata_field_class/reason",
+    "oov7:null:$defs/metadata_field_class/source",
+    "oov7:null:$defs/metadata_field_class/value",
+    "oov7:null:$defs/metadata_field_curve/reason",
+    "oov7:null:$defs/metadata_field_curve/source",
+    "oov7:null:$defs/metadata_field_curve/value",
+    "oov7:null:$defs/metadata_field_key_type/reason",
+    "oov7:null:$defs/metadata_field_key_type/source",
+    "oov7:null:$defs/metadata_field_key_type/value",
+    "oov7:null:$defs/metadata_field_modulus_bits/reason",
+    "oov7:null:$defs/metadata_field_modulus_bits/source",
+    "oov7:null:$defs/metadata_field_modulus_bits/value",
+    "oov7:null:$defs/metadata_field_parameter_set/reason",
+    "oov7:null:$defs/metadata_field_parameter_set/source",
+    "oov7:null:$defs/metadata_field_parameter_set/value",
+    "oov7:null:$defs/metadata_field_token/reason",
+    "oov7:null:$defs/metadata_field_token/source",
+    "oov7:null:$defs/metadata_field_token/value",
+    "oov7:null:$defs/metadata_field_value_len/reason",
+    "oov7:null:$defs/metadata_field_value_len/source",
+    "oov7:null:$defs/metadata_field_value_len/value",
+    "oov7:null:$defs/object_row/attribution_reason",
+    "oov7:null:$defs/object_row/birth",
+    "oov7:null:$defs/object_row/creation",
+    "oov7:null:$defs/object_row/label",
+    "oov7:null:$defs/object_row/lifetime_reason",
+    "oov7:opt:$defs/inferred_family/conflict_completions",
+    "oov7:opt:$defs/inferred_family/conflict_value",
+    "oov7:opt:$defs/inferred_family/further_conflicts",
+    "oov7:opt:$defs/inferred_size/conflict_detail",
+    "oov7:opt:$defs/inferred_size/further_conflicts",
+    "oov7:opt:$defs/size_detail/about",
+    "oov7:opt:$defs/size_detail/curve",
+    "oov7:opt:$defs/size_detail/label",
+    "oov7:opt:$defs/size_detail/material_octets",
+    "oov7:opt:$defs/size_detail/modulus_bytes",
+    "oov7:opt:$defs/size_detail/octets",
+    "oov7:opt:$defs/size_detail/parameter_set",
+    "oov7:opt:$defs/size_detail/size_class",
+    "oov8:null:$defs/token_row/manufacturer",
+    "oov8:null:$defs/token_row/model",
+    "oov8:opt:$defs/mechanism_row/instance",
+    "oov8:opt:$defs/token_row/instance",
+    "oov8:opt:$defs/token_row/manufacturer_reason",
+    "oov8:opt:$defs/token_row/model_reason",
+    "oov9:null:$defs/inferred_family/value",
+    "oov9:null:$defs/inferred_size/detail",
+    "oov9:null:$defs/metadata_field_class/reason",
+    "oov9:null:$defs/metadata_field_class/source",
+    "oov9:null:$defs/metadata_field_class/value",
+    "oov9:null:$defs/metadata_field_curve/reason",
+    "oov9:null:$defs/metadata_field_curve/source",
+    "oov9:null:$defs/metadata_field_curve/value",
+    "oov9:null:$defs/metadata_field_key_type/reason",
+    "oov9:null:$defs/metadata_field_key_type/source",
+    "oov9:null:$defs/metadata_field_key_type/value",
+    "oov9:null:$defs/metadata_field_modulus_bits/reason",
+    "oov9:null:$defs/metadata_field_modulus_bits/source",
+    "oov9:null:$defs/metadata_field_modulus_bits/value",
+    "oov9:null:$defs/metadata_field_parameter_set/reason",
+    "oov9:null:$defs/metadata_field_parameter_set/source",
+    "oov9:null:$defs/metadata_field_parameter_set/value",
+    "oov9:null:$defs/metadata_field_token/reason",
+    "oov9:null:$defs/metadata_field_token/source",
+    "oov9:null:$defs/metadata_field_token/value",
+    "oov9:null:$defs/metadata_field_value_len/reason",
+    "oov9:null:$defs/metadata_field_value_len/source",
+    "oov9:null:$defs/metadata_field_value_len/value",
+    "oov9:null:$defs/object_row/attribution_reason",
+    "oov9:null:$defs/object_row/birth",
+    "oov9:null:$defs/object_row/creation",
+    "oov9:null:$defs/object_row/label",
+    "oov9:null:$defs/object_row/lifetime_reason",
+    "oov9:opt:$defs/inferred_family/conflict_completions",
+    "oov9:opt:$defs/inferred_family/conflict_value",
+    "oov9:opt:$defs/inferred_family/further_conflicts",
+    "oov9:opt:$defs/inferred_size/conflict_detail",
+    "oov9:opt:$defs/inferred_size/further_conflicts",
+    "oov9:opt:$defs/size_detail/about",
+    "oov9:opt:$defs/size_detail/curve",
+    "oov9:opt:$defs/size_detail/label",
+    "oov9:opt:$defs/size_detail/material_octets",
+    "oov9:opt:$defs/size_detail/modulus_bytes",
+    "oov9:opt:$defs/size_detail/octets",
+    "oov9:opt:$defs/size_detail/parameter_set",
+    "oov9:opt:$defs/size_detail/size_class",
 })
 
 class UpgradeArtifactValidationTests(unittest.TestCase):
@@ -2880,15 +3251,17 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
         self.assertEqual(self.validation.diff_errors(document, before, after), [])
 
     def test_nullable_and_optional_schema_sites_kill_reversion(self):
-        # Class-closure sweep for the nullable/omitted-output class.
-        # Every site the walker finds in the shipped schemas is
-        # reverted in memory (null arm dropped, or the key required),
-        # and a document carrying null (or the omission) at that site
-        # must fail with a site-attributed error, while a
+        # Class-closure sweep for the nullable/omitted-output class in
+        # the two top-level schemas (inventory-v1 and
+        # inventory-diff-v1). Every site the walker finds there is
+        # reverted in memory (null clauses dropped, or the key
+        # required), and a document carrying null (or the omission) at
+        # that site must fail with a site-attributed error, while a
         # non-null-at-site twin still passes the reverted schema (a
         # surgical revert, not corruption). Each row names its host
         # document; a row no host can carry fails loudly instead of
-        # passing vacuously.
+        # passing vacuously. The versioned object-observations schemas
+        # have their own sweep below.
         json_schema = self.validation.json_schema
         schema_files = {
             "inv": ROOT / "docs/schema/inventory-v1.schema.json",
@@ -2985,6 +3358,159 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
                     else:
                         self.fail(
                             f"no host document for {site}: "
+                            + "; ".join(failures))
+
+    def test_versioned_object_observation_sites_kill_reversion(self):
+        # Class-closure sweep for the versioned object-observations
+        # schemas (the v1 base file plus v2-v9) behind the artifact
+        # validator's version dispatch, and the v8 provider section
+        # file. Same mechanics as the top-level sweep: every walked
+        # site reverts in memory and a section carrying null (or the
+        # omission) at that site must fail with a site-attributed
+        # error, while a twin scrubbed non-null at every use path
+        # still passes. Rows are schema nodes, so a shared $defs guard
+        # is tested once no matter how many properties reference it;
+        # the pinned set below names every row.
+        json_schema = self.validation.json_schema
+        schemas, schema_files = {}, {}
+        for version, filename in _OBJECT_OBSERVATIONS_SCHEMA_FILES.items():
+            path = ROOT / "docs/schema" / filename
+            schemas[version] = json.loads(path.read_text())
+            schema_files[version] = path
+        walked = {}
+        for version, schema in schemas.items():
+            rows = _walk_nullable_sites(schema, schema)
+            walked[version] = sorted(
+                _dedup_oo_rows(rows),
+                key=lambda row: (_schema_site_id(row["schema"]),
+                                 row["kind"]))
+        found = {
+            f"oov{version}:{row['kind']}:"
+            f"{_schema_site_id(row['schema'])}"
+            for version, rows in walked.items() for row in rows
+        }
+        missing = _EXPECTED_OO_SWEEP_SITES - found
+        extra = found - _EXPECTED_OO_SWEEP_SITES
+        if missing or extra:
+            self.fail(
+                "versioned sweep site drift: "
+                f"missing={sorted(missing)} extra={sorted(extra)}")
+        hosts = {}
+        for version, schema in schemas.items():
+            host = _sweep_oo_host(version, schema)
+            if version == 8:
+                errors = json_schema.validate(
+                    host, schema, schema_files[version], strict=True)
+            else:
+                errors = self.validation.object_observations_schema_errors(
+                    host)
+            self.assertEqual(errors, [], f"v{version} host section invalid")
+            hosts[version] = host
+
+        def attempt(version, schema, schema_file, host, full_errors,
+                    row, doc_path):
+            parent, leaf = doc_path[:-1], doc_path[-1][0]
+            section = copy.deepcopy(host)
+            if not _ensure_ancestors(section, schema, parent):
+                return "ancestor graft conflict"
+            holders = _holders(section, parent)
+            if not holders or not all(
+                    isinstance(holder, dict) for holder in holders):
+                return "site holder is not an object"
+            if row["kind"] == "null":
+                holders[0][leaf] = None
+            else:
+                holders[0].pop(leaf, None)
+            parent_node = _schema_node(schema, row["schema"][:-1])
+            if (row["kind"] == "opt" and isinstance(parent_node, dict)
+                    and "allOf" in parent_node):
+                arms = [arm for arm in _oo_allof_arms(parent_node)
+                        if leaf not in arm.get("required", [])]
+                if not arms:
+                    return "no union arm omits the leaf"
+                holders[0].clear()
+                for key in arms[0].get("required", []):
+                    holders[0][key] = _minimal_value(
+                        arms[0]["properties"].get(key, {}), schema,
+                        allow_null=False)
+                holders[0].pop(leaf, None)
+            accepted = full_errors(section)
+            if accepted:
+                return f"mutant rejected by current schema: {accepted[0]}"
+            reverted = copy.deepcopy(schema)
+            _revert_site(reverted, row)
+            killed = json_schema.validate(
+                section, reverted, schema_file, strict=True)
+            leaf_path = "$" + "".join(
+                "[0]" if step == ("items",) else f".{step[0]}"
+                for step in doc_path)
+            attributed = killed and (leaf in str(killed) or any(
+                error.endswith("matches no anyOf clause")
+                and leaf_path.startswith(error.split(":")[0])
+                for error in killed))
+            if not attributed:
+                return f"revert not killed: {killed}"
+            twin = copy.deepcopy(section)
+            twin_arm = None
+            if isinstance(parent_node, dict) and "allOf" in parent_node:
+                for arm in _oo_allof_arms(parent_node):
+                    if leaf in arm.get("properties", {}):
+                        twin_arm = arm
+                        break
+                if twin_arm is None:
+                    return "leaf mentioned by no union arm"
+            for twin_path in row["docs"]:
+                twin_holders = _holders(twin, twin_path[:-1]) or []
+                for holder in twin_holders:
+                    if not isinstance(holder, dict):
+                        continue
+                    if twin_arm is not None:
+                        holder.clear()
+                        for key in twin_arm.get("required", []):
+                            holder[key] = _minimal_value(
+                                twin_arm["properties"].get(key, {}), schema,
+                                allow_null=False)
+                        holder[leaf] = _minimal_value(
+                            twin_arm["properties"][leaf], schema,
+                            allow_null=row["kind"] != "null")
+                    elif row["kind"] == "null":
+                        node = _schema_node(schema, row["schema"])
+                        holder[leaf] = _minimal_value(
+                            node, schema, allow_null=False)
+                    else:
+                        holder[leaf] = _minimal_value(
+                            parent_node["properties"][leaf], schema)
+            twin_errors = json_schema.validate(
+                twin, reverted, schema_file, strict=True)
+            if twin_errors:
+                return f"revert not surgical: {twin_errors[0]}"
+            return None
+
+        for version, rows in walked.items():
+            schema = schemas[version]
+            schema_file = schema_files[version]
+            if version == 8:
+                full_errors = lambda section: json_schema.validate(
+                    section, schema, schema_file, strict=True)
+            else:
+                full_errors = (
+                    self.validation.object_observations_schema_errors)
+            for row in rows:
+                site = (f"oov{version}:{row['kind']}:"
+                        f"{_schema_site_id(row['schema'])}")
+                with self.subTest(site=site):
+                    failures = []
+                    for doc_path in row["docs"]:
+                        failure = attempt(
+                            version, schema, schema_file, hosts[version],
+                            full_errors, row, doc_path)
+                        if failure is None:
+                            break
+                        failures.append(
+                            f"{_site_id({'doc': doc_path})}: {failure}")
+                    else:
+                        self.fail(
+                            f"no host path for {site}: "
                             + "; ".join(failures))
 
     def test_diff_limitations_enum_matches_documented_vocabulary(self):

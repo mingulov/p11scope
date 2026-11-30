@@ -101696,7 +101696,9 @@ fn no_context_row_stays_at_capture_end_when_the_filed_view_leaves() {
     engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
     let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
     assert_eq!(outcome, (false, false, false, false));
-    // The filed view leaves before any context attaches for it.
+    // The filed view leaves through the production release path before
+    // any context attaches for it.
+    engine.release_view_id(view);
     engine.views.retain(|candidate| candidate.id() != view);
     engine.settle_terminal_drain();
     child.close();
@@ -101707,6 +101709,11 @@ fn no_context_row_stays_at_capture_end_when_the_filed_view_leaves() {
         }),
         "a filed view that left keeps its row: {:?}",
         engine.counters.object_skips
+    );
+    assert!(
+        engine.loader_context_gap_views.is_empty(),
+        "release folds the owed filing out of the list ({} left)",
+        engine.loader_context_gap_views.len()
     );
 }
 
@@ -101777,6 +101784,53 @@ fn ambiguous_row_stays_at_capture_end_when_the_ambiguity_collapses_to_unique() {
         }),
         "the plan row stands with the counter row: {:?}",
         engine.plan.skipped
+    );
+}
+
+/// Subjects settle independently: a landed export transient withdraws
+/// only the export row while an unsettled getter ambiguity keeps its
+/// own row (and vice versa would hold by symmetry).
+#[test]
+fn loader_context_subjects_settle_independently() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    engine.note_loader_context_gap(
+        view,
+        LoaderContextGapCause::MissingContext,
+        LoaderContextGapSubject::Export,
+    );
+    engine.mark_partial(
+        "live export hook",
+        "a refreshed provider had no unique attached loader context",
+    );
+    engine.note_loader_context_gap(
+        view,
+        LoaderContextGapCause::Ambiguous,
+        LoaderContextGapSubject::ManifestGetter,
+    );
+    engine.mark_partial(
+        "live manifest getter hook",
+        "a manifest getter's process had no unique attached loader context",
+    );
+    engine.note_loader_context_attached(view);
+    engine.settle_terminal_drain();
+    child.close();
+    assert!(
+        !engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"
+        }),
+        "the settled export row withdraws: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live manifest getter hook"
+                && skip.reason
+                    == "a manifest getter's process had no unique attached loader context"
+        }),
+        "the unsettled getter row stands: {:?}",
+        engine.counters.object_skips
     );
 }
 

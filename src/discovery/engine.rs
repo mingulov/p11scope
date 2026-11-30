@@ -1201,16 +1201,19 @@ pub struct Engine {
     quantum_deferral_unsettled: bool,
     quantum_deferral_records: Vec<Skipped>,
     /// Views whose export/getter attach filed the no-unique-loader-context
-    /// row and whose context has not attached since. The row announces an
-    /// arm that had not landed when the attach ran; once every filed view
-    /// attaches under a unique context the retry has landed and the row
-    /// is withdrawn at capture end (the late attach still shows in the
-    /// causal timing gap). Keyed by allocation like the quantum deferrals,
-    /// so a reused id never settles another view's row.
-    loader_context_gap_views: Vec<(ProcessViewId, ViewAdmission)>,
-    /// A filed view left before its context attached: its row can never
-    /// settle, so it stands for the rest of the capture.
-    loader_context_gap_unsettled: bool,
+    /// row and whose context has not attached since. Each entry carries
+    /// the typed filing cause: a transient missing context settles when
+    /// the view later attaches under a unique context (the row announced
+    /// a retry that landed; the late attach still shows in the causal
+    /// timing gap), while an ambiguity never settles. Keyed by
+    /// allocation like the quantum deferrals, so a reused id never
+    /// settles another view's row.
+    loader_context_gap_views: Vec<LoaderContextGapOwed>,
+    /// Subjects with a filed view that left before its context attached:
+    /// their rows can never settle, so they stand for the rest of the
+    /// capture. Departed entries fold here at release, which keeps the
+    /// owed list bounded by the retained views.
+    loader_context_gap_unsettled: BTreeSet<LoaderContextGapSubject>,
     retirement_intents: PendingViewRetirements,
     ready_expected_removals: BTreeSet<ProcessViewId>,
     // Original custody and exact Session endpoint proof survive only the
@@ -6705,6 +6708,50 @@ enum GetterOwner {
     Ending,
     /// A gated dynamic view: its loader arms on the requested next scan.
     AwaitLoader,
+}
+
+/// Why a no-unique-loader-context row was filed for one view (typed so
+/// capture-end settlement never confuses the transient arm-not-landed
+/// race, which a later unique attach resolves, with an ambiguity,
+/// which never settles).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LoaderContextGapCause {
+    /// No attached context existed and no deferred re-arm was owed: the
+    /// arm had simply not landed when the attach ran.
+    MissingContext,
+    /// Two or more attached contexts: attribution is impossible, never
+    /// retried, and never settled by a later collapse.
+    Ambiguous,
+}
+
+/// Which attach filed the row. Each subject's row withdraws
+/// independently: a settled export row leaves an unsettled getter row
+/// (and vice versa) standing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum LoaderContextGapSubject {
+    Export,
+    ManifestGetter,
+}
+
+/// One owed no-context filing: the view allocation that filed, why, and
+/// which row it owns. A reused numeric id never matches another
+/// generation's allocation.
+#[derive(Clone)]
+struct LoaderContextGapOwed {
+    view: ProcessViewId,
+    admission: ViewAdmission,
+    cause: LoaderContextGapCause,
+    subject: LoaderContextGapSubject,
+}
+
+/// The settlement cause for a filing resolution. Only a missing context
+/// may later settle; every other resolution (ambiguity today, any
+/// future filing variant) stays permanent (fail-closed).
+fn loader_context_gap_cause(resolution: LoaderAttachResolution) -> LoaderContextGapCause {
+    match resolution {
+        LoaderAttachResolution::NoneNoContext => LoaderContextGapCause::MissingContext,
+        _ => LoaderContextGapCause::Ambiguous,
+    }
 }
 
 /// Why a view has no manifest getter owner (typed so callers never match
@@ -15604,7 +15651,7 @@ impl Engine {
             quantum_deferral_unsettled: false,
             quantum_deferral_records: Vec::new(),
             loader_context_gap_views: Vec::new(),
-            loader_context_gap_unsettled: false,
+            loader_context_gap_unsettled: BTreeSet::new(),
             retirement_intents: PendingViewRetirements::new(),
             ready_expected_removals: BTreeSet::new(),
             ended_pid_retirement: None,
@@ -18148,6 +18195,9 @@ impl Engine {
         self.pending_loader_arm_scans.retain(|key| key.view != id);
         self.exec_rearm_views.remove(&id);
         self.refresh_queue.clear_deferred_rearm_for_view(id);
+        // A filed view that left can never settle: fold its owed loader-
+        // context filings into the unsettled set before the id recycles.
+        self.release_loader_context_gaps(id);
         self.pending_leader_exit_order.remove(&id);
         self.leader_exit_hook_ns.remove(&id);
         // The tick prunes retry counts only at its start: a view released
@@ -30355,7 +30405,12 @@ impl Engine {
                 return (false, false, true, false);
             }
             Err(GetterNoOwner::NoUniqueContext) => {
-                self.note_loader_context_gap(view);
+                let cause = loader_context_gap_cause(self.resolve_loader_attach(view));
+                self.note_loader_context_gap(
+                    view,
+                    cause,
+                    LoaderContextGapSubject::ManifestGetter,
+                );
                 self.mark_partial(
                     "live manifest getter hook",
                     "a manifest getter's process had no unique attached loader context",
@@ -30458,13 +30513,15 @@ impl Engine {
             // Typed resolution shared with the manifest-getter site: retry
             // only a deferred re-arm (empty registry plus the re-arm mark
             // for this view). Ambiguity and missing context without a mark
-            // file a permanent gap — attribution is impossible or unowed.
+            // file with their typed cause: the transient may settle at
+            // capture end, the ambiguity never does.
             match self.resolve_loader_attach(view) {
                 LoaderAttachResolution::NoneDeferredRearm => {
                     return (false, false, true, false);
                 }
-                _ => {
-                    self.note_loader_context_gap(view);
+                resolution => {
+                    let cause = loader_context_gap_cause(resolution);
+                    self.note_loader_context_gap(view, cause, LoaderContextGapSubject::Export);
                     self.mark_partial(
                         "live export hook",
                         "a refreshed provider had no unique attached loader context",
@@ -31711,32 +31768,43 @@ impl Engine {
         self.plan.skipped.retain(|skip| *skip != announced);
     }
 
-    /// Records that `view`'s attach filed a no-unique-loader-context row:
-    /// its arm had not landed when the attach ran. A view no retained
+    /// Records that `view`'s attach filed a no-unique-loader-context row,
+    /// with the typed cause and the owning subject. A view no retained
     /// allocation backs can never settle, exactly like a quantum deferral.
-    fn note_loader_context_gap(&mut self, view: ProcessViewId) {
+    fn note_loader_context_gap(
+        &mut self,
+        view: ProcessViewId,
+        cause: LoaderContextGapCause,
+        subject: LoaderContextGapSubject,
+    ) {
         let admission = self
             .views
             .iter()
             .find(|candidate| candidate.id() == view)
             .map(ProcessView::view_admission);
         let Some(admission) = admission else {
-            self.loader_context_gap_unsettled = true;
+            self.loader_context_gap_unsettled.insert(subject);
             return;
         };
-        if !self
-            .loader_context_gap_views
-            .iter()
-            .any(|(owed, owed_admission)| {
-                *owed == view && owed_admission.same_allocation(&admission)
-            })
-        {
-            self.loader_context_gap_views.push((view, admission));
+        if !self.loader_context_gap_views.iter().any(|owed| {
+            owed.view == view
+                && owed.admission.same_allocation(&admission)
+                && owed.cause == cause
+                && owed.subject == subject
+        }) {
+            self.loader_context_gap_views.push(LoaderContextGapOwed {
+                view,
+                admission,
+                cause,
+                subject,
+            });
         }
     }
 
     /// Records that `view` now attaches under a unique loader context (or
-    /// its view-owned getter owner): a row filed for it has landed.
+    /// its view-owned getter owner): its transient filings have landed.
+    /// Ambiguity filings are never cleared: a later collapse does not
+    /// rewrite the permanent row.
     fn note_loader_context_attached(&mut self, view: ProcessViewId) {
         let admission = self
             .views
@@ -31744,43 +31812,75 @@ impl Engine {
             .find(|candidate| candidate.id() == view)
             .map(ProcessView::view_admission);
         if let Some(admission) = admission {
-            self.loader_context_gap_views
-                .retain(|(owed, owed_admission)| {
-                    !(*owed == view && owed_admission.same_allocation(&admission))
-                });
+            self.loader_context_gap_views.retain(|owed| {
+                !(owed.view == view
+                    && owed.admission.same_allocation(&admission)
+                    && owed.cause == LoaderContextGapCause::MissingContext)
+            });
         }
     }
 
-    /// Capture end: a no-unique-loader-context row whose every filed view
-    /// later attached under a unique context announced a retry that
-    /// landed, so the row is withdrawn (the late attach still shows in
-    /// the causal timing gap). Any filed view still unattached — or gone
-    /// before attaching — keeps the row.
+    /// Folds a released view's owed filings into the per-subject unsettled
+    /// set: a filed view that left can never settle, so its rows stand.
+    /// Id-only match is safe at release: no recycled allocation with this
+    /// id can hold entries yet, and the entries leave before the id does.
+    fn release_loader_context_gaps(&mut self, id: ProcessViewId) {
+        let mut folded = Vec::new();
+        self.loader_context_gap_views.retain(|owed| {
+            if owed.view == id {
+                folded.push(owed.subject);
+                false
+            } else {
+                true
+            }
+        });
+        self.loader_context_gap_unsettled.extend(folded);
+    }
+
+    /// Capture end: each subject's row is withdrawn only when every view
+    /// that filed it for a transient missing context later attached
+    /// under a unique context (the row announced a retry that landed;
+    /// the late attach still shows in the causal timing gap). Ambiguity
+    /// filings, still-unattached views, and departed views keep their
+    /// subject's row; subjects settle independently.
     fn withdraw_landed_loader_context_gaps(&mut self) {
         let views = &self.views;
-        let before = self.loader_context_gap_views.len();
-        self.loader_context_gap_views
-            .retain(|(owed, owed_admission)| {
-                views.iter().any(|view| {
-                    view.id() == *owed && view.view_admission().same_allocation(owed_admission)
-                })
+        let mut departed = Vec::new();
+        self.loader_context_gap_views.retain(|owed| {
+            let retained = views.iter().any(|view| {
+                view.id() == owed.view && view.view_admission().same_allocation(&owed.admission)
             });
-        if self.loader_context_gap_views.len() != before {
-            self.loader_context_gap_unsettled = true;
-        }
-        if self.loader_context_gap_unsettled || !self.loader_context_gap_views.is_empty() {
-            return;
-        }
-        for record in [
-            Skipped {
-                subject: "live export hook".into(),
-                reason: "a refreshed provider had no unique attached loader context".into(),
-            },
-            Skipped {
-                subject: "live manifest getter hook".into(),
-                reason: "a manifest getter's process had no unique attached loader context".into(),
-            },
+            if !retained {
+                departed.push(owed.subject);
+            }
+            retained
+        });
+        self.loader_context_gap_unsettled.extend(departed);
+        for (subject, record) in [
+            (
+                LoaderContextGapSubject::Export,
+                Skipped {
+                    subject: "live export hook".into(),
+                    reason: "a refreshed provider had no unique attached loader context".into(),
+                },
+            ),
+            (
+                LoaderContextGapSubject::ManifestGetter,
+                Skipped {
+                    subject: "live manifest getter hook".into(),
+                    reason: "a manifest getter's process had no unique attached loader context"
+                        .into(),
+                },
+            ),
         ] {
+            if self.loader_context_gap_unsettled.contains(&subject)
+                || self
+                    .loader_context_gap_views
+                    .iter()
+                    .any(|owed| owed.subject == subject)
+            {
+                continue;
+            }
             self.counters.object_skips.retain(|skip| *skip != record);
             self.plan.skipped.retain(|skip| *skip != record);
             for input in self.scan_inputs.values_mut() {

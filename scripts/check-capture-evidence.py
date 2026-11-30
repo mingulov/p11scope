@@ -6529,6 +6529,32 @@ def discovery_fixture(sources=("scan",)):
     ]
 
 
+def sync_discovery_counts(document):
+    """Recompute discovery_uncorroborated from the installed rows.
+
+    Fixture coherence helper (not a second oracle): mirrors the
+    standalone/ignored/fallback count in
+    exact_manifest_object_fallbacks, so a fixture that swaps
+    discovery rows stays producer-shaped. Call after replacing
+    evidence["discovery"].
+    """
+    rows = document["evidence"]["discovery"]
+    standalone = sum(
+        ("manifest" in module["sources"] or "prearm" in module["sources"])
+        and not module["corroborated"]
+        for module in rows
+    )
+    ignored = sum(
+        outcome == "identity_mismatch"
+        for module in rows
+        for outcome in module["corroboration"]
+    )
+    fallbacks = document["evidence"]["manifest_object_fallbacks"]
+    document["evidence"]["discovery_uncorroborated"] = (
+        standalone + ignored + len(fallbacks)
+    )
+
+
 # An object-level scan loss after capture-output subject bounding.
 DISCOVERY_SKIP = {
     "name": DISCOVERY_SUBJECT,
@@ -7944,6 +7970,7 @@ def self_test():
             if mirror:
                 document["evidence"]["skipped"].append(copy.deepcopy(gap))
         document["evidence"]["discovery"] = rows
+        sync_discovery_counts(document)
         document["capture"]["modules"] = [
             {key: row[key] for key in ("path", "dev", "ino", "sha256", "build_id")}
         ]
@@ -7961,7 +7988,15 @@ def self_test():
         minimal_row_doc(LEARNED_NOTE_AMBIGUOUS_REASON, mirror=False),
     ]
     for bad in bad_minimal:
-        rejected(lambda bad=bad: exact_capture_modules(bad))
+        # Counts are coherent by sync_discovery_counts, so each
+        # negative must fail for its own missing/wrong/unmirrored
+        # gap — never merely for an inconsistent count.
+        try:
+            exact_capture_modules(bad)
+        except AssertionError as error:
+            assert "discovery_uncorroborated" not in str(error), error
+        else:
+            raise AssertionError("mutated fixture was accepted")
     # The gap covers only the missing digest: device, inode and build
     # id stay exact on both lists, and a digest-less module with no
     # discovery row to cover it stays rejected.

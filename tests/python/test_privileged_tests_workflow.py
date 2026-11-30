@@ -3004,6 +3004,50 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
                           outcome["run"].stdout)
             self.assertNotIn("FAIL ", outcome["run"].stdout)
 
+    def test_run_skips_ext4_cell_when_mount_probe_fails(self):
+        cells = [name for name in shell_array(self.source, "DEFAULT_TESTS")
+                 if name.endswith("_never_attributed_on_ext4")]
+        self.assertTrue(cells)
+        with tempfile.TemporaryDirectory() as temporary:
+            outcome = run_privileged_runner_with_fake_binary(
+                Path(temporary), self.source, cells[0], "pass",
+                fake_tools={"mount": 1})
+            self.assertEqual(0, outcome["run"].returncode,
+                             outcome["run"].stdout + outcome["run"].stderr)
+            self.assertIn(f"SKIP {cells[0]} :: cannot loop-mount ext4",
+                          outcome["run"].stdout)
+            self.assertNotIn("FAIL ", outcome["run"].stdout)
+
+    def test_run_fails_pair_staging_at_the_cp_half(self):
+        cells = shell_array(self.source, "BTRFS_PAIR_TESTS")
+        self.assertTrue(cells)
+        helper = b'#!/bin/sh\necho "$2"\nexit 0\n'
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            root, script, fakebin = privileged_runner_mirror(
+                temp, self.source,
+                extra_files={"scripts/ci/prepare-btrfs-tmpdir.sh": helper})
+            fake = fakebin / "btrfs"
+            fake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake.chmod(0o755)
+            libtest = temp / "libtest-fake"
+            write_fake_privileged_libtest(libtest, self.source)
+            outdir = temp / "runner-out"
+            env = dict(os.environ)
+            env.update({
+                "PATH": str(fakebin) + os.pathsep + env.get("PATH", ""),
+                "FAKE_LIBTEST_MODE": "pass",
+                "P11SCOPE_KNOWN_FAILING_RESULTS": str(temp / "typed-results.json"),
+                "P11SCOPE_KNOWN_FAILING_HOST": "github",
+            })
+            result = subprocess.run(
+                ["bash", str(script), str(libtest), str(outdir),
+                 "--include-btrfs", "--exact-selectors", cells[0]],
+                cwd=root, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+            self.assertIn("cannot stage the btrfs pair ELFs", result.stderr)
+            self.assertNotIn("RUN ", result.stdout)
+
     def test_run_refuses_btrfs_pair_staging_failure(self):
         cells = shell_array(self.source, "BTRFS_PAIR_TESTS")
         self.assertTrue(cells)
@@ -3231,6 +3275,7 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
             ('write_verdict_arrays "$workdir" || {', 2),
             ('record_tool "$workdir/hash.stdout" "$workdir/hash.stderr" \\', 2),
             ('record_tool "$workdir/terse.stdout" "$workdir/terse.stderr" \\', 2),
+            ('record_tool "$log.verdict"', 1),
         )
         for anchor, count in pins:
             with self.subTest(anchor=anchor[:50]):
@@ -3242,11 +3287,12 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
 
     def test_closure_table_covers_every_anchor_occurrence(self):
         # Controller rule: no occurrence selection. Every occurrence of
-        # every table anchor must be a row: the generator assigns each
-        # row its occurrence in row order and fails unless row count
-        # equals grep count per anchor. A partial pick (or a new
-        # unrowed occurrence after a production edit) fails here with
-        # the anchor, the row ids, and the grep lines.
+        # every table anchor must be a row: shared anchors list one
+        # reference per occurrence, unique anchors resolve alone, and
+        # validation fails unless row count equals grep count per
+        # anchor. A partial pick (or a new unrowed occurrence after a
+        # production edit) fails here with the anchor, the row ids,
+        # and the grep lines.
         import importlib.util
 
         spec = importlib.util.spec_from_file_location(
@@ -3257,6 +3303,17 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
         checked = table.validate_anchor_coverage()
         self.assertGreater(checked, 0, "no anchors validated")
         self.assertGreater(len(table.ROWS), 0, "no rows validated")
+        censused = table.validate_census()
+        self.assertGreater(censused, 0, "no census patterns validated")
+        # Negative controls: the guards must bite on planted gaps.
+        # Anchor check: a duplicated row over-covers its anchor.
+        dup = next(row for row in table.ROWS if row[0] == "C15b")
+        with self.assertRaises(AssertionError):
+            table.validate_anchor_coverage([*table.ROWS, dup])
+        # Census check: a dropped row leaves its occurrence unrowed.
+        partial = [row for row in table.ROWS if row[0] != "O31"]
+        with self.assertRaises(AssertionError):
+            table.validate_census(partial)
 
     def test_class_closure_table_is_current(self):
         result = subprocess.run(

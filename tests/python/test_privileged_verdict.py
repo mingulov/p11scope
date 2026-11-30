@@ -308,6 +308,19 @@ class PrivilegedVerdictTests(unittest.TestCase):
             ):
                 privileged_verdict.write_decision(missing, "ok")
 
+    def test_tool_record_returns_the_stdout_stderr_rc_triple(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import privileged_verdict
+
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(temp, "tool", b"out\n", b"err\n", 42)
+            with mock.patch.dict(os.environ, {"PRIVILEGED_VERDICT_NONCE": TEST_NONCE}):
+                triple = privileged_verdict.tool_record(
+                    str(out), str(err), str(status), "probe"
+                )
+            self.assertEqual(triple, (b"out\n", b"err\n", 42))
+
     def test_probe_membership_present_is_zero(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
@@ -1386,6 +1399,23 @@ class PrivilegedVerdictTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(decision.read_text(encoding="utf-8"), "ok\n")
 
+    def test_helper_wrap_with_non_executable_workload_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            fixtures = temp / "wrap-fixtures"
+            fixtures.mkdir()
+            workload = fixtures / "workload"
+            workload.write_text("x", encoding="utf-8")
+            workload.chmod(0o644)
+            result, _decision, _reason = self.judge_helper(
+                temp, "wrap", 0, stdout=b"built\n"
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(
+                "fixture build reported success but workload is missing",
+                result.stderr,
+            )
+
     def test_helper_btrfs_path_mismatch_fails(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
@@ -2041,6 +2071,24 @@ class PrivilegedVerdictTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("cannot read campaign counters", result.stderr)
 
+    def test_gate_step_refuses_a_malformed_status_record(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            status = temp / "bad.rc"
+            status.write_bytes(b"nope\n")
+            (temp / "bad.rc.nonce").write_text(TEST_NONCE, encoding="utf-8")
+            result = run_verdict(
+                "gate-step",
+                "--step",
+                "converter",
+                "--step-rc",
+                str(status),
+                "--decision",
+                str(temp / "decision"),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("not a status record", result.stderr)
+
     def test_gate_step_proceeds_only_on_zero(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
@@ -2509,6 +2557,34 @@ class PrivilegedVerdictTests(unittest.TestCase):
             self.assertIn("cannot create btrfs subvolumes under /m", result.stderr)
             self.assertIn("disk exploded", result.stderr)
 
+    def test_staging_reports_the_failing_second_half(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            _aout, _aerr, a_rc = write_record(temp, "a", b"", b"", 0)
+            _bout, _berr, b_rc = write_record(temp, "b", b"", b"disk exploded\n", 1)
+            result = run_verdict(
+                "judge-staging",
+                "--mnt",
+                "/m",
+                "--stage",
+                "subvol",
+                "--a-stdout",
+                str(temp / "a.stdout"),
+                "--a-stderr",
+                str(temp / "a.stderr"),
+                "--a-rc",
+                str(a_rc),
+                "--b-stdout",
+                str(temp / "b.stdout"),
+                "--b-stderr",
+                str(temp / "b.stderr"),
+                "--b-rc",
+                str(b_rc),
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("cannot create btrfs subvolumes under /m", result.stderr)
+            self.assertIn("disk exploded", result.stderr)
+
     def test_cell_suffix_matches_the_shell_shape(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
@@ -2610,6 +2686,33 @@ class PrivilegedVerdictTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("nonce", result.stderr)
+
+    def test_probe_membership_names_a_missing_nonce_file(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(temp, "terse", TERSE_OK, b"", 0, nonce=None)
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
+            result = run_verdict(
+                "probe-membership",
+                "--terse-stdout",
+                str(out),
+                "--terse-stderr",
+                str(err),
+                "--terse-rc",
+                str(status),
+                "--tool",
+                toolbin,
+                "--member",
+                "alpha::one",
+                "--hash-stdout",
+                str(hout),
+                "--hash-stderr",
+                str(herr),
+                "--hash-rc",
+                str(hrc),
+            )
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("cannot read record nonce", result.stderr)
 
     def test_curation_rejects_listing_for_another_binary(self):
         with tempfile.TemporaryDirectory() as temporary:

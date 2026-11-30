@@ -30,6 +30,15 @@ class DemoInventoryNamesTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
             self.assertIn("demo self-test: OK", proc.stdout)
 
+    def test_production_flow_calls_the_names_check(self):
+        # The self-test proves the check function refuses unjoined
+        # names; this pins the production call site itself, so the
+        # demo cannot silently stop calling it. (The full demo runs
+        # only in the privileged lane; see ci.yml.)
+        text = SCRIPT.read_text()
+        self.assertIn('check_inventory_names "$OUT/inventory.json"',
+                      text)
+
 
 if __name__ == "__main__":
     unittest.main()

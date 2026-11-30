@@ -385,18 +385,12 @@ gated() {
     mt-trace) asuser "$fixture" "$MODULE" 8 100 "$gate" sessions 0 > "$cell.wl" 2>&1 & ;;
     counter-latency-mt) asuser "$fixture" "$MODULE" 8 500 "$gate" sessions 0 > "$cell.wl" 2>&1 & ;;
     mt-system)
-      # Worker-exit barrier: the harness holds the fifo writer from
-      # setup (so every worker open succeeds immediately) and closes
-      # it only after the observer stopped and the census trailer is
-      # durable, so no worker exit can land in the capture window.
-      # The holder is one exec'd sleep: no grandchildren to leak the
-      # writer past the release; register it for the EXIT trap.
+      # Worker-exit barrier: the fifo exists before launch (workers
+      # open it pre-gate and block until the writer appears) and the
+      # harness closes its writer only after the observer stopped and
+      # the census trailer is durable, so no worker exit can land in
+      # the capture window.
       mkfifo "$barrier" || { result "$cell" 0 'barrier fifo failed' failed; return 1; }
-      (exec sleep 86400 9<>"$barrier") & holder=$!
-      if ! register "$holder"; then
-        wait "$holder" 2>/dev/null || true
-        result "$cell" 0 'barrier holder failed' failed; return 1
-      fi
       MT_FORK_BARRIER=$barrier asuser "$fixture" "$MODULE" 4 8 250 "$gate" 0 > "$cell.wl" 2>&1 & ;;
     mt-system-metrics|mt-system-trace) asuser "$fixture" "$MODULE" 4 8 250 "$gate" 0 > "$cell.wl" 2>&1 & ;;
     inventory-mt-pid) asuser "$fixture" "$MODULE" 8 1000 "$gate" sessions 0 > "$cell.wl" 2>&1 & ;;
@@ -405,6 +399,22 @@ gated() {
     *) asuser "$fixture" "$MODULE" "$ITERS" 200 "$gate" > "$cell.wl" 2>&1 & ;;
   esac
   wl=$!; register "$wl" && gen=${CHILDREN[$wl]}
+  case "$cell" in mt-system)
+    # The writer holder spawns after the workload (never before): its
+    # starttime then cannot precede the workload root, so the census
+    # baseline never counts it as ambient allowance. The holder is one
+    # exec'd sleep: no grandchildren to leak the writer past the
+    # release; register it for the EXIT trap. A setup failure here
+    # must also stop the waiting workload.
+    if [ -n "${CHILDREN[$wl]:-}" ]; then
+      (exec sleep 86400 9<>"$barrier") & holder=$!
+      if ! register "$holder"; then
+        wait "$holder" 2>/dev/null || true
+        terminate "$wl" || true
+        result "$cell" 0 'barrier holder failed' failed; return 1
+      fi
+    fi ;;
+  esac
   local census_pid=''
   case "$cell" in system|mt-system|mt-system-metrics) census_pid=pending;; esac
   if waitfor "$cell.wl" "^READY pid=$wl$" "$wl" "$READY_TICKS"; then

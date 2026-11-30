@@ -2121,10 +2121,10 @@ def exact_profile_v3_selection(document, *, terminal=False, run=False):
     else:
         evidence = document
     exact_evidence_keys(evidence, profile=True, terminal=terminal, child=run)
-    require(
-        not metrics_scope_rows(evidence),
-        "the metrics scope row never files on the profile lane",
-    )
+    # Single-line head: the guard-sweep IDs guards by their first line
+    # plus occurrence, so a bare `require(` here would shift every
+    # later bare-`require(` row in this function.
+    require(not metrics_scope_rows(evidence), "the metrics scope row never files on the profile lane")
     if not terminal:
         exact_counter_function_timing(document)
     exact_scheduling_evidence(evidence)
@@ -3161,7 +3161,6 @@ def exact_metrics_gap_counts(evidence, *, run=False):
     if evidence["pid_descendant_gaps"] != 0:
         require(evidence["completeness"] == "PARTIAL", "descendant gaps cannot be COMPLETE")
     rows = metrics_scope_rows(evidence)
-    require(len(rows) <= 1, f"duplicate metrics scope rows: {rows!r}")
     if run:
         require(not rows, "owned runs learn from their own tree: no metrics scope row")
     elif evidence["pid_descendant_gaps"] > 0:
@@ -10985,6 +10984,57 @@ def self_test():
         settle_fixture_verdict(bad)
         rejected(lambda bad=bad: exact_scheduling_evidence(bad["evidence"]))
     print("scheduling evidence is exact and its loss splits are identities: OK")
+    # v0.7.2 metrics disclosure: the shared gap, member-stop, rebuild
+    # and learned counts ride metrics documents (exact u64, admitted
+    # within total, nothing staged), and the scope row files exactly
+    # when a non-owned metrics capture loses short-lived processes.
+    # The profile lane never carries the row. Each mutant below must
+    # fail; together they kill the exact_metrics_gap_counts guards.
+    scope_row = {"name": METRICS_SKIP_SUBJECT,
+                 "reason": next(iter(METRICS_SKIP_REASONS))}
+
+    def settled_metrics(gaps, rows):
+        base = evidence_fixture({})
+        base["pid_descendant_gaps"] = gaps
+        base["skipped"] = list(rows)
+        shaped = document_fixture(
+            base, schema=METRICS_SCHEMA, mode="metrics",
+            privacy="aggregate-only")
+        shaped = settle_fixture_verdict(shaped)
+        if gaps:
+            shaped["evidence"]["completeness"] = "PARTIAL"
+        return shaped
+
+    gapped = settled_metrics(2, [dict(scope_row)])
+    exact_metrics_schema(gapped)
+    quiet = settled_metrics(0, [])
+    exact_metrics_schema(quiet)
+    for mutate in (
+        lambda d: d["evidence"].update(learned_staged_files=1),
+        lambda d: d["evidence"].update(pid_descendant_gaps_admitted=3),
+        lambda d: d["evidence"].update(pid_descendant_gaps_admitted=True),
+        lambda d: d["evidence"].update(pid_descendant_gaps="2"),
+        lambda d: d["evidence"].update(skipped=[]),
+        lambda d: d["evidence"].update(
+            skipped=[dict(scope_row), dict(scope_row)]),
+    ):
+        bad = copy.deepcopy(gapped)
+        mutate(bad)
+        settle_fixture_verdict(bad)
+        rejected(lambda bad=bad: exact_metrics_schema(bad))
+    stray = settled_metrics(0, [dict(scope_row)])
+    rejected(lambda: exact_metrics_schema(stray))
+    owned = settled_metrics(2, [dict(scope_row)])
+    owned["evidence"]["child_still_running"] = False
+    owned["evidence"]["run_tree_handed_back"] = 0
+    rejected(lambda: exact_metrics_schema(owned, run=True))
+    profiled = document_fixture(
+        evidence_fixture({}), schema=PROFILE_SCHEMA, mode="profile",
+        privacy="allowlisted")
+    profiled["evidence"]["skipped"] = [dict(scope_row)]
+    profiled = settle_fixture_verdict(profiled)
+    rejected(lambda: exact_profile_v3_selection(profiled))
+    print("metrics gap counts and the scope row file exactly: OK")
     print("self-test: OK")
 
 

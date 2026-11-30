@@ -243,6 +243,7 @@ DISPOSITIONS = {
     "exact_manifest_object_fallbacks:call:require:49e26df17cbe:0": ("platform-overlap", "capture-modules", "r8 gate exact_manifest_object_fallbacks:4038 green-under-removal; fired 2x in corpus"),
     "exact_manifest_object_fallbacks:call:require:6b58c4ed3eaa:0": ("platform-untested", "capture-modules", "r8 gate exact_manifest_object_fallbacks:3994 green-under-removal; fired 0x in corpus"),
     "exact_manifest_object_fallbacks:call:require:e6ced7ddc9df:0": ("platform-untested", "capture-modules", "r8 gate exact_manifest_object_fallbacks:3980 green-under-removal; fired 0x in corpus"),
+    "exact_metrics_gap_counts:call:require:1aee009c6ed1:0": ("platform-untested", "metrics-schema", "r8 gate exact_metrics_gap_counts:3162 green-under-removal; fired 0x in corpus; verdict classes own COMPLETE"),
     "exact_metrics_schema:call:exact_attach_backend:2c301ddad996:0": ("platform-overlap", "metrics-schema", "r8 gate exact_metrics_schema:3045 green-under-removal; callee fired 8x"),
     "exact_metrics_schema:call:exact_counter_function_timing:6ae7fc015a99:0": ("platform-untested", "metrics-schema", "r8 gate exact_metrics_schema:3042 green-under-removal; callee fired 0x"),
     "exact_metrics_schema:call:exact_object_capture:1e781d4063e5:0": ("platform-untested", "metrics-schema", "r8 gate exact_metrics_schema:3046 green-under-removal; callee fired 0x"),

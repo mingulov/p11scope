@@ -135,6 +135,20 @@ class PrivilegedVerdictTests(unittest.TestCase):
             .replace("import sys", ""),
         )
 
+    def test_csorted_matches_c_locale_sort(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import privileged_verdict
+        lines = ["Zebra", "apple", "a::b", "a_1", "a-2", "a 3", "9lives",
+                 "_x", "éclair", "e", "", "A", "aa", "aA",
+                 "z::a::m", "Z::a"]
+        expected = subprocess.run(
+            ["sort"], input="\n".join(lines) + "\n", capture_output=True,
+            text=True, timeout=30,
+            env={**os.environ, "LC_ALL": "C"})
+        self.assertEqual(expected.returncode, 0, expected.stderr)
+        self.assertEqual(expected.stdout.splitlines(),
+                         privileged_verdict.csorted(lines))
+
     def test_probe_membership_present_is_zero(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)

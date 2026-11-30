@@ -816,17 +816,6 @@ MULTISKIP_FACT_REASONS = {
 }
 
 
-LOADER_FACT_REASONS = {
-    "a": "census failed strict parse",
-    "b": "census pid outside the producer range",
-    "c": "workload exit set is not exactly the fixture children plus parent",
-    "d": "unexpected in-window exit outside the workload and observer",
-    "e": "extra skips exceed the ambient set",
-    "f": "skip reason not ambient-allowed",
-    "g": "extra unbound contexts exceed the proven exits",
-}
-
-
 def mt_system_multiskip_verdict(skipped, census_text, *, launched_pid):
     """(verdict, failed_fact, ambient) for the mt-system multi-skip
     allowlist. Default refuse: the cell qualifies only when every
@@ -958,189 +947,6 @@ def mt_system_multiskip_verdict(skipped, census_text, *, launched_pid):
     if len(skipped) - 1 > ambient:
         return (False, "e", None)
     return (True, None, ambient)
-
-
-def mt_system_loader_verdict(skipped, unavailable, census_text, *,
-                             launched_pid, children):
-    """(verdict, failed_fact, ambient, proven) for the mt-system
-    loader-composition allowlist (K1 composed with the multi-skip
-    bound). Default refuse: the cell qualifies only when every proven
-    fact holds — (a) the census parses strictly, (b) every census pid
-    is within the range the producer can name, (c) the baselined
-    in-window exits are exactly the fixture children plus the
-    launched parent (pid plus starttime bound), (d) the born
-    in-window exits are exactly the observer, with no ephemeral rows
-    and no unboundable exit, (e) the extra generic count fits the
-    admitted ambient set, (f) every skip reason is ambient-allowed,
-    (g) the unbound contexts beyond the first fit the proven exits.
-
-    Facts (a), (b), (e) and (f) share the multi-skip parser, domain
-    table and ambient definition; the strict parser below duplicates
-    that shape deliberately (like census_burst_accounting) so this
-    lane cannot shift the multi-skip gate. Facts (c) and (d) prove a
-    closed world with exact set equality: the only user exits inside
-    the capture window are the harnessed workload and observer, each
-    exit bound to its baseline or birth row by (pid, starttime) so a
-    reused pid cannot borrow proof, kernel threads excluded by flags
-    exactly like the burst join. The window is the raw
-    capturing/settled markers (no loop clamp: the observer exits
-    after loop_end by harness construction, so clamping would drop
-    the harnessed observer exit the proof requires). On pass, ambient
-    is the admitted set size and proven the proven-exit count; on
-    refusal both are None. The unbound bound is a bound, not a
-    one-to-one match, like fact (e): the product publishes no
-    per-context identity, so the count only caps how many extra
-    unbounds proven exits can explain. Exact owned counts (checked
-    below) bound the actual harm: missed owned loads would mismatch.
-    """
-    if not (isinstance(skipped, list) and len(skipped) >= 1
-            and all(skip == DISCLOSABLE_DISCOVERY_SKIP for skip in skipped)):
-        return (False, "f", None, None)
-    if not isinstance(census_text, str) or type(launched_pid) is not int:
-        return (False, "a", None, None)
-    header_seen = trailer_seen = False
-    first = True
-    seen_pids = set()
-    baselines = {}
-    births = {}
-    exits = []
-    markers = {}
-    observers = []
-    harness = 0
-    ephemeral = 0
-    for line in census_text.splitlines():
-        try:
-            row = json.loads(line, object_pairs_hook=strict_object)
-        except ValueError:
-            return (False, "a", None, None)
-        if not isinstance(row, dict):
-            return (False, "a", None, None)
-        kind = row.get("type")
-        failed = census_row_fact("*", row)
-        if failed is not None:
-            return (False, failed, None, None)
-        if first:
-            if kind != "header":
-                return (False, "a", None, None)
-            first = False
-        if kind == "header":
-            if header_seen:
-                return (False, "a", None, None)
-            header_seen = True
-            failed = census_row_fact(kind, row)
-            if failed is not None:
-                return (False, failed, None, None)
-            if row.get("workload_pid") != launched_pid:
-                return (False, "a", None, None)
-        elif kind == "baseline":
-            failed = census_row_fact(kind, row)
-            if failed is not None:
-                return (False, failed, None, None)
-            pid = row["pid"]
-            if pid in seen_pids:
-                return (False, "a", None, None)
-            seen_pids.add(pid)
-            baselines[pid] = row
-        elif kind == "birth":
-            failed = census_row_fact(kind, row)
-            if failed is not None:
-                return (False, failed, None, None)
-            births[(row["pid"], row["starttime"])] = row
-        elif kind == "ephemeral":
-            failed = census_row_fact(kind, row)
-            if failed is not None:
-                return (False, failed, None, None)
-            ephemeral += 1
-        elif kind == "exit":
-            failed = census_row_fact(kind, row)
-            if failed is not None:
-                return (False, failed, None, None)
-            exits.append(row)
-        elif kind == "marker":
-            failed = census_row_fact(kind, row)
-            if failed is not None:
-                return (False, failed, None, None)
-            name = row.get("name")
-            if name in markers:
-                return (False, "a", None, None)
-            markers[name] = row["seen_mono_ns"]
-        elif kind == "trailer":
-            if trailer_seen:
-                return (False, "a", None, None)
-            trailer_seen = True
-            failed = census_row_fact(kind, row)
-            if failed is not None:
-                return (False, failed, None, None)
-        elif kind == "observer":
-            failed = census_row_fact(kind, row)
-            if failed is not None:
-                return (False, failed, None, None)
-            observers.append(row["pid"])
-        elif kind == "harness":
-            harness += 1
-            if harness > 1:
-                return (False, "a", None, None)
-            failed = census_row_fact(kind, row)
-            if failed is not None:
-                return (False, failed, None, None)
-        else:
-            return (False, "a", None, None)
-    if not header_seen:
-        return (False, "a", None, None)
-    if markers.get("capturing") is None or markers.get("settled") is None:
-        return (False, "a", None, None)
-    if markers["capturing"] > markers["settled"]:
-        return (False, "a", None, None)
-    if len(observers) != 1:
-        return (False, "a", None, None)
-    observer_pid = observers[0]
-    root = baselines.get(launched_pid)
-    if root is None:
-        return (False, "a", None, None)
-    root_start = root["starttime"]
-    ambient = sum(1 for row in baselines.values()
-                  if row["starttime"] < root_start
-                  and (row["flags"] & PF_KTHREAD) == 0)
-    if len(skipped) - 1 > ambient:
-        return (False, "e", None, None)
-    if ephemeral > 0:
-        return (False, "d", None, None)
-    start, end = markers["capturing"], markers["settled"]
-    counted = set()
-    baselined_exits = set()
-    born_exits = set()
-    for row in exits:
-        pid = row["pid"]
-        born, exited = row["birth_seen_mono_ns"], row["exit_seen_mono_ns"]
-        key = (pid, row["starttime"])
-        if key in counted:
-            return (False, "a", None, None)
-        counted.add(key)
-        if not (start <= exited <= end):
-            continue
-        if born is None:
-            base = baselines.get(pid)
-            if base is None or base["starttime"] != row["starttime"]:
-                return (False, "d", None, None)
-            if (base["flags"] & PF_KTHREAD) != 0:
-                continue
-            baselined_exits.add(pid)
-        else:
-            birth = births.get(key)
-            if birth is None or birth["seen_mono_ns"] != born:
-                return (False, "d", None, None)
-            if (birth["flags"] & PF_KTHREAD) != 0:
-                continue
-            born_exits.add(pid)
-    if baselined_exits != set(children + [launched_pid]):
-        return (False, "c", None, None)
-    if born_exits != {observer_pid}:
-        return (False, "d", None, None)
-    proven = len(baselined_exits) + len(born_exits)
-    if not (type(unavailable) is int and unavailable >= 1
-            and unavailable - 1 <= proven):
-        return (False, "g", None, None)
-    return (True, None, ambient, proven)
 
 
 def run_judge(evidence):
@@ -1300,50 +1106,6 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         and evidence.get("pid_descendant_gaps", 0) == 0
         and _strategies.get("unavailable") == 1
         and _loader.get("hits") == 0)
-    # Loader-composition lane, allowlist form: the K1 single-transient
-    # shape composes under exit races (two children racing loader
-    # arming record two unbound contexts; a folded deferral joins the
-    # baseline skip), so the cell qualifies only when every
-    # allowlisted fact holds (see mt_system_loader_verdict): exact
-    # closed-world exits plus bounded generics and unbounds. Default
-    # refuse: any unproven fact raises naming it. Strict-only on
-    # mt-system only (the exit proof needs the fixture CHILD set, so
-    # the metrics siblings keep their current gates); relaxed mode
-    # never parses the census. The exact K1 shape above is excluded
-    # here and keeps its own arm.
-    ok_loader_multiskip = False
-    loader_multi_extra = loader_multi_proven = None
-    loader_multi_skips = loader_multi_ambient = None
-    _unavailable = _strategies.get("unavailable")
-    if (not relaxed
-            and cell == "mt-system"
-            and scope == "system"
-            and observation.get("status") == "lossy"
-            and observation.get("causes") == ["skipped", "loader_discovery"]
-            and isinstance(skip_entries, list)
-            and len(skip_entries) >= 1
-            and (len(skip_entries) > 1 or _unavailable != 1)
-            and evidence.get("modules_skipped") == []
-            and evidence.get("pid_descendant_gaps", 0) == 0
-            and type(_unavailable) is int
-            and _unavailable >= 1
-            and _loader.get("hits") == 0):
-        children = []
-        for line in ledger_text.splitlines():
-            match = re.fullmatch(r"CHILD pid=([0-9]+)", line)
-            if match is not None:
-                children.append(int(match[1]))
-        verdict, failed, ambient_n, proven = mt_system_loader_verdict(
-            skip_entries, _unavailable, census_text,
-            launched_pid=receipt.get("launched_pid"), children=children)
-        if verdict:
-            ok_loader_multiskip = True
-            loader_multi_extra, loader_multi_proven = _unavailable - 1, proven
-            loader_multi_skips, loader_multi_ambient = len(skip_entries) - 1, ambient_n
-        else:
-            raise EvidenceError(
-                "lossy or unknown observation gap class; loader-composition refused: %s (fact %s)"
-                % (LOADER_FACT_REASONS[failed], failed))
     # Learned first-use lane 2026-11-22 (controller brief: accept
     # the legitimate counted first-use disclosure shape): a
     # file-changed learned pin that the retry stages files the one
@@ -1449,8 +1211,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         if burst_note is not None:
             gap_detail += "; " + burst_note
         require(ok_exact or ok_ambient or ok_quiet or ok_lone_gap
-                or ok_loader_quiet or ok_learned_first_use or ok_multi_skip
-                or ok_loader_multiskip,
+                or ok_loader_quiet or ok_learned_first_use or ok_multi_skip,
                 gap_detail)
     else:
         require(ok_exact, "lossy or unknown observation gap class")
@@ -1481,14 +1242,13 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     terminal(evidence, profile=mode == "profile")
     # Past the gap gate above, an accepted ambient shape is exactly
     # ok_ambient, ok_quiet, ok_lone_gap, ok_loader_quiet,
-    # ok_learned_first_use, ok_multi_skip or ok_loader_multiskip: any
-    # other cause set failed already, so the flags (not re-spelled
-    # causes) decide the qualification. Metrics evidence carries no
-    # gaps keys, which read as zero below; profile-cgroup/run cells
-    # carry them and must read 0.
+    # ok_learned_first_use or ok_multi_skip: any other cause set failed
+    # already, so the flags (not re-spelled causes) decide the
+    # qualification. Metrics evidence carries no gaps keys, which
+    # read as zero below; profile-cgroup/run cells carry them and
+    # must read 0.
     ambient = (not relaxed and (ok_ambient or ok_quiet or ok_lone_gap or ok_loader_quiet
-                               or ok_learned_first_use or ok_multi_skip
-                               or ok_loader_multiskip))
+                               or ok_learned_first_use or ok_multi_skip))
     if (relaxed or ambient) and evidence.get("pid_descendant_gaps", 0) > 0:
         # The pre-terminal observation pin plus terminal consistency already
         # prove the single observation class: any nonzero multi_rebuild_gaps
@@ -1631,15 +1391,9 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         if ok_multi_skip:
             multi = (f"multi_skip_bound extra={multi_skip_extra} "
                      f"ambient={multi_skip_ambient}; ")
-        loader_multi = ""
-        if ok_loader_multiskip:
-            loader_multi = (f"loader_multiskip extra_unbounds={loader_multi_extra} "
-                            f"proven_exits={loader_multi_proven}; "
-                            f"extra_skips={loader_multi_skips} "
-                            f"ambient={loader_multi_ambient}; ")
         return "owned-provider-counts-with-ambient-gap", (
             "owned physical-provider counts match independent successful ledger; "
-            f"disclosed honest ambient gap: pid_descendant_gaps={gaps}; discovery_skips={skips}; {first_use}{multi}{loader_multi}"
+            f"disclosed honest ambient gap: pid_descendant_gaps={gaps}; discovery_skips={skips}; {first_use}{multi}"
             "per-caller attribution is not established")
     return "owned-provider-counts", ("owned physical-provider counts match independent successful ledger; "
                                      "per-caller attribution is not established")

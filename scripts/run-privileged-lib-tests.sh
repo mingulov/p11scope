@@ -1917,7 +1917,19 @@ main() {
     if [ "$bin_dir" = "$bin" ]; then bin_dir=.; fi
     bin_base=${bin##*/}
     bin=$(CDPATH='' cd "$bin_dir" && pwd)/"$bin_base"
-    mkdir -p "$outdir" || exit 1
+    mod_rc=0
+    python3 -I "$VERDICT_MOD" refuse-input-overlap --outdir "$outdir" \
+        --input "$bin" --input "${P11SCOPE_DIAGNOSTICS_WRAP_PREBUILT_DIR:-}" || mod_rc=$?
+    if [ "$mod_rc" -ne 0 ]; then
+        rm -rf "$resolve_records"
+        exit "$mod_rc"
+    fi
+    mod_rc=0
+    python3 -I "$VERDICT_MOD" ensure-fresh-outdir --path "$outdir" || mod_rc=$?
+    if [ "$mod_rc" -ne 0 ]; then
+        rm -rf "$resolve_records"
+        exit "$mod_rc"
+    fi
     outdir=$(CDPATH='' cd "$outdir" && pwd) || exit 1
     rm -rf "$resolve_records"
 
@@ -2069,28 +2081,15 @@ main() {
         fi
     done
 
-    tmpdir=$outdir/tmp
     logdir=$outdir/logs
     eviddir=$outdir/evidence
     results=$outdir/results.txt
     verdict_counters=$outdir/verdict-counters.json
     mod_reason_file=$outdir/verdict-reason
-    mkdir -p "$outdir" "$logdir" "$eviddir" || exit 1
-    # A reused outdir must not contribute to this run: recreate every
-    # owned per-run directory (evidence, logs, fixture outputs) so stale
-    # sidecars, evidence files and logs can never judge or break current
-    # cells. btrfs image/mount and target tmpdir stay helper-managed.
-    rm -rf "$eviddir" "$logdir" "$outdir/counter-fixtures" "$outdir/wrap-fixtures" || {
-        echo "$PROG: cannot reset owned per-run state under $outdir" >&2; exit 1; }
-    mkdir -p "$eviddir" "$logdir" || exit 1
+    mkdir -p "$logdir" "$eviddir" || exit 1
     tmpdir=$(mktemp -d "$outdir/tmp.XXXXXXXX") || exit 1
     chmod 0700 "$tmpdir" || exit 1
     export TMPDIR=$tmpdir
-    mod_rc=0
-    python3 -I "$VERDICT_MOD" init-counters --counters "$verdict_counters" || mod_rc=$?
-    if [ "$mod_rc" -ne 0 ]; then
-        exit "$mod_rc"
-    fi
 
     record_tool "$tmpdir/nofile-set.stdout" "$tmpdir/nofile-set.stderr" \
         "$tmpdir/nofile-set.status" ulimit -n 65536

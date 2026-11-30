@@ -1013,12 +1013,17 @@ pub(crate) struct TickReport {
     /// folds it into its cumulative counter at stage time. Never a
     /// refused endpoint.
     pub(crate) reload_shed: u32,
-    /// Take-requested refresh interests shed by this tick: stale
-    /// endpoints consumed, bindings moved or custody lost mid-cadence,
-    /// plus requeues refused on a full or contended queue. Saturating
-    /// u32; the batch carries it to a typed gap at stage time. Never
-    /// silent loss.
+    /// Take-requested refresh interests refused by this tick:
+    /// requeues refused on a full or contended queue, plus ingress
+    /// refused at a dead end. Saturating u32; the batch carries it to
+    /// a typed loss gap at stage time. Never silent loss.
     pub(crate) take_refresh_shed: u32,
+    /// Take-requested refresh interests shed as stale by this tick:
+    /// stale endpoints consumed, bindings moved or custody lost
+    /// mid-cadence, and queued interests dropped at stop. Non-events,
+    /// not loss: saturating u32; the batch carries it to a typed note
+    /// at stage time. Never silent.
+    pub(crate) take_refresh_stale: u32,
     /// Guard signals for the Joint no-progress tripwire: scans attempted
     /// for awaited keys this tick (joined-refresh scans excluded), whether
     /// any job for an awaited key still has a future deadline, and whether
@@ -1249,9 +1254,10 @@ impl TickReport {
     /// Whether the report carries nothing a batch must preserve:
     /// no outcomes, receipts, disclosures, count snapshots or
     /// carried shed. A disclosure, a nonzero snapshot or a nonzero
-    /// carried shed is evidence, never quiet: dropping a
-    /// counts-only report would lose the router totals, and dropping
-    /// a shed-only report would lose the loss itself.
+    /// carried shed (refused or stale) is evidence, never quiet:
+    /// dropping a counts-only report would lose the router totals,
+    /// and dropping a shed-only report would lose the disclosure
+    /// itself.
     pub(crate) fn is_quiet(&self) -> bool {
         self.outcomes.is_empty()
             && self.current.is_empty()
@@ -1260,6 +1266,7 @@ impl TickReport {
             && self.joined_across_global == 0
             && self.reload_shed == 0
             && self.take_refresh_shed == 0
+            && self.take_refresh_stale == 0
     }
 
     /// H3 disposition inputs for the finalizer: the allocation
@@ -2698,9 +2705,9 @@ impl SemanticCapture {
         if self.stopped {
             // Defensive: stop() already cleared the held interest, so
             // this is reachable only with a posed hold; count it all
-            // the same (a held interest dropped is shed, wherever).
+            // the same (a held interest dropped at stop is stale, wherever).
             if self.take_refresh_held.take().is_some() {
-                report.take_refresh_shed = report.take_refresh_shed.saturating_add(1);
+                report.take_refresh_stale = report.take_refresh_stale.saturating_add(1);
             }
             return report;
         }
@@ -2737,10 +2744,10 @@ impl SemanticCapture {
                 let Some((endpoint, pin)) = self.refresh_binding(io, key, interest) else {
                     self.take_refresh_counts.dropped =
                         self.take_refresh_counts.dropped.saturating_add(1);
-                    // A stale pick is permanent loss of a queued
-                    // interest: count it toward the typed shed total
+                    // A stale pick permanently drops a queued
+                    // interest: count it toward the typed stale total
                     // like the tick drain does, never only diagnostic.
-                    report.take_refresh_shed = report.take_refresh_shed.saturating_add(1);
+                    report.take_refresh_stale = report.take_refresh_stale.saturating_add(1);
                     break;
                 };
                 self.take_refresh_held = Some(HeldRefresh {
@@ -2996,8 +3003,8 @@ impl SemanticCapture {
                         self.take_refresh_counts.dropped.saturating_add(1);
                     // A binding that moved mid-cadence permanently loses
                     // its queued interest: count it toward the typed
-                    // shed total, never only diagnostic.
-                    report.take_refresh_shed = report.take_refresh_shed.saturating_add(1);
+                    // stale total, never only diagnostic.
+                    report.take_refresh_stale = report.take_refresh_stale.saturating_add(1);
                     return RefreshFlow::Done;
                 }
                 *budget -= 1;
@@ -3005,8 +3012,8 @@ impl SemanticCapture {
                     self.take_refresh_counts.dropped =
                         self.take_refresh_counts.dropped.saturating_add(1);
                     // Lost custody loses the queued interest with it:
-                    // count it toward the typed shed total.
-                    report.take_refresh_shed = report.take_refresh_shed.saturating_add(1);
+                    // count it toward the typed stale total.
+                    report.take_refresh_stale = report.take_refresh_stale.saturating_add(1);
                     return RefreshFlow::Done;
                 }
                 held.stage = RefreshStage::Bracket { session };
@@ -3027,8 +3034,8 @@ impl SemanticCapture {
                         self.take_refresh_counts.dropped.saturating_add(1);
                     // A binding that moved before the scan permanently
                     // loses its queued interest: count it toward the
-                    // typed shed total, never only diagnostic.
-                    report.take_refresh_shed = report.take_refresh_shed.saturating_add(1);
+                    // typed stale total, never only diagnostic.
+                    report.take_refresh_stale = report.take_refresh_stale.saturating_add(1);
                     return RefreshFlow::Done;
                 }
                 let now = io.now();
@@ -6045,10 +6052,10 @@ impl SemanticCapture {
                 .filter(|endpoint| endpoint.file_slot == file)
             else {
                 // A stale interest is consumed (counted, and carried to
-                // a typed gap with the batch).
+                // a typed note with the batch).
                 self.take_refresh_counts.dropped =
                     self.take_refresh_counts.dropped.saturating_add(1);
-                report.take_refresh_shed = report.take_refresh_shed.saturating_add(1);
+                report.take_refresh_stale = report.take_refresh_stale.saturating_add(1);
                 continue;
             };
             drained.insert(key, interest);
@@ -6193,19 +6200,19 @@ impl SemanticCapture {
         // queue, so no cadence sweep runs) discloses through this
         // stop report instead of stranding in the side counter.
         self.drain_pending_shed(report);
-        // Stop-time interests are permanent drops, counted like any
-        // shed: the held interest plus everything still queued. The
-        // queue is cleared so nothing lingers uncounted past stop
-        // (post-stop creation is refused at ingress). On a contended
-        // lock the queue stays for post-stop ticks, which count each
-        // dropped interest at the drain below.
+        // Stop-time interests are permanent drops, counted as stale:
+        // the held interest plus everything still queued. The queue is
+        // cleared so nothing lingers uncounted past stop (post-stop
+        // creation is refused at ingress). On a contended lock the
+        // queue stays for post-stop ticks, which count each dropped
+        // interest at the drain below.
         if self.take_refresh_held.take().is_some() {
-            report.take_refresh_shed = report.take_refresh_shed.saturating_add(1);
+            report.take_refresh_stale = report.take_refresh_stale.saturating_add(1);
         }
         if let Ok(mut interests) = self.refresh_interests.try_lock() {
             let stranded = interests.queued.len();
             interests.queued.clear();
-            report.take_refresh_shed = report.take_refresh_shed.saturating_add(stranded as u32);
+            report.take_refresh_stale = report.take_refresh_stale.saturating_add(stranded as u32);
         }
         self.invalidate(InvalidationScope::Stopped, report);
         let images: Vec<_> = self

@@ -340,12 +340,18 @@ pub(crate) struct SemanticBatch {
     /// size holds; the ledger folds it into its cumulative counter
     /// at stage time. Never a refused endpoint.
     reload_shed: u32,
-    /// Take-drain shed queued refresh interests, carried to the
-    /// stage gap: stale or requeue-refused interests shed at the
-    /// take boundary upstream. Saturating u32, so the pinned batch size
-    /// holds; the stager folds it into the namespace cumulative and
-    /// records a named gap. Never a refused endpoint.
+    /// Take-drain refused queued refresh interests, carried to the
+    /// stage loss gap: requeue- or ingress-refused interests shed at
+    /// the take boundary upstream. Saturating u32, so the pinned batch
+    /// size holds; the stager folds it into the lane-wide aggregate
+    /// loss row. Never a refused endpoint.
     take_refresh_shed: u32,
+    /// Take-drain stale queued refresh interests, carried to the
+    /// stage note: stale, moved or custody-lost interests shed at
+    /// the take boundary upstream. Saturating u32, so the pinned
+    /// batch size holds; the stager folds it into the lane-wide
+    /// aggregate note row. Never a refused endpoint.
+    take_refresh_stale: u32,
 }
 
 /// Lane negatives per batch: one cut barrier plus bounded collection
@@ -427,6 +433,9 @@ impl SemanticBatch {
         self.take_refresh_shed = self
             .take_refresh_shed
             .saturating_add(std::mem::take(&mut report.take_refresh_shed));
+        self.take_refresh_stale = self
+            .take_refresh_stale
+            .saturating_add(std::mem::take(&mut report.take_refresh_stale));
         let report = std::mem::take(report);
         let (mut outcomes, current) = report.into_parts();
         self.outcomes.append(&mut outcomes);
@@ -455,6 +464,7 @@ impl SemanticBatch {
         let joined_across_global = report.joined_across_global;
         let reload_shed = std::mem::take(&mut report.reload_shed);
         let take_refresh_shed = std::mem::take(&mut report.take_refresh_shed);
+        let take_refresh_stale = std::mem::take(&mut report.take_refresh_stale);
         let (outcomes, current) = report.into_parts();
         if outcomes.len() > crate::discovery::instances::MAX_INSTANCES
             || current.len() > crate::discovery::instances::MAX_INSTANCES
@@ -480,6 +490,7 @@ impl SemanticBatch {
             joined_across_global,
             reload_shed,
             take_refresh_shed,
+            take_refresh_stale,
         })
     }
 
@@ -608,11 +619,17 @@ impl SemanticBatch {
         std::mem::take(&mut self.take_refresh_shed)
     }
 
+    /// Move the carried take-drain stale count out exactly once at
+    /// staging, beside the shed taker above.
+    pub(crate) fn take_refresh_stale(&mut self) -> u32 {
+        std::mem::take(&mut self.take_refresh_stale)
+    }
+
     /// Whether the batch carries no outcomes, receipts, negatives,
     /// disclosures, count snapshots or carried shed: tests assert
     /// quiet ticks stage or commit nothing. A disclosure, a nonzero
-    /// snapshot or a nonzero carried shed is evidence, so a
-    /// disclosure-only batch is not empty.
+    /// snapshot or a nonzero carried shed (refused or stale) is
+    /// evidence, so a disclosure-only batch is not empty.
     #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         self.outcomes.is_empty()
@@ -623,6 +640,7 @@ impl SemanticBatch {
             && self.joined_across_global == 0
             && self.reload_shed == 0
             && self.take_refresh_shed == 0
+            && self.take_refresh_stale == 0
     }
 
     /// The batch's own cut fence, if any: the maximum cut-barrier
@@ -652,6 +670,10 @@ impl SemanticBatch {
         debug_assert_eq!(
             self.take_refresh_shed, 0,
             "staged batches never carry shed into parts"
+        );
+        debug_assert_eq!(
+            self.take_refresh_stale, 0,
+            "staged batches never carry stale into parts"
         );
         (self.outcomes, self.current, self.negatives)
     }
@@ -1294,6 +1316,10 @@ pub(crate) struct RefreshReceiptStash {
     /// next tick report's own shed, never a refused endpoint.
     /// Saturating u32, matching the carried-shed vocabulary.
     take_refresh_shed: u32,
+    /// Stashed take-drain stale refresh interests: carried into the
+    /// next tick report's own stale count, never a refused endpoint.
+    /// Saturating u32, matching the carried-shed vocabulary.
+    take_refresh_stale: u32,
     /// Birth-bearing receipts shed past the cap. The stop line
     /// reads it, so shed offers are named, never silent.
     birth_shed: u64,
@@ -1505,13 +1531,14 @@ impl RefreshReceiptStash {
     /// batch, resetting the snapshots and the shed.
     pub(crate) fn take_disclosures(
         &mut self,
-    ) -> (Vec<ReloadNotExcludedReport>, u64, u64, u32, u32) {
+    ) -> (Vec<ReloadNotExcludedReport>, u64, u64, u32, u32, u32) {
         (
             std::mem::take(&mut self.disclosures).into_iter().collect(),
             std::mem::take(&mut self.continued_across_global),
             std::mem::take(&mut self.joined_across_global),
             std::mem::take(&mut self.disclosure_shed),
             std::mem::take(&mut self.take_refresh_shed),
+            std::mem::take(&mut self.take_refresh_stale),
         )
     }
 
@@ -1561,6 +1588,10 @@ pub(crate) fn stash_refresh_report(
     stash.take_refresh_shed = stash
         .take_refresh_shed
         .saturating_add(std::mem::take(&mut report.take_refresh_shed));
+    // The take-drain stale count rides beside the shed count.
+    stash.take_refresh_stale = stash
+        .take_refresh_stale
+        .saturating_add(std::mem::take(&mut report.take_refresh_stale));
     (images, shed)
 }
 
@@ -1592,7 +1623,7 @@ pub(crate) fn merge_stash_into_report(
 ) -> u64 {
     let shed = report.merge_stashed_current(stash.take());
     let shed = shed.saturating_add(report.merge_stashed_outcomes(stash.take_outcomes()));
-    let (disclosures, continued, joined, stashed_shed, stashed_take_shed) =
+    let (disclosures, continued, joined, stashed_shed, stashed_take_shed, stashed_take_stale) =
         stash.take_disclosures();
     let merged_shed = report.merge_stashed_disclosures(disclosures, continued, joined);
     report.reload_shed = report
@@ -1600,6 +1631,7 @@ pub(crate) fn merge_stash_into_report(
         .saturating_add(stashed_shed)
         .saturating_add(merged_shed);
     report.take_refresh_shed = report.take_refresh_shed.saturating_add(stashed_take_shed);
+    report.take_refresh_stale = report.take_refresh_stale.saturating_add(stashed_take_stale);
     report.absorb_shed_floor(stash.take_shed_floor());
     shed
 }

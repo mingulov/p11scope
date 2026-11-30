@@ -2104,7 +2104,8 @@ impl CallerRegistry {
             | Mutation::RecordKeyedGap { .. }
             | Mutation::RecordAggregatedUnrouted { .. }
             | Mutation::RecordAggregatedExhaustion { .. }
-            | Mutation::DiscloseSettledAggregates => {
+            | Mutation::DiscloseSettledAggregates
+            | Mutation::RecordAggregatedShed { .. } => {
                 unreachable!("only original registration/call rows enter this index")
             }
         }

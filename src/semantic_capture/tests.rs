@@ -390,16 +390,25 @@ mod current_receipts_tests {
         let mut stash = RefreshReceiptStash::new();
         let mut report = TickReport {
             take_refresh_shed: 3,
+            take_refresh_stale: 5,
             ..Default::default()
         };
         let (_, shed) = stash_refresh_report(&mut stash, &mut report);
         assert_eq!(shed, 0);
         assert_eq!(report.take_refresh_shed, 0, "the stash takes the shed");
+        assert_eq!(
+            report.take_refresh_stale, 0,
+            "the stash takes the stale count"
+        );
         let mut tick = TickReport::default();
         assert_eq!(merge_stash_into_report(&mut stash, &mut tick), 0);
         assert_eq!(
             tick.take_refresh_shed, 3,
             "the next tick inherits the stashed shed"
+        );
+        assert_eq!(
+            tick.take_refresh_stale, 5,
+            "the next tick inherits the stashed stale count"
         );
     }
 
@@ -3151,8 +3160,8 @@ fn joint_take_refresh_stop_counts_queued_interests() {
     );
     let report = harness.capture.stop();
     assert_eq!(
-        report.take_refresh_shed, 3,
-        "queued interests all count at stop"
+        report.take_refresh_stale, 3,
+        "queued interests all count as stale at stop"
     );
     assert_eq!(
         harness.capture.refresh_interest_count_for_test(),
@@ -3189,7 +3198,8 @@ fn joint_take_refresh_stop_counts_held_interest() {
     let sweep = harness
         .capture
         .sweep_take_refresh_with(&mut harness.io, &mut budget, deadline);
-    assert_eq!(sweep.take_refresh_shed, 0, "the pick drops nothing yet");
+    assert_eq!(sweep.take_refresh_shed, 0, "the pick refuses nothing yet");
+    assert_eq!(sweep.take_refresh_stale, 0, "the pick drops nothing yet");
     assert_eq!(
         harness.capture.refresh_interest_count_for_test(),
         queued_before - 1,
@@ -3201,8 +3211,8 @@ fn joint_take_refresh_stop_counts_held_interest() {
     );
     let report = harness.capture.stop();
     assert_eq!(
-        report.take_refresh_shed, queued_before as u32,
-        "held plus queued interests all count at stop"
+        report.take_refresh_stale, queued_before as u32,
+        "held plus queued interests all count as stale at stop"
     );
     assert!(
         !harness.capture.has_queued_take_refresh(),
@@ -3429,8 +3439,8 @@ fn joint_take_refresh_stopped_sweep_counts_posed_hold() {
         .capture
         .sweep_take_refresh_with(&mut harness.io, &mut budget, deadline);
     assert_eq!(
-        report.take_refresh_shed, 1,
-        "the defensive branch counts its drop"
+        report.take_refresh_stale, 1,
+        "the defensive branch counts its stale drop"
     );
     assert!(
         !harness.capture.has_queued_take_refresh(),
@@ -3532,7 +3542,7 @@ fn joint_partition_refresh_stale_slot_sheds_counted() {
         "the drain consumes the interest"
     );
     assert_eq!(
-        report.take_refresh_shed, 1,
+        report.take_refresh_stale, 1,
         "the stale interest sheds one counted unit"
     );
 }
@@ -3546,6 +3556,24 @@ fn joint_take_refresh_shed_breaks_tick_quiet() {
         ..Default::default()
     };
     assert!(!report.is_quiet(), "carried shed is evidence, never quiet");
+    assert!(
+        TickReport::default().is_quiet(),
+        "control: an empty report stays quiet"
+    );
+}
+
+/// Carried stale interests break tick quiet too: the note must still
+/// disclose, so a stale-only report stages instead of skipping.
+#[test]
+fn joint_take_refresh_stale_breaks_tick_quiet() {
+    let report = TickReport {
+        take_refresh_stale: 1,
+        ..Default::default()
+    };
+    assert!(
+        !report.is_quiet(),
+        "carried stale interests are evidence, never quiet"
+    );
     assert!(
         TickReport::default().is_quiet(),
         "control: an empty report stays quiet"
@@ -4387,8 +4415,8 @@ fn joint_take_refresh_cadence_refuses_a_mismatched_binding() {
         "the consumed interest is a counted gap"
     );
     assert_eq!(
-        report.take_refresh_shed, 1,
-        "the stale pick joins the typed shed total"
+        report.take_refresh_stale, 1,
+        "the stale pick joins the typed stale total"
     );
 }
 
@@ -4405,7 +4433,8 @@ fn joint_take_refresh_cadence_counts_custody_stage_binding_move_as_shed() {
     let report = harness
         .capture
         .sweep_take_refresh_with(&mut harness.io, &mut budget, deadline);
-    assert_eq!(report.take_refresh_shed, 0, "nothing dropped yet");
+    assert_eq!(report.take_refresh_shed, 0, "nothing refused yet");
+    assert_eq!(report.take_refresh_stale, 0, "nothing dropped yet");
     assert_eq!(harness.io.spy.custody.get(), 0, "custody not yet run");
     assert!(harness.io.attempts.is_empty(), "no scan yet");
     assert!(
@@ -4428,8 +4457,8 @@ fn joint_take_refresh_cadence_counts_custody_stage_binding_move_as_shed() {
     );
     assert_eq!(harness.capture.take_refresh_counts().dropped, 1);
     assert_eq!(
-        report.take_refresh_shed, 1,
-        "the moved binding joins the typed shed total"
+        report.take_refresh_stale, 1,
+        "the moved binding joins the typed stale total"
     );
 }
 
@@ -4499,8 +4528,8 @@ fn joint_take_refresh_cadence_counts_lost_custody_as_shed() {
         dropped_before + 1
     );
     assert_eq!(
-        report.take_refresh_shed, 1,
-        "the custody loss joins the typed shed total"
+        report.take_refresh_stale, 1,
+        "the custody loss joins the typed stale total"
     );
 }
 
@@ -4516,7 +4545,8 @@ fn joint_take_refresh_cadence_counts_scan_stage_binding_move_as_shed() {
     let report = harness
         .capture
         .sweep_take_refresh_with(&mut harness.io, &mut budget, deadline);
-    assert_eq!(report.take_refresh_shed, 0, "nothing dropped yet");
+    assert_eq!(report.take_refresh_shed, 0, "nothing refused yet");
+    assert_eq!(report.take_refresh_stale, 0, "nothing dropped yet");
     assert_eq!(
         harness.io.spy.custody.get(),
         1,
@@ -4543,8 +4573,8 @@ fn joint_take_refresh_cadence_counts_scan_stage_binding_move_as_shed() {
     );
     assert_eq!(harness.capture.take_refresh_counts().dropped, 1);
     assert_eq!(
-        report.take_refresh_shed, 1,
-        "the moved binding joins the typed shed total"
+        report.take_refresh_stale, 1,
+        "the moved binding joins the typed stale total"
     );
 }
 
@@ -5140,13 +5170,16 @@ fn joint_take_refresh_cadence_counts_requests_refused_at_ingress() {
         "a contended request is a counted gap"
     );
     // Both ingress refusals (past-cap and contended) also feed the
-    // typed pending side: the terminal stop discloses the queued max
-    // plus exactly the two refusals.
+    // typed pending side: the terminal stop discloses exactly the two
+    // refusals as shed, plus the queued max as stale.
     let report = harness.capture.stop();
     assert_eq!(
-        report.take_refresh_shed,
-        max as u32 + 2,
+        report.take_refresh_shed, 2,
         "ingress refusals disclose typed through stop"
+    );
+    assert_eq!(
+        report.take_refresh_stale, max as u32,
+        "queued interests disclose as stale through stop"
     );
 }
 
@@ -13361,8 +13394,9 @@ mod b17_wire_projection {
     }
 
     // The namespace ledger caps distinct disclosed identities at the
-    // batch bound: the 4097th new identity sheds with a named gap
-    // while the count snapshots stay exact.
+    // batch bound: the 4097th new identity sheds as a staged
+    // aggregate filing (one named row at commit) while the count
+    // snapshots stay exact.
     #[test]
     fn ledger_caps_reload_identities_and_names_shed() {
         use crate::discovery::instances::{InstanceId, MAX_INSTANCES, RELOAD_NOT_EXCLUDED_LABEL};
@@ -13400,11 +13434,21 @@ mod b17_wire_projection {
         assert_eq!(projected.identities.len(), MAX_INSTANCES);
         assert_eq!(projected.continued_across_global, 9);
         assert_eq!(projected.joined_across_global, 3);
+        let shed = coordinator.registry().staged_aggregated_shed_for_test();
+        assert!(
+            shed.iter().any(|(subject, total, note)| {
+                subject == "reload disclosure identities shed"
+                    && *total == 1
+                    && note.is_none()
+            }),
+            "the shed identity must be a staged aggregate filing: {shed:?}"
+        );
         let gaps = coordinator.registry().staged_scope_gaps_for_test();
         assert!(
-            gaps.iter()
+            !gaps
+                .iter()
                 .any(|(subject, _)| subject == "reload disclosure identities shed"),
-            "the shed identity must be a named gap: {gaps:?}"
+            "no per-stage row: the filing folds into one row at commit: {gaps:?}"
         );
     }
 
@@ -13427,9 +13471,9 @@ mod b17_wire_projection {
         );
     }
 
-    // Carried upstream shed reaches the one cumulative ledger counter
-    // and the named gap: a batch whose unions shed upstream still
-    // discloses the loss at stage time, with a running total.
+    // Carried upstream shed reaches the one lane-wide aggregate row:
+    // each stage files its count, and both fold into a single counted
+    // loss row with a stable identity instead of one row per stage.
     #[test]
     fn staged_carried_shed_reaches_ledger_counter_and_gap() {
         let mut coordinator = coordinator();
@@ -13444,30 +13488,46 @@ mod b17_wire_projection {
             assert_eq!(batch.reload_shed(), carried);
             coordinator.stage_semantic_batch(batch);
         }
-        let gaps = coordinator.registry().staged_scope_gaps_for_test();
+        assert_eq!(
+            coordinator.registry().staged_aggregated_shed_for_test(),
+            vec![
+                ("reload disclosure identities shed".to_string(), 3, None),
+                ("reload disclosure identities shed".to_string(), 2, None),
+            ],
+            "each shed stage files its count"
+        );
+        coordinator.registry_mut().publish();
+        let gaps = coordinator.registry().gaps();
         let shed_gaps: Vec<_> = gaps
             .iter()
-            .filter(|(subject, _)| subject == "reload disclosure identities shed")
+            .filter(|gap| gap.subject == "reload disclosure identities shed")
             .collect();
-        assert_eq!(shed_gaps.len(), 2, "each shed stage names a gap: {gaps:?}");
-        assert!(
-            shed_gaps[1].1.contains("(5 shed this capture)"),
-            "the counter is cumulative: {:?}",
-            shed_gaps[1].1
+        assert_eq!(
+            shed_gaps.len(),
+            1,
+            "both stages fold into one aggregate row: {gaps:?}"
+        );
+        assert_eq!(
+            shed_gaps[0].reason,
+            "5 disclosed identities shed past accumulator caps; the count snapshots stay exact",
+            "the counter is cumulative: {}",
+            shed_gaps[0].reason
         );
     }
 
-    // Carried take-drain shed reaches the namespace cumulative and
-    // the named gap: a batch whose tick shed queued interests at
-    // the take boundary discloses the loss at stage time, with a
-    // running total.
+    // Carried take-drain shed reaches the lane-wide aggregate rows:
+    // refusals file the loss row, stale interests the note row, and
+    // every stage folds into one row per kind with a stable identity
+    // instead of one row per stage.
     #[test]
     fn staged_carried_take_shed_reaches_counter_and_gap() {
+        use crate::discovery::caller_registry::NoteKind;
         let mut coordinator = coordinator();
         let lane = shell_lane();
-        for carried in [3u32, 2u32] {
+        for (refused, stale) in [(3u32, 4u32), (2u32, 1u32)] {
             let report = TickReport {
-                take_refresh_shed: carried,
+                take_refresh_shed: refused,
+                take_refresh_stale: stale,
                 ..Default::default()
             };
             let batch =
@@ -13478,16 +13538,75 @@ mod b17_wire_projection {
             );
             coordinator.stage_semantic_batch(batch);
         }
-        let gaps = coordinator.registry().staged_scope_gaps_for_test();
-        let shed_gaps: Vec<_> = gaps
-            .iter()
-            .filter(|(subject, _)| subject == "refresh interests shed")
-            .collect();
-        assert_eq!(shed_gaps.len(), 2, "each shed stage names a gap: {gaps:?}");
+        let stale_only = TickReport {
+            take_refresh_stale: 1,
+            ..Default::default()
+        };
+        let stale_batch =
+            SemanticBatch::from_tick_report(lane.domain(), stale_only, Vec::new(), 130).unwrap();
         assert!(
-            shed_gaps[1].1.contains("5 shed this capture"),
-            "the counter is cumulative: {:?}",
-            shed_gaps[1].1
+            !stale_batch.is_empty(),
+            "carried stale interests are evidence, never an empty batch"
+        );
+        coordinator.stage_semantic_batch(stale_batch);
+        assert_eq!(
+            coordinator.registry().staged_aggregated_shed_for_test(),
+            vec![
+                ("refresh interests refused".to_string(), 3, None),
+                (
+                    "refresh interests shed".to_string(),
+                    4,
+                    Some(NoteKind::RefreshInterestsShed),
+                ),
+                ("refresh interests refused".to_string(), 2, None),
+                (
+                    "refresh interests shed".to_string(),
+                    1,
+                    Some(NoteKind::RefreshInterestsShed),
+                ),
+                (
+                    "refresh interests shed".to_string(),
+                    1,
+                    Some(NoteKind::RefreshInterestsShed),
+                ),
+            ],
+            "each shed stage files its counts"
+        );
+        coordinator.registry_mut().publish();
+        let gaps = coordinator.registry().gaps();
+        assert_eq!(
+            gaps.iter()
+                .filter(|gap| gap.subject == "refresh interests refused")
+                .count(),
+            1,
+            "refusals fold into one loss row: {gaps:?}"
+        );
+        assert_eq!(
+            gaps.iter()
+                .filter(|gap| gap.subject == "refresh interests shed")
+                .count(),
+            1,
+            "stale interests fold into one note row: {gaps:?}"
+        );
+        let loss = gaps
+            .iter()
+            .find(|gap| gap.subject == "refresh interests refused")
+            .expect("the loss row stands");
+        assert_eq!(
+            loss.reason,
+            "5 refresh interests refused at the take boundary (requeue- or ingress-refused)",
+            "the loss counter is cumulative: {}",
+            loss.reason
+        );
+        let note = gaps
+            .iter()
+            .find(|gap| gap.subject == "refresh interests shed")
+            .expect("the note row stands");
+        assert_eq!(
+            note.reason,
+            "6 refresh interests shed at the take boundary (stale, moved or custody-lost)",
+            "the note counter is cumulative: {}",
+            note.reason
         );
     }
 
@@ -13507,6 +13626,13 @@ mod b17_wire_projection {
                 .iter()
                 .any(|(subject, _)| subject == "refresh interests shed"),
             "no shed, no gap: {gaps:?}"
+        );
+        assert!(
+            coordinator
+                .registry()
+                .staged_aggregated_shed_for_test()
+                .is_empty(),
+            "zero counts file nothing"
         );
     }
 }

@@ -370,9 +370,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // counter.
         let (disclosures, continued, joined, carried) = batch.take_reload_disclosures();
         let take_shed = batch.take_refresh_shed();
+        let take_stale = batch.take_refresh_stale();
         let domain = batch.domain();
         self.drain_reload_disclosures_into_ledger(domain, disclosures, continued, joined, carried);
-        self.record_take_refresh_shed(domain, take_shed);
+        self.record_take_refresh_shed(take_shed, take_stale);
         // The checked private Raw stamp is moved only after the original union
         // accepted all output. It cannot be supplied from receipt scalars.
         // The unchanged private stamp was checked above. Moving its Option

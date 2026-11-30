@@ -3853,6 +3853,10 @@ pub(crate) enum NoteKind {
     /// falsely claim final completeness, so the earlier row renders
     /// as a note (history kept, verdict withdrawn).
     CoverageSuperseded,
+    /// Take-requested refresh interests shed as stale, moved or
+    /// custody-lost: the queue dropped them, nothing refused them,
+    /// and no call was lost.
+    RefreshInterestsShed,
 }
 
 impl NoteKind {
@@ -3864,6 +3868,7 @@ impl NoteKind {
             Self::MemberDemoted => "member_demoted",
             Self::FoldDeferredOversized => "fold_deferred_oversized",
             Self::CoverageSuperseded => "coverage_superseded",
+            Self::RefreshInterestsShed => "refresh_interests_shed",
         }
     }
 }
@@ -4275,6 +4280,17 @@ enum Mutation {
     /// settle (the coordinator Finish arm); a repeat finds empty
     /// accumulators and retains nothing.
     DiscloseSettledAggregates,
+    RecordAggregatedShed {
+        /// One stage's shed interests for an aggregated shed subject:
+        /// summed into the (subject, class) row at apply time, never
+        /// one row per stage. `None` files a loss (refusals);
+        /// `Some(kind)` files a note (stale interests).
+        subject: String,
+        total: u64,
+        note: Option<NoteKind>,
+        /// `terminal_phase` captured at stage time (see `RecordGap`).
+        terminal: bool,
+    },
 }
 
 /// A publication is applied but its original frame has not finished. This
@@ -4434,6 +4450,38 @@ struct InfoLanePending {
 /// condition ever retains.
 const HOLDER_SCAN_POOL_EXHAUSTED_SUBJECT: &str = "holder scan pool exhausted";
 
+/// One aggregated shed-disclosure subject: summed shed interests
+/// across stages, with the retained row's index once it lands. Keyed
+/// by (subject, note-kind) so the stale note and the refusal loss
+/// never merge, even though both describe shed interests. Bounded by
+/// construction (three subjects).
+struct ShedAggregate {
+    total: u64,
+    gap_index: Option<usize>,
+}
+
+/// Format an aggregated shed reason with its fixed per-subject
+/// template: the summed total plus the stable cause list. Unknown
+/// subjects fall back to a cumulative total; only the three shed
+/// subjects aggregate.
+fn aggregated_shed_reason(subject: &str, total: u64) -> String {
+    if subject == "refresh interests refused" {
+        format!(
+            "{total} refresh interests refused at the take boundary (requeue- or ingress-refused)"
+        )
+    } else if subject == "refresh interests shed" {
+        format!(
+            "{total} refresh interests shed at the take boundary (stale, moved or custody-lost)"
+        )
+    } else if subject == "reload disclosure identities shed" {
+        format!(
+            "{total} disclosed identities shed past accumulator caps; the count snapshots stay exact"
+        )
+    } else {
+        format!("{total} {subject} (cumulative)")
+    }
+}
+
 /// One aggregated per-module demoted-placement marker: the placement
 /// count with the module resolved at the first placement. Keyed by
 /// (module, subject) so a late-bind storm folds into one counted gap
@@ -4584,6 +4632,13 @@ pub(crate) struct CallerRegistry {
     /// (two unrouted subjects, one exhaustion condition, few
     /// modules, one lane condition).
     unrouted_aggregates: BTreeMap<(String, usize), UnroutedAggregate>,
+    /// Shed-disclosure aggregates by (subject, note-kind): repeated
+    /// per-stage filings sum into one counted row with a stable
+    /// identity instead of one row per stage against `--max-gaps`.
+    shed_aggregates: HashMap<(String, Option<NoteKind>), ShedAggregate>,
+    /// Shed aggregates already counted as suppressed: a suppressed
+    /// aggregate counts once, not once per merged filing.
+    suppressed_shed_aggregates: HashSet<(String, Option<NoteKind>)>,
     /// Terminal INFO aggregates retained: counted separately from
     /// ordinary gaps, so either stage order preserves both budgets —
     /// early aggregates never consume the shared stop-time reserve a
@@ -5001,6 +5056,8 @@ impl CallerRegistry {
             suppressed_hasher: std::hash::RandomState::new(),
             gaps_suppressed: 0,
             unrouted_aggregates: BTreeMap::new(),
+            shed_aggregates: HashMap::new(),
+            suppressed_shed_aggregates: HashSet::new(),
             terminal_aggregate_retained: 0,
             exhaustion_aggregate: None,
             demoted_placed_aggregates: BTreeMap::new(),
@@ -6738,6 +6795,28 @@ impl CallerRegistry {
         self.gaps()
     }
 
+    /// Stage one stage's shed interests for an aggregated shed
+    /// subject: stages sharing a (subject, class) key sum into one
+    /// counted row at apply time, never one row per stage. `None`
+    /// files the loss row (refusals); `Some(kind)` files the note row
+    /// (stale interests). The row keeps repeats 1 (consumers multiply
+    /// count by repeats, so a summed row must not count stagings
+    /// there); the summed total rides the reason.
+    pub(crate) fn record_aggregated_shed(
+        &mut self,
+        subject: String,
+        total: u64,
+        note: Option<NoteKind>,
+    ) {
+        let terminal = self.terminal_phase;
+        self.staged.push(Mutation::RecordAggregatedShed {
+            subject,
+            total,
+            note,
+            terminal,
+        });
+    }
+
     /// Enter the terminal/stop-time phase: gaps staged from now on
     /// carry the terminal flag and may use the [`TERMINAL_GAP_RESERVE`]
     /// headroom above the bound. Idempotent; the lane enters it when
@@ -6769,6 +6848,25 @@ impl CallerRegistry {
             .iter()
             .filter_map(|staged| match staged {
                 Mutation::RecordGap { gap, .. } => Some(gap.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Staged aggregated-shed filings awaiting the next commit, in
+    /// stage order, as (subject, total, note-kind): for twins that pin
+    /// what a disclosure stages before it applies.
+    #[cfg(test)]
+    pub(crate) fn staged_aggregated_shed_for_test(&self) -> Vec<(String, u64, Option<NoteKind>)> {
+        self.staged
+            .iter()
+            .filter_map(|staged| match staged {
+                Mutation::RecordAggregatedShed {
+                    subject,
+                    total,
+                    note,
+                    ..
+                } => Some((subject.clone(), *total, *note)),
                 _ => None,
             })
             .collect()
@@ -6828,7 +6926,8 @@ impl CallerRegistry {
                     | Mutation::ClassifyGap { .. }
                     | Mutation::RecordAggregatedUnrouted { .. }
                     | Mutation::RecordAggregatedExhaustion { .. }
-                    | Mutation::DiscloseSettledAggregates => false,
+                    | Mutation::DiscloseSettledAggregates
+                    | Mutation::RecordAggregatedShed { .. } => false,
                 }
             })
             .count()
@@ -7467,6 +7566,97 @@ impl CallerRegistry {
         }
     }
 
+    /// Merge one stage's shed interests into the (subject, class)
+    /// aggregated row: sums totals, then retains or rewrites the one
+    /// lane-wide row in place. The row keeps `repeats` 1 (consumers
+    /// multiply count by repeats, so a summed row must not count
+    /// stagings there). A suppressed aggregate counts once per
+    /// (subject, class), never once per merged filing, in its own
+    /// counter (losses in `gaps_suppressed`, notes in
+    /// `notes_suppressed`).
+    fn push_aggregated_shed(
+        &mut self,
+        subject: String,
+        total: u64,
+        note: Option<NoteKind>,
+        terminal: bool,
+    ) {
+        let key = (subject.clone(), note);
+        let (reason, retained_index) = {
+            let aggregate =
+                self.shed_aggregates
+                    .entry(key.clone())
+                    .or_insert_with(|| ShedAggregate {
+                        total: 0,
+                        gap_index: None,
+                    });
+            aggregate.total = aggregate.total.saturating_add(total);
+            let reason = aggregated_shed_reason(&subject, aggregate.total);
+            (reason, aggregate.gap_index)
+        };
+        // A retained row rewrites in place (the dedupe key follows
+        // the new reason); repeats stays 1.
+        if let Some(index) = retained_index
+            && let Some(retained) = self.gaps.get_mut(index)
+            && retained.subject == subject
+        {
+            let old = std::mem::replace(&mut retained.reason, reason.clone());
+            self.gap_index.remove(&RegistryGap {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: subject.clone(),
+                reason: old,
+                budget: None,
+                units: None,
+            });
+            self.gap_index.insert(
+                RegistryGap {
+                    caller: None,
+                    module: None,
+                    pid: None,
+                    subject,
+                    reason,
+                    budget: None,
+                    units: None,
+                },
+                index,
+            );
+            return;
+        }
+        // First landing (or a lost index): retain one row through
+        // the budgeted path. An aggregate suppressed once stays
+        // suppressed without recounting per merged filing.
+        if self.suppressed_shed_aggregates.contains(&key) {
+            return;
+        }
+        let gap = RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: subject.clone(),
+            reason,
+            budget: None,
+            units: None,
+        };
+        let before = self.gaps.len();
+        let class = match note {
+            Some(kind) => GapClass::Note(kind),
+            None => GapClass::Loss,
+        };
+        self.push_gap_classified(gap.clone(), terminal, false, class);
+        if let Some(&index) = self.gap_index.get(&gap) {
+            if let Some(aggregate) = self.shed_aggregates.get_mut(&key) {
+                aggregate.gap_index = Some(index);
+            }
+            debug_assert!(self.gaps.len() == before + 1 || self.gap_repeats[index] > 1);
+        } else {
+            // `push_gap` counted this distinct suppression; later
+            // merges of the same aggregate return early above.
+            self.suppressed_shed_aggregates.insert(key);
+        }
+    }
+
     fn apply(
         &mut self,
         mutation: Mutation,
@@ -7863,6 +8053,12 @@ impl CallerRegistry {
                 limit,
             } => self.push_aggregated_exhaustion(deferrals, max_attempted, limit),
             Mutation::DiscloseSettledAggregates => self.disclose_settled_aggregates(),
+            Mutation::RecordAggregatedShed {
+                subject,
+                total,
+                note,
+                terminal,
+            } => self.push_aggregated_shed(subject, total, note, terminal),
             Mutation::RecordKeyedGap {
                 key,
                 caller,
@@ -12620,6 +12816,184 @@ pub(crate) mod tests {
         // repeats 1, never drains.
         assert_eq!(registry.gap_repeats(), &[1]);
         assert_eq!(registry.gaps_suppressed(), 0);
+    }
+
+    #[test]
+    fn per_stage_shed_filings_aggregate_into_one_counted_row() {
+        // Per-tick shed counts must not mint a row per tick against
+        // --max-gaps: repeated filings of one shed subject sum into a
+        // single counted row with a stable identity, rewritten in
+        // place like the unrouted aggregate.
+        let mut registry = registry();
+        registry.record_aggregated_shed("refresh interests refused".into(), 2, None);
+        assert_eq!(
+            registry.staged_aggregated_shed_for_test(),
+            vec![("refresh interests refused".to_string(), 2, None)],
+            "the staged filing is visible before it applies"
+        );
+        registry.publish();
+        registry.record_aggregated_shed("refresh interests refused".into(), 3, None);
+        registry.record_aggregated_shed("refresh interests refused".into(), 1, None);
+        assert_eq!(
+            registry.staged_aggregated_shed_for_test(),
+            vec![
+                ("refresh interests refused".to_string(), 3, None),
+                ("refresh interests refused".to_string(), 1, None),
+            ],
+            "stagings queue in order"
+        );
+        registry.publish();
+        registry.publish();
+        assert_eq!(registry.gaps().len(), 1, "{:?}", registry.gaps());
+        let gap = &registry.gaps()[0];
+        assert_eq!(gap.subject, "refresh interests refused");
+        assert_eq!(
+            gap.reason,
+            "6 refresh interests refused at the take boundary (requeue- or ingress-refused)",
+            "summed total: {}",
+            gap.reason
+        );
+        assert_eq!(registry.gap_repeats(), &[1]);
+        assert_eq!(
+            registry.gap_classes(),
+            &[GapClass::Loss],
+            "refusals stay a loss"
+        );
+        assert_eq!(registry.gaps_suppressed(), 0);
+    }
+
+    #[test]
+    fn stale_shed_aggregates_into_one_note_row() {
+        // Stale, moved and custody-lost interests are non-events, not
+        // loss: their aggregate row is a note, so churn with only
+        // stale interests never drives a PARTIAL verdict.
+        let mut registry = registry();
+        registry.record_aggregated_shed(
+            "refresh interests shed".into(),
+            4,
+            Some(NoteKind::RefreshInterestsShed),
+        );
+        registry.publish();
+        registry.record_aggregated_shed(
+            "refresh interests shed".into(),
+            2,
+            Some(NoteKind::RefreshInterestsShed),
+        );
+        registry.publish();
+        assert_eq!(registry.gaps().len(), 1, "{:?}", registry.gaps());
+        let gap = &registry.gaps()[0];
+        assert_eq!(gap.subject, "refresh interests shed");
+        assert_eq!(
+            gap.reason,
+            "6 refresh interests shed at the take boundary (stale, moved or custody-lost)",
+            "summed total: {}",
+            gap.reason
+        );
+        assert_eq!(registry.gap_repeats(), &[1]);
+        assert_eq!(
+            registry.gap_classes(),
+            &[GapClass::Note(NoteKind::RefreshInterestsShed)],
+            "stale shed is a note, never a loss"
+        );
+        assert_eq!(registry.gaps_suppressed(), 0);
+        assert_eq!(registry.notes_suppressed(), 0);
+    }
+
+    #[test]
+    fn shed_note_and_loss_keep_separate_rows() {
+        // The stale note and the refusal loss aggregate independently:
+        // one row each, each with its own class and total.
+        let mut registry = registry();
+        registry.record_aggregated_shed("refresh interests refused".into(), 2, None);
+        registry.record_aggregated_shed(
+            "refresh interests shed".into(),
+            5,
+            Some(NoteKind::RefreshInterestsShed),
+        );
+        registry.publish();
+        assert_eq!(registry.gaps().len(), 2, "{:?}", registry.gaps());
+        let subjects: Vec<&str> = registry
+            .gaps()
+            .iter()
+            .map(|gap| gap.subject.as_str())
+            .collect();
+        assert_eq!(
+            subjects,
+            vec!["refresh interests refused", "refresh interests shed"],
+            "one row per shed kind, in stage order"
+        );
+        assert_eq!(
+            registry.gap_classes(),
+            &[
+                GapClass::Loss,
+                GapClass::Note(NoteKind::RefreshInterestsShed),
+            ],
+            "each row keeps its own class"
+        );
+        assert_eq!(registry.gap_repeats(), &[1, 1]);
+    }
+
+    #[test]
+    fn shed_aggregate_keys_note_and_loss_separately() {
+        // Even one shared subject aggregates per class, never merged:
+        // the class joins the aggregate key.
+        let mut registry = registry();
+        registry.record_aggregated_shed("shared shed".into(), 1, None);
+        registry.record_aggregated_shed(
+            "shared shed".into(),
+            2,
+            Some(NoteKind::RefreshInterestsShed),
+        );
+        registry.publish();
+        assert_eq!(registry.gaps().len(), 2, "{:?}", registry.gaps());
+        assert_eq!(
+            registry.gap_classes(),
+            &[
+                GapClass::Loss,
+                GapClass::Note(NoteKind::RefreshInterestsShed)
+            ],
+            "the class joins the aggregate key"
+        );
+    }
+
+    #[test]
+    fn suppressed_shed_aggregate_counts_once_per_class() {
+        // Under a one-entry gap cap filled by an unrelated gap, every
+        // shed filing suppresses — but each kind counts one
+        // suppression, never one per merged filing: the loss in
+        // gaps_suppressed, the note in notes_suppressed.
+        let mut registry =
+            CallerRegistry::new(RegistryLimits::new(64, 64, 64, 1, 1 << 20, 64).unwrap());
+        registry.record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "unrelated".into(),
+            reason: "the gap that fills the cap".into(),
+            budget: None,
+            units: None,
+        });
+        registry.publish();
+        registry.record_aggregated_shed("refresh interests refused".into(), 2, None);
+        registry.publish();
+        registry.record_aggregated_shed("refresh interests refused".into(), 3, None);
+        registry.publish();
+        registry.record_aggregated_shed(
+            "refresh interests shed".into(),
+            4,
+            Some(NoteKind::RefreshInterestsShed),
+        );
+        registry.publish();
+        registry.record_aggregated_shed(
+            "refresh interests shed".into(),
+            1,
+            Some(NoteKind::RefreshInterestsShed),
+        );
+        registry.publish();
+        assert_eq!(registry.gaps().len(), 1, "{:?}", registry.gaps());
+        assert_eq!(registry.gaps()[0].subject, "unrelated");
+        assert_eq!(registry.gaps_suppressed(), 1, "the loss counts once");
+        assert_eq!(registry.notes_suppressed(), 1, "the note counts once");
     }
 
     #[test]

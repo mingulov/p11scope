@@ -10885,6 +10885,7 @@ fn stop_merge_carries_take_refresh_shed() {
         Vec::new(),
     );
     stop.take_refresh_shed = 4;
+    stop.take_refresh_stale = 6;
     batch
         .merge_collected_stop(&mut stop)
         .expect("a bounded stop union merges");
@@ -10892,6 +10893,11 @@ fn stop_merge_carries_take_refresh_shed() {
         batch.take_refresh_shed(),
         4,
         "the union carries the stop shed"
+    );
+    assert_eq!(
+        batch.take_refresh_stale(),
+        6,
+        "the union carries the stop stale count"
     );
     assert_eq!(stop.take_refresh_shed, 0, "the union takes the stop shed");
 }

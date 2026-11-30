@@ -19,7 +19,7 @@ use crate::discovery::caller_registry::instance_input::{
     RegistryInstanceId, admit_call_from_evidence, admit_registration_from_coverage,
     finalize_invalidation, tail_loss_from_negative,
 };
-use crate::discovery::caller_registry::{CallerLifecycle, ModuleLifecycle, module_init};
+use crate::discovery::caller_registry::{CallerLifecycle, ModuleLifecycle, NoteKind, module_init};
 use crate::discovery::instances::{MAX_INSTANCES, MAX_PENDING, Route};
 #[cfg(test)]
 use crate::discovery::native_binding::CallerLookup;
@@ -2971,9 +2971,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             });
             // The batch drops before the stage drain: take its carried
             // shed here or the count vanishes with it.
-            let domain = batch.domain();
             let take_shed = batch.take_refresh_shed();
-            self.record_take_refresh_shed(domain, take_shed);
+            let take_stale = batch.take_refresh_stale();
+            self.record_take_refresh_shed(take_shed, take_stale);
             self.stash_drop_shed(&batch, "ended_domain");
             self.publish_refused_batch_negatives(batch);
             return;
@@ -2998,10 +2998,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 units: None,
             });
             // The batch drops before the stage drain and outside any
-            // same-domain namespace: disclose its carried shed bare
-            // (never into the retained domain's total, never silent).
+            // same-domain namespace: disclose its carried shed through
+            // the lane-wide aggregates (never silent).
             let take_shed = batch.take_refresh_shed();
-            self.record_take_refresh_shed(domain, take_shed);
+            let take_stale = batch.take_refresh_stale();
+            self.record_take_refresh_shed(take_shed, take_stale);
             return;
         }
         let backpressure = namespace.pending_semantic.is_some();
@@ -3015,7 +3016,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let (disclosures, continued, joined, carried) = batch.take_reload_disclosures();
         self.drain_reload_disclosures_into_ledger(domain, disclosures, continued, joined, carried);
         let take_shed = batch.take_refresh_shed();
-        self.record_take_refresh_shed(domain, take_shed);
+        let take_stale = batch.take_refresh_stale();
+        self.record_take_refresh_shed(take_shed, take_stale);
         if backpressure {
             let births = Self::drained_batch_births(&batch);
             self.joint_birth_funnel.dropped_backpressure = self
@@ -3047,9 +3049,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// ledger, disclosing shed under the one vocabulary. Shared by
     /// staging (every same-domain batch, including backpressure
     /// drops) and the collected stop union (appended after staging):
-    /// the ledger keeps the one cumulative disclosure-shed counter
-    /// for the capture, and every drop lands under the same named
-    /// gap with its cumulative total. Count snapshots stay exact.
+    /// every drop lands in the one lane-wide aggregate row with its
+    /// summed total, never one row per stage. Count snapshots stay
+    /// exact. Zero sheds record nothing.
     pub(crate) fn drain_reload_disclosures_into_ledger(
         &mut self,
         domain: NativeDomainId,
@@ -3071,78 +3073,35 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if shed == 0 {
             return;
         }
-        let cumulative = namespace.reload_shed;
-        let reason = if carried_shed > 0 && shed == u64::from(carried_shed) {
-            format!(
-                "{shed} disclosed identities shed past accumulator caps upstream \
-                 ({cumulative} shed this capture); the count snapshots stay exact"
-            )
-        } else if carried_shed > 0 {
-            format!(
-                "{shed} disclosed identities shed ({} past the ledger cap of {}, {} upstream) \
-                 ({cumulative} shed this capture); the count snapshots stay exact",
-                shed - u64::from(carried_shed),
-                crate::discovery::instances::MAX_INSTANCES,
-                carried_shed,
-            )
-        } else {
-            format!(
-                "{shed} disclosed identities shed past the ledger cap of {} \
-                 ({cumulative} shed this capture); the count snapshots stay exact",
-                crate::discovery::instances::MAX_INSTANCES,
-            )
-        };
-        self.registry.record_gap(RegistryGap {
-            caller: None,
-            module: None,
-            pid: None,
-            subject: "reload disclosure identities shed".into(),
-            reason,
-            budget: None,
-            units: None,
-        });
+        self.registry.record_aggregated_shed(
+            "reload disclosure identities shed".into(),
+            shed,
+            None,
+        );
     }
 
     /// Stage-time disclosure of shed take-drain refresh interests:
-    /// the batch's carried shed joins the namespace cumulative and is
-    /// recorded as a named gap, so a tick that shed interests at the
-    /// take boundary — queued drops or never-queued ingress refusals —
-    /// is counted, never silent. Zero sheds record nothing.
-    pub(crate) fn record_take_refresh_shed(&mut self, domain: NativeDomainId, shed: u32) {
-        if shed == 0 {
-            return;
+    /// refused interests (requeue- or ingress-refused) file the
+    /// lane-wide aggregate loss row; stale, moved or custody-lost
+    /// interests file the lane-wide aggregate note row. Both fold
+    /// every stage into one row with a stable identity, so churn
+    /// with only stale interests never drives a PARTIAL verdict
+    /// while a refusal still does. Zero counts record nothing.
+    pub(crate) fn record_take_refresh_shed(&mut self, refused: u32, stale: u32) {
+        if refused > 0 {
+            self.registry.record_aggregated_shed(
+                "refresh interests refused".into(),
+                u64::from(refused),
+                None,
+            );
         }
-        // Only a live same-domain namespace continues the cumulative
-        // total: never recreate one for a retired domain, and never
-        // fold foreign shed into another domain's total. Without one,
-        // the count still discloses immediately, bare.
-        let cumulative = self
-            .semantic_finalizer
-            .as_mut()
-            .filter(|state| state.domain == domain)
-            .map(|state| {
-                state.take_refresh_shed = state.take_refresh_shed.saturating_add(u64::from(shed));
-                state.take_refresh_shed
-            });
-        let reason = match cumulative {
-            Some(cumulative) => format!(
-                "{shed} refresh interests shed at the take boundary (stale, moved, requeue- or \
-                 ingress-refused; {cumulative} shed this capture)"
-            ),
-            None => format!(
-                "{shed} refresh interests shed at the take boundary (stale, moved, requeue- or \
-                 ingress-refused; batch dropped without a live namespace)"
-            ),
-        };
-        self.registry.record_gap(RegistryGap {
-            caller: None,
-            module: None,
-            pid: None,
-            subject: "refresh interests shed".into(),
-            reason,
-            budget: None,
-            units: None,
-        });
+        if stale > 0 {
+            self.registry.record_aggregated_shed(
+                "refresh interests shed".into(),
+                u64::from(stale),
+                Some(NoteKind::RefreshInterestsShed),
+            );
+        }
     }
 
     /// B17 terminal projection of the namespace reload disclosure
@@ -6230,68 +6189,67 @@ mod finalizer_history_tests {
         );
     }
 
-    fn shed_test_batch(domain: NativeDomainId, shed: u32) -> SemanticBatch {
+    fn shed_test_batch(domain: NativeDomainId, refused: u32, stale: u32) -> SemanticBatch {
         let mut report = TickReport::scripted(Vec::new(), Vec::new());
-        report.take_refresh_shed = shed;
+        report.take_refresh_shed = refused;
+        report.take_refresh_stale = stale;
         SemanticBatch::from_tick_report(domain, report, Vec::new(), 130).unwrap()
     }
 
-    fn take_shed_gap_reasons(coordinator: &InventoryCoordinator<OsProcessSource>) -> Vec<String> {
-        coordinator
-            .registry()
-            .gaps()
-            .iter()
-            .filter(|gap| gap.subject == "refresh interests shed")
-            .map(|gap| gap.reason.clone())
-            .chain(
-                coordinator
-                    .registry()
-                    .staged_scope_gaps_for_test()
-                    .into_iter()
-                    .filter(|(subject, _)| subject == "refresh interests shed")
-                    .map(|(_, reason)| reason),
-            )
-            .collect()
+    fn staged_shed_filings(
+        coordinator: &InventoryCoordinator<OsProcessSource>,
+    ) -> Vec<(
+        String,
+        u64,
+        Option<crate::discovery::caller_registry::NoteKind>,
+    )> {
+        coordinator.registry().staged_aggregated_shed_for_test()
     }
 
     #[test]
     fn stage_ended_domain_drop_records_take_refresh_shed() {
         // A batch refused for an ended domain drops before the stage
-        // drain: its carried shed still records immediately, into the
-        // live same-domain namespace when one stands.
+        // drain: its carried shed still records immediately, refusals
+        // as the loss filing and stale interests as the note filing.
         let (mut coordinator, _lane, domain) = drop_test_lanes();
         coordinator.semantic_finalizer = Some(SessionFinalizerState::new(domain));
         coordinator.refused_semantic_domains.insert(domain);
-        coordinator.stage_semantic_batch(shed_test_batch(domain, 3));
+        coordinator.stage_semantic_batch(shed_test_batch(domain, 3, 2));
         assert_eq!(
-            take_shed_gap_reasons(&coordinator),
+            staged_shed_filings(&coordinator),
             vec![
-                "3 refresh interests shed at the take boundary (stale, moved, requeue- or \
-                  ingress-refused; 3 shed this capture)"
-                    .to_string()
+                ("refresh interests refused".to_string(), 3, None),
+                (
+                    "refresh interests shed".to_string(),
+                    2,
+                    Some(crate::discovery::caller_registry::NoteKind::RefreshInterestsShed),
+                ),
             ],
-            "the ended-domain drop discloses its shed"
+            "the ended-domain drop discloses both counters"
         );
     }
 
     #[test]
     fn stage_foreign_drop_records_take_refresh_shed_bare() {
         // A foreign batch drops before the stage drain and outside any
-        // same-domain namespace: its carried shed discloses bare
-        // (never into the retained domain's total, never silent).
+        // same-domain namespace: its carried shed still discloses
+        // through the lane-wide aggregates (never silent).
         let (mut coordinator, _lane, domain) = drop_test_lanes();
         coordinator.semantic_finalizer = Some(SessionFinalizerState::new(domain));
         let foreign = NativeDomainId::mint();
         assert_ne!(foreign, domain);
-        coordinator.stage_semantic_batch(shed_test_batch(foreign, 2));
+        coordinator.stage_semantic_batch(shed_test_batch(foreign, 2, 1));
         assert_eq!(
-            take_shed_gap_reasons(&coordinator),
+            staged_shed_filings(&coordinator),
             vec![
-                "2 refresh interests shed at the take boundary (stale, moved, requeue- or \
-                  ingress-refused; batch dropped without a live namespace)"
-                    .to_string()
+                ("refresh interests refused".to_string(), 2, None),
+                (
+                    "refresh interests shed".to_string(),
+                    1,
+                    Some(crate::discovery::caller_registry::NoteKind::RefreshInterestsShed),
+                ),
             ],
-            "the foreign drop discloses its shed bare"
+            "the foreign drop discloses both counters"
         );
     }
 
@@ -6303,15 +6261,18 @@ mod finalizer_history_tests {
         let (mut coordinator, _lane, domain) = drop_test_lanes();
         let occupying = SemanticBatch::scripted(domain, Vec::new(), 120);
         coordinator.stage_semantic_batch(occupying);
-        coordinator.stage_semantic_batch(shed_test_batch(domain, 4));
+        coordinator.stage_semantic_batch(shed_test_batch(domain, 4, 1));
         assert_eq!(
-            take_shed_gap_reasons(&coordinator),
+            staged_shed_filings(&coordinator),
             vec![
-                "4 refresh interests shed at the take boundary (stale, moved, requeue- or \
-                  ingress-refused; 4 shed this capture)"
-                    .to_string()
+                ("refresh interests refused".to_string(), 4, None),
+                (
+                    "refresh interests shed".to_string(),
+                    1,
+                    Some(crate::discovery::caller_registry::NoteKind::RefreshInterestsShed),
+                ),
             ],
-            "the backpressure drop discloses its shed"
+            "the backpressure drop discloses both counters"
         );
     }
 
@@ -6321,12 +6282,12 @@ mod finalizer_history_tests {
         // finalize drop carries nothing new: exactly the stage-time
         // row stands, neither doubled nor lost.
         let (mut coordinator, _lane, domain) = drop_test_lanes();
-        coordinator.stage_semantic_batch(shed_test_batch(domain, 3));
+        coordinator.stage_semantic_batch(shed_test_batch(domain, 3, 2));
         coordinator.finalize_semantic_batches(None);
         assert_eq!(
-            take_shed_gap_reasons(&coordinator).len(),
-            1,
-            "the no-lane drop adds no row and loses none"
+            staged_shed_filings(&coordinator).len(),
+            2,
+            "the no-lane drop adds no filing and loses none",
         );
     }
 
@@ -6335,12 +6296,12 @@ mod finalizer_history_tests {
         // Same invariant at abandon: the staged batch was drained at
         // stage-in, so abandoning it records nothing further.
         let (mut coordinator, mut lane, domain) = drop_test_lanes();
-        coordinator.stage_semantic_batch(shed_test_batch(domain, 3));
+        coordinator.stage_semantic_batch(shed_test_batch(domain, 3, 2));
         coordinator.abandon_stranded_semantic_batches(&mut lane);
         assert_eq!(
-            take_shed_gap_reasons(&coordinator).len(),
-            1,
-            "the abandon drop adds no row and loses none"
+            staged_shed_filings(&coordinator).len(),
+            2,
+            "the abandon drop adds no filing and loses none",
         );
     }
 
@@ -6348,17 +6309,112 @@ mod finalizer_history_tests {
     fn prepare_ended_domain_drop_keeps_recorded_take_shed() {
         // A batch staged while live (shed recorded) but finalized
         // after its domain ended: preparation sees a drained batch,
-        // so exactly the stage-time row stands.
+        // so exactly the stage-time filings apply — one loss row and
+        // one note row, neither doubled nor lost.
         let (mut coordinator, mut lane, domain) = drop_test_lanes();
-        coordinator.stage_semantic_batch(shed_test_batch(domain, 3));
+        coordinator.stage_semantic_batch(shed_test_batch(domain, 3, 2));
         coordinator.refused_semantic_domains.insert(domain);
         coordinator
             .commit_batch_with_semantics(false, Some(&mut lane))
             .unwrap();
         assert_eq!(
-            take_shed_gap_reasons(&coordinator).len(),
-            1,
-            "the prepare drop adds no row and loses none"
+            staged_shed_filings(&coordinator).len(),
+            0,
+            "the commit applies the stage-time filings"
+        );
+        let gaps = coordinator.registry().gaps();
+        let loss: Vec<_> = gaps
+            .iter()
+            .filter(|gap| gap.subject == "refresh interests refused")
+            .collect();
+        let note: Vec<_> = gaps
+            .iter()
+            .filter(|gap| gap.subject == "refresh interests shed")
+            .collect();
+        assert_eq!(loss.len(), 1, "the loss row applies once: {gaps:?}");
+        assert_eq!(note.len(), 1, "the note row applies once: {gaps:?}");
+        assert_eq!(
+            loss[0].reason,
+            "3 refresh interests refused at the take boundary (requeue- or ingress-refused)",
+            "the loss row names the refused count: {}",
+            loss[0].reason
+        );
+        assert_eq!(
+            note[0].reason,
+            "2 refresh interests shed at the take boundary (stale, moved or custody-lost)",
+            "the note row names the stale count: {}",
+            note[0].reason
+        );
+    }
+
+    #[test]
+    fn churn_with_only_stale_interests_is_not_partial() {
+        // Three ticks of stale-only churn fold into one note row;
+        // no loss gap fires, so the verdict never goes PARTIAL.
+        let (mut coordinator, _lane, domain) = drop_test_lanes();
+        for stale in [3u32, 2u32, 1u32] {
+            coordinator.stage_semantic_batch(shed_test_batch(domain, 0, stale));
+        }
+        coordinator.registry_mut().publish();
+        let gaps = coordinator.registry().gaps();
+        assert!(
+            gaps.iter()
+                .all(|gap| gap.subject != "refresh interests refused"),
+            "stale churn files no loss row: {gaps:?}"
+        );
+        let note: Vec<_> = gaps
+            .iter()
+            .filter(|gap| gap.subject == "refresh interests shed")
+            .collect();
+        assert_eq!(note.len(), 1, "one note row stands: {gaps:?}");
+        assert_eq!(
+            note[0].reason,
+            "6 refresh interests shed at the take boundary (stale, moved or custody-lost)",
+            "the note sums every tick: {}",
+            note[0].reason
+        );
+        let classes = coordinator.registry().gap_classes();
+        let index = gaps
+            .iter()
+            .position(|gap| gap.subject == "refresh interests shed")
+            .expect("the note row stands");
+        assert_eq!(
+            classes[index],
+            crate::discovery::caller_registry::GapClass::Note(
+                crate::discovery::caller_registry::NoteKind::RefreshInterestsShed
+            ),
+            "the note never counts toward PARTIAL"
+        );
+    }
+
+    #[test]
+    fn refused_interest_fires_the_loss_row() {
+        // One refused interest fires the aggregate loss row: refusals
+        // stay loss gaps and PARTIAL contributors.
+        let (mut coordinator, _lane, domain) = drop_test_lanes();
+        coordinator.stage_semantic_batch(shed_test_batch(domain, 1, 0));
+        coordinator.registry_mut().publish();
+        let gaps = coordinator.registry().gaps();
+        let loss: Vec<_> = gaps
+            .iter()
+            .filter(|gap| gap.subject == "refresh interests refused")
+            .collect();
+        assert_eq!(loss.len(), 1, "one loss row stands: {gaps:?}");
+        assert_eq!(
+            loss[0].reason,
+            "1 refresh interests refused at the take boundary (requeue- or ingress-refused)",
+            "the loss row names the refused count: {}",
+            loss[0].reason
+        );
+        let classes = coordinator.registry().gap_classes();
+        let index = gaps
+            .iter()
+            .position(|gap| gap.subject == "refresh interests refused")
+            .expect("the loss row stands");
+        assert_eq!(
+            classes[index],
+            crate::discovery::caller_registry::GapClass::Loss,
+            "a refusal stays a loss"
         );
     }
 

@@ -3118,18 +3118,18 @@ fn joint_collected_stop_report_records_stop_take_shed_as_gap() {
         armed.stop_take_shed, 0,
         "the armed shed must fire into the stop report"
     );
-    // The stop's contribution lands in the typed gap, not stranded.
+    // The stop's contribution lands in the typed loss row, not stranded.
     let coordinator = &fixture.scene.real.scene.coordinator;
     let gaps = coordinator.registry().gaps();
     let shed: Vec<_> = gaps
         .iter()
-        .filter(|gap| gap.subject == "refresh interests shed")
+        .filter(|gap| gap.subject == "refresh interests refused")
         .collect();
     assert_eq!(shed.len(), 1, "exactly the stop shed row fires: {gaps:?}");
     assert!(
         shed[0]
             .reason
-            .contains("2 refresh interests shed at the take boundary"),
+            .contains("2 refresh interests refused at the take boundary"),
         "the row names the stop count: {}",
         shed[0].reason
     );
@@ -3188,18 +3188,18 @@ fn joint_collected_stop_at_q_drains_pending_ingress_refusal() {
         armed.stop_real_shed, 1,
         "the real at-Q drain carried the pending refusal"
     );
-    // The stop's contribution lands in the typed gap, not stranded.
+    // The stop's contribution lands in the typed loss row, not stranded.
     let coordinator = &fixture.scene.real.scene.coordinator;
     let gaps = coordinator.registry().gaps();
     let shed: Vec<_> = gaps
         .iter()
-        .filter(|gap| gap.subject == "refresh interests shed")
+        .filter(|gap| gap.subject == "refresh interests refused")
         .collect();
     assert_eq!(shed.len(), 1, "exactly the stop shed row fires: {gaps:?}");
     assert!(
         shed[0]
             .reason
-            .contains("1 refresh interests shed at the take boundary"),
+            .contains("1 refresh interests refused at the take boundary"),
         "the row names the at-Q count: {}",
         shed[0].reason
     );
@@ -3307,8 +3307,9 @@ fn joint_collected_stop_report_sheds_stop_disclosures_past_a_full_ledger() {
         .filter(|gap| gap.subject == "reload disclosure identities shed")
         .collect();
     assert_eq!(shed_gaps.len(), 1, "one shed gap fires: {gaps:?}");
-    assert!(
-        shed_gaps[0].reason.contains("(1 shed this capture)"),
+    assert_eq!(
+        shed_gaps[0].reason,
+        "1 disclosed identities shed past accumulator caps; the count snapshots stay exact",
         "the gap carries the cumulative total: {:?}",
         shed_gaps[0].reason
     );

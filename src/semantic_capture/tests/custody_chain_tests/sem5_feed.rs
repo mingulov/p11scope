@@ -13,7 +13,8 @@
 //! every physical call is counted exactly once.
 
 use super::sem1_feed::{
-    WORKLOAD_MAIN, admit_mapped, enqueue_live_like, production_bind, workload_scene,
+    WORKLOAD_MAIN, admit_mapped, enqueue_live_like, production_bind, settle_aggregates,
+    workload_scene,
 };
 use super::*;
 use crate::attach::image_query::ImageQueryRefusal;
@@ -1111,6 +1112,8 @@ fn stop_names_route_waiting_calls_in_the_final_accounting() {
     let joined = scene.h0.0.borrow().capture.router().counters().joined;
     let shed = scene.lane.shed_calls_disclosed();
     assert_eq!((joined, shed), (0, 2), "stop sheds exactly the two waiters");
+    // Settle: accumulated sheds disclose before the row assertion.
+    settle_aggregates(&mut scene);
     assert_eq!(
         unrouted_reasons(&scene),
         vec![(
@@ -1188,6 +1191,8 @@ fn retained_never_bound_burst_sheds_at_the_horizon_and_frees_admission() {
         2,
         "the never-bound burst sheds mid-run, not at stop"
     );
+    // Settle: accumulated sheds disclose before the row assertion.
+    settle_aggregates(&mut scene);
     assert_eq!(
         unrouted_reasons(&scene),
         vec![(
@@ -1440,6 +1445,8 @@ fn physical_calls_count_once_across_ticks_and_bindings() {
         6,
         "joined + shed (+ pending) equals the physical calls"
     );
+    // Settle: accumulated sheds disclose before the row assertions.
+    settle_aggregates(&mut scene);
     assert_eq!(
         unrouted_total_shed(&scene),
         shed,
@@ -1559,6 +1566,8 @@ fn changed_provider_file_refuses_scans_and_sheds_the_pending_burst() {
     let shed = scene.lane.shed_calls_disclosed();
     assert_eq!((joined, shed), (2, 2), "only the pre-change burst joins");
     assert_eq!(joined + shed, 4, "joined + shed equals the physical calls");
+    // Settle: accumulated sheds disclose before the row assertion.
+    settle_aggregates(&mut scene);
     assert_eq!(
         unrouted_reasons(&scene),
         vec![(

@@ -3778,6 +3778,21 @@ fn joint_machine_other_caller_finished_call_does_not_hold_the_bound_seal() {
         "the other caller's image is refused in the journal"
     );
     assert!(unbound_staging(&fixture).is_empty(), "its staging dropped");
+    // Settle: accumulated sheds disclose before the row assertion.
+    fixture
+        .scene
+        .real
+        .scene
+        .coordinator
+        .registry_mut()
+        .stage_settled_aggregates();
+    fixture
+        .scene
+        .real
+        .scene
+        .coordinator
+        .registry_mut()
+        .publish();
     let registry = fixture.scene.real.scene.coordinator.registry();
     assert_eq!(registry.joint_feeds(), 1, "the bound Joint feed continues");
     assert!(
@@ -3990,6 +4005,21 @@ fn joint_machine_own_cookie_pre_binding_shed_disposes_at_the_first_bound_seal() 
     );
     fixture.scene.real.h0.0.borrow_mut().io.script.fail_file = None;
     fixture.published_labeled("pre-binding-shed", None);
+    // Settle: accumulated sheds disclose before the row assertions.
+    fixture
+        .scene
+        .real
+        .scene
+        .coordinator
+        .registry_mut()
+        .stage_settled_aggregates();
+    fixture
+        .scene
+        .real
+        .scene
+        .coordinator
+        .registry_mut()
+        .publish();
     {
         let coordinator = &fixture.scene.real.scene.coordinator;
         assert_eq!(
@@ -17713,6 +17743,21 @@ fn joint_machine_finish_after_pass_refresh_invalidation_publishes() {
             "the expired waiter is a loss barrier, never a pending stash floor"
         );
         assert_eq!(fixture.native.pending_q_resolutions, 1);
+        // Settle: accumulated sheds disclose before the row assertions.
+        fixture
+            .scene
+            .real
+            .scene
+            .coordinator
+            .registry_mut()
+            .stage_settled_aggregates();
+        fixture
+            .scene
+            .real
+            .scene
+            .coordinator
+            .registry_mut()
+            .publish();
         let coordinator = &fixture.scene.real.scene.coordinator;
         assert!(fixture.scene.real.lane.is_finished());
         assert!(

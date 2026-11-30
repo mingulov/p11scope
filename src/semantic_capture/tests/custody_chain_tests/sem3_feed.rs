@@ -9,7 +9,7 @@
 
 use super::sem1_feed::{
     WORKLOAD_MAIN, admit_mapped, enqueue_live_like, production_bind, semantic_gap_subjects,
-    workload_scene,
+    settle_aggregates, workload_scene,
 };
 use super::*;
 
@@ -151,6 +151,8 @@ fn deferred_admission_never_retried_discloses_shed_calls() {
     let batch = scene.lane.tick(&[]).unwrap();
     scene.publish(batch);
     assert_eq!(joined_calls(&scene), 0);
+    // Settle: accumulated sheds disclose before the row assertion.
+    settle_aggregates(&mut scene);
     assert!(
         semantic_gap_subjects(&scene)
             .iter()

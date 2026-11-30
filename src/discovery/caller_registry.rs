@@ -4213,25 +4213,29 @@ enum Mutation {
     RecordAggregatedUnrouted {
         /// One drain's shed calls for an aggregated per-drain
         /// unrouted subject: summed into the (subject, bindings)
-        /// row at apply time, never one row per drain.
+        /// accumulator at apply time; the settle disclosure
+        /// retains one row per key, never one row per drain.
         subject: String,
         total: u64,
         labels: Vec<(String, u64)>,
         bindings: usize,
-        /// `terminal_phase` captured at stage time (see `RecordGap`).
-        terminal: bool,
     },
     RecordAggregatedExhaustion {
         /// One staging's holder-scan pool refusals: the deferred-scan
-        /// count and that staging's largest attempted total, merged
-        /// into the one lane-wide exhaustion row at apply time, never
-        /// one row per attempted total.
+        /// count and that staging's largest attempted total,
+        /// summed into the lane-wide accumulator at apply time; the
+        /// settle disclosure retains one row, never one row per
+        /// attempted total.
         deferrals: u64,
         max_attempted: u64,
         limit: u64,
-        /// `terminal_phase` captured at stage time (see `RecordGap`).
-        terminal: bool,
     },
+    /// Disclose every settled aggregate: drains the unrouted,
+    /// exhaustion, demoted-placement and INFO-lane accumulators
+    /// and retains one immutable row per entry. Staged once at
+    /// settle (the coordinator Finish arm); a repeat finds empty
+    /// accumulators and retains nothing.
+    DiscloseSettledAggregates,
 }
 
 /// A publication is applied but its original frame has not finished. This
@@ -4355,26 +4359,34 @@ struct AppliedJointPublication {
 }
 
 /// One aggregated per-drain unrouted subject: summed shed calls
-/// and per-label counts across drains, with the retained row's
-/// index once it lands. Keyed by (subject, bindings) so
-/// pre-binding (`with 0 bindings`) sheds stay separable from
-/// bound drains for the pre-binding forgiveness accounting.
+/// and per-label counts across drains. Keyed by (subject,
+/// bindings) so pre-binding (`with 0 bindings`) sheds stay
+/// separable from bound drains for the pre-binding forgiveness
+/// accounting. Accumulates silently; the settle disclosure
+/// retains one immutable row per key.
 struct UnroutedAggregate {
     total: u64,
     labels: BTreeMap<String, u64>,
-    gap_index: Option<usize>,
 }
 
 /// The one lane-wide holder-scan pool exhaustion aggregate: the
-/// deferred-scan count with the retained row's index once it lands.
+/// deferred-scan count with the largest attempted total.
 /// Per-staging attempted totals vary, but the condition is one, so
-/// stagings sum into this row instead of one row per total. Bounded
-/// by construction (a single condition).
+/// stagings sum here and the settle disclosure retains one row
+/// instead of one gap row per total. Bounded by construction (a
+/// single condition).
 struct ExhaustionAggregate {
     deferrals: u64,
     max_attempted: u64,
     limit: u64,
-    gap_index: Option<usize>,
+}
+
+/// The degraded INFO lane's settled state: the first startup
+/// cause with the run-total downgraded endpoints. Accumulated
+/// per receipt, disclosed once at settle.
+struct InfoLanePending {
+    cause: String,
+    downgraded: u64,
 }
 
 /// The exhaustion aggregate's subject: the only gap row this
@@ -4382,12 +4394,13 @@ struct ExhaustionAggregate {
 const HOLDER_SCAN_POOL_EXHAUSTED_SUBJECT: &str = "holder scan pool exhausted";
 
 /// One aggregated per-module demoted-placement marker: the placement
-/// count with the retained row's index once it lands. Keyed by
+/// count with the module resolved at the first placement. Keyed by
 /// (module, subject) so a late-bind storm folds into one counted gap
-/// per module instead of one gap per caller.
+/// per module instead of one gap per caller. Accumulates silently;
+/// the settle disclosure retains one immutable row per key.
 struct DemotedPlacedAggregate {
     placements: u64,
-    gap_index: Option<usize>,
+    module: Option<ModuleId>,
 }
 
 /// Format an aggregated demoted-placement reason: the placement count
@@ -4520,14 +4533,16 @@ pub(crate) struct CallerRegistry {
     /// Randomly keyed, so a target cannot steer fingerprint collisions.
     suppressed_hasher: std::hash::RandomState,
     gaps_suppressed: u64,
-    /// Aggregated per-drain unrouted sheds by (subject, bindings):
-    /// repeated drains sum into one counted row instead of one row
-    /// per distinct shed count. Bounded by distinct (subject,
-    /// bindings) pairs (two subjects, few bindings counts).
-    unrouted_aggregates: HashMap<(String, usize), UnroutedAggregate>,
-    /// Aggregated subjects already counted as suppressed: a
-    /// suppressed aggregate counts once, not once per merged drain.
-    suppressed_aggregates: HashSet<(String, usize)>,
+    /// Settled-aggregate accumulators (unrouted sheds by (subject,
+    /// bindings), the lane-wide exhaustion condition, demoted
+    /// placements by (module, subject), the degraded INFO lane):
+    /// drains, stagings, placements and receipts sum here across
+    /// the run and the settle disclosure retains one immutable
+    /// row per entry. Nothing retains mid-run, so a published
+    /// aggregate row is never rewritten. Bounded by distinct keys
+    /// (two unrouted subjects, one exhaustion condition, few
+    /// modules, one lane condition).
+    unrouted_aggregates: BTreeMap<(String, usize), UnroutedAggregate>,
     /// Terminal INFO aggregates retained: counted separately from
     /// ordinary gaps, so either stage order preserves both budgets —
     /// early aggregates never consume the shared stop-time reserve a
@@ -4537,17 +4552,14 @@ pub(crate) struct CallerRegistry {
     /// The one lane-wide exhaustion aggregate, if any staging filed
     /// it yet.
     exhaustion_aggregate: Option<ExhaustionAggregate>,
-    /// The exhaustion aggregate already counted as suppressed: a
-    /// suppressed aggregate counts once, not once per merged staging.
-    suppressed_exhaustion: bool,
     /// Aggregated demoted-placement markers by (module, subject):
-    /// repeated placements sum into one counted row instead of one
-    /// row per caller. Bounded by distinct (module, subject) pairs
-    /// (few modules, one subject).
+    /// repeated placements sum here instead of one row per caller.
+    /// Bounded by distinct (module, subject) pairs (few modules,
+    /// one subject).
     demoted_placed_aggregates: BTreeMap<(ModuleKey, &'static str), DemotedPlacedAggregate>,
-    /// Aggregated markers already counted as suppressed: a suppressed
-    /// aggregate counts once, not once per merged placement.
-    suppressed_demoted_placed: BTreeSet<(ModuleKey, &'static str)>,
+    /// The degraded INFO lane's settled state, if any receipt
+    /// filed it yet.
+    info_lane_pending: Option<InfoLanePending>,
     /// Terminal/stop-time phase: set once the lane stops. Gaps staged
     /// from now on carry the terminal flag and may use the headroom
     /// above the bound; gaps staged before it keep the plain bound
@@ -4947,13 +4959,11 @@ impl CallerRegistry {
             suppressed_seen: HashMap::new(),
             suppressed_hasher: std::hash::RandomState::new(),
             gaps_suppressed: 0,
-            unrouted_aggregates: HashMap::new(),
-            suppressed_aggregates: HashSet::new(),
+            unrouted_aggregates: BTreeMap::new(),
             terminal_aggregate_retained: 0,
             exhaustion_aggregate: None,
-            suppressed_exhaustion: false,
             demoted_placed_aggregates: BTreeMap::new(),
-            suppressed_demoted_placed: BTreeSet::new(),
+            info_lane_pending: None,
             terminal_phase: false,
             staged: Vec::new(),
             joint_publication: None,
@@ -6545,12 +6555,14 @@ impl CallerRegistry {
     /// Stage one drain's shed calls for an aggregated per-drain
     /// unrouted subject (`semantic calls unrouted` or `semantic
     /// calls unrouted from other callers`). Drains sharing
-    /// (subject, bindings) sum into one counted row at apply time;
-    /// the row is lane-wide (caller, module, pid and budget are
-    /// always none for these subjects). Totals and per-label
-    /// counts saturate; the formatted reason keeps the exact
-    /// single-drain template so oracles parsing `{total} calls
-    /// shed without a route ({labels}) ...` read the sum.
+    /// (subject, bindings) sum into the accumulator at apply time
+    /// (nothing retains mid-run); the settle disclosure retains
+    /// one counted row per key. The row is lane-wide (caller,
+    /// module, pid and budget are always none for these subjects).
+    /// Totals and per-label counts saturate; the formatted reason
+    /// keeps the exact single-drain template so oracles parsing
+    /// `{total} calls shed without a route ({labels}) ...` read
+    /// the sum.
     pub(crate) fn record_aggregated_unrouted(
         &mut self,
         subject: String,
@@ -6558,36 +6570,72 @@ impl CallerRegistry {
         labels: Vec<(String, u64)>,
         bindings: usize,
     ) {
-        let terminal = self.terminal_phase;
         self.staged.push(Mutation::RecordAggregatedUnrouted {
             subject,
             total,
             labels,
             bindings,
-            terminal,
         });
     }
 
     /// Stage one staging's holder-scan pool refusals for the
     /// lane-wide exhaustion aggregate: stagings sharing the condition
-    /// merge into one counted row at apply time, never one row per
-    /// attempted total. The row keeps repeats 1 (consumers multiply
-    /// count by repeats, so a summed row must not count stagings
-    /// there); the deferred-scan count and the largest attempted
-    /// total ride the reason and the budget payload.
+    /// sum into the accumulator at apply time (nothing retains
+    /// mid-run); the settle disclosure retains one counted row,
+    /// never one row per attempted total. The row keeps repeats 1
+    /// (consumers multiply count by repeats, so a summed row must
+    /// not count stagings there); the deferred-scan count and the
+    /// largest attempted total ride the reason and the budget
+    /// payload.
     pub(crate) fn record_aggregated_exhaustion(
         &mut self,
         deferrals: u64,
         max_attempted: u64,
         limit: u64,
     ) {
-        let terminal = self.terminal_phase;
         self.staged.push(Mutation::RecordAggregatedExhaustion {
             deferrals,
             max_attempted,
             limit,
-            terminal,
         });
+    }
+
+    /// Note one degraded-INFO-lane receipt: the first startup cause
+    /// wins and downgraded endpoints sum into the lane pending
+    /// state; the settle disclosure retains one row. Plain
+    /// accumulator fields (no rows touched), so receipts note
+    /// directly instead of staging.
+    pub(crate) fn note_info_lane_receipt(&mut self, cause: Option<String>, downgraded: u64) {
+        if self.info_lane_pending.is_none()
+            && let Some(cause) = cause
+        {
+            self.info_lane_pending = Some(InfoLanePending {
+                cause,
+                downgraded: 0,
+            });
+        }
+        if let Some(pending) = self.info_lane_pending.as_mut() {
+            pending.downgraded = pending.downgraded.saturating_add(downgraded);
+        }
+    }
+
+    /// Stage the settle disclosure: the ONE emitter for every
+    /// aggregated gap (unrouted, exhaustion, demoted-placement,
+    /// INFO lane). Applying it drains the accumulators and retains
+    /// one immutable row per entry with its final count. Called
+    /// once at settle (the coordinator Finish arm); a repeat finds
+    /// empty accumulators and retains nothing.
+    pub(crate) fn stage_settled_aggregates(&mut self) {
+        self.staged.push(Mutation::DiscloseSettledAggregates);
+    }
+
+    /// Test-only: unrouted accumulator keys awaiting settle
+    /// disclosure. Reconciliation twins add these to retained rows
+    /// so mid-run sheds prove disclosed-or-pending without
+    /// disturbing the accumulators.
+    #[cfg(test)]
+    pub(crate) fn unrouted_pending_entries_for_test(&self) -> usize {
+        self.unrouted_aggregates.len()
     }
 
     /// Enter the terminal/stop-time phase: gaps staged from now on
@@ -6679,7 +6727,8 @@ impl CallerRegistry {
                     | Mutation::RecordNote { .. }
                     | Mutation::ClassifyGap { .. }
                     | Mutation::RecordAggregatedUnrouted { .. }
-                    | Mutation::RecordAggregatedExhaustion { .. } => false,
+                    | Mutation::RecordAggregatedExhaustion { .. }
+                    | Mutation::DiscloseSettledAggregates => false,
                 }
             })
             .count()
@@ -7199,184 +7248,118 @@ impl CallerRegistry {
     /// a summed row must not count drains there). A suppressed
     /// aggregate counts once per (subject, bindings), never once
     /// per merged drain.
+    /// Sum one drain's shed calls into the (subject, bindings)
+    /// unrouted accumulator. Nothing retains mid-run; the settle
+    /// disclosure retains one immutable row per key.
     fn push_aggregated_unrouted(
         &mut self,
         subject: String,
         total: u64,
         labels: Vec<(String, u64)>,
         bindings: usize,
-        terminal: bool,
     ) {
-        let key = (subject.clone(), bindings);
-        let (reason, retained_index) = {
-            let aggregate = self
-                .unrouted_aggregates
-                .entry(key.clone())
-                .or_insert_with(|| UnroutedAggregate {
-                    total: 0,
-                    labels: BTreeMap::new(),
-                    gap_index: None,
-                });
-            aggregate.total = aggregate.total.saturating_add(total);
-            for (label, count) in labels {
-                let entry = aggregate.labels.entry(label).or_insert(0);
-                *entry = entry.saturating_add(count);
-            }
-            let reason =
-                aggregated_unrouted_reason(&subject, aggregate.total, &aggregate.labels, bindings);
-            (reason, aggregate.gap_index)
-        };
-        // A retained row rewrites in place (the dedupe key follows
-        // the new reason); repeats stays 1.
-        if let Some(index) = retained_index
-            && let Some(retained) = self.gaps.get_mut(index)
-            && retained.subject == subject
-        {
-            let old = std::mem::replace(&mut retained.reason, reason.clone());
-            self.gap_index.remove(&RegistryGap {
-                caller: None,
-                module: None,
-                pid: None,
-                subject: subject.clone(),
-                reason: old,
-                budget: None,
-                units: None,
+        let aggregate = self
+            .unrouted_aggregates
+            .entry((subject, bindings))
+            .or_insert_with(|| UnroutedAggregate {
+                total: 0,
+                labels: BTreeMap::new(),
             });
-            self.gap_index.insert(
-                RegistryGap {
-                    caller: None,
-                    module: None,
-                    pid: None,
-                    subject,
-                    reason,
-                    budget: None,
-                    units: None,
-                },
-                index,
-            );
-            return;
-        }
-        // First landing (or a lost index): retain one row through
-        // the budgeted path. An aggregate suppressed once stays
-        // suppressed without recounting per merged drain.
-        if self.suppressed_aggregates.contains(&key) {
-            return;
-        }
-        let gap = RegistryGap {
-            caller: None,
-            module: None,
-            pid: None,
-            subject: subject.clone(),
-            reason,
-            budget: None,
-            units: None,
-        };
-        let before = self.gaps.len();
-        self.push_gap_as(gap.clone(), terminal, false);
-        if let Some(&index) = self.gap_index.get(&gap) {
-            if let Some(aggregate) = self.unrouted_aggregates.get_mut(&key) {
-                aggregate.gap_index = Some(index);
-            }
-            debug_assert!(self.gaps.len() == before + 1 || self.gap_repeats[index] > 1);
-        } else {
-            // `push_gap` counted this distinct suppression; later
-            // merges of the same aggregate return early above.
-            self.suppressed_aggregates.insert(key);
+        aggregate.total = aggregate.total.saturating_add(total);
+        for (label, count) in labels {
+            let entry = aggregate.labels.entry(label).or_insert(0);
+            *entry = entry.saturating_add(count);
         }
     }
 
-    /// Merge one staging's pool refusals into the lane-wide
-    /// exhaustion row: sums deferred scans and keeps the largest
-    /// attempted total, then retains or rewrites the one row in
-    /// place. The row keeps `repeats` 1 (consumers multiply count by
-    /// repeats, so a summed row must not count stagings there). A
-    /// suppressed aggregate counts once, never once per merged
-    /// staging.
-    fn push_aggregated_exhaustion(
-        &mut self,
-        deferrals: u64,
-        max_attempted: u64,
-        limit: u64,
-        terminal: bool,
-    ) {
-        let subject = String::from(HOLDER_SCAN_POOL_EXHAUSTED_SUBJECT);
-        let (reason, budget, retained_index) = {
-            let aggregate = self
-                .exhaustion_aggregate
-                .get_or_insert(ExhaustionAggregate {
-                    deferrals: 0,
-                    max_attempted: 0,
-                    limit: 0,
-                    gap_index: None,
-                });
-            aggregate.deferrals = aggregate.deferrals.saturating_add(deferrals);
-            aggregate.max_attempted = aggregate.max_attempted.max(max_attempted);
-            aggregate.limit = aggregate.limit.max(limit);
-            let reason = aggregated_exhaustion_reason(aggregate.deferrals, aggregate.max_attempted);
-            let budget = Some(BudgetRefusal {
-                resource: "holder_scan_units",
-                limit: aggregate.limit as usize,
-                requested: aggregate.max_attempted as usize,
+    /// Sum one staging's pool refusals into the lane-wide
+    /// exhaustion accumulator: sums deferred scans and keeps the
+    /// largest attempted total and limit. Nothing retains
+    /// mid-run; the settle disclosure retains one immutable row.
+    fn push_aggregated_exhaustion(&mut self, deferrals: u64, max_attempted: u64, limit: u64) {
+        let aggregate = self
+            .exhaustion_aggregate
+            .get_or_insert(ExhaustionAggregate {
+                deferrals: 0,
+                max_attempted: 0,
+                limit: 0,
             });
-            (reason, budget, aggregate.gap_index)
-        };
-        // A retained row rewrites in place (the dedupe key follows
-        // the new reason and budget); repeats stays 1.
-        if let Some(index) = retained_index
-            && let Some(retained) = self.gaps.get_mut(index)
-            && retained.subject == subject
-        {
-            let old = std::mem::replace(&mut retained.reason, reason.clone());
-            let old_budget = std::mem::replace(&mut retained.budget, budget);
-            self.gap_index.remove(&RegistryGap {
+        aggregate.deferrals = aggregate.deferrals.saturating_add(deferrals);
+        aggregate.max_attempted = aggregate.max_attempted.max(max_attempted);
+        aggregate.limit = aggregate.limit.max(limit);
+    }
+
+    /// THE emitter for every aggregated gap: drains the unrouted,
+    /// exhaustion, demoted-placement and INFO-lane accumulators
+    /// and retains one immutable row per entry with its final
+    /// count, in fixed key order. Rows are terminal (stop-time
+    /// reserve); the INFO row keeps the dedicated aggregate
+    /// headroom it has always used. Draining makes a repeat
+    /// disclosure a silent no-op.
+    fn disclose_settled_aggregates(&mut self) {
+        for ((subject, bindings), aggregate) in std::mem::take(&mut self.unrouted_aggregates) {
+            let gap = RegistryGap {
                 caller: None,
                 module: None,
                 pid: None,
                 subject: subject.clone(),
-                reason: old,
-                budget: old_budget,
+                reason: aggregated_unrouted_reason(
+                    &subject,
+                    aggregate.total,
+                    &aggregate.labels,
+                    bindings,
+                ),
+                budget: None,
                 units: None,
-            });
-            self.gap_index.insert(
-                RegistryGap {
-                    caller: None,
-                    module: None,
-                    pid: None,
-                    subject,
-                    reason,
-                    budget,
-                    units: None,
-                },
-                index,
-            );
-            return;
+            };
+            self.push_gap_as(gap, true, false);
         }
-        // First landing (or a lost index): retain one row through
-        // the budgeted path. An aggregate suppressed once stays
-        // suppressed without recounting per merged staging.
-        if self.suppressed_exhaustion {
-            return;
+        if let Some(aggregate) = self.exhaustion_aggregate.take() {
+            let gap = RegistryGap {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: String::from(HOLDER_SCAN_POOL_EXHAUSTED_SUBJECT),
+                reason: aggregated_exhaustion_reason(aggregate.deferrals, aggregate.max_attempted),
+                budget: Some(BudgetRefusal {
+                    resource: "holder_scan_units",
+                    limit: aggregate.limit as usize,
+                    requested: aggregate.max_attempted as usize,
+                }),
+                units: None,
+            };
+            self.push_gap_as(gap, true, false);
         }
-        let gap = RegistryGap {
-            caller: None,
-            module: None,
-            pid: None,
-            subject,
-            reason,
-            budget,
-            units: None,
-        };
-        let before = self.gaps.len();
-        self.push_gap_as(gap.clone(), terminal, false);
-        if let Some(&index) = self.gap_index.get(&gap) {
-            if let Some(aggregate) = self.exhaustion_aggregate.as_mut() {
-                aggregate.gap_index = Some(index);
-            }
-            debug_assert!(self.gaps.len() == before + 1 || self.gap_repeats[index] > 1);
-        } else {
-            // `push_gap` counted this distinct suppression; later
-            // merges of the same aggregate return early above.
-            self.suppressed_exhaustion = true;
+        for ((key, subject), aggregate) in std::mem::take(&mut self.demoted_placed_aggregates) {
+            let gap = RegistryGap {
+                caller: None,
+                module: aggregate.module,
+                pid: None,
+                subject: subject.to_string(),
+                reason: with_key(
+                    demoted_placed_reason(aggregate.placements),
+                    aggregate.module,
+                    &key,
+                ),
+                budget: None,
+                units: None,
+            };
+            self.push_gap_as(gap, true, false);
+        }
+        if let Some(pending) = self.info_lane_pending.take() {
+            let gap = RegistryGap {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: String::from("provider info"),
+                reason: format!(
+                    "provider info unavailable: {}; {} info endpoint(s) kept usage entries only",
+                    pending.cause, pending.downgraded
+                ),
+                budget: None,
+                units: None,
+            };
+            self.push_gap_as(gap, true, true);
         }
     }
 
@@ -7769,14 +7752,13 @@ impl CallerRegistry {
                 total,
                 labels,
                 bindings,
-                terminal,
-            } => self.push_aggregated_unrouted(subject, total, labels, bindings, terminal),
+            } => self.push_aggregated_unrouted(subject, total, labels, bindings),
             Mutation::RecordAggregatedExhaustion {
                 deferrals,
                 max_attempted,
                 limit,
-                terminal,
-            } => self.push_aggregated_exhaustion(deferrals, max_attempted, limit, terminal),
+            } => self.push_aggregated_exhaustion(deferrals, max_attempted, limit),
+            Mutation::DiscloseSettledAggregates => self.disclose_settled_aggregates(),
             Mutation::RecordKeyedGap {
                 key,
                 caller,
@@ -8814,82 +8796,21 @@ impl CallerRegistry {
     /// repeats, so a summed row must not count placements there). A
     /// suppressed aggregate counts once per (module, subject), never
     /// once per merged placement.
+    /// Count one demoted placement into the (module, subject)
+    /// accumulator, keeping the module resolved at the first
+    /// placement. Nothing retains mid-run; the settle disclosure
+    /// retains one immutable row per key.
     fn push_demoted_placed(&mut self, key: &ModuleKey, module: Option<ModuleId>) {
-        let memo = (key.clone(), DEMOTED_COUNT_PLACED);
-        let (reason, retained_index) = {
-            let aggregate = self
-                .demoted_placed_aggregates
-                .entry(memo.clone())
-                .or_insert(DemotedPlacedAggregate {
-                    placements: 0,
-                    gap_index: None,
-                });
-            aggregate.placements = aggregate.placements.saturating_add(1);
-            (
-                demoted_placed_reason(aggregate.placements),
-                aggregate.gap_index,
-            )
-        };
-        let reason = with_key(reason, module, key);
-        // A retained row rewrites in place (the dedupe key follows
-        // the new reason); repeats stays 1.
-        if let Some(index) = retained_index
-            && let Some(retained) = self.gaps.get_mut(index)
-            && retained.subject == DEMOTED_COUNT_PLACED
-            && retained.caller.is_none()
-            && retained.module == module
-        {
-            let old = std::mem::replace(&mut retained.reason, reason.clone());
-            self.gap_index.remove(&RegistryGap {
-                caller: None,
-                module,
-                pid: None,
-                subject: DEMOTED_COUNT_PLACED.into(),
-                reason: old,
-                budget: None,
-                units: None,
+        let aggregate = self
+            .demoted_placed_aggregates
+            .entry((key.clone(), DEMOTED_COUNT_PLACED))
+            .or_insert(DemotedPlacedAggregate {
+                placements: 0,
+                module: None,
             });
-            self.gap_index.insert(
-                RegistryGap {
-                    caller: None,
-                    module,
-                    pid: None,
-                    subject: DEMOTED_COUNT_PLACED.into(),
-                    reason,
-                    budget: None,
-                    units: None,
-                },
-                index,
-            );
-            return;
-        }
-        // First landing (or a lost index): retain one row through
-        // the budgeted path. An aggregate suppressed once stays
-        // suppressed without recounting per merged placement.
-        if self.suppressed_demoted_placed.contains(&memo) {
-            return;
-        }
-        let gap = RegistryGap {
-            caller: None,
-            module,
-            pid: None,
-            subject: DEMOTED_COUNT_PLACED.into(),
-            reason,
-            budget: None,
-            units: None,
-        };
-        let before = self.gaps.len();
-        let terminal = self.terminal_phase;
-        self.push_gap_as(gap.clone(), terminal, true);
-        if let Some(&index) = self.gap_index.get(&gap) {
-            if let Some(aggregate) = self.demoted_placed_aggregates.get_mut(&memo) {
-                aggregate.gap_index = Some(index);
-            }
-            debug_assert!(self.gaps.len() == before + 1 || self.gap_repeats[index] > 1);
-        } else {
-            // `push_gap` counted this distinct suppression; later
-            // merges of the same aggregate return early above.
-            self.suppressed_demoted_placed.insert(memo);
+        aggregate.placements = aggregate.placements.saturating_add(1);
+        if aggregate.module.is_none() {
+            aggregate.module = module;
         }
     }
 
@@ -12059,7 +11980,8 @@ pub(crate) mod tests {
         // Round 4, window anchor, folded: three demoted placements (two
         // callers on a.so, one on b.so) retain one counted row per
         // module instead of one row per caller. Each row keeps
-        // `repeats` 1: the count lives in the reason.
+        // `repeats` 1: the count lives in the reason. Placements
+        // accumulate silently; the settle disclosure retains the rows.
         let mut registry = registry();
         let info_a = module_info("/lib/a.so", 11, AdmissionState::Admitted);
         let key_a = info_a.key.clone();
@@ -12072,6 +11994,16 @@ pub(crate) mod tests {
         registry.note_counted_use(CallerId(0), &key_a, 5, 110, 120, 3);
         registry.note_counted_use(CallerId(1), &key_a, 7, 130, 140, 4);
         registry.note_counted_use(CallerId(2), &key_b, 9, 150, 160, 2);
+        registry.publish();
+        assert!(
+            !registry
+                .gaps()
+                .iter()
+                .any(|gap| gap.subject == DEMOTED_COUNT_PLACED),
+            "placements stay silent until settle: {:?}",
+            registry.gaps()
+        );
+        registry.stage_settled_aggregates();
         registry.publish();
         let markers: Vec<_> = registry
             .gaps()
@@ -12255,7 +12187,8 @@ pub(crate) mod tests {
         // Suite flood: 746 per-drain "semantic calls unrouted from
         // other callers" rows (one per distinct shed count) filled
         // the 1024 budget. Repeated-subject drains must aggregate
-        // into one counted row with summed calls.
+        // into one counted row with summed calls. Drains accumulate
+        // silently; the settle disclosure retains the row.
         let mut registry = registry();
         registry.record_aggregated_unrouted(
             "semantic calls unrouted from other callers".into(),
@@ -12277,6 +12210,9 @@ pub(crate) mod tests {
             vec![("foreign".into(), 3)],
             2,
         );
+        registry.publish();
+        assert!(registry.gaps().is_empty(), "{:?}", registry.gaps());
+        registry.stage_settled_aggregates();
         registry.publish();
         assert_eq!(registry.gaps().len(), 1, "{:?}", registry.gaps());
         let gap = &registry.gaps()[0];
@@ -12307,13 +12243,17 @@ pub(crate) mod tests {
         // Distinct per-staging attempted totals merge into the one
         // lane-wide exhaustion row: the deferred scans sum, the
         // budget keeps the largest attempted total, and repeats stays
-        // 1 (consumers multiply count by repeats).
+        // 1 (consumers multiply count by repeats). Filings
+        // accumulate silently; the settle disclosure retains the row.
         let mut registry = registry();
         registry.record_aggregated_exhaustion(2, 66_000, 65_536);
         registry.publish();
         registry.record_aggregated_exhaustion(1, 66_560, 65_536);
         registry.publish();
         registry.record_aggregated_exhaustion(4, 66_000, 65_536);
+        registry.publish();
+        assert!(registry.gaps().is_empty(), "{:?}", registry.gaps());
+        registry.stage_settled_aggregates();
         registry.publish();
         assert_eq!(registry.gaps().len(), 1, "{:?}", registry.gaps());
         let gap = &registry.gaps()[0];
@@ -12355,6 +12295,9 @@ pub(crate) mod tests {
         registry.publish();
         registry.record_aggregated_exhaustion(1, 66_560, 65_536);
         registry.publish();
+        assert!(registry.gaps().is_empty(), "{:?}", registry.gaps());
+        registry.stage_settled_aggregates();
+        registry.publish();
         assert_eq!(registry.gaps().len(), 1, "{:?}", registry.gaps());
         let gap = &registry.gaps()[0];
         assert_eq!(gap.subject, "holder scan pool exhausted");
@@ -12383,11 +12326,70 @@ pub(crate) mod tests {
         assert_eq!(registry.gaps_suppressed(), 1);
     }
 
+    /// MECHANICAL: no code path mutates a published gap row, so
+    /// a `gap_recorded` identity can never go stale: retained-row
+    /// mutation primitives are absent, and rows are retained at
+    /// exactly one site. Allowed constructors (the documented
+    /// funnel — every gap row is born here, never edited after):
+    /// `push_gap` / `push_gap_as` / `push_gap_classified`, with
+    /// `disclose_settled_aggregates` the one emitter for every
+    /// aggregated gap. (`gap_repeats` bumps and `gap_classes`
+    /// updates are parallel-vector state, not row identity: the
+    /// stream's `gap_repeated` channel carries repeats by design.)
+    #[test]
+    fn no_code_path_mutates_a_published_gap_row() {
+        let source = include_str!("caller_registry.rs");
+        // Each forbidden primitive is spelled in two halves so this
+        // test's own literals never match themselves.
+        for (left, right) in [
+            ("mem::replace(&mut retain", "ed"),
+            (".gaps.get", "_mut("),
+            ("gap_index.rem", "ove("),
+            (".gaps.ins", "ert("),
+            (".gaps.app", "end("),
+            (".gaps.ext", "end("),
+            (".gaps.sw", "ap("),
+            ("mem::sw", "ap("),
+            ("self.ga", "ps["),
+        ] {
+            let forbidden = format!("{left}{right}");
+            assert!(
+                !source.contains(&forbidden),
+                "retained-row mutation primitive present: {forbidden}"
+            );
+        }
+        let lines: Vec<&str> = source.lines().collect();
+        for (left, right) in [("self.gaps.p", "ush"), ("gap_index.ins", "ert")] {
+            let retained = format!("{left}{right}");
+            let sites: Vec<usize> = lines
+                .iter()
+                .enumerate()
+                .filter(|(_, line)| line.contains(&retained))
+                .map(|(index, _)| index)
+                .collect();
+            assert_eq!(sites.len(), 1, "one {retained} site: {sites:?}");
+            let enclosing = (0..sites[0])
+                .rev()
+                .find_map(|index| {
+                    lines[index]
+                        .strip_prefix("    fn ")
+                        .and_then(|rest| rest.split('(').next())
+                        .map(str::to_string)
+                })
+                .unwrap();
+            assert_eq!(
+                enclosing, "push_gap_classified",
+                "{retained} lives outside the one retention point"
+            );
+        }
+    }
+
     #[test]
     fn pool_exhaustion_suppressed_aggregate_counts_once() {
-        // Under a one-entry gap cap filled by an unrelated gap, every
-        // exhaustion filing suppresses — but the condition counts one
-        // suppression, never one per merged staging.
+        // Under a one-entry gap cap filled by an unrelated gap, the
+        // exhaustion filings accumulate silently and the settle
+        // disclosure retains the condition exactly once through the
+        // stop-time reserve — never one suppression per filing.
         let mut registry =
             CallerRegistry::new(RegistryLimits::new(64, 64, 64, 1, 1 << 20, 64).unwrap());
         registry.record_gap(RegistryGap {
@@ -12408,7 +12410,16 @@ pub(crate) mod tests {
         registry.publish();
         assert_eq!(registry.gaps().len(), 1, "{:?}", registry.gaps());
         assert_eq!(registry.gaps()[0].subject, "unrelated");
-        assert_eq!(registry.gaps_suppressed(), 1);
+        registry.stage_settled_aggregates();
+        registry.publish();
+        assert_eq!(registry.gaps().len(), 2, "{:?}", registry.gaps());
+        assert_eq!(registry.gaps()[1].subject, "holder scan pool exhausted");
+        assert!(
+            registry.gaps()[1].reason.contains("4 scans deferred"),
+            "summed filings: {}",
+            registry.gaps()[1].reason
+        );
+        assert_eq!(registry.gaps_suppressed(), 0);
     }
 
     #[test]
@@ -12416,7 +12427,9 @@ pub(crate) mod tests {
         // Pre-binding sheds ("with 0 bindings") forgive against the
         // pre-binding note; post-binding sheds stay loss. Merging
         // across the 0/N boundary would erase that distinction, so
-        // each bindings count aggregates separately.
+        // each bindings count aggregates separately. Drains
+        // accumulate silently; the settle disclosure retains one
+        // row per key.
         let mut registry = registry();
         registry.record_aggregated_unrouted(
             "semantic calls unrouted".into(),
@@ -12438,6 +12451,9 @@ pub(crate) mod tests {
             vec![("NoFile".into(), 2)],
             0,
         );
+        registry.publish();
+        assert!(registry.gaps().is_empty(), "{:?}", registry.gaps());
+        registry.stage_settled_aggregates();
         registry.publish();
         assert_eq!(registry.gaps().len(), 2, "{:?}", registry.gaps());
         let zero = registry

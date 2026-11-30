@@ -9936,6 +9936,26 @@ int main(int argc, char **argv) {
                 "Budget counted once per unreached caller: {:?}",
                 catalog.attribution_losses
             );
+            // The clean fixture files nothing else: no divergence or
+            // stray loss may hide beside the stop.
+            assert!(
+                catalog.attribution_losses.keys().all(|loss| matches!(
+                    loss,
+                    crate::discovery::sweep_attribution::AttributionLoss::Budget
+                )),
+                "only Budget losses: {:?}",
+                catalog.attribution_losses
+            );
+            // Failed replays keep their unexamined disclosure end to
+            // end: every stopped caller names its unexamined keys.
+            for pid in &budget_pids {
+                assert!(
+                    catalog.skipped.iter().any(|gap| gap.pid == Some(*pid)
+                        && gap.subject == "maps attribution"),
+                    "stopped caller {pid} keeps its unexamined gap: {:?}",
+                    catalog.skipped
+                );
+            }
             let early = catalog
                 .processes
                 .iter()

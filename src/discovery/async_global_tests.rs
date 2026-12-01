@@ -4368,15 +4368,13 @@ fn async_global_conservative_replay_defers_behind_a_pending_ticket() {
     });
 }
 
-/// Ticks with a skipped arm phase retry a live provider-owning view's
-/// export attach (typed deferred re-arm) instead of filing a stale
-/// no-context gap for an arm that never ran. Production trigger: a
-/// record-dispatch closure racing a fork-after-attach newcomer
-/// (cgroup-fork cell), where the stale skip sat beside exact counts
-/// and a fully attached probe set. Tick 1 admits with arms skipped by
-/// the seam (no gap, mark stamped); tick 2 replays the closed
-/// production tick after clearing the mark (no gap, mark re-stamped);
-/// tick 3 runs open and consumes the mark, arms, and attaches.
+/// Mechanism twin for a skipped arm phase (seam-skipped arms, then a
+/// closed tick): a live provider-owning view's export attach retries
+/// via the typed deferred re-arm instead of filing a stale no-context
+/// gap. Tick 1 admits with arms skipped by the seam (no gap, mark
+/// stamped); tick 2 replays a closed tick after clearing the mark (no
+/// gap, mark re-stamped); tick 3 runs open and consumes the mark,
+/// arms, and attaches.
 #[test]
 fn skipped_arm_ticks_retry_newcomer_export_attach_without_a_stale_gap() {
     let mut engine = Engine::empty();
@@ -4481,4 +4479,157 @@ fn skipped_arm_ticks_retry_newcomer_export_attach_without_a_stale_gap() {
         engine.counters.object_skips
     );
     holder.close();
+}
+
+/// Open-tick twin of the attempted-arm rule: arms ran (no skip), the
+/// arm failed ordinarily, and the export attach files instead of
+/// retrying — stamping on open ticks would mark this view and hide
+/// the gap, so the tick gates stamping on the skipped arm phase.
+#[test]
+fn open_tick_attempted_arm_keeps_its_gap_without_a_mark() {
+    let mut engine = Engine::empty();
+    let dir = tempfile::tempdir().expect("a scope directory");
+    engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    engine.max_scan_pids = 1024;
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    let mut session = ScriptedSession::with_records([], 0);
+    let holder = b1_softhsm_holder();
+    std::fs::write(
+        dir.path().join("cgroup.procs"),
+        format!("{}\n", holder.pid()),
+    )
+    .expect("a cgroup.procs");
+    engine.fail_next_loader_locate_for_test = true;
+    refresh_inventory_with(&mut engine, &mut session);
+    let view = engine
+        .views
+        .iter()
+        .find(|view| view.pid() == holder.pid())
+        .map(|view| view.id())
+        .expect("premise: the open tick admitted the holder");
+    assert!(
+        engine.loader_registry.ids_for_view(view).is_empty(),
+        "premise: the failed arm bound no context"
+    );
+    assert!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"),
+        "an attempted arm files on open ticks: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine
+            .refresh_queue
+            .get(&holder.pid())
+            .is_none_or(|request| request.deferred_rearm != Some(view)),
+        "no mark when arms ran"
+    );
+    holder.close();
+}
+
+/// Tick stride deferral mirrors H-1: with the stride forced to one on
+/// a closed tick, two of three admitted views defer past export attach
+/// with refreshes queued and no marks, so nothing files; the next open
+/// tick arms and attaches all three with no gap.
+#[test]
+fn closed_tick_stride_deferral_resumes_without_loss() {
+    let mut engine = Engine::empty();
+    let dir = tempfile::tempdir().expect("a scope directory");
+    engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    engine.max_scan_pids = 1024;
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    let mut session = ScriptedSession::with_records([], 0);
+    let holders = [
+        b1_softhsm_holder(),
+        b1_softhsm_holder(),
+        b1_softhsm_holder(),
+    ];
+    let listing: String = holders
+        .iter()
+        .map(|holder| format!("{}\n", holder.pid()))
+        .collect();
+    std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
+    engine.skip_tick_arm_for_test = true;
+    refresh_inventory_with(&mut engine, &mut session);
+    engine.skip_tick_arm_for_test = false;
+    let pids: Vec<u32> = holders.iter().map(|holder| holder.pid()).collect();
+    assert_eq!(engine.views.len(), 3, "premise: all three admitted");
+    for pid in &pids {
+        engine
+            .refresh_queue
+            .get_mut(pid)
+            .expect("a queued refresh")
+            .deferred_rearm = None;
+    }
+    // Closed tick with the stride forced to one: exactly one view stamps.
+    engine.stamp_stride_for_test = Some(1);
+    let mut collect: Box<DiscoveryCollector<'_>> = Box::new(Engine::collect_discovery_records);
+    let mut tick_now = crate::attach::monotonic_ns;
+    engine
+        .refresh_inventory(
+            &mut session,
+            &mut false,
+            &mut Vec::new(),
+            &mut PendingViewRetirements::new(),
+            &mut *collect,
+            &mut PauseClosure::new(false),
+            &mut tick_now,
+        )
+        .expect("the closed tick runs");
+    let marked = pids
+        .iter()
+        .filter(|pid| {
+            engine
+                .refresh_queue
+                .get(pid)
+                .is_some_and(|request| request.deferred_rearm.is_some())
+        })
+        .count();
+    assert_eq!(marked, 1, "exactly one view stamps under the forced stride");
+    for pid in &pids {
+        assert!(
+            engine.refresh_queue.get(pid).is_some(),
+            "every view stays re-driven"
+        );
+    }
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"),
+        "deferral files nothing: {:?}",
+        engine.counters.object_skips
+    );
+    // The next open tick arms and attaches all three with no gap.
+    engine.stamp_stride_for_test = None;
+    refresh_inventory_with(&mut engine, &mut session);
+    for pid in &pids {
+        let view = engine
+            .views
+            .iter()
+            .find(|view| view.pid() == *pid)
+            .map(|view| view.id())
+            .expect("the view survives");
+        assert!(
+            !engine.loader_registry.ids_for_view(view).is_empty(),
+            "the open tick armed every view"
+        );
+    }
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"),
+        "the re-arm attached with no gap: {:?}",
+        engine.counters.object_skips
+    );
+    for holder in holders {
+        holder.close();
+    }
 }

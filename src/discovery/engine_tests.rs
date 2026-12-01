@@ -105817,7 +105817,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     // instead of passing green-to-green. Update deliberately with each
     // conversion (bare→guarded moves one unit from the exemption list
     // to the guarded count).
-    assert_eq!(guarded_total, 214, "guarded constructor occurrences");
+    assert_eq!(guarded_total, 217, "guarded constructor occurrences");
     assert_eq!(other, 53, "Other (allowlisted literal) occurrences");
     assert_eq!(waited, 4, "inline-waited occurrences");
     assert_eq!(
@@ -123860,11 +123860,10 @@ fn pin_omission_with_touched_file_keeps_skip() {
     );
 }
 
-/// Startup race twin: a newcomer admitted during arming (after the
-/// arm loop passed it — a fork-after-attach child landing while the
-/// "capturing" gates are already released) retries its initial export
-/// attach instead of filing a stale no-context gap for an arm that
-/// never ran. The queued refresh re-drives it on the first live tick.
+/// Mechanism twin for the startup admission race (directly injected
+/// unarmed newcomer, no arm phase ran): its initial export attach
+/// retries instead of filing a stale no-context gap, and the queued
+/// refresh re-drives it on the first live tick.
 #[test]
 fn initial_exports_for_newcomer_admitted_during_arming_retries_without_a_stale_gap() {
     let (parent, mut engine, _modules) = engine_with_one_accepted_provider();
@@ -124010,4 +124009,336 @@ fn export_attach_with_unattached_contexts_under_closed_additions_still_files_the
         "{:?}",
         engine.counters.object_skips
     );
+}
+
+/// Attempted arms keep their honest gap: an initial view presented to
+/// the arm phase whose arm failed ordinarily is in the attempt set, so
+/// the startup stamp leaves it alone and its export attach files
+/// instead of retrying. Killing twin for the typed-attempt rule: a
+/// stamp inferred from the empty registry alone would mark this view.
+#[test]
+fn initial_exports_attempted_arm_keeps_its_gap_without_a_mark() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    let pid = engine.views[0].pid();
+    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    engine.fail_next_loader_locate_for_test = true;
+    let mut session = ScriptedSession::default();
+    let mut pending = PendingViewRetirements::new();
+    let mut additions = true;
+    let (fatal, _) =
+        engine.arm_initial_views(&mut session, &mut additions, &mut pending, &|| false);
+    assert!(fatal.is_none());
+    assert!(
+        engine.startup_arms_attempted.contains(&view),
+        "the failed arm was still presented"
+    );
+    assert!(
+        engine.loader_registry.ids_for_view(view).is_empty(),
+        "premise: the failed arm bound no context"
+    );
+    let mut closure = PauseClosure::new(true);
+    engine.attach_initial_exports(&mut session, &mut true, &mut pending, &mut closure);
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"
+        }),
+        "an attempted arm files, never retries: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine
+            .refresh_queue
+            .get(&pid)
+            .is_none_or(|request| request.deferred_rearm != Some(view)),
+        "no mark for an attempted arm"
+    );
+    child.close();
+}
+
+/// Stride boundary (INV-2): 65 stamp candidates spend exactly 64
+/// probes and defer the 65th with its refresh queued. All views share
+/// the test's live pid, so marks would collapse there; the test pins
+/// probes plus the deferred set, not per-view marks.
+#[test]
+fn skipped_arm_stride_caps_probes_at_graph_stride() {
+    assert_eq!(
+        crate::discovery::engine::GRAPH_STRIDE,
+        64,
+        "INV-2 quantum, never raised"
+    );
+    let me_pid = std::process::id();
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let mut candidates = vec![engine.views[0].id()];
+    for index in 0..64u32 {
+        let view = ProcessViewId(4 + index);
+        engine.views.push(ProcessView::open(view, me_pid).unwrap());
+        let mut module = engine.modules[0].clone();
+        module.scanned.view = view;
+        engine.modules.push(module);
+        candidates.push(view);
+    }
+    engine.next_view_id = 68;
+    assert_eq!(candidates.len(), 65);
+    let deferred =
+        engine.stamp_skipped_arm_marks(&candidates, crate::discovery::engine::GRAPH_STRIDE);
+    assert_eq!(
+        engine.stamp_probe_count_for_test, 64,
+        "one probe per examined candidate, none past the stride"
+    );
+    assert_eq!(
+        deferred,
+        BTreeSet::from([candidates[64]]),
+        "only the 65th candidate defers"
+    );
+    assert!(
+        engine.refresh_queue.get(&me_pid).is_some(),
+        "the deferred view is still re-driven"
+    );
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"),
+        "stamping never files: {:?}",
+        engine.counters.object_skips
+    );
+    child.close();
+}
+
+/// Stride deferral resumes next pass with no lost view: with a bound
+/// of one, the first candidate stamps and the rest defer with
+/// refreshes queued and no marks; restamping the deferred set marks
+/// them, and every view's attach then retries instead of filing.
+#[test]
+fn skipped_arm_stride_deferral_resumes_without_loss() {
+    let (child_a, mut engine, _modules) = engine_with_one_accepted_provider();
+    let child_b = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    wait_sleep_child_settled(child_b.pid());
+    let child_c = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    wait_sleep_child_settled(child_c.pid());
+    let view_a = engine.views[0].id();
+    for (view, child) in [(ProcessViewId(4), &child_b), (ProcessViewId(5), &child_c)] {
+        engine
+            .views
+            .push(ProcessView::open(view, child.pid()).unwrap());
+        let mut module = engine.modules[0].clone();
+        module.scanned.view = view;
+        engine.modules.push(module);
+    }
+    engine.next_view_id = 6;
+    // Pass one with a bound of one: only the first candidate stamps.
+    let deferred = engine.stamp_skipped_arm_marks(&[view_a, ProcessViewId(4), ProcessViewId(5)], 1);
+    assert_eq!(
+        deferred,
+        BTreeSet::from([ProcessViewId(4), ProcessViewId(5)])
+    );
+    assert!(
+        engine
+            .refresh_queue
+            .get(&child_a.pid())
+            .is_some_and(|request| request.deferred_rearm == Some(view_a)),
+        "the stamped view holds its mark"
+    );
+    for (pid, view) in [
+        (child_b.pid(), ProcessViewId(4)),
+        (child_c.pid(), ProcessViewId(5)),
+    ] {
+        let entry = engine
+            .refresh_queue
+            .get(&pid)
+            .expect("deferred views queue a refresh");
+        assert_eq!(
+            entry.deferred_rearm, None,
+            "deferred views carry no mark yet"
+        );
+        let _ = view;
+    }
+    // Pass two re-evaluates the deferred set: both stamp, and every
+    // view's attach retries instead of filing.
+    let outstanding: Vec<_> = deferred.iter().copied().collect();
+    let redeferred =
+        engine.stamp_skipped_arm_marks(&outstanding, crate::discovery::engine::GRAPH_STRIDE);
+    assert!(redeferred.is_empty(), "fresh budget stamps the rest");
+    let mut session = ScriptedSession::default();
+    for view in [view_a, ProcessViewId(4), ProcessViewId(5)] {
+        let outcome = engine.attach_refreshed_exports(view, &mut session, &mut true);
+        assert!(
+            !outcome.0 && !outcome.1 && outcome.2,
+            "marked attach retries: {outcome:?}"
+        );
+    }
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"),
+        "no view lost to a stale gap: {:?}",
+        engine.counters.object_skips
+    );
+    child_a.close();
+    child_b.close();
+    child_c.close();
+}
+
+/// Guard matrix for the skipped-arm stamp: only a live view with
+/// scanned exports, an empty registry and no exec binding is stamped.
+/// A prepared-but-unattached registry skips free (no probe), a dead
+/// view skips after its probe, and an export-less view queues nothing;
+/// the control stamps. Each guard below is killed by dropping it.
+#[test]
+fn skipped_arm_stamp_guards_matrix() {
+    use p11scope_manifest::elf::SymbolFact;
+
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let me_pid = std::process::id();
+    // Control first: it stamps and marks the shared pid entry, so a
+    // dropped registry guard (stamping the prepared view after it)
+    // observably overwrites the mark.
+    let control = ProcessViewId(4);
+    engine
+        .views
+        .push(ProcessView::open(control, child.pid()).unwrap());
+    let mut control_module = engine.modules[0].clone();
+    control_module.scanned.view = control;
+    engine.modules.push(control_module);
+    // Prepared-but-unattached registry on the fixture view.
+    let view = engine.views[0].id();
+    let spec = LoaderContextSpec {
+        view,
+        loader: PinnedObjectId(9),
+        mapping: Some(MapEntry {
+            start: 0x4000,
+            end: 0x5000,
+            file_offset: 0x2000,
+            permissions: *b"r-xp",
+            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            inode: 7,
+            raw_path: Some(b"/lib/ld.so".to_vec()),
+        }),
+        hook: SymbolFact {
+            virtual_address: 0x2100,
+            file_offset: 0x2100,
+        },
+        state_address: None,
+    };
+    let prepared = engine.loader_registry.preflight(spec).unwrap();
+    let _context = engine.loader_registry.prepare(prepared).unwrap();
+    // Dead view: opened live, then reaped before stamping.
+    let dead_child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    wait_sleep_child_settled(dead_child.pid());
+    let dead_pid = dead_child.pid();
+    let dead = ProcessViewId(5);
+    engine
+        .views
+        .push(ProcessView::open(dead, dead_pid).unwrap());
+    let mut dead_module = engine.modules[0].clone();
+    dead_module.scanned.view = dead;
+    engine.modules.push(dead_module);
+    dead_child.close();
+    assert!(
+        !engine
+            .views
+            .iter()
+            .any(|v| v.id() == dead && v.still_the_same()),
+        "premise: the dead view reads dead"
+    );
+    // Export-less live view on the test's own pid.
+    let bare = ProcessViewId(6);
+    engine.views.push(ProcessView::open(bare, me_pid).unwrap());
+    let mut bare_module = engine.modules[0].clone();
+    bare_module.scanned.view = bare;
+    bare_module.scanned.exports.clear();
+    engine.modules.push(bare_module);
+    engine.next_view_id = 7;
+    let deferred = engine.stamp_skipped_arm_marks(
+        &[control, view, dead, bare],
+        crate::discovery::engine::GRAPH_STRIDE,
+    );
+    assert!(deferred.is_empty(), "nothing defers under the stride");
+    assert_eq!(
+        engine.stamp_probe_count_for_test, 3,
+        "prepared skips free; dead, bare and control each probe once"
+    );
+    assert!(
+        engine
+            .refresh_queue
+            .get(&child.pid())
+            .is_some_and(|request| request.deferred_rearm == Some(control)),
+        "only the control holds its pid's mark"
+    );
+    assert!(
+        engine.refresh_queue.get(&dead_pid).is_none(),
+        "dead views queue nothing"
+    );
+    assert!(
+        engine.refresh_queue.get(&me_pid).is_none(),
+        "export-less views queue nothing"
+    );
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"),
+        "stamping never files: {:?}",
+        engine.counters.object_skips
+    );
+    child.close();
+}
+
+/// Startup stride deferral mirrors H-1: with the stride forced to one,
+/// the second never-armed view defers past initial export attach with
+/// its refresh queued and no mark, so nothing files for an arm that
+/// never ran. Dropping the export skip files for it.
+#[test]
+fn initial_exports_stride_deferral_skips_attach_without_loss() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view_a = engine.views[0].id();
+    let me_pid = std::process::id();
+    let view_b = ProcessViewId(4);
+    engine
+        .views
+        .push(ProcessView::open(view_b, me_pid).unwrap());
+    let mut module_b = engine.modules[0].clone();
+    module_b.scanned.view = view_b;
+    engine.modules.push(module_b);
+    engine.next_view_id = 5;
+    engine.stamp_stride_for_test = Some(1);
+    let mut session = ScriptedSession::default();
+    let mut pending = PendingViewRetirements::new();
+    let mut closure = PauseClosure::new(true);
+    engine.attach_initial_exports(&mut session, &mut true, &mut pending, &mut closure);
+    assert!(
+        engine
+            .refresh_queue
+            .get(&child.pid())
+            .is_some_and(|request| request.deferred_rearm == Some(view_a)),
+        "the first view stamps"
+    );
+    let deferred_entry = engine
+        .refresh_queue
+        .get(&me_pid)
+        .expect("the deferred view is still re-driven");
+    assert_eq!(
+        deferred_entry.deferred_rearm, None,
+        "deferral carries no mark"
+    );
+    assert_eq!(
+        engine.stamp_probe_count_for_test, 1,
+        "only the stamped view is examined"
+    );
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"),
+        "deferral files nothing: {:?}",
+        engine.counters.object_skips
+    );
+    child.close();
 }

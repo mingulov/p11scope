@@ -10230,22 +10230,57 @@ pub(crate) fn select_fresh_first_candidates(
         (min_global, members.len(), members[0])
     });
     unmapped.sort_unstable();
-    // `partition` preserves the sorted order within each tier.
-    let (fresh_unmapped, stale_unmapped): (Vec<u32>, Vec<u32>) =
-        unmapped.into_iter().partition(|pid| !scanned.contains(pid));
-    let (fresh_groups, stale_groups): (Vec<_>, Vec<_>) = ordered
+    // `partition` preserves the sorted order within each tier. Groups
+    // with a changed member (stale published state) lead, then groups
+    // with an unproven member (no comparison possible), ahead of
+    // merely fresh coverage; with empty changed and unproven sets
+    // this partitions exactly as before. Changed and unproven
+    // unmapped members ride the same rule below.
+    let (changed_unmapped, rest_unmapped): (Vec<u32>, Vec<u32>) = unmapped
+        .into_iter()
+        .partition(|pid| tiers.changed.contains(pid));
+    let (unproven_unmapped, fresh_rest_unmapped): (Vec<u32>, Vec<u32>) = rest_unmapped
+        .into_iter()
+        .partition(|pid| tiers.unproven.contains(pid));
+    let (fresh_unmapped, stale_unmapped): (Vec<u32>, Vec<u32>) = fresh_rest_unmapped
+        .into_iter()
+        .partition(|pid| !scanned.contains(pid));
+    let (changed_groups, rest_groups): (Vec<_>, Vec<_>) = ordered
+        .into_iter()
+        .partition(|(_, members)| members.iter().any(|pid| tiers.changed.contains(pid)));
+    let (unproven_groups, fresh_rest_groups): (Vec<_>, Vec<_>) = rest_groups
+        .into_iter()
+        .partition(|(_, members)| members.iter().any(|pid| tiers.unproven.contains(pid)));
+    let (fresh_groups, stale_groups): (Vec<_>, Vec<_>) = fresh_rest_groups
         .into_iter()
         .partition(|(_, members)| members.iter().any(|pid| !scanned.contains(pid)));
-    fresh_groups
+    changed_groups
         .into_iter()
+        .chain(unproven_groups)
+        .chain(fresh_groups)
         .chain(stale_groups)
         .map(|(_, members)| {
+            // Changed maps first: a member whose mappings differ from
+            // the retained priors refreshes stale published state,
+            // ahead of merely fresh coverage. Empty when the caller
+            // has no priors, keeping the old choice exactly. Unproven
+            // members (no comparison possible) represent next, so a
+            // backstop member re-proves instead of riding a stale tier.
             members
                 .iter()
                 .copied()
-                .find(|pid| !scanned.contains(pid))
+                .find(|pid| tiers.changed.contains(pid))
+                .or_else(|| {
+                    members
+                        .iter()
+                        .copied()
+                        .find(|pid| tiers.unproven.contains(pid))
+                })
+                .or_else(|| members.iter().copied().find(|pid| !scanned.contains(pid)))
                 .unwrap_or(members[0])
         })
+        .chain(changed_unmapped)
+        .chain(unproven_unmapped)
         .chain(fresh_unmapped)
         .chain(stale_unmapped)
         .take(max_pids)

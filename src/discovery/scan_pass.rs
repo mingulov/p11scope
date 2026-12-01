@@ -1110,11 +1110,33 @@ impl ResumeCursor {
 /// Never-attempted members are any pid in no set. Spend maps pid to
 /// cumulative own work, so under-cap selection orders each tier
 /// least-spent first; pids absent from the map spent nothing.
+///
+/// `changed` holds pids whose maps digest differs from the retained
+/// priors with a matching live generation (a mapping appeared or left
+/// since the last applied pass). It is filled by the selection caller
+/// (which holds the sweep and priors), never by cursor projection, so
+/// it stays empty wherever the caller has no priors to compare
+/// against. Changed members sort first (below): their published state
+/// is stale (wrongness), which outranks missing state (absence, which
+/// discloses honestly). Least-spent within the tier keeps one
+/// remapping pid from camping ahead of quieter changed ones.
+///
+/// `unproven` holds swept pids the caller could not compare: no
+/// priors (the rolling-backstop cohort, newcomers, members the prior
+/// pass never saw) or a live generation that mismatches the retained
+/// one (pid reuse). Like `changed`, it is filled by the selection
+/// caller only when priors exist, and stays empty on the first pass.
+/// Unproven members sort right after changed ones: no comparison is
+/// possible, so they re-prove early instead of riding a stale tier
+/// (an examined backstop member would otherwise sort last and,
+/// under a slow pass, never re-prove before the stop fence).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct MemberTiers {
     pub(crate) examined: BTreeSet<u32>,
     pub(crate) retry: BTreeSet<u32>,
     pub(crate) demoted: BTreeSet<u32>,
+    pub(crate) changed: BTreeSet<u32>,
+    pub(crate) unproven: BTreeSet<u32>,
     pub(crate) spend: BTreeMap<u32, u64>,
     /// `/proc` start-time reads performed while projecting these tiers.
     /// The caller charges them to the pass budget before selection.
@@ -1129,18 +1151,27 @@ impl MemberTiers {
         self.examined.union(&self.demoted).copied().collect()
     }
 
-    /// Orders pids for an under-cap pass: never-attempted first,
-    /// then cut-short retries, then demoted members, then examined
-    /// ones; within each tier the least-spent member scans first (pid
-    /// breaks ties), so a refused prefix cannot camp at the head.
+    /// Orders pids for an under-cap pass: changed maps first (their
+    /// published state is stale), then unproven members (no
+    /// comparison possible), then never-attempted, then cut-short
+    /// retries, then demoted members, then examined ones; within each
+    /// tier the least-spent member scans first (pid breaks ties), so a
+    /// refused prefix cannot camp at the head. Empty changed and
+    /// unproven sets order exactly as before.
     pub(crate) fn order_under_cap(&self, pids: &[u32]) -> Vec<u32> {
+        let mut changed = Vec::new();
+        let mut unproven = Vec::new();
         let mut never = Vec::new();
         let mut retry = Vec::new();
         let mut demoted = Vec::new();
         let mut examined = Vec::new();
         for pid in pids {
             let spend = self.spend.get(pid).copied().unwrap_or(0);
-            if self.examined.contains(pid) {
+            if self.changed.contains(pid) {
+                changed.push((spend, *pid));
+            } else if self.unproven.contains(pid) {
+                unproven.push((spend, *pid));
+            } else if self.examined.contains(pid) {
                 examined.push((spend, *pid));
             } else if self.demoted.contains(pid) {
                 demoted.push((spend, *pid));
@@ -1150,13 +1181,17 @@ impl MemberTiers {
                 never.push((spend, *pid));
             }
         }
+        changed.sort_unstable();
+        unproven.sort_unstable();
         never.sort_unstable();
         retry.sort_unstable();
         demoted.sort_unstable();
         examined.sort_unstable();
-        never
+        changed
             .into_iter()
             .map(|(_, pid)| pid)
+            .chain(unproven.into_iter().map(|(_, pid)| pid))
+            .chain(never.into_iter().map(|(_, pid)| pid))
             .chain(retry.into_iter().map(|(_, pid)| pid))
             .chain(demoted.into_iter().map(|(_, pid)| pid))
             .chain(examined.into_iter().map(|(_, pid)| pid))

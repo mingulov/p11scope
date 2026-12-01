@@ -9,6 +9,8 @@ branches. Each test asserts the exact typed reason, not just exit != 0.
 """
 import copy
 import json
+import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -33,6 +35,56 @@ def run_checker(*args):
 
 def load_table():
     return json.loads(TABLE.read_text(encoding="utf-8"))
+
+
+def load_checker():
+    return runpy.run_path(str(CHECKER))
+
+
+def _bullets_with_lines(lines):
+    """(0-based start index, joined text) per bullet; the extractor's
+    exact walk (_bullet_run), plus the start each bullet begins on."""
+    out, cur, i = [], None, 0
+    while i < len(lines):
+        ln = lines[i]
+        if ln.startswith("- "):
+            cur = [ln]
+            out.append([i, cur])
+        elif cur is not None and (ln.startswith(("  ", "\t")) or not ln.strip()):
+            cur.append(ln)
+        elif not ln.strip():
+            pass
+        else:
+            break
+        i += 1
+    return [(start, "\n".join(body).strip()) for start, body in out]
+
+
+def _derived_unit_sites(changelog, notes, kilimits):
+    """{unit: 'path:line'} computed from the release docs at test time,
+    following the extractor's section/marker/heading rules exactly."""
+    sites = {}
+    m = re.search(r"^## \[0\.7\.2\].*?(?=^## \[0\.7\.1\])", changelog, re.M | re.S)
+    sect72 = m.group(0)
+    for section in ("Added", "Changed", "Fixed"):
+        sm = re.search(rf"^### {section}\n(.*?)(?=^### |\Z)", sect72, re.M | re.S)
+        base = changelog.count("\n", 0, m.start() + sm.start(1))
+        for pos, (start, _) in enumerate(_bullets_with_lines(sm.group(1).splitlines())):
+            sites[f"CHANGELOG:{section}:{pos}"] = f"CHANGELOG.md:{base + start + 1}"
+    note_lines = notes.splitlines()
+    for marker, key in (("What's new:", "notes:whatsnew"), ("Upgrade notes:", "notes:upgrade")):
+        first = note_lines.index(marker) + 1
+        kept = [(s, b) for s, b in _bullets_with_lines(note_lines[first:])
+                if "TODO(delta)" not in b]
+        for pos, (start, _) in enumerate(kept):
+            sites[f"{key}:{pos}"] = f"docs/releases/v0.7.2.md:{first + start + 1}"
+    for found in re.finditer(r"(?m)^### (KI-\d+):", kilimits):
+        sites[found.group(1)] = "docs/known-limitations.md:%d" % (
+            kilimits.count("\n", 0, found.start()) + 1)
+    found = re.search(r"(?m)^### .*\(X-1\)", kilimits)
+    sites["X-1"] = "docs/known-limitations.md:%d" % (
+        kilimits.count("\n", 0, found.start()) + 1)
+    return sites
 
 
 class ClaimAttribution(unittest.TestCase):
@@ -65,12 +117,7 @@ class ClaimAttribution(unittest.TestCase):
         self.assertEqual(verdict["units"]["extra"], [])
 
     def test_checker_default_tip_matches_suite_tip(self):
-        import importlib.util
-
-        spec = importlib.util.spec_from_file_location("checker", str(CHECKER))
-        checker = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(checker)
-        self.assertEqual(checker.DEFAULT_TIP, TIP)
+        self.assertEqual(load_checker()["DEFAULT_TIP"], TIP)
 
     def test_deleted_row_fails(self):
         data = self._mutated_table(lambda rows: rows.pop(0))
@@ -184,15 +231,11 @@ class ClaimAttribution(unittest.TestCase):
         self._fails_with(data, "not found in tests/artifact_contracts.rs")
 
     def test_extraction_fail_closed(self):
-        import importlib.util
-
-        spec = importlib.util.spec_from_file_location("checker", str(CHECKER))
-        checker = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(checker)
+        checker = load_checker()
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         notes = (ROOT / "docs" / "releases" / "v0.7.2.md").read_text(encoding="utf-8")
         kilimits = (ROOT / "docs" / "known-limitations.md").read_text(encoding="utf-8")
-        units, errors = checker.extract_units_from_texts(changelog, notes, kilimits)
+        units, errors = checker["extract_units_from_texts"](changelog, notes, kilimits)
         self.assertEqual(errors, [])
         for anchor in ("CHANGELOG:Added:0", "CHANGELOG:Changed:0", "CHANGELOG:Fixed:0",
                        "notes:whatsnew:0", "notes:upgrade:0", "KI-20", "X-1"):
@@ -208,7 +251,7 @@ class ClaimAttribution(unittest.TestCase):
         ]
         for name, texts in broken:
             with self.subTest(name):
-                _, errs = checker.extract_units_from_texts(*texts)
+                _, errs = checker["extract_units_from_texts"](*texts)
                 self.assertNotEqual(errs, [], msg=name)
         with self.subTest("inserted-bullet"):
             probe = changelog.replace(
@@ -216,11 +259,25 @@ class ClaimAttribution(unittest.TestCase):
                 "- Synthetic probe bullet.\n\n### Known limitations",
                 1,
             )
-            punits, perrs = checker.extract_units_from_texts(probe, notes, kilimits)
+            punits, perrs = checker["extract_units_from_texts"](probe, notes, kilimits)
             self.assertEqual(perrs, [])
             self.assertIn("CHANGELOG:Fixed:45", punits)
             self.assertEqual(len(punits), len(units) + 1)
             self.assertNotIn("CHANGELOG:Fixed:45", table_units)
+
+    def test_row_sites_match_derived_source_lines(self):
+        # Row sites are derived from the release docs at test time and
+        # compared exactly: a re-pin can drift only with this failing.
+        checker = load_checker()
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        notes = (ROOT / "docs" / "releases" / "v0.7.2.md").read_text(encoding="utf-8")
+        kilimits = (ROOT / "docs" / "known-limitations.md").read_text(encoding="utf-8")
+        units, errors = checker["extract_units_from_texts"](changelog, notes, kilimits)
+        self.assertEqual(errors, [])
+        derived = _derived_unit_sites(changelog, notes, kilimits)
+        self.assertEqual(set(derived), set(units))
+        table = {row["unit"]: row["site"] for row in load_table()["rows"]}
+        self.assertEqual(derived, table)
 
     def test_schema_clauses(self):
         cases = [

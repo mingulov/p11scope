@@ -101496,6 +101496,15 @@ fn initial_exports_for_newcomer_admitted_during_arming_retries_without_a_stale_g
     child_module.scanned.view = child_view;
     child_module.scanned.exports = vec!["C_GetFunctionList".into()];
     engine.modules.push(child_module);
+    // The accepted view carries no exports (a getter-only subject): its
+    // attach early-returns, so the stamp owes it neither mark nor refresh.
+    for module in engine
+        .modules
+        .iter_mut()
+        .filter(|module| module.scanned.view != child_view)
+    {
+        module.scanned.exports.clear();
+    }
     assert!(engine.loader_registry.ids_for_view(child_view).is_empty());
     let mut session = ScriptedSession::default();
     let mut pending_views = PendingViewRetirements::new();
@@ -101516,6 +101525,11 @@ fn initial_exports_for_newcomer_admitted_during_arming_retries_without_a_stale_g
             .get(&child.pid())
             .is_some_and(|request| request.deferred_rearm == Some(child_view)),
         "the skipped startup arm owes its typed mark"
+    );
+    assert!(
+        engine.refresh_queue.get(&parent.pid()).is_none(),
+        "an export-less view queues no refresh: {:?}",
+        engine.refresh_queue.get(&parent.pid())
     );
     parent.close();
     child.close();

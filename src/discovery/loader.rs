@@ -548,6 +548,16 @@ impl LoaderRegistry {
         self.context_failures = self.context_failures.saturating_add(1);
     }
 
+    /// Whether any context slot names `view`, short-circuiting without
+    /// allocating: the emptiness half of `ids_for_view` for budget-gated
+    /// callers that must not pay for a collected list.
+    pub(crate) fn has_context_for_view(&self, view: ProcessViewId) -> bool {
+        self.contexts
+            .iter()
+            .filter_map(|context| context.as_ref())
+            .any(|context| context.spec.view == view)
+    }
+
     pub(crate) fn ids_for_view(&self, view: ProcessViewId) -> Vec<LoaderContextId> {
         self.contexts
             .iter()

@@ -1457,23 +1457,28 @@ pub struct Engine {
     /// post-push apply follows.
     #[cfg(test)]
     skip_tick_arm_for_test: bool,
-    /// Test-only probe counter: native liveness probes spent by
-    /// `stamp_skipped_arm_marks`. Lets the stride-boundary twin assert
-    /// the exact charged units around `GRAPH_STRIDE`.
+    /// Test-only stride ledger: budgeted units spent by
+    /// `stamp_skipped_arm_marks` (one per pidfd-pinned candidate, five
+    /// per fallback-pinned candidate). Twins assert exact spend around
+    /// `GRAPH_STRIDE`; `generation_probe_test` counts issued probes.
     #[cfg(test)]
-    stamp_probe_count_for_test: u64,
+    stamp_units_spent_for_test: u64,
     /// Test-only stride override for stamp passes: `None` spends the
     /// production `GRAPH_STRIDE`. Lets the deferral twins force
     /// mid-pass exhaustion with two views instead of sixty-five.
     #[cfg(test)]
     stamp_stride_for_test: Option<usize>,
-    /// Views the startup arm phase presented to a loader arm, in
-    /// presentation order of the last run: `arm_initial_views` clears
-    /// and fills this (including arms that failed — presentation, not
-    /// success), the owned prearm path records its child, and
-    /// `attach_initial_exports` stamps only views outside it. Never
-    /// inferred, never guessed: empty means no arm phase presented
-    /// anything (direct attach calls keep prior behavior).
+    /// Views presented to a loader arm, in presentation order of the
+    /// last run: `arm_initial_views` clears and fills this (including
+    /// arms that failed — presentation, not success), the owned
+    /// prearm path records its child, and the tick arm loop records
+    /// every position it presents (including nested ticks serviced
+    /// during startup). `attach_initial_exports` stamps only views
+    /// outside it. Generation-scoped, not ID-scoped: release removes
+    /// the retired ID so a newcomer admitted under a recycled ID
+    /// cannot inherit its attempted mark. Never inferred, never
+    /// guessed: empty means no arm phase presented anything (direct
+    /// attach calls keep prior behavior).
     startup_arms_attempted: BTreeSet<ProcessViewId>,
     /// Test-only one-shot: fail the Nth `inventory_candidate` call
     /// (1-based over the capture), driving the pass-containment path.
@@ -15630,7 +15635,7 @@ impl Engine {
             #[cfg(test)]
             skip_tick_arm_for_test: false,
             #[cfg(test)]
-            stamp_probe_count_for_test: 0,
+            stamp_units_spent_for_test: 0,
             #[cfg(test)]
             stamp_stride_for_test: None,
             startup_arms_attempted: BTreeSet::new(),
@@ -18084,6 +18089,11 @@ impl Engine {
         self.getter_loader_views.remove(&id);
         self.note_getter_unreturned(id);
         self.startup_views.remove(&id);
+        // Attempt state is generation-scoped, not ID-scoped: a newcomer
+        // admitted under this recycled ID was never presented, so it
+        // must not inherit the retired generation's attempted mark
+        // (which would suppress the stamp its own skipped arm is owed).
+        self.startup_arms_attempted.remove(&id);
         self.getter_pass_owed.remove(&id);
         // Its selection bindings fail closed now, as a retirement's do: a
         // C_GetInterface selection on the released view is never reported
@@ -30058,9 +30068,11 @@ impl Engine {
     /// view: the export attach then retries on the existing
     /// [`LoaderAttachResolution::NoneDeferredRearm`] path instead of filing
     /// a stale no-context gap for an arm that never ran. `candidates` is
-    /// the pass's exact typed never-attempted set (startup: current views
-    /// minus views presented to the arm phase; ticks: the skipped arm
-    /// order) — never inferred from an empty registry. Only live views
+    /// the pass's exact typed never-attempted set as precomputed
+    /// `(view, pid, pidfd pin)` triples (startup: current views minus
+    /// views presented to the arm phase; ticks: the skipped arm order) —
+    /// never inferred from an empty registry, and precomputed so the
+    /// pass performs no view-list scans of its own. Only live views
     /// whose scanned exports the attach would hook through a loader
     /// context are stamped: gated (provider-free) views and export-less
     /// views (their attach early-returns) queue no refresh, exec-protocol
@@ -30071,49 +30083,58 @@ impl Engine {
     /// outcome, a refused queue stamps nothing, so no retry is owed it
     /// cannot re-drive.
     ///
-    /// Per-pass stride (INV-2): at most `max_units` candidates are
-    /// examined (one unit per liveness probe plus its scans; the
-    /// registry pre-check is a free map lookup). Production passes
-    /// `GRAPH_STRIDE`. Candidates past the stride are queued for
-    /// re-drive without probing or marking and returned for the caller
-    /// to defer past this pass's export attach, so no gap files for an
-    /// arm that never ran; the next pass re-evaluates them.
+    /// Per-pass stride (INV-2): every candidate is charged before any of
+    /// its scans or native work runs. The charge is the pin price (one
+    /// unit for a pidfd poll, five for a fallback `/proc` start-time
+    /// proof — worst case per the metered generation contract: four for
+    /// open/close/read-to-end plus one possible pid probe) plus five
+    /// more when its pid holds no queue entry yet (worst case for the
+    /// owner-resolution probe a fresh insert performs). The charge
+    /// covers the candidate's whole evaluation (registry scan, liveness
+    /// probe, guard scans, queue work); the only uncharged work per
+    /// candidate is O(1) map bookkeeping (entry checks, length checks).
+    /// Production passes `GRAPH_STRIDE`. Candidates past the stride
+    /// defer only on a pre-existing entry (zero new native work) and
+    /// are returned for the caller to skip past this pass's export
+    /// attach, so no gap files for an arm that never ran; the next pass
+    /// re-evaluates them. Without an entry they fall through to honest
+    /// filing: re-drive without native work is impossible. This pass
+    /// deliberately does not consult the frame deadline: the stride
+    /// bounds it independently of wall time.
     fn stamp_skipped_arm_marks(
         &mut self,
-        candidates: &[ProcessViewId],
+        candidates: &[(ProcessViewId, u32, bool)],
         max_units: usize,
     ) -> BTreeSet<ProcessViewId> {
         let mut deferred = BTreeSet::new();
         let mut units = 0usize;
-        for view_id in candidates.iter().copied() {
-            if !self.loader_registry.ids_for_view(view_id).is_empty() {
-                continue;
+        for (view_id, pid, pidfd) in candidates.iter().copied() {
+            let mut cost = if pidfd { 1usize } else { 5usize };
+            if self.refresh_queue.get(&pid).is_none() {
+                cost += 5;
             }
-            if units >= max_units {
-                if let Some(pid) = self
-                    .views
-                    .iter()
-                    .find(|candidate| candidate.id() == view_id)
-                    .map(ProcessView::pid)
-                {
-                    self.request_refresh(pid, crate::attach::monotonic_ns());
+            if units + cost > max_units {
+                if self.refresh_queue.get(&pid).is_some() {
+                    deferred.insert(view_id);
                 }
-                deferred.insert(view_id);
                 continue;
             }
-            units += 1;
+            units += cost;
             #[cfg(test)]
             {
-                self.stamp_probe_count_for_test += 1;
+                self.stamp_units_spent_for_test += cost as u64;
             }
-            let Some(pid) = self
+            if self.loader_registry.has_context_for_view(view_id) {
+                continue;
+            }
+            let live = self
                 .views
                 .iter()
-                .find(|candidate| candidate.id() == view_id && candidate.still_the_same())
-                .map(ProcessView::pid)
-            else {
+                .find(|candidate| candidate.id() == view_id)
+                .is_some_and(|view| view.still_the_same());
+            if !live {
                 continue;
-            };
+            }
             if !self
                 .modules
                 .iter()
@@ -30136,12 +30157,27 @@ impl Engine {
             // views are never gated, so every view reaching here is
             // ungated by construction. (The U-07 sweep keeps its own gate
             // check: it also covers provider-free views.)
-            self.request_refresh(pid, crate::attach::monotonic_ns());
-            if let Some(request) = self.refresh_queue.get_mut(&pid) {
+            if self.queue_stamp_redrive(pid)
+                && let Some(request) = self.refresh_queue.get_mut(&pid)
+            {
                 request.deferred_rearm = Some(view_id);
             }
         }
         deferred
+    }
+
+    /// Queues a stamp re-drive refresh that can never trigger queue
+    /// relief I/O: requests go only to pids that already hold an entry
+    /// or when the queue has room. Returns whether an entry exists
+    /// afterwards; without one the caller lets the attach file
+    /// honestly instead of deferring silently.
+    fn queue_stamp_redrive(&mut self, pid: u32) -> bool {
+        if self.refresh_queue.get(&pid).is_none() && self.refresh_queue.len() >= MAX_PENDING_REFRESH
+        {
+            return false;
+        }
+        self.request_refresh(pid, crate::attach::monotonic_ns());
+        self.refresh_queue.get(&pid).is_some()
     }
 
     /// Typed loader-attach resolution for `view`: the single predicate
@@ -30625,10 +30661,11 @@ impl Engine {
         // them on the first live tick, whose arm attempt consumes the
         // mark. Stride-exhausted candidates defer past this attach with
         // their refresh already queued, like an H-1 deferral.
-        let candidates: Vec<_> = views
+        let candidates: Vec<_> = self
+            .views
             .iter()
-            .copied()
-            .filter(|view| !self.startup_arms_attempted.contains(view))
+            .filter(|view| !self.startup_arms_attempted.contains(&view.id()))
+            .map(|view| (view.id(), view.pid(), view.uses_pidfd_pin()))
             .collect();
         #[cfg(test)]
         let stamp_stride = self.stamp_stride_for_test.unwrap_or(GRAPH_STRIDE);
@@ -39411,6 +39448,14 @@ impl Engine {
                     self.request_refresh(pid, crate::attach::monotonic_ns());
                     return Ok(false);
                 }
+                // Presented to the arm phase, whatever the outcome,
+                // including nested startup-service ticks: the final
+                // startup attach must treat this view as attempted.
+                // Post-startup ticks also record; the set is only read
+                // by initial export attach, and release prunes it.
+                if let Some(view_id) = tick_view_ids.get(position).copied() {
+                    self.startup_arms_attempted.insert(view_id);
+                }
                 self.arm_loader_or_partial(position, session, additions_allowed, pending_views)
             })
         } else {
@@ -39426,12 +39471,16 @@ impl Engine {
         // path; the U-07 sweep below re-requests these views and the next
         // arm attempt consumes the mark. Stride-exhausted candidates defer
         // past the export loop with their refresh already queued.
-        let skipped: Vec<ProcessViewId> = if arms_ran {
+        let skipped: Vec<(ProcessViewId, u32, bool)> = if arms_ran {
             Vec::new()
         } else {
             tick_arm_order
                 .iter()
-                .filter_map(|position| tick_view_ids.get(*position).copied())
+                .filter_map(|position| {
+                    self.views
+                        .get(*position)
+                        .map(|view| (view.id(), view.pid(), view.uses_pidfd_pin()))
+                })
                 .collect()
         };
         #[cfg(test)]

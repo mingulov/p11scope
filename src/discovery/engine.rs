@@ -30031,6 +30031,49 @@ impl Engine {
         Ok(sites)
     }
 
+    /// Stamps the typed deferred re-arm each skipped loader arm owes its
+    /// view: the export attach then retries on the existing
+    /// [`LoaderAttachResolution::NoneDeferredRearm`] path instead of filing
+    /// a stale no-context gap for an arm that never ran. Callers are the
+    /// passes whose export attach runs without a preceding arm attempt
+    /// for every view: startup (newcomers admitted during arming) and a
+    /// closed-additions tick (the whole arm phase skipped). Only live
+    /// provider-owning views with an empty loader registry: gated
+    /// (provider-free) views have no exports to attach, ambiguous or
+    /// prepared-but-unattached registries keep their fail-closed filing,
+    /// and dead views keep today's filing (their exit accounting owns
+    /// them). Like the `Deferred` arm outcome, a refused queue stamps
+    /// nothing, so no retry is owed it cannot re-drive.
+    fn stamp_skipped_arm_marks(
+        &mut self,
+        tick_arm_order: &[usize],
+        tick_view_ids: &[ProcessViewId],
+    ) {
+        for position in tick_arm_order {
+            let Some(view_id) = tick_view_ids.get(*position).copied() else {
+                continue;
+            };
+            if !self.loader_registry.ids_for_view(view_id).is_empty() {
+                continue;
+            }
+            let Some(pid) = self
+                .views
+                .iter()
+                .find(|candidate| candidate.id() == view_id && candidate.still_the_same())
+                .map(ProcessView::pid)
+            else {
+                continue;
+            };
+            if self.loader_arming_gated(view_id) {
+                continue;
+            }
+            self.request_refresh(pid, crate::attach::monotonic_ns());
+            if let Some(request) = self.refresh_queue.get_mut(&pid) {
+                request.deferred_rearm = Some(view_id);
+            }
+        }
+    }
+
     /// Typed loader-attach resolution for `view`: the single predicate
     /// shared by refreshed-export and manifest-getter attach. Counts
     /// attached, non-tombstoned contexts first (ambiguity can never
@@ -30498,6 +30541,15 @@ impl Engine {
             .filter(|view| !self.owned_run_view(*view))
             .collect();
         self.startup_views.extend(startup);
+        // Views admitted during arming (via the service yields between
+        // arms — a fork-after-attach newcomer lands here while the
+        // "capturing" gates are already released) were never armed: stamp
+        // the deferred re-arm each owes, so their export attach retries
+        // on the typed path instead of filing a stale no-context gap for
+        // an arm that never ran. The queued refresh re-drives them on the
+        // first live tick, whose arm attempt consumes the mark.
+        let order: Vec<usize> = (0..views.len()).collect();
+        self.stamp_skipped_arm_marks(&order, &views);
         let mut export_incomplete = BTreeSet::new();
         let mut attached_any = false;
         for view in views {
@@ -39245,7 +39297,8 @@ impl Engine {
         let skip_arm = self.skip_tick_arm_for_test;
         #[cfg(not(test))]
         let skip_arm = false;
-        let arm_result = if *additions_allowed && !skip_arm {
+        let arms_ran = *additions_allowed && !skip_arm;
+        let arm_result = if arms_ran {
             arm_refreshed_views_with(&tick_arm_order, |position| {
                 // H-1: a spent live frame arms no more views; each one left
                 // is requested, so the next frame rescans and arms it.
@@ -39274,6 +39327,17 @@ impl Engine {
         } else {
             Ok(false)
         };
+        // A tick that closed additions skipped every loader arm, but the
+        // export loop below still runs: without the typed mark its attach
+        // would file a permanent no-context gap for an arm that never ran
+        // — a stale PARTIAL skip beside exact counts (the re-arm lands on
+        // the next open tick and attaches). Stamp the deferred re-arm each
+        // skipped arm owes, so the attach retries on the existing typed
+        // path; the U-07 sweep below re-requests these views and the next
+        // arm attempt consumes the mark.
+        if !arms_ran {
+            self.stamp_skipped_arm_marks(&tick_arm_order, &tick_view_ids);
+        }
         self.child_priority_spared = child_priority_deferred;
         // Views whose export work the closed tick skipped, booked by the
         // helper shared with startup attach.

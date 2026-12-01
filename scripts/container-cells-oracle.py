@@ -100,6 +100,15 @@ ALLOWED_LATE_SUBJECTS = {
 # (src/inspect_system.rs:1828), /proc/<pid>/mem (src/discovery/scan.rs:4041),
 # and "device M:m inode I" (src/discovery/scan.rs:4104).
 
+# The product's unbound-use boundary subject (frozen string): native
+# witness rows of a module that never bound to a caller incarnation.
+# Emitted module-keyed — module id set, pid and caller None — by
+# push_witness_gap for UNBOUND_USE_SUBJECT
+# (src/discovery/caller_registry.rs:3683,8433-8444,8742-8764). Admitted
+# ONLY with the late module id: the same subject on another module is
+# not the late boundary, so it stays out of ALLOWED_LATE_SUBJECTS.
+UNBOUND_USE_SUBJECT = "used by an unidentified caller image"
+
 # Finite kernel-fallback vocabulary a forced-kernel run may name (anything
 # else is drift, never silently accepted). Runtime labels come from
 # KernelFallbackReason::label (src/discovery/kernel_identity.rs:529-543)
@@ -142,15 +151,20 @@ KERNEL_PROOF_FINDING = (
 DEVICE_SUBJECT_RE = re.compile(r"^device (\d+):(\d+) inode (\d+)$")
 
 
-def known_late_subject(subject, late_module, late_key, pid_l):
+def known_late_subject(subject, late_module, late_key, pid_l,
+                       gap_module=None, late_id=None):
     """A late-leg gap subject that names the late module (or a frozen cause).
 
     Dynamic per-file subjects only pass when they ARE the late module: its
     maps path, its device:ino identity (src/discovery/scan.rs:4104), or
     L's own /proc/<pid>/mem read (src/discovery/scan.rs:4041). An
-    unrelated .so, device or mem subject for L's pid FAILs.
+    unrelated .so, device or mem subject for L's pid FAILs. The frozen
+    unbound-use subject passes only module-keyed to the late module.
     """
     if subject in ALLOWED_LATE_SUBJECTS or subject == late_module:
+        return True
+    if (subject == UNBOUND_USE_SUBJECT and late_id is not None
+            and gap_module == late_id):
         return True
     if subject == f"/proc/{pid_l}/mem":
         return True
@@ -351,18 +365,23 @@ def assert_late_edge_within_ledger(record, ledger_total):
         assert count >= 1, ("counted with zero entries", count)
 
 
-def gaps_for(document, pid_of, pid, extra_subject=None, extra_device_key=None):
-    """Gaps referencing one PID: direct pid, caller id, or module subject.
+def gaps_for(document, pid_of, pid, extra_subject=None, extra_device_key=None,
+             late_id=None):
+    """Gaps referencing one PID: direct pid, caller id, module id, or subject.
 
-    With a module subject, its device-identity subject and the pid's own
-    /proc mem subject match too: a late gap keyed only by module
-    identity is still the late module's gap.
+    With a late module id, a gap keyed by that module id matches too: the
+    product's unbound-use boundary row carries module: Some(id) with pid
+    and caller None. With a module subject, its device-identity subject
+    and the pid's own /proc mem subject match too: a late gap keyed only
+    by module identity is still the late module's gap.
     """
     found = []
     for gap in document["gaps"]:
         if gap.get("pid") == pid:
             found.append(gap)
         elif gap.get("caller") is not None and pid_of.get(gap["caller"]) == pid:
+            found.append(gap)
+        elif late_id is not None and gap.get("module") == late_id:
             found.append(gap)
         elif extra_subject is not None and (
                 gap.get("subject") == extra_subject
@@ -728,7 +747,8 @@ def late_reported(document, pid_o, pid_l, late_module, iters_l, iters_o,
     """N4: O exact and gap-free; L scanned and reported, never silently zero.
 
     L passes when scanned and EITHER (a) a named gap that names the late
-    module (its path, its device:ino identity, or a frozen cause subject)
+    module (its path, its device:ino identity, its module id with the
+    frozen unbound-use subject, or a frozen cause subject)
     OR (b) L's edge to the late module states an unwatched prefix
     (since_ns greater than that mapping's first_seen_ns) with entries
     within the L ledger total and status watched_no_use or counted. The
@@ -761,10 +781,13 @@ def late_reported(document, pid_o, pid_l, late_module, iters_l, iters_o,
     late_device = late_record["identity"]["device"]
     late_key = (late_device["major"], late_device["minor"],
                 late_record["identity"]["inode"])
-    late_gaps = gaps_for(document, pid_of, pid_l, late_module, late_key)
+    late_gaps = gaps_for(document, pid_of, pid_l, late_module, late_key,
+                         late_id=late_id)
     for gap in late_gaps:
         assert known_late_subject(gap.get("subject", ""), late_module,
-                                  late_key, pid_l), \
+                                  late_key, pid_l,
+                                  gap_module=gap.get("module"),
+                                  late_id=late_id), \
             ("unknown late gap subject", gap)
     named = [gap for gap in late_gaps if gap.get("reason")]
     _pid_of, records = edge_records(document, module_suffix)

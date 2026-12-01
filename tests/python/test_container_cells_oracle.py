@@ -1338,6 +1338,43 @@ class LateReportedTest(unittest.TestCase):
             gaps=[("device 0:138 inode 901", "module first seen", None)])
         self.assertEqual(result["late"], "edge-with-gap")
 
+    def test_module_keyed_unbound_gap_without_edge_passes(self):
+        modules = {"m7": (0, 412, 900), "m8": (0, 138, 901)}
+        paths = {"m7": [PROVIDER], "m8": [LATE_PROVIDER]}
+        document = inventory(
+            [edge(PID_O, "m7", count=6 * ITERS_O, cov="counted",
+                  since=1500, first_seen=1000, lossy=False)],
+            [("used by an unidentified caller image",
+              "native witness rows of this module were not bound", None)],
+            backend="kernel", fallback="below_threshold",
+            modules=modules, paths=paths)
+        document["gaps"][0]["module"] = "m8"
+        result = ORACLE["late_reported"](
+            document=document, pid_o=PID_O, pid_l=PID_L,
+            late_module=LATE_PROVIDER, iters_l=ITERS_L, iters_o=ITERS_O)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["late"], "no-edge-with-gap")
+
+    def test_module_keyed_unbound_gap_with_edge_passes(self):
+        inputs = good_late_inputs(
+            gaps=[("used by an unidentified caller image",
+                   "native witness rows of this module were not bound",
+                   None)])
+        inputs["document"]["gaps"][0]["module"] = "m8"
+        result = ORACLE["late_reported"](**inputs)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["late"], "edge-with-gap")
+
+    def test_unbound_gap_on_other_module_fails(self):
+        inputs = good_late_inputs(
+            gaps=[("used by an unidentified caller image",
+                   "native witness rows of this module were not bound",
+                   PID_L)])
+        inputs["document"]["gaps"][0]["module"] = "m7"
+        with self.assertRaisesRegex(AssertionError,
+                                    "unknown late gap subject"):
+            ORACLE["late_reported"](**inputs)
+
     def test_duplicate_late_edge_fails(self):
         inputs = good_late_inputs()
         edges = inputs["document"]["edges"]

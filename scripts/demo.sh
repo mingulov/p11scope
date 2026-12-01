@@ -12,10 +12,10 @@
 # layouts, never one hard-coded path), init a throwaway token with one RSA
 # key, start the three callers, run a system inventory capture, print its
 # concise text, run a profile capture on the python caller, print that, and
-# check the inventory text names openssl, pkcs11-tool and python3. Removes
-# its token and callers afterwards unless --keep. Exit 2 before any capture
-# when a tool or module is missing, exit 1 when a capture or a name check
-# fails.
+# check the typed inventory joins each caller executable to SoftHSM by an
+# edge row. Removes its token and callers afterwards unless --keep. Exit 2
+# before any capture when a tool or module is missing, exit 1 when a
+# capture or a name check fails.
 set -eu
 
 OBSERVER=p11scope
@@ -42,27 +42,202 @@ kill_loop() {
     return 0
 }
 
+# Plain ifs: an && chain that ends false would trip set -e inside the trap
+# and flip a PASS to exit 1. Defined up here so --self-test can drive the
+# production wiring; the EXIT/INT/TERM traps arm it further below.
+cleanup() {
+    kill_loop "$TOOLLOOP"
+    kill_loop "$SSLLOOP"
+    kill_loop "$PYPID"
+    if [ "$KEEP" -eq 0 ]; then
+        if [ -n "$OUT" ]; then rm -rf "$OUT" || true; fi
+    fi
+    return 0
+}
+
+# check_inventory_names JSON NAME...: every expected caller executable
+# must join the SoftHSM module by a typed edge row in inventory.json.
+# A bare name anywhere in the concise text proves nothing (diagnostics,
+# gaps and other modules' lines all carry names), so the text grep is
+# not the authority. Fail closed: unreadable JSON, a missing SoftHSM
+# module, or a name with no joining edge all refuse.
+check_inventory_names() {
+    json=$1; shift
+    [ -f "$json" ] || { echo "demo: inventory JSON missing: $json" >&2; return 1; }
+    python3 -I - "$json" "$@" <<'CHECKPYEOF' || return 1
+import json
+import os
+import sys
+
+
+def refuse(detail):
+    print(f"demo: refusing inventory names: {detail}", file=sys.stderr)
+    sys.exit(1)
+
+
+path, expected = sys.argv[1], sys.argv[2:]
+try:
+    with open(path, encoding="utf-8") as handle:
+        doc = json.load(handle)
+except (OSError, ValueError) as error:
+    refuse(f"inventory JSON unreadable: {error}")
+if not isinstance(doc, dict):
+    refuse("inventory JSON is not an object")
+modules, callers, edges = (doc.get("modules"), doc.get("callers"),
+                           doc.get("edges"))
+if not all(isinstance(node, list) for node in (modules, callers, edges)):
+    refuse("inventory JSON lacks modules/callers/edges arrays")
+softhsm = {module["id"] for module in modules
+           if isinstance(module, dict)
+           and any(isinstance(seen, str) and "libsofthsm2" in seen
+                   for seen in module.get("paths", []))}
+if not softhsm:
+    refuse("no SoftHSM module in inventory JSON")
+
+
+def exename(caller):
+    image = caller.get("image") or {}
+    exe = image.get("exe") or {}
+    seen = exe.get("path")
+    if not isinstance(seen, str):
+        return None
+    if seen.endswith(" (deleted)"):
+        seen = seen[:-len(" (deleted)")]
+    return os.path.basename(seen) or None
+
+
+names = {caller["id"]: exename(caller) for caller in callers
+         if isinstance(caller, dict) and "id" in caller}
+failed = False
+for want in expected:
+    joined = any(isinstance(edge, dict)
+                 and edge.get("module") in softhsm
+                 and names.get(edge.get("caller")) == want
+                 for edge in edges)
+    if joined:
+        print(f"demo: inventory joins {want} to SoftHSM", file=sys.stderr)
+    else:
+        print(f"demo: inventory never joins {want} to SoftHSM",
+              file=sys.stderr)
+        failed = True
+sys.exit(1 if failed else 0)
+CHECKPYEOF
+}
+
 self_test_units() {
     command -v pkill >/dev/null 2>&1 || { echo "self-test FAIL: pkill missing" >&2; return 1; }
     command -v pgrep >/dev/null 2>&1 || { echo "self-test FAIL: pgrep missing" >&2; return 1; }
-    ( trap '' TERM; while :; do sleep 30; done ) &
-    loop=$!
+    # Drive the production cleanup() wiring itself — one loop per loop
+    # variable — so a mutant on any of its kill_loop lines fails here.
+    # Production initializes these below the --self-test dispatch, so the
+    # self-test sets its own (OUT stays empty: cleanup removes nothing).
+    # Loops detach from our pipes: a stray must never hold a caller pipe.
+    OUT= KEEP=0
+    TOOLLOOP= SSLLOOP= PYPID=
+    loop1= loop2= loop3= child1= child2= child3=
+    n=1
+    while [ "$n" -le 3 ]; do
+        ( trap '' TERM; while :; do sleep 30; done ) \
+            </dev/null >/dev/null 2>&1 &
+        eval "loop$n=$!"
+        n=$((n + 1))
+    done
     sleep 0.3
-    child=$(pgrep -P "$loop" | head -n 1)
-    [ -n "$child" ] || { echo "self-test FAIL: no loop child" >&2; kill -KILL "$loop" 2>/dev/null || true; return 1; }
-    kill_loop "$loop"
+    child1=$(pgrep -P "$loop1" | head -n 1)
+    child2=$(pgrep -P "$loop2" | head -n 1)
+    child3=$(pgrep -P "$loop3" | head -n 1)
+    if [ -z "$child1" ] || [ -z "$child2" ] || [ -z "$child3" ]; then
+        echo "self-test FAIL: no loop child" >&2
+        kill -KILL "$loop1" "$loop2" "$loop3" 2>/dev/null || true
+        return 1
+    fi
+    TOOLLOOP=$loop1
+    SSLLOOP=$loop2
+    PYPID=$loop3
+    cleanup
     i=0
-    while { kill -0 "$loop" 2>/dev/null || kill -0 "$child" 2>/dev/null; } \
+    while { kill -0 "$loop1" 2>/dev/null || kill -0 "$child1" 2>/dev/null \
+        || kill -0 "$loop2" 2>/dev/null || kill -0 "$child2" 2>/dev/null \
+        || kill -0 "$loop3" 2>/dev/null || kill -0 "$child3" 2>/dev/null; } \
         && [ "$i" -lt 6 ]; do
         sleep 0.5
         i=$((i + 1))
     done
-    if kill -0 "$loop" 2>/dev/null || kill -0 "$child" 2>/dev/null; then
+    if kill -0 "$loop1" 2>/dev/null || kill -0 "$child1" 2>/dev/null \
+        || kill -0 "$loop2" 2>/dev/null || kill -0 "$child2" 2>/dev/null \
+        || kill -0 "$loop3" 2>/dev/null || kill -0 "$child3" 2>/dev/null; then
         echo "self-test FAIL: loop or child survived" >&2
-        kill -KILL "$loop" "$child" 2>/dev/null || true
+        kill -KILL "$loop1" "$child1" "$loop2" "$child2" "$loop3" "$child3" \
+            2>/dev/null || true
         return 1
     fi
+    TOOLLOOP= SSLLOOP= PYPID=
+    cleanup || { echo "self-test FAIL: empty cleanup" >&2; return 1; }
     kill_loop ""
+    work=$(mktemp -d "${TMPDIR:-/tmp}/demo-selftest-XXXXXX") \
+        || { echo "self-test FAIL: mktemp" >&2; return 1; }
+    trap 'rm -rf "$work"' EXIT
+    # Positive: each caller executable joins SoftHSM by an edge row
+    # (python3.14 exercises the resolved-name reality).
+    cat > "$work/good.json" <<'JSON'
+{"modules": [{"id": "m0", "paths": ["/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so"]}],
+ "callers": [{"id": "c0", "image": {"exe": {"path": "/usr/bin/openssl"}}},
+             {"id": "c1", "image": {"exe": {"path": "/usr/bin/pkcs11-tool"}}},
+             {"id": "c2", "image": {"exe": {"path": "/usr/bin/python3.14"}}}],
+ "edges": [{"caller": "c0", "module": "m0"},
+           {"caller": "c1", "module": "m0"},
+           {"caller": "c2", "module": "m0"}]}
+JSON
+    check_inventory_names "$work/good.json" openssl pkcs11-tool python3.14 \
+        >/dev/null 2>&1 \
+        || { echo "self-test FAIL: joined callers refused" >&2; return 1; }
+    # Negative: the three names exist only outside the SoftHSM join —
+    # callers of another module plus gap text — and SoftHSM is edgeless.
+    cat > "$work/bad.json" <<'JSON'
+{"modules": [{"id": "m0", "paths": ["/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so"]},
+             {"id": "m1", "paths": ["/usr/lib/other.so"]}],
+ "callers": [{"id": "c0", "image": {"exe": {"path": "/usr/bin/openssl"}}},
+             {"id": "c1", "image": {"exe": {"path": "/usr/bin/pkcs11-tool"}}},
+             {"id": "c2", "image": {"exe": {"path": "/usr/bin/python3.14"}}}],
+ "edges": [{"caller": "c0", "module": "m1"},
+           {"caller": "c1", "module": "m1"},
+           {"caller": "c2", "module": "m1"}],
+ "gaps": [{"subject": "openssl pkcs11-tool python3 deferred", "reason": "x"}]}
+JSON
+    if check_inventory_names "$work/bad.json" openssl pkcs11-tool python3.14 \
+        >/dev/null 2>&1; then
+        echo "self-test FAIL: unjoined names accepted" >&2; return 1
+    fi
+    # Partial join and malformed inputs refuse just as loudly.
+    cat > "$work/partial.json" <<'JSON'
+{"modules": [{"id": "m0", "paths": ["/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so"]}],
+ "callers": [{"id": "c0", "image": {"exe": {"path": "/usr/bin/openssl"}}}],
+ "edges": [{"caller": "c0", "module": "m0"}]}
+JSON
+    if check_inventory_names "$work/partial.json" openssl pkcs11-tool \
+        >/dev/null 2>&1; then
+        echo "self-test FAIL: partial join accepted" >&2; return 1
+    fi
+    echo "{not json" > "$work/broken.json"
+    if check_inventory_names "$work/broken.json" openssl \
+        >/dev/null 2>&1; then
+        echo "self-test FAIL: malformed JSON accepted" >&2; return 1
+    fi
+    if check_inventory_names "$work/missing.json" openssl \
+        >/dev/null 2>&1; then
+        echo "self-test FAIL: missing JSON accepted" >&2; return 1
+    fi
+    cat > "$work/nomod.json" <<'JSON'
+{"modules": [{"id": "m1", "paths": ["/usr/lib/other.so"]}],
+ "callers": [{"id": "c0", "image": {"exe": {"path": "/usr/bin/openssl"}}}],
+ "edges": [{"caller": "c0", "module": "m1"}]}
+JSON
+    if check_inventory_names "$work/nomod.json" openssl \
+        >/dev/null 2>&1; then
+        echo "self-test FAIL: missing SoftHSM module accepted" >&2; return 1
+    fi
+    rm -rf "$work"
+    trap - EXIT
     echo "demo self-test: OK"
     return 0
 }
@@ -116,17 +291,6 @@ OUT=
 PYPID=
 TOOLLOOP=
 SSLLOOP=
-# Plain ifs: an && chain that ends false would trip set -e inside the trap
-# and flip a PASS to exit 1.
-cleanup() {
-    kill_loop "$TOOLLOOP"
-    kill_loop "$SSLLOOP"
-    kill_loop "$PYPID"
-    if [ "$KEEP" -eq 0 ]; then
-        if [ -n "$OUT" ]; then rm -rf "$OUT" || true; fi
-    fi
-    return 0
-}
 trap cleanup EXIT
 trap 'cleanup; exit 130' INT
 trap 'cleanup; exit 143' TERM
@@ -346,20 +510,20 @@ if [ "$status" -ne 0 ]; then
     exit 1
 fi
 
-# The concise inventory names each caller program on the SoftHSM line.
-fail=0
-for name in openssl pkcs11-tool python3; do
-    if grep -Fq "$name" "$OUT/inventory.txt"; then
-        echo "demo: inventory names $name" >&2
-    else
-        echo "demo: inventory never names $name (full output above)" >&2
-        fail=1
-    fi
-done
-if [ "$fail" -ne 0 ]; then
+# The typed inventory must join each caller program to the SoftHSM
+# module by an edge row. Expected names resolve from the same PATH
+# lookup that starts the callers (python3 can be python3.14 on disk),
+# so the join matches the exact started executables.
+PYEXE=$(basename "$(readlink -f "$(command -v python3)")") \
+    || { echo "demo: cannot resolve the python3 executable" >&2; exit 2; }
+TOOLEXE=$(basename "$(readlink -f "$(command -v pkcs11-tool)")") \
+    || { echo "demo: cannot resolve the pkcs11-tool executable" >&2; exit 2; }
+SSLEXE=$(basename "$(readlink -f "$(command -v openssl)")") \
+    || { echo "demo: cannot resolve the openssl executable" >&2; exit 2; }
+if ! check_inventory_names "$OUT/inventory.json" "$SSLEXE" "$TOOLEXE" "$PYEXE"; then
     echo "demo: the SoftHSM line reads:" >&2
     grep -F "libsofthsm2" "$OUT/inventory.txt" >&2 || true
     echo "demo: $OUT holds inventory.json and the caller logs" >&2
     exit 1
 fi
-echo "demo: PASS: inventory names openssl, pkcs11-tool and python3" >&2
+echo "demo: PASS: inventory joins $SSLEXE, $TOOLEXE and $PYEXE to SoftHSM" >&2

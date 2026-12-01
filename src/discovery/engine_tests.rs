@@ -123859,3 +123859,152 @@ fn pin_omission_with_touched_file_keeps_skip() {
         "no note without proof"
     );
 }
+
+/// Changed maps lead selection ahead of merely fresh coverage: a
+/// changed group jumps ahead of fresh groups, and the changed member
+/// (not the freshest or lowest peer) represents its group. Without a
+/// changed set the choice is exactly the old one.
+#[test]
+fn fresh_first_selection_prefers_changed_members_and_groups() {
+    fn map_entry(path: &str, inode: u64) -> MapEntry {
+        MapEntry {
+            start: 0x1000,
+            end: 0x2000,
+            file_offset: 0,
+            permissions: *b"r-xp",
+            device: Device { major: 8, minor: 1 },
+            inode,
+            raw_path: Some(path.as_bytes().to_vec()),
+        }
+    }
+    // G_a={10,11} (min_global 2), G_b={20,21} (min_global 2). Cap 1.
+    let sweep: Vec<(u32, Vec<MapEntry>)> = vec![
+        (10, vec![map_entry("/usr/lib/liba.so", 1)]),
+        (11, vec![map_entry("/usr/lib/liba.so", 1)]),
+        (20, vec![map_entry("/usr/lib/libb.so", 2)]),
+        (21, vec![map_entry("/usr/lib/libb.so", 2)]),
+    ];
+    // All examined: without changed, the first group wins and its
+    // lowest peer represents it.
+    let plain = crate::discovery::scan_pass::MemberTiers {
+        examined: [10, 11, 20, 21].into_iter().collect(),
+        ..Default::default()
+    };
+    assert_eq!(select_fresh_first_candidates(&sweep, 1, &plain), vec![10]);
+    // With 21 changed: its group jumps first and 21 (not freshest or
+    // lowest) represents it.
+    let changed = crate::discovery::scan_pass::MemberTiers {
+        examined: [10, 11, 20, 21].into_iter().collect(),
+        changed: [21].into_iter().collect(),
+        ..Default::default()
+    };
+    assert_eq!(select_fresh_first_candidates(&sweep, 1, &changed), vec![21]);
+}
+
+/// Changed unmapped members ride the same freshness rule: ahead of
+/// fresh unmapped, behind changed groups. Over four unmapped pids at
+/// cap 3 the changed one leads and the stale tail is cut.
+#[test]
+fn fresh_first_selection_orders_changed_unmapped_first() {
+    let sweep: Vec<(u32, Vec<MapEntry>)> =
+        vec![(30, vec![]), (31, vec![]), (32, vec![]), (33, vec![])];
+    let tiers = crate::discovery::scan_pass::MemberTiers {
+        examined: [32, 33].into_iter().collect(),
+        changed: [31].into_iter().collect(),
+        ..Default::default()
+    };
+    assert_eq!(
+        select_fresh_first_candidates(&sweep, 3, &tiers),
+        vec![31, 30, 32]
+    );
+}
+
+/// Changed maps order first under the cap, ahead of never-attempted
+/// members: stale published state outranks missing state.
+/// Least-spent within the tier; empty changed orders exactly as
+/// before (covered by the existing order pins).
+#[test]
+fn changed_members_order_first_under_cap() {
+    let tiers = crate::discovery::scan_pass::MemberTiers {
+        examined: [10].into_iter().collect(),
+        changed: [30, 31].into_iter().collect(),
+        spend: [(30, 5), (31, 1)].into_iter().collect(),
+        ..Default::default()
+    };
+    assert_eq!(
+        tiers.order_under_cap(&[10, 20, 30, 31]),
+        vec![31, 30, 20, 10],
+        "changed (least-spent first) leads, then never, then examined"
+    );
+}
+
+/// Unproven members order right after changed ones under the cap: no
+/// comparison is possible, so they re-prove early instead of riding a
+/// stale tier. An examined backstop member jumps from last to second,
+/// ahead of never-attempted members.
+#[test]
+fn unproven_members_order_after_changed_under_cap() {
+    let tiers = crate::discovery::scan_pass::MemberTiers {
+        examined: [10, 30].into_iter().collect(),
+        changed: [31].into_iter().collect(),
+        unproven: [30].into_iter().collect(),
+        ..Default::default()
+    };
+    assert_eq!(
+        tiers.order_under_cap(&[10, 20, 30, 31]),
+        vec![31, 30, 20, 10],
+        "changed leads, then unproven (even examined), then never, then examined"
+    );
+}
+
+/// Unproven groups ride between changed and fresh groups over the
+/// cap, and the unproven member (not the freshest or lowest peer)
+/// represents its group. Without an unproven set the choice is
+/// exactly the old one.
+#[test]
+fn fresh_first_selection_prefers_unproven_members_and_groups() {
+    fn map_entry(path: &str, inode: u64) -> MapEntry {
+        MapEntry {
+            start: 0x1000,
+            end: 0x2000,
+            file_offset: 0,
+            permissions: *b"r-xp",
+            device: Device { major: 8, minor: 1 },
+            inode,
+            raw_path: Some(path.as_bytes().to_vec()),
+        }
+    }
+    // G_a={10,11} (min_global 2), G_b={20,21} (min_global 2). Cap 1.
+    let sweep: Vec<(u32, Vec<MapEntry>)> = vec![
+        (10, vec![map_entry("/usr/lib/liba.so", 1)]),
+        (11, vec![map_entry("/usr/lib/liba.so", 1)]),
+        (20, vec![map_entry("/usr/lib/libb.so", 2)]),
+        (21, vec![map_entry("/usr/lib/libb.so", 2)]),
+    ];
+    // All examined: without unproven, the first group wins and its
+    // lowest peer represents it.
+    let plain = crate::discovery::scan_pass::MemberTiers {
+        examined: [10, 11, 20, 21].into_iter().collect(),
+        ..Default::default()
+    };
+    assert_eq!(select_fresh_first_candidates(&sweep, 1, &plain), vec![10]);
+    // With 21 unproven: its group jumps first and 21 (not freshest
+    // or lowest) represents it.
+    let unproven = crate::discovery::scan_pass::MemberTiers {
+        examined: [10, 11, 20, 21].into_iter().collect(),
+        unproven: [21].into_iter().collect(),
+        ..Default::default()
+    };
+    assert_eq!(
+        select_fresh_first_candidates(&sweep, 1, &unproven),
+        vec![21]
+    );
+    // Changed still outranks unproven: 10 changed beats 21 unproven.
+    let both = crate::discovery::scan_pass::MemberTiers {
+        examined: [10, 11, 20, 21].into_iter().collect(),
+        changed: [10].into_iter().collect(),
+        unproven: [21].into_iter().collect(),
+        ..Default::default()
+    };
+    assert_eq!(select_fresh_first_candidates(&sweep, 1, &both), vec![10]);
+}

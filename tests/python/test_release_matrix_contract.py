@@ -37,6 +37,24 @@ OVERLAY_CELL = ("discovery::sweep_attribution::tests::d4_overlay_cells::"
 EXT4_CELL = ("discovery::sweep_attribution::tests::d4_ext4_cells::"
              "privileged_d4_ext4_inode_reuse_confirmation_parity")
 RUNNER = ROOT / "scripts/qualify-release-matrix.sh"
+# Fake sudo for the mixed host/guest dispatch shape test: only the exact
+# post-dispatch stage handoff (chown -R caller, one operand under
+# CONTROL_CHOWN_ROOT) succeeds; every other invocation is recorded for
+# the dispatch-shape assertion and refused. Same confinement rule as
+# the object fake sudo; this path never emits the chmod half.
+_MIXED_DISPATCH_SUDO = """#!/usr/bin/python3
+import json,os,pathlib,sys
+a=sys.argv[1:]
+root=os.environ["CONTROL_CHOWN_ROOT"]
+def confined(value):
+    p=pathlib.Path(value)
+    return p.is_absolute() and ".." not in p.parts and p.is_relative_to(root)
+if (len(a)==5 and a[:3]==["-n","chown","-R"]
+        and a[3]==f"{os.getuid()}:{os.getgid()}" and confined(a[4])):
+    sys.exit(0)
+open(os.environ['CONTROL_HOST_ARGS'],'w').write(json.dumps(a))
+sys.exit(1)
+"""
 LIB_A = "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n4097_lp64"
 LIB_B = "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n6530_lp64"
 LIB_C = "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n8192_boundary_lp64"
@@ -1731,8 +1749,9 @@ class MatrixContract(unittest.TestCase):
         tools = Path(env["PATH"].split(":", 1)[0])
         (tools / "flock").write_text("#!/usr/bin/python3\nimport subprocess,sys\nsys.exit(subprocess.run(sys.argv[2:]).returncode)\n")
         (tools / "flock").chmod(0o755)
-        (tools / "sudo").write_text("#!/usr/bin/python3\nimport json,os,sys\na=sys.argv[1:]\nif a[:2]==['-n','chown']: sys.exit(0)\nopen(os.environ['CONTROL_HOST_ARGS'],'w').write(json.dumps(a))\nsys.exit(1)\n")
-        env.update(CONTROL_VNG_EXIT="1", CONTROL_HOST_ARGS=str(self.base / "host-argv.json"))
+        (tools / "sudo").write_text(_MIXED_DISPATCH_SUDO)
+        env.update(CONTROL_VNG_EXIT="1", CONTROL_HOST_ARGS=str(self.base / "host-argv.json"),
+                   CONTROL_CHOWN_ROOT=str(stages))
         # Execute the production dispatch function with real contract preparation;
         # external launchers stop before any guest or privileged inner executes.
         body = RUNNER.read_text().split("run_one() {", 1)[1].split("\noverall=", 1)[0]
@@ -1755,6 +1774,34 @@ class MatrixContract(unittest.TestCase):
         self.assertEqual(host_argv, ["-n", "env", "bash", str(stages / "host/inner.sh")])
         argv = json.loads(Path(env["CONTROL_VNG_LOG"]).read_text())
         self.assertEqual(argv[argv.index("--disk") + 1], str(image))
+
+    def test_mixed_dispatch_sudo_allows_only_the_confined_stage_handoff(self):
+        tools = self.base / "mixed-sudo-probe"; tools.mkdir()
+        sudo = tools / "sudo"
+        sudo.write_text(_MIXED_DISPATCH_SUDO); sudo.chmod(0o755)
+        root = self.base / "mixed-stages-probe"; root.mkdir()
+        identity = f"{os.getuid()}:{os.getgid()}"
+        env = os.environ.copy()
+        env.update(CONTROL_CHOWN_ROOT=str(root),
+                   CONTROL_HOST_ARGS=str(self.base / "mixed-probe-argv.json"))
+        def run(*arguments):
+            return subprocess.run([str(sudo), *arguments], capture_output=True,
+                                  text=True, timeout=5, env=env)
+        result = run("-n", "chown", "-R", identity, str(root / "host"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for arguments in (("-n", "chown", identity, str(root)),
+                          ("-n", "chown", "--dereference", identity, str(root)),
+                          ("-n", "chown", "-R", "0:0", str(root)),
+                          ("-n", "chown", "-R", identity, str(self.base / "outside")),
+                          ("-n", "chown", "-R", identity, "relative/path"),
+                          ("-n", "chown", "-R", identity, str(root / ".." / "evil")),
+                          ("-n", "chown", "-R", identity),
+                          ("-n", "chown", "-R", identity, str(root), str(root)),
+                          ("-n", "chmod", "-R", "u+rwX", str(root)),
+                          ("-n", "chmod", "-R", "u+rwX", "relative/path")):
+            with self.subTest(arguments=arguments):
+                result = run(*arguments)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
 
     def controlled_guest_disk(self, stage, root, case="healthy", mounted=False):
         contract = json.loads((stage / "contract.json").read_text())
@@ -2371,8 +2418,19 @@ class MatrixContract(unittest.TestCase):
                           ("python3", "-I", str(probe), "--unknown"),
                           ("chown", "0:0", str(self.base / "outside")),
                           ("chown", "-R", "0:0", str(work)),
+                          ("chown", identity, str(self.base / "outside")),
+                          ("chown", "-R", identity, str(self.base / "outside")),
+                          ("chown", "-R", identity, "relative/path"),
+                          ("chown", "-R", identity, str(work / ".." / "evil")),
+                          ("chown", identity),
+                          ("chown", "-R", identity),
                           ("chmod", "-R", "u+rwX", str(self.base / "outside")),
                           ("chmod", "644", str(work)),
+                          ("chmod", "-R", "644", str(work)),
+                          ("chmod", "-R", "u+rwX"),
+                          ("chmod", "-R", "u+rwX", ""),
+                          ("chmod", "-R", "u+rwX", "relative/path"),
+                          ("chmod", "-R", "u+rwX", str(work / ".." / "evil")),
                           ("python3", "-I", str(ROOT / "scripts/dump-owned-bpf-maps.py"), "--refusal-probe")):
             with self.subTest(arguments=arguments):
                 result = run(*arguments)

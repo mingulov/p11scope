@@ -2900,7 +2900,10 @@ impl GapEmitter {
 }
 
 /// One committed pass as a `pass_committed` payload: what the pass
-/// scanned, the resulting totals, and this pass's loss accounting.
+/// scanned, the resulting totals, and this pass's loss accounting —
+/// including the additive `pending_aggregates` count of settled
+/// losses still awaiting disclosure, so mid-run markers read partial
+/// like the text coverage line instead of a clean zero.
 pub(crate) fn pass_payload(
     report: &PassReport,
     presentation: &Presentation,
@@ -2922,6 +2925,7 @@ pub(crate) fn pass_payload(
         "new_gaps": new_gaps,
         "suppressed_delta": suppressed_delta,
         "gaps_suppressed": presentation.gaps_suppressed,
+        "pending_aggregates": presentation.pending_aggregate_loss,
         "object_revision": published.revision,
         "object_status": published.status.label(),
         "object_version": crate::key_operation_projection::observations_version(published),
@@ -2992,9 +2996,11 @@ pub(crate) struct DeferredCounts {
 /// The periodic `totals` payload: the current report-summary counts
 /// (callers, modules, edges, entries, key rows, coverage), the
 /// emitter deferred queues, and the writer accounting — all values
-/// the report already carries, as a mid-run snapshot. `pass` is the
-/// trailing pass number (the preceding `pass_committed`'s `pass`);
-/// `passes` is the completed-pass count, matching `ended`.
+/// the report already carries, as a mid-run snapshot — plus the
+/// additive `pending_aggregates` count of settled losses still
+/// awaiting disclosure, matching the text coverage line. `pass` is
+/// the trailing pass number (the preceding `pass_committed`'s
+/// `pass`); `passes` is the completed-pass count, matching `ended`.
 pub(crate) fn totals_payload(
     pass: u64,
     presentation: &Presentation,
@@ -3014,6 +3020,7 @@ pub(crate) fn totals_payload(
         "semantic_edges": presentation.semantic_edges.len(),
         "gaps": presentation.gaps.len(),
         "gaps_suppressed": presentation.gaps_suppressed,
+        "pending_aggregates": presentation.pending_aggregate_loss,
         "refusals": presentation.budgets.refusals(),
         "entries": {
             "logical": logical,

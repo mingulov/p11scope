@@ -150,10 +150,17 @@ Every line carries the same envelope plus its `kind`-specific `event`:
   values are lower bounds.
 - `pass_committed`: `{pass, scanned, maps_matched, native_callers,
   scan_callers, totals: {callers, modules, edges}, new_gaps,
-  suppressed_delta, gaps_suppressed}` — what the pass scanned and what
-  it cost. `scanned` counts the members observed (deep-scanned plus
-  maps-matched); `maps_matched` counts those past the deep-scan cap
-  attributed by exact maps identity (see `inventory-v1.md`). A native
+  suppressed_delta, gaps_suppressed, pending_aggregates}` — what the
+  pass scanned and what it cost. `scanned` counts the members observed
+  (deep-scanned plus maps-matched); `maps_matched` counts those past
+  the deep-scan cap attributed by exact maps identity (see
+  `inventory-v1.md`). The additive `pending_aggregates` counts settled
+  aggregate losses (unrouted, exhaustion, demoted-placement, INFO
+  lane) still awaiting their disclosure rows: nonzero mid-run while
+  the accumulators hold undisclosed loss, zero once the final flush
+  disclosed them. Consumers that derive coverage from markers must
+  read it beside `new_gaps`, or a mid-run stream reads clean while
+  the text coverage line reads partial. A native
   run's stop commits once more after its last pass (the terminal witness
   reads, the final lifecycle drain, the binder's finish): that commit's
   incarnation events and gaps precede one more `pass_committed` with the
@@ -190,7 +197,8 @@ Every line carries the same envelope plus its `kind`-specific `event`:
   additive `object_version` (that publication's H9 section version;
   absent means 1). Consumers refuse unknown versions.
 - `totals` (additive): `{pass, passes, callers, modules, edges,
-  instances, semantic_edges, gaps, gaps_suppressed, refusals,
+  instances, semantic_edges, gaps, gaps_suppressed,
+  pending_aggregates, refusals,
   entries: {logical, forwarding}, key_operations: {revision, status,
   objects, known_rows, unknown_rows}, deferred: {edge_events,
   instance_events, semantic_edge_events, key_operation_events},
@@ -201,7 +209,10 @@ Every line carries the same envelope plus its `kind`-specific `event`:
   pass number (the preceding `pass_committed`'s `pass`); `passes` is
   the completed-pass count, matching `ended`. Every count mirrors a
   value the report already carries: the section lengths, the coverage
-  line, the layer entry totals, the key-operation row counts, the
+  line (including the additive `pending_aggregates` of settled
+  losses still awaiting disclosure — the same count the text
+  coverage line reads, nonzero mid-run and zero after the final
+  flush), the layer entry totals, the key-operation row counts, the
   emitter deferred queues still waiting after the commit, and the
   writer accounting (`stdout_lost` reads zero on file streams, which
   never shed; `ended` carries it on stdout streams only). At most one

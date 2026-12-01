@@ -5567,6 +5567,29 @@
       "schema": "observed-profile-v3.schema.json"
     },
     {
+      "id": "observed-profile-v3.schema.json::/properties/evidence::require:pin_omission_notes",
+      "killers": [
+        "metrics-k0-latency.json",
+        "metrics-k0-refused.json",
+        "metrics-legacy.json",
+        "metrics-none.json",
+        "metrics-some.json",
+        "metrics-stale.json",
+        "profile-legacy.json",
+        "profile-none.json",
+        "profile-some.json",
+        "tests/fixtures/upgrade/v071-observed-metrics.json",
+        "tests/fixtures/upgrade/v071-observed-profile-signer.json",
+        "tests/fixtures/upgrade/v071-observed-profile.json",
+        "tests/fixtures/upgrade/v072-observed-metrics.json",
+        "tests/fixtures/upgrade/v072-observed-profile.json"
+      ],
+      "op": "require:pin_omission_notes",
+      "outcome": "kill",
+      "pointer": "/properties/evidence",
+      "schema": "observed-profile-v3.schema.json"
+    },
+    {
       "id": "observed-profile-v3.schema.json::/properties/evidence::require:run_tree_handed_back",
       "killers": [
         "metrics-k0-latency.json",
@@ -5678,8 +5701,7 @@
         "metrics-none.json",
         "metrics-some.json",
         "metrics-stale.json",
-        "tests/fixtures/upgrade/v071-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-metrics.json"
+        "tests/fixtures/upgrade/v071-observed-metrics.json"
       ],
       "op": "require:pid_descendant_gaps",
       "outcome": "kill",
@@ -5695,8 +5717,7 @@
         "metrics-none.json",
         "metrics-some.json",
         "metrics-stale.json",
-        "tests/fixtures/upgrade/v071-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-metrics.json"
+        "tests/fixtures/upgrade/v071-observed-metrics.json"
       ],
       "op": "require:multi_rebuild_gaps",
       "outcome": "kill",
@@ -5714,8 +5735,7 @@
         "metrics-stale.json",
         "tests/fixtures/upgrade/v071-observed-metrics.json",
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
-        "tests/fixtures/upgrade/v071-observed-profile.json",
-        "tests/fixtures/upgrade/v072-observed-metrics.json"
+        "tests/fixtures/upgrade/v071-observed-profile.json"
       ],
       "op": "require:pid_descendant_gaps_admitted",
       "outcome": "kill",
@@ -5733,8 +5753,7 @@
         "metrics-stale.json",
         "tests/fixtures/upgrade/v071-observed-metrics.json",
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
-        "tests/fixtures/upgrade/v071-observed-profile.json",
-        "tests/fixtures/upgrade/v072-observed-metrics.json"
+        "tests/fixtures/upgrade/v071-observed-profile.json"
       ],
       "op": "require:member_stop_attached",
       "outcome": "kill",
@@ -5752,8 +5771,7 @@
         "metrics-stale.json",
         "tests/fixtures/upgrade/v071-observed-metrics.json",
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
-        "tests/fixtures/upgrade/v071-observed-profile.json",
-        "tests/fixtures/upgrade/v072-observed-metrics.json"
+        "tests/fixtures/upgrade/v071-observed-profile.json"
       ],
       "op": "require:member_stop_unattached",
       "outcome": "kill",
@@ -5769,8 +5787,7 @@
         "metrics-none.json",
         "metrics-some.json",
         "metrics-stale.json",
-        "tests/fixtures/upgrade/v071-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-metrics.json"
+        "tests/fixtures/upgrade/v071-observed-metrics.json"
       ],
       "op": "require:learned_staged_files",
       "outcome": "kill",
@@ -5786,8 +5803,7 @@
         "metrics-none.json",
         "metrics-some.json",
         "metrics-stale.json",
-        "tests/fixtures/upgrade/v071-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-metrics.json"
+        "tests/fixtures/upgrade/v071-observed-metrics.json"
       ],
       "op": "require:learned_event_loss",
       "outcome": "kill",
@@ -5803,8 +5819,7 @@
         "metrics-none.json",
         "metrics-some.json",
         "metrics-stale.json",
-        "tests/fixtures/upgrade/v071-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-metrics.json"
+        "tests/fixtures/upgrade/v071-observed-metrics.json"
       ],
       "op": "require:learned_cap_skipped",
       "outcome": "kill",

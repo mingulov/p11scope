@@ -2002,8 +2002,9 @@ fn identity_confirmation_policy(
         // Unknown headroom serializes confirmation to the bounded
         // immediate path, which still consults the overlay witness per
         // pid; a witness-less fallback would refuse every overlay range
-        // (run17). Always-on and rare: only census failures land here.
-        eprintln!(
+        // (run17). Verbose-only and rare: only census failures land
+        // here, and default text output stays concise.
+        progress!(
             "p11scope: sweep confirmation fell back to serial immediate proving: {}",
             crate::discovery::sweep_attribution::FD_CENSUS_REASON
         );
@@ -7208,6 +7209,77 @@ mod tests {
         );
         assert!(
             !stdout.contains("fell back") && !stderr.contains("fell back"),
+            "fallback notice printed: {stdout}{stderr}"
+        );
+    }
+
+    /// Inner driver of `census_fallback_prints_no_notice_by_default`:
+    /// runs the census-failure confirmation branch once (the strict
+    /// refusal closes custody, the bounded immediate fallback proves
+    /// on). Re-exec-only meaningful under default verbosity;
+    /// harmless (one held temp file, dropped after) as an ordinary
+    /// passing cell.
+    #[test]
+    fn census_fallback_notice_smoke() {
+        use std::os::unix::fs::MetadataExt;
+        let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 2);
+        let mut custody = ExaminedCustody::new(owner, BTreeMap::new());
+        let file = tempfile::tempfile().unwrap();
+        let meta = file.metadata().unwrap();
+        let key = ObjectKey {
+            device: p11scope_manifest::maps::Device {
+                major: libc::major(meta.dev()) as u64,
+                minor: libc::minor(meta.dev()) as u64,
+            },
+            inode: meta.ino(),
+        };
+        let scan = custody.begin_scan();
+        assert!(custody.offer_for_test(
+            scan,
+            ExaminedObject {
+                key,
+                identity: crate::discovery::identity::FileIdentity {
+                    dev: meta.dev(),
+                    ino: meta.ino(),
+                },
+                key_is_identity: false,
+            },
+            file
+        ));
+        let policy =
+            identity_confirmation_policy(&mut custody, Err("injected census failure".into()))
+                .unwrap();
+        assert_eq!(
+            (policy.headroom, policy.workers, policy.retained),
+            (3, 0, 0)
+        );
+        assert!(custody.failed());
+    }
+
+    /// CLI-1 suppresses informational stderr notes by default: a sweep
+    /// census fallback must not print. Re-execs this binary to run
+    /// exactly the smoke cell above and asserts the inner positive ran
+    /// (exit 0 plus `1 passed`, never a zero-match pass) with no
+    /// fallback notice on either stream.
+    #[test]
+    fn census_fallback_prints_no_notice_by_default() {
+        let exe = std::env::current_exe().expect("own test binary");
+        let output = std::process::Command::new(exe)
+            .arg("--exact")
+            .arg("inspect_system::tests::census_fallback_notice_smoke")
+            .arg("--nocapture")
+            .arg("--test-threads=1")
+            .output()
+            .expect("re-exec the smoke cell");
+        assert!(output.status.success(), "inner exit: {}", output.status);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stdout.contains("test result: ok. 1 passed; 0 failed"),
+            "inner positive missing: {stdout}"
+        );
+        assert!(
+            !stdout.contains("fell back to serial") && !stderr.contains("fell back to serial"),
             "fallback notice printed: {stdout}{stderr}"
         );
     }

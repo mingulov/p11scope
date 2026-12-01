@@ -1207,6 +1207,7 @@ jobs:
               --require mt-metrics --require mt-errors --require mt-shared --require mt-churn \
               --require mt-trace --require counter-latency-mt --require mt-system \
               --require mt-system-metrics \
+              --require metrics-shortlived-scope \
               --require inventory-mt-pid --require inventory-mt-system \
               --require inventory-provider-info-pid \
               --require fifo-refused --require inventory-event-stdout \
@@ -1313,6 +1314,7 @@ jobs:
             --require mt-metrics --require mt-errors --require mt-shared --require mt-churn \
             --require mt-trace --require counter-latency-mt --require mt-system \
             --require mt-system-metrics \
+            --require metrics-shortlived-scope \
             --require inventory-mt-pid --require inventory-mt-system \
             --require inventory-provider-info-pid \
             --require fifo-refused --require inventory-event-stdout \

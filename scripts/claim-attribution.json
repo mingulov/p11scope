@@ -1433,6 +1433,24 @@
    "limits": []
   },
   {
+   "id": "CL-F-pinomission",
+   "site": "CHANGELOG.md:270",
+   "claim": "pin-omission settlement proof",
+   "commits": [
+    {
+     "sha": "b3abd0736",
+     "symbols": [
+      "pin_omission_notes",
+      "record_pin_omission"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u01",
+   "unit": "CHANGELOG:Fixed:0",
+   "limits": []
+  },
+  {
    "id": "CL-F-arenas",
    "site": "CHANGELOG.md:270",
    "claim": "arena broadcast",
@@ -1445,8 +1463,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u01",
-   "unit": "CHANGELOG:Fixed:0",
+   "guard": "cl-fixed#u02",
+   "unit": "CHANGELOG:Fixed:1",
    "limits": []
   },
   {
@@ -1463,8 +1481,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u02",
-   "unit": "CHANGELOG:Fixed:1",
+   "guard": "cl-fixed#u03",
+   "unit": "CHANGELOG:Fixed:2",
    "limits": []
   },
   {
@@ -1482,8 +1500,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u03",
-   "unit": "CHANGELOG:Fixed:2",
+   "guard": "cl-fixed#u04",
+   "unit": "CHANGELOG:Fixed:3",
    "limits": []
   },
   {
@@ -1500,8 +1518,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u04",
-   "unit": "CHANGELOG:Fixed:3",
+   "guard": "cl-fixed#u05",
+   "unit": "CHANGELOG:Fixed:4",
    "limits": []
   },
   {
@@ -1523,8 +1541,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u05",
-   "unit": "CHANGELOG:Fixed:4",
+   "guard": "cl-fixed#u06",
+   "unit": "CHANGELOG:Fixed:5",
    "limits": []
   },
   {
@@ -1541,8 +1559,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u06",
-   "unit": "CHANGELOG:Fixed:5",
+   "guard": "cl-fixed#u07",
+   "unit": "CHANGELOG:Fixed:6",
    "limits": []
   },
   {
@@ -1564,8 +1582,8 @@
     }
    ],
    "measurement": "release plan e.1 (100/100 6.6; 20/20 6.12, 7.4-rc2; 7.3.1 not re-run)",
-   "guard": "cl-fixed#u07",
-   "unit": "CHANGELOG:Fixed:6",
+   "guard": "cl-fixed#u08",
+   "unit": "CHANGELOG:Fixed:7",
    "limits": []
   },
   {
@@ -1581,8 +1599,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u08",
-   "unit": "CHANGELOG:Fixed:7",
+   "guard": "cl-fixed#u09",
+   "unit": "CHANGELOG:Fixed:8",
    "limits": []
   },
   {
@@ -1610,8 +1628,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u09",
-   "unit": "CHANGELOG:Fixed:8",
+   "guard": "cl-fixed#u10",
+   "unit": "CHANGELOG:Fixed:9",
    "limits": []
   },
   {
@@ -1633,8 +1651,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u10",
-   "unit": "CHANGELOG:Fixed:9",
+   "guard": "cl-fixed#u11",
+   "unit": "CHANGELOG:Fixed:10",
    "limits": []
   },
   {
@@ -1707,8 +1725,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u11",
-   "unit": "CHANGELOG:Fixed:10",
+   "guard": "cl-fixed#u12",
+   "unit": "CHANGELOG:Fixed:11",
    "limits": []
   },
   {
@@ -1725,8 +1743,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u12",
-   "unit": "CHANGELOG:Fixed:11",
+   "guard": "cl-fixed#u13",
+   "unit": "CHANGELOG:Fixed:12",
    "limits": []
   },
   {
@@ -1749,8 +1767,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u13",
-   "unit": "CHANGELOG:Fixed:12",
+   "guard": "cl-fixed#u14",
+   "unit": "CHANGELOG:Fixed:13",
    "limits": []
   },
   {
@@ -1779,8 +1797,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u14",
-   "unit": "CHANGELOG:Fixed:13",
+   "guard": "cl-fixed#u15",
+   "unit": "CHANGELOG:Fixed:14",
    "limits": []
   },
   {
@@ -1808,8 +1826,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u15",
-   "unit": "CHANGELOG:Fixed:14",
+   "guard": "cl-fixed#u16",
+   "unit": "CHANGELOG:Fixed:15",
    "limits": []
   },
   {
@@ -1826,8 +1844,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u16",
-   "unit": "CHANGELOG:Fixed:15",
+   "guard": "cl-fixed#u17",
+   "unit": "CHANGELOG:Fixed:16",
    "limits": []
   },
   {
@@ -1844,8 +1862,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u17",
-   "unit": "CHANGELOG:Fixed:16",
+   "guard": "cl-fixed#u18",
+   "unit": "CHANGELOG:Fixed:17",
    "limits": []
   },
   {
@@ -1867,8 +1885,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u18",
-   "unit": "CHANGELOG:Fixed:17",
+   "guard": "cl-fixed#u19",
+   "unit": "CHANGELOG:Fixed:18",
    "limits": []
   },
   {
@@ -1884,8 +1902,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u19",
-   "unit": "CHANGELOG:Fixed:18",
+   "guard": "cl-fixed#u20",
+   "unit": "CHANGELOG:Fixed:19",
    "limits": []
   },
   {
@@ -1902,8 +1920,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u20",
-   "unit": "CHANGELOG:Fixed:19",
+   "guard": "cl-fixed#u21",
+   "unit": "CHANGELOG:Fixed:20",
    "limits": []
   },
   {
@@ -1919,8 +1937,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u21",
-   "unit": "CHANGELOG:Fixed:20",
+   "guard": "cl-fixed#u22",
+   "unit": "CHANGELOG:Fixed:21",
    "limits": []
   },
   {
@@ -1937,8 +1955,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u22",
-   "unit": "CHANGELOG:Fixed:21",
+   "guard": "cl-fixed#u23",
+   "unit": "CHANGELOG:Fixed:22",
    "limits": []
   },
   {
@@ -1954,8 +1972,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u23",
-   "unit": "CHANGELOG:Fixed:22",
+   "guard": "cl-fixed#u24",
+   "unit": "CHANGELOG:Fixed:23",
    "limits": []
   },
   {
@@ -1972,8 +1990,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u24",
-   "unit": "CHANGELOG:Fixed:23",
+   "guard": "cl-fixed#u25",
+   "unit": "CHANGELOG:Fixed:24",
    "limits": []
   },
   {
@@ -1990,8 +2008,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u25",
-   "unit": "CHANGELOG:Fixed:24",
+   "guard": "cl-fixed#u26",
+   "unit": "CHANGELOG:Fixed:25",
    "limits": []
   },
   {
@@ -2008,8 +2026,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u26",
-   "unit": "CHANGELOG:Fixed:25",
+   "guard": "cl-fixed#u27",
+   "unit": "CHANGELOG:Fixed:26",
    "limits": []
   },
   {
@@ -2026,8 +2044,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u27",
-   "unit": "CHANGELOG:Fixed:26",
+   "guard": "cl-fixed#u28",
+   "unit": "CHANGELOG:Fixed:27",
    "limits": []
   },
   {
@@ -2043,8 +2061,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u28",
-   "unit": "CHANGELOG:Fixed:27",
+   "guard": "cl-fixed#u29",
+   "unit": "CHANGELOG:Fixed:28",
    "limits": []
   },
   {
@@ -2060,8 +2078,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u29",
-   "unit": "CHANGELOG:Fixed:28",
+   "guard": "cl-fixed#u30",
+   "unit": "CHANGELOG:Fixed:29",
    "limits": []
   },
   {
@@ -2078,8 +2096,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u30",
-   "unit": "CHANGELOG:Fixed:29",
+   "guard": "cl-fixed#u31",
+   "unit": "CHANGELOG:Fixed:30",
    "limits": []
   },
   {
@@ -2096,8 +2114,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u31",
-   "unit": "CHANGELOG:Fixed:30",
+   "guard": "cl-fixed#u32",
+   "unit": "CHANGELOG:Fixed:31",
    "limits": []
   },
   {
@@ -2113,8 +2131,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u32",
-   "unit": "CHANGELOG:Fixed:31",
+   "guard": "cl-fixed#u33",
+   "unit": "CHANGELOG:Fixed:32",
    "limits": []
   },
   {
@@ -2131,8 +2149,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u33",
-   "unit": "CHANGELOG:Fixed:32",
+   "guard": "cl-fixed#u34",
+   "unit": "CHANGELOG:Fixed:33",
    "limits": []
   },
   {
@@ -2149,8 +2167,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u34",
-   "unit": "CHANGELOG:Fixed:33",
+   "guard": "cl-fixed#u35",
+   "unit": "CHANGELOG:Fixed:34",
    "limits": []
   },
   {
@@ -2167,8 +2185,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u35",
-   "unit": "CHANGELOG:Fixed:34",
+   "guard": "cl-fixed#u36",
+   "unit": "CHANGELOG:Fixed:35",
    "limits": []
   },
   {
@@ -2184,8 +2202,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u36",
-   "unit": "CHANGELOG:Fixed:35",
+   "guard": "cl-fixed#u37",
+   "unit": "CHANGELOG:Fixed:36",
    "limits": []
   },
   {
@@ -2201,8 +2219,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u37",
-   "unit": "CHANGELOG:Fixed:36",
+   "guard": "cl-fixed#u38",
+   "unit": "CHANGELOG:Fixed:37",
    "limits": []
   },
   {
@@ -2219,8 +2237,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u38",
-   "unit": "CHANGELOG:Fixed:37",
+   "guard": "cl-fixed#u39",
+   "unit": "CHANGELOG:Fixed:38",
    "limits": []
   },
   {
@@ -2237,8 +2255,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u39",
-   "unit": "CHANGELOG:Fixed:38",
+   "guard": "cl-fixed#u40",
+   "unit": "CHANGELOG:Fixed:39",
    "limits": []
   },
   {
@@ -2255,8 +2273,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u40",
-   "unit": "CHANGELOG:Fixed:39",
+   "guard": "cl-fixed#u41",
+   "unit": "CHANGELOG:Fixed:40",
    "limits": []
   },
   {
@@ -2278,8 +2296,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u41",
-   "unit": "CHANGELOG:Fixed:40",
+   "guard": "cl-fixed#u42",
+   "unit": "CHANGELOG:Fixed:41",
    "limits": []
   },
   {
@@ -2295,8 +2313,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u42",
-   "unit": "CHANGELOG:Fixed:41",
+   "guard": "cl-fixed#u43",
+   "unit": "CHANGELOG:Fixed:42",
    "limits": []
   },
   {
@@ -2313,8 +2331,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u43",
-   "unit": "CHANGELOG:Fixed:42",
+   "guard": "cl-fixed#u44",
+   "unit": "CHANGELOG:Fixed:43",
    "limits": []
   },
   {
@@ -2337,8 +2355,8 @@
     }
    ],
    "measurement": null,
-   "guard": "cl-fixed#u44",
-   "unit": "CHANGELOG:Fixed:43",
+   "guard": "cl-fixed#u45",
+   "unit": "CHANGELOG:Fixed:44",
    "limits": []
   },
   {

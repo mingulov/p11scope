@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CHECKER = ROOT / "scripts" / "check-claim-attribution.py"
 TABLE = ROOT / "scripts" / "claim-attribution.json"
-TIP = "7379ea972"
+TIP = "fb61dc270"
 
 
 def run_checker(*args):
@@ -102,9 +102,9 @@ class ClaimAttribution(unittest.TestCase):
 
     # Fixture SHAs must be fetched by every clone that runs this suite:
     # unpushed lane branches resolve locally but read as "unknown commit"
-    # in CI. Both pins below ride pushed branches (the v0.7.2 candidate
-    # line and a preserved lane branch); neither is an ancestor of TIP.
-    OFFLINE_SHA = "49fc2a810c7faf0a37d477f60ad12e659508f353"
+    # in CI. Both pins below ride pushed preserved lane branches;
+    # neither is an ancestor of TIP.
+    OFFLINE_SHA = "7aa0d0de67877f13d2988186655251861ad73b81"
     LANE_SHA = "9cc5662b071e"
     LANE_TWIN = "eff962346e6a0959885786c89697eea56e6b7eac"
 
@@ -210,9 +210,9 @@ class ClaimAttribution(unittest.TestCase):
             )
             punits, perrs = checker.extract_units_from_texts(probe, notes, kilimits)
             self.assertEqual(perrs, [])
-            self.assertIn("CHANGELOG:Fixed:44", punits)
+            self.assertIn("CHANGELOG:Fixed:45", punits)
             self.assertEqual(len(punits), len(units) + 1)
-            self.assertNotIn("CHANGELOG:Fixed:44", table_units)
+            self.assertNotIn("CHANGELOG:Fixed:45", table_units)
 
     def test_schema_clauses(self):
         cases = [

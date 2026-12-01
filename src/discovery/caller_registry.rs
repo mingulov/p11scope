@@ -5649,18 +5649,16 @@ impl CallerRegistry {
             bump_count(&mut departed.instance_loss_reasons, reason.label());
         }
         // Labels and mechanisms fold from the same source: the
-        // instance's live label (observed iff its reducer holds
-        // claims) joins the per-label distribution beside the edge's
-        // own label, so a withheld edge with observed children folds
-        // observed. Without this the aggregate records withheld
-        // labels with observed mechanisms from different sources.
+        // instance's live label joins the per-label distribution
+        // beside the edge's own label, so a withheld edge with
+        // observed children folds observed. Without this the
+        // aggregate records withheld labels with observed mechanisms
+        // from different sources. The unknown census reads the same
+        // folded label, so the two can never drift (the label already
+        // covers the double-load and unattributable latches).
         let label = instance_semantic_label(semantic.semantics.as_ref(), semantic.api_returns);
         bump_count(&mut departed.semantic_labels, label);
-        let unknown = semantic
-            .semantics
-            .as_ref()
-            .is_none_or(|state| state.label() != SEMANTIC_OBSERVED);
-        if unknown {
+        if label != SEMANTIC_OBSERVED {
             departed.instance_semantic_unknown_edges =
                 departed.instance_semantic_unknown_edges.saturating_add(1);
         }
@@ -11578,6 +11576,55 @@ pub(crate) mod tests {
 
     fn registry() -> CallerRegistry {
         CallerRegistry::new(RegistryLimits::default_limits())
+    }
+
+    #[test]
+    fn folded_reducer_past_the_run_wide_mechanism_bound_counts_overflow() {
+        // Run-wide half of the reducer overflow guard: with the global
+        // mechanism count already at its bound, one more mechanism
+        // folds into the typed overflow with its calls preserved,
+        // never silently dropped. Killing twin for the
+        // `mechs_global >= MAX_FOLDED_MECHANISMS_GLOBAL` clause:
+        // dropping the clause retains the row and this fails. (The
+        // per-module half has its own twin with nonzero errors.)
+        fn sign_init() -> SemanticCall {
+            SemanticCall {
+                function: "C_SignInit".into(),
+                rv: 0,
+                session: 7,
+                mechanism: 0x000d,
+                capture: p11scope_ebpf_common::capture::MECHANISM_VALUE
+                    | p11scope_ebpf_common::capture::OUTPUT_NON_NULL,
+                ts_ns: 100,
+                ..SemanticCall::default()
+            }
+        }
+        let mut registry = registry();
+        let info = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+        let key = info.key.clone();
+        registry.note_mapping(CallerId(0), 50, info, 100);
+        registry.publish();
+        registry.observe_semantic(CallerId(0), &key, sign_init());
+        registry.publish();
+        let id = registry.module_id_for(&key).unwrap();
+        let semantics = registry
+            .edges
+            .get_mut(&(CallerId(0), id))
+            .expect("edge retained")
+            .semantics
+            .take()
+            .expect("materialized feed");
+        assert!(semantics.has_claims());
+        let mut departed = DepartedUse::default();
+        let mut global = MAX_FOLDED_MECHANISMS_GLOBAL;
+        CallerRegistry::fold_reducer(&mut departed, &mut global, semantics);
+        assert!(
+            departed.mechs.is_empty(),
+            "nothing is retained past the run-wide bound"
+        );
+        assert_eq!(departed.mechs_overflow, 1);
+        assert_eq!(departed.mechs_overflow_calls, 1);
+        assert_eq!(departed.mechs_overflow_errors, 0);
     }
 
     #[test]

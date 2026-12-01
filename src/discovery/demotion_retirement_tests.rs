@@ -8369,11 +8369,24 @@ fn folded_withheld_edge_with_observed_children_records_observed() {
             .is_some_and(|returns| returns.iter().any(|ret| ret["rv"].as_u64() == Some(0)))
     });
     assert!(ok, "the folded aggregate records a CKR_OK API result");
-    assert!(
-        departed["semantics"]["labels"]["observed"]
-            .as_u64()
-            .unwrap_or(0)
-            > 0,
+    // Exact label table: the edge's own withheld label plus the
+    // instance child's observed label, from the same rows live showed.
+    let mut labels: Vec<(&str, u64)> = departed["semantics"]["labels"]
+        .as_object()
+        .expect("label distribution")
+        .iter()
+        .map(|(label, count)| (label.as_str(), count.as_u64().expect("label count")))
+        .collect();
+    labels.sort_unstable();
+    assert_eq!(
+        labels,
+        [
+            ("observed", 1),
+            (
+                "unknown (per-edge summary withheld; see semantic children)",
+                1
+            ),
+        ],
         "the folded aggregate records observed semantics"
     );
     assert!(
@@ -8383,6 +8396,17 @@ fn folded_withheld_edge_with_observed_children_records_observed() {
     assert!(
         departed["instances"]["api_returns"].as_u64().unwrap_or(0) > 0,
         "the folded aggregate records API returns"
+    );
+    // Unknown census from the same folded labels: the withheld edge
+    // counts once (plus the scene's quiet second edge), the observed
+    // child counts zero.
+    assert_eq!(
+        folded["budgets"]["semantic_state"]["unknown_edges"], 2,
+        "the withheld edges count unknown"
+    );
+    assert_eq!(
+        folded["budgets"]["instance_semantic_state"]["unknown_edges"], 0,
+        "the observed child counts known"
     );
 }
 
@@ -8473,12 +8497,312 @@ fn folded_call_less_instance_records_its_unknown_label() {
         .expect("the provider module renders")
         .clone();
     let departed = &module["departed_use"];
-    assert!(
-        departed["semantics"]["labels"]["unknown (no calls observed)"]
-            .as_u64()
-            .unwrap_or(0)
-            > 0,
+    // Exact label table: the childless edge reads plain withheld while
+    // the call-less child folds its own no-call label.
+    let mut labels: Vec<(&str, u64)> = departed["semantics"]["labels"]
+        .as_object()
+        .expect("label distribution")
+        .iter()
+        .map(|(label, count)| (label.as_str(), count.as_u64().expect("label count")))
+        .collect();
+    labels.sort_unstable();
+    assert_eq!(
+        labels,
+        [
+            ("unknown (no calls observed)", 1),
+            ("unknown (semantic capture withheld)", 1),
+        ],
         "the folded aggregate records the call-less label"
+    );
+    assert_eq!(
+        folded["budgets"]["semantic_state"]["unknown_edges"], 2,
+        "both quiet edges count unknown"
+    );
+    assert_eq!(
+        folded["budgets"]["instance_semantic_state"]["unknown_edges"], 1,
+        "the call-less child counts unknown"
+    );
+}
+
+/// An instance whose only call arrived under an unproven mapping folds
+/// the no-evidence label, not the no-call label: the aggregate records
+/// that a return was observed but established no claim. Killing twin
+/// for the helper's `api_returns` arm: passing `None` instead folds
+/// "unknown (no calls observed)" and this fails.
+#[test]
+fn folded_no_evidence_instance_records_no_operation_evidence() {
+    use crate::discovery::caller_registry::instance_input::{
+        AdmittedInstance, AdmittedInstanceCall, InstanceKey,
+    };
+    use crate::semantics_edge::SemanticCall;
+    use p11scope_ebpf_common::{ImageIdentity, capture};
+    let mut scene = Scene::shared();
+    let caller = scene.caller;
+    let coordinator = &mut scene.native.scene.coordinator;
+    let module_key = {
+        let edge = coordinator
+            .registry
+            .edges_of(caller)
+            .next()
+            .expect("the shared scene stages one edge");
+        coordinator
+            .registry
+            .module(edge.module)
+            .expect("the edge module is retained")
+            .key
+            .clone()
+    };
+    let key = InstanceKey::scripted(
+        scene.native.domain,
+        ImageIdentity {
+            task_cookie: 41,
+            exec_id: 1,
+        },
+        crate::discovery::instances::InstanceId::from_raw(3),
+        module_key,
+    );
+    coordinator
+        .registry_mut()
+        .note_instance(AdmittedInstance::scripted(key.clone(), caller));
+    coordinator.commit_batch(false).unwrap();
+    // The mapping goes unproven before the first call, so the call
+    // counts its return but reduces nothing: historical-only.
+    coordinator.registry_mut().note_member_unscanned(caller);
+    coordinator.commit_batch(false).unwrap();
+    let call = SemanticCall {
+        function: "C_SignInit".into(),
+        session: 7,
+        mechanism: 0x40,
+        capture: capture::MECHANISM_VALUE | capture::OUTPUT_NON_NULL,
+        ts_ns: 300,
+        ..SemanticCall::default()
+    };
+    coordinator
+        .registry_mut()
+        .observe_instance_semantic(AdmittedInstanceCall::scripted(key, caller, 1, call));
+    coordinator.commit_batch(false).unwrap();
+    let live = crate::inventory::render_json(coordinator, "test", 0, 500, 1);
+    let live_child = live["semantic_edges"]
+        .as_array()
+        .expect("semantic edges array")
+        .iter()
+        .find(|row| row["caller"] == caller.label())
+        .expect("the live semantic row renders")
+        .clone();
+    assert_eq!(
+        live_child["semantics"], "unknown (no operation evidence)",
+        "the live child reads no-evidence unknown"
+    );
+    assert_eq!(
+        live_child["api_returns"]["count"], 1,
+        "the return was observed"
+    );
+    assert!(
+        coordinator
+            .registry
+            .instance_semantic_edges()
+            .any(|row| row.caller == caller && row.semantics.is_none()),
+        "no reducer materialized for the historical call"
+    );
+    scene.native.scene.source.kill(7);
+    scene.native.scene.coordinator.observe_empty_pass(
+        &mut UnavailableImageGuard,
+        &mut scene.native.cookies,
+        "test no-evidence exit",
+        1000,
+    );
+    scene.native.scene.coordinator.commit_batch(false).unwrap();
+    scene
+        .native
+        .scene
+        .coordinator
+        .note_rendered_callers(&[caller]);
+    assert_eq!(
+        scene
+            .native
+            .scene
+            .coordinator
+            .retire_rendered_callers(1001, None)
+            .retired,
+        1,
+        "the proven-exited caller with a no-evidence child retires"
+    );
+    let folded = crate::inventory::render_json(&scene.native.scene.coordinator, "test", 0, 1001, 2);
+    let module = folded["modules"]
+        .as_array()
+        .expect("modules array")
+        .iter()
+        .find(|module| {
+            module["paths"].as_array().is_some_and(|paths| {
+                paths
+                    .iter()
+                    .any(|path| path.as_str().is_some_and(|path| path.ends_with("a.so")))
+            })
+        })
+        .expect("the provider module renders")
+        .clone();
+    let departed = &module["departed_use"];
+    let mut labels: Vec<(&str, u64)> = departed["semantics"]["labels"]
+        .as_object()
+        .expect("label distribution")
+        .iter()
+        .map(|(label, count)| (label.as_str(), count.as_u64().expect("label count")))
+        .collect();
+    labels.sort_unstable();
+    assert_eq!(
+        labels,
+        [
+            ("unknown (no operation evidence)", 1),
+            ("unknown (semantic capture withheld)", 1),
+        ],
+        "the folded aggregate records the no-evidence label"
+    );
+    assert_eq!(departed["instances"]["api_returns"], 1);
+    assert_eq!(departed["instances"]["lossy_rows"], 1);
+    assert_eq!(
+        departed["instances"]["loss_reasons"]["semantic_loss"], 1,
+        "the historical path names its reason"
+    );
+    assert_eq!(
+        folded["budgets"]["instance_semantic_state"]["unknown_edges"], 1,
+        "the no-evidence child counts unknown"
+    );
+}
+
+/// An instance whose reducer materialized but established no claim
+/// folds its unknown label, never observed: the aggregate records
+/// what the live row read. Killing twin for the helper's
+/// materialized arm: mapping every `Some` reducer to observed fails
+/// here.
+#[test]
+fn folded_claim_less_reducer_records_no_operation_evidence() {
+    use crate::discovery::caller_registry::instance_input::{
+        AdmittedInstance, AdmittedInstanceCall, InstanceKey,
+    };
+    use crate::semantics_edge::SemanticCall;
+    use p11scope_ebpf_common::{ImageIdentity, capture};
+    let mut scene = Scene::shared();
+    let caller = scene.caller;
+    let coordinator = &mut scene.native.scene.coordinator;
+    let module_key = {
+        let edge = coordinator
+            .registry
+            .edges_of(caller)
+            .next()
+            .expect("the shared scene stages one edge");
+        coordinator
+            .registry
+            .module(edge.module)
+            .expect("the edge module is retained")
+            .key
+            .clone()
+    };
+    let key = InstanceKey::scripted(
+        scene.native.domain,
+        ImageIdentity {
+            task_cookie: 41,
+            exec_id: 1,
+        },
+        crate::discovery::instances::InstanceId::from_raw(3),
+        module_key,
+    );
+    coordinator
+        .registry_mut()
+        .note_instance(AdmittedInstance::scripted(key.clone(), caller));
+    coordinator.commit_batch(false).unwrap();
+    // An orphan completion: attributable and authorized, so the
+    // reducer materializes, but with no operation to join it
+    // establishes no claim.
+    let orphan = SemanticCall {
+        function: "C_Sign".into(),
+        session: 9,
+        capture: capture::MECHANISM_NONE | capture::OUTPUT_NON_NULL,
+        ts_ns: 300,
+        ..SemanticCall::default()
+    };
+    coordinator
+        .registry_mut()
+        .observe_instance_semantic(AdmittedInstanceCall::scripted(key, caller, 1, orphan));
+    coordinator.commit_batch(false).unwrap();
+    let live = crate::inventory::render_json(coordinator, "test", 0, 500, 1);
+    let live_child = live["semantic_edges"]
+        .as_array()
+        .expect("semantic edges array")
+        .iter()
+        .find(|row| row["caller"] == caller.label())
+        .expect("the live semantic row renders")
+        .clone();
+    assert_eq!(
+        live_child["semantics"], "unknown (no operation evidence)",
+        "the live child reads no-evidence unknown"
+    );
+    assert!(
+        live_child["operations"].is_null(),
+        "the live child holds no operation claims"
+    );
+    assert!(
+        coordinator
+            .registry
+            .instance_semantic_edges()
+            .any(|row| row.caller == caller && row.semantics.is_some()),
+        "the reducer materialized without claims"
+    );
+    scene.native.scene.source.kill(7);
+    scene.native.scene.coordinator.observe_empty_pass(
+        &mut UnavailableImageGuard,
+        &mut scene.native.cookies,
+        "test claim-less exit",
+        1000,
+    );
+    scene.native.scene.coordinator.commit_batch(false).unwrap();
+    scene
+        .native
+        .scene
+        .coordinator
+        .note_rendered_callers(&[caller]);
+    assert_eq!(
+        scene
+            .native
+            .scene
+            .coordinator
+            .retire_rendered_callers(1001, None)
+            .retired,
+        1,
+        "the proven-exited caller with a claim-less child retires"
+    );
+    let folded = crate::inventory::render_json(&scene.native.scene.coordinator, "test", 0, 1001, 2);
+    let module = folded["modules"]
+        .as_array()
+        .expect("modules array")
+        .iter()
+        .find(|module| {
+            module["paths"].as_array().is_some_and(|paths| {
+                paths
+                    .iter()
+                    .any(|path| path.as_str().is_some_and(|path| path.ends_with("a.so")))
+            })
+        })
+        .expect("the provider module renders")
+        .clone();
+    let departed = &module["departed_use"];
+    let mut labels: Vec<(&str, u64)> = departed["semantics"]["labels"]
+        .as_object()
+        .expect("label distribution")
+        .iter()
+        .map(|(label, count)| (label.as_str(), count.as_u64().expect("label count")))
+        .collect();
+    labels.sort_unstable();
+    assert_eq!(
+        labels,
+        [
+            ("unknown (no operation evidence)", 1),
+            ("unknown (semantic capture withheld)", 1),
+        ],
+        "the folded aggregate records the claim-less label"
+    );
+    assert_eq!(
+        folded["budgets"]["instance_semantic_state"]["unknown_edges"], 1,
+        "the claim-less child counts unknown"
     );
 }
 
@@ -8553,6 +8877,9 @@ fn folded_mechanism_overflow_stays_counted_with_calls() {
                 call,
             ));
     }
+    // The second child's single mechanism also completes one call
+    // with an error, so the overflowed row carries nonzero errors and
+    // the errors counter below is non-vacuous.
     let extra = SemanticCall {
         function: "C_SignInit".into(),
         session: 2000,
@@ -8568,6 +8895,22 @@ fn folded_mechanism_overflow_stays_counted_with_calls() {
             caller,
             1,
             extra,
+        ));
+    let mut failing = SemanticCall {
+        function: "C_Sign".into(),
+        session: 2000,
+        capture: capture::MECHANISM_NONE | capture::OUTPUT_NON_NULL,
+        ts_ns: 1010,
+        ..SemanticCall::default()
+    };
+    failing.rv = pkcs11_types::CkRv::GENERAL_ERROR.0;
+    coordinator
+        .registry_mut()
+        .observe_instance_semantic(AdmittedInstanceCall::scripted(
+            key2.clone(),
+            caller,
+            2,
+            failing,
         ));
     coordinator.commit_batch(false).unwrap();
     scene.native.scene.source.kill(7);
@@ -8620,21 +8963,45 @@ fn folded_mechanism_overflow_stays_counted_with_calls() {
         departed["mechanisms_overflow"]["mechs"], 1,
         "the 257th mechanism lands in the typed overflow"
     );
-    assert!(
-        departed["mechanisms_overflow"]["calls"]
-            .as_u64()
-            .unwrap_or(0)
-            > 0,
+    // Exact overflowed row: the second child's Init plus its one
+    // failing completion. Registration order folds the first child
+    // first, so the second child's row is deterministically the one
+    // past the bound.
+    assert_eq!(
+        departed["mechanisms_overflow"]["calls"], 2,
         "the overflow preserves its calls"
     );
     assert_eq!(
-        departed["mechanisms_overflow"]["errors"], 0,
+        departed["mechanisms_overflow"]["errors"], 1,
         "the overflow preserves its errors"
     );
-    // Labels still fold from the same observed children.
+    // Exact label table: the edge's withheld label plus both observed
+    // children, from the same rows that held the mechanisms.
+    let mut labels: Vec<(&str, u64)> = departed["semantics"]["labels"]
+        .as_object()
+        .expect("label distribution")
+        .iter()
+        .map(|(label, count)| (label.as_str(), count.as_u64().expect("label count")))
+        .collect();
+    labels.sort_unstable();
     assert_eq!(
-        departed["semantics"]["labels"]["observed"], 2,
+        labels,
+        [
+            ("observed", 2),
+            (
+                "unknown (per-edge summary withheld; see semantic children)",
+                1
+            ),
+        ],
         "both observed children fold their labels"
+    );
+    assert_eq!(
+        folded["budgets"]["semantic_state"]["unknown_edges"], 2,
+        "the withheld edges count unknown"
+    );
+    assert_eq!(
+        folded["budgets"]["instance_semantic_state"]["unknown_edges"], 0,
+        "the observed children count known"
     );
 }
 

@@ -17383,6 +17383,13 @@ fn joint_machine_unlinked_midcall_break_end_publishes() {
         "the END joins S1Only across the void + re-sync"
     );
     {
+        fixture
+            .scene
+            .real
+            .scene
+            .coordinator
+            .registry()
+            .assert_no_pending_unrouted_for_test();
         let gaps: Vec<(String, String)> = fixture
             .scene
             .real
@@ -17905,6 +17912,7 @@ fn finish_after_pass_refresh_resolution_publishes(linked: bool, work: usize) {
         }) => assert!(staged_max >= waiter),
         other => panic!("the final frame stages the resolved call clean, not {other:?}"),
     }
+    coordinator.registry().assert_no_pending_unrouted_for_test();
     assert!(
         coordinator
             .registry()

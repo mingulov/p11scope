@@ -6671,6 +6671,21 @@ impl CallerRegistry {
         self.unrouted_aggregates.len()
     }
 
+    /// Test-only fail-closed gate: every retained-row reader of
+    /// aggregate unrouted sheds calls this before scanning rows. It
+    /// panics while accumulators hold undisclosed counts, so an
+    /// early (pre-settle) row read — presence or absence — fails
+    /// loudly instead of silently seeing zero. Mid-run readers use
+    /// explicit pending counts instead and never call this.
+    #[cfg(test)]
+    #[track_caller]
+    pub(crate) fn assert_no_pending_unrouted_for_test(&self) {
+        assert!(
+            self.unrouted_pending_entries_for_test() == 0,
+            "unsettled unrouted aggregates: settle before reading rows in tests"
+        );
+    }
+
     /// Enter the terminal/stop-time phase: gaps staged from now on
     /// carry the terminal flag and may use the [`TERMINAL_GAP_RESERVE`]
     /// headroom above the bound. Idempotent; the lane enters it when
@@ -12217,6 +12232,129 @@ pub(crate) mod tests {
         assert_eq!(registry.gaps()[1].subject, "late");
         assert_eq!(registry.gap_repeats(), &[100, 1]);
         assert_eq!(registry.gaps_suppressed(), 0);
+    }
+
+    /// Fail-closed gate twin: reading aggregate rows while
+    /// accumulators hold undisclosed counts panics. Mutation: remove
+    /// the assert inside `assert_no_pending_unrouted_for_test` and
+    /// this twin fails (no panic).
+    #[test]
+    #[should_panic(expected = "unsettled unrouted aggregates")]
+    fn unsettled_row_read_panics_before_settle() {
+        let mut registry = registry();
+        registry.record_aggregated_unrouted(
+            "semantic calls unrouted".into(),
+            2,
+            vec![("unobserved".into(), 2)],
+            0,
+        );
+        registry.publish();
+        registry.assert_no_pending_unrouted_for_test();
+    }
+
+    /// MECHANICAL (fail-closed settle sweep): every retained-row
+    /// scan for aggregate unrouted sheds in test code must sit in a
+    /// function that settles, runs a terminal path, or checks typed
+    /// pending state first. A bare row scan cannot see silent
+    /// accumulators, so presence and absence oracles alike fail
+    /// closed here instead of false-passing. Pure slice scanners
+    /// over caller-owned rows are allowlisted by name with the
+    /// caller-owned justification; producer reason formatting never
+    /// scans rows.
+    #[test]
+    fn unrouted_row_reads_settle_or_check_pending_first() {
+        fn code(line: &str) -> &str {
+            line.split("//").next().unwrap_or("")
+        }
+        fn enclosing_fn(lines: &[&str], site: usize) -> (String, usize) {
+            for index in (0..site).rev() {
+                let trimmed = lines[index].trim_start();
+                for prefix in ["pub(crate) fn ", "pub fn ", "fn "] {
+                    if let Some(rest) = trimmed.strip_prefix(prefix) {
+                        let name: String = rest.split(['(', '<']).next().unwrap_or_default().into();
+                        return (name, index);
+                    }
+                }
+            }
+            (String::new(), 0)
+        }
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            let mut entries: Vec<_> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .collect();
+            entries.sort();
+            for path in entries {
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        // Pure row-slice scanners: they never touch the registry, so
+        // the settle obligation sits with their callers (verified at
+        // each call site, not here).
+        const SLICE_SCANNERS: &[&str] = &["r16_q1_coverage_fault_gap"];
+        // Producer reason routing: formats a reason for an incoming
+        // record, never scans retained rows.
+        const ROUTING: &[&str] = &["aggregated_unrouted_reason"];
+        // Terminal-report diagnostics: scan caller-owned JSON rows
+        // from a finished report, never the live registry.
+        const JSON_PRINTERS: &[&str] = &["print_scale_shed_reasons"];
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        walk(&root, &mut files);
+        let mut bad = Vec::new();
+        for path in &files {
+            let text = std::fs::read_to_string(path).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            for (index, line) in lines.iter().enumerate() {
+                let body = code(line);
+                let is_scan = body.contains("== \"semantic calls unrouted")
+                    || body.contains("!= \"semantic calls unrouted")
+                    || body.contains("starts_with(\"semantic calls unrouted\")");
+                if !is_scan {
+                    continue;
+                }
+                // The guard's own subject dispatch routes to the
+                // fail-closed call below it; it scans no rows.
+                if body.contains("if subject.starts_with(\"semantic calls unrouted\")") {
+                    continue;
+                }
+                let (name, start) = enclosing_fn(&lines, index);
+                if SLICE_SCANNERS.contains(&name.as_str())
+                    || ROUTING.contains(&name.as_str())
+                    || JSON_PRINTERS.contains(&name.as_str())
+                {
+                    continue;
+                }
+                let window = lines[start..=index].join("\n");
+                let settled = [
+                    "assert_no_pending_unrouted_for_test",
+                    "stage_settled_aggregates",
+                    "settle_aggregates",
+                    "disclose_settled_aggregates",
+                    "unrouted_pending_entries_for_test",
+                    "pending_aggregate_loss",
+                    "commit_terminal_disclosures_for_final",
+                ]
+                .iter()
+                .any(|token| window.contains(token));
+                if !settled {
+                    bad.push(format!(
+                        "{}:{} in {name}: {body}",
+                        path.display(),
+                        index + 1
+                    ));
+                }
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "unsettled unrouted row scans:\n{}",
+            bad.join("\n")
+        );
     }
 
     #[test]

@@ -6288,6 +6288,9 @@ fn count_callerless_gap_entries(
     coordinator: &InventoryCoordinator<OsProcessSource>,
     subject: &str,
 ) -> usize {
+    if subject.starts_with("semantic calls unrouted") {
+        coordinator.registry().assert_no_pending_unrouted_for_test();
+    }
     coordinator
         .registry()
         .gaps()
@@ -6361,9 +6364,22 @@ fn assert_semantic_reconciled(
     }
     // Aggregates disclose at settle: mid-run sheds prove
     // disclosed-or-pending (retained rows plus accumulator keys
-    // awaiting disclosure), never silent.
-    let unrouted_entries = count_callerless_gap_entries(coordinator, "semantic calls unrouted")
-        + coordinator.registry().unrouted_pending_entries_for_test();
+    // awaiting disclosure), never silent. Pending is read first:
+    // when accumulators hold sheds, retained rows are counted raw
+    // (the guarded counter would fail closed here by design, since
+    // this mid-run helper must not settle).
+    let pending = coordinator.registry().unrouted_pending_entries_for_test();
+    let retained = if pending == 0 {
+        count_callerless_gap_entries(coordinator, "semantic calls unrouted")
+    } else {
+        coordinator
+            .registry()
+            .gaps()
+            .iter()
+            .filter(|gap| gap.caller.is_none() && gap.subject == "semantic calls unrouted")
+            .count()
+    };
+    let unrouted_entries = retained + pending;
     let capacity_entries =
         count_callerless_gap_entries(coordinator, "semantic call outcome capacity");
     let suppressed = coordinator.registry().gaps_suppressed();
@@ -10688,6 +10704,14 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     // proved. Non-lossy owners and every other edge keep the twins;
     // without a moved era and a fault-era shed row the list stays empty
     // and the check is exactly the quiet one.
+    // The q3 gate reads retained rows for a fault-era shed
+    // disclosure, so pending aggregates settle first: a pending
+    // fault-era shed would otherwise hide from the row scan below
+    // (pending carries no reason to check). Later sheds disclose
+    // again at the terminal finish; the gate below is existence-only
+    // and later checks excuse by edge list, never by exact row count.
+    coordinator.registry_mut().stage_settled_aggregates();
+    coordinator.registry_mut().publish();
     let fault_shed = lane.semantic_era_counts().1 > 0
         && coordinator.registry().gaps().iter().any(|gap| {
             (gap.subject == "semantic calls unrouted"

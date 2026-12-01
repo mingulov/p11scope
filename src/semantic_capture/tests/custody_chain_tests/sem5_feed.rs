@@ -26,6 +26,11 @@ use std::time::Duration;
 
 /// (reason, repeats) of the `semantic calls unrouted` gaps published so far.
 fn unrouted_reasons(scene: &RealScene) -> Vec<(String, u64)> {
+    scene
+        .scene
+        .coordinator
+        .registry()
+        .assert_no_pending_unrouted_for_test();
     let registry = scene.scene.coordinator.registry();
     registry
         .gaps()

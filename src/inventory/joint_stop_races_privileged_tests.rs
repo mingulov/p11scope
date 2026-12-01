@@ -888,6 +888,9 @@ fn count_callerless_gap_entries(
     coordinator: &InventoryCoordinator<OsProcessSource>,
     subject: &str,
 ) -> usize {
+    if subject.starts_with("semantic calls unrouted") {
+        coordinator.registry().assert_no_pending_unrouted_for_test();
+    }
     coordinator
         .registry()
         .gaps()
@@ -1006,6 +1009,7 @@ fn sum_unrouted_disclosed(
     coordinator: &InventoryCoordinator<OsProcessSource>,
     tag: &str,
 ) -> Result<u64> {
+    coordinator.registry().assert_no_pending_unrouted_for_test();
     let registry = coordinator.registry();
     let mut total = 0u64;
     for (gap, repeats) in registry.gaps().iter().zip(registry.gap_repeats().iter()) {

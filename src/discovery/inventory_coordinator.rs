@@ -56304,7 +56304,17 @@ int main(void) {
             let presentation =
                 Presentation::capture(&native.scene.coordinator, "pid", 0, pass, pass);
             emit_pass_events(&mut writer, &mut state, &report, &presentation, pass).unwrap();
-            // Nothing settled retains mid-run.
+            // Nothing settled retains mid-run: sheds are pending
+            // (proven nonzero) but no aggregate row is retained yet.
+            assert!(
+                native
+                    .scene
+                    .coordinator
+                    .registry()
+                    .unrouted_pending_entries_for_test()
+                    > 0,
+                "silence is meaningful only with pending sheds"
+            );
             for gap in native.scene.coordinator.registry().gaps() {
                 assert!(
                     gap.subject != "provider info"

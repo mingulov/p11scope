@@ -5859,6 +5859,7 @@ mod finalizer_history_tests {
     fn unrouted_gap_reasons(
         coordinator: &InventoryCoordinator<OsProcessSource>,
     ) -> Vec<(String, u64)> {
+        coordinator.registry().assert_no_pending_unrouted_for_test();
         let registry = coordinator.registry();
         registry
             .gaps()
@@ -6754,6 +6755,7 @@ mod finalizer_history_tests {
 
     /// Calls disclosed by every unrouted gap, whatever its subject.
     fn unrouted_gap_calls(coordinator: &InventoryCoordinator<OsProcessSource>) -> u64 {
+        coordinator.registry().assert_no_pending_unrouted_for_test();
         let registry = coordinator.registry();
         registry
             .gaps()
@@ -7537,6 +7539,7 @@ mod finalizer_history_tests {
         coordinator: &InventoryCoordinator<OsProcessSource>,
         subject: &str,
     ) -> u64 {
+        coordinator.registry().assert_no_pending_unrouted_for_test();
         let registry = coordinator.registry();
         registry
             .gaps()
@@ -10361,6 +10364,7 @@ mod module_init_seam_tests {
 
     /// Calls disclosed by every unrouted gap, whatever its subject.
     fn unrouted_gap_calls(coordinator: &InventoryCoordinator<OsProcessSource>) -> u64 {
+        coordinator.registry().assert_no_pending_unrouted_for_test();
         let registry = coordinator.registry();
         registry
             .gaps()

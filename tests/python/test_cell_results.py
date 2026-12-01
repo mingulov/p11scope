@@ -86,7 +86,10 @@ class CheckCellResultsTests(unittest.TestCase):
                               row("system", True, "owned-provider-counts-with-runner-noise",
                                   "counts match; disclosed runner noise"),
                               row("mt-system", True, "owned-provider-counts-with-ambient-gap",
-                                  "counts match; disclosed honest ambient gap")])
+                                  "counts match; disclosed honest ambient gap"),
+                              row("counter-counts-system", True,
+                                  "owned-provider-counts-with-partial-verdict",
+                                  "counts match; disclosed PARTIAL gap")])
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_owned_edge_usage_counts_accepted_with_proof(self):

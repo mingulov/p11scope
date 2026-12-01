@@ -2101,19 +2101,23 @@ class SystemAmbientGapTests(unittest.TestCase):
         self.assertIn("lossy or unknown observation gap class", result["detail"])
 
 
-class LoneGapStrictSystemMetricsTests(unittest.TestCase):
-    """Fix3: the lone-gap tolerance covers the strict system-scope
-    metrics-lane cells showing the identical row-only single-gap
-    shape (gaps == 1, the single finite row, causes exactly
-    ["skipped", "pid_descendant_gaps"], zero loss, exact counts).
-    Two gaps, any further cause, or a missing row still fails;
+class PartialExactStrictSystemMetricsTests(unittest.TestCase):
+    """Fix4: the strict system-scope metrics-lane cells assert only
+    what is provable for the row-only single-gap shape (gaps == 1,
+    the single finite row, causes exactly ["skipped",
+    "pid_descendant_gaps"], zero loss, exact counts): the run reads
+    PARTIAL (never COMPLETE), the gap carries the typed row, and no
+    gap is admitted. Never ambient. Two gaps, any further cause, a
+    missing or mistyped row, a non-PARTIAL verdict, inexact counts,
+    an admitted member, or a provider-linked subject still fails;
     metrics-cgroup stays out (admitted workload member, owned by
     the cgroup lane with its own proof)."""
     run_case = BreadthTests.run_case
 
     ROW = dict(_ORACLE_MOD["METRICS_SHORT_LIVED_SKIP"])
+    QUAL = "owned-provider-counts-with-partial-verdict"
 
-    def disclose_lone(self, report):
+    def disclose_partial(self, report):
         report["evidence"].update(
             completeness="PARTIAL", verdict_detail="concrete_gap",
             pid_descendant_gaps=1,
@@ -2121,38 +2125,51 @@ class LoneGapStrictSystemMetricsTests(unittest.TestCase):
         report["evidence"]["gap_classes"]["observation"] = {
             "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
 
-    def test_counter_counts_system_lone_row_passes(self):
+    def test_counter_counts_system_partial_row_passes(self):
         def mutate(d, l, r):
-            self.disclose_lone(d)
+            self.disclose_partial(d)
         result = self.run_case(mutate, cell="counter-counts-system")
-        self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
+        self.assertEqual(result["qualification"], self.QUAL)
+        self.assertIn("disclosed PARTIAL gap", result["detail"])
         self.assertIn("pid_descendant_gaps=1", result["detail"])
+        self.assertIn("pid_descendant_gaps_admitted=0", result["detail"])
+        self.assertNotIn("ambient", result["qualification"] + result["detail"])
 
-    def test_counter_timestamps_system_lone_row_passes(self):
+    def test_counter_timestamps_system_partial_row_passes(self):
         def mutate(d, l, r):
-            self.disclose_lone(d)
+            self.disclose_partial(d)
         result = self.run_case(mutate, cell="counter-timestamps-system")
-        self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
-        self.assertIn("pid_descendant_gaps=1", result["detail"])
+        self.assertEqual(result["qualification"], self.QUAL)
+        self.assertIn("disclosed PARTIAL gap", result["detail"])
 
-    def test_counter_latency_system_lone_row_passes(self):
+    def test_counter_latency_system_partial_row_passes(self):
         def mutate(d, l, r):
-            self.disclose_lone(d)
+            self.disclose_partial(d)
         result = self.run_case(mutate, cell="counter-latency-system")
-        self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
-        self.assertIn("pid_descendant_gaps=1", result["detail"])
+        self.assertEqual(result["qualification"], self.QUAL)
+        self.assertIn("disclosed PARTIAL gap", result["detail"])
 
-    def test_select_endpoint_system_lone_row_passes(self):
+    def test_select_endpoint_system_partial_row_passes(self):
         def mutate(d, l, r):
-            self.disclose_lone(d)
+            self.disclose_partial(d)
         result = self.run_case(mutate, cell="select-endpoint-system")
-        self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
-        self.assertIn("pid_descendant_gaps=1", result["detail"])
+        self.assertEqual(result["qualification"], self.QUAL)
+        self.assertIn("disclosed PARTIAL gap", result["detail"])
+
+    def test_select_endpoint_system_partial_row_passes_with_66_flag(self):
+        # The 6.6 branch carries the arm too: the flagged select
+        # cell asserts the same provable shape.
+        def mutate(d, l, r):
+            self.disclose_partial(d)
+        result = self.run_case(mutate, cell="select-endpoint-system",
+                               allow_66_discovery_gap=True)
+        self.assertEqual(result["qualification"], self.QUAL)
+        self.assertIn("disclosed PARTIAL gap", result["detail"])
 
     def test_counter_system_two_gaps_fail(self):
         # The ceiling stays exactly one: two gaps with the row fail.
         def mutate(d, l, r):
-            self.disclose_lone(d)
+            self.disclose_partial(d)
             d["evidence"]["pid_descendant_gaps"] = 2
         result = self.run_case(mutate, cell="counter-counts-system", want=1)
         self.assertIn("lossy or unknown observation gap class", result["detail"])
@@ -2160,7 +2177,7 @@ class LoneGapStrictSystemMetricsTests(unittest.TestCase):
     def test_counter_system_loader_cause_fail(self):
         # The row excuses only the lone gap: a further cause fails.
         def mutate(d, l, r):
-            self.disclose_lone(d)
+            self.disclose_partial(d)
             d["evidence"]["gap_classes"]["observation"]["causes"].append(
                 "loader_discovery")
         result = self.run_case(mutate, cell="counter-counts-system", want=1)
@@ -2168,22 +2185,83 @@ class LoneGapStrictSystemMetricsTests(unittest.TestCase):
 
     def test_counter_system_rowless_lone_fail(self):
         # The row is mandatory on the metrics lane: a row-less lone
-        # shape fails (the producer always files it with gaps).
+        # shape carries no typed cause and fails (the producer
+        # always files it with gaps).
         def mutate(d, l, r):
-            self.disclose_lone(d)
+            self.disclose_partial(d)
             d["evidence"]["skipped"] = []
             d["evidence"]["gap_classes"]["observation"] = {
                 "status": "lossy", "causes": ["pid_descendant_gaps"]}
         result = self.run_case(mutate, cell="counter-counts-system", want=1)
         self.assertIn("lossy or unknown observation gap class", result["detail"])
 
-    def test_metrics_cgroup_lone_row_still_fails(self):
+    def test_counter_system_mistyped_row_fail(self):
+        # The cause is exact: the same name with a wrong reason is
+        # not the product-emitted typed row and fails.
+        def mutate(d, l, r):
+            self.disclose_partial(d)
+            d["evidence"]["skipped"] = [
+                {"name": self.ROW["name"], "reason": "some other scope"}]
+        result = self.run_case(mutate, cell="counter-counts-system", want=1)
+        self.assertIn("lossy or unknown observation gap class", result["detail"])
+
+    def test_counter_system_complete_with_gap_fail(self):
+        # (a) A run with a gap row never reads COMPLETE: the arm
+        # refuses at the gap gate (terminal consistency is the
+        # backstop, with its own message).
+        def mutate(d, l, r):
+            self.disclose_partial(d)
+            d["evidence"].update(completeness="COMPLETE",
+                                 verdict_detail="clean_proven")
+        result = self.run_case(mutate, cell="counter-counts-system", want=1)
+        self.assertIn("lossy or unknown observation gap class", result["detail"])
+
+    def test_counter_system_wrong_detail_fail(self):
+        # (a) The verdict pair is exact: PARTIAL with a detail the
+        # counters do not recompute to fails at the gap gate.
+        def mutate(d, l, r):
+            self.disclose_partial(d)
+            d["evidence"].update(verdict_detail="attribution_only")
+        result = self.run_case(mutate, cell="counter-counts-system", want=1)
+        self.assertIn("lossy or unknown observation gap class", result["detail"])
+
+    def test_counter_system_count_mismatch_fail(self):
+        # (b) The arm never waives exact owned counts: one
+        # disagreed call beside the gap row fails at the ledger
+        # check, proving the arm opens only the gap gate.
+        def mutate(d, l, r):
+            self.disclose_partial(d)
+            d["functions"][0]["calls"] += 1
+        result = self.run_case(mutate, cell="counter-counts-system", want=1)
+        self.assertIn("owned target count differs from independent ledger",
+                      result["detail"])
+
+    def test_counter_system_admitted_gap_fail(self):
+        # (d) An admitted member could be the workload itself, so an
+        # admitted gap fails the cell.
+        def mutate(d, l, r):
+            self.disclose_partial(d)
+            d["evidence"]["pid_descendant_gaps_admitted"] = 1
+        result = self.run_case(mutate, cell="counter-counts-system", want=1)
+        self.assertIn("lossy or unknown observation gap class", result["detail"])
+
+    def test_counter_system_provider_linked_hints_fail(self):
+        # A gap subject that links the watched provider is possible
+        # real loss and is refused even beside exact counts.
+        def mutate(d, l, r):
+            self.disclose_partial(d)
+            d["evidence"]["gap_exe_hints"] = {"links_provider": 1}
+        result = self.run_case(mutate, cell="counter-counts-system", want=1)
+        self.assertIn("partial gap subject links the watched provider",
+                      result["detail"])
+
+    def test_metrics_cgroup_partial_row_still_fails(self):
         # Owned by lane v072-metrics-cgroup: its gap is an admitted
         # workload member, not an unmatched exit; this lane must not
         # accidentally cover it. Flip to pass only with that lane's
         # proof and design.
         def mutate(d, l, r):
-            self.disclose_lone(d)
+            self.disclose_partial(d)
         result = self.run_case(mutate, cell="metrics-cgroup", want=1)
         self.assertIn("lossy or unknown observation gap class", result["detail"])
 

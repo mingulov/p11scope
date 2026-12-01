@@ -25,6 +25,7 @@ QUALIFIED = {
     "owned-provider-counts-with-runner-noise",
     "owned-provider-counts-with-66-discovery-gap",
     "owned-provider-counts-with-ambient-gap",
+    "owned-provider-counts-with-partial-verdict",
     "owned-edge-usage-counts",
     "provider-info-exact",
     "prearm-exactness",

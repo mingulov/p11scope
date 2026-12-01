@@ -938,9 +938,10 @@ learning being unavailable (no fanotify privilege) is a named gap,
 never a failed capture. Set `P11SCOPE_DISABLE_FILE_LEARNING=1` to turn
 learning off (also a named gap); see
 [Environment (`P11SCOPE_*`)](#environment-p11scope_).
-File learning does not run under `--mode metrics`: a metrics capture
-never attaches providers mapped only by short-lived processes that
-exit before any scan examines them. A metrics capture that loses
+File learning does not run under `--mode metrics`: without an
+explicit `--prearm-module`, a metrics capture never attaches
+providers mapped only by short-lived processes that exit before any
+scan examines them. A metrics capture that loses
 short-lived processes files the `metrics short-lived scope` gap row
 with its `pid_descendant_gaps` count and reads `PARTIAL`, never
 silently complete. For short-lived providers under `--system`,

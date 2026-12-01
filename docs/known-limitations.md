@@ -697,11 +697,13 @@ as a container-private tmpfs): those stay unknown, never guessed.
 Wrap such tools in `sudo p11scope run --user $USER -- <tool>` (or
 pass `--prearm-module PATH`) when first-run coverage matters.
 File learning never runs under `--mode metrics`: outside an owned
-run, providers mapped only by short-lived processes are never
-attached there, and a metrics capture that loses short-lived
-processes files the `metrics short-lived scope` gap row with its
-`pid_descendant_gaps` count (`PARTIAL`). Owned runs may still learn
-through run-tree staging. Capture in profile mode instead, or pass
+run and without an explicit `--prearm-module`, providers mapped
+only by short-lived processes are never attached there, and a
+metrics capture that loses short-lived processes files the `metrics
+short-lived scope` gap row with its `pid_descendant_gaps` count
+(`PARTIAL`). On a busy host this can make a `--system` run `PARTIAL`
+with exact workload counts. Owned runs may still learn through
+run-tree staging. Capture in profile mode instead, or pass
 `--prearm-module PATH` for each provider file — metrics with a
 prearmed provider counts every short-lived run exactly.
 

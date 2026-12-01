@@ -901,10 +901,10 @@ class RunnerNoiseTests(unittest.TestCase):
         self.assertIn("lossy or unknown observation gap class", result["detail"])
 
     def test_mt_system_metrics_lone_gap_with_row_passes(self):
-        # Metrics twin of the exactly-one arm: the lone gap carries
-        # the mandatory row, so the causes name "skipped" too, but
-        # the stripped shape is the same row-less one-gap shape and
-        # the ceiling stays exactly one.
+        # Fix4: the metrics twin asserts only what is provable --
+        # PARTIAL verdict, exact ledger counts, the one typed row,
+        # no admitted member -- and is never called ambient. The
+        # ceiling stays exactly one.
         def mutate(d, l, r):
             d["evidence"]["pid_descendant_gaps"] = 1
             d["evidence"]["skipped"] = [dict(self.METRICS_SCOPE_ROW)]
@@ -912,7 +912,21 @@ class RunnerNoiseTests(unittest.TestCase):
                 "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
             d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
         result = self.run_case_mt_system(mutate, cell="mt-system-metrics")
-        self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
+        self.assertEqual(result["qualification"], "owned-provider-counts-with-partial-verdict")
+        self.assertIn("disclosed PARTIAL gap", result["detail"])
+
+    def test_mt_system_metrics_rowless_lone_gap_fails(self):
+        # Fix4: the profile lone arm is mode-gated. A row-less lone
+        # gap on a metrics cell carries no typed cause, so it fails
+        # closed instead of qualifying as ambient.
+        def mutate(d, l, r):
+            d["evidence"]["pid_descendant_gaps"] = 1
+            d["evidence"]["skipped"] = []
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["pid_descendant_gaps"]}
+            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+        result = self.run_case_mt_system(mutate, want=1, cell="mt-system-metrics")
+        self.assertIn("lossy or unknown observation gap class", result["detail"])
 
     def test_mt_system_metrics_row_with_midflight_skip_fails(self):
         # Fix1 unrelated-gap twin (skip family): the row does not

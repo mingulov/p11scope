@@ -11,7 +11,8 @@ the human detail prose). Qualification is a closed set: qualified,
 command-contract, owned-provider-counts,
 owned-provider-counts-with-runner-noise,
 owned-provider-counts-with-66-discovery-gap,
-owned-provider-counts-with-ambient-gap, owned-edge-usage-counts,
+owned-provider-counts-with-ambient-gap,
+owned-provider-counts-with-partial-verdict, owned-edge-usage-counts,
 provider-info-exact, prearm-exactness, verdict-consistency,
 semantic-names and failed are qualified and every qualified row must
 pass (with owned-edge-usage-counts and provider-info-exact requiring

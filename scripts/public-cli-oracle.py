@@ -30,15 +30,21 @@ MT_NAMES = ("C_GenerateRandom", "C_DigestInit", "C_DigestUpdate", "C_DigestFinal
 # mid-capture, so a zero-mapper retire would show in every mode. The
 # twins inherit every mt-system ruling; they differ only in mode.
 MT_SYSTEM_CELLS = {"mt-system", "mt-system-metrics", "mt-system-trace"}
-# Fix3 (rolling disclosure follow-up): the lone-gap tolerance also
-# covers the strict system-scope metrics-lane cells that show the
-# identical row-only single-gap shape with exact counts and zero
-# loss. metrics-cgroup stays out: its gap is an admitted workload
-# member, owned by the cgroup lane with its own proof.
-LONE_GAP_SYSTEM_METRICS_CELLS = {"counter-counts-system",
-                                 "counter-timestamps-system",
-                                 "counter-latency-system",
-                                 "select-endpoint-system"}
+# Fix4 (controller ruling, final shape): the strict system-scope
+# metrics-lane cells plus mt-system-metrics assert only what is
+# provable for the row-only single-gap shape: the run reads PARTIAL
+# (never COMPLETE), the workload ledger counts stay exact, the gap
+# carries the product-emitted typed row, and no gap is admitted (an
+# admitted member could be the workload itself). No 'ambient' label:
+# on --system every process is in scope, so an unidentified exit is
+# possible real loss, honestly PARTIAL. metrics-cgroup stays out:
+# its gap IS an admitted workload member, owned by the cgroup lane
+# with its own proof.
+PARTIAL_EXACT_SYSTEM_METRICS_CELLS = {"counter-counts-system",
+                                      "counter-timestamps-system",
+                                      "counter-latency-system",
+                                      "select-endpoint-system",
+                                      "mt-system-metrics"}
 MT_CELLS = {"mt-metrics", "mt-errors", "mt-shared", "mt-churn", "mt-trace", "mt-system",
             "mt-system-metrics", "mt-system-trace",
             "counter-latency-mt"}
@@ -1120,33 +1126,40 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     # any other cell, cause set, skip or gap count (zero, two or
     # more) still fails. The ceiling is exactly one, never nonzero:
     # two ambient exits are not a lone gap.
-    # Metrics twin (v0.7.2 disclosure, fix1): the lone gap carries
-    # the mandatory scope row, so the causes name "skipped" too; the
-    # stripped shape must be the same row-less one-gap shape, and a
-    # profile document carrying the row still fails via the lane gate.
-    # Fix3: the twin also covers the strict system-scope metrics
-    # cells showing the identical shape (exact product evidence:
-    # gaps == 1, the single finite row, causes exactly
-    # ["skipped", "pid_descendant_gaps"], zero loss, exact counts).
-    # The profile clause keeps its original cells; a row-less lone
-    # shape on a metrics cell still fails (the row is mandatory).
-    lone_profile_cells = (cell == "system" or cell in MT_SYSTEM_CELLS)
-    lone_metrics_cells = (mode == "metrics" and (
-        cell in MT_SYSTEM_CELLS or cell in LONE_GAP_SYSTEM_METRICS_CELLS))
+    # Metrics twin retired (fix4): the row-only single-gap shape on
+    # metrics cells is no longer called ambient. Profile cells keep
+    # the original row-less lone arm (mode-gated: a row-less lone
+    # shape on a metrics cell has no typed cause and fails closed).
     ok_lone_gap = (
-        (lone_profile_cells or lone_metrics_cells)
+        mode == "profile"
+        and (cell == "system" or cell in MT_SYSTEM_CELLS)
         and observation.get("status") == "lossy"
-        and (
-            (lone_profile_cells
-             and observation.get("causes") == ["pid_descendant_gaps"]
-             and skip_entries == [])
-            or (lone_metrics_cells
-                and observation.get("causes") == ["skipped", "pid_descendant_gaps"]
-                and skip_entries == [METRICS_SHORT_LIVED_SKIP])
-        )
+        and observation.get("causes") == ["pid_descendant_gaps"]
+        and skip_entries == []
         and evidence.get("modules_skipped") == []
         and type(evidence.get("pid_descendant_gaps", 0)) is int
         and evidence.get("pid_descendant_gaps", 0) == 1)
+    # Fix4 partial-exact arm (controller ruling): the strict
+    # system-scope metrics cells and mt-system-metrics assert only
+    # what is provable for the row-only single-gap shape -- (a) the
+    # run reads PARTIAL/concrete_gap, never COMPLETE; (b) the
+    # workload ledger counts stay exact (checked below: this arm
+    # only opens the gap gate, it never waives the counts); (c) the
+    # gap carries the one product-emitted typed row; (d) no gap is
+    # admitted (an admitted member could be the workload itself, so
+    # admitted > 0 fails). The ceiling stays exactly one.
+    ok_partial_exact = (
+        cell in PARTIAL_EXACT_SYSTEM_METRICS_CELLS
+        and observation.get("status") == "lossy"
+        and observation.get("causes") == ["skipped", "pid_descendant_gaps"]
+        and skip_entries == [METRICS_SHORT_LIVED_SKIP]
+        and evidence.get("modules_skipped") == []
+        and type(evidence.get("pid_descendant_gaps", 0)) is int
+        and evidence.get("pid_descendant_gaps", 0) == 1
+        and (evidence.get("completeness"), evidence.get("verdict_detail")) == (
+            "PARTIAL", "concrete_gap")
+        and type(evidence.get("pid_descendant_gaps_admitted", 0)) is int
+        and evidence.get("pid_descendant_gaps_admitted", 0) == 0)
     # Loader-quiet lane 2026-11-17 (K1, v0.8.0 integration): system-scope
     # captures of short-lived workloads (mt-system's forked children) race
     # loader arming against exit: a view alive at arm time but gone before
@@ -1270,14 +1283,15 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
                   observation.get("causes") == ["skipped"] and
                   evidence.get("skipped") == [{"name": "discovery subject",
                                                "reason": "discovery unavailable"}])
-        require(ok_exact or ok_gap or ok_ambient,
+        require(ok_exact or ok_gap or ok_ambient or ok_partial_exact,
                 "lossy or unknown observation gap class")
     elif scope in ("system", "cgroup"):
         gap_detail = "lossy or unknown observation gap class"
         if burst_note is not None:
             gap_detail += "; " + burst_note
         require(ok_exact or ok_ambient or ok_quiet or ok_lone_gap
-                or ok_loader_quiet or ok_learned_first_use or ok_multi_skip,
+                or ok_loader_quiet or ok_learned_first_use or ok_multi_skip
+                or ok_partial_exact,
                 gap_detail)
     else:
         require(ok_exact, "lossy or unknown observation gap class")
@@ -1308,13 +1322,16 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     terminal(evidence, profile=mode == "profile")
     # Past the gap gate above, an accepted ambient shape is exactly
     # ok_ambient, ok_quiet, ok_lone_gap, ok_loader_quiet,
-    # ok_learned_first_use or ok_multi_skip: any other cause set failed
-    # already, so the flags (not re-spelled causes) decide the
-    # qualification. Both lanes carry the gap keys (v0.7.2 metrics
-    # disclosure); profile-cgroup/run cells must read 0.
+    # ok_learned_first_use or ok_multi_skip, and an accepted
+    # partial-exact shape is exactly ok_partial_exact (never
+    # ambient): any other cause set failed already, so the flags
+    # (not re-spelled causes) decide the qualification. Both lanes
+    # carry the gap keys (v0.7.2 metrics disclosure);
+    # profile-cgroup/run cells must read 0.
     ambient = (not relaxed and (ok_ambient or ok_quiet or ok_lone_gap or ok_loader_quiet
                                or ok_learned_first_use or ok_multi_skip))
-    if (relaxed or ambient) and evidence.get("pid_descendant_gaps", 0) > 0:
+    partial_exact = (not relaxed and ok_partial_exact)
+    if (relaxed or ambient or partial_exact) and evidence.get("pid_descendant_gaps", 0) > 0:
         # The pre-terminal observation pin plus terminal consistency already
         # prove the single observation class: any nonzero multi_rebuild_gaps
         # or other loss would have failed above, and PARTIAL/concrete_gap
@@ -1325,10 +1342,18 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         # requirement is the provider-subject check below. Hints are never
         # required; when present they must not place a gap subject in the
         # watched provider set. The strict ambient gap carries the same
-        # check: a provider-linked subject is not ambient noise.
+        # check: a provider-linked subject is not ambient noise. The
+        # partial-exact gap keeps the check the lone arm had: a
+        # provider-linked subject is possible real loss, honestly
+        # refused even beside exact counts.
         hints = evidence.get("gap_exe_hints")
         if hints is not None:
-            subject = "ambient gap subject" if ambient else "runner noise subject"
+            if ambient:
+                subject = "ambient gap subject"
+            elif relaxed:
+                subject = "runner noise subject"
+            else:
+                subject = "partial gap subject"
             require(hints.get("links_provider", 0) == 0,
                     subject + " links the watched provider")
     if cell in RUN_CELLS:
@@ -1440,6 +1465,15 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         return "owned-provider-counts-with-66-discovery-gap", (
             "owned physical-provider counts match independent successful ledger; "
             "disclosed 6.6 discovery gap: discovery subject/discovery unavailable; "
+            "per-caller attribution is not established")
+    if partial_exact:
+        gaps = evidence.get("pid_descendant_gaps", 0)
+        admitted = evidence.get("pid_descendant_gaps_admitted", 0)
+        return "owned-provider-counts-with-partial-verdict", (
+            "owned physical-provider counts match independent successful ledger; "
+            f"disclosed PARTIAL gap: pid_descendant_gaps={gaps}; "
+            f"pid_descendant_gaps_admitted={admitted}; "
+            "skipped=[metrics short-lived scope]; "
             "per-caller attribution is not established")
     if ambient:
         gaps = evidence.get("pid_descendant_gaps", 0)

@@ -11,6 +11,7 @@ green by implementation, never by weakening.
 Run: python3 -I tests/python/test_residual_gates.py -v
 """
 
+import inspect
 import json
 import os
 import re
@@ -39,11 +40,20 @@ def release_job():
     return ci_text().split("\n  release-preview:\n", 1)[1].split("\n  coverage:\n", 1)[0]
 
 
-def unquote_shell_word(word):
-    """Exactly one shell word: bare, or one balanced double-quote pair.
+_EVIDENCE_ROOT = "$RUNNER_TEMP/release-evidence"
+# Exact typed pairs: no/empty capture mode with the FULL receipt, p0 with
+# the p0 receipt. Order-independent, exact in count and values.
+_EVIDENCE_PAIRS = frozenset([
+    ("", "$RUNNER_TEMP/release-evidence/receipt"),
+    (" --capture-mode p0", "$RUNNER_TEMP/release-evidence/receipt-p0"),
+])
 
-    Anything else (unbalanced, empty, embedded quotes, trailing junk)
-    refuses with ValueError instead of comparing equal to a root.
+
+def unquote_shell_word(word):
+    """One shell word's quoting shape: bare, or one balanced double-quote
+    pair with a non-empty quoteless inner. Anything else (unbalanced,
+    empty, embedded quotes, trailing junk) refuses with ValueError
+    instead of comparing equal to a root.
     """
     if word == "" or '"' not in word:
         if word == "":
@@ -55,6 +65,41 @@ def unquote_shell_word(word):
     if inner == "" or '"' in inner:
         raise ValueError(f"malformed quoted word: {word}")
     return inner
+
+
+def match_evidence_word(word, allowed):
+    """One exact path-word: strict quoting shape plus full-string
+    membership in the allowed set. Every evidence gate calls this;
+    prefix, substring and contains checks are forbidden here."""
+    inner = unquote_shell_word(word)
+    if inner not in allowed:
+        raise ValueError(f"unexpected evidence word: {word!r}")
+    return inner
+
+
+def check_release_preview_block(block):
+    """Exact typed pairs for the two wrapped build-release invocations."""
+    if 'mkdir -m 700 "$RUNNER_TEMP/release-evidence"' not in block:
+        raise AssertionError("release-evidence dir setup missing")
+    invocations = re.findall(
+        r"run-private\.sh \S+ -- env TMPDIR=(\S+) scripts/build-release\.sh"
+        r"((?: --capture-mode \S+)?) (\S+)",
+        block,
+    )
+    if len(invocations) != 2:
+        raise AssertionError(
+            "FULL and p0 receipts each get one wrapped build-release call")
+    receipts = {receipt for _, receipt in _EVIDENCE_PAIRS}
+    found = set()
+    for tmpdir, mode, receipt in invocations:
+        match_evidence_word(tmpdir, {_EVIDENCE_ROOT})
+        found.add((mode, match_evidence_word(receipt, receipts)))
+    if found != _EVIDENCE_PAIRS:
+        raise AssertionError(f"receipt pairing drifted: {sorted(found)}")
+    bare = [line for line in block.splitlines()
+            if "scripts/build-release.sh" in line and "release-evidence" not in line]
+    if bare:
+        raise AssertionError(f"unwrapped build-release call: {bare}")
 
 
 def hosted_step(name):
@@ -537,26 +582,63 @@ class ResidualGates(unittest.TestCase):
     def test_release_preview_passes_an_evidence_root(self):
         """F-28: build-release.sh exits 2 without its one evidence-root
         argument, whose parent also supplies the private temporary directory."""
-        block = release_job()
-        self.assertIn('mkdir -m 700 "$RUNNER_TEMP/release-evidence"', block)
-        invocations = re.findall(
-            r"run-private\.sh \S+ -- env TMPDIR=(\S+) scripts/build-release\.sh"
-            r"((?: --capture-mode \S+)?) (\S+)",
-            block,
-        )
-        self.assertEqual(len(invocations), 2,
-                         "FULL and p0 receipts each get one wrapped build-release call")
-        for tmpdir, _, receipt in invocations:
-            # The workflow quotes these expansions; the pinned values are
-            # the unquoted roots. Both spellings are accepted (the quoted
-            # shape is pinned separately by the Rust twin); malformed
-            # words refuse in unquote_shell_word, never compare equal.
-            self.assertEqual(unquote_shell_word(tmpdir), "$RUNNER_TEMP/release-evidence")
-            self.assertTrue(unquote_shell_word(receipt).startswith("$RUNNER_TEMP/release-evidence/receipt"),
-                            f"evidence-root argument missing: {receipt}")
-        bare = [line for line in block.splitlines()
-                if "scripts/build-release.sh" in line and "release-evidence" not in line]
-        self.assertEqual(bare, [])
+        check_release_preview_block(release_job())
+
+    def test_release_preview_refuses_receipt_other(self):
+        block = release_job().replace(
+            '"$RUNNER_TEMP/release-evidence/receipt"',
+            '"$RUNNER_TEMP/release-evidence/receiptOTHER"', 1)
+        with self.assertRaisesRegex(ValueError, "unexpected evidence word"):
+            check_release_preview_block(block)
+
+    def test_release_preview_refuses_unclosed_quote(self):
+        block = release_job().replace(
+            'TMPDIR="$RUNNER_TEMP/release-evidence" scripts/build-release.sh',
+            'TMPDIR="$RUNNER_TEMP/release-evidence scripts/build-release.sh', 1)
+        with self.assertRaisesRegex(ValueError, "unbalanced quotes"):
+            check_release_preview_block(block)
+
+    def test_release_preview_refuses_trailing_junk(self):
+        block = release_job().replace(
+            '"$RUNNER_TEMP/release-evidence/receipt-p0"',
+            '"$RUNNER_TEMP/release-evidence/receipt-p0"junk', 1)
+        with self.assertRaisesRegex(ValueError, "unbalanced quotes"):
+            check_release_preview_block(block)
+
+    def test_release_preview_refuses_prefix_receipt(self):
+        block = release_job().replace(
+            '"$RUNNER_TEMP/release-evidence/receipt"',
+            '"$RUNNER_TEMP/release-evidence/receip"', 1)
+        with self.assertRaisesRegex(ValueError, "unexpected evidence word"):
+            check_release_preview_block(block)
+
+    def test_release_preview_refuses_swapped_pairing(self):
+        block = release_job().replace(
+            '"$RUNNER_TEMP/release-evidence/receipt"', '"$RUNNER_TEMP/release-evidence/TMP"', 1)
+        block = block.replace(
+            '"$RUNNER_TEMP/release-evidence/receipt-p0"', '"$RUNNER_TEMP/release-evidence/receipt"', 1)
+        block = block.replace(
+            '"$RUNNER_TEMP/release-evidence/TMP"', '"$RUNNER_TEMP/release-evidence/receipt-p0"', 1)
+        with self.assertRaisesRegex(AssertionError, "receipt pairing drifted"):
+            check_release_preview_block(block)
+
+    def test_release_preview_refuses_bogus_capture_mode(self):
+        block = release_job().replace("--capture-mode p0", "--capture-mode bogus", 1)
+        with self.assertRaisesRegex(AssertionError, "receipt pairing drifted"):
+            check_release_preview_block(block)
+
+    def test_evidence_gates_use_exact_match_only(self):
+        # Mechanical: the evidence-word gates accept by full-string
+        # membership only. Substring/prefix matching on the captured
+        # words (startswith/endswith/contains, `in <word>`) refuses
+        # here; line-level presence checks are out of scope.
+        source = inspect.getsource(match_evidence_word)
+        source += inspect.getsource(check_release_preview_block)
+        for banned in (".startswith(", ".endswith(", ".contains(",
+                       "re.search(", "re.match("):
+            self.assertNotIn(banned, source)
+        self.assertIsNone(
+            re.search(r"\bin\s+(tmpdir|receipt|word|inner)\b", source))
 
     def test_evidence_word_accepts_bare_and_one_quoted_pair(self):
         root = "$RUNNER_TEMP/release-evidence"

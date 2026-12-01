@@ -529,8 +529,10 @@ class ResidualGates(unittest.TestCase):
         self.assertEqual(len(invocations), 2,
                          "FULL and p0 receipts each get one wrapped build-release call")
         for tmpdir, _, receipt in invocations:
-            self.assertEqual(tmpdir, "$RUNNER_TEMP/release-evidence")
-            self.assertTrue(receipt.startswith("$RUNNER_TEMP/release-evidence/receipt"),
+            # The workflow quotes these expansions; the pinned values are
+            # the unquoted roots.
+            self.assertEqual(tmpdir.strip('"'), "$RUNNER_TEMP/release-evidence")
+            self.assertTrue(receipt.strip('"').startswith("$RUNNER_TEMP/release-evidence/receipt"),
                             f"evidence-root argument missing: {receipt}")
         bare = [line for line in block.splitlines()
                 if "scripts/build-release.sh" in line and "release-evidence" not in line]
@@ -992,6 +994,10 @@ class VerdictRecompute(unittest.TestCase):
         checker = self.checker
         evidence = checker["evidence_fixture"](checker["LEGACY_SURFACES"])
         evidence.update(table_entries=68, slots=68, active_slots=68, attached_probes=136)
+        # v0.7.2 metrics disclosure: descendant gaps gate every lane,
+        # so current-lane evidence carries the key (zero here; these
+        # tests shape other dimensions).
+        evidence.setdefault("pid_descendant_gaps", 0)
         evidence.update(counters)
         settle = checker.get("settle_fixture_verdict")
         if settle is not None:

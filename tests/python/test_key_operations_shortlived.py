@@ -410,6 +410,29 @@ class CheckHelperTests(unittest.TestCase):
              exp["A1"], exp["A2"], exp["G1"], exp["G2"]),
             (4, 3, 1, 1, 1, 0, 1, 1))
 
+    def test_expectations_rejects_malformed_api_count(self):
+        for bad in (True, False, -1, 0.5, "3", [], {}):
+            doc = self.doc(
+                callers=(self.caller("c0", "/f/signer"),),
+                sedges=({"caller": "c0", "module": "m0",
+                         "api_returns": {"count": bad}},))
+            try:
+                checks.expectations(doc, "/f/signer", "/p/provider.so")
+            except ValueError as error:
+                self.assertIn("api_returns", str(error), repr(bad))
+            else:
+                self.fail(f"malformed api count accepted: {bad!r}")
+        for good in (None, 0, 1):
+            doc = self.doc(
+                callers=(self.caller("c0", "/f/signer"),),
+                sedges=({"caller": "c0", "module": "m0",
+                         "api_returns": {"count": good}},))
+            checks.expectations(doc, "/f/signer", "/p/provider.so")
+        unkeyed = self.doc(
+            callers=(self.caller("c0", "/f/signer"),),
+            sedges=({"caller": "c0", "module": "m0"},))
+        checks.expectations(unkeyed, "/f/signer", "/p/provider.so")
+
     def test_expectations_rejects_bad_docs(self):
         bad_suppressed = self.doc()
         bad_suppressed["gaps_suppressed"] = "many"

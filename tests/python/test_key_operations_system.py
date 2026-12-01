@@ -395,6 +395,10 @@ class CheckHelperTests(unittest.TestCase):
         ok, detail = checks.check_ring_loss({})
         self.assertFalse(ok)
         self.assertIn("missing", detail)
+        for bad in (False, True, 0.0, "0", -1, None):
+            ok, detail = checks.check_ring_loss(self.doc(ring_loss=bad))
+            self.assertFalse(ok, repr(bad))
+            self.assertIn("want 0", detail)
 
     def test_no_loss_gap(self):
         ok, _ = checks.check_no_loss_gap(self.doc())

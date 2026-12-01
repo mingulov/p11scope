@@ -66,7 +66,7 @@ def check_ring_loss(document):
         value = document["observation"]["lifecycle"]["ring_loss"]
     except (KeyError, TypeError):
         return False, "observation.lifecycle.ring_loss missing"
-    if value != 0:
+    if not is_nonnegative_int(value) or value != 0:
         return False, f"observation.lifecycle.ring_loss == {value!r}, want 0"
     return True, "observation.lifecycle.ring_loss == 0"
 

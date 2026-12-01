@@ -9,11 +9,14 @@ counter uses scripts/ci/gate_counts.py instead of hand-rolled checks.
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import gate_counts  # noqa: E402
+import key_operations_checks as shared  # noqa: E402
+import key_operations_shortlived_checks as shortlived  # noqa: E402
 
 
 class GateCountsTests(unittest.TestCase):
@@ -51,6 +54,76 @@ class GateCountsTests(unittest.TestCase):
     def test_selection_refuses_unsized_evidence(self):
         self.assertFalse(gate_counts.valid_selection(3, None))
         self.assertFalse(gate_counts.valid_selection(3, 5))
+
+
+class HelperWiringTests(unittest.TestCase):
+    """Every judge routes its count reads through gate_counts.
+
+    The per-site behavioral twins prove malformed counts refuse; these
+    pins prove the refusal comes from the shared helper, so an
+    equivalent hand-rolled inline (which keeps verdicts green) still
+    fails. Python judges are spied behaviorally; the shell summarize
+    (a subprocess boundary) pins the import and call text.
+    """
+
+    def test_shared_judges_call_the_helper(self):
+        real = shared.is_nonnegative_int
+        calls = []
+
+        def spy(value):
+            calls.append(value)
+            return real(value)
+
+        with mock.patch.object(shared, "is_nonnegative_int",
+                               side_effect=spy):
+            ok, _ = shared.check_no_loss_gap({"gaps_suppressed": -1,
+                                              "gaps": []})
+            self.assertFalse(ok)
+            self.assertTrue(calls, "no-loss-gap bypassed the helper")
+            calls.clear()
+            ok, _ = shared.check_ring_loss(
+                {"observation": {"lifecycle": {"ring_loss": False}}})
+            self.assertFalse(ok)
+            self.assertTrue(calls, "ring-loss bypassed the helper")
+
+    def test_shortlived_judges_call_the_helper(self):
+        real = shortlived.is_nonnegative_int
+        calls = []
+
+        def spy(value):
+            calls.append(value)
+            return real(value)
+
+        doc = {"callers": [], "edges": [], "instances": [],
+               "semantic_edges": [{"caller": "c0", "module": "m0",
+                                   "api_returns": {"count": True}}],
+               "modules": [{"id": "m0", "paths": ["/p/provider.so"]}],
+               "gaps": [], "gaps_suppressed": 0}
+        with mock.patch.object(shortlived, "is_nonnegative_int",
+                               side_effect=spy):
+            with self.assertRaises(ValueError):
+                shortlived.expectations(doc, "/f/signer", "/p/provider.so")
+            self.assertTrue(calls, "expectations bypassed the helper")
+            calls.clear()
+            ok, _ = shortlived.check_shaped(
+                {"D": 2, "D_retired": 2, "E1": 1, "E2": 1,
+                 "suppressed": -1})
+            self.assertFalse(ok)
+            self.assertTrue(calls, "check_shaped bypassed the helper")
+
+    def test_stall_summarize_wires_the_helper(self):
+        text = (ROOT / "scripts/ci/joint-stall-live.sh").read_text()
+        self.assertRegex(text, r"from\s+gate_counts\s+import\s+[(\s]*valid_selection")
+        self.assertRegex(
+            text, r"populated\s*=\s*valid_selection\s*\(\s*runs\s*,\s*checks\s*\)")
+        self.assertRegex(text, r"stall_pass\s*=\s*populated\s+and")
+        self.assertRegex(text, r"wedge_pass\s*=\s*populated\s+and")
+
+    def test_no_hand_rolled_int_validation_remains(self):
+        for name in ("key_operations_checks.py",
+                     "key_operations_shortlived_checks.py"):
+            text = (ROOT / "scripts/ci" / name).read_text()
+            self.assertNotRegex(text, r"isinstance\([^)]*,\s*int\)")
 
 
 if __name__ == "__main__":

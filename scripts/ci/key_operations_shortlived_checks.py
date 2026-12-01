@@ -135,7 +135,11 @@ def expectations(doc, fixture_path, provider_path):
             continue
         returns = row.get("api_returns") or {}
         count = returns.get("count")
-        if isinstance(count, int) and count > 0:
+        if count is None:
+            continue
+        if not is_nonnegative_int(count):
+            raise ValueError("missing or unparsable observer doc: api_returns.count")
+        if count > 0:
             joined.add(row.get("caller"))
     suppressed = doc.get("gaps_suppressed", 0)
     if not is_nonnegative_int(suppressed):

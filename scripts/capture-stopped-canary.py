@@ -366,6 +366,9 @@ def validate_config(config):
         else:
             extension = 'bin' if item['type'] == 29 else 'json'
             destinations.append(config.out_dir / f'mapdump_{name}_{config.lane}.{extension}')
+    if config.workload_origin == 'owned':
+        for name in MEMBER_STOP_MAP_SHAPES:
+            destinations.append(config.out_dir / f'mapdump_{name}_{config.lane}.json')
     require(not any(os.path.lexists(path) for path in destinations), 'existing acquisition destination')
     return config
 
@@ -828,6 +831,25 @@ def partition_member_stop_maps(rows, origin):
     return rest, member_stop
 
 
+def normalize_member_stop_maps(member_stop):
+    """Normalize partitioned hook rows for acquisition, in table order.
+
+    The partition returns raw bpftool rows; dumps, receipts and the
+    manifest need the strict normalized shape with the type-routed
+    oracle (dumps for the four readable maps, the kernel's own
+    per-key refusal for MS_CGROUP, which has no userspace lookup).
+    Empty in, empty out: external lanes and refused hook starts
+    carry no hook maps.
+    """
+    normalized = []
+    for row in member_stop:
+        map_id = row.get('id') if isinstance(row, dict) else None
+        require(type(map_id) is int and map_id > 0,
+                'member-stop map row is not an identified map')
+        normalized.append(dumper.normalize_map_metadata(row, map_id))
+    return normalized
+
+
 def live_expected_maps(variant):
     """Exact frozen map inventory for one live object variant.
 
@@ -1269,6 +1291,15 @@ class Coordinator:
             source.pin(maps, deadline)
         else:
             require(maps == inventory, 'map inventory changed after readiness')
+        # The five hook maps are auxiliary, never capture state, but
+        # they are still observer-owned kernel memory: pin, dump and
+        # scan them with the capture maps (empty on external lanes
+        # and refused hook starts). The partition already pinned
+        # their fixed small shapes; the manifest names them below, so
+        # the final scan reads every dumped file with no exclusions.
+        hook_maps = normalize_member_stop_maps(member_stop)
+        source.pin(hook_maps, deadline)
+        all_maps = [*maps, *hook_maps]
         source.open_rings(maps, deadline)
         positions = source.positions()
         self.check('rings-retained', deadline)
@@ -1276,12 +1307,12 @@ class Coordinator:
         self.check('stage-created', deadline)
         ordinary, values = {}, {}
         ncpu = len(source.cpus)
-        dump_budget = dumper.map_dump_budget(maps, ncpu)
+        dump_budget = dumper.map_dump_budget(all_maps, ncpu)
         # The aggregate covers geometry-sized dumps and rings plus slack
         # for receipts and metadata.
-        self.files.budget = dumper.acquisition_budget(maps, ncpu)
+        self.files.budget = dumper.acquisition_budget(all_maps, ncpu)
         mapped = 0
-        for item in maps:
+        for item in all_maps:
             if item['oracle'] == 'dump':
                 self.check(f'dump-{item["name"]}', deadline)
                 bound = min(dump_budget - mapped,
@@ -1376,7 +1407,7 @@ class Coordinator:
         receipt = {'contract': dumper.STOPPED_SNAPSHOT_CONTRACT, 'acquisition_id': acquisition,
                    'phase': 'stopped', 'lane': receipt_lane, 'small_state': False,
                    'expected': expected, 'before': before, 'after': after, 'surfaces': []}
-        for item in maps:
+        for item in all_maps:
             raw = values[item['name']]
             row = {'id': item['id'], 'acquisition_id': acquisition, 'phase': 'stopped',
                    'size': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
@@ -1396,7 +1427,7 @@ class Coordinator:
             receipt['surfaces'].append(row)
         self.receipt_name = f'mapdump_snapshot_{cfg.lane}.json'
         self.files.write(self.files.stage / self.receipt_name, encoded(receipt))
-        self.maps, self.acquisition = maps, acquisition
+        self.maps, self.acquisition = all_maps, acquisition
         staged = self.manifest(self.files.stage)
         self.check('staged-replay', deadline)
         evidence.assert_stopped_snapshot(staged, self.files.stage / cfg.lane)

@@ -7669,7 +7669,10 @@ fn cursor_file_key_for(
 /// Units one closing generation probe can need: on the fallback pin the
 /// `/proc/<pid>/stat` open, its close, a record read and the end-of-file
 /// read, then a pid probe after a failed read (a pidfd poll needs one).
-const CLOSING_GENERATION_UNITS: u64 = 5;
+/// Shared worst case for any fallback-pin liveness proof charged whole
+/// up front (the closing bracket reserves it; the skipped-arm stamp
+/// spends it).
+pub(crate) const CLOSING_GENERATION_UNITS: u64 = 5;
 
 /// The closing bracket's generation check, bought before the scan's own
 /// work: [`CLOSING_GENERATION_UNITS`] admitted units reserved when the

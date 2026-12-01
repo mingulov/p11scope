@@ -4575,12 +4575,13 @@ fn open_tick_attempted_arm_keeps_its_gap_without_a_mark() {
     holder.close();
 }
 
-/// Tick stride deferral mirrors H-1: with the stride forced to one on
-/// a closed tick, two of three admitted views defer past export attach
-/// with refreshes queued and no marks, so nothing files; the next open
-/// tick arms and attaches all three with no gap.
+/// Tick budget deferral mirrors H-1: with the stamp drained on a
+/// closed tick, all three admitted views defer past export attach
+/// with refreshes queued and no marks, so nothing files; the next
+/// open tick arms and attaches all three with no gap. Refresh itself
+/// succeeds (modules intact), so the export skip is load-bearing.
 #[test]
-fn closed_tick_stride_deferral_resumes_without_loss() {
+fn closed_tick_budget_deferral_resumes_without_loss() {
     let mut engine = Engine::empty();
     let dir = tempfile::tempdir().expect("a scope directory");
     engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
@@ -4628,8 +4629,9 @@ fn closed_tick_stride_deferral_resumes_without_loss() {
             .expect("a queued refresh")
             .deferred_rearm = None;
     }
-    // Closed tick with the stride forced to one: exactly one view stamps.
-    engine.stamp_stride_for_test = Some(1);
+    // Closed tick with the stamp drained: refresh succeeds but every
+    // candidate defers whole.
+    engine.stamp_drain_for_test = u64::MAX;
     let mut collect: Box<DiscoveryCollector<'_>> = Box::new(Engine::collect_discovery_records);
     let mut tick_now = crate::attach::monotonic_ns;
     engine
@@ -4652,7 +4654,23 @@ fn closed_tick_stride_deferral_resumes_without_loss() {
                 .is_some_and(|request| request.deferred_rearm.is_some())
         })
         .count();
-    assert_eq!(marked, 1, "exactly one view stamps under the forced stride");
+    assert_eq!(marked, 0, "nothing stamps past a drained stamp");
+    assert_eq!(
+        engine.last_stamp_deferred.len(),
+        3,
+        "all three defer whole, non-vacuously"
+    );
+    for pid in &pids {
+        assert!(
+            engine.views.iter().any(|view| {
+                view.pid() == *pid
+                    && engine.modules.iter().any(|module| {
+                        module.scanned.view == view.id() && !module.scanned.exports.is_empty()
+                    })
+            }),
+            "refresh kept export modules intact, so the skip is load-bearing"
+        );
+    }
     for pid in &pids {
         assert!(
             engine.refresh_queue.get(pid).is_some(),
@@ -4669,7 +4687,11 @@ fn closed_tick_stride_deferral_resumes_without_loss() {
         engine.counters.object_skips
     );
     // The next open tick arms and attaches all three with no gap.
-    engine.stamp_stride_for_test = None;
+    engine.stamp_drain_for_test = 0;
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "the drained stamp tripped the shared stop"
+    );
     refresh_inventory_with(&mut engine, &mut session);
     for pid in &pids {
         let view = engine
@@ -4681,6 +4703,139 @@ fn closed_tick_stride_deferral_resumes_without_loss() {
         assert!(
             !engine.loader_registry.ids_for_view(view).is_empty(),
             "the open tick armed every view"
+        );
+    }
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"),
+        "the re-arm attached with no gap: {:?}",
+        engine.counters.object_skips
+    );
+    for holder in holders {
+        holder.close();
+    }
+}
+
+/// Closed-tick getter deferral: views the closed pass deferred whole
+/// with owed debts keep them through the post-export payment, which
+/// sees the fresh deferral; the next open tick arms every view and
+/// pays with no gap. (Routing only — no manifests here, so no getter
+/// attach could file; the no-filing half lives with the manifest
+/// twin.)
+#[test]
+fn closed_tick_defers_owed_getter_debts_until_rearm() {
+    let mut engine = Engine::empty();
+    let dir = tempfile::tempdir().expect("a scope directory");
+    engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    engine.max_scan_pids = 1024;
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    let mut session = ScriptedSession::with_records([], 0);
+    let holders = [
+        b1_softhsm_holder(),
+        b1_softhsm_holder(),
+        b1_softhsm_holder(),
+    ];
+    let listing: String = holders
+        .iter()
+        .map(|holder| format!("{}\n", holder.pid()))
+        .collect();
+    std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
+    engine.skip_tick_arm_for_test = true;
+    let pids: Vec<u32> = holders.iter().map(|holder| holder.pid()).collect();
+    // Admit with retries: the first scans can race holder startup, and
+    // every holder must own provider exports before the closed tick.
+    for _ in 0..6 {
+        for pid in &pids {
+            engine.request_refresh(*pid, crate::attach::monotonic_ns());
+        }
+        refresh_inventory_with(&mut engine, &mut session);
+        let settled = pids.iter().all(|pid| {
+            engine.views.iter().any(|view| {
+                view.pid() == *pid
+                    && engine.modules.iter().any(|module| {
+                        module.scanned.view == view.id() && !module.scanned.exports.is_empty()
+                    })
+            })
+        });
+        if settled {
+            break;
+        }
+    }
+    engine.skip_tick_arm_for_test = false;
+    assert_eq!(engine.views.len(), 3, "premise: all three admitted");
+    for pid in &pids {
+        engine
+            .refresh_queue
+            .get_mut(pid)
+            .expect("a queued refresh")
+            .deferred_rearm = None;
+    }
+    // Owe every view its getter debt, as loader record scans would.
+    let views: Vec<ProcessViewId> = engine.views.iter().map(|view| view.id()).collect();
+    for view in &views {
+        engine.getter_pass_owed.insert(*view);
+    }
+    // Closed tick with the stamp drained: refresh succeeds, every
+    // candidate defers whole, and every debt waits through the
+    // post-export payment.
+    engine.stamp_drain_for_test = u64::MAX;
+    let mut collect: Box<DiscoveryCollector<'_>> = Box::new(Engine::collect_discovery_records);
+    let mut tick_now = crate::attach::monotonic_ns;
+    engine
+        .refresh_inventory(
+            &mut session,
+            &mut false,
+            &mut Vec::new(),
+            &mut PendingViewRetirements::new(),
+            &mut *collect,
+            &mut PauseClosure::new(false),
+            &mut tick_now,
+        )
+        .expect("the closed tick runs");
+    assert_eq!(
+        engine.last_stamp_deferred.len(),
+        3,
+        "all three defer whole, non-vacuously"
+    );
+    for view in &views {
+        assert!(
+            engine.getter_pass_owed.contains(view),
+            "the post-export payment keeps deferred debts"
+        );
+    }
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"),
+        "deferral files nothing: {:?}",
+        engine.counters.object_skips
+    );
+    // The next open tick arms and pays all three with no gap.
+    engine.stamp_drain_for_test = 0;
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "the drained stamp tripped the shared stop"
+    );
+    refresh_inventory_with(&mut engine, &mut session);
+    for pid in &pids {
+        let view = engine
+            .views
+            .iter()
+            .find(|view| view.pid() == *pid)
+            .map(|view| view.id())
+            .expect("the view survives");
+        assert!(
+            !engine.loader_registry.ids_for_view(view).is_empty(),
+            "the open tick armed every view"
+        );
+        assert!(
+            !engine.getter_pass_owed.contains(&view),
+            "the debt paid after the arm"
         );
     }
     assert!(

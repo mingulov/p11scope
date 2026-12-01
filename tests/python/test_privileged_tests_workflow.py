@@ -1263,7 +1263,8 @@ write_dynamic_selection
         self.assertIn("P11SCOPE_SMALL_", job)
         # The permanent cell runs the committed lane script against those
         # musl bytes and judges every row with the shared checker: exact
-        # counts on the host and in the second container, then both
+        # counts on the host, in the second container and under the
+        # five-cap recipe, the /var/tmp recovery leg, then both
         # refusals. No smoke, no expected failures.
         self.assertIn("scripts/matrix/verify-container-image.sh", job)
         self.assertIn("--observer-bin", job)
@@ -1272,8 +1273,8 @@ write_dynamic_selection
         # the judge step must run it through the interpreter, as the other
         # lanes do, or the step dies with Permission denied on a green cell.
         self.assertIn("python3 -I scripts/ci/check-cell-results.py", job)
-        for cell in ("host-exact", "container-exact",
-                     "refusal-pidns", "refusal-cap"):
+        for cell in ("host-exact", "container-exact", "five-cap-exact",
+                     "recovery-var-tmp", "refusal-pidns", "refusal-cap"):
             with self.subTest(cell=cell):
                 self.assertIn(f"--require {cell}", job)
         self.assertNotIn("--expected-failure", job)

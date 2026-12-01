@@ -825,24 +825,16 @@ class MatrixContract(unittest.TestCase):
         "scripts/qualify-release-matrix.sh": {"stage", "checkout", "self-test"},
     }
     # Text that names a file without reading it from the stage: an
-    # unscheduled cell's reason, a workflow-token match, a read from
-    # the validated checkout (--root) the checker qualifies, or a
-    # contract-suite probe that copies a checker's bytes from the
-    # checkout without loading it. Never a stage input. The checker
-    # rows each have an OUTSIDE_STAGE row whose staleness guard fails
-    # if the reference goes away; the suite row below cannot (an
-    # unstaged owner is never walked there), and needs none: a
-    # surplus PROSE row exempts an edge that no longer exists, which
-    # changes no closure.
+    # unscheduled cell's reason, a workflow-token match, or a read from
+    # the validated checkout (--root) the checker qualifies. Never a
+    # stage input; every pair here has an OUTSIDE_STAGE row whose
+    # staleness guard fails if the reference goes away.
     PROSE = {
         ("scripts/check-known-failing.py", "scripts/cargo.sh"),
         ("scripts/check-known-failing.py", "scripts/typed-python-suite.py"),
         ("scripts/check-known-failing.py", "scripts/run-python-suites.py"),
         ("scripts/check-known-failing.py", "scripts/ci/check-cell-results.py"),
         ("scripts/check-known-failing.py", "scripts/ci/run-cell-script.sh"),
-        # The refuse-to-run probe and the closure-scan positive control
-        # name qualify's path; the staged self-test never loads it.
-        ("tests/python/test_release_matrix_contract.py", "scripts/qualify-e16-surfaces.py"),
     }
 
     def closure(self, owner, self_test=False):

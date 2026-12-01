@@ -116,7 +116,17 @@ _MATRIX_SELF_TEST = (
     "scripts/ci/check-cell-results.py", "scripts/ci/run-cell-script.sh",
     "scripts/check-live-discovery-evidence.py", "scripts/check-live-discovery-object.py",
     "scripts/verify-live-discovery-preflight.sh", "tests/fixtures/live-discovery-driver.c",
-    "tests/fixtures/live-discovery-provider.c")
+    "tests/fixtures/live-discovery-provider.c",
+    # Closure reachability via the contract suite's qualify probe, which
+    # reads qualify-e16 for the closure scan and copies it for the
+    # refuse-to-run probe; the walk pulls its whole transitive graph
+    # (receipt helper and e16 fixtures). Checkout-only (this tuple),
+    # never staged.
+    "scripts/qualify-e16-surfaces.py", "scripts/system-scope-receipt.py",
+    "tests/fixtures/e16/e16_direct_exports.c", "tests/fixtures/e16/e16_driver.c",
+    "tests/fixtures/e16/e16_hsm_proxy.c", "tests/fixtures/e16/e16_jit_driver.c",
+    "tests/fixtures/e16/e16_linked_forged.c", "tests/fixtures/e16/e16_static_driver.c",
+    "tests/fixtures/e16/e16_static_provider.c", "tests/fixtures/e16/e16_vendor_only.c")
 
 # runner -> mode -> (where the mode runs, its inputs). A `stage` mode runs
 # from the checkout-free release stage; a `checkout` mode only from a

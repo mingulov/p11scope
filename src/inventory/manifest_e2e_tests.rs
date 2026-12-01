@@ -186,6 +186,7 @@ impl E2eWorkload {
         iters: u32,
         delay_ms: u64,
         sleep_us: u64,
+        late: bool,
         lifetime: E2eLifetime,
     ) -> Result<E2eProcess> {
         use std::os::unix::fs::OpenOptionsExt as _;
@@ -210,12 +211,14 @@ impl E2eWorkload {
             &iters.to_string(),
             "--gate",
             gate.to_str().context("gate path")?,
-            "--late",
             "--delay-ms",
             &delay_ms.to_string(),
             "--sleep-us",
             &sleep_us.to_string(),
         ]);
+        if late {
+            command.arg("--late");
+        }
         if matches!(lifetime, E2eLifetime::HoldAfterWork) {
             command.arg("--hold");
         }
@@ -498,6 +501,7 @@ fn headline_workload_holds_after_done_without_adding_calls() -> Result<()> {
         2,
         0,
         0,
+        true,
         E2eLifetime::HoldAfterWork,
     )?;
     held.wait_for("READY ", Duration::from_secs(30))?;
@@ -516,6 +520,7 @@ fn headline_workload_holds_after_done_without_adding_calls() -> Result<()> {
         2,
         0,
         0,
+        true,
         E2eLifetime::ExitAfterWork,
     )?;
     control.wait_for("READY ", Duration::from_secs(30))?;
@@ -594,6 +599,7 @@ fn headline_workload_reports_early_exit_status_and_private_diagnostics() -> Resu
         2,
         0,
         0,
+        true,
         E2eLifetime::HoldAfterWork,
     )?;
     target.wait_for("READY ", Duration::from_secs(30))?;
@@ -743,6 +749,7 @@ fn man1_e2e_inner(workload: &E2eWorkload, module: &str, observer: &Path) -> Resu
         100_000,
         2_000,
         0,
+        true,
         E2eLifetime::HoldAfterWork,
     )?;
     // READY prints before the gate wait: the workload is up and its
@@ -1807,6 +1814,11 @@ fn scale4097_inner(
     let mut scale_evidence = ScaleFailureEvidence::arm(&out, &observer_out);
     // Paced, window-spanning ledger work (see SCALE_LEDGER_*): calls stay
     // in flight whenever the binding forms, at a drain-sustainable rate.
+    // Early dlopen (not --late): the mapping must be pass-0-visible so
+    // pass 1 resumes it first; a --late mapping arrives as pass-1-new
+    // and starves behind churn. Attach-before-main still holds (main
+    // starts post-gate either way) and setup calls are unobserved in
+    // both shapes.
     let mut target = workload.spawn(
         &ledger_out,
         module,
@@ -1814,6 +1826,7 @@ fn scale4097_inner(
         SCALE_LEDGER_ITERS,
         SCALE_LEDGER_DELAY_MS,
         SCALE_LEDGER_SLEEP_US,
+        false,
         E2eLifetime::ExitAfterWork,
     )?;
     target.wait_for("READY ", Duration::from_secs(30))?;

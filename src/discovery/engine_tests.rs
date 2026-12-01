@@ -101477,158 +101477,6 @@ fn export_attach_with_two_attached_contexts_still_files_the_gap() {
     );
 }
 
-/// Startup race twin: a newcomer admitted during arming (after the
-/// arm loop passed it — a fork-after-attach child landing while the
-/// "capturing" gates are already released) retries its initial export
-/// attach instead of filing a stale no-context gap for an arm that
-/// never ran. The queued refresh re-drives it on the first live tick.
-#[test]
-fn initial_exports_for_newcomer_admitted_during_arming_retries_without_a_stale_gap() {
-    let (parent, mut engine, _modules) = engine_with_one_accepted_provider();
-    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
-    wait_sleep_child_settled(child.pid());
-    let child_view = ProcessViewId(4);
-    engine.next_view_id = 5;
-    engine
-        .views
-        .push(ProcessView::open(child_view, child.pid()).unwrap());
-    let mut child_module = engine.modules[0].clone();
-    child_module.scanned.view = child_view;
-    child_module.scanned.exports = vec!["C_GetFunctionList".into()];
-    engine.modules.push(child_module);
-    // The accepted view carries no exports (a getter-only subject): its
-    // attach early-returns, so the stamp owes it neither mark nor refresh.
-    for module in engine
-        .modules
-        .iter_mut()
-        .filter(|module| module.scanned.view != child_view)
-    {
-        module.scanned.exports.clear();
-    }
-    assert!(engine.loader_registry.ids_for_view(child_view).is_empty());
-    let mut session = ScriptedSession::default();
-    let mut pending_views = PendingViewRetirements::new();
-    let mut closure = PauseClosure::new(true);
-    engine.attach_initial_exports(&mut session, &mut true, &mut pending_views, &mut closure);
-    assert!(
-        !engine
-            .counters
-            .object_skips
-            .iter()
-            .any(|skip| skip.subject == "live export hook"),
-        "no stale export gap for the unarmed newcomer: {:?}",
-        engine.counters.object_skips
-    );
-    assert!(
-        engine
-            .refresh_queue
-            .get(&child.pid())
-            .is_some_and(|request| request.deferred_rearm == Some(child_view)),
-        "the skipped startup arm owes its typed mark"
-    );
-    assert!(
-        engine.refresh_queue.get(&parent.pid()).is_none(),
-        "an export-less view queues no refresh: {:?}",
-        engine.refresh_queue.get(&parent.pid())
-    );
-    parent.close();
-    child.close();
-}
-
-/// Fail-closed twin under closed additions: two attached contexts are
-/// ambiguous even when the tick skipped its arms — the count wins, the
-/// gap still files. Closed additions alone never retries; only the
-/// typed mark on an empty registry does.
-#[test]
-fn export_attach_with_two_attached_contexts_under_closed_additions_still_files_the_gap() {
-    use p11scope_manifest::elf::SymbolFact;
-
-    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
-    for hook in [0x2100u64, 0x2200u64] {
-        let spec = LoaderContextSpec {
-            view,
-            loader: PinnedObjectId(9),
-            mapping: Some(MapEntry {
-                start: 0x4000,
-                end: 0x5000,
-                file_offset: 0x2000,
-                permissions: *b"r-xp",
-                device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
-                inode: 7,
-                raw_path: Some(b"/lib/ld.so".to_vec()),
-            }),
-            hook: SymbolFact {
-                virtual_address: hook,
-                file_offset: hook,
-            },
-            state_address: None,
-        };
-        let prepared = engine.loader_registry.preflight(spec).unwrap();
-        let context = engine.loader_registry.prepare(prepared).unwrap();
-        engine.loader_registry.mark_attached(context).unwrap();
-    }
-    assert_eq!(engine.loader_registry.ids_for_view(view).len(), 2);
-    let outcome =
-        engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut false);
-    child.close();
-    assert_eq!(outcome, (false, false, false, false));
-    assert!(
-        engine.counters.object_skips.iter().any(|skip| {
-            skip.subject == "live export hook"
-                && skip.reason == "a refreshed provider had no unique attached loader context"
-        }),
-        "{:?}",
-        engine.counters.object_skips
-    );
-}
-
-/// Fail-closed twin under closed additions: a prepared-but-unattached
-/// registry is not an empty one, so the gap still files even when the
-/// tick skipped its arms.
-#[test]
-fn export_attach_with_unattached_contexts_under_closed_additions_still_files_the_gap() {
-    use p11scope_manifest::elf::SymbolFact;
-
-    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let view = engine.views[0].id();
-    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
-    let spec = LoaderContextSpec {
-        view,
-        loader: PinnedObjectId(9),
-        mapping: Some(MapEntry {
-            start: 0x4000,
-            end: 0x5000,
-            file_offset: 0x2000,
-            permissions: *b"r-xp",
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
-            inode: 7,
-            raw_path: Some(b"/lib/ld.so".to_vec()),
-        }),
-        hook: SymbolFact {
-            virtual_address: 0x2100,
-            file_offset: 0x2100,
-        },
-        state_address: None,
-    };
-    let prepared = engine.loader_registry.preflight(spec).unwrap();
-    let _context = engine.loader_registry.prepare(prepared).unwrap();
-    assert_eq!(engine.loader_registry.ids_for_view(view).len(), 1);
-    let outcome =
-        engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut false);
-    child.close();
-    assert_eq!(outcome, (false, false, false, false));
-    assert!(
-        engine.counters.object_skips.iter().any(|skip| {
-            skip.subject == "live export hook"
-                && skip.reason == "a refreshed provider had no unique attached loader context"
-        }),
-        "{:?}",
-        engine.counters.object_skips
-    );
-}
-
 /// NoneNoContext with a non-empty registry: prepared-but-unattached contexts
 /// are not a deferred re-arm, so even a marked queued refresh files.
 #[test]
@@ -105969,7 +105817,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     // instead of passing green-to-green. Update deliberately with each
     // conversion (bare→guarded moves one unit from the exemption list
     // to the guarded count).
-    assert_eq!(guarded_total, 213, "guarded constructor occurrences");
+    assert_eq!(guarded_total, 214, "guarded constructor occurrences");
     assert_eq!(other, 53, "Other (allowlisted literal) occurrences");
     assert_eq!(waited, 4, "inline-waited occurrences");
     assert_eq!(
@@ -124009,5 +123857,157 @@ fn pin_omission_with_touched_file_keeps_skip() {
     assert!(
         engine.settled_pin_omission_notes().is_empty(),
         "no note without proof"
+    );
+}
+
+/// Startup race twin: a newcomer admitted during arming (after the
+/// arm loop passed it — a fork-after-attach child landing while the
+/// "capturing" gates are already released) retries its initial export
+/// attach instead of filing a stale no-context gap for an arm that
+/// never ran. The queued refresh re-drives it on the first live tick.
+#[test]
+fn initial_exports_for_newcomer_admitted_during_arming_retries_without_a_stale_gap() {
+    let (parent, mut engine, _modules) = engine_with_one_accepted_provider();
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    wait_sleep_child_settled(child.pid());
+    let child_view = ProcessViewId(4);
+    engine.next_view_id = 5;
+    engine
+        .views
+        .push(ProcessView::open(child_view, child.pid()).unwrap());
+    let mut child_module = engine.modules[0].clone();
+    child_module.scanned.view = child_view;
+    child_module.scanned.exports = vec!["C_GetFunctionList".into()];
+    engine.modules.push(child_module);
+    // The accepted view carries no exports (a getter-only subject): its
+    // attach early-returns, so the stamp owes it neither mark nor refresh.
+    for module in engine
+        .modules
+        .iter_mut()
+        .filter(|module| module.scanned.view != child_view)
+    {
+        module.scanned.exports.clear();
+    }
+    assert!(engine.loader_registry.ids_for_view(child_view).is_empty());
+    let mut session = ScriptedSession::default();
+    let mut pending_views = PendingViewRetirements::new();
+    let mut closure = PauseClosure::new(true);
+    engine.attach_initial_exports(&mut session, &mut true, &mut pending_views, &mut closure);
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"),
+        "no stale export gap for the unarmed newcomer: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine
+            .refresh_queue
+            .get(&child.pid())
+            .is_some_and(|request| request.deferred_rearm == Some(child_view)),
+        "the skipped startup arm owes its typed mark"
+    );
+    assert!(
+        engine.refresh_queue.get(&parent.pid()).is_none(),
+        "an export-less view queues no refresh: {:?}",
+        engine.refresh_queue.get(&parent.pid())
+    );
+    parent.close();
+    child.close();
+}
+
+/// Fail-closed twin under closed additions: two attached contexts are
+/// ambiguous even when the tick skipped its arms — the count wins, the
+/// gap still files. Closed additions alone never retries; only the
+/// typed mark on an empty registry does.
+#[test]
+fn export_attach_with_two_attached_contexts_under_closed_additions_still_files_the_gap() {
+    use p11scope_manifest::elf::SymbolFact;
+
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    for hook in [0x2100u64, 0x2200u64] {
+        let spec = LoaderContextSpec {
+            view,
+            loader: PinnedObjectId(9),
+            mapping: Some(MapEntry {
+                start: 0x4000,
+                end: 0x5000,
+                file_offset: 0x2000,
+                permissions: *b"r-xp",
+                device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+                inode: 7,
+                raw_path: Some(b"/lib/ld.so".to_vec()),
+            }),
+            hook: SymbolFact {
+                virtual_address: hook,
+                file_offset: hook,
+            },
+            state_address: None,
+        };
+        let prepared = engine.loader_registry.preflight(spec).unwrap();
+        let context = engine.loader_registry.prepare(prepared).unwrap();
+        engine.loader_registry.mark_attached(context).unwrap();
+    }
+    assert_eq!(engine.loader_registry.ids_for_view(view).len(), 2);
+    let outcome =
+        engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut false);
+    child.close();
+    assert_eq!(outcome, (false, false, false, false));
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"
+        }),
+        "{:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// Fail-closed twin under closed additions: a prepared-but-unattached
+/// registry is not an empty one, so the gap still files even when the
+/// tick skipped its arms.
+#[test]
+fn export_attach_with_unattached_contexts_under_closed_additions_still_files_the_gap() {
+    use p11scope_manifest::elf::SymbolFact;
+
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let spec = LoaderContextSpec {
+        view,
+        loader: PinnedObjectId(9),
+        mapping: Some(MapEntry {
+            start: 0x4000,
+            end: 0x5000,
+            file_offset: 0x2000,
+            permissions: *b"r-xp",
+            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            inode: 7,
+            raw_path: Some(b"/lib/ld.so".to_vec()),
+        }),
+        hook: SymbolFact {
+            virtual_address: 0x2100,
+            file_offset: 0x2100,
+        },
+        state_address: None,
+    };
+    let prepared = engine.loader_registry.preflight(spec).unwrap();
+    let _context = engine.loader_registry.prepare(prepared).unwrap();
+    assert_eq!(engine.loader_registry.ids_for_view(view).len(), 1);
+    let outcome =
+        engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut false);
+    child.close();
+    assert_eq!(outcome, (false, false, false, false));
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"
+        }),
+        "{:?}",
+        engine.counters.object_skips
     );
 }

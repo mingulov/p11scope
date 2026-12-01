@@ -30740,11 +30740,12 @@ impl Engine {
     /// views whose scanned exports the attach would hook through a loader
     /// context, with an empty loader registry: gated (provider-free)
     /// views and export-less views (their attach early-returns) queue no
-    /// refresh, ambiguous or prepared-but-unattached registries keep
-    /// their fail-closed filing, and dead views keep today's filing
-    /// (their exit accounting owns them). Like the `Deferred` arm
-    /// outcome, a refused queue stamps nothing, so no retry is owed it
-    /// cannot re-drive.
+    /// refresh, exec-protocol entries keep their exact queued state (their
+    /// handshake drives the re-arm), ambiguous or prepared-but-unattached
+    /// registries keep their fail-closed filing, and dead views keep
+    /// today's filing (their exit accounting owns them). Like the
+    /// `Deferred` arm outcome, a refused queue stamps nothing, so no
+    /// retry is owed it cannot re-drive.
     fn stamp_skipped_arm_marks(
         &mut self,
         tick_arm_order: &[usize],
@@ -30769,6 +30770,17 @@ impl Engine {
                 .modules
                 .iter()
                 .any(|module| module.scanned.view == view_id && !module.scanned.exports.is_empty())
+            {
+                continue;
+            }
+            // An exec-protocol entry drives its own re-arm (binding, owner
+            // and serial are pinned for the handshake): a loader mark here
+            // would perturb its exact queued state, so the protocol keeps
+            // the view and the attach files as before.
+            if self
+                .refresh_queue
+                .get(&pid)
+                .is_some_and(|request| request.exec_binding.is_some())
             {
                 continue;
             }

@@ -8863,6 +8863,41 @@ fn k1_witness_adapter_keeps_the_kernel_run_pidfd() {
     );
 }
 
+/// Label twin: every category round-trips through `parse_label`, and
+/// only `{label}: {detail}` shapes parse — the coordinator's deferral
+/// match never fires on foreign text or a bare label.
+#[test]
+fn attribution_loss_labels_round_trip_through_parse() {
+    for loss in AttributionLoss::ALL {
+        assert_eq!(
+            AttributionLoss::parse_label(&format!("{}: some detail", loss.label())),
+            Some(loss),
+            "label {} round-trips",
+            loss.label()
+        );
+    }
+    assert_eq!(
+        AttributionLoss::parse_label("budget:the pass collection budget stopped"),
+        Some(AttributionLoss::Budget),
+        "the detail needs no space"
+    );
+    for reason in [
+        "",
+        "budget",
+        "budget ",
+        " budget: the pass collection budget stopped",
+        "BUDGET: shouted",
+        "unknown: nothing filed this",
+        "maps 1 shared object no deep scan examined this pass",
+    ] {
+        assert_eq!(
+            AttributionLoss::parse_label(reason),
+            None,
+            "{reason:?} parses to no loss"
+        );
+    }
+}
+
 #[path = "d4_ext4_cells.rs"]
 mod d4_ext4_cells;
 #[path = "d4_overlay_cells.rs"]

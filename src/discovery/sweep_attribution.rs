@@ -141,6 +141,15 @@ impl AttributionLoss {
             Self::OverlayKernelUnavailable => "overlay_kernel_unavailable",
         }
     }
+
+    /// The inverse of [`Self::label`]: parses a member-loss reason's
+    /// category prefix (`"{label}: {detail}"`, as `assemble` formats
+    /// per-pid losses). The detail is unrestricted; `None` for any
+    /// other shape — never a loss the sweep filed.
+    pub(crate) fn parse_label(reason: &str) -> Option<AttributionLoss> {
+        let (label, _) = reason.split_once(':')?;
+        Self::ALL.into_iter().find(|loss| loss.label() == label)
+    }
 }
 
 /// How one provider-candidate key of an unselected process classifies.

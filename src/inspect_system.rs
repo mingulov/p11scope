@@ -2808,9 +2808,10 @@ pub(crate) fn is_budget_only_attribution_summary_parts(
         return false;
     };
     !counts.is_empty()
-        && counts
-            .split(", ")
-            .all(|part| part.split_once(' ').is_some_and(|(_, label)| label == "budget"))
+        && counts.split(", ").all(|part| {
+            part.split_once(' ')
+                .is_some_and(|(_, label)| label == "budget")
+        })
 }
 
 /// The sweep-refusal gap reason for an object sweep matching cannot use:

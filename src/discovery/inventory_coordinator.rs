@@ -22270,7 +22270,10 @@ pub(crate) mod tests {
         first.processes[0].status = crate::inspect_system::MemberStatus::NotSelected {
             loss: Some(loss.into()),
         };
-        assert!(first.skipped.is_empty(), "no sweep gap (the deferral shape)");
+        assert!(
+            first.skipped.is_empty(),
+            "no sweep gap (the deferral shape)"
+        );
         coordinator.project_catalog(&first, &verdicts, 60);
         coordinator.registry.publish();
         let row = coordinator
@@ -22562,7 +22565,12 @@ pub(crate) mod tests {
             .zip(coordinator.registry.gap_classes())
             .filter(|(gap, _)| gap.pid == Some(pid) && gap.subject == "maps attribution")
             .collect();
-        assert_eq!(rows.len(), 1, "one per-pid row: {:?}", coordinator.registry.gaps());
+        assert_eq!(
+            rows.len(),
+            1,
+            "one per-pid row: {:?}",
+            coordinator.registry.gaps()
+        );
         assert_eq!(
             *rows[0].1,
             crate::discovery::caller_registry::GapClass::Loss,
@@ -22622,8 +22630,10 @@ pub(crate) mod tests {
             coordinator.registry.gaps()
         );
         assert!(
-            rows.iter()
-                .all(|(_, class)| matches!(class, crate::discovery::caller_registry::GapClass::Loss)),
+            rows.iter().all(|(_, class)| matches!(
+                class,
+                crate::discovery::caller_registry::GapClass::Loss
+            )),
             "a different loss proves nothing: {:?}",
             coordinator.registry.gap_classes()
         );

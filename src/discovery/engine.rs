@@ -3708,8 +3708,11 @@ impl CaptureFacts {
         // One module map and one skips grouping per sweep: windows borrow
         // their module's row and skip set instead of scanning the plan
         // and cloning every skip per window.
-        let modules_by_id: BTreeMap<plan::ModuleId, &plan::ModuleSummary> =
-            plan.modules.iter().map(|module| (module.id, module)).collect();
+        let modules_by_id: BTreeMap<plan::ModuleId, &plan::ModuleSummary> = plan
+            .modules
+            .iter()
+            .map(|module| (module.id, module))
+            .collect();
         // Direct field read (not `visible_history()`): disjoint from the
         // windows below, so both borrows coexist.
         let history = self.staged.as_ref().unwrap_or(&self.history);

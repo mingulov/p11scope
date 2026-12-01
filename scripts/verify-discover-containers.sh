@@ -285,6 +285,13 @@ def check_container_pins(script, matrix):
     for use in required_driver_uses:
         if compact_production.count(use) != 1:
             raise ValueError(f"missing or duplicated recorded platform use: {use}")
+    for marker, want in (
+        ("discover_pull_attempt=1", 3),
+        ('while [ "$discover_pull_attempt" -le 3 ]', 3),
+        ("discover pull failed after 3 attempts", 3),
+    ):
+        if production.count(marker) != want:
+            raise ValueError(f"discover pull retry is missing or duplicated: {marker}")
 
 
 script_source = script_path.read_text()
@@ -430,6 +437,15 @@ pin_mutations = (
             "6d199c50733bbd8f001c28042caeae57707725bc7843596a15ea476c300a0cbb",
             "4cd7a3f9ccccbdf1825d14a015a30ac19bf8b959ec3d18aa5da8e6a17ce7ec70",
             1,
+        ),
+        matrix_source,
+    ),
+    (
+        "discover pull without retries",
+        mutate_production(
+            script_source,
+            "discover_pull_attempt=1\nwhile",
+            "discover_pull_attempt=0\nwhile",
         ),
         matrix_source,
     ),
@@ -782,12 +798,47 @@ create_discover_network() {
 # Keep the index pins above as the recorded supply-chain identities. Pull and
 # create use the statically recorded linux/amd64 manifests directly, so the
 # driver does not need a live manifest-resolution operation.
-timeout --signal=TERM --kill-after=5s 300s docker pull -q \
-    "$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"
-timeout --signal=TERM --kill-after=5s 300s docker pull -q \
-    "$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE"
-timeout --signal=TERM --kill-after=5s 300s docker pull -q \
-    "$DISCOVER_MUSL_PLATFORM_IMAGE"
+# Each pull retries twice (three attempts, 5s apart) like the APT retry
+# hardening below: registry reads flake, and a bare pull fails the lane.
+discover_pull_attempt=1
+while [ "$discover_pull_attempt" -le 3 ]; do
+    if timeout --signal=TERM --kill-after=5s 300s docker pull -q \
+        "$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"; then
+        break
+    fi
+    if [ "$discover_pull_attempt" -eq 3 ]; then
+        echo "discover pull failed after 3 attempts: DISCOVER_GLIBC_RUN_PLATFORM_IMAGE" >&2
+        exit 1
+    fi
+    discover_pull_attempt=$((discover_pull_attempt + 1))
+    sleep 5
+done
+discover_pull_attempt=1
+while [ "$discover_pull_attempt" -le 3 ]; do
+    if timeout --signal=TERM --kill-after=5s 300s docker pull -q \
+        "$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE"; then
+        break
+    fi
+    if [ "$discover_pull_attempt" -eq 3 ]; then
+        echo "discover pull failed after 3 attempts: DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE" >&2
+        exit 1
+    fi
+    discover_pull_attempt=$((discover_pull_attempt + 1))
+    sleep 5
+done
+discover_pull_attempt=1
+while [ "$discover_pull_attempt" -le 3 ]; do
+    if timeout --signal=TERM --kill-after=5s 300s docker pull -q \
+        "$DISCOVER_MUSL_PLATFORM_IMAGE"; then
+        break
+    fi
+    if [ "$discover_pull_attempt" -eq 3 ]; then
+        echo "discover pull failed after 3 attempts: DISCOVER_MUSL_PLATFORM_IMAGE" >&2
+        exit 1
+    fi
+    discover_pull_attempt=$((discover_pull_attempt + 1))
+    sleep 5
+done
 
 # Vendored so container builds need no network (sandbox git quirks).
 # The vendor config is rewritten with absolute /src paths because it is

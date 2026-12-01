@@ -192,7 +192,9 @@ def edge_records(document, module_suffix=PROVIDER):
         assert edge["caller"] in pid_of, ("dangling edge caller", edge)
         assert edge["module"] in paths_of, ("dangling edge module", edge)
         if any(p.endswith(module_suffix) for p in paths_of[edge["module"]]):
-            records[(pid_of[edge["caller"]], edge["module"])] = edge
+            key = (pid_of[edge["caller"]], edge["module"])
+            assert key not in records, ("ambiguous provider edge", key, edge)
+            records[key] = edge
     return pid_of, records
 
 
@@ -349,17 +351,36 @@ def assert_late_edge_within_ledger(record, ledger_total):
         assert count >= 1, ("counted with zero entries", count)
 
 
-def gaps_for(document, pid_of, pid, extra_subject=None):
-    """Gaps referencing one PID: direct pid, caller id, or module subject."""
+def gaps_for(document, pid_of, pid, extra_subject=None, extra_device_key=None):
+    """Gaps referencing one PID: direct pid, caller id, or module subject.
+
+    With a module subject, its device-identity subject and the pid's own
+    /proc mem subject match too: a late gap keyed only by module
+    identity is still the late module's gap.
+    """
     found = []
     for gap in document["gaps"]:
         if gap.get("pid") == pid:
             found.append(gap)
         elif gap.get("caller") is not None and pid_of.get(gap["caller"]) == pid:
             found.append(gap)
-        elif extra_subject is not None and gap.get("subject") == extra_subject:
+        elif extra_subject is not None and (
+                gap.get("subject") == extra_subject
+                or gap.get("subject") == f"/proc/{pid}/mem"
+                or (extra_device_key is not None
+                    and _device_subject_key(gap.get("subject")) == extra_device_key)):
             found.append(gap)
     return found
+
+
+def _device_subject_key(subject):
+    """(major, minor, inode) for a device-identity subject, else None."""
+    if not isinstance(subject, str):
+        return None
+    match = DEVICE_SUBJECT_RE.match(subject)
+    if match is None:
+        return None
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
 
 
 def require_initial_observer(document, label):
@@ -702,7 +723,7 @@ def copy_up(pre_kernel, pre_userspace, span_kernel, span_userspace,
             "stale_caller": stale_caller_line(pid_b_pre)}
 
 
-def late_reported(document, pid_o, pid_l, late_module, iters_l,
+def late_reported(document, pid_o, pid_l, late_module, iters_l, iters_o,
                   module_suffix=PROVIDER):
     """N4: O exact and gap-free; L scanned and reported, never silently zero.
 
@@ -718,6 +739,8 @@ def late_reported(document, pid_o, pid_l, late_module, iters_l,
     require_initial_observer(document, "n4")
     assert isinstance(iters_l, int) and iters_l >= 1, \
         ("bad L ledger iterations", iters_l)
+    assert isinstance(iters_o, int) and iters_o >= 1, \
+        ("bad O ledger iterations", iters_o)
     ledger_total = len(LEDGER_FUNCTIONS) * iters_l
     pid_of, edges = inventory_maps(document, module_suffix)
     scanned = set(pid_of.values())
@@ -725,6 +748,12 @@ def late_reported(document, pid_o, pid_l, late_module, iters_l,
     assert pid_l in scanned, ("L never scanned: silently zero", pid_l, sorted(scanned))
     assert pid_o in edges, ("O has no provider edge", pid_o, sorted(edges))
     assert not gaps_for(document, pid_of, pid_o), ("O is not gap-free", pid_o)
+    _o_pid_of, o_records = edge_records(document, module_suffix)
+    o_edges = [o_records[(pid_o, mid)] for mid in edges[pid_o]]
+    assert all(record["entries"]["coverage"]["state"] == "counted"
+               for record in o_edges), ("O edge is not counted", pid_o)
+    assert sum(record["entries"]["count"] for record in o_edges) == \
+        len(LEDGER_FUNCTIONS) * iters_o, ("O edge is not exact", pid_o)
     late_ids = [m["id"] for m in document["modules"] if late_module in m["paths"]]
     assert len(late_ids) == 1, ("no single late module", late_module, late_ids)
     late_id = late_ids[0]
@@ -732,7 +761,7 @@ def late_reported(document, pid_o, pid_l, late_module, iters_l,
     late_device = late_record["identity"]["device"]
     late_key = (late_device["major"], late_device["minor"],
                 late_record["identity"]["inode"])
-    late_gaps = gaps_for(document, pid_of, pid_l, late_module)
+    late_gaps = gaps_for(document, pid_of, pid_l, late_module, late_key)
     for gap in late_gaps:
         assert known_late_subject(gap.get("subject", ""), late_module,
                                   late_key, pid_l), \
@@ -1980,19 +2009,25 @@ def self_test():
                     ("m8", (0, 138, 901), late_module))
 
     def late(edge, gaps, cov="watched_no_use", count=0, since=2000,
-             first_seen=1000, owned=True, iters_l=250):
+             first_seen=1000, owned=True, iters_l=250, iters_o=400,
+             o_count=None, o_cov="counted", dup_edge=False):
         items = []
         if owned:
-            items.append(st_edge(201, "m7", count=6 * 400, cov="counted",
-                                 since=1500, first_seen=1000, lossy=False))
+            items.append(st_edge(201, "m7",
+                                 count=6 * 400 if o_count is None else o_count,
+                                 cov=o_cov, since=1500, first_seen=1000,
+                                 lossy=False))
         if edge:
             items.append(st_edge(202, "m8", count=count, cov=cov, since=since,
                                  first_seen=first_seen))
+            if dup_edge:
+                items.append(st_edge(202, "m8", count=count, cov=cov,
+                                     since=since, first_seen=first_seen))
         return {"document": good_inventory(items, gaps, backend="kernel",
                                            fallback="below_threshold",
                                            modules=late_modules),
                 "pid_o": 201, "pid_l": 202, "late_module": late_module,
-                "iters_l": iters_l}
+                "iters_l": iters_l, "iters_o": iters_o}
 
     assert late_reported(**late(True, []))["late"] == "unwatched-prefix"
     assert late_reported(**late(True, [], cov="counted", count=9))["late"] == \
@@ -2007,19 +2042,21 @@ def self_test():
 
     mutate_late("O missing edge",
                 **late(True, [], owned=False))
-    o_gap = good_inventory([st_edge(201, "m7"), st_edge(202, "m8")],
+    o_gap = good_inventory([st_edge(201, "m7", count=6 * 400, cov="counted",
+                           since=1500, first_seen=1000, lossy=False),
+                      st_edge(202, "m8")],
                            [(late_module, "r", 202), ("x", "y", 201)],
                            backend="kernel", fallback="below_threshold",
                            modules=late_modules)
     mutate_late("O not gap-free",
                 document=o_gap, pid_o=201, pid_l=202, late_module=late_module,
-                iters_l=250)
+                iters_l=250, iters_o=400)
     absent = good_inventory([st_edge(201, "m7")], backend="kernel",
                             fallback="below_threshold", modules=late_modules)
     absent["callers"] = [c for c in absent["callers"] if c["pid"] != 202]
     mutate_late("L absent silently zero",
                 document=absent, pid_o=201, pid_l=202, late_module=late_module,
-                iters_l=250)
+                iters_l=250, iters_o=400)
     mutate_late("L no edge no gap",
                 **late(False, []))
     mutate_late("L edge no gap and no prefix",
@@ -2042,20 +2079,39 @@ def self_test():
         False, [("/proc/202/mem",
                  "module first observed after admission", 202)]))["late"] == \
         "no-edge-with-gap"
-    stripped = good_inventory([st_edge(201, "m7"), st_edge(202, "m8")],
+    assert late_reported(**late(
+        False, [("device 0:138 inode 901",
+                 "module first observed after admission", None)]))["late"] == \
+        "no-edge-with-gap"
+    assert late_reported(**late(
+        False, [("/proc/202/mem",
+                 "module first observed after admission", None)]))["late"] == \
+        "no-edge-with-gap"
+    mutate_late("O edge short of its ledger",
+                **late(True, [(late_module, "r", 202)], o_count=6 * 400 - 1))
+    mutate_late("O edge not counted",
+                **late(True, [(late_module, "r", 202)], o_cov="watched_no_use"))
+    mutate_late("duplicate L late edge",
+                **late(True, [(late_module, "r", 202)], dup_edge=True))
+    stripped = good_inventory([st_edge(201, "m7", count=6 * 400, cov="counted",
+                              since=1500, first_seen=1000, lossy=False),
+                      st_edge(202, "m8")],
                               [(late_module, "r", 202)], backend="kernel",
                               fallback="below_threshold", modules=late_modules)
     stripped["gaps"] = []
     mutate_late("stripped-gap control",
                 document=stripped, pid_o=201, pid_l=202, late_module=late_module,
-                iters_l=250)
+                iters_l=250, iters_o=400)
     mutate_late("nested observer",
-                document=good_inventory([st_edge(201, "m7"), st_edge(202, "m8")],
+                document=good_inventory([st_edge(201, "m7", count=6 * 400, cov="counted",
+                                        since=1500, first_seen=1000, lossy=False),
+                                        st_edge(202, "m8")],
                                         [(late_module, "r", 202)],
                                         observer="nested", backend="kernel",
                                         fallback="below_threshold",
                                         modules=late_modules),
-                pid_o=201, pid_l=202, late_module=late_module, iters_l=250)
+                pid_o=201, pid_l=202, late_module=late_module, iters_l=250,
+                iters_o=400)
     mutate_late("L entries above its ledger",
                 **late(True, [], cov="counted", count=6 * 250 + 1))
     mutate_late("L gap-branch edge above its ledger",
@@ -2098,7 +2154,7 @@ def main(argv):
                "  python3 -I scripts/container-cells-oracle.py late-reported "
                "$WORK/n4.json \\\n"
                "      --pid-o $PID_O --pid-l $PID_L "
-               "--late-module /tmp/private/libsofthsm2.so --iters-l 250",
+               "--late-module /tmp/private/libsofthsm2.so --iters-l 250 --iters-o 400",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--self-test", action="store_true")
     sub = parser.add_subparsers(dest="command")
@@ -2152,6 +2208,7 @@ def main(argv):
     late_parser.add_argument("--pid-l", type=int, required=True)
     late_parser.add_argument("--late-module", required=True)
     late_parser.add_argument("--iters-l", type=int, required=True)
+    late_parser.add_argument("--iters-o", type=int, required=True)
     late_parser.add_argument("--module-suffix", default=PROVIDER)
     options = parser.parse_args(argv)
     if options.self_test:
@@ -2218,7 +2275,7 @@ def main(argv):
             document = json.load(handle)
         result = late_reported(document, options.pid_o, options.pid_l,
                                options.late_module, options.iters_l,
-                               options.module_suffix)
+                               options.iters_o, options.module_suffix)
         print(json.dumps(result, sort_keys=True))
         print(boundary_line(result["boundary"]["unwatched_ns"],
                             result["boundary"]["entries"]),

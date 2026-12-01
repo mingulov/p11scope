@@ -141,10 +141,13 @@ self_test() {
             exit 1
         }
     done
-    # The oracle call bounds L's entries by its ledger. The bracketed
-    # letter keeps this grep from matching its own line.
+    # The oracle call bounds L's entries by its ledger and O's entries
+    # by its own. The bracketed letters keep this grep from matching
+    # its own line.
     grep -q -- '--iters-l "\$ITERS_[L]"' "$0" \
         || { echo "oracle call lost --iters-l" >&2; exit 1; }
+    grep -q -- '--iters-o "\$ITERS_[O]"' "$0" \
+        || { echo "oracle call lost --iters-o" >&2; exit 1; }
     n4_help_self_test
     n4_stub_self_test
     python3 -I "$ORACLE" --self-test
@@ -795,7 +798,7 @@ grep -h '^LEDGER ' "$WORK/logs-o.txt" "$WORK/logs-l.txt" >>"$FACTS"
 say "=== oracle ==="
 if python3 -I "$ORACLE" late-reported "$WORK/n4.json" \
         --pid-o "$PID_O" --pid-l "$PID_L" --late-module "$LATE_MODULE" \
-        --iters-l "$ITERS_L" \
+        --iters-l "$ITERS_L" --iters-o "$ITERS_O" \
         >"$WORK/oracle.json" 2>"$WORK/oracle.err"; then
     cat "$WORK/oracle.json" >>"$SUMMARY_JSONL"
     cat "$WORK/oracle.json" >>"$FACTS"

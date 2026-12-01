@@ -188,6 +188,7 @@ def judge_run_observed(observed, module_path, oracle=None, capture=None):
     joins = set()
     null_rows = 0
     total_rows = 0
+    target_totals = {}
     for function in observed.get("functions", []):
         total_rows += 1
         if not isinstance(function.get("module"), dict):
@@ -198,6 +199,11 @@ def judge_run_observed(observed, module_path, oracle=None, capture=None):
             continue
         calls += int(function.get("calls", 0))
         rows += 1
+        names = [str(name) for name in function.get("names", [])]
+        if not names or names == [UNNAMED]:
+            continue
+        for rv_hex, count in (function.get("rv_counts") or {}).items():
+            target_totals[rv_hex] = target_totals.get(rv_hex, 0) + int(count)
         joins.add(how)
     join_text = "+".join(sorted(joins)) if joins else "none"
     detail = (f"{calls} calls on {rows} rows via {join_text} join "
@@ -205,7 +211,7 @@ def judge_run_observed(observed, module_path, oracle=None, capture=None):
     recall = None
     if oracle is not None and capture is not None:
         mismatches, call_recall, pair_recall, total = _BASE.subset_check(
-            oracle, capture)
+            oracle, capture, target_totals)
         if mismatches is None:
             detail += "; oracle logged 0 calls (no recall denominator)"
         else:
@@ -270,6 +276,9 @@ def target_capture(observed, module_path):
             for rv_hex, count in function.get("rv_counts", {}).items():
                 key = (name, rv_hex)
                 capture[key] = capture.get(key, 0) + int(count)
+        for rv_hex, count in function.get("rv_counts", {}).items():
+            totals = stats.setdefault("target_rv_totals", {})
+            totals[rv_hex] = totals.get(rv_hex, 0) + int(count)
     return capture, stats
 
 
@@ -302,7 +311,7 @@ def judge_default_coverage(observed, module_path, oracle=None):
     recall = None
     if oracle is not None:
         mismatches, call_recall, pair_recall, total = _BASE.subset_check(
-            oracle, capture)
+            oracle, capture, stats.get("target_rv_totals", {}))
         if mismatches is None:
             detail += "; oracle logged 0 calls (no recall denominator)"
         else:

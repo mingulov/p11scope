@@ -94,6 +94,35 @@ def suite_args_source():
 class CompareHelperTests(unittest.TestCase):
     maxDiff = 2000
 
+    def test_aliased_undercount_is_a_budget_mismatch(self):
+        # One shared row (5 calls) cannot satisfy 5 + 5 alias demands:
+        # per-name coverage alone double-credits it.
+        rv = "0x0000000000000000"
+        oracle = {("C_A", rv): 5, ("C_B", rv): 5}
+        capture = {("C_A", rv): 5, ("C_B", rv): 5}
+        mismatches, recall, _, _ = _COMPARE.subset_check(
+            oracle, capture, {rv: 5})
+        self.assertTrue(
+            any(key[0] == "*" for key, _, _ in mismatches), mismatches)
+        self.assertEqual(recall, 0.5)
+
+    def test_sufficient_budget_passes(self):
+        rv = "0x0000000000000000"
+        oracle = {("C_A", rv): 5, ("C_B", rv): 5}
+        capture = {("C_A", rv): 10, ("C_B", rv): 10}
+        mismatches, recall, _, _ = _COMPARE.subset_check(
+            oracle, capture, {rv: 10})
+        self.assertEqual(mismatches, [])
+        self.assertEqual(recall, 1.0)
+
+    def test_row_rv_totals_counts_rows_once(self):
+        rows = [{"names": ["C_A", "C_B"],
+                 "rv_counts": {"0x0": 5, "0x1": 2}},
+                {"names": ["C_C"], "rv_counts": {"0x0": 3}},
+                "not-a-row"]
+        self.assertEqual(_COMPARE.row_rv_totals(rows),
+                         {"0x0": 8, "0x1": 2})
+
     def test_matching_units_pass(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp) / "base.json"

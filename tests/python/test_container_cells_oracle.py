@@ -14,6 +14,7 @@ must now FAIL. N4 follows the live run-1 ruling: L passes via a named gap
 or a stated unwatched prefix (since_ns > first_seen_ns).
 """
 
+import copy
 import json
 import runpy
 import subprocess
@@ -423,7 +424,8 @@ def with_ambient(document, pid=9999, module="m9", key=(0, 35, 356176),
 
 
 def good_late_inputs(cov="watched_no_use", count=0, since=2000,
-                     first_seen=1000, gaps=(), iters_l=ITERS_L):
+                     first_seen=1000, gaps=(), iters_l=ITERS_L,
+                     iters_o=ITERS_O):
     modules = {"m7": (0, 412, 900), "m8": (0, 138, 901)}
     paths = {"m7": [PROVIDER], "m8": [LATE_PROVIDER]}
     return {
@@ -438,6 +440,7 @@ def good_late_inputs(cov="watched_no_use", count=0, since=2000,
         "pid_l": PID_L,
         "late_module": LATE_PROVIDER,
         "iters_l": iters_l,
+        "iters_o": iters_o,
     }
 
 
@@ -1295,7 +1298,7 @@ class LateReportedTest(unittest.TestCase):
             modules=modules, paths=paths)
         result = ORACLE["late_reported"](
             document=document, pid_o=PID_O, pid_l=PID_L,
-            late_module=LATE_PROVIDER, iters_l=ITERS_L)
+            late_module=LATE_PROVIDER, iters_l=ITERS_L, iters_o=ITERS_O)
         self.assertTrue(result["ok"])
         self.assertEqual(result["late"], "no-edge-with-gap")
 
@@ -1313,6 +1316,34 @@ class LateReportedTest(unittest.TestCase):
     def test_o_with_gap_fails(self):
         with self.assertRaises(AssertionError):
             check_late(gaps=[("x", "y", PID_O)])
+
+    def test_o_short_of_its_ledger_fails(self):
+        inputs = good_late_inputs()
+        for edge in inputs["document"]["edges"]:
+            if edge["caller"] == "c5":
+                edge["entries"]["count"] -= 1
+        with self.assertRaises(AssertionError):
+            ORACLE["late_reported"](**inputs)
+
+    def test_o_edge_not_counted_fails(self):
+        inputs = good_late_inputs()
+        for edge in inputs["document"]["edges"]:
+            if edge["caller"] == "c5":
+                edge["entries"]["coverage"]["state"] = "watched_no_use"
+        with self.assertRaises(AssertionError):
+            ORACLE["late_reported"](**inputs)
+
+    def test_device_keyed_late_gap_without_pid_counts(self):
+        result = check_late(
+            gaps=[("device 0:138 inode 901", "module first seen", None)])
+        self.assertEqual(result["late"], "edge-with-gap")
+
+    def test_duplicate_late_edge_fails(self):
+        inputs = good_late_inputs()
+        edges = inputs["document"]["edges"]
+        edges.append(copy.deepcopy(edges[-1]))
+        with self.assertRaises(AssertionError):
+            ORACLE["late_reported"](**inputs)
 
     def test_l_absent_without_gap_fails_silently_zero(self):
         inputs = good_late_inputs()
@@ -1499,7 +1530,7 @@ class FixtureTest(unittest.TestCase):
     def test_n4_run1_fixture_passes(self):
         result = ORACLE["late_reported"](
             document=load_fixture("n4.json"), pid_o=1463596, pid_l=1464203,
-            late_module=LATE_PROVIDER, iters_l=250)
+            late_module=LATE_PROVIDER, iters_l=250, iters_o=400)
         self.assertTrue(result["ok"])
         self.assertEqual(result["late"], "unwatched-prefix")
         self.assertEqual(result["boundary"]["unwatched_ns"], 3002684461)
@@ -1509,7 +1540,7 @@ class FixtureTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             ORACLE["late_reported"](
                 document=load_fixture("n4-since-rewritten.json"), pid_o=1463596,
-                pid_l=1464203, late_module=LATE_PROVIDER, iters_l=250)
+                pid_l=1464203, late_module=LATE_PROVIDER, iters_l=250, iters_o=400)
 
 
 class OracleCliTest(unittest.TestCase):
@@ -1651,7 +1682,8 @@ class OracleCliTest(unittest.TestCase):
                                    "--pid-o", str(inputs["pid_o"]),
                                    "--pid-l", str(inputs["pid_l"]),
                                    "--late-module", inputs["late_module"],
-                                   "--iters-l", str(inputs["iters_l"]))
+                                   "--iters-l", str(inputs["iters_l"]),
+                                   "--iters-o", str(inputs["iters_o"]))
             self.assertEqual(completed.returncode, 0, completed.stderr)
             self.assertTrue(json.loads(completed.stdout)["ok"])
             self.assertIn("BOUNDARY cell=N4 late-provider unwatched_ns=1000 entries=0",
@@ -1670,7 +1702,8 @@ class OracleCliTest(unittest.TestCase):
             completed = run_oracle("late-reported", path, "--pid-o", str(PID_O),
                                    "--pid-l", str(PID_L),
                                    "--late-module", LATE_PROVIDER,
-                                   "--iters-l", str(ITERS_L))
+                                   "--iters-l", str(ITERS_L),
+                                   "--iters-o", str(ITERS_O))
             self.assertNotEqual(completed.returncode, 0)
 
     def test_late_reported_cli_requires_iters_l(self):
@@ -1691,14 +1724,14 @@ class OracleCliTest(unittest.TestCase):
         for command, markers in (
                 ("copy-up", ("--facts-log", "--b-pre-round2-pid",
                              "--span-profile")),
-                ("late-reported", ("--iters-l",))):
+                ("late-reported", ("--iters-l", "--iters-o"))):
             completed = run_oracle(command, "--help")
             self.assertEqual(completed.returncode, 0, completed.stderr)
             for marker in markers:
                 self.assertIn(marker, completed.stdout)
         completed = run_oracle("--help")
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        for marker in ("--facts-log", "--iters-l"):
+        for marker in ("--facts-log", "--iters-l", "--iters-o"):
             self.assertIn(marker, completed.stdout)
 
     def test_unknown_subcommand_fails(self):

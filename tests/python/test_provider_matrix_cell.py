@@ -251,6 +251,32 @@ class RunObservedTests(unittest.TestCase):
             self.assertFalse(ok, "null-module calls passed as observed")
             self.assertIn("not observed", detail)
 
+    def test_aliased_undercount_caps_recall(self):
+        rv = "0x0000000000000000"
+        with tempfile.TemporaryDirectory() as tmp:
+            module = make_module(tmp)
+            rows = [function_row(["C_A", "C_B"],
+                                 module_identity(module), 10, {rv: 5})]
+            observed = observed_doc(rows)
+            capture, _ = _COMPARE.target_capture(observed, str(module))
+            oracle = {("C_A", rv): 5, ("C_B", rv): 5}
+            _, _, recall = _COMPARE.judge_run_observed(
+                observed, str(module), oracle, capture)
+            self.assertEqual(recall, 0.5)
+
+    def test_aliased_sufficient_budget_keeps_recall(self):
+        rv = "0x0000000000000000"
+        with tempfile.TemporaryDirectory() as tmp:
+            module = make_module(tmp)
+            rows = [function_row(["C_A", "C_B"],
+                                 module_identity(module), 10, {rv: 10})]
+            observed = observed_doc(rows)
+            capture, _ = _COMPARE.target_capture(observed, str(module))
+            oracle = {("C_A", rv): 5, ("C_B", rv): 5}
+            _, _, recall = _COMPARE.judge_run_observed(
+                observed, str(module), oracle, capture)
+            self.assertEqual(recall, 1.0)
+
     def test_other_module_calls_do_not_count(self):
         with tempfile.TemporaryDirectory() as tmp:
             module = make_module(tmp, content=b"provider-a")

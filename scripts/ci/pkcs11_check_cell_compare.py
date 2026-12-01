@@ -201,21 +201,49 @@ def capture_counts(observed_path):
     return capture, by_name, observed
 
 
-def subset_check(oracle, capture):
-    """(mismatches, call_recall, pair_recall, oracle_calls)."""
+def row_rv_totals(functions):
+    """{rv_hex: total count} over observed rows, each row counted once."""
+    totals = {}
+    for function in functions or []:
+        if not isinstance(function, dict):
+            continue
+        for rv_hex, count in (function.get("rv_counts") or {}).items():
+            totals[rv_hex] = totals.get(rv_hex, 0) + int(count)
+    return totals
+
+
+def subset_check(oracle, capture, rv_totals):
+    """(mismatches, call_recall, pair_recall, oracle_calls).
+
+    capture attributes a shared row's rv_counts to every alias, so
+    per-name coverage alone over-counts: an undercounted rv on one
+    alias hides behind its twin. rv_totals (true per-rv row totals
+    from row_rv_totals) bounds the claim both ways: covered calls cap
+    at the true total per rv, and any rv whose oracle demand exceeds
+    its row total is a budget mismatch.
+    """
     oracle_calls = sum(oracle.values())
     if oracle_calls == 0:
         return None, 0.0, 0.0, 0
     mismatches = []
-    covered = 0
+    covered_by_rv = {}
     satisfied = 0
     for key, want in sorted(oracle.items()):
         got = capture.get(key, 0)
-        covered += min(got, want)
+        covered_by_rv[key[1]] = covered_by_rv.get(key[1], 0) + min(got, want)
         if got >= want:
             satisfied += 1
         else:
             mismatches.append((key, want, got))
+    want_by_rv = {}
+    for (_name, rv_hex), want in oracle.items():
+        want_by_rv[rv_hex] = want_by_rv.get(rv_hex, 0) + want
+    for rv_hex in sorted(want_by_rv):
+        got_total = rv_totals.get(rv_hex, 0)
+        if want_by_rv[rv_hex] > got_total:
+            mismatches.append((("*", rv_hex), want_by_rv[rv_hex], got_total))
+    covered = sum(min(covered_by_rv.get(rv_hex, 0), rv_totals.get(rv_hex, 0))
+                  for rv_hex in want_by_rv)
     call_recall = covered / oracle_calls
     pair_recall = satisfied / len(oracle) if oracle else 0.0
     return mismatches, call_recall, pair_recall, oracle_calls
@@ -318,7 +346,8 @@ def main(argv):
 
         # Leg (c) oracle subset.
         oracle_c, traced_c, excluded_c = oracle_counts(args.report_c)
-        mismatches_c, recall_c, pair_c, total_c = subset_check(oracle_c, capture_c)
+        mismatches_c, recall_c, pair_c, total_c = subset_check(
+            oracle_c, capture_c, row_rv_totals(observed_c.get("functions")))
         if mismatches_c is None:
             manifest_ok = False
             manifest_detail = "oracle logged 0 calls (vacuous)"
@@ -336,7 +365,8 @@ def main(argv):
 
         # Leg (b) default coverage vs floor.
         oracle_b, traced_b, excluded_b = oracle_counts(args.report_b)
-        mismatches_b, recall_b, pair_b, total_b = subset_check(oracle_b, capture_b)
+        mismatches_b, recall_b, pair_b, total_b = subset_check(
+            oracle_b, capture_b, row_rv_totals(observed_b.get("functions")))
         if mismatches_b is None:
             coverage_ok = False
             coverage_expected = False

@@ -1211,10 +1211,10 @@ pub struct Engine {
     /// row and whose context has not attached since. Each entry carries
     /// the typed filing cause: a transient missing context settles when
     /// the view later attaches under a unique context (the row announced
-    /// a retry that landed; the late attach still shows in the causal
-    /// timing gap), while an ambiguity never settles. Keyed by
-    /// allocation like the quantum deferrals, so a reused id never
-    /// settles another view's row.
+    /// a retry that landed; the withdrawal keeps a typed late-attach
+    /// row for the unhooked window), while an ambiguity never settles.
+    /// Keyed by allocation like the quantum deferrals, so a reused id
+    /// never settles another view's row.
     loader_context_gap_views: Vec<LoaderContextGapOwed>,
     /// Subjects with a filed view that left before its context attached:
     /// their rows can never settle, so they stand for the rest of the
@@ -32826,10 +32826,16 @@ impl Engine {
 
     /// Capture end: each subject's row is withdrawn only when every view
     /// that filed it for a transient missing context later attached
-    /// under a unique context (the row announced a retry that landed;
-    /// the late attach still shows in the causal timing gap). Ambiguity
-    /// filings, still-unattached views, and departed views keep their
-    /// subject's row; subjects settle independently.
+    /// under a unique context (the row announced a retry that landed).
+    /// The withdrawal keeps a typed late-attach row: hooks that attach
+    /// late miss the calls made before them, and no timing record spans
+    /// that unhooked window (causal timing completes without a first
+    /// observation for scan-driven attaches, so the late attach would
+    /// otherwise vanish with the row). Ambiguity filings,
+    /// still-unattached views, and departed views keep their subject's
+    /// row; subjects settle independently. A subject that never filed
+    /// keeps nothing: the keep-row files only with a withdrawn row, so
+    /// a second settle files nothing more.
     fn withdraw_landed_loader_context_gaps(&mut self) {
         let views = &self.views;
         let mut departed = Vec::new();
@@ -32843,12 +32849,16 @@ impl Engine {
             retained
         });
         self.loader_context_gap_unsettled.extend(departed);
-        for (subject, record) in [
+        for (subject, record, landed) in [
             (
                 LoaderContextGapSubject::Export,
                 Skipped {
                     subject: "live export hook".into(),
                     reason: "a refreshed provider had no unique attached loader context".into(),
+                },
+                Skipped {
+                    subject: "live export hook".into(),
+                    reason: "a refreshed provider attached late under its loader context; calls made before the attach were not counted".into(),
                 },
             ),
             (
@@ -32857,6 +32867,10 @@ impl Engine {
                     subject: "live manifest getter hook".into(),
                     reason: "a manifest getter's process had no unique attached loader context"
                         .into(),
+                },
+                Skipped {
+                    subject: "live manifest getter hook".into(),
+                    reason: "a manifest getter's process attached late under its loader context; calls made before the attach were not counted".into(),
                 },
             ),
         ] {
@@ -32868,6 +32882,13 @@ impl Engine {
             {
                 continue;
             }
+            let filed = self.counters.object_skips.contains(&record)
+                || self.plan.skipped.contains(&record)
+                || self
+                    .capture_facts
+                    .visible_history()
+                    .losses
+                    .contains_key(&scan_gap_key(&record));
             self.counters.object_skips.retain(|skip| *skip != record);
             self.plan.skipped.retain(|skip| *skip != record);
             for input in self.scan_inputs.values_mut() {
@@ -32877,6 +32898,25 @@ impl Engine {
                 .visible_history_mut()
                 .losses
                 .remove(&scan_gap_key(&record));
+            if !filed {
+                continue;
+            }
+            // The retry landed late: disclose the unhooked window it
+            // left. Filed directly into the live stores (settle runs
+            // after the last fold, so no later merge carries it) and
+            // deduplicated, like `mark_partial`.
+            attribution::note(&landed);
+            if !self.counters.object_skips.contains(&landed) {
+                self.counters.object_skips.push(landed.clone());
+            }
+            if !self.plan.skipped.contains(&landed) {
+                self.plan.skipped.push(landed.clone());
+            }
+            self.capture_facts
+                .visible_history_mut()
+                .losses
+                .entry(scan_gap_key(&landed))
+                .or_insert(landed);
         }
     }
 

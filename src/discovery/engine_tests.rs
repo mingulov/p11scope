@@ -101862,8 +101862,9 @@ fn export_attach_with_deferred_rearm_mark_retries_then_attaches_without_a_gap() 
 /// Capture-end settlement: a no-context row filed for a view whose
 /// loader context later attaches (and whose exports then attach under
 /// it) announced a retry that landed, so the row is withdrawn at
-/// capture end — the late attach still shows in the causal timing gap.
-/// A view that never attaches keeps its row.
+/// capture end — and the withdrawal keeps a typed late-attach row for
+/// the unhooked window the late attach left. A view that never
+/// attaches keeps its row.
 #[test]
 fn no_context_row_withdraws_at_capture_end_once_the_view_attaches() {
     use p11scope_manifest::elf::SymbolFact;
@@ -101923,6 +101924,203 @@ fn no_context_row_withdraws_at_capture_end_once_the_view_attaches() {
                 && skip.reason == "a refreshed provider had no unique attached loader context"
         }),
         "the plan row withdraws with the counter row: {:?}",
+        engine.plan.skipped
+    );
+}
+
+/// Late-attach disclosure twin: the landed export retry above leaves a
+/// typed late-attach row in every live store (hooks that attach late
+/// miss the calls made before them, and no timing record spans the
+/// unhooked window), so the capture stays PARTIAL on that row. Dropping
+/// the keep-row turns every assertion below RED.
+#[test]
+fn no_context_row_landed_export_keeps_a_typed_late_attach_row() {
+    use p11scope_manifest::elf::SymbolFact;
+
+    const LATE_REASON: &str = "a refreshed provider attached late under its loader context; calls made before the attach were not counted";
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
+    assert_eq!(outcome, (false, false, false, false));
+    let spec = LoaderContextSpec {
+        view,
+        loader: PinnedObjectId(9),
+        mapping: Some(MapEntry {
+            start: 0x4000,
+            end: 0x5000,
+            file_offset: 0x2000,
+            permissions: *b"r-xp",
+            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            inode: 7,
+            raw_path: Some(b"/lib/ld.so".to_vec()),
+        }),
+        hook: SymbolFact {
+            virtual_address: 0x2100,
+            file_offset: 0x2100,
+        },
+        state_address: None,
+    };
+    let prepared = engine.loader_registry.preflight(spec).unwrap();
+    let context = engine.loader_registry.prepare(prepared).unwrap();
+    engine.loader_registry.mark_attached(context).unwrap();
+    let _ = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
+    engine.settle_terminal_drain();
+    child.close();
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live export hook" && skip.reason == LATE_REASON
+        }),
+        "the landed retry keeps its late-attach counter row: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine.plan.skipped.iter().any(|skip| {
+            skip.subject == "live export hook" && skip.reason == LATE_REASON
+        }),
+        "the plan row discloses the late attach: {:?}",
+        engine.plan.skipped
+    );
+    assert!(
+        engine
+            .capture_facts
+            .history
+            .losses
+            .contains_key(&("live export hook".to_string(), LATE_REASON.to_string())),
+        "the history loss discloses the late attach: {:?}",
+        engine.capture_facts.history.losses
+    );
+    // A second settle files nothing more: the keep-row is deduplicated
+    // and the withdrawn row stays gone.
+    engine.settle_terminal_drain();
+    assert_eq!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .filter(|skip| skip.subject == "live export hook" && skip.reason == LATE_REASON)
+            .count(),
+        1,
+        "one late-attach row after a second settle: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// Late-attach disclosure twin, getter subject: a landed manifest-getter
+/// transient keeps its own typed row while the export subject (never
+/// filed) keeps nothing — subjects settle independently.
+#[test]
+fn no_context_ledger_landed_getter_keeps_its_typed_late_attach_row() {
+    const LATE_REASON: &str = "a manifest getter's process attached late under its loader context; calls made before the attach were not counted";
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    engine.note_loader_context_gap(
+        view,
+        LoaderContextGapCause::MissingContext,
+        LoaderContextGapSubject::ManifestGetter,
+    );
+    engine.mark_partial(
+        "live manifest getter hook",
+        "a manifest getter's process had no unique attached loader context",
+    );
+    engine.note_loader_context_attached(view, LoaderContextGapSubject::ManifestGetter);
+    engine.settle_terminal_drain();
+    child.close();
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live manifest getter hook" && skip.reason == LATE_REASON
+        }),
+        "the landed getter keeps its late-attach row: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine.plan.skipped.iter().any(|skip| {
+            skip.subject == "live manifest getter hook" && skip.reason == LATE_REASON
+        }),
+        "the plan row discloses the late getter attach: {:?}",
+        engine.plan.skipped
+    );
+    assert!(
+        engine
+            .capture_facts
+            .history
+            .losses
+            .contains_key(&(
+                "live manifest getter hook".to_string(),
+                LATE_REASON.to_string()
+            )),
+        "the history loss discloses the late getter attach: {:?}",
+        engine.capture_facts.history.losses
+    );
+    assert!(
+        !engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live export hook" && skip.reason.contains("attached late")
+        }),
+        "the never-filed export subject keeps nothing: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// Late-attach guard twin: filings that never land (an ambiguity, a
+/// still-unattached view) keep their original rows and gain no
+/// late-attach row — the keep-row files only with a withdrawal.
+#[test]
+fn no_context_ledger_unlanded_filings_keep_no_late_attach_row() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    engine.note_loader_context_gap(
+        view,
+        LoaderContextGapCause::Ambiguous,
+        LoaderContextGapSubject::Export,
+    );
+    engine.mark_partial(
+        "live export hook",
+        "a refreshed provider had no unique attached loader context",
+    );
+    engine.note_loader_context_gap(
+        view,
+        LoaderContextGapCause::MissingContext,
+        LoaderContextGapSubject::ManifestGetter,
+    );
+    engine.mark_partial(
+        "live manifest getter hook",
+        "a manifest getter's process had no unique attached loader context",
+    );
+    engine.settle_terminal_drain();
+    child.close();
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"
+        }),
+        "the ambiguity keeps its row: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live manifest getter hook"
+                && skip.reason
+                    == "a manifest getter's process had no unique attached loader context"
+        }),
+        "the unattached getter keeps its row: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.reason.contains("attached late")),
+        "no late-attach row without a landing: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        !engine
+            .plan
+            .skipped
+            .iter()
+            .any(|skip| skip.reason.contains("attached late")),
+        "no late-attach plan row without a landing: {:?}",
         engine.plan.skipped
     );
 }

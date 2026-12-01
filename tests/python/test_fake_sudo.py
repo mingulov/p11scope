@@ -175,6 +175,12 @@ SUDO_SITES = [
     ("scripts/late-provider-negative.sh",
      "cat > \"$stub/sudo\" <<'EOF'", "passthrough",
      ("exec ",), NO_MATCH, 8),
+    ("tests/python/test_demo_container_scope_kind.py",
+     "STUB_SUDO = \"\"\"#!/bin/sh", "passthrough",
+     ("exec ",), NO_MATCH, 4),
+    ("tests/python/test_docker_e2e_cleanup.py",
+     "STUB_SUDO = \"\"\"#!/bin/sh", "passthrough",
+     ("exec ",), NO_MATCH, 4),
 ]
 
 # Whole-file-pinned tiny sudo fixtures: any edit fails loudly.
@@ -209,6 +215,13 @@ OPERAND_PINS = [
      "path.chmod(0 if how == \"chmod\" else 0o644)"),
     ("tests/fixtures/prepared-container-driver/build-budget-probe.py",
      "elif name not in (\"mkdir\", \"cp\", \"apk\", \"cat\", \"chown\"):"),
+    # Matrix refusal vocabulary, not the helper's refusal constant.
+    ("tests/python/test_public_matrix.py",
+     "| assemble.REFUSAL_CODES)"),
+    ("scripts/assemble-system-scope-matrix.py",
+     "REFUSAL_CODES = frozenset({\"capacity\", \"attach-slot\", \"unreadable\","),
+    ("scripts/assemble-system-scope-matrix.py",
+     "_require_enum(reason, REFUSAL_CODES, path)"),
 ]
 
 _FLAG = re.compile(

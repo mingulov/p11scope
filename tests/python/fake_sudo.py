@@ -32,9 +32,11 @@ REFUSAL_MESSAGE = "unknown external sudo operation"
 # fixed flags after it, chained-with-||-return-1), ...). "{identity}"
 # stands for "<uid>:<gid>" resolved at decision time. Order matters
 # (chmod opens the walk first); test_fake_sudo pins this to lib.sh.
+# The shipped form loops per operand past an existence guard (unmatched
+# outputs are skipped, never reclaimed); both sudo lines chain.
 RECLAIM_PIN = (
     ("chmod", ("-R", "u+rwX"), True),
-    ("chown", ("-R", "{identity}"), False),
+    ("chown", ("-R", "{identity}"), True),
 )
 
 
@@ -63,10 +65,14 @@ def parse_lib_sh(text):
         body.append(stripped)
     else:
         raise ValueError("reclaim_root_output() { not closed")
-    if len(body) != 2:
-        raise ValueError(f"expected 2 reclaim commands, found {len(body)}")
+    if (len(body) != 5 or body[0] != 'for _p in "$@"; do'
+            or body[1] != '[ -e "$_p" ] || [ -L "$_p" ] || continue'
+            or body[4] != "done"):
+        raise ValueError(
+            "expected the per-operand guard loop, found "
+            f"{len(body)} body lines: {body!r}")
     parsed = []
-    for line, command in zip(body, ("chmod", "chown")):
+    for line, command in zip(body[2:4], ("chmod", "chown")):
         chained = line.endswith("|| return 1")
         core = line[:-len("|| return 1")].strip() if chained else line
         try:
@@ -75,9 +81,9 @@ def parse_lib_sh(text):
             raise ValueError(f"unparseable reclaim line: {line!r}") from error
         if len(parts) != 6 or parts[:3] != ["sudo", "-n", command]:
             raise ValueError(f"not an exact sudo -n {command} line: {line!r}")
-        if parts[5] != "$@":
+        if parts[5] != "$_p":
             raise ValueError(
-                f"reclaim {command} must take its operands from $@: {line!r}")
+                f"reclaim {command} must take its operand from $_p: {line!r}")
         flags = list(parts[3:5])
         if command == "chown":
             if flags[0] != "-R" or flags[1] != "$(id -u):$(id -g)":

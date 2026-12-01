@@ -30038,12 +30038,14 @@ impl Engine {
     /// passes whose export attach runs without a preceding arm attempt
     /// for every view: startup (newcomers admitted during arming) and a
     /// closed-additions tick (the whole arm phase skipped). Only live
-    /// provider-owning views with an empty loader registry: gated
-    /// (provider-free) views have no exports to attach, ambiguous or
-    /// prepared-but-unattached registries keep their fail-closed filing,
-    /// and dead views keep today's filing (their exit accounting owns
-    /// them). Like the `Deferred` arm outcome, a refused queue stamps
-    /// nothing, so no retry is owed it cannot re-drive.
+    /// views whose scanned exports the attach would hook through a loader
+    /// context, with an empty loader registry: gated (provider-free)
+    /// views and export-less views (their attach early-returns) queue no
+    /// refresh, ambiguous or prepared-but-unattached registries keep
+    /// their fail-closed filing, and dead views keep today's filing
+    /// (their exit accounting owns them). Like the `Deferred` arm
+    /// outcome, a refused queue stamps nothing, so no retry is owed it
+    /// cannot re-drive.
     fn stamp_skipped_arm_marks(
         &mut self,
         tick_arm_order: &[usize],
@@ -30064,6 +30066,13 @@ impl Engine {
             else {
                 continue;
             };
+            if !self
+                .modules
+                .iter()
+                .any(|module| module.scanned.view == view_id && !module.scanned.exports.is_empty())
+            {
+                continue;
+            }
             if self.loader_arming_gated(view_id) {
                 continue;
             }

@@ -159,12 +159,14 @@ impl PreparedLoaderContext {
 /// `CLOCK_MONOTONIC` inside a time namespace reads host time plus
 /// that namespace's monotonic offset, so the offset from
 /// `/proc/self/timens_offsets` subtracts back out. Unknown in
-/// every shape that cannot prove the offset: missing timens
-/// files, a process that has not entered its children's namespace
+/// every shape that cannot prove the offset: unreadable timens
+/// state, a process that has not entered its children's namespace
 /// (the offsets file then names the children's offset, not its
 /// own), a malformed or duplicated monotonic line, a failed clock
 /// read, or a translation outside the host clock's range. Callers
-/// fail closed on `None`.
+/// fail closed on `None`. (A missing active-link entry is not
+/// unknown: [`host_monotonic_ns_select`] proves the zero offset
+/// before this runs.)
 fn host_monotonic_ns_with(
     active: Option<&std::path::PathBuf>,
     children: Option<&std::path::PathBuf>,
@@ -218,16 +220,40 @@ fn monotonic_timens_offset_ns(offsets: &str) -> Option<i128> {
 }
 
 /// [`host_monotonic_ns_with`] over this process's own timens files
-/// and clock: the production reuse-stamp source.
+/// and clock: the production reuse-stamp source. A missing
+/// `/proc/self/ns/time` entry proves the kernel cannot have moved this
+/// process into a time namespace (no `CONFIG_TIME_NS`, so no offset
+/// exists to read): the userspace clock already reads host time.
+/// Every other unreadable shape stays fail-closed.
 fn host_monotonic_ns() -> Option<u64> {
-    let active = std::fs::read_link("/proc/self/ns/time").ok();
+    let active = std::fs::read_link("/proc/self/ns/time");
     let children = std::fs::read_link("/proc/self/ns/time_for_children").ok();
     let offsets = std::fs::read_to_string("/proc/self/timens_offsets").ok();
+    host_monotonic_ns_select(active, children, offsets, monotonic_ns())
+}
+
+/// Selects the reuse stamp from this process's own timens reads: only
+/// `NotFound` on the active time-namespace link proves a zero offset
+/// (the entry is absent because time namespaces cannot exist); any
+/// other read error keeps the unknown-offset fail-closed path. Pure
+/// over the reads so both shapes are unit-testable without the kernel
+/// configuration they describe.
+fn host_monotonic_ns_select(
+    active: Result<std::path::PathBuf, std::io::Error>,
+    children: Option<std::path::PathBuf>,
+    offsets: Option<String>,
+    clock_ns: Option<u64>,
+) -> Option<u64> {
+    let active = match active {
+        Ok(link) => Some(link),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return clock_ns,
+        Err(_) => None,
+    };
     host_monotonic_ns_with(
         active.as_ref(),
         children.as_ref(),
         offsets.as_deref(),
-        monotonic_ns(),
+        clock_ns,
     )
 }
 
@@ -1393,6 +1419,65 @@ mod tests {
                 "offsets {offsets:?} must fail closed"
             );
         }
+    }
+
+    /// Without `CONFIG_TIME_NS` the `/proc/self/ns/time` entry is
+    /// absent (`NotFound`): no time namespace can exist, so the
+    /// offset is proven zero and the userspace clock already reads
+    /// host time. Slot reuse stays available on such kernels.
+    #[test]
+    fn loader_host_stamp_without_time_namespaces_uses_the_clock_directly() {
+        use std::io::{Error, ErrorKind};
+        let missing: Result<std::path::PathBuf, std::io::Error> =
+            Err(Error::new(ErrorKind::NotFound, "no such file"));
+        assert_eq!(
+            host_monotonic_ns_select(missing, None, None, Some(500)),
+            Some(500),
+            "a missing time-namespace entry proves the zero offset"
+        );
+        // The sibling reads are irrelevant once absence is proven: no
+        // offset file can exist to contradict it.
+        let missing: Result<std::path::PathBuf, std::io::Error> =
+            Err(Error::new(ErrorKind::NotFound, "no such file"));
+        assert_eq!(
+            host_monotonic_ns_select(
+                missing,
+                Some(std::path::PathBuf::from("time:[4026531840]")),
+                Some("monotonic 100 0\n".into()),
+                Some(500),
+            ),
+            Some(500),
+            "proven absence wins over any sibling state"
+        );
+    }
+
+    /// Any other unreadable active-link shape stays fail-closed, as
+    /// does a failed clock read even with proven absence: only the
+    /// proven-zero kernel shape reads host time directly.
+    #[test]
+    fn loader_host_stamp_with_an_unreadable_namespace_link_fails_closed() {
+        use std::io::{Error, ErrorKind};
+        for kind in [
+            ErrorKind::PermissionDenied,
+            ErrorKind::Interrupted,
+            ErrorKind::UnexpectedEof,
+            ErrorKind::Other,
+        ] {
+            let unreadable: Result<std::path::PathBuf, std::io::Error> =
+                Err(Error::new(kind, "unreadable"));
+            assert_eq!(
+                host_monotonic_ns_select(unreadable, None, None, Some(500)),
+                None,
+                "a {kind:?} link read must fail closed"
+            );
+        }
+        let missing: Result<std::path::PathBuf, std::io::Error> =
+            Err(Error::new(ErrorKind::NotFound, "no such file"));
+        assert_eq!(
+            host_monotonic_ns_select(missing, None, None, None),
+            None,
+            "proven absence with a failed clock still fails closed"
+        );
     }
 
     /// With a nonzero timens offset the recycled incarnation stamps

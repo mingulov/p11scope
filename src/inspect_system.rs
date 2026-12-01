@@ -2786,13 +2786,8 @@ pub(crate) fn attribution_loss_summary_reason(losses: &BTreeMap<AttributionLoss,
 /// supersedes it once the deferred work completes — while any
 /// still-unproven pid keeps its own per-pid loss row and the verdict.
 /// Pure over the reason text, beside the format site; a format drift
-/// fails closed (the summary stands).
-pub(crate) fn is_budget_only_attribution_summary(gap: &PidGap) -> bool {
-    is_budget_only_attribution_summary_parts(gap.pid, &gap.subject, &gap.reason)
-}
-
-/// [`is_budget_only_attribution_summary`] over loose fields, for
-/// retained registry rows (which are not `PidGap`s).
+/// fails closed (the summary stands). Loose fields because retained
+/// registry rows are not `PidGap`s.
 pub(crate) fn is_budget_only_attribution_summary_parts(
     pid: Option<u32>,
     subject: &str,
@@ -11286,6 +11281,9 @@ int main(int argc, char **argv) {
     /// per-pid row, or foreign text never matches.
     #[test]
     fn budget_only_attribution_summary_matches_its_format() {
+        let matches = |gap: &PidGap| {
+            is_budget_only_attribution_summary_parts(gap.pid, &gap.subject, &gap.reason)
+        };
         let summary = |losses: &BTreeMap<AttributionLoss, usize>| {
             PidGap::scope(Skipped {
                 subject: "maps attribution".into(),
@@ -11294,30 +11292,24 @@ int main(int argc, char **argv) {
         };
         let budget_only: BTreeMap<AttributionLoss, usize> =
             [(AttributionLoss::Budget, 3)].into_iter().collect();
-        assert!(
-            is_budget_only_attribution_summary(&summary(&budget_only)),
-            "a budget-only summary matches"
-        );
+        assert!(matches(&summary(&budget_only)), "a budget-only summary matches");
         let mixed: BTreeMap<AttributionLoss, usize> = [
             (AttributionLoss::Budget, 2),
             (AttributionLoss::OverlayKernelUnavailable, 1),
         ]
         .into_iter()
         .collect();
-        assert!(
-            !is_budget_only_attribution_summary(&summary(&mixed)),
-            "a mixed summary never matches"
-        );
+        assert!(!matches(&summary(&mixed)), "a mixed summary never matches");
         let overlay_only: BTreeMap<AttributionLoss, usize> =
             [(AttributionLoss::OverlayKernelUnavailable, 1)]
                 .into_iter()
                 .collect();
         assert!(
-            !is_budget_only_attribution_summary(&summary(&overlay_only)),
+            !matches(&summary(&overlay_only)),
             "a non-budget summary never matches"
         );
         assert!(
-            !is_budget_only_attribution_summary(&PidGap::member(
+            !matches(&PidGap::member(
                 4242,
                 Skipped {
                     subject: "maps attribution".into(),
@@ -11327,14 +11319,14 @@ int main(int argc, char **argv) {
             "a per-pid row never matches"
         );
         assert!(
-            !is_budget_only_attribution_summary(&PidGap::scope(Skipped {
+            !matches(&PidGap::scope(Skipped {
                 subject: "maps attribution".into(),
                 reason: "processes mapping pinned provider objects were not attributed".into(),
             })),
             "a truncated frame never matches"
         );
         assert!(
-            !is_budget_only_attribution_summary(&unexamined_maps_gap(4242, 2)),
+            !matches(&unexamined_maps_gap(4242, 2)),
             "an unexamined-maps row never matches"
         );
     }

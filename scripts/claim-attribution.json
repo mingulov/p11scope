@@ -2984,6 +2984,23 @@
    "guard": "cl-changed#u28"
   },
   {
+   "id": "CL-C-metricsshortlived",
+   "unit": "CHANGELOG:Changed:28",
+   "site": "CHANGELOG.md:273",
+   "claim": "metrics short-lived disclosure",
+   "commits": [
+    {
+     "sha": "a95ad47d9",
+     "symbols": [
+      "METRICS_SHORT_LIVED_SUBJECT",
+      "METRICS_SHORT_LIVED_REASON"
+     ]
+    }
+   ],
+   "limits": [],
+   "guard": "cl-changed#u29"
+  },
+  {
    "id": "UP-rvbound",
    "unit": "notes:upgrade:17",
    "site": "docs/releases/v0.7.2.md:104",

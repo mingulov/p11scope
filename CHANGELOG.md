@@ -147,9 +147,15 @@ versioned separately and are opaque, exact dispatch keys.
   `member_stop_unattached`, `coverage_retired_slots`) optional, with
   `dependentRequired` binding them all-or-none on profile documents, so
   v0.7.1 profiles and metrics validate against it. Current profile output
-  always emits all four; metrics output carries only
-  `coverage_retired_slots`. The reverse is unchanged: the v0.7.1 schema
-  rejects 0.7.2 profiles.
+  always emits all four; metrics output now shares eight gap/learned
+  counts with the profile lane (`pid_descendant_gaps`,
+  `pid_descendant_gaps_admitted`, `member_stop_attached`,
+  `member_stop_unattached`, `multi_rebuild_gaps`,
+  `learned_staged_files`, `learned_event_loss`, `learned_cap_skipped`).
+  The reverse breaks both lanes: the v0.7.1 schema rejects 0.7.2
+  profiles and metrics (its closed evidence object rejects the four
+  newer fields, and its metrics `not` branch fires on the newly
+  shared keys).
 - Retired counting coverage is disclosed instead of silently
   narrowing the capture (profile and metrics documents): when an
   attached counting slot retires mid-capture (a `run` member exits, a
@@ -264,6 +270,14 @@ versioned separately and are opaque, exact dispatch keys.
 - After a `--duration` end, the first Ctrl-C during the post-output
   detach wait is counted and the report's exit code stands (v0.7.1
   exited 128+signal); a further stop still exits 128+signal.
+- Metrics captures now disclose short-lived-process loss instead of
+  reading silently complete: `metrics --system` and `metrics --cgroup`
+  read `PARTIAL` with the `pid_descendant_gaps` cause when any
+  short-lived process is missed, and file the one
+  `metrics short-lived scope` gap row when any gap went
+  never-observed (all-admitted captures file no row: every mapper was
+  scanned). Profile, trace and owned-run captures never file it (they
+  learn with their own rows).
 
 ### Fixed
 

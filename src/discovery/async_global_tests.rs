@@ -4389,9 +4389,23 @@ fn skipped_arm_ticks_retry_newcomer_export_attach_without_a_stale_gap() {
         format!("{}\n", holder.pid()),
     )
     .expect("a cgroup.procs");
-    // Tick 1: admit with the arm phase skipped by the seam.
+    // Tick 1: admit with the arm phase skipped by the seam, retrying
+    // until the holder owns provider exports: the first scans can race
+    // holder startup (mapping-changed skips).
     engine.skip_tick_arm_for_test = true;
-    refresh_inventory_with(&mut engine, &mut session);
+    for _ in 0..6 {
+        engine.request_refresh(holder.pid(), crate::attach::monotonic_ns());
+        refresh_inventory_with(&mut engine, &mut session);
+        let settled = engine.views.iter().any(|view| {
+            view.pid() == holder.pid()
+                && engine.modules.iter().any(|module| {
+                    module.scanned.view == view.id() && !module.scanned.exports.is_empty()
+                })
+        });
+        if settled {
+            break;
+        }
+    }
     engine.skip_tick_arm_for_test = false;
     let view = engine
         .views
@@ -4499,18 +4513,44 @@ fn open_tick_attempted_arm_keeps_its_gap_without_a_mark() {
         format!("{}\n", holder.pid()),
     )
     .expect("a cgroup.procs");
-    engine.fail_next_loader_locate_for_test = true;
-    refresh_inventory_with(&mut engine, &mut session);
+    // Admit with retries: the first scans can race holder startup
+    // (mapping-changed skips), so loop under skipped arms until the
+    // holder owns provider modules. Skipped arms stamp retries, never
+    // filings, so the asserted open tick below starts clean.
+    engine.skip_tick_arm_for_test = true;
+    for _ in 0..6 {
+        engine.request_refresh(holder.pid(), crate::attach::monotonic_ns());
+        refresh_inventory_with(&mut engine, &mut session);
+        let settled = engine.views.iter().any(|view| {
+            view.pid() == holder.pid()
+                && engine.modules.iter().any(|module| {
+                    module.scanned.view == view.id() && !module.scanned.exports.is_empty()
+                })
+        });
+        if settled {
+            break;
+        }
+    }
+    engine.skip_tick_arm_for_test = false;
     let view = engine
         .views
         .iter()
         .find(|view| view.pid() == holder.pid())
         .map(|view| view.id())
-        .expect("premise: the open tick admitted the holder");
+        .expect("premise: the holder settled with provider modules");
+    assert!(
+        engine
+            .modules
+            .iter()
+            .any(|module| { module.scanned.view == view && !module.scanned.exports.is_empty() }),
+        "premise: admission outlasted holder startup"
+    );
     assert!(
         engine.loader_registry.ids_for_view(view).is_empty(),
-        "premise: the failed arm bound no context"
+        "premise: skipped arms bound no context"
     );
+    engine.fail_next_loader_locate_for_test = true;
+    refresh_inventory_with(&mut engine, &mut session);
     assert!(
         engine
             .counters
@@ -4554,9 +4594,28 @@ fn closed_tick_stride_deferral_resumes_without_loss() {
         .collect();
     std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
     engine.skip_tick_arm_for_test = true;
-    refresh_inventory_with(&mut engine, &mut session);
-    engine.skip_tick_arm_for_test = false;
     let pids: Vec<u32> = holders.iter().map(|holder| holder.pid()).collect();
+    // Admit with retries: the first scans can race holder startup, and
+    // every holder must own provider exports (hence a stamped mark and
+    // a queued refresh) before the closed tick below.
+    for _ in 0..6 {
+        for pid in &pids {
+            engine.request_refresh(*pid, crate::attach::monotonic_ns());
+        }
+        refresh_inventory_with(&mut engine, &mut session);
+        let settled = pids.iter().all(|pid| {
+            engine.views.iter().any(|view| {
+                view.pid() == *pid
+                    && engine.modules.iter().any(|module| {
+                        module.scanned.view == view.id() && !module.scanned.exports.is_empty()
+                    })
+            })
+        });
+        if settled {
+            break;
+        }
+    }
+    engine.skip_tick_arm_for_test = false;
     assert_eq!(engine.views.len(), 3, "premise: all three admitted");
     for pid in &pids {
         engine

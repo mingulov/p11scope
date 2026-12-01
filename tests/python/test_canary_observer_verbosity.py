@@ -166,6 +166,7 @@ class CanaryObserverVerbosityTests(unittest.TestCase):
             "events": str(self.events),
             "elf": str(self.discover),
             "discover": str(self.discover),
+            "work_root": str(self.work),
         }), encoding="utf-8")
         self.environment = os.environ.copy()
         for name in ("P11SCOPE_PREPARED_STABLE_CARGO",
@@ -202,6 +203,39 @@ class CanaryObserverVerbosityTests(unittest.TestCase):
             if token == flag and index + 1 < len(argv):
                 return argv[index + 1]
         return None
+
+    def test_sudo_stub_allows_only_the_confined_reclaim_pair(self):
+        sudo = self.bin / "sudo"
+        identity = f"{os.getuid()}:{os.getgid()}"
+        outside = self.base / "outside"
+        def run(*arguments):
+            return subprocess.run([str(sudo), *arguments], capture_output=True,
+                                  text=True, timeout=5, env=self.environment)
+        for arguments in (("-n", "chmod", "-R", "u+rwX", str(self.work)),
+                          ("-n", "chown", "-R", identity, str(self.work))):
+            with self.subTest(arguments=arguments):
+                result = run(*arguments)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for arguments in (("chown", identity, str(self.work)),
+                          ("-n", "chown", "--dereference", identity, str(self.work)),
+                          ("-n", "chown", "-R", "0:0", str(self.work)),
+                          ("-n", "chown", "-R", identity, str(outside)),
+                          ("-n", "chown", "-R", identity, "relative/path"),
+                          ("-n", "chown", "-R", identity,
+                           str(self.work / ".." / "evil")),
+                          ("-n", "chown", "-R", identity),
+                          ("-n", "chmod", "-R", "u+rwX", str(outside)),
+                          ("-n", "chmod", "-R", "644", str(self.work)),
+                          ("-n", "chmod", "-R", "u+rwX"),
+                          ("-n", "chmod", "-R", "u+rwX", "relative/path"),
+                          ("-n", "chmod", "-R", "u+rwX",
+                           str(self.work / ".." / "evil"))):
+            with self.subTest(arguments=arguments):
+                result = run(*arguments)
+                self.assertEqual(result.returncode, 94, result.stdout + result.stderr)
+                self.assertIn("unknown external sudo operation", result.stderr)
+        result = run("-n", "true")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_non_trace_lanes_request_verbose_observer_text(self):
         result = subprocess.run(

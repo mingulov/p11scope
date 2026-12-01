@@ -13,6 +13,7 @@ import shutil
 import stat
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -31,6 +32,46 @@ PREPARED = ("P11SCOPE_PREPARED_STABLE_CARGO", "P11SCOPE_PREPARED_STABLE_RUSTC",
 STAGED_REPO_SCRIPTS = ("product-build.sh", "cargo.sh", "lib.sh", "cleanup-traps.sh",
                        "release-matrix-contract.py", "runner_inputs.py")
 STAGED_CONTRACT_CLOSURE = ("scripts/ci/result_row.py",)
+# Fake sudo for the canary acquisition boundary: the exact
+# reclaim_root_output pair confined to the test work root (@ROOT@ is
+# replaced with the quoted root when the shim is written). Same rule
+# as the release-matrix fake sudo: at least one operand, every
+# operand absolute without dot-dot and under the root, caller's own
+# identity for chown. No existence check: unmatched reclaim globs
+# reach the shim literally and the fixture is deliberately partial.
+_OBJECT_SUDO_SHIM = r'''
+import os
+import pathlib
+import sys
+ROOT = pathlib.Path(@ROOT@)
+args = sys.argv[1:]
+if args[:1] == ["-n"]:
+    args = args[1:]
+def confined(paths):
+    return bool(paths) and all(
+        pathlib.Path(value).is_absolute()
+        and ".." not in pathlib.Path(value).parts
+        and pathlib.Path(value).is_relative_to(ROOT) for value in paths)
+def refuse():
+    print("unknown external sudo operation", file=sys.stderr)
+    raise SystemExit(94)
+if not args:
+    refuse()
+if args[0] == "chown":
+    if (args[1:2] == ["-R"]
+            and args[2:3] == [f"{os.getuid()}:{os.getgid()}"]
+            and confined(args[3:])):
+        raise SystemExit(0)
+    refuse()
+if args[0] == "chmod":
+    if args[1:3] == ["-R", "u+rwX"] and confined(args[3:]):
+        raise SystemExit(0)
+    refuse()
+try:
+    os.execvp(args[0], args)
+except OSError:
+    refuse()
+'''
 
 SPIKE_RECORDER = r"""
 #include <stdio.h>
@@ -569,13 +610,15 @@ else:
             (self.repo / "scripts" / name).symlink_to(self.bin / "dispatch.py")
         sudo = self.bin / "sudo"
         sudo.unlink()
-        # The shim swallows the reclaim_root_output pair (chmod -R u+rwX,
-        # then chown): the fixture tree is already caller-readable, and
-        # anything else still execs for real.
-        sudo.write_text('#!/bin/sh\n[ "${1-}" != -n ] || shift\n'
-                        '[ "${1-}" != chown ] || exit 0\n'
-                        '[ "${1-}" = chmod ] && [ "${2-}" = -R ] && [ "${3-}" = u+rwX ] && exit 0\n'
-                        'exec "$@"\n')
+        # The shim swallows exactly the reclaim_root_output pair confined
+        # to this test's work root (same rule as the release-matrix fake
+        # sudo): chmod -R u+rwX then chown -R caller, at least one operand,
+        # every operand absolute, no dot-dot, under the root. The fronted
+        # canary script emits no bare chown, so only -R is accepted.
+        # Anything else still execs for real; a malformed chown/chmod is
+        # refused loudly instead of running with privilege.
+        sudo.write_text("#!" + sys.executable + "\n" + _OBJECT_SUDO_SHIM.replace(
+            "@ROOT@", json.dumps(str(self.work))))
         sudo.chmod(0o755)
         boundary = '''import json, os, pathlib, sys, time
 config = json.loads(pathlib.Path(os.environ["P11SCOPE_DUAL_BUILD_CONFIG"]).read_text())
@@ -607,6 +650,49 @@ if "--object-pilot" in args:
                      "check-capture-evidence.py", "check-canary-evidence.py", "qualify-task-storage-canary.py"):
             (self.repo / "scripts" / name).write_text(boundary)
         shutil.copy2(ROOT / "scripts/lane-lib-oracle-1.py", self.repo / "scripts/lane-lib-oracle-1.py")
+
+    def test_object_sudo_shim_allows_only_the_confined_reclaim_pair(self):
+        self.canary_acquisition_boundary()
+        sudo = self.bin / "sudo"
+        identity = f"{os.getuid()}:{os.getgid()}"
+        outside = self.base / "outside"
+        def run(*arguments):
+            return subprocess.run([str(sudo), *arguments], capture_output=True,
+                                  text=True, timeout=5)
+        for arguments in (("-n", "chmod", "-R", "u+rwX", str(self.work)),
+                          ("-n", "chown", "-R", identity, str(self.work)),
+                          ("-n", "chmod", "-R", "u+rwX", str(self.work),
+                           str(self.work / "mapdump_*_object-ia32.bin"))):
+            with self.subTest(arguments=arguments):
+                result = run(*arguments)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for arguments in (("chown", identity, str(self.work)),
+                          ("chown",),
+                          ("chmod",),
+                          ("-n", "chown", "--dereference", identity, str(self.work)),
+                          ("-n", "chown", "-R", "0:0", str(self.work)),
+                          ("-n", "chown", "-R", identity, str(outside)),
+                          ("-n", "chown", "-R", identity, "relative/path"),
+                          ("-n", "chown", "-R", identity,
+                           str(self.work / ".." / "evil")),
+                          ("-n", "chown", "-R", identity),
+                          ("-n", "chmod", "-R", "u+rwX", str(outside)),
+                          ("-n", "chmod", "-R", "644", str(self.work)),
+                          ("-n", "chmod", "-R", "u+rwX"),
+                          ("-n", "chmod", "-R", "u+rwX", ""),
+                          ("-n", "chmod", "-R", "u+rwX", "relative/path"),
+                          ("-n", "chmod", "-R", "u+rwX",
+                           str(self.work / ".." / "evil")),
+                          ("-n",),
+                          ()):
+            with self.subTest(arguments=arguments):
+                result = run(*arguments)
+                self.assertEqual(result.returncode, 94, result.stdout + result.stderr)
+                self.assertIn("unknown external sudo operation", result.stderr)
+        for arguments in (("-n", "true"), ("true",)):
+            with self.subTest(arguments=arguments):
+                result = run(*arguments)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_prebuilt_canary_inputs_never_build_or_modify_sources(self):
         self.canary_acquisition_boundary()

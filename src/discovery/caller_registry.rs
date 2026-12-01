@@ -3458,6 +3458,9 @@ pub(crate) struct DepartedUse {
     pub mapping_last_max_ns: Option<u64>,
     pub mapping_reasons: BTreeMap<String, u64>,
     pub mapping_reasons_overflow: u64,
+    /// Per-label counts over every folded semantic row: each edge's
+    /// live label plus each instance semantic row's live label, so
+    /// labels and mechanisms fold from the same sources.
     pub semantic_labels: BTreeMap<&'static str, u64>,
     pub semantic_unknown_edges: u64,
     pub mechs: BTreeMap<u64, FoldedMech>,
@@ -3901,6 +3904,33 @@ pub(crate) const MAX_EDGE_ENTRY_COUNT: u64 = u64::MAX;
 /// What every edge's semantic column reads while capture stays
 /// withheld (S-track): unknown, never an invented state.
 pub(crate) const SEMANTIC_UNKNOWN: &str = "unknown (semantic capture withheld)";
+
+/// What an instance semantic row reads while its reducer never
+/// materialized and no call was observed: unknown, never an invented
+/// state. Shared by the live presentation and the departed fold so
+/// folded labels read exactly like live rows.
+pub(crate) const INSTANCE_SEMANTIC_NO_CALLS: &str = "unknown (no calls observed)";
+
+/// One instance semantic row's label: the reducer's own label when
+/// state is materialized, else the no-call / no-evidence rendering
+/// (naming whether any API return was observed). Shared by the view
+/// builder and the departed fold so folded labels read exactly like
+/// live rows.
+pub(crate) fn instance_semantic_label(
+    state: Option<&EdgeSemantics>,
+    api_returns: Option<u64>,
+) -> &'static str {
+    match state {
+        Some(state) => state.label(),
+        None => {
+            if api_returns.is_none() {
+                INSTANCE_SEMANTIC_NO_CALLS
+            } else {
+                crate::semantics_edge::SEMANTIC_UNKNOWN_NO_EVIDENCE
+            }
+        }
+    }
+}
 
 fn with_key(mut reason: String, module: Option<ModuleId>, key: &ModuleKey) -> String {
     if module.is_none() {
@@ -5550,7 +5580,8 @@ impl CallerRegistry {
 
     /// Fold one taken instance (see
     /// [`instance_input::TakenInstance`]) into its module's aggregate:
-    /// the row's state and reason, its API returns, and its S1 rows
+    /// the row's state and reason, its API returns, its live semantic
+    /// label into the per-label distribution, and its S1 rows
     /// through the shared reducer fold.
     pub(crate) fn fold_taken_instance(
         &mut self,
@@ -5617,6 +5648,14 @@ impl CallerRegistry {
         for reason in &semantic.reasons {
             bump_count(&mut departed.instance_loss_reasons, reason.label());
         }
+        // Labels and mechanisms fold from the same source: the
+        // instance's live label (observed iff its reducer holds
+        // claims) joins the per-label distribution beside the edge's
+        // own label, so a withheld edge with observed children folds
+        // observed. Without this the aggregate records withheld
+        // labels with observed mechanisms from different sources.
+        let label = instance_semantic_label(semantic.semantics.as_ref(), semantic.api_returns);
+        bump_count(&mut departed.semantic_labels, label);
         let unknown = semantic
             .semantics
             .as_ref()

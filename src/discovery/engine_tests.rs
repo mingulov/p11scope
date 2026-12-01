@@ -121965,6 +121965,49 @@ fn heal_victim_pin(engine: &mut Engine, victim: &plan::ModuleSummary) {
     row.object = restored;
 }
 
+/// Files `count` omission windows directly (stable baselines from a
+/// live pin, distinct history keys), as Twin 7 does, and files their
+/// gaps into history as the production call sites do. Lets the pacing
+/// twins build multi-window queues without churning providers.
+fn file_direct_omission_windows(
+    engine: &mut Engine,
+    module: &plan::ModuleSummary,
+    count: usize,
+) -> Vec<(String, String)> {
+    let baseline = engine
+        .pinned
+        .owned_timing_key(module.object)
+        .expect("module pinned");
+    let mut keys = Vec::new();
+    for index in 0..count {
+        let skip = Skipped {
+            subject: format!("test omission {index}"),
+            reason: format!("test omission window {index} for {}", module.path),
+        };
+        engine.capture_facts.record_pin_omission(
+            &engine.plan,
+            PinGapProvenance {
+                module_id: module.id,
+                object: module.object,
+                key: Some(module.key),
+                slot_index: None,
+                path: module.path.clone(),
+            },
+            &skip,
+            Some(baseline.clone()),
+            false,
+        );
+        engine
+            .capture_facts
+            .history
+            .losses
+            .entry((skip.subject.clone(), skip.reason.clone()))
+            .or_insert(skip.clone());
+        keys.push((skip.subject, skip.reason));
+    }
+    keys
+}
+
 /// Twin 1 (healed): a transient omission with no loss settles to a note.
 /// The re-pin lands under a fresh id, pinning the design decision that
 /// windows anchor on the file's full opened identity (timing key),
@@ -122055,20 +122098,24 @@ fn pin_omission_with_entry_loss_keeps_skip() {
             reason: "test entry loss during the window".into(),
         });
     engine.settle_terminal_drain();
-    assert_eq!(
-        victim_history_gaps(&engine, &victim.path).len(),
-        1,
-        "gap stands"
-    );
+    let gaps = victim_history_gaps(&engine, &victim.path);
+    assert_eq!(gaps.len(), 1, "gap stands");
     assert_eq!(victim_plan_skips(&engine, &victim.path), 1, "plan keeps it");
     assert!(
         engine.settled_pin_omission_notes().is_empty(),
         "no note without proof"
     );
-    assert_eq!(
-        engine.capture_facts.pin_omission_windows.len(),
-        1,
-        "window stays queued"
+    assert!(
+        engine.capture_facts.pin_omission_windows.is_empty(),
+        "the latched window leaves the sweep queue"
+    );
+    assert!(
+        engine
+            .capture_facts
+            .blocked_pin_omission_keys
+            .contains(&gaps[0]),
+        "the moved loss blocks its group: {:?}",
+        engine.capture_facts.blocked_pin_omission_keys
     );
 }
 
@@ -122656,22 +122703,19 @@ fn pin_omission_merge_orphan_slot_without_baseline_keeps_skip() {
     engine.pinned.remove_pin_for_test(dep_object);
     engine.modules.clear();
     engine.publish_current_capture_facts().unwrap();
-    assert_eq!(
-        engine.capture_facts.pin_omission_windows.len(),
-        1,
-        "orphan-slot gap only"
-    );
     assert!(
-        matches!(
-            engine.capture_facts.pin_omission_windows[0].baseline,
-            OmissionBaseline::Unprovable
-        ),
-        "orphan slot resolves no baseline"
+        engine.capture_facts.pin_omission_windows.is_empty(),
+        "the baseline-free filing records no window"
     );
-    assert_eq!(
-        victim_history_gaps(&engine, DEP_PATH).len(),
-        1,
-        "orphan-slot gap filed"
+    let gaps = victim_history_gaps(&engine, DEP_PATH);
+    assert_eq!(gaps.len(), 1, "orphan-slot gap filed");
+    assert!(
+        engine
+            .capture_facts
+            .blocked_pin_omission_keys
+            .contains(&gaps[0]),
+        "orphan slot resolves no baseline, so its group blocks at filing: {:?}",
+        engine.capture_facts.blocked_pin_omission_keys
     );
     // The slot heals identically, but sameness was never provable.
     let fresh = overlay_pins(&[(overlay_key(88), DEP_SHA, 3)]);
@@ -122892,8 +122936,8 @@ fn pin_omission_initial_build_seam_settles_module_keeps_slot() {
     }
     assert_eq!(
         engine.capture_facts.pin_omission_windows.len(),
-        2,
-        "module window plus orphan-slot window"
+        1,
+        "module window only: the orphan slot blocks at filing"
     );
     let module_window = engine
         .capture_facts
@@ -122905,15 +122949,15 @@ fn pin_omission_initial_build_seam_settles_module_keeps_slot() {
         matches!(module_window.baseline, OmissionBaseline::Identity(_)),
         "just-bound module resolves its baseline"
     );
-    let slot_window = engine
-        .capture_facts
-        .pin_omission_windows
-        .iter()
-        .find(|window| window.provenance.slot_index.is_some())
-        .expect("slot window recorded");
+    let slot_gaps = victim_history_gaps(&engine, DEP_PATH);
+    assert_eq!(slot_gaps.len(), 1, "orphan-slot gap filed");
     assert!(
-        matches!(slot_window.baseline, OmissionBaseline::Unprovable),
-        "orphan slot resolves no baseline"
+        engine
+            .capture_facts
+            .blocked_pin_omission_keys
+            .contains(&slot_gaps[0]),
+        "orphan slot resolves no baseline, so its group blocks at filing: {:?}",
+        engine.capture_facts.blocked_pin_omission_keys
     );
     // Both heal identically; only the baselined module settles.
     let fresh_module = overlay_pins(&[(publisher.key, OVERLAY_SHA, 2)]);
@@ -123059,8 +123103,12 @@ fn pin_omission_failed_start_restore_renders_no_slot_gaps() {
     engine.pinned.remove_pin_for_test(dep_object);
     let snapshot = engine.begin_start_capture_attempt().unwrap();
     assert!(
-        !engine.capture_facts.pin_omission_windows.is_empty(),
-        "staged merge files windows"
+        engine.capture_facts.pin_omission_windows.is_empty(),
+        "baseline-free staged filings record no windows"
+    );
+    assert!(
+        !engine.capture_facts.blocked_pin_omission_keys.is_empty(),
+        "staged merge files into the blocked set"
     );
     // A view leaves during the attempt, so restore re-renders.
     let dropped_view = engine.views.pop().expect("two views committed").id();
@@ -123085,6 +123133,10 @@ fn pin_omission_failed_start_restore_renders_no_slot_gaps() {
     assert!(
         engine.capture_facts.pin_omission_windows.is_empty(),
         "S3 files nothing"
+    );
+    assert!(
+        engine.capture_facts.blocked_pin_omission_keys.is_empty(),
+        "rollback voids the staged blocks"
     );
     assert!(
         engine
@@ -123245,9 +123297,9 @@ fn pin_omission_gaps_carry_settlement_provenance() {
     assert_eq!(module.path, plan.modules[0].path);
 }
 
-/// Twin 7 (shared entry): two windows filed under one history entry
-/// settle only together. The module window proves, but its same-path
-/// slot window names a rebound object, so the entry stands with no
+/// Twin 7 (shared entry): an unprovable same-path filing blocks the
+/// shared history entry at record time. The module window is dropped
+/// unobserved with its blocked group, and the entry stands with no
 /// note at all.
 #[test]
 fn pin_omission_shared_entry_needs_every_window_proven() {
@@ -123291,8 +123343,16 @@ fn pin_omission_shared_entry_needs_every_window_proven() {
     );
     assert_eq!(
         engine.capture_facts.pin_omission_windows.len(),
-        2,
-        "both windows recorded"
+        1,
+        "the unprovable window records nothing; the module window stands alone"
+    );
+    assert!(
+        engine
+            .capture_facts
+            .blocked_pin_omission_keys
+            .contains(&(subject.clone(), reason.clone())),
+        "the unprovable filing blocks the shared entry: {:?}",
+        engine.capture_facts.blocked_pin_omission_keys
     );
     engine.settle_terminal_drain();
     assert_eq!(
@@ -123304,10 +123364,9 @@ fn pin_omission_shared_entry_needs_every_window_proven() {
         engine.settled_pin_omission_notes().is_empty(),
         "no partial note"
     );
-    assert_eq!(
-        engine.capture_facts.pin_omission_windows.len(),
-        2,
-        "both windows stay queued"
+    assert!(
+        engine.capture_facts.pin_omission_windows.is_empty(),
+        "the settle sweep drops the module window with its blocked group"
     );
 }
 
@@ -123371,8 +123430,16 @@ fn pin_omission_transient_loss_observed_mid_window_keeps_skip() {
     // A committed projection merge observes the drifted surface.
     engine.publish_current_capture_facts().unwrap();
     assert!(
-        engine.capture_facts.pin_omission_windows[0].loss_moved,
-        "the sweep latches the observed movement"
+        engine.capture_facts.pin_omission_windows.is_empty(),
+        "the sweep evicts the window it latched movement on"
+    );
+    assert!(
+        engine
+            .capture_facts
+            .blocked_pin_omission_keys
+            .contains(&victim_history_gaps(&engine, &victim.path)[0]),
+        "the observed movement blocks its group: {:?}",
+        engine.capture_facts.blocked_pin_omission_keys
     );
     // The transient loss withdraws and the pin heals, but the latch
     // stands: the surface moved during the window.
@@ -123918,10 +123985,16 @@ fn pin_omission_with_same_key_different_hash_keeps_skip() {
         .object = rebound;
     engine.settle_terminal_drain();
     assert!(
-        engine.capture_facts.pin_omission_windows[0]
-            .rejoined
-            .is_none(),
-        "no rejoin on a different identity"
+        engine.capture_facts.pin_omission_windows.is_empty(),
+        "the diverged window leaves the sweep queue with no rejoin"
+    );
+    assert!(
+        engine
+            .capture_facts
+            .blocked_pin_omission_keys
+            .contains(&victim_history_gaps(&engine, &victim.path)[0]),
+        "the same-key divergence blocks its group: {:?}",
+        engine.capture_facts.blocked_pin_omission_keys
     );
     assert_eq!(
         victim_history_gaps(&engine, &victim.path).len(),
@@ -123962,8 +124035,16 @@ fn pin_omission_rejoin_then_diverge_keeps_skip() {
     assert!(engine.pinned.absorb(changed).is_empty());
     engine.settle_terminal_drain();
     assert!(
-        engine.capture_facts.pin_omission_windows[0].identity_diverged,
-        "the sweep latches the divergence"
+        engine.capture_facts.pin_omission_windows.is_empty(),
+        "the diverged window leaves the sweep queue"
+    );
+    assert!(
+        engine
+            .capture_facts
+            .blocked_pin_omission_keys
+            .contains(&victim_history_gaps(&engine, &victim.path)[0]),
+        "the sweep blocks the group it latched divergence on: {:?}",
+        engine.capture_facts.blocked_pin_omission_keys
     );
     assert_eq!(
         victim_history_gaps(&engine, &victim.path).len(),
@@ -124055,6 +124136,189 @@ fn pin_omission_with_touched_file_keeps_skip() {
     assert!(
         engine.settled_pin_omission_notes().is_empty(),
         "no note without proof"
+    );
+}
+
+/// Pacing twin: a window that proves unsettleable leaves the sweep queue
+/// for the blocked set, and later sweeps never observe it again (the
+/// ledger stays flat while its group still stands). Keeps re-sweeping
+/// the window turns the ledger assertion RED.
+#[test]
+fn pin_omission_blocked_window_is_never_swept_again() {
+    let (mut engine, victim) = omitted_victim_engine();
+    heal_victim_pin(&mut engine, &victim);
+    // Drift the entry surface, as Twin 2a does: the next sweep latches
+    // movement and blocks the window.
+    engine
+        .plan
+        .modules
+        .iter_mut()
+        .find(|module| module.id == victim.id)
+        .expect("victim row")
+        .skipped
+        .push(Skipped {
+            subject: "test entry".into(),
+            reason: "test entry loss during the window".into(),
+        });
+    let spent_before = engine.capture_facts.pin_sweep_units_spent_for_test;
+    engine.publish_current_capture_facts().unwrap();
+    assert!(
+        engine.capture_facts.pin_omission_windows.is_empty(),
+        "the latched window leaves the queue"
+    );
+    assert_eq!(
+        engine.capture_facts.pin_sweep_units_spent_for_test,
+        spent_before + 1,
+        "one window observed"
+    );
+    // Later sweeps observe nothing: the blocked window is never revisited.
+    engine.publish_current_capture_facts().unwrap();
+    engine.publish_current_capture_facts().unwrap();
+    assert_eq!(
+        engine.capture_facts.pin_sweep_units_spent_for_test,
+        spent_before + 1,
+        "no re-sweep of the blocked window"
+    );
+    engine.settle_terminal_drain();
+    assert_eq!(
+        victim_history_gaps(&engine, &victim.path).len(),
+        1,
+        "gap stands"
+    );
+    assert!(
+        engine.settled_pin_omission_notes().is_empty(),
+        "no note without proof"
+    );
+}
+
+/// Pacing twin: one sweep observes at most one stride past the cursor
+/// and the next pass resumes where the last stopped, so a churned queue
+/// costs one stride per commit however long it grows. An unbounded sweep
+/// observes all five at once and turns the ledger assertions RED.
+#[test]
+fn pin_omission_sweep_observes_one_stride_per_pass_and_resumes() {
+    let (mut engine, _victim, healthy, _) = committed_two_provider_engine_with_pin_loss();
+    let module = engine
+        .plan
+        .modules
+        .iter()
+        .find(|module| module.object == healthy)
+        .cloned()
+        .expect("healthy row planned");
+    assert!(
+        engine.capture_facts.pin_omission_windows.is_empty(),
+        "no window before any omission files"
+    );
+    file_direct_omission_windows(&mut engine, &module, 5);
+    assert_eq!(
+        engine.capture_facts.pin_omission_windows.len(),
+        5,
+        "five windows recorded"
+    );
+    engine.capture_facts.pin_sweep_stride_for_test = Some(2);
+    engine
+        .capture_facts
+        .observe_pin_rejoins(&engine.plan, &engine.pinned);
+    assert_eq!(
+        engine.capture_facts.pin_sweep_units_spent_for_test, 2,
+        "first pass observes one stride"
+    );
+    assert_eq!(
+        engine.capture_facts.pin_omission_cursor, 2,
+        "cursor resumes past the stride"
+    );
+    engine
+        .capture_facts
+        .observe_pin_rejoins(&engine.plan, &engine.pinned);
+    assert_eq!(
+        engine.capture_facts.pin_sweep_units_spent_for_test, 4,
+        "second pass resumes with the next stride"
+    );
+    assert_eq!(
+        engine.capture_facts.pin_omission_cursor, 4,
+        "cursor advances again"
+    );
+    engine
+        .capture_facts
+        .observe_pin_rejoins(&engine.plan, &engine.pinned);
+    assert_eq!(
+        engine.capture_facts.pin_sweep_units_spent_for_test, 5,
+        "third pass observes the tail only"
+    );
+    assert_eq!(
+        engine.capture_facts.pin_omission_cursor, 0,
+        "reaching the tail wraps the cursor"
+    );
+    assert!(
+        engine
+            .capture_facts
+            .pin_omission_windows
+            .iter()
+            .all(|window| window.rejoined.is_some()),
+        "every window observed its rejoin across the three passes"
+    );
+}
+
+/// Stride twin: without an override one sweep observes exactly the
+/// shared graph stride and no more — the bound is reused, never raised.
+/// An unbounded sweep (or a raised constant) observes all 65 and turns
+/// the ledger assertion RED.
+#[test]
+fn pin_omission_sweep_defaults_to_the_shared_stride() {
+    let (mut engine, _victim, healthy, _) = committed_two_provider_engine_with_pin_loss();
+    let module = engine
+        .plan
+        .modules
+        .iter()
+        .find(|module| module.object == healthy)
+        .cloned()
+        .expect("healthy row planned");
+    file_direct_omission_windows(&mut engine, &module, GRAPH_STRIDE + 1);
+    engine
+        .capture_facts
+        .observe_pin_rejoins(&engine.plan, &engine.pinned);
+    assert_eq!(
+        engine.capture_facts.pin_sweep_units_spent_for_test,
+        GRAPH_STRIDE as u64,
+        "one production stride per sweep"
+    );
+    assert_eq!(
+        engine.capture_facts.pin_omission_cursor, GRAPH_STRIDE,
+        "cursor resumes past the stride"
+    );
+}
+
+/// Settle twin: capture end sweeps past the first stride to completion,
+/// so every window is judged on the final committed state. A settle
+/// that swept once would strand three windows unobserved and turn the
+/// withdrawal assertions RED.
+#[test]
+fn pin_omission_settle_observes_past_the_first_stride_to_completion() {
+    let (mut engine, _victim, healthy, _) = committed_two_provider_engine_with_pin_loss();
+    let module = engine
+        .plan
+        .modules
+        .iter()
+        .find(|module| module.object == healthy)
+        .cloned()
+        .expect("healthy row planned");
+    engine.capture_facts.pin_sweep_stride_for_test = Some(2);
+    let keys = file_direct_omission_windows(&mut engine, &module, 5);
+    engine.settle_terminal_drain();
+    for key in &keys {
+        assert!(
+            !engine.capture_facts.history.losses.contains_key(key),
+            "gap {key:?} withdrawn"
+        );
+    }
+    assert_eq!(
+        engine.settled_pin_omission_notes().len(),
+        5,
+        "every window proves out past the first stride"
+    );
+    assert!(
+        engine.capture_facts.pin_omission_windows.is_empty(),
+        "windows drained"
     );
 }
 

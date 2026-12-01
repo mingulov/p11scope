@@ -39,6 +39,24 @@ def release_job():
     return ci_text().split("\n  release-preview:\n", 1)[1].split("\n  coverage:\n", 1)[0]
 
 
+def unquote_shell_word(word):
+    """Exactly one shell word: bare, or one balanced double-quote pair.
+
+    Anything else (unbalanced, empty, embedded quotes, trailing junk)
+    refuses with ValueError instead of comparing equal to a root.
+    """
+    if word == "" or '"' not in word:
+        if word == "":
+            raise ValueError("empty shell word")
+        return word
+    if len(word) < 2 or not word.startswith('"') or not word.endswith('"'):
+        raise ValueError(f"unbalanced quotes: {word}")
+    inner = word[1:-1]
+    if inner == "" or '"' in inner:
+        raise ValueError(f"malformed quoted word: {word}")
+    return inner
+
+
 def hosted_step(name):
     marker = f"      - name: {name}\n"
     block = hosted_job()
@@ -530,13 +548,47 @@ class ResidualGates(unittest.TestCase):
                          "FULL and p0 receipts each get one wrapped build-release call")
         for tmpdir, _, receipt in invocations:
             # The workflow quotes these expansions; the pinned values are
-            # the unquoted roots.
-            self.assertEqual(tmpdir.strip('"'), "$RUNNER_TEMP/release-evidence")
-            self.assertTrue(receipt.strip('"').startswith("$RUNNER_TEMP/release-evidence/receipt"),
+            # the unquoted roots. Both spellings are accepted (the quoted
+            # shape is pinned separately by the Rust twin); malformed
+            # words refuse in unquote_shell_word, never compare equal.
+            self.assertEqual(unquote_shell_word(tmpdir), "$RUNNER_TEMP/release-evidence")
+            self.assertTrue(unquote_shell_word(receipt).startswith("$RUNNER_TEMP/release-evidence/receipt"),
                             f"evidence-root argument missing: {receipt}")
         bare = [line for line in block.splitlines()
                 if "scripts/build-release.sh" in line and "release-evidence" not in line]
         self.assertEqual(bare, [])
+
+    def test_evidence_word_accepts_bare_and_one_quoted_pair(self):
+        root = "$RUNNER_TEMP/release-evidence"
+        self.assertEqual(unquote_shell_word(root), root)
+        self.assertEqual(unquote_shell_word('"%s"' % root), root)
+
+    def test_evidence_word_refuses_unbalanced_quote(self):
+        root = "$RUNNER_TEMP/release-evidence"
+        for word in ('"%s' % root, '%s"' % root):
+            with self.subTest(word=word), self.assertRaises(ValueError):
+                unquote_shell_word(word)
+
+    def test_evidence_word_refuses_empty(self):
+        for word in ("", '""'):
+            with self.subTest(word=word), self.assertRaises(ValueError):
+                unquote_shell_word(word)
+
+    def test_evidence_word_refuses_embedded_quote(self):
+        for word in ('$RUNNER_TEMP/relea"se-evidence', '"$RUNNER_TEMP"release-evidence"'):
+            with self.subTest(word=word), self.assertRaises(ValueError):
+                unquote_shell_word(word)
+
+    def test_evidence_word_refuses_trailing_junk(self):
+        root = "$RUNNER_TEMP/release-evidence"
+        with self.assertRaises(ValueError):
+            unquote_shell_word('"%s"junk' % root)
+
+    def test_evidence_word_refuses_doubled_quotes(self):
+        root = "$RUNNER_TEMP/release-evidence"
+        for word in ('""%s""' % root, '"%s""' % root):
+            with self.subTest(word=word), self.assertRaises(ValueError):
+                unquote_shell_word(word)
 
     def test_advisory_gate_exists(self):
         """F-27: cargo audit/deny CI gate + deny.toml."""

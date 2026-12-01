@@ -183,6 +183,7 @@ impl E2eWorkload {
         gate: &Path,
         iters: u32,
         delay_ms: u64,
+        sleep_us: u64,
         lifetime: E2eLifetime,
     ) -> Result<E2eProcess> {
         use std::os::unix::fs::OpenOptionsExt as _;
@@ -210,6 +211,8 @@ impl E2eWorkload {
             "--late",
             "--delay-ms",
             &delay_ms.to_string(),
+            "--sleep-us",
+            &sleep_us.to_string(),
         ]);
         if matches!(lifetime, E2eLifetime::HoldAfterWork) {
             command.arg("--hold");
@@ -492,6 +495,7 @@ fn headline_workload_holds_after_done_without_adding_calls() -> Result<()> {
         &held_gate,
         2,
         0,
+        0,
         E2eLifetime::HoldAfterWork,
     )?;
     held.wait_for("READY ", Duration::from_secs(30))?;
@@ -508,6 +512,7 @@ fn headline_workload_holds_after_done_without_adding_calls() -> Result<()> {
         &module,
         &control_gate,
         2,
+        0,
         0,
         E2eLifetime::ExitAfterWork,
     )?;
@@ -585,6 +590,7 @@ fn headline_workload_reports_early_exit_status_and_private_diagnostics() -> Resu
         missing.to_str().context("missing provider path")?,
         &gate,
         2,
+        0,
         0,
         E2eLifetime::HoldAfterWork,
     )?;
@@ -734,6 +740,7 @@ fn man1_e2e_inner(workload: &E2eWorkload, module: &str, observer: &Path) -> Resu
         &gate,
         100_000,
         2_000,
+        0,
         E2eLifetime::HoldAfterWork,
     )?;
     // READY prints before the gate wait: the workload is up and its
@@ -950,6 +957,20 @@ fn man1_e2e_inner(workload: &E2eWorkload, module: &str, observer: &Path) -> Resu
 const SCALE_TARGET_ENDPOINTS: u64 = 4097;
 const SCALE_MAX_TARGET: u64 = 8192;
 
+/// Scale-cell ledger workload: paced calls spanning multiples of the
+/// observer window. The 100k-iteration full-speed burst (~25s at ~40k
+/// calls/s) finished before late binding under load, so its calls shed
+/// pre-route and no S1 edge formed; it also flooded the ring (350k+
+/// lost). Paced work (~2k calls/s for ~100s) outlives any gate delay
+/// plus the window, so calls are in flight whenever the binding forms,
+/// at a drain-sustainable rate.
+/// [`scale_ledger_workload_spans_multiples_of_the_observer_window`]
+/// pins the span; the observer window below is unchanged.
+const SCALE_LEDGER_ITERS: u32 = 20_000;
+const SCALE_LEDGER_SLEEP_US: u64 = 5_000;
+const SCALE_LEDGER_DELAY_MS: u64 = 2_000;
+const SCALE_OBSERVER_DURATION_SECS: u64 = 30;
+
 /// The endpoint target for this run: the default 4,097 or the
 /// `P11SCOPE_SCALE2_TARGET` override inside 4,097..=8,192.
 fn scale_target() -> Result<u64> {
@@ -999,6 +1020,35 @@ fn scale_target_refuses_above_ceiling() {
 #[test]
 fn scale_target_refuses_a_non_number() {
     assert!(parse_scale_target(Some("many")).is_err());
+}
+
+/// The scale ledger's paced work must span a multiple of the observer
+/// window: the unpaced 100k burst (~25s) could finish before late
+/// binding under load, leaving no in-flight calls to route (the
+/// scale4097 flake). Paced work outlives any gate delay plus the
+/// window at a drain-sustainable rate (an unpaced burst fails both
+/// pins below).
+#[test]
+fn scale_ledger_workload_spans_multiples_of_the_observer_window() {
+    assert!(
+        SCALE_LEDGER_SLEEP_US > 0,
+        "the scale ledger is paced, never a full-speed burst"
+    );
+    let span_us = u64::from(SCALE_LEDGER_ITERS) * SCALE_LEDGER_SLEEP_US;
+    let window_us = SCALE_OBSERVER_DURATION_SECS * 1_000_000;
+    assert!(
+        span_us >= 3 * window_us,
+        "paced work ({span_us}us) spans 3x the {}s observer window",
+        SCALE_OBSERVER_DURATION_SECS
+    );
+    // Drain-sustainable: 10 calls per iteration at the paced rate,
+    // far below the ~40k/s burst that flooded the ring and slowed
+    // the binding passes (an upper bound: iteration cost adds more).
+    let calls_per_sec = 10_000_000 / SCALE_LEDGER_SLEEP_US.max(1);
+    assert!(
+        calls_per_sec <= 5_000,
+        "paced rate ({calls_per_sec} calls/s) stays drain-sustainable"
+    );
 }
 
 /// Exact population for near-cap targets: full SoftHSM copies plus a
@@ -1763,12 +1813,15 @@ fn scale4097_inner(
     let ledger_out = workload.path("ledger.out");
     let observer_out = workload.path("observer.out");
     let mut scale_evidence = ScaleFailureEvidence::arm(&out, &observer_out);
+    // Paced, window-spanning ledger work (see SCALE_LEDGER_*): calls stay
+    // in flight whenever the binding forms, at a drain-sustainable rate.
     let mut target = workload.spawn(
         &ledger_out,
         module,
         &gate,
-        100_000,
-        2_000,
+        SCALE_LEDGER_ITERS,
+        SCALE_LEDGER_DELAY_MS,
+        SCALE_LEDGER_SLEEP_US,
         E2eLifetime::ExitAfterWork,
     )?;
     target.wait_for("READY ", Duration::from_secs(30))?;
@@ -1785,12 +1838,13 @@ fn scale4097_inner(
             .arg("--manifest")
             .arg(manifest.to_str().context("manifest path")?);
     }
+    let observer_duration = SCALE_OBSERVER_DURATION_SECS.to_string();
     command
         .args([
             "--max-endpoints",
             "8192",
             "--duration",
-            "30",
+            observer_duration.as_str(),
             "--json",
             "-o",
         ])

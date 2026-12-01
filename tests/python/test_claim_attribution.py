@@ -64,6 +64,14 @@ class ClaimAttribution(unittest.TestCase):
         self.assertEqual(verdict["units"]["missing"], [])
         self.assertEqual(verdict["units"]["extra"], [])
 
+    def test_checker_default_tip_matches_suite_tip(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("checker", str(CHECKER))
+        checker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(checker)
+        self.assertEqual(checker.DEFAULT_TIP, TIP)
+
     def test_deleted_row_fails(self):
         data = self._mutated_table(lambda rows: rows.pop(0))
         self._fails_with(data, "missing row for unit")

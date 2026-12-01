@@ -938,8 +938,9 @@ jobs:
           UNRUN: scripts/ci/joint-stall-live.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
           UNRUN: scripts/ci/joint-saturating.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
           UNRUN: scripts/ci/key-operations-linked-control.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/ci/key-operations-system.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/ci/key-operations-shortlived.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
+          UNRUN: scripts/ci/key-operations-system.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
+          UNRUN: scripts/ci/key-operations-shortlived.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
+          UNRUN: scripts/ci/system-scope-cells-step.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
           UNRUN: scripts/verify-receipt-lane16.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
           UNRUN: scripts/verify-spy-forwarding.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
           UNRUN: scripts/verify-unidentified-exe-name.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
@@ -966,7 +967,7 @@ jobs:
           UNRUN: scripts/qualify-real-providers.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
           UNRUN: scripts/demo/container-scope.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
           UNRUN: scripts/demo/container-scope-kind.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
-          UNRUN: scripts/demo.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
+          UNRUN: scripts/demo.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
           UNRUN: scripts/matrix/nodata-matrix.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
           UNRUN: scripts/provider-matrix/remote-cell.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
           UNRUN: scripts/provider-matrix/run-matrix.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
@@ -1075,6 +1076,7 @@ jobs:
       - run: scripts/knative-e2e.sh --self-test
       - run: scripts/docker-copyup-changed-e2e.sh --self-test
       - run: scripts/docker-shared-layer-e2e.sh --self-test
+      - run: scripts/demo.sh --self-test
       - run: scripts/late-provider-negative.sh --self-test
       - run: scripts/tsprobe.sh --self-test
       - run: scripts/qualify-inventory-native.sh --self-test
@@ -1092,6 +1094,8 @@ jobs:
       - run: scripts/ci/build-counter-fixtures.sh --self-test
       - run: scripts/ci/build-wrap-fixtures.sh --self-test
       - run: scripts/ci/joint-stall-live.sh --self-test
+      - run: scripts/ci/key-operations-shortlived.sh --self-test
+      - run: scripts/ci/key-operations-system.sh --self-test
       - run: scripts/ci/run-root-integration.sh --self-test
       - run: scripts/ci/run-witness-cli.sh --self-test
       - run: scripts/ci/run-run-tree.sh --self-test
@@ -1418,8 +1422,8 @@ jobs:
       # The full receipt, logs and capture stay in ephemeral runner storage.
       # Only selected public outputs below are uploaded as artifacts.
       - run: mkdir -m 700 "$RUNNER_TEMP/release-evidence"
-      - run: scripts/ci/run-private.sh $RUNNER_TEMP/release-evidence/receipt/canary.summary -- env TMPDIR=$RUNNER_TEMP/release-evidence scripts/build-release.sh $RUNNER_TEMP/release-evidence/receipt
-      - run: scripts/ci/run-private.sh $RUNNER_TEMP/release-evidence/receipt-p0/canary.summary -- env TMPDIR=$RUNNER_TEMP/release-evidence scripts/build-release.sh --capture-mode p0 $RUNNER_TEMP/release-evidence/receipt-p0
+      - run: scripts/ci/run-private.sh $RUNNER_TEMP/release-evidence/receipt/canary.summary -- env TMPDIR="$RUNNER_TEMP/release-evidence" scripts/build-release.sh "$RUNNER_TEMP/release-evidence/receipt"
+      - run: scripts/ci/run-private.sh $RUNNER_TEMP/release-evidence/receipt-p0/canary.summary -- env TMPDIR="$RUNNER_TEMP/release-evidence" scripts/build-release.sh --capture-mode p0 "$RUNNER_TEMP/release-evidence/receipt-p0"
       - name: Release receipt summary
         if: ${{ !cancelled() }}
         shell: bash

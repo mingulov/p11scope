@@ -897,31 +897,31 @@ fn assert_release_preview_builds_full_and_p0(ci: &str) -> Result<(), String> {
             "P0 static pre-build",
         ),
         (
-            format!("TMPDIR={evidence}\" scripts/build-release.sh {evidence}/receipt\""),
+            format!(
+                "scripts/ci/run-private.sh $RUNNER_TEMP/release-evidence/receipt/canary.summary \
+                 -- env TMPDIR={evidence}\" scripts/build-release.sh {evidence}/receipt\""
+            ),
             "FULL official receipt run",
         ),
         (
             format!(
-                "TMPDIR={evidence}\" scripts/build-release.sh --capture-mode p0 \
+                "scripts/ci/run-private.sh $RUNNER_TEMP/release-evidence/receipt-p0/canary.summary \
+                 -- env TMPDIR={evidence}\" scripts/build-release.sh --capture-mode p0 \
                  {evidence}/receipt-p0\""
             ),
             "P0 official receipt run",
         ),
         (
-            format!(
-                "python3 -I scripts/package-release.py \\\n            --receipt {evidence}/receipt\" \\"
-            ),
-            "FULL public candidate",
+            "run: scripts/ci/run-private.sh $RUNNER_TEMP/receipt-summary.summary \
+             -- scripts/ci/release-receipt-summary-step.sh"
+                .to_string(),
+            "receipt summary step invocation",
         ),
         (
-            format!(
-                "python3 -I scripts/package-release.py \\\n            --capture-mode p0 \\\n            --receipt {evidence}/receipt-p0\" \\"
-            ),
-            "P0 public candidate",
-        ),
-        (
-            format!("for receipt in {evidence}/receipt\" {evidence}/receipt-p0\"; do"),
-            "receipt summary over both receipts",
+            "run: scripts/ci/run-private.sh $RUNNER_TEMP/assemble-release.summary \
+             -- scripts/ci/assemble-release-step.sh"
+                .to_string(),
+            "assemble step invocation",
         ),
         (
             "name: release-preview-public-assets-p0\n".to_string(),
@@ -930,7 +930,46 @@ fn assert_release_preview_builds_full_and_p0(ci: &str) -> Result<(), String> {
     ] {
         require_contract_marker(preview, &marker, contract)?;
     }
+    // Packaging and the receipt summary live in boundary step scripts (the
+    // job only invokes them through the private-dir wrapper): the FULL/P0
+    // proof follows the code there, with the same markers.
+    assert_assemble_step_packages_full_and_p0(&read("scripts/ci/assemble-release-step.sh"))?;
+    assert_receipt_summary_step_covers_both_receipts(&read(
+        "scripts/ci/release-receipt-summary-step.sh",
+    ))?;
     Ok(())
+}
+
+/// The assemble step builds both public candidates from their receipts.
+fn assert_assemble_step_packages_full_and_p0(step: &str) -> Result<(), String> {
+    let evidence = "\"$RUNNER_TEMP/release-evidence";
+    for (marker, contract) in [
+        (
+            format!(
+                "python3 -I scripts/package-release.py \\\n  --receipt {evidence}/receipt\" \\"
+            ),
+            "FULL public candidate",
+        ),
+        (
+            format!(
+                "python3 -I scripts/package-release.py \\\n  --capture-mode p0 \\\n  --receipt {evidence}/receipt-p0\" \\"
+            ),
+            "P0 public candidate",
+        ),
+    ] {
+        require_contract_marker(step, &marker, contract)?;
+    }
+    Ok(())
+}
+
+/// The summary step loops over both receipts, FULL and P0.
+fn assert_receipt_summary_step_covers_both_receipts(step: &str) -> Result<(), String> {
+    let evidence = "\"$RUNNER_TEMP/release-evidence";
+    require_contract_marker(
+        step,
+        &format!("for receipt in {evidence}/receipt\" {evidence}/receipt-p0\"; do"),
+        "receipt summary over both receipts",
+    )
 }
 
 /// The preview container image holds the FULL static binary, not the P0
@@ -9777,11 +9816,15 @@ aggregate-only-metrics default metrics"
     )));
     // H7 slice D: 21 hosted families plus the object-lane CKA_VALUE decoy
     // (CANARY_OBJECT_*), covered by the scanner self-test like the rest.
+    // Coverage is proven per family name: the self-test exercises each
+    // family's literal internally but prints only the family, since
+    // secret-shaped literals are outside the checker's upload vocabulary.
     assert_eq!(sentinels.len(), 22, "unexpected fixture sentinel inventory");
     for sentinel in sentinels {
+        let family = sentinel.split('_').nth(1).expect("canary family");
         assert!(
-            lanes.contains(&sentinel),
-            "scanner self-test omitted fixture sentinel {sentinel}"
+            lanes.contains(&format!("scanner sentinel OK: {family}")),
+            "scanner self-test omitted fixture sentinel family {family}"
         );
     }
 
@@ -27761,6 +27804,14 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
         if call == "scripts/verify-attach-e2e.sh --diagnose-skips" {
             return Some(("scripts/verify-attach-e2e.sh", true));
         }
+        // The private-dir wrapper delegates to its inner script: the summary
+        // path varies (per-step output file), but the inner call is pinned
+        // exactly like an unwrapped one.
+        if call.starts_with("scripts/ci/run-private.sh ")
+            && call.ends_with(" -- scripts/verify-attach-e2e.sh --diagnose-skips")
+        {
+            return Some(("scripts/verify-attach-e2e.sh", true));
+        }
         let call = call.strip_prefix("python3 -I ").unwrap_or(call);
         let (command, tail) = call.split_once(' ').unwrap_or((call, ""));
         match (command.starts_with("scripts/") && is_lane(command), tail) {
@@ -27791,6 +27842,11 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
             "run: scripts/verify-attach-e2e.sh --self-test",
             "scripts/verify-attach-e2e.sh",
             false,
+        ),
+        (
+            "run: scripts/ci/run-private.sh $RUNNER_TEMP/attach-full.summary -- scripts/verify-attach-e2e.sh --diagnose-skips",
+            "scripts/verify-attach-e2e.sh",
+            true,
         ),
         (
             "run: python3 -I scripts/run-python-suites.py",
@@ -27884,16 +27940,20 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
         (
             "privileged-e2e",
             "github.event_name == 'workflow_dispatch'",
-            &["scripts/system-scope-measure.sh"],
+            &[
+                "scripts/ci/run-private.sh",
+                "scripts/ci/system-scope-cells-step.sh",
+                "scripts/ci/validate-system-records-step.sh",
+            ],
         ),
         (
             "release-preview",
             "github.event_name == 'workflow_dispatch'",
             &[
                 "scripts/build-release.sh",
-                "scripts/export-source.py",
-                "scripts/release-notices.py",
-                "scripts/package-release.py",
+                "scripts/ci/run-private.sh",
+                "scripts/ci/assemble-release-step.sh",
+                "scripts/ci/release-receipt-summary-step.sh",
             ],
         ),
         (
@@ -28225,17 +28285,22 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
         );
     }
     // The same for the preview's P0 half: without its own receipt run and
-    // packaging the job proves FULL only.
-    for marker in [
-        "scripts/build-release.sh --capture-mode p0",
-        "python3 -I scripts/package-release.py \\\n            --capture-mode p0 \\",
-    ] {
-        let dropped = ci.replacen(marker, "", 1);
-        assert!(
-            assert_release_preview_builds_full_and_p0(&dropped).is_err(),
-            "removing the preview {marker:?} step must fail"
-        );
-    }
+    // packaging the job proves FULL only. The receipt run is still a job
+    // step; packaging moved into the assemble step script, so its removal
+    // is proved against the script's own assertion.
+    let p0_receipt = "scripts/build-release.sh --capture-mode p0";
+    let dropped = ci.replacen(p0_receipt, "", 1);
+    assert!(
+        assert_release_preview_builds_full_and_p0(&dropped).is_err(),
+        "removing the preview {p0_receipt:?} step must fail"
+    );
+    let assemble = read("scripts/ci/assemble-release-step.sh");
+    let p0_package = "python3 -I scripts/package-release.py \\\n  --capture-mode p0 \\";
+    let dropped_package = assemble.replacen(p0_package, "", 1);
+    assert!(
+        assert_assemble_step_packages_full_and_p0(&dropped_package).is_err(),
+        "removing the assemble {p0_package:?} step must fail"
+    );
     // The P0 pre-build must keep its own target dir: without it the P0
     // bytes overwrite the FULL binary the image copies.
     let default_dir = ci.replacen(" --target-dir target/p0-preview", "", 1);
@@ -29820,6 +29885,10 @@ sizing = json.load(open(sys.argv[1]))
 floor = json.load(open(sys.argv[2]))
 mode = sys.argv[3]
 evidence = checker.evidence_fixture(checker.LEGACY_SURFACES)
+# Scan tables carry scan labels even alone: production labels every
+# scanned table by path and version, never legacy.
+evidence["surfaces"][0]["source"] = (
+    f"{evidence['discovery'][0]['path']} table 2.40")
 evidence.update(table_entries=68, slots=68, active_slots=68, attached_probes=136)
 document = checker.document_fixture(
     evidence, schema=checker.METRICS_SCHEMA, mode="metrics", privacy="aggregate-only")

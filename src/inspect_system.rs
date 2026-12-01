@@ -11292,7 +11292,10 @@ int main(int argc, char **argv) {
         };
         let budget_only: BTreeMap<AttributionLoss, usize> =
             [(AttributionLoss::Budget, 3)].into_iter().collect();
-        assert!(matches(&summary(&budget_only)), "a budget-only summary matches");
+        assert!(
+            matches(&summary(&budget_only)),
+            "a budget-only summary matches"
+        );
         let mixed: BTreeMap<AttributionLoss, usize> = [
             (AttributionLoss::Budget, 2),
             (AttributionLoss::OverlayKernelUnavailable, 1),

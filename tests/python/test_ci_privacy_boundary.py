@@ -38,6 +38,7 @@ canary_checker = load_path(ROOT / "scripts/check-canary-evidence.py",
 import _canary_emit as emit
 
 FIXED_FAILURE = "privacy canary failed: 1 hits in 1 files; diagnostics withheld"
+FIXED_STEP_FAILURE = "step failed; output withheld"
 FIXED_PASS = "privacy canary passed"
 
 # Jobs containing lane steps (workflows that run build-release.sh,
@@ -99,7 +100,7 @@ _WRAPPED_STEPS = {
 }
 
 _WRAPPER_RE = re.compile(
-    r"^scripts/ci/run-private\.sh (\S+) -- (\S.*)$")
+    r"^scripts/ci/run-private\.sh (--canary )?(\S+) -- (\S.*)$")
 _SHELL_OPS = re.compile(r"[|>&;]|`|\$\(")
 
 # Summary files the emitter writes (normalized: $RUNNER_TEMP and the
@@ -420,24 +421,44 @@ class BoundaryTests(unittest.TestCase):
                         match = _WRAPPER_RE.match(body.strip())
                         if not match:
                             continue
-                        summary = _normalize(match.group(1))
+                        summary = _normalize(match.group(2))
                         self.assertTrue(
                             summary in uploads
-                            or match.group(1) in console_only,
+                            or match.group(2) in console_only,
                             f"{workflow} {job} {step_name!r}: summary "
-                            f"{match.group(1)} is neither uploaded nor "
+                            f"{match.group(2)} is neither uploaded nor "
                             "listed console-only")
+
+    def test_no_wrapped_step_claims_canary(self):
+        # Every wrapped lane step is a non-canary (or mixed) command:
+        # cell drivers, record validators, release builds that run the
+        # canary gate among other stages. The wrapper sees only the
+        # exit code, so a mixed step cannot attribute a failure to the
+        # canary stage and must use the step failure line. Only a step
+        # wrapping a pure canary checker may pass --canary; adding one
+        # updates this pin with the wrapped checker command.
+        claimed = []
+        for workflow, wanted_jobs in _CANARY_JOBS.items():
+            jobs = _parse_workflow(workflow)
+            for job in wanted_jobs:
+                for step_name, body in jobs[job]["run"]:
+                    match = _WRAPPER_RE.match(body.strip())
+                    if match and match.group(1):
+                        claimed.append((workflow, job, step_name))
+        self.assertEqual(claimed, [])
 
 
 class WrapperTests(unittest.TestCase):
     maxDiff = 4096
 
-    def _run_wrapped(self, argv, directory):
+    def _run_wrapped(self, argv, directory, canary=False):
         summary = directory / "step.summary"
         env = dict(os.environ, RUNNER_TEMP=str(directory))
+        wrapper = [str(ROOT / "scripts/ci/run-private.sh")]
+        if canary:
+            wrapper.append("--canary")
         result = subprocess.run(
-            [str(ROOT / "scripts/ci/run-private.sh"), str(summary),
-             "--", *argv],
+            [*wrapper, str(summary), "--", *argv],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
             cwd=ROOT)
         logs = sorted((directory / "run-private").glob("step-*.log"))
@@ -458,11 +479,29 @@ class WrapperTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             result, summary, _ = self._run_wrapped(
-                self._schema_plant(directory, pin), directory)
+                self._schema_plant(directory, pin), directory,
+                canary=True)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, b"")
         self.assertEqual(result.stderr, (FIXED_FAILURE + "\n").encode())
         self.assertEqual(summary, (FIXED_FAILURE + "\n").encode())
+        self.assertNotIn(pin, result.stdout + result.stderr + summary)
+
+    def test_wrapper_hides_failing_step_output_without_canary_counts(self):
+        # Twin: a non-canary wrapped failure withholds its output
+        # without claiming canary hits; the canary shape above keeps
+        # its counts. Same plant, same hidden log, different line.
+        pin = canary_checker.fixture_sentinels()["PIN"]
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            result, summary, _ = self._run_wrapped(
+                self._schema_plant(directory, pin), directory)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, b"")
+        self.assertEqual(result.stderr,
+                         (FIXED_STEP_FAILURE + "\n").encode())
+        self.assertEqual(summary, (FIXED_STEP_FAILURE + "\n").encode())
+        self.assertNotIn(b"canary", result.stdout + result.stderr + summary)
         self.assertNotIn(pin, result.stdout + result.stderr + summary)
 
     def test_wrapper_hides_crashing_checker_output(self):
@@ -485,7 +524,7 @@ class WrapperTests(unittest.TestCase):
             result, summary, logged = self._run_wrapped(
                 [sys.executable, "-I", str(mutant),
                  "canary", "default-safe-profile", str(output), "64"],
-                directory)
+                directory, canary=True)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, b"")
         self.assertEqual(result.stderr, (FIXED_FAILURE + "\n").encode())
@@ -508,6 +547,16 @@ class WrapperTests(unittest.TestCase):
                 ["sh", "-c", "exit 7"], directory)
             self.assertEqual(result.returncode, 7)
             self.assertEqual(result.stdout, b"")
+            self.assertEqual(result.stderr,
+                             (FIXED_STEP_FAILURE + "\n").encode())
+            self.assertEqual(summary,
+                             (FIXED_STEP_FAILURE + "\n").encode())
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            result, summary, _ = self._run_wrapped(
+                ["sh", "-c", "exit 7"], directory, canary=True)
+            self.assertEqual(result.returncode, 7)
+            self.assertEqual(result.stdout, b"")
             self.assertEqual(result.stderr, (FIXED_FAILURE + "\n").encode())
             self.assertEqual(summary, (FIXED_FAILURE + "\n").encode())
 
@@ -518,8 +567,9 @@ class WrapperTests(unittest.TestCase):
                 ["bash", "-c", "kill -SEGV $$"], directory)
         self.assertEqual(result.returncode, 139)
         self.assertEqual(result.stdout, b"")
-        self.assertEqual(result.stderr, (FIXED_FAILURE + "\n").encode())
-        self.assertEqual(summary, (FIXED_FAILURE + "\n").encode())
+        self.assertEqual(result.stderr,
+                         (FIXED_STEP_FAILURE + "\n").encode())
+        self.assertEqual(summary, (FIXED_STEP_FAILURE + "\n").encode())
 
     def test_wrapper_keeps_exit_code_when_emit_fails(self):
         # F5 note: a summary write failure loses the artifact file (the
@@ -609,6 +659,10 @@ class EmitterTests(unittest.TestCase):
         self.assertEqual(emit.render_privacy_passed(), FIXED_PASS)
         self.assertEqual(emit.PASS_MESSAGES, {"canary_passed": FIXED_PASS})
 
+    def test_step_failure_renders_exact_constant(self):
+        self.assertEqual(emit.render_step_failure(), FIXED_STEP_FAILURE)
+        self.assertEqual(emit.STEP_FAILURE, FIXED_STEP_FAILURE)
+
     def test_emit_cli_maps_returncode(self):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
@@ -628,13 +682,25 @@ class EmitterTests(unittest.TestCase):
                 capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0)
             self.assertEqual(result.stdout, "")
+            self.assertEqual(result.stderr, FIXED_STEP_FAILURE + "\n")
+            self.assertEqual(failed.read_text(), FIXED_STEP_FAILURE + "\n")
+            canary_failed = directory / "canary-fail.summary"
+            result = subprocess.run(
+                [sys.executable, "-I", str(ROOT / "scripts/_canary_emit.py"),
+                 "emit", "--canary", "3", str(canary_failed)],
+                capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
             self.assertEqual(result.stderr, FIXED_FAILURE + "\n")
-            self.assertEqual(failed.read_text(), FIXED_FAILURE + "\n")
+            self.assertEqual(canary_failed.read_text(), FIXED_FAILURE + "\n")
 
     def test_emit_cli_rejects_misuse(self):
         with tempfile.TemporaryDirectory():
             for argv in ([], ["emit"], ["emit", "x", "y"],
-                        ["emit", "0"], ["bogus", "0", "y"]):
+                        ["emit", "0"], ["bogus", "0", "y"],
+                        ["emit", "--canary"], ["emit", "--canary", "x", "y"],
+                        ["emit", "0", "y", "--canary"],
+                        ["emit", "--canary", "0"]):
                 with self.subTest(argv=argv):
                     result = subprocess.run(
                         [sys.executable, "-I",

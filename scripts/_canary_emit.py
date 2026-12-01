@@ -25,6 +25,13 @@ PASS_MESSAGES = {
     "canary_passed": "privacy canary passed",
 }
 
+#: The wrapper failure line for a non-canary step: the wrapped command
+#: is not a canary checker (cell drivers, record validators, release
+#: assembly), so a canary-hits count would misattribute the failure.
+#: A constant, like every other emitted line: no stdio, no counts
+#: object, no capture content in any form.
+STEP_FAILURE = "step failed; output withheld"
+
 _MAX_COUNT = 999999
 
 
@@ -52,18 +59,28 @@ def render_privacy_passed():
     return PASS_MESSAGES["canary_passed"]
 
 
-def emit_step_summary(returncode, summary_path):
+def render_step_failure():
+    """The exact non-canary failure line; a constant, no capture content."""
+    return STEP_FAILURE
+
+
+def emit_step_summary(returncode, summary_path, canary=False):
     """Write the constant step summary for a CI boundary wrapper run.
 
-    The returncode selects the constant (zero passes, anything else
-    fails); only the constant line is written and printed, to stdout on
-    pass and stderr on failure. Renderer only: always succeeds when its
-    arguments parse, so a summary failure can never mask the step code.
+    The returncode selects pass/fail (zero passes, anything else
+    fails); the step kind selects the failure constant: a canary step
+    keeps its hits/files counts, a non-canary step reports only that
+    it failed with its output withheld. Only the constant line is
+    written and printed, to stdout on pass and stderr on failure.
+    Renderer only: always succeeds when its arguments parse, so a
+    summary failure can never mask the step code.
     """
     if returncode == 0:
         summary = render_privacy_passed()
-    else:
+    elif canary:
         summary = render_privacy_failure()
+    else:
+        summary = render_step_failure()
     with open(summary_path, "w", encoding="utf-8") as stream:
         stream.write(summary + "\n")
     if returncode == 0:
@@ -73,19 +90,25 @@ def emit_step_summary(returncode, summary_path):
     return 0
 
 
+_EMIT_USAGE = "usage: _canary_emit.py emit [--canary] RETURNCODE SUMMARY_PATH"
+
+
 def _emit_main(argv):
-    if len(argv) != 3 or argv[0] != "emit":
-        print("usage: _canary_emit.py emit RETURNCODE SUMMARY_PATH",
-              file=sys.stderr)
+    args = list(argv)
+    canary = False
+    if len(args) >= 2 and args[0] == "emit" and args[1] == "--canary":
+        canary = True
+        del args[1]
+    if len(args) != 3 or args[0] != "emit":
+        print(_EMIT_USAGE, file=sys.stderr)
         return 2
     try:
-        returncode = int(argv[1])
+        returncode = int(args[1])
     except ValueError:
-        print("usage: _canary_emit.py emit RETURNCODE SUMMARY_PATH",
-              file=sys.stderr)
+        print(_EMIT_USAGE, file=sys.stderr)
         return 2
     try:
-        return emit_step_summary(returncode, argv[2])
+        return emit_step_summary(returncode, args[2], canary=canary)
     except OSError as error:
         print(f"_canary_emit.py: cannot write summary: {error}",
               file=sys.stderr)

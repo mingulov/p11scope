@@ -82,6 +82,7 @@ _MATRIX_HOST = (".release-rust-version", "scripts/cargo.sh", "scripts/prepare-de
 # it and every file it or its children load, read or run.
 _MATRIX_SELF_TEST = (
     _STRICT, "scripts/_loader.py", "scripts/_canary_emit.py", "scripts/canary_process_custody.py",
+    "tests/python/fake_sudo.py",
     "tests/python/json_signal_lifetime_probe.py",
     "tests/python/test_release_matrix_contract.py", "tests/python/test_canary_evidence.py",
     "tests/python/test_canary_object.py", "tests/python/test_canary_workload.py",

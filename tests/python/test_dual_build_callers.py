@@ -13,7 +13,6 @@ import shutil
 import stat
 import struct
 import subprocess
-import sys
 import tempfile
 import time
 import unittest
@@ -32,46 +31,13 @@ PREPARED = ("P11SCOPE_PREPARED_STABLE_CARGO", "P11SCOPE_PREPARED_STABLE_RUSTC",
 STAGED_REPO_SCRIPTS = ("product-build.sh", "cargo.sh", "lib.sh", "cleanup-traps.sh",
                        "release-matrix-contract.py", "runner_inputs.py")
 STAGED_CONTRACT_CLOSURE = ("scripts/ci/result_row.py",)
-# Fake sudo for the canary acquisition boundary: the exact
-# reclaim_root_output pair confined to the test work root (@ROOT@ is
-# replaced with the quoted root when the shim is written). Same rule
-# as the release-matrix fake sudo: at least one operand, every
-# operand absolute without dot-dot and under the root, caller's own
-# identity for chown. No existence check: unmatched reclaim globs
-# reach the shim literally and the fixture is deliberately partial.
-_OBJECT_SUDO_SHIM = r'''
-import os
-import pathlib
-import sys
-ROOT = pathlib.Path(@ROOT@)
-args = sys.argv[1:]
-if args[:1] == ["-n"]:
-    args = args[1:]
-def confined(paths):
-    return bool(paths) and all(
-        pathlib.Path(value).is_absolute()
-        and ".." not in pathlib.Path(value).parts
-        and pathlib.Path(value).is_relative_to(ROOT) for value in paths)
-def refuse():
-    print("unknown external sudo operation", file=sys.stderr)
-    raise SystemExit(94)
-if not args:
-    refuse()
-if args[0] == "chown":
-    if (args[1:2] == ["-R"]
-            and args[2:3] == [f"{os.getuid()}:{os.getgid()}"]
-            and confined(args[3:])):
-        raise SystemExit(0)
-    refuse()
-if args[0] == "chmod":
-    if args[1:3] == ["-R", "u+rwX"] and confined(args[3:]):
-        raise SystemExit(0)
-    refuse()
-try:
-    os.execvp(args[0], args)
-except OSError:
-    refuse()
-'''
+# The one shared fake-sudo decision, rendered as shell for the
+# acquisition shim below: this flow issues hundreds of sudo calls
+# under a tight timeout, and a Python shim's startup cost alone
+# breaks it. Same contract as decide(), proven over the shared
+# corpus by test_rendered_shell_matches_decide.
+_FAKE_SUDO_RENDER = runpy.run_path(
+    str(ROOT / "tests/python/fake_sudo.py"))["render_sh"]
 
 SPIKE_RECORDER = r"""
 #include <stdio.h>
@@ -610,15 +576,8 @@ else:
             (self.repo / "scripts" / name).symlink_to(self.bin / "dispatch.py")
         sudo = self.bin / "sudo"
         sudo.unlink()
-        # The shim swallows exactly the reclaim_root_output pair confined
-        # to this test's work root (same rule as the release-matrix fake
-        # sudo): chmod -R u+rwX then chown -R caller, at least one operand,
-        # every operand absolute, no dot-dot, under the root. The fronted
-        # canary script emits no bare chown, so only -R is accepted.
-        # Anything else still execs for real; a malformed chown/chmod is
-        # refused loudly instead of running with privilege.
-        sudo.write_text("#!" + sys.executable + "\n" + _OBJECT_SUDO_SHIM.replace(
-            "@ROOT@", json.dumps(str(self.work))))
+        sudo.write_text(_FAKE_SUDO_RENDER(
+            str(self.work), f"{os.getuid()}:{os.getgid()}"))
         sudo.chmod(0o755)
         boundary = '''import json, os, pathlib, sys, time
 config = json.loads(pathlib.Path(os.environ["P11SCOPE_DUAL_BUILD_CONFIG"]).read_text())
@@ -670,6 +629,7 @@ if "--object-pilot" in args:
                           ("chown",),
                           ("chmod",),
                           ("-n", "chown", "--dereference", identity, str(self.work)),
+                          ("chown", "-R", identity, str(self.work)),
                           ("-n", "chown", "-R", "0:0", str(self.work)),
                           ("-n", "chown", "-R", identity, str(outside)),
                           ("-n", "chown", "-R", identity, "relative/path"),
@@ -677,6 +637,7 @@ if "--object-pilot" in args:
                            str(self.work / ".." / "evil")),
                           ("-n", "chown", "-R", identity),
                           ("-n", "chmod", "-R", "u+rwX", str(outside)),
+                          ("chmod", "-R", "u+rwX", str(self.work)),
                           ("-n", "chmod", "-R", "644", str(self.work)),
                           ("-n", "chmod", "-R", "u+rwX"),
                           ("-n", "chmod", "-R", "u+rwX", ""),

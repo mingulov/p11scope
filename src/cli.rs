@@ -123,6 +123,21 @@ impl Drop for VerbosityTestGuard {
     }
 }
 
+/// Reads the resting run-scoped verbosity with
+/// [`TEXT_VERBOSITY_TEST_LOCK`] held, so the read cannot observe another
+/// test's temporary level. Tests that assert on the resting level (rather
+/// than setting their own through [`VerbosityTestGuard`]) must read
+/// through this helper: a bare [`text_verbosity()`] call races with
+/// parallel guard holders on other threads. The value is copied under
+/// the lock, so dropping the guard on return is exact.
+#[cfg(test)]
+pub(crate) fn resting_text_verbosity() -> TextVerbosity {
+    let _serial = TEXT_VERBOSITY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    text_verbosity()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScopeArg {
     Pid(u32),
@@ -4636,7 +4651,48 @@ mod tests {
         );
         assert!(TextVerbosity::resolve(true, true).is_err());
         assert_eq!(TextVerbosity::default(), TextVerbosity::Concise);
-        assert_eq!(text_verbosity(), TextVerbosity::Concise);
+        // Serialized: a bare text_verbosity() read races with parallel
+        // VerbosityTestGuard holders (failed 199/800 under stress); the
+        // resting level is Concise whenever no guard is active.
+        assert_eq!(resting_text_verbosity(), TextVerbosity::Concise);
+    }
+
+    /// Twin for the parallel-run race on the resting global: setter
+    /// threads hammer Verbose/Quiet guards while the reader asserts the
+    /// resting level through the serialized helper. A bare
+    /// `text_verbosity()` read here observes a foreign hold and fails
+    /// (the resolved-flags flake mechanism); serialized reads block
+    /// until each hold drops and always see the restored Concise.
+    #[test]
+    fn verbosity_resting_read_survives_setter_hammer() {
+        const SETTERS: usize = 4;
+        const ROUNDS: u32 = 2000;
+        let setters: Vec<_> = (0..SETTERS)
+            .map(|setter| {
+                std::thread::spawn(move || {
+                    for round in 0..ROUNDS {
+                        let level = if (round + setter as u32).is_multiple_of(2) {
+                            TextVerbosity::Verbose
+                        } else {
+                            TextVerbosity::Quiet
+                        };
+                        let guard = VerbosityTestGuard::set(level);
+                        std::thread::yield_now();
+                        drop(guard);
+                    }
+                })
+            })
+            .collect();
+        for _ in 0..SETTERS as u32 * ROUNDS {
+            assert_eq!(
+                resting_text_verbosity(),
+                TextVerbosity::Concise,
+                "a serialized resting read never observes a foreign hold"
+            );
+        }
+        for setter in setters {
+            setter.join().expect("setter thread");
+        }
     }
 
     #[test]

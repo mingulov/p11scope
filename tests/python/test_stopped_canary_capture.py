@@ -1380,6 +1380,27 @@ def owned_case(pid, directory, case, program, provider):
             if case == 'capture_first_watchdog':
                 assert any(retained_states), 'watchdog was never retained'
                 assert 5 in source.inventory_ms_counts, 'hook maps never inventoried'
+            # Hook maps dump iff inventoried: five files, manifest rows
+            # and receipt surfaces beside a real watchdog, none without
+            # (a refused hook start manifests the capture maps only).
+            # The two staged/final replays above already digest-bind
+            # every published surface; this pins the hook set itself.
+            published = json.loads((Path(directory) / f'mapdump_manifest_{config.lane}.json').read_text())
+            manifest_ms = sorted(row['name'] for row in published if row['name'].startswith('MS_'))
+            dumped_ms = sorted(path.name for path in
+                               Path(directory).glob(f'mapdump_MS_*_{config.lane}.json'))
+            if 5 in source.inventory_ms_counts:
+                assert manifest_ms == ['MS_CFG', 'MS_CGROUP', 'MS_CLEARED',
+                                       'MS_COUNTS', 'MS_STOPS'], manifest_ms
+                assert dumped_ms == [f'mapdump_{name}_{config.lane}.json'
+                                     for name in manifest_ms], dumped_ms
+                by_name = {row['name']: row for row in published}
+                receipt_ids = {row['id'] for row in receipt['surfaces']}
+                assert {by_name[name]['id'] for name in manifest_ms} <= receipt_ids
+            else:
+                assert source.inventory_ms_counts == [0] * len(source.inventory_ms_counts), \
+                    source.inventory_ms_counts
+                assert manifest_ms == [] and dumped_ms == [], (manifest_ms, dumped_ms)
         else:
             assert not list(Path(directory).glob('mapdump_*'))
             assert not list(Path(directory).glob(f'.{config.lane}.*'))
@@ -2054,6 +2075,52 @@ class MemberStopPartitionTests(unittest.TestCase):
                         assert_refusal(
                             'owned lane carries a partial member-stop map set',
                             lambda: capture.partition_member_stop_maps(rows, 'owned'))
+
+
+class MemberStopAcquisitionTests(unittest.TestCase):
+    """Partitioned hook rows normalize for dump, receipt and manifest.
+
+    The five hook maps are auxiliary, never capture state, but they
+    are still observer-owned kernel memory: the owned canary pins,
+    dumps and scans all five (or none on a refused hook start).
+    Dispatch is by map type, never by name.
+    """
+
+    def test_normalize_routes_each_hook_map_by_type(self):
+        rows = [{'id': 5000 + index, 'name': name, 'type': kind,
+                 'bytes_key': key, 'bytes_value': value,
+                 'max_entries': entries, 'map_flags': accepted[0],
+                 'bytes_memlock': 64, 'frozen': 0, 'btf_id': 7}
+                for index, (name, (kind, key, value, entries, accepted))
+                in enumerate(capture.MEMBER_STOP_MAP_SHAPES.items())]
+        normalized = capture.normalize_member_stop_maps(rows)
+        self.assertEqual([item['name'] for item in normalized],
+                         list(capture.MEMBER_STOP_MAP_SHAPES))
+        self.assertEqual([item['id'] for item in normalized],
+                         [5000 + index for index in range(5)])
+        oracles = {item['name']: item['oracle'] for item in normalized}
+        self.assertEqual(oracles, {
+            'MS_CFG': 'dump', 'MS_CGROUP': 'refused-lookup',
+            'MS_STOPS': 'dump', 'MS_CLEARED': 'dump', 'MS_COUNTS': 'dump'})
+
+    def test_normalize_empty_in_empty_out(self):
+        self.assertEqual(capture.normalize_member_stop_maps([]), [])
+
+    def test_normalize_refuses_unidentified_rows(self):
+        good = {'id': 5000, 'name': 'MS_CFG', 'type': 'array',
+                'bytes_key': 4, 'bytes_value': 8, 'max_entries': 1,
+                'map_flags': 128}
+        for bad_id in (0, -1, True, 1.5, '5000', None):
+            with self.subTest(bad_id=bad_id):
+                row = dict(good, id=bad_id)
+                assert_refusal('member-stop map row is not an identified map',
+                               lambda: capture.normalize_member_stop_maps([row]))
+        row = dict(good)
+        del row['id']
+        assert_refusal('member-stop map row is not an identified map',
+                       lambda: capture.normalize_member_stop_maps([row]))
+        assert_refusal('member-stop map row is not an identified map',
+                       lambda: capture.normalize_member_stop_maps([None]))
 
 
 class OwnedWatchdogMapCoherenceTests(unittest.TestCase):

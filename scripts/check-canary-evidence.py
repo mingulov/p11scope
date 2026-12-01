@@ -185,6 +185,17 @@ START_SNAPSHOT_LANES = {
 OBJECT_COMPLETION_LANES = {"object-lp64", "object-ia32"}
 OWNED_METRICS_LANES = {"owned-default-metrics", "owned-feature-metrics"}
 
+#: The run-tree first-map stop hook maps (crates/ebpf/native/member_stop.c):
+#: auxiliary, never capture state. Owned lanes dump and scan all five when
+#: the hooks start, or none when the start was refused; the producer's
+#: partition table (capture-stopped-canary.py MemberStopMap) pins their
+#: fixed small shapes, and the self-test below refuses any drift between
+#: the two tables. Never an exclusion: every named map is a scanned
+#: surface in its own right.
+MEMBER_STOP_MAP_NAMES = frozenset({
+    "MS_CFG", "MS_CGROUP", "MS_STOPS", "MS_CLEARED", "MS_COUNTS",
+})
+
 
 # Loader and pause identities the observer holds privately. None of them may
 # reach profile/metrics JSON, trace output, an observer or workload log,
@@ -1861,7 +1872,7 @@ def assert_stopped_snapshot(manifest, prefix):
         raise AssertionError("stopped snapshot: malformed or unavailable evidence") from None
 
 
-def owned_map_surfaces(label, manifest, expected, prefix):
+def owned_map_surfaces(label, manifest, expected, prefix, extra=()):
     """Every owned map paired with the file the privacy scan reads it from.
 
     Dispatch is by map *type*, never by name: a ringbuf has no key/value
@@ -1871,11 +1882,19 @@ def owned_map_surfaces(label, manifest, expected, prefix):
     refusal; every other map is read as its `bpftool` dump. A map with no
     surface on disk is a failure, never a skip — an unscanned owned map is
     exactly the privacy hole this gate exists to close.
+
+    `extra` names auxiliary maps the lane dumps beside the capture
+    inventory (the owned lanes' hook maps): all of them or none —
+    a partial auxiliary set is refused like any inventory mismatch,
+    and every accepted row is scanned like every other surface.
     """
     if any("snapshot" in item for item in manifest):
         assert_stopped_snapshot(manifest, prefix)
     names = {item["name"] for item in manifest}
-    assert names == expected, f"{label}: map inventory {names} != {expected}"
+    extra = set(extra)
+    assert not (extra & set(expected)), f"{label}: auxiliary names overlap the capture inventory"
+    assert names == set(expected) or names == set(expected) | extra, \
+        f"{label}: map inventory {names} != {expected}"
     ids = [item['id'] for item in manifest]
     assert all(isinstance(map_id, int) and map_id > 0 for map_id in ids), ids
     assert len(ids) == len(set(ids)), f"{label}: duplicate observer-owned map ids {ids}"
@@ -1899,12 +1918,13 @@ def owned_map_surfaces(label, manifest, expected, prefix):
     return surfaces
 
 
-def assert_exact_owned_map_inventory(work, lane, expected):
+def assert_exact_owned_map_inventory(work, lane, expected, extra=()):
     return owned_map_surfaces(
         lane,
         read_json(f"{work}/mapdump_manifest_{lane}.json"),
         expected,
         f"{work}/{lane}",
+        extra=extra,
     )
 
 
@@ -3481,6 +3501,33 @@ def main(argv=None):
             }, surfaces
             print("owned map inventory routes every map by type: OK")
 
+            # The owned lanes' hook maps ride the same manifest with the
+            # same type-routed oracles: all five beside the capture
+            # inventory when the hooks start, none when the start was
+            # refused. Shapes come from the producer's own partition
+            # table, so this twin refuses any drift between the two.
+            producer = runpy.run_path(str(SCRIPT_DIR / "capture-stopped-canary.py"))
+            hook_shapes = producer["MEMBER_STOP_MAP_SHAPES"]
+            assert set(hook_shapes) == MEMBER_STOP_MAP_NAMES, hook_shapes
+            owned = json.loads(json.dumps(manifest))
+            for map_id, name in enumerate(sorted(MEMBER_STOP_MAP_NAMES),
+                                          start=len(owned) + 1):
+                kind, key, value, entries, _accepted = hook_shapes[name]
+                owned.append({
+                    "name": name, "id": map_id, "max_entries": entries,
+                    "key_size": key, "value_size": value, "type": kind,
+                    "oracle": "refused-lookup" if kind == "cgroup_array" else "dump",
+                    "file": f"{scan_dir}/mapdump_{name}_lane.json",
+                })
+            write_surfaces(owned)
+            hooked = owned_map_surfaces("lane", owned, SAFE_MAPS, prefix,
+                                        extra=MEMBER_STOP_MAP_NAMES)
+            assert len(hooked) == len(SAFE_MAPS) + len(MEMBER_STOP_MAP_NAMES)
+            assert all(path.is_file() for path in hooked), hooked
+            base = owned_map_surfaces("lane", manifest, SAFE_MAPS, prefix,
+                                      extra=MEMBER_STOP_MAP_NAMES)
+            assert len(base) == len(SAFE_MAPS)
+
             for label, mutate in (
                 # The frozen name-keyed dispatch: every ringbuf that is not EVENTS
                 # was required to be a `bpftool map dump`, which cannot read one.
@@ -3512,6 +3559,27 @@ def main(argv=None):
                 mutate(mutated)
                 reject(label, lambda mutated=mutated:
                        owned_map_surfaces("lane", mutated, SAFE_MAPS, prefix))
+            for label, mutate in (
+                # A partial hook set is an inventory mismatch, like any
+                # other: the owned lane carries all five or none.
+                ("hook maps partial", lambda m: m.pop(
+                    [i["name"] for i in m].index("MS_STOPS"))),
+                # A hook row whose dump never landed is an unscanned map.
+                ("hook map surface missing", lambda m: [
+                    i.update(file=f"{scan_dir}/absent.json") for i in m
+                    if i["name"] == "MS_COUNTS"]),
+            ):
+                mutated = json.loads(json.dumps(owned))
+                mutate(mutated)
+                reject(label, lambda mutated=mutated:
+                       owned_map_surfaces("lane", mutated, SAFE_MAPS, prefix,
+                                          extra=MEMBER_STOP_MAP_NAMES))
+            # A hook row beside a base inventory that never granted the
+            # auxiliary set is a stranger, not an extra.
+            rejected = json.loads(json.dumps(manifest))
+            rejected.append(json.loads(json.dumps(owned[-1])))
+            reject("hook map without extra",
+                   lambda: owned_map_surfaces("lane", rejected, SAFE_MAPS, prefix))
             print("owned map surface mutations are all rejected: OK")
 
             # `owned_map_surfaces` pairs a refusal with the file the scan reads;
@@ -3541,12 +3609,15 @@ def main(argv=None):
 
             # Each owned map is a scan surface in its own right: a canary
             # planted in it must be found by the same reader the matrix uses.
-            write_surfaces(manifest)
-            for name in sorted(SAFE_MAPS):
-                planted = json.loads(json.dumps(manifest))
+            # The hook maps plant on the owned manifest: no file or map is
+            # excluded from the scan.
+            write_surfaces(owned)
+            for name in sorted(SAFE_MAPS | MEMBER_STOP_MAP_NAMES):
+                planted = json.loads(json.dumps(owned))
                 write_surfaces(planted, (name, SENTINELS["PIN"]))
                 found = {}
-                for path in owned_map_surfaces("lane", planted, SAFE_MAPS, prefix):
+                for path in owned_map_surfaces("lane", planted, SAFE_MAPS, prefix,
+                                               extra=MEMBER_STOP_MAP_NAMES):
                     content = path.read_bytes()
                     hits = sentinel_hits(
                         content, reconstruct(content) if path.suffix == ".json" else b""
@@ -3555,7 +3626,7 @@ def main(argv=None):
                         found[path.name] = sorted(hits)
                 assert list(found.values()) == [["PIN"]], (name, found)
                 assert name in next(iter(found)), (name, found)
-                write_surfaces(manifest)
+                write_surfaces(owned)
             print("every owned map is a scanned canary surface: OK")
 
         print("canary lane assertion self-test: OK")
@@ -3590,7 +3661,9 @@ def main(argv=None):
         "owned-feature-metrics": FEATURE_MAPS,
     }
     lane_surfaces = {
-        lane: assert_exact_owned_map_inventory(work, lane, expected)
+        lane: assert_exact_owned_map_inventory(
+            work, lane, expected,
+            extra=MEMBER_STOP_MAP_NAMES if lane in OWNED_METRICS_LANES else ())
         for lane, expected in lanes.items()
     }
     object_lane = "object-lp64" if target_bits == 64 else "object-ia32"

@@ -400,6 +400,30 @@ def write_failing_tool_fake(fakebin, tool, fail_on):
     script.chmod(0o755)
 
 
+def write_chown_handoff_fake(fakebin, sentinel, fail_path=None):
+    """A PATH-shadow `chown` that records every call, failing one site.
+
+    Every invocation appends its argv to `sentinel`. An invocation
+    whose argv contains `fail_path` exits 127 after recording; all
+    others exit 0. Nothing passes through to the real chown (which
+    would fail as the unprivileged suite user), so each handoff
+    negative twin fails exactly its own destination whatever earlier
+    handoffs were inserted.
+    """
+    script = fakebin / "chown"
+    lines = ["#!/bin/sh", f"printf '%s\\n' \"$@\" >>{shlex.quote(str(sentinel))}"]
+    if fail_path is not None:
+        lines.append("for arg in \"$@\"; do")
+        lines.append(f"    if [ \"$arg\" = {shlex.quote(str(fail_path))} ]; then")
+        lines.append(f"        echo \"fake chown: injected failure for {shlex.quote(str(fail_path))}\" >&2")
+        lines.append("        exit 127")
+        lines.append("    fi")
+        lines.append("done")
+    lines.append("exit 0")
+    script.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    script.chmod(0o755)
+
+
 def write_match_failing_tool_fake(fakebin, tool, pattern, stdout_text=None, rc=2):
     """A PATH-shadow `tool` that misbehaves when argv contains `pattern`.
 
@@ -3220,16 +3244,76 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
                 sentinel.read_text(encoding="utf-8").splitlines(),
             )
 
-    def test_run_refuses_a_failing_target_tmp_handoff(self):
+    def test_run_refuses_a_failing_outdir_handoff(self):
+        # The OUTDIR-leaf handoff fails: the runner exits 1 before any
+        # cell runs, having attempted only the leaf. Path-selected, so
+        # later handoff insertions cannot retarget it.
         selector = "metrics::counter_reader::tests::counter_cli_run_counts_with_owned_child_lp64"
         with tempfile.TemporaryDirectory() as temporary:
-            outcome = run_privileged_runner_with_fake_binary(
-                Path(temporary), self.source, selector, "pass",
-                fake_tools={"chown": 1},
-                extra_env={"SUDO_UID": "1234", "SUDO_GID": "5678"})
-            self.assertEqual(outcome["run"].returncode, 1,
-                             outcome["run"].stdout + outcome["run"].stderr)
-            self.assertNotIn("RUN ", outcome["run"].stdout)
+            temp = Path(temporary)
+            root, script, fakebin = privileged_runner_mirror(temp, self.source)
+            libtest = temp / "libtest-fake"
+            write_fake_privileged_libtest(libtest, self.source)
+            sentinel = temp / "chown-args"
+            outdir = temp / "runner-out"
+            write_chown_handoff_fake(fakebin, sentinel, fail_path=str(outdir))
+            env = dict(os.environ)
+            env.update({
+                "PATH": str(fakebin) + os.pathsep + env.get("PATH", ""),
+                "FAKE_LIBTEST_MODE": "pass",
+                "P11SCOPE_KNOWN_FAILING_RESULTS": str(temp / "typed-results.json"),
+                "P11SCOPE_KNOWN_FAILING_HOST": "github",
+                "SUDO_UID": "1234",
+                "SUDO_GID": "5678",
+            })
+            result = subprocess.run(
+                ["bash", str(script), str(libtest), str(outdir),
+                 "--exact-selectors", selector],
+                cwd=root, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertNotIn("RUN ", result.stdout)
+            self.assertEqual(
+                ["1234:5678", str(outdir)],
+                sentinel.read_text(encoding="utf-8").splitlines(),
+            )
+
+    def test_run_refuses_a_failing_target_tmp_handoff(self):
+        # The target-tmp handoff fails: the runner exits 1 before any
+        # cell runs. Path-selected on the target dir, and the
+        # sentinel pins only that the target call was attempted last
+        # (leaf-then-target order on success is pinned by the
+        # positive twin), so this twin reds only on its own site's
+        # mutants, never on a deleted earlier handoff.
+        selector = "metrics::counter_reader::tests::counter_cli_run_counts_with_owned_child_lp64"
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            root, script, fakebin = privileged_runner_mirror(temp, self.source)
+            libtest = temp / "libtest-fake"
+            write_fake_privileged_libtest(libtest, self.source)
+            sentinel = temp / "chown-args"
+            outdir = temp / "runner-out"
+            write_chown_handoff_fake(
+                fakebin, sentinel, fail_path=str(outdir / "target-tmp"))
+            env = dict(os.environ)
+            env.update({
+                "PATH": str(fakebin) + os.pathsep + env.get("PATH", ""),
+                "FAKE_LIBTEST_MODE": "pass",
+                "P11SCOPE_KNOWN_FAILING_RESULTS": str(temp / "typed-results.json"),
+                "P11SCOPE_KNOWN_FAILING_HOST": "github",
+                "SUDO_UID": "1234",
+                "SUDO_GID": "5678",
+            })
+            result = subprocess.run(
+                ["bash", str(script), str(libtest), str(outdir),
+                 "--exact-selectors", selector],
+                cwd=root, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertNotIn("RUN ", result.stdout)
+            calls = sentinel.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(
+                ["1234:5678", str(outdir / "target-tmp")],
+                calls[-2:],
+            )
 
     def test_run_refuses_a_prebuilt_input_inside_the_outdir(self):
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"

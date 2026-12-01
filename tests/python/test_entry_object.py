@@ -564,7 +564,11 @@ def _audit_body(variant, name, bounds, taints):
             state = facts.get(pc, {})
             base = state.get("r1")
             size = state.get("r2")
-            extent = size[1] if size and size[0] == "constant" else None
+            # Central size rule: only a non-negative constant within
+            # the page cap resolves exactly; negative, huge, or
+            # non-constant sizes stay dynamic (a BPF -0x1 is u64-max,
+            # never a small interval).
+            extent = size[1] if CHECKER["_effect_size_valid"](size) else None
             if base is not None and base[0] == "stack":
                 continue  # own frame whatever the size
             if base is None:
@@ -585,12 +589,11 @@ def _audit_body(variant, name, bounds, taints):
             target = calls[pc]
             if target == "memset":
                 # Compiler builtin (no body): [r1, r1+r3), with the
-                # size resolved exactly when the audit facts prove a
-                # constant (same rule as buffer helpers above: a
-                # constant size is a must-fact from the same transfer
-                # engine, so the extent is exact); dynamic otherwise.
+                # size resolved exactly only under the central size
+                # rule (non-negative constant within the page cap);
+                # anything else stays dynamic, as for buffer helpers.
                 size = facts.get(pc, {}).get("r3")
-                extent = size[1] if size and size[0] == "constant" else None
+                extent = size[1] if CHECKER["_effect_size_valid"](size) else None
                 _audit_nested_arg(effects, consumer, facts, pc, "r1", 0, extent,
                                   taints, label)
                 continue
@@ -792,7 +795,9 @@ def _audit_gated(variant, name, bounds, taints, gated, shapes):
         if pc in consumer.helper and text.startswith("call "):
             if text in ("call 0x4", "call 0x70", "call 0x71", "call 0x72", "call 0x73"):
                 size = facts.get(pc, {}).get("r2")
-                extent = size[1] if size and size[0] == "constant" else 512
+                # Central size rule; invalid sizes take the wide
+                # fail-closed width, never a small exact interval.
+                extent = size[1] if CHECKER["_effect_size_valid"](size) else 512
                 if check("r1", pc, extent, 0, "buf"):
                     is_gated = True
                 continue
@@ -820,7 +825,9 @@ def _audit_gated(variant, name, bounds, taints, gated, shapes):
             target = calls[pc]
             if target == "memset":
                 size = facts.get(pc, {}).get("r3")
-                extent = size[1] if size and size[0] == "constant" else 512
+                # Central size rule; invalid sizes take the wide
+                # fail-closed width, never a small exact interval.
+                extent = size[1] if CHECKER["_effect_size_valid"](size) else 512
                 if check("r1", pc, extent, 0, "memset"):
                     is_gated = True
                 continue

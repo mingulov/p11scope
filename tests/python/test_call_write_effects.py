@@ -1145,6 +1145,65 @@ class TestCentralCallWriteEffects(unittest.TestCase):
         self.assertIsNone(getattr(made, "_flow", None),
                           "proof flow stash leaked past facts()")
 
+    def test_effect_size_valid_clauses(self):
+        # The central size rule, clause by clause: only a
+        # non-negative constant within the page cap resolves
+        # exactly. Absent, non-constant, negative, and over-cap
+        # sizes fail closed (a BPF -0x1 is u64-max, never a
+        # small interval). Each row kills its clause: dropping
+        # the None guard, the constant tag, the lower bound, or
+        # the cap flips the pinned verdict.
+        cap = CHECKER["_EFFECT_SIZE_CAP"]
+        valid = CHECKER["_effect_size_valid"]
+        for size, want, clause in (
+                (None, False, "absent"),
+                (("finite", frozenset({0})), False, "non-constant"),
+                (("stack", -8), False, "non-constant-tag"),
+                (("constant", -1), False, "negative-u64-max"),
+                (("constant", -8), False, "negative"),
+                (("constant", 0), True, "zero-writes-nothing"),
+                (("constant", 1), True, "one"),
+                (("constant", 72), True, "object-size"),
+                (("constant", cap - 1), True, "cap-minus-one"),
+                (("constant", cap), True, "cap"),
+                (("constant", cap + 1), False, "cap-plus-one"),
+                (("constant", 1 << 40), False, "huge"),
+                (("constant", (1 << 64) - 1), False, "u64-max")):
+            with self.subTest(size=size, clause=clause):
+                self.assertIs(valid(size), want,
+                              f"size {size!r} must be {want}")
+
+    def test_audit_buffer_extent_validates_size(self):
+        # The audit's buffer-helper extent uses the central size
+        # rule: a synthetic arg1-buffer callee derives exactly for
+        # valid sizes and dynamic for cap+1, -0x1 and non-constant
+        # sizes. This kills the twin site no real body exercises
+        # (every audited buffer base is own-frame, skipped before
+        # the extent matters).
+        audit = runpy.run_path(str(CHECKER_PATH.parents[1]
+                                   / "tests/python/test_entry_object.py"))
+        cap = CHECKER["_EFFECT_SIZE_CAP"]
+
+        def derive(r2line):
+            audit["OBJECTS"]["synth"] = (
+                "Disassembly of section .text:\n"
+                "0000000000000000 <synth_buf>:\n"
+                f"       0:\tb7 00 00 00 00 00 00 00\t{r2line}\n"
+                "       1:\t85 00 00 00 70 00 00 00\tcall 0x70\n"
+                "       2:\t95 00 00 00 00 00 00 00\texit\n")
+            return audit["_audit_body"]("synth", "synth_buf", None, None)
+
+        for r2line, want in (
+                ("r2 = 0x8", (("r1", 0, 8),)),
+                ("r2 = 0x0", (("r1", 0, 0),)),
+                (f"r2 = {cap:#x}", (("r1", 0, cap),)),
+                (f"r2 = {cap + 1:#x}", (("r1", 0, None),)),
+                ("r2 = -0x1", (("r1", 0, None),)),
+                ("r2 = r3", (("r1", 0, None),))):
+            with self.subTest(size=r2line):
+                self.assertEqual(derive(r2line), want,
+                                 f"{r2line} mis-derived")
+
 
 DEVIN_PROBE_STRINGS = (
     "*(u64 *)(r1 + 0x0)",

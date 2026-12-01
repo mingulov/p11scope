@@ -568,6 +568,79 @@ class JournalDescriptorSourceTests(unittest.TestCase):
         for key in entry_audit._AUDIT_JOURNAL_ONLY:
             self.assertIn(key, bounds, f"{key}: journal-only key never derived")
 
+    def test_journal_memset_size_mutants_derive_exact_or_dynamic(self):
+        """Boundary memset sizes derive exactly when valid, dynamic otherwise.
+
+        The settle_prepare memset size (r3 = 0x48) mutated to 0, 1,
+        72, the page cap, cap+1 and -0x1: valid sizes resolve
+        exactly, cap+1 and -0x1 fail closed to dynamic, never a
+        small interval (a BPF -0x1 is u64-max). Each row kills a
+        clause of the central size rule.
+        """
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import test_entry_object as entry_audit
+        entry_audit.OBJECTS["journal"] = DISASSEMBLY
+        name = "p11_journal_settle_prepare"
+        split = CHECKER["sections"](DISASSEMBLY)
+        text = CHECKER["joined"](split, ".text")
+        calls = {pc: target for caller, _, pc, target in CHECKER["D"].internal_call_targets(text)
+                 if caller == name and target is not None}
+        memset = min(pc for pc, target in calls.items() if target == "memset")
+        insns = CHECKER["D"].instructions(
+            CHECKER["D"].function_blocks(split[".text"])[name])
+        size_pc = max(pc for pc, text in insns
+                      if pc < memset and re.fullmatch(r"r3 = 0x[0-9a-f]+", text))
+        size_old = dict(insns)[size_pc]
+        self.assertEqual(size_old, "r3 = 0x48", "exact object size pins the control")
+        cap = CHECKER["_EFFECT_SIZE_CAP"]
+        for new, want in (("r3 = 0x0", (("r3", 0, 68),)),
+                          ("r3 = 0x1", (("r3", 0, 68),)),
+                          ("r3 = 0x48", (("r3", 0, 72),)),
+                          (f"r3 = {cap:#x}", (("r3", 0, cap),)),
+                          (f"r3 = {cap + 1:#x}", (("r3", 0, None),)),
+                          ("r3 = -0x1", (("r3", 0, None),))):
+            with self.subTest(size=new):
+                mutant = DISASSEMBLY if new == size_old else mutate(
+                    DISASSEMBLY, name, size_pc, size_old, new)
+                self.assertEqual(audit_bounds_through(mutant, name), want,
+                                 f"{new} mis-derived")
+
+
+def audit_bounds_through(disassembly, target_name):
+    """Phased bounds derivation up to the body named target_name.
+
+    Replicates the audit order (leaves, then nested) over the
+    given disassembly so size mutants derive against correctly
+    phased nested summaries; returns the target's bounds.
+    """
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import test_entry_object as entry_audit
+    saved = entry_audit.OBJECTS.get("journal")
+    entry_audit.OBJECTS["journal"] = disassembly
+    try:
+        leaves = entry_audit._AUDIT_LEAF_KEYS + entry_audit._AUDIT_ONBOARD_LEAVES
+        nested = entry_audit._AUDIT_ONBOARD_NESTED + entry_audit._AUDIT_NESTED_KEYS
+        bounds, taints = {}, {}
+        for key in leaves + nested:
+            phased = key in nested
+            bodies = entry_audit._audit_bodies("journal", key)
+            if not bodies:
+                continue
+            bname = bodies[0]
+            bounds[key] = entry_audit._audit_body(
+                "journal", bname, bounds if phased else None,
+                taints if phased else None)
+            taints[key] = entry_audit._audit_taint(
+                "journal", bname, taints if phased else None)
+            if bname == target_name:
+                return bounds[key]
+        raise AssertionError(f"{target_name}: no journal body derived")
+    finally:
+        if saved is None:
+            entry_audit.OBJECTS.pop("journal", None)
+        else:
+            entry_audit.OBJECTS["journal"] = saved
+
 
 if __name__ == "__main__":
     path = os.environ.get("P11SCOPE_JOURNAL_DESCRIPTOR_OBJECT")

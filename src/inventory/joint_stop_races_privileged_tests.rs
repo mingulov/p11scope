@@ -888,13 +888,12 @@ fn count_callerless_gap_entries(
     coordinator: &InventoryCoordinator<OsProcessSource>,
     subject: &str,
 ) -> usize {
-    if subject.starts_with("semantic calls unrouted") {
-        coordinator.registry().assert_no_pending_unrouted_for_test();
-    }
-    coordinator
-        .registry()
-        .gaps()
-        .iter()
+    let gaps = if subject.starts_with("semantic calls unrouted") {
+        coordinator.registry().settled_gaps_for_test()
+    } else {
+        coordinator.registry().gaps()
+    };
+    gaps.iter()
         .filter(|gap| gap.caller.is_none() && gap.subject == subject)
         .count()
 }
@@ -1009,10 +1008,13 @@ fn sum_unrouted_disclosed(
     coordinator: &InventoryCoordinator<OsProcessSource>,
     tag: &str,
 ) -> Result<u64> {
-    coordinator.registry().assert_no_pending_unrouted_for_test();
     let registry = coordinator.registry();
     let mut total = 0u64;
-    for (gap, repeats) in registry.gaps().iter().zip(registry.gap_repeats().iter()) {
+    for (gap, repeats) in registry
+        .settled_gaps_for_test()
+        .iter()
+        .zip(registry.gap_repeats().iter())
+    {
         if gap.caller.is_some() || gap.subject != "semantic calls unrouted" {
             continue;
         }
@@ -5349,7 +5351,7 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
         let unrouted = driver
             .coordinator
             .registry()
-            .gaps()
+            .settled_gaps_for_test()
             .iter()
             .cloned()
             .chain(driver.coordinator.registry().staged_gaps_for_test())

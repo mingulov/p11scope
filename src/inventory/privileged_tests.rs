@@ -6288,13 +6288,12 @@ fn count_callerless_gap_entries(
     coordinator: &InventoryCoordinator<OsProcessSource>,
     subject: &str,
 ) -> usize {
-    if subject.starts_with("semantic calls unrouted") {
-        coordinator.registry().assert_no_pending_unrouted_for_test();
-    }
-    coordinator
-        .registry()
-        .gaps()
-        .iter()
+    let gaps = if subject.starts_with("semantic calls unrouted") {
+        coordinator.registry().settled_gaps_for_test()
+    } else {
+        coordinator.registry().gaps()
+    };
+    gaps.iter()
         .filter(|gap| gap.caller.is_none() && gap.subject == subject)
         .count()
 }
@@ -6416,7 +6415,7 @@ fn observed_callerless_gaps(
     subjects: &[&str],
 ) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    for gap in coordinator.registry().gaps() {
+    for gap in coordinator.registry().settled_gaps_for_test() {
         if gap.caller.is_some() || !subjects.contains(&gap.subject.as_str()) {
             continue;
         }
@@ -6457,7 +6456,7 @@ fn joint_edges_fingerprint(coordinator: &InventoryCoordinator<OsProcessSource>) 
 fn joint_gaps_fingerprint(coordinator: &InventoryCoordinator<OsProcessSource>) -> Vec<String> {
     let registry = coordinator.registry();
     let mut rows: Vec<String> = registry
-        .gaps()
+        .settled_gaps_for_test()
         .iter()
         .zip(registry.gap_repeats().iter())
         .map(|(gap, repeats)| format!("{gap:?} x{repeats}"))
@@ -10682,6 +10681,14 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
             max: None,
         });
     }
+    // The q3 reads scan retained rows for shed disclosures, so
+    // pending aggregates settle first: pending sheds would otherwise
+    // hide from the exemption scan and the fault-era gate below
+    // (pending carries no reason to check). Later sheds disclose
+    // again at the terminal finish; the gate is existence-only and
+    // later checks excuse by edge list, never by exact row count.
+    coordinator.registry_mut().stage_settled_aggregates();
+    coordinator.registry_mut().publish();
     let unrouted = observed_callerless_gaps(
         &coordinator,
         &["semantic calls unrouted", "semantic scan refused"],
@@ -10704,20 +10711,16 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     // proved. Non-lossy owners and every other edge keep the twins;
     // without a moved era and a fault-era shed row the list stays empty
     // and the check is exactly the quiet one.
-    // The q3 gate reads retained rows for a fault-era shed
-    // disclosure, so pending aggregates settle first: a pending
-    // fault-era shed would otherwise hide from the row scan below
-    // (pending carries no reason to check). Later sheds disclose
-    // again at the terminal finish; the gate below is existence-only
-    // and later checks excuse by edge list, never by exact row count.
-    coordinator.registry_mut().stage_settled_aggregates();
-    coordinator.registry_mut().publish();
     let fault_shed = lane.semantic_era_counts().1 > 0
-        && coordinator.registry().gaps().iter().any(|gap| {
-            (gap.subject == "semantic calls unrouted"
-                || gap.subject == "semantic calls unrouted from other callers")
-                && gap.reason.contains("fault_era")
-        });
+        && coordinator
+            .registry()
+            .settled_gaps_for_test()
+            .iter()
+            .any(|gap| {
+                (gap.subject == "semantic calls unrouted"
+                    || gap.subject == "semantic calls unrouted from other callers")
+                    && gap.reason.contains("fault_era")
+            });
     let shed_edges: Vec<ShedEdge> = if fault_shed {
         let module_soft = module_of(&coordinator, "soft-copy.so")?;
         let module_held = module_of(&coordinator, "live-joint-held.so")?;

@@ -143,7 +143,7 @@ pub(super) fn semantic_gap_subjects(scene: &RealScene) -> Vec<(String, String)> 
         .scene
         .coordinator
         .registry()
-        .gaps()
+        .settled_gaps_for_test()
         .iter()
         .map(|gap| (gap.subject.clone(), gap.reason.clone()))
         .filter(|(subject, _)| subject.contains("semantic") || subject.contains("instance"))

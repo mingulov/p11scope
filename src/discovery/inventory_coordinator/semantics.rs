@@ -5859,10 +5859,9 @@ mod finalizer_history_tests {
     fn unrouted_gap_reasons(
         coordinator: &InventoryCoordinator<OsProcessSource>,
     ) -> Vec<(String, u64)> {
-        coordinator.registry().assert_no_pending_unrouted_for_test();
         let registry = coordinator.registry();
         registry
-            .gaps()
+            .settled_gaps_for_test()
             .iter()
             .zip(registry.gap_repeats().iter())
             .filter(|(gap, _)| gap.subject == "semantic calls unrouted")
@@ -6755,10 +6754,9 @@ mod finalizer_history_tests {
 
     /// Calls disclosed by every unrouted gap, whatever its subject.
     fn unrouted_gap_calls(coordinator: &InventoryCoordinator<OsProcessSource>) -> u64 {
-        coordinator.registry().assert_no_pending_unrouted_for_test();
         let registry = coordinator.registry();
         registry
-            .gaps()
+            .settled_gaps_for_test()
             .iter()
             .zip(registry.gap_repeats().iter())
             .filter(|(gap, _)| gap.subject.starts_with("semantic calls unrouted"))
@@ -7539,10 +7537,9 @@ mod finalizer_history_tests {
         coordinator: &InventoryCoordinator<OsProcessSource>,
         subject: &str,
     ) -> u64 {
-        coordinator.registry().assert_no_pending_unrouted_for_test();
         let registry = coordinator.registry();
         registry
-            .gaps()
+            .settled_gaps_for_test()
             .iter()
             .zip(registry.gap_repeats().iter())
             .filter(|(gap, _)| gap.subject == subject)
@@ -10364,10 +10361,9 @@ mod module_init_seam_tests {
 
     /// Calls disclosed by every unrouted gap, whatever its subject.
     fn unrouted_gap_calls(coordinator: &InventoryCoordinator<OsProcessSource>) -> u64 {
-        coordinator.registry().assert_no_pending_unrouted_for_test();
         let registry = coordinator.registry();
         registry
-            .gaps()
+            .settled_gaps_for_test()
             .iter()
             .zip(registry.gap_repeats().iter())
             .filter(|(gap, _)| gap.subject.starts_with("semantic calls unrouted"))

@@ -6686,6 +6686,21 @@ impl CallerRegistry {
         );
     }
 
+    /// Test-only settled row view: every retained gap, panicking
+    /// while unrouted accumulators hold undisclosed counts. Test
+    /// oracles (exact presence/absence/population/no-change over
+    /// retained rows) read through this, never raw [`Self::gaps`],
+    /// so post-settle accumulation is caught at scan time rather
+    /// than trusted from an earlier settle. Intentional mid-run
+    /// diagnostics keep raw `gaps()` with an explicit pending
+    /// account and a sweep allowlist entry naming why.
+    #[cfg(test)]
+    #[track_caller]
+    pub(crate) fn settled_gaps_for_test(&self) -> &[RegistryGap] {
+        self.assert_no_pending_unrouted_for_test();
+        self.gaps()
+    }
+
     /// Enter the terminal/stop-time phase: gaps staged from now on
     /// carry the terminal flag and may use the [`TERMINAL_GAP_RESERVE`]
     /// headroom above the bound. Idempotent; the lane enters it when
@@ -12234,9 +12249,9 @@ pub(crate) mod tests {
         assert_eq!(registry.gaps_suppressed(), 0);
     }
 
-    /// Fail-closed gate twin: reading aggregate rows while
+    /// Fail-closed gate twin: reading the settled view while
     /// accumulators hold undisclosed counts panics. Mutation: remove
-    /// the assert inside `assert_no_pending_unrouted_for_test` and
+    /// the assert inside `settled_gaps_for_test` (or its gate) and
     /// this twin fails (no panic).
     #[test]
     #[should_panic(expected = "unsettled unrouted aggregates")]
@@ -12249,18 +12264,19 @@ pub(crate) mod tests {
             0,
         );
         registry.publish();
-        registry.assert_no_pending_unrouted_for_test();
+        let _ = registry.settled_gaps_for_test();
     }
 
-    /// MECHANICAL (fail-closed settle sweep): every retained-row
-    /// scan for aggregate unrouted sheds in test code must sit in a
-    /// function that settles, runs a terminal path, or checks typed
-    /// pending state first. A bare row scan cannot see silent
-    /// accumulators, so presence and absence oracles alike fail
-    /// closed here instead of false-passing. Pure slice scanners
-    /// over caller-owned rows are allowlisted by name with the
-    /// caller-owned justification; producer reason formatting never
-    /// scans rows.
+    /// MECHANICAL (fail-closed settle sweep): shared unrouted-row
+    /// readers go through the settled view, and every other
+    /// retained-row scan for aggregate unrouted sheds in test code
+    /// sits in a function that settles, runs a terminal path, or
+    /// checks typed pending state first. A bare row scan cannot see
+    /// silent accumulators, so presence and absence oracles alike
+    /// fail closed here instead of false-passing. Pure slice
+    /// scanners over caller-owned rows are allowlisted by name with
+    /// the caller-owned justification; producer reason formatting
+    /// never scans rows.
     #[test]
     fn unrouted_row_reads_settle_or_check_pending_first() {
         fn code(line: &str) -> &str {
@@ -12302,10 +12318,107 @@ pub(crate) mod tests {
         // Terminal-report diagnostics: scan caller-owned JSON rows
         // from a finished report, never the live registry.
         const JSON_PRINTERS: &[&str] = &["print_scale_shed_reasons"];
+        // Transitively covered (file, fn): these filter rows
+        // already returned through the settled view by
+        // `semantic_gap_subjects` (rowed above), so their own bodies
+        // hold no direct registry read.
+        const TRANSITIVE: &[(&str, &str)] = &[
+            (
+                "src/semantic_capture/tests/custody_chain_tests/sem3_feed.rs",
+                "has_loss_subject",
+            ),
+            (
+                "src/semantic_capture/tests/custody_chain_tests/sem4_feed.rs",
+                "unrouted_reasons",
+            ),
+        ];
+        // Shared readers that must go through the settled view (one
+        // entry per definition site; duplicates across modules list
+        // each file).
+        const SETTLED_READERS: &[(&str, &str)] = &[
+            (
+                "src/discovery/inventory_coordinator/semantics.rs",
+                "unrouted_gap_reasons",
+            ),
+            (
+                "src/discovery/inventory_coordinator/semantics.rs",
+                "unrouted_gap_calls",
+            ),
+            (
+                "src/discovery/inventory_coordinator/semantics.rs",
+                "unrouted_subject_calls",
+            ),
+            (
+                "src/inventory/joint_stop_races_privileged_tests.rs",
+                "sum_unrouted_disclosed",
+            ),
+            (
+                "src/inventory/joint_stop_races_privileged_tests.rs",
+                "count_callerless_gap_entries",
+            ),
+            (
+                "src/inventory/privileged_tests.rs",
+                "count_callerless_gap_entries",
+            ),
+            (
+                "src/inventory/privileged_tests.rs",
+                "joint_gaps_fingerprint",
+            ),
+            (
+                "src/inventory/privileged_tests.rs",
+                "observed_callerless_gaps",
+            ),
+            (
+                "src/semantic_capture/tests/custody_chain_tests/sem1_feed.rs",
+                "semantic_gap_subjects",
+            ),
+            (
+                "src/semantic_capture/tests/custody_chain_tests/sem5_feed.rs",
+                "unrouted_reasons",
+            ),
+        ];
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();
         walk(&root, &mut files);
         let mut bad = Vec::new();
+        for (want_file, want_fn) in SETTLED_READERS {
+            let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(want_file);
+            let text = std::fs::read_to_string(&path).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            let mut found = 0usize;
+            for (index, line) in lines.iter().enumerate() {
+                let trimmed = line.trim_start();
+                for prefix in ["pub(crate) fn ", "pub(super) fn ", "pub fn ", "fn "] {
+                    if let Some(rest) = trimmed.strip_prefix(prefix) {
+                        let name: &str = rest.split(['(', '<']).next().unwrap_or_default();
+                        if name == *want_fn {
+                            found += 1;
+                            let end = lines
+                                .iter()
+                                .enumerate()
+                                .skip(index + 1)
+                                .find_map(|(next, candidate)| {
+                                    let head = candidate.trim_start();
+                                    ["pub(crate) fn ", "pub(super) fn ", "pub fn ", "fn "]
+                                        .iter()
+                                        .any(|rule| head.starts_with(rule))
+                                        .then_some(next)
+                                })
+                                .unwrap_or(lines.len());
+                            let body = lines[index..end].join("\n");
+                            if !body.contains("settled_gaps_for_test") {
+                                bad.push(format!(
+                                    "{want_file}::{want_fn} does not read through settled_gaps_for_test"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            if found == 0 {
+                bad.push(format!("{want_file}::{want_fn} not found"));
+            }
+        }
         for path in &files {
             let text = std::fs::read_to_string(path).unwrap();
             let lines: Vec<&str> = text.lines().collect();
@@ -12329,9 +12442,19 @@ pub(crate) mod tests {
                 {
                     continue;
                 }
+                let rel = path
+                    .strip_prefix(env!("CARGO_MANIFEST_DIR"))
+                    .unwrap_or(path)
+                    .to_string_lossy()
+                    .trim_start_matches('/')
+                    .to_string();
+                if TRANSITIVE.contains(&(rel.as_str(), name.as_str())) {
+                    continue;
+                }
                 let window = lines[start..=index].join("\n");
                 let settled = [
                     "assert_no_pending_unrouted_for_test",
+                    "settled_gaps_for_test",
                     "stage_settled_aggregates",
                     "settle_aggregates",
                     "disclose_settled_aggregates",

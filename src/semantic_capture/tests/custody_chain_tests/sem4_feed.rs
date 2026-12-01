@@ -24,11 +24,6 @@ use std::time::Duration;
 
 /// Reasons of the `semantic calls unrouted` gaps published so far.
 fn unrouted_reasons(scene: &RealScene) -> Vec<String> {
-    scene
-        .scene
-        .coordinator
-        .registry()
-        .assert_no_pending_unrouted_for_test();
     semantic_gap_subjects(scene)
         .into_iter()
         .filter(|(subject, _)| subject == "semantic calls unrouted")

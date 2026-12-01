@@ -80,11 +80,6 @@ fn caller_edge_calls(scene: &RealScene, caller: CallerId) -> u64 {
 }
 
 fn has_loss_subject(scene: &RealScene) -> bool {
-    scene
-        .scene
-        .coordinator
-        .registry()
-        .assert_no_pending_unrouted_for_test();
     semantic_gap_subjects(scene).iter().any(|(subject, _)| {
         subject == "semantic admission refused" || subject == "semantic calls unrouted"
     })

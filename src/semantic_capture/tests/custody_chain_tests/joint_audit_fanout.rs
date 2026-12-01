@@ -3797,7 +3797,7 @@ fn joint_machine_other_caller_finished_call_does_not_hold_the_bound_seal() {
     assert_eq!(registry.joint_feeds(), 1, "the bound Joint feed continues");
     assert!(
         registry
-            .gaps()
+            .settled_gaps_for_test()
             .iter()
             .any(|gap| gap.subject == "semantic calls unrouted from other callers"),
         "the foreign call stays disclosed"
@@ -4028,9 +4028,14 @@ fn joint_machine_own_cookie_pre_binding_shed_disposes_at_the_first_bound_seal() 
             "nothing binds before the owner does"
         );
         assert!(
-            coordinator.registry().gaps().iter().any(|gap| {
-                gap.subject == "semantic calls unrouted" && gap.reason.contains("with 0 bindings")
-            }),
+            coordinator
+                .registry()
+                .settled_gaps_for_test()
+                .iter()
+                .any(|gap| {
+                    gap.subject == "semantic calls unrouted"
+                        && gap.reason.contains("with 0 bindings")
+                }),
             "the own-cookie shed is held pre-binding: {:?}",
             coordinator.registry().gaps()
         );
@@ -4117,7 +4122,7 @@ fn joint_machine_own_cookie_pre_binding_shed_disposes_at_the_first_bound_seal() 
     assert_eq!(
         coordinator
             .registry()
-            .gaps()
+            .settled_gaps_for_test()
             .iter()
             .filter(|gap| gap.subject == "semantic calls unrouted")
             .count(),
@@ -17383,20 +17388,13 @@ fn joint_machine_unlinked_midcall_break_end_publishes() {
         "the END joins S1Only across the void + re-sync"
     );
     {
-        fixture
-            .scene
-            .real
-            .scene
-            .coordinator
-            .registry()
-            .assert_no_pending_unrouted_for_test();
         let gaps: Vec<(String, String)> = fixture
             .scene
             .real
             .scene
             .coordinator
             .registry()
-            .gaps()
+            .settled_gaps_for_test()
             .iter()
             .map(|gap| (gap.subject.clone(), gap.reason.clone()))
             .collect();
@@ -17791,12 +17789,16 @@ fn joint_machine_finish_after_pass_refresh_invalidation_publishes() {
             "the final at-Q collection merges the stashed invalidation"
         );
         assert!(
-            coordinator.registry().gaps().iter().any(|gap| {
-                gap.subject == "semantic calls unrouted"
-                    && gap
-                        .reason
-                        .starts_with("1 calls shed without a route (unobserved=1)")
-            }),
+            coordinator
+                .registry()
+                .settled_gaps_for_test()
+                .iter()
+                .any(|gap| {
+                    gap.subject == "semantic calls unrouted"
+                        && gap
+                            .reason
+                            .starts_with("1 calls shed without a route (unobserved=1)")
+                }),
             "the expired waiter is a counted shed"
         );
         assert_eq!(fixture.machine.finish_no_progress_trip_for_test(), None);
@@ -17912,11 +17914,10 @@ fn finish_after_pass_refresh_resolution_publishes(linked: bool, work: usize) {
         }) => assert!(staged_max >= waiter),
         other => panic!("the final frame stages the resolved call clean, not {other:?}"),
     }
-    coordinator.registry().assert_no_pending_unrouted_for_test();
     assert!(
         coordinator
             .registry()
-            .gaps()
+            .settled_gaps_for_test()
             .iter()
             .all(|gap| gap.subject != "semantic calls unrouted"),
         "the resolved call is not shed"

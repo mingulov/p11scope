@@ -177,6 +177,9 @@ impl E2eWorkload {
     }
 
     // Test-only workload spawner; the per-cell wiring stays explicit.
+    // Unconditionally --late (restored): every cell's provider loads
+    // after its gate opens (the P7 late-provider shape); the scale and
+    // man1 cells prove it with a MAPPED-after-gate check.
     #[allow(clippy::too_many_arguments)]
     fn spawn(
         &self,
@@ -186,7 +189,6 @@ impl E2eWorkload {
         iters: u32,
         delay_ms: u64,
         sleep_us: u64,
-        late: bool,
         lifetime: E2eLifetime,
     ) -> Result<E2eProcess> {
         use std::os::unix::fs::OpenOptionsExt as _;
@@ -211,14 +213,12 @@ impl E2eWorkload {
             &iters.to_string(),
             "--gate",
             gate.to_str().context("gate path")?,
+            "--late",
             "--delay-ms",
             &delay_ms.to_string(),
             "--sleep-us",
             &sleep_us.to_string(),
         ]);
-        if late {
-            command.arg("--late");
-        }
         if matches!(lifetime, E2eLifetime::HoldAfterWork) {
             command.arg("--hold");
         }
@@ -401,6 +401,38 @@ fn observer_evidence(log: &Path, report: &Path, status: &str) -> String {
     )
 }
 
+/// The highest applied pass published in the observer log: lines
+/// `p11scope: pass N:` appear only when pass N applies, so the max N
+/// is the record the sequencing waits on (never a clock). `None`
+/// before the first pass publishes.
+fn max_applied_pass(log: &Path) -> Option<u64> {
+    std::fs::read_to_string(log).ok().and_then(|text| {
+        text.lines()
+            .filter_map(|line| {
+                line.strip_prefix("p11scope: pass ").and_then(|rest| {
+                    rest.split_once(':')
+                        .and_then(|(digits, _)| digits.trim().parse::<u64>().ok())
+                })
+            })
+            .max()
+    })
+}
+
+/// Applied passes past the mapping the scale cell waits for before
+/// it stops the observer: the default, or the
+/// `P11SCOPE_SCALE2_STOP_AFTER_PASSES` override for the early-stop
+/// twin (1 reddens under the same stress: the stop fence drops the
+/// binding pass, the old fixed-window failure mode).
+fn stop_after_passes() -> Result<u64> {
+    match std::env::var("P11SCOPE_SCALE2_STOP_AFTER_PASSES") {
+        Ok(raw) => raw
+            .parse::<u64>()
+            .context("P11SCOPE_SCALE2_STOP_AFTER_PASSES"),
+        Err(std::env::VarError::NotPresent) => Ok(SCALE_APPLIED_PASSES_AFTER_MAPPING),
+        Err(error) => anyhow::bail!("P11SCOPE_SCALE2_STOP_AFTER_PASSES is unreadable: {error}"),
+    }
+}
+
 /// Keep the workload directory on failure so the printed report path
 /// stays readable; on success the directory drops as before.
 fn keep_workload_on_failure(workload: E2eWorkload, outcome: Result<()>, tag: &str) -> Result<()> {
@@ -501,7 +533,6 @@ fn headline_workload_holds_after_done_without_adding_calls() -> Result<()> {
         2,
         0,
         0,
-        true,
         E2eLifetime::HoldAfterWork,
     )?;
     held.wait_for("READY ", Duration::from_secs(30))?;
@@ -520,7 +551,6 @@ fn headline_workload_holds_after_done_without_adding_calls() -> Result<()> {
         2,
         0,
         0,
-        true,
         E2eLifetime::ExitAfterWork,
     )?;
     control.wait_for("READY ", Duration::from_secs(30))?;
@@ -599,7 +629,6 @@ fn headline_workload_reports_early_exit_status_and_private_diagnostics() -> Resu
         2,
         0,
         0,
-        true,
         E2eLifetime::HoldAfterWork,
     )?;
     target.wait_for("READY ", Duration::from_secs(30))?;
@@ -749,7 +778,6 @@ fn man1_e2e_inner(workload: &E2eWorkload, module: &str, observer: &Path) -> Resu
         100_000,
         2_000,
         0,
-        true,
         E2eLifetime::HoldAfterWork,
     )?;
     // READY prints before the gate wait: the workload is up and its
@@ -804,8 +832,18 @@ fn man1_e2e_inner(workload: &E2eWorkload, module: &str, observer: &Path) -> Resu
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+    // Late-provider proof for the documented post-attach dlopen (cf.
+    // privileged_native_lane_system_late_dlopen): the workload must not
+    // have mapped before its gate opens. A pre-mapped mutant fails here
+    // deterministically.
+    ensure!(
+        !target.has("MAPPED "),
+        "the late workload mapped before its gate opened"
+    );
     std::fs::write(&gate, b"open\n")?;
     println!("MAN1_E2E gate opened");
+    target.wait_for("MAPPED ", Duration::from_secs(60))?;
+    println!("MAN1_E2E workload mapped post-gate");
     let stop_deadline = Instant::now() + Duration::from_secs(300);
     let status = loop {
         if let Some(status) = child.try_wait()? {
@@ -966,33 +1004,44 @@ fn man1_e2e_inner(workload: &E2eWorkload, module: &str, observer: &Path) -> Resu
 const SCALE_TARGET_ENDPOINTS: u64 = 4097;
 const SCALE_MAX_TARGET: u64 = 8192;
 
-/// Scale-cell ledger workload: paced calls spanning multiples of the
-/// observer window. The 100k-iteration full-speed burst (~25s at ~40k
-/// calls/s) finished before late binding under load, so its calls shed
+/// Scale-cell ledger workload: paced calls spanning several slow
+/// passes. The 100k-iteration full-speed burst (~25s at ~40k calls/s)
+/// finished before late binding under load, so its calls shed
 /// pre-route and no S1 edge formed; it also flooded the ring (350k+
-/// lost). Paced work (~2k calls/s for ~100s) outlives any gate delay
-/// plus the window, so calls are in flight whenever the binding forms,
-/// at a drain-sustainable rate. The const guards below pin the shape;
-/// the observer window is unchanged.
-const SCALE_LEDGER_ITERS: u32 = 20_000;
+/// lost). Paced work (~2k calls/s for ~200s) outlives any gate delay
+/// plus the applied passes the sequencing waits for, so calls are in
+/// flight whenever the binding forms, at a drain-sustainable rate.
+/// SIGTERM ends the run once the records land; the iteration count
+/// only caps the window, it never paces the verdict. The const
+/// guards below pin the shape.
+const SCALE_LEDGER_ITERS: u32 = 40_000;
 const SCALE_LEDGER_SLEEP_US: u64 = 5_000;
 const SCALE_LEDGER_DELAY_MS: u64 = 2_000;
-const SCALE_OBSERVER_DURATION_SECS: u64 = 30;
+/// Applied passes the cell waits for past the mapping before it
+/// stops the observer: one for the snapshot race plus pipeline lag
+/// (the binding is guaranteed applied), two more for the join
+/// margin (calls observed, routed, and edged). The verdict never
+/// depends on how long passes take, only that they apply.
+const SCALE_APPLIED_PASSES_AFTER_MAPPING: u64 = 4;
+/// Nominal slow pass for the ledger-window guard: paced work must
+/// cover the waited passes at this duration each.
+const SCALE_NOMINAL_PASS_SECS: u64 = 30;
 
 // The paced shape is load-bearing (the unpaced burst is the scale4097
 // flake), so it is pinned at compile time: paced (never a full-speed
-// burst), spanning 3x the observer window past any gate delay, and
-// drain-sustainable (10 calls per iteration at >=2ms pacing stays at
-// or below 5k calls/s, far under the ~40k/s burst that flooded the
-// ring). An unpaced burst fails these guards.
+// burst), spanning the waited applied passes at a nominal slow-pass
+// duration past any gate delay, and drain-sustainable (10 calls per
+// iteration at >=2ms pacing stays at or below 5k calls/s, far under
+// the ~40k/s burst that flooded the ring). An unpaced burst fails
+// these guards.
 const _: () = assert!(
     SCALE_LEDGER_SLEEP_US > 0,
     "the scale ledger is paced, never a full-speed burst"
 );
 const _: () = assert!(
     SCALE_LEDGER_ITERS as u64 * SCALE_LEDGER_SLEEP_US
-        >= 3 * SCALE_OBSERVER_DURATION_SECS * 1_000_000,
-    "paced work spans 3x the observer window"
+        >= SCALE_APPLIED_PASSES_AFTER_MAPPING * SCALE_NOMINAL_PASS_SECS * 1_000_000,
+    "paced work spans the waited applied passes"
 );
 const _: () = assert!(
     SCALE_LEDGER_SLEEP_US >= 2_000,
@@ -1400,17 +1449,28 @@ impl Drop for ScaleHolder {
 }
 
 /// `--system --manifest` at inventory scale: 4,097+ admitted endpoints
-/// over distinct provider copies stop finitely (rc 0) with the
-/// semantic lane active, a populated S1 edge (mechanisms and API
-/// results) for the long-running ledger caller, and the
+/// over distinct provider copies stop on applied-pass records (rc 0)
+/// with the semantic lane active, a populated S1 edge (mechanisms
+/// and API results) for the long-running ledger caller, and the
 /// `journal_unavailable` S1 marker. Strict on edges: a bound call with
 /// no edge and no gap is a silent drop and fails (R-51); the
 /// route-loss fallback the headline cell carries does not apply here.
-/// `P11SCOPE_SCALE2_TARGET` raises the target up to 8,192 for the
-/// full-scale run; near-cap targets add one smaller helper-discovered tail so
-/// the admitted total equals the target exactly (119 full copies plus
-/// a 32-endpoint tail at 8,192). Prints SCALE2_E2E lines. Root BPF
-/// lane, serial, a few minutes.
+/// The ledger provider loads late (P7, after the gate opens past
+/// attach); the MAPPED-after-gate proof shows the late scenario ran.
+/// KI-17 would starve that late mapping under churn, so the observer
+/// carries `--prearm-module` for it (with the mech manifest beside
+/// it) and the `prearm[]` row assert proves the control engaged.
+/// The observer's 900s duration is a hang backstop only: the cell
+/// SIGTERMs after applied passes past the mapping (by ~600s at the
+/// latest), so the verdict waits on records, never on time. A fixed
+/// 30s window is the flake — under load pass 0 eats it and the stop
+/// fence discards the pass carrying the late binding. `P11SCOPE_SCALE2_TARGET` raises the target up to 8,192
+/// for the full-scale run; near-cap targets add one smaller
+/// helper-discovered tail so the admitted total equals the target
+/// exactly (119 full copies plus a 32-endpoint tail at 8,192).
+/// `P11SCOPE_SCALE2_STOP_AFTER_PASSES` overrides the waited passes
+/// for the early-stop twin (1 reddens). Prints SCALE2_E2E lines.
+/// Root BPF lane, serial, a few minutes.
 #[test]
 #[ignore = "privileged: inventory --system --manifest over 4097+ endpoints stops finitely with S1 edges for a long-running caller and the journal_unavailable disclosure"]
 fn privileged_inventory_system_manifest_scale4097_softsm_edges_lp64() -> Result<()> {
@@ -1814,11 +1874,10 @@ fn scale4097_inner(
     let mut scale_evidence = ScaleFailureEvidence::arm(&out, &observer_out);
     // Paced, window-spanning ledger work (see SCALE_LEDGER_*): calls stay
     // in flight whenever the binding forms, at a drain-sustainable rate.
-    // Early dlopen (not --late): the mapping must be pass-0-visible so
-    // pass 1 resumes it first; a --late mapping arrives as pass-1-new
-    // and starves behind churn. Attach-before-main still holds (main
-    // starts post-gate either way) and setup calls are unobserved in
-    // both shapes.
+    // Late dlopen (restored P7 shape): the mapping appears after the
+    // gate opens; --prearm-module (below) is the KI-17 causal control
+    // so it attaches despite churn. The MAPPED-after-gate proof below
+    // shows the late scenario ran (a pre-mapped mutant fails it).
     let mut target = workload.spawn(
         &ledger_out,
         module,
@@ -1826,7 +1885,6 @@ fn scale4097_inner(
         SCALE_LEDGER_ITERS,
         SCALE_LEDGER_DELAY_MS,
         SCALE_LEDGER_SLEEP_US,
-        false,
         E2eLifetime::ExitAfterWork,
     )?;
     target.wait_for("READY ", Duration::from_secs(30))?;
@@ -1843,13 +1901,29 @@ fn scale4097_inner(
             .arg("--manifest")
             .arg(manifest.to_str().context("manifest path")?);
     }
-    let observer_duration = SCALE_OBSERVER_DURATION_SECS.to_string();
+    // KI-17 causal control: the ledger's provider loads mid-capture
+    // (--late below), which attaches late or never under churn without
+    // pre-proven offsets. Pre-arming pins the file and attaches its
+    // proved offsets (with the mech manifest beside it), so the late
+    // mapping binds instead of starving. The prearm[] row assert below
+    // proves the control engaged (dropping the flag fails it).
+    command.arg("--prearm-module").arg(module);
+    // The duration is a hang backstop only, never the verdict window:
+    // the sequencing below SIGTERMs on applied-pass records by ~600s
+    // at the latest, while the duration fires no earlier than 900s,
+    // so a passing run proves the duration never drove it (a fixed
+    // 30s window is the scale4097 flake — under load pass 0 eats it
+    // and the stop fence discards the pass carrying the late
+    // binding). No --duration would run F9's single snapshot pass.
+    // Verbose: per-pass headlines past pass 0 print only under -v,
+    // and the sequencing waits on those applied-pass records.
     command
         .args([
             "--max-endpoints",
             "8192",
             "--duration",
-            observer_duration.as_str(),
+            "900",
+            "-v",
             "--json",
             "-o",
         ])
@@ -1881,19 +1955,83 @@ fn scale4097_inner(
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+    // Late-provider proof (P7 scenario guard, cf.
+    // privileged_native_lane_system_late_dlopen): with --late the ledger
+    // must not have mapped before its gate opens. A pre-mapped mutant
+    // (early dlopen) fails here deterministically — the ledger blocks in
+    // its gate wait, so MAPPED cannot appear first.
+    ensure!(
+        !target.has("MAPPED "),
+        "the late ledger mapped before its gate opened"
+    );
     std::fs::write(&gate, b"open\n")?;
     println!("SCALE2_E2E gate opened");
-    let stop_deadline = Instant::now() + Duration::from_secs(300);
+    target.wait_for("MAPPED ", Duration::from_secs(60))?;
+    println!("SCALE2_E2E ledger mapped post-gate");
+    // Record-driven stop: wait for applied passes past the mapping,
+    // then SIGTERM (clean stop, exit 0, full report). Pass lines
+    // publish only on apply, so pass P0+1 may still miss a mapping
+    // that landed mid-pass; the waited count covers the snapshot
+    // race, pipeline lag, and the join margin. The stop fence still
+    // discards the in-flight pass at SIGTERM — but the binding
+    // applied passes ago. `P11SCOPE_SCALE2_STOP_AFTER_PASSES`
+    // overrides the wait for the early-stop twin (1 reddens: the
+    // fence drops the binding pass, the old fixed-window failure).
+    let mapped_at = max_applied_pass(&observer_out).unwrap_or(0);
+    let stop_after = stop_after_passes()?;
+    println!("SCALE2_E2E mapped_at_pass={mapped_at} stop_after={stop_after}");
+    let pass_deadline = Instant::now() + Duration::from_secs(600);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            anyhow::bail!(
+                "the observer exited before pass {}: {}",
+                mapped_at + stop_after,
+                observer_evidence(&observer_out, &out, &format!("exited {status}"))
+            );
+        }
+        if max_applied_pass(&observer_out).is_some_and(|pass| pass >= mapped_at + stop_after) {
+            break;
+        }
+        ensure!(
+            Instant::now() < pass_deadline,
+            "no applied pass {} in 600s (observer pid={}): a product stall, not a verdict: {}",
+            mapped_at + stop_after,
+            child.id(),
+            observer_evidence(&observer_out, &out, "still running")
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    println!(
+        "SCALE2_E2E pass {} applied; stopping the observer",
+        mapped_at + stop_after
+    );
+    // SAFETY: SIGTERM to the owned observer child; the pressure lane
+    // uses the same shape. SIGTERM ends capture cleanly (exit 0 with
+    // the final report); SIGKILL is only the last-resort reap, and a
+    // kill-9 exit always fails.
+    let term = unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+    if term != 0 {
+        if let Some(status) = child.try_wait()? {
+            anyhow::bail!(
+                "the observer exited before the stop (SIGTERM unsent): {}",
+                observer_evidence(&observer_out, &out, &format!("exited {status}"))
+            );
+        }
+        anyhow::bail!("SIGTERM to the running observer failed");
+    }
+    let term_deadline = Instant::now() + Duration::from_secs(30);
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
         }
-        ensure!(
-            Instant::now() < stop_deadline,
-            "the observer never stopped (pid={}): {}",
-            child.id(),
-            observer_evidence(&observer_out, &out, "still running")
-        );
+        if Instant::now() >= term_deadline {
+            child.kill()?;
+            let status = child.wait()?;
+            anyhow::bail!(
+                "the observer ignored SIGTERM for 30s (reaped as {status}): {}",
+                observer_evidence(&observer_out, &out, &format!("exited {status}"))
+            );
+        }
         std::thread::sleep(Duration::from_millis(100));
     };
     target.kill();
@@ -1951,6 +2089,35 @@ fn scale4097_inner(
         copy_modules >= copies.len(),
         "every scale copy is a discovered module"
     );
+    // The KI-17 control engaged: exactly one prearm[] row names the
+    // ledger's module, it was observed mapped, and its offsets
+    // attached (non-null stamp). Dropping --prearm-module leaves no
+    // row and fails here even on a quiet host where the edge might
+    // still form, so this pins the mechanism rather than luck.
+    let prearm = report
+        .get("prearm")
+        .and_then(serde_json::Value::as_array)
+        .context("prearm array")?;
+    let pinned = prearm
+        .iter()
+        .filter(|row| row.get("path").and_then(serde_json::Value::as_str) == Some(module))
+        .collect::<Vec<_>>();
+    ensure!(
+        pinned.len() == 1,
+        "exactly one prearm row names the ledger module, got {}",
+        pinned.len()
+    );
+    ensure!(
+        pinned[0].get("mapped").and_then(serde_json::Value::as_bool) == Some(true),
+        "the pre-armed ledger module was observed mapped"
+    );
+    ensure!(
+        pinned[0]
+            .get("attached_at_ns")
+            .is_some_and(|stamp| !stamp.is_null()),
+        "the pre-armed offsets attached"
+    );
+    println!("SCALE2_E2E prearm_mapped={module}");
     let gaps = report
         .get("gaps")
         .and_then(serde_json::Value::as_array)

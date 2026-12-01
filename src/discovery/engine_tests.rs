@@ -105150,7 +105150,7 @@ const CUSTODY_RECEIVING_CTORS: [(&str, &str, usize, &str); 2] = [
     (
         "SystemScopeChildGuard::new",
         "src/discovery/engine_tests.rs",
-        53438,
+        54715,
         "fn new(child: std::process::Child)",
     ),
     (
@@ -105452,7 +105452,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            45166,
+            46443,
             17,
             "std::process::Command::new(sleep)",
             "parked_sleep_has_a_stable_full_census",
@@ -105460,7 +105460,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            108284,
+            112038,
             22,
             "std::process::Command::new(sh)",
             "owned_tree_watch_exec_restarts_the_backoff_streak",
@@ -105500,7 +105500,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            31340,
+            31371,
             17,
             "std::process::Command::new(&runner)",
             "exit_loader_subject",
@@ -105508,7 +105508,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            27125,
+            27156,
             21,
             "std::process::Command::new(self.dir.path().join(\"tabled-runner\"))",
             "spawn_peer_library",
@@ -105516,7 +105516,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            27197,
+            27228,
             17,
             "std::process::Command::new(&runner)",
             "loaded_tabled_provider",
@@ -105660,7 +105660,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            66317,
+            67594,
             9,
             "std::process::Command::new(sleep)",
             "peer_census_alignment_respawns_a_mismatched_peer",
@@ -105668,7 +105668,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            33495,
+            33496,
             17,
             "std::process::Command::new(sleep)",
             "newcomer_dead_and_live_arrive_together_dead_silent_live_admitted",
@@ -105683,7 +105683,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const TRANSFER: [(&str, usize, usize, &str, &str, &str); 7] = [
         (
             "src/discovery/engine_tests.rs",
-            23886,
+            23917,
             19,
             "forget:self",
             "into_inner",
@@ -105691,7 +105691,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            34641,
+            35715,
             19,
             "forget:child",
             "fd_inheritor_dies_with_spawning_thread",
@@ -105699,7 +105699,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            39465,
+            40539,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_keeping_a_grouped_slot_deactivates_it",
@@ -105707,7 +105707,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            39570,
+            40644,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_closes_over_the_disturbed_group_only",
@@ -105715,7 +105715,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            39659,
+            40733,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_retiring_nothing_keeps_every_grouped_slot",
@@ -105723,7 +105723,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            46269,
+            47546,
             19,
             "swap:&mut survivor",
             "a_foreign_exit_during_arming_requests_the_newcomer_it_left_unarmed",
@@ -105731,7 +105731,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            56778,
+            58055,
             23,
             "manuallydrop:first",
             "review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan",
@@ -105823,35 +105823,35 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     assert_eq!(
         received,
         [
-            ("src/discovery/engine_tests.rs".to_string(), 24029),
-            ("src/discovery/engine_tests.rs".to_string(), 34053),
-            ("src/discovery/engine_tests.rs".to_string(), 34071),
-            ("src/discovery/engine_tests.rs".to_string(), 76614),
-            ("src/discovery/engine_tests.rs".to_string(), 77087),
-            ("src/discovery/engine_tests.rs".to_string(), 77178),
-            ("src/discovery/engine_tests.rs".to_string(), 77358),
-            ("src/discovery/engine_tests.rs".to_string(), 77681),
-            ("src/discovery/engine_tests.rs".to_string(), 77715),
-            ("src/discovery/engine_tests.rs".to_string(), 78070),
-            ("src/discovery/engine_tests.rs".to_string(), 78382),
-            ("src/discovery/engine_tests.rs".to_string(), 78468),
-            ("src/discovery/engine_tests.rs".to_string(), 78542),
-            ("src/discovery/engine_tests.rs".to_string(), 78576),
-            ("src/discovery/engine_tests.rs".to_string(), 78707),
-            ("src/discovery/engine_tests.rs".to_string(), 79401),
-            ("src/discovery/engine_tests.rs".to_string(), 79755),
-            ("src/discovery/engine_tests.rs".to_string(), 80317),
-            ("src/discovery/engine_tests.rs".to_string(), 80573),
-            ("src/discovery/engine_tests.rs".to_string(), 81125),
-            ("src/discovery/engine_tests.rs".to_string(), 81816),
-            ("src/discovery/engine_tests.rs".to_string(), 82970),
+            ("src/discovery/engine_tests.rs".to_string(), 24060),
+            ("src/discovery/engine_tests.rs".to_string(), 35127),
+            ("src/discovery/engine_tests.rs".to_string(), 35145),
+            ("src/discovery/engine_tests.rs".to_string(), 80028),
+            ("src/discovery/engine_tests.rs".to_string(), 80501),
+            ("src/discovery/engine_tests.rs".to_string(), 80592),
+            ("src/discovery/engine_tests.rs".to_string(), 80772),
+            ("src/discovery/engine_tests.rs".to_string(), 81095),
+            ("src/discovery/engine_tests.rs".to_string(), 81129),
+            ("src/discovery/engine_tests.rs".to_string(), 81484),
+            ("src/discovery/engine_tests.rs".to_string(), 81796),
+            ("src/discovery/engine_tests.rs".to_string(), 81882),
+            ("src/discovery/engine_tests.rs".to_string(), 81956),
+            ("src/discovery/engine_tests.rs".to_string(), 81990),
+            ("src/discovery/engine_tests.rs".to_string(), 82121),
+            ("src/discovery/engine_tests.rs".to_string(), 82815),
+            ("src/discovery/engine_tests.rs".to_string(), 83169),
+            ("src/discovery/engine_tests.rs".to_string(), 83731),
+            ("src/discovery/engine_tests.rs".to_string(), 83987),
+            ("src/discovery/engine_tests.rs".to_string(), 84539),
+            ("src/discovery/engine_tests.rs".to_string(), 85230),
+            ("src/discovery/engine_tests.rs".to_string(), 86384),
         ],
         "unexpected received-transfer set: {received:?}"
     );
     // Exactly one release definition exists, at its pinned site.
     assert_eq!(
         transfer_defs,
-        [("src/discovery/engine_tests.rs".to_string(), 23881)],
+        [("src/discovery/engine_tests.rs".to_string(), 23912)],
         "unexpected release-definition set: {transfer_defs:?}"
     );
     // Each allowlisted constructor is defined where its entry says.
@@ -105875,9 +105875,9 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     assert_eq!(
         splits,
         [
-            ("src/discovery/engine_tests.rs".to_string(), 23500),
-            ("src/discovery/engine_tests.rs".to_string(), 23511),
-            ("src/discovery/engine_tests.rs".to_string(), 23861),
+            ("src/discovery/engine_tests.rs".to_string(), 23531),
+            ("src/discovery/engine_tests.rs".to_string(), 23542),
+            ("src/discovery/engine_tests.rs".to_string(), 23892),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 104),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 378),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 878),
@@ -105900,14 +105900,14 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const SPLIT_GUARDS: [(&str, usize, &str, usize, &[&str]); 5] = [
         (
             "src/discovery/engine_tests.rs",
-            23511,
+            23542,
             "child: Some(child),",
             12,
             &[],
         ),
         (
             "src/discovery/engine_tests.rs",
-            23861,
+            23892,
             "child: Some(child),",
             6,
             &[],
@@ -123858,4 +123858,153 @@ fn pin_omission_with_touched_file_keeps_skip() {
         engine.settled_pin_omission_notes().is_empty(),
         "no note without proof"
     );
+}
+
+/// Changed maps lead selection ahead of merely fresh coverage: a
+/// changed group jumps ahead of fresh groups, and the changed member
+/// (not the freshest or lowest peer) represents its group. Without a
+/// changed set the choice is exactly the old one.
+#[test]
+fn fresh_first_selection_prefers_changed_members_and_groups() {
+    fn map_entry(path: &str, inode: u64) -> MapEntry {
+        MapEntry {
+            start: 0x1000,
+            end: 0x2000,
+            file_offset: 0,
+            permissions: *b"r-xp",
+            device: Device { major: 8, minor: 1 },
+            inode,
+            raw_path: Some(path.as_bytes().to_vec()),
+        }
+    }
+    // G_a={10,11} (min_global 2), G_b={20,21} (min_global 2). Cap 1.
+    let sweep: Vec<(u32, Vec<MapEntry>)> = vec![
+        (10, vec![map_entry("/usr/lib/liba.so", 1)]),
+        (11, vec![map_entry("/usr/lib/liba.so", 1)]),
+        (20, vec![map_entry("/usr/lib/libb.so", 2)]),
+        (21, vec![map_entry("/usr/lib/libb.so", 2)]),
+    ];
+    // All examined: without changed, the first group wins and its
+    // lowest peer represents it.
+    let plain = crate::discovery::scan_pass::MemberTiers {
+        examined: [10, 11, 20, 21].into_iter().collect(),
+        ..Default::default()
+    };
+    assert_eq!(select_fresh_first_candidates(&sweep, 1, &plain), vec![10]);
+    // With 21 changed: its group jumps first and 21 (not freshest or
+    // lowest) represents it.
+    let changed = crate::discovery::scan_pass::MemberTiers {
+        examined: [10, 11, 20, 21].into_iter().collect(),
+        changed: [21].into_iter().collect(),
+        ..Default::default()
+    };
+    assert_eq!(select_fresh_first_candidates(&sweep, 1, &changed), vec![21]);
+}
+
+/// Changed unmapped members ride the same freshness rule: ahead of
+/// fresh unmapped, behind changed groups. Over four unmapped pids at
+/// cap 3 the changed one leads and the stale tail is cut.
+#[test]
+fn fresh_first_selection_orders_changed_unmapped_first() {
+    let sweep: Vec<(u32, Vec<MapEntry>)> =
+        vec![(30, vec![]), (31, vec![]), (32, vec![]), (33, vec![])];
+    let tiers = crate::discovery::scan_pass::MemberTiers {
+        examined: [32, 33].into_iter().collect(),
+        changed: [31].into_iter().collect(),
+        ..Default::default()
+    };
+    assert_eq!(
+        select_fresh_first_candidates(&sweep, 3, &tiers),
+        vec![31, 30, 32]
+    );
+}
+
+/// Changed maps order first under the cap, ahead of never-attempted
+/// members: stale published state outranks missing state.
+/// Least-spent within the tier; empty changed orders exactly as
+/// before (covered by the existing order pins).
+#[test]
+fn changed_members_order_first_under_cap() {
+    let tiers = crate::discovery::scan_pass::MemberTiers {
+        examined: [10].into_iter().collect(),
+        changed: [30, 31].into_iter().collect(),
+        spend: [(30, 5), (31, 1)].into_iter().collect(),
+        ..Default::default()
+    };
+    assert_eq!(
+        tiers.order_under_cap(&[10, 20, 30, 31]),
+        vec![31, 30, 20, 10],
+        "changed (least-spent first) leads, then never, then examined"
+    );
+}
+
+/// Unproven members order right after changed ones under the cap: no
+/// comparison is possible, so they re-prove early instead of riding a
+/// stale tier. An examined backstop member jumps from last to second,
+/// ahead of never-attempted members.
+#[test]
+fn unproven_members_order_after_changed_under_cap() {
+    let tiers = crate::discovery::scan_pass::MemberTiers {
+        examined: [10, 30].into_iter().collect(),
+        changed: [31].into_iter().collect(),
+        unproven: [30].into_iter().collect(),
+        ..Default::default()
+    };
+    assert_eq!(
+        tiers.order_under_cap(&[10, 20, 30, 31]),
+        vec![31, 30, 20, 10],
+        "changed leads, then unproven (even examined), then never, then examined"
+    );
+}
+
+/// Unproven groups ride between changed and fresh groups over the
+/// cap, and the unproven member (not the freshest or lowest peer)
+/// represents its group. Without an unproven set the choice is
+/// exactly the old one.
+#[test]
+fn fresh_first_selection_prefers_unproven_members_and_groups() {
+    fn map_entry(path: &str, inode: u64) -> MapEntry {
+        MapEntry {
+            start: 0x1000,
+            end: 0x2000,
+            file_offset: 0,
+            permissions: *b"r-xp",
+            device: Device { major: 8, minor: 1 },
+            inode,
+            raw_path: Some(path.as_bytes().to_vec()),
+        }
+    }
+    // G_a={10,11} (min_global 2), G_b={20,21} (min_global 2). Cap 1.
+    let sweep: Vec<(u32, Vec<MapEntry>)> = vec![
+        (10, vec![map_entry("/usr/lib/liba.so", 1)]),
+        (11, vec![map_entry("/usr/lib/liba.so", 1)]),
+        (20, vec![map_entry("/usr/lib/libb.so", 2)]),
+        (21, vec![map_entry("/usr/lib/libb.so", 2)]),
+    ];
+    // All examined: without unproven, the first group wins and its
+    // lowest peer represents it.
+    let plain = crate::discovery::scan_pass::MemberTiers {
+        examined: [10, 11, 20, 21].into_iter().collect(),
+        ..Default::default()
+    };
+    assert_eq!(select_fresh_first_candidates(&sweep, 1, &plain), vec![10]);
+    // With 21 unproven: its group jumps first and 21 (not freshest
+    // or lowest) represents it.
+    let unproven = crate::discovery::scan_pass::MemberTiers {
+        examined: [10, 11, 20, 21].into_iter().collect(),
+        unproven: [21].into_iter().collect(),
+        ..Default::default()
+    };
+    assert_eq!(
+        select_fresh_first_candidates(&sweep, 1, &unproven),
+        vec![21]
+    );
+    // Changed still outranks unproven: 10 changed beats 21 unproven.
+    let both = crate::discovery::scan_pass::MemberTiers {
+        examined: [10, 11, 20, 21].into_iter().collect(),
+        changed: [10].into_iter().collect(),
+        unproven: [21].into_iter().collect(),
+        ..Default::default()
+    };
+    assert_eq!(select_fresh_first_candidates(&sweep, 1, &both), vec![10]);
 }

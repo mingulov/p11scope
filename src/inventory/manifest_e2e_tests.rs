@@ -176,6 +176,8 @@ impl E2eWorkload {
         self.dir.path().join(name)
     }
 
+    // Test-only workload spawner; the per-cell wiring stays explicit.
+    #[allow(clippy::too_many_arguments)]
     fn spawn(
         &self,
         out: &Path,
@@ -963,13 +965,32 @@ const SCALE_MAX_TARGET: u64 = 8192;
 /// pre-route and no S1 edge formed; it also flooded the ring (350k+
 /// lost). Paced work (~2k calls/s for ~100s) outlives any gate delay
 /// plus the window, so calls are in flight whenever the binding forms,
-/// at a drain-sustainable rate.
-/// [`scale_ledger_workload_spans_multiples_of_the_observer_window`]
-/// pins the span; the observer window below is unchanged.
+/// at a drain-sustainable rate. The const guards below pin the shape;
+/// the observer window is unchanged.
 const SCALE_LEDGER_ITERS: u32 = 20_000;
 const SCALE_LEDGER_SLEEP_US: u64 = 5_000;
 const SCALE_LEDGER_DELAY_MS: u64 = 2_000;
 const SCALE_OBSERVER_DURATION_SECS: u64 = 30;
+
+// The paced shape is load-bearing (the unpaced burst is the scale4097
+// flake), so it is pinned at compile time: paced (never a full-speed
+// burst), spanning 3x the observer window past any gate delay, and
+// drain-sustainable (10 calls per iteration at >=2ms pacing stays at
+// or below 5k calls/s, far under the ~40k/s burst that flooded the
+// ring). An unpaced burst fails these guards.
+const _: () = assert!(
+    SCALE_LEDGER_SLEEP_US > 0,
+    "the scale ledger is paced, never a full-speed burst"
+);
+const _: () = assert!(
+    SCALE_LEDGER_ITERS as u64 * SCALE_LEDGER_SLEEP_US
+        >= 3 * SCALE_OBSERVER_DURATION_SECS * 1_000_000,
+    "paced work spans 3x the observer window"
+);
+const _: () = assert!(
+    SCALE_LEDGER_SLEEP_US >= 2_000,
+    "paced rate stays drain-sustainable"
+);
 
 /// The endpoint target for this run: the default 4,097 or the
 /// `P11SCOPE_SCALE2_TARGET` override inside 4,097..=8,192.
@@ -1020,35 +1041,6 @@ fn scale_target_refuses_above_ceiling() {
 #[test]
 fn scale_target_refuses_a_non_number() {
     assert!(parse_scale_target(Some("many")).is_err());
-}
-
-/// The scale ledger's paced work must span a multiple of the observer
-/// window: the unpaced 100k burst (~25s) could finish before late
-/// binding under load, leaving no in-flight calls to route (the
-/// scale4097 flake). Paced work outlives any gate delay plus the
-/// window at a drain-sustainable rate (an unpaced burst fails both
-/// pins below).
-#[test]
-fn scale_ledger_workload_spans_multiples_of_the_observer_window() {
-    assert!(
-        SCALE_LEDGER_SLEEP_US > 0,
-        "the scale ledger is paced, never a full-speed burst"
-    );
-    let span_us = u64::from(SCALE_LEDGER_ITERS) * SCALE_LEDGER_SLEEP_US;
-    let window_us = SCALE_OBSERVER_DURATION_SECS * 1_000_000;
-    assert!(
-        span_us >= 3 * window_us,
-        "paced work ({span_us}us) spans 3x the {}s observer window",
-        SCALE_OBSERVER_DURATION_SECS
-    );
-    // Drain-sustainable: 10 calls per iteration at the paced rate,
-    // far below the ~40k/s burst that flooded the ring and slowed
-    // the binding passes (an upper bound: iteration cost adds more).
-    let calls_per_sec = 10_000_000 / SCALE_LEDGER_SLEEP_US.max(1);
-    assert!(
-        calls_per_sec <= 5_000,
-        "paced rate ({calls_per_sec} calls/s) stays drain-sustainable"
-    );
 }
 
 /// Exact population for near-cap targets: full SoftHSM copies plus a

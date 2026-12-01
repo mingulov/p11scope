@@ -8216,6 +8216,428 @@ fn demotion_retirement_round5_folded_instances_stay_exact() {
     assert_eq!(departed["operations"]["settled_open"], 0);
 }
 
+/// A withheld edge with observed instance children folds observed:
+/// the ledger shape (per-edge feed never materialized, S1 instance
+/// reducers hold the calls). Live the edge reads withheld naming its
+/// children while the child reads observed; folded the aggregate
+/// records observed labels with the observed mechanisms from the same
+/// instance source, plus entries and API returns. Killing twin: without
+/// the instance-label fold the labels stay withheld-only and this fails.
+#[test]
+fn folded_withheld_edge_with_observed_children_records_observed() {
+    use crate::discovery::caller_registry::instance_input::{
+        AdmittedInstance, AdmittedInstanceCall, InstanceKey,
+    };
+    use crate::semantics_edge::SemanticCall;
+    use p11scope_ebpf_common::{ImageIdentity, capture};
+    let mut scene = Scene::shared();
+    let caller = scene.caller;
+    let coordinator = &mut scene.native.scene.coordinator;
+    let module_key = {
+        let edge = coordinator
+            .registry
+            .edges_of(caller)
+            .next()
+            .expect("the shared scene stages one edge");
+        coordinator
+            .registry
+            .module(edge.module)
+            .expect("the edge module is retained")
+            .key
+            .clone()
+    };
+    let key = InstanceKey::scripted(
+        scene.native.domain,
+        ImageIdentity {
+            task_cookie: 41,
+            exec_id: 1,
+        },
+        crate::discovery::instances::InstanceId::from_raw(3),
+        module_key,
+    );
+    coordinator
+        .registry_mut()
+        .note_instance(AdmittedInstance::scripted(key.clone(), caller));
+    coordinator.commit_batch(false).unwrap();
+    let facts = |function: &str, ts_ns: u64| SemanticCall {
+        function: function.into(),
+        session: 7,
+        mechanism: 0x40,
+        capture: capture::MECHANISM_VALUE | capture::OUTPUT_NON_NULL,
+        ts_ns,
+        ..SemanticCall::default()
+    };
+    coordinator
+        .registry_mut()
+        .observe_instance_semantic(AdmittedInstanceCall::scripted(
+            key.clone(),
+            caller,
+            1,
+            facts("C_SignInit", 300),
+        ));
+    coordinator
+        .registry_mut()
+        .observe_instance_semantic(AdmittedInstanceCall::scripted(
+            key.clone(),
+            caller,
+            2,
+            facts("C_Sign", 310),
+        ));
+    coordinator.commit_batch(false).unwrap();
+    // Live: the per-edge feed never materialized, so the edge names its
+    // claimed children while the child itself reads observed.
+    let live = crate::inventory::render_json(coordinator, "test", 0, 500, 1);
+    let live_edge = live["edges"]
+        .as_array()
+        .expect("edges array")
+        .iter()
+        .find(|edge| edge["caller"] == caller.label())
+        .expect("the live edge renders")
+        .clone();
+    assert_eq!(
+        live_edge["semantics"], "unknown (per-edge summary withheld; see semantic children)",
+        "the live edge names its claimed children"
+    );
+    let live_child = live["semantic_edges"]
+        .as_array()
+        .expect("semantic edges array")
+        .iter()
+        .find(|row| row["caller"] == caller.label())
+        .expect("the live semantic row renders")
+        .clone();
+    assert_eq!(
+        live_child["semantics"], "observed",
+        "the live child reads observed"
+    );
+    assert!(
+        live_child["mechanisms"]
+            .as_array()
+            .is_some_and(|mechs| !mechs.is_empty()),
+        "the live child holds mechanism rows"
+    );
+    // Exit, retire, forced fold.
+    scene.native.scene.source.kill(7);
+    scene.native.scene.coordinator.observe_empty_pass(
+        &mut UnavailableImageGuard,
+        &mut scene.native.cookies,
+        "test ledger exit",
+        1000,
+    );
+    scene.native.scene.coordinator.commit_batch(false).unwrap();
+    scene
+        .native
+        .scene
+        .coordinator
+        .note_rendered_callers(&[caller]);
+    assert_eq!(
+        scene
+            .native
+            .scene
+            .coordinator
+            .retire_rendered_callers(1001, None)
+            .retired,
+        1,
+        "the proven-exited caller with an observed child retires"
+    );
+    let folded = crate::inventory::render_json(&scene.native.scene.coordinator, "test", 0, 1001, 2);
+    let module = folded["modules"]
+        .as_array()
+        .expect("modules array")
+        .iter()
+        .find(|module| {
+            module["paths"].as_array().is_some_and(|paths| {
+                paths
+                    .iter()
+                    .any(|path| path.as_str().is_some_and(|path| path.ends_with("a.so")))
+            })
+        })
+        .expect("the provider module renders")
+        .clone();
+    let departed = &module["departed_use"];
+    let mechanisms = departed["mechanisms"]
+        .as_array()
+        .expect("the folded aggregate holds mechanism rows");
+    assert!(!mechanisms.is_empty(), "the folded aggregate is populated");
+    let calls: u64 = mechanisms
+        .iter()
+        .map(|mech| mech["calls"].as_u64().unwrap_or(0))
+        .sum();
+    assert!(calls > 0, "the folded aggregate records mechanism calls");
+    let ok = mechanisms.iter().any(|mech| {
+        mech["evidence"]["returns"]
+            .as_array()
+            .is_some_and(|returns| returns.iter().any(|ret| ret["rv"].as_u64() == Some(0)))
+    });
+    assert!(ok, "the folded aggregate records a CKR_OK API result");
+    assert!(
+        departed["semantics"]["labels"]["observed"]
+            .as_u64()
+            .unwrap_or(0)
+            > 0,
+        "the folded aggregate records observed semantics"
+    );
+    assert!(
+        departed["entries"]["count"].as_u64().unwrap_or(0) > 0,
+        "the folded aggregate records entries"
+    );
+    assert!(
+        departed["instances"]["api_returns"].as_u64().unwrap_or(0) > 0,
+        "the folded aggregate records API returns"
+    );
+}
+
+/// An instance that never observed a call folds its no-call label:
+/// the aggregate records the unknown row it showed live, never
+/// silence. Killing twin: without the instance-label fold the labels
+/// hold only the edge row and this fails.
+#[test]
+fn folded_call_less_instance_records_its_unknown_label() {
+    use crate::discovery::caller_registry::instance_input::{AdmittedInstance, InstanceKey};
+    use p11scope_ebpf_common::ImageIdentity;
+    let mut scene = Scene::shared();
+    let caller = scene.caller;
+    let coordinator = &mut scene.native.scene.coordinator;
+    let module_key = {
+        let edge = coordinator
+            .registry
+            .edges_of(caller)
+            .next()
+            .expect("the shared scene stages one edge");
+        coordinator
+            .registry
+            .module(edge.module)
+            .expect("the edge module is retained")
+            .key
+            .clone()
+    };
+    let key = InstanceKey::scripted(
+        scene.native.domain,
+        ImageIdentity {
+            task_cookie: 41,
+            exec_id: 1,
+        },
+        crate::discovery::instances::InstanceId::from_raw(3),
+        module_key,
+    );
+    coordinator
+        .registry_mut()
+        .note_instance(AdmittedInstance::scripted(key, caller));
+    coordinator.commit_batch(false).unwrap();
+    let live = crate::inventory::render_json(coordinator, "test", 0, 500, 1);
+    let live_child = live["semantic_edges"]
+        .as_array()
+        .expect("semantic edges array")
+        .iter()
+        .find(|row| row["caller"] == caller.label())
+        .expect("the live semantic row renders")
+        .clone();
+    assert_eq!(
+        live_child["semantics"], "unknown (no calls observed)",
+        "the live child reads no-call unknown"
+    );
+    scene.native.scene.source.kill(7);
+    scene.native.scene.coordinator.observe_empty_pass(
+        &mut UnavailableImageGuard,
+        &mut scene.native.cookies,
+        "test call-less exit",
+        1000,
+    );
+    scene.native.scene.coordinator.commit_batch(false).unwrap();
+    scene
+        .native
+        .scene
+        .coordinator
+        .note_rendered_callers(&[caller]);
+    assert_eq!(
+        scene
+            .native
+            .scene
+            .coordinator
+            .retire_rendered_callers(1001, None)
+            .retired,
+        1,
+        "the proven-exited caller with a call-less child retires"
+    );
+    let folded = crate::inventory::render_json(&scene.native.scene.coordinator, "test", 0, 1001, 2);
+    let module = folded["modules"]
+        .as_array()
+        .expect("modules array")
+        .iter()
+        .find(|module| {
+            module["paths"].as_array().is_some_and(|paths| {
+                paths
+                    .iter()
+                    .any(|path| path.as_str().is_some_and(|path| path.ends_with("a.so")))
+            })
+        })
+        .expect("the provider module renders")
+        .clone();
+    let departed = &module["departed_use"];
+    assert!(
+        departed["semantics"]["labels"]["unknown (no calls observed)"]
+            .as_u64()
+            .unwrap_or(0)
+            > 0,
+        "the folded aggregate records the call-less label"
+    );
+}
+
+/// A mechanism past the per-module departed bound folds counted, never
+/// silent: two observed children hold 257 distinct mechanisms on one
+/// module, the 257th lands in the typed overflow with its calls and
+/// errors preserved. Killing twin: a fold that drops overflow rows
+/// without counting fails here.
+#[test]
+fn folded_mechanism_overflow_stays_counted_with_calls() {
+    use crate::discovery::caller_registry::instance_input::{
+        AdmittedInstance, AdmittedInstanceCall, InstanceKey,
+    };
+    use crate::semantics_edge::SemanticCall;
+    use p11scope_ebpf_common::{ImageIdentity, capture};
+    let mut scene = Scene::shared();
+    let caller = scene.caller;
+    let coordinator = &mut scene.native.scene.coordinator;
+    let module_key = {
+        let edge = coordinator
+            .registry
+            .edges_of(caller)
+            .next()
+            .expect("the shared scene stages one edge");
+        coordinator
+            .registry
+            .module(edge.module)
+            .expect("the edge module is retained")
+            .key
+            .clone()
+    };
+    let image = ImageIdentity {
+        task_cookie: 41,
+        exec_id: 1,
+    };
+    let key1 = InstanceKey::scripted(
+        scene.native.domain,
+        image,
+        crate::discovery::instances::InstanceId::from_raw(3),
+        module_key.clone(),
+    );
+    let key2 = InstanceKey::scripted(
+        scene.native.domain,
+        image,
+        crate::discovery::instances::InstanceId::from_raw(4),
+        module_key,
+    );
+    coordinator
+        .registry_mut()
+        .note_instance(AdmittedInstance::scripted(key1.clone(), caller));
+    coordinator
+        .registry_mut()
+        .note_instance(AdmittedInstance::scripted(key2.clone(), caller));
+    coordinator.commit_batch(false).unwrap();
+    // 256 distinct mechanisms on the first child (fills the per-module
+    // departed bound exactly), one more distinct mechanism on the second.
+    for i in 0..256u64 {
+        let call = SemanticCall {
+            function: "C_SignInit".into(),
+            session: 1000 + i,
+            mechanism: 0x1000 + i,
+            capture: capture::MECHANISM_VALUE | capture::OUTPUT_NON_NULL,
+            ts_ns: 300 + i,
+            ..SemanticCall::default()
+        };
+        coordinator
+            .registry_mut()
+            .observe_instance_semantic(AdmittedInstanceCall::scripted(
+                key1.clone(),
+                caller,
+                1 + i,
+                call,
+            ));
+    }
+    let extra = SemanticCall {
+        function: "C_SignInit".into(),
+        session: 2000,
+        mechanism: 0x2000,
+        capture: capture::MECHANISM_VALUE | capture::OUTPUT_NON_NULL,
+        ts_ns: 1000,
+        ..SemanticCall::default()
+    };
+    coordinator
+        .registry_mut()
+        .observe_instance_semantic(AdmittedInstanceCall::scripted(
+            key2.clone(),
+            caller,
+            1,
+            extra,
+        ));
+    coordinator.commit_batch(false).unwrap();
+    scene.native.scene.source.kill(7);
+    scene.native.scene.coordinator.observe_empty_pass(
+        &mut UnavailableImageGuard,
+        &mut scene.native.cookies,
+        "test overflow exit",
+        2000,
+    );
+    scene.native.scene.coordinator.commit_batch(false).unwrap();
+    scene
+        .native
+        .scene
+        .coordinator
+        .note_rendered_callers(&[caller]);
+    assert_eq!(
+        scene
+            .native
+            .scene
+            .coordinator
+            .retire_rendered_callers(2001, None)
+            .retired,
+        1,
+        "the proven-exited caller with overflow children retires"
+    );
+    let folded = crate::inventory::render_json(&scene.native.scene.coordinator, "test", 0, 2001, 2);
+    let module = folded["modules"]
+        .as_array()
+        .expect("modules array")
+        .iter()
+        .find(|module| {
+            module["paths"].as_array().is_some_and(|paths| {
+                paths
+                    .iter()
+                    .any(|path| path.as_str().is_some_and(|path| path.ends_with("a.so")))
+            })
+        })
+        .expect("the provider module renders")
+        .clone();
+    let departed = &module["departed_use"];
+    let mechanisms = departed["mechanisms"]
+        .as_array()
+        .expect("the folded aggregate holds mechanism rows");
+    assert_eq!(
+        mechanisms.len(),
+        256,
+        "the per-module bound retains 256 rows"
+    );
+    assert_eq!(
+        departed["mechanisms_overflow"]["mechs"], 1,
+        "the 257th mechanism lands in the typed overflow"
+    );
+    assert!(
+        departed["mechanisms_overflow"]["calls"]
+            .as_u64()
+            .unwrap_or(0)
+            > 0,
+        "the overflow preserves its calls"
+    );
+    assert_eq!(
+        departed["mechanisms_overflow"]["errors"], 0,
+        "the overflow preserves its errors"
+    );
+    // Labels still fold from the same observed children.
+    assert_eq!(
+        departed["semantics"]["labels"]["observed"], 2,
+        "both observed children fold their labels"
+    );
+}
+
 /// A caller that owns instances defers its fold while a staged
 /// disposal drains: retire keeps the row carried under a counted gap
 /// (its instance folds would mutate the fallback under budgeted

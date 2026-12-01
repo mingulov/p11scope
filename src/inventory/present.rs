@@ -1074,11 +1074,10 @@ impl Presentation {
             .map(|r| {
                 let mut semantics = semantics_view(r.semantics.as_ref(), false);
                 if r.semantics.is_none() {
-                    semantics.label = if r.api_returns.is_none() {
-                        "unknown (no calls observed)"
-                    } else {
-                        "unknown (no operation evidence)"
-                    };
+                    semantics.label = crate::discovery::caller_registry::instance_semantic_label(
+                        None,
+                        r.api_returns,
+                    );
                 }
                 let mut reasons: Vec<_> = r.reasons.iter().map(|reason| reason.label()).collect();
                 reasons.sort_unstable();

@@ -2038,25 +2038,28 @@ struct PinOmissionWindow {
     /// recorded rejoin is stale and the skip stands. Absence never
     /// latches (retirement after a rejoin still proves the heal).
     identity_diverged: bool,
-    /// First merge that observed the baseline identity pinned after the
-    /// omission, if any. None means the pin never came back.
+    /// First committed-state observation that saw the baseline identity
+    /// pinned after the omission, if any. None means the pin never
+    /// came back.
     rejoined: Option<PinRejoin>,
-    /// Dropped-slot windows only: first merge that observed the
-    /// publisher module's baseline pinned after the omission.
+    /// Dropped-slot windows only: the first committed-state observation
+    /// that saw the publisher module's baseline pinned after the omission.
     module_rejoined: Option<PinRejoin>,
-    /// Entry-loss records at the last merge whose plan still carried
+    /// Entry-loss records from the last committed state that still carried
     /// the row (the omission snapshot while the row was never seen
     /// again): entry losses land on live plan rows, so the last
     /// sighting bounds the window; the unobserved tail past retirement
     /// carries no live claimant to lose entries for.
     last_seen_entries_skipped: BTreeSet<(String, String)>,
-    /// False once any merge saw the module row re-keyed to a different
-    /// file. Slots carry no key baseline, so only module rows move this.
+    /// False once any committed-state observation saw the module row
+    /// re-keyed to a different file. Slots carry no key baseline, so
+    /// only module rows move this.
     key_stable: bool,
 }
 
-/// One observed post-omission pinning: when a merge saw the baseline
-/// file pinned, with its full opened identity.
+/// One observed post-omission pinning: when a committed-state
+/// observation saw the baseline file pinned, with its full opened
+/// identity.
 #[derive(Debug, Clone)]
 struct PinRejoin {
     ns: u64,
@@ -11685,7 +11688,7 @@ pub(crate) struct PinEvidenceGap {
 ///   pin-bearing slot dropped with its module; baseline is the slot's
 ///   live pin at filing plus the publisher module's registry key.
 ///
-/// A pin still missing at the last merge never heals, so its gap stands.
+/// A pin still missing at capture end never heals, so its gap stands.
 /// The manifest-fallback subject is a sibling class (manifest replacement
 /// pins need manifest-expectation proof) and never settles here.
 fn discovery_evidence(
@@ -32278,8 +32281,9 @@ impl Engine {
     }
 
     /// Capture end: withdraw pin-omission gaps proven healed. A window
-    /// settles only with the typed proof that nothing was lost: a merge
-    /// observed the same planned object re-pinned with the same identity
+    /// settles only with the typed proof that nothing was lost: a
+    /// committed-state observation saw the same planned object
+    /// re-pinned with the same identity
     /// after the omission, that identity never wavered, and no
     /// per-module loss surface moved ([`Self::pin_omission_proof`]).
     /// Settled windows leave history losses and plan skips and publish

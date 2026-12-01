@@ -885,9 +885,10 @@ if "--object-pilot" in args:
             evidence.update(table_entries=68, slots=68, active_slots=68, attached_probes=136)
             evidence["discovery"][0]["path"] = "/opt/libsofthsm2.so"
             evidence["discovery"][0]["objects"][0]["path"] = "/opt/libsofthsm2.so"
-            if len(sources) == 2:
-                evidence["surfaces"][0]["source"] = (
-                    f"{evidence['discovery'][0]['path']} table 2.40")
+            # Scan tables carry scan labels even alone: production labels
+            # every scanned table by path and version, never legacy.
+            evidence["surfaces"][0]["source"] = (
+                f"{evidence['discovery'][0]['path']} table 2.40")
             document = checker["document_fixture"](
                 evidence, schema=checker["METRICS_SCHEMA"], mode="metrics",
                 privacy="aggregate-only")

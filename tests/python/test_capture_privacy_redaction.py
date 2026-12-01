@@ -763,6 +763,9 @@ _EMIT_PIN = {
         # Usage raise: message-carrying, so the guard collapses it to
         # the fixed line (usage wart shared with check-capture-evidence).
         ("main", "exit", 'SystemExit( f"usage: {sys.argv[0]} OBSERVER_PID OUT_DIR LABEL MIN_START_ENTRIES " "EXPECTED_START_MAX TASK_STORAGE_READER TASK_STORAGE_OBJECT" )'): 1,
+        # Chunked sink write: bound-enforced mid-stream file output (the
+        # tool's purpose); the running count caps bytes, never a log line.
+        ("_run_bounded_bytes", "write", "sink_file.write(chunk[:allowed])"): 1,
         # Pass summary: operator pid plus map/entry counts, no content.
         ("main", "print", 'print( f"observer pid {pid}: dumped {len(manifest)} owned maps; " f"START id={start[\'id\']} max_entries={start[\'max_entries\']}" )'): 1,
         # Refusal-probe pass label; constant plus the ENOTSUPP constant.
@@ -793,7 +796,7 @@ _EMIT_PIN = {
 # plus lane/name loop labels over fixed synthetic lane lists. Any print
 # anywhere else, or any new interpolation shape, fails the pin.
 _CAPTURE_SELF_TEST_PRINTS = Counter({
-    (): 104,
+    (): 105,
     ("lane",): 16,
     ("lane", "past"): 1,
     ("lane", "label"): 1,

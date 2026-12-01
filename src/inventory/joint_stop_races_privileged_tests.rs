@@ -5296,6 +5296,12 @@ fn seal_cell_across_stop(force_shed: bool) -> Result<()> {
              co={b_count_only} api={:?}",
             edge_a.api_returns, edge_b.api_returns,
         );
+        // Settle: accumulated sheds disclose before the row assertions
+        // below. The lane finish + wound-down above publish the joint
+        // commit but never reach the driver's terminal settle emitter,
+        // so without this the unrouted accumulator stays silent here.
+        driver.coordinator.registry_mut().stage_settled_aggregates();
+        driver.coordinator.registry_mut().publish();
         for gap in driver.coordinator.registry().gaps().iter() {
             eprintln!(
                 "JOINT_STOP {tag}: SHED end gap {:?} {:?} caller={:?}",

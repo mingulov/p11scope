@@ -1302,7 +1302,7 @@ jobs:
             --require daemonset-inventory \
             --require-file "$out/minimal-cells/dynamic-selection.txt"
           # Closed-set qualification and proof check uniformly over every
-          # host and guest public CLI run before the full 42-cell gate.
+          # host and guest public CLI run before the full 43-cell gate.
           python3 -I scripts/ci/check-cell-results.py "$out/cells/results.jsonl" \
             --allow-nonqualifying trace-pid --allow-nonqualifying mt-trace \
             --expected-failure profile-cgroup --expected-failure trace-cgroup \
@@ -1338,7 +1338,7 @@ jobs:
           need = {"doctor", "profile-pid", "names-pid", "verdict-pid", "metrics-pid", "trace-pid",
                   "run-short", "run-cover", "run-prearm", "parent-chain", "mt-exact", "system", "sigint", "second-sigint",
                   "mt-metrics", "mt-errors", "mt-shared", "mt-churn", "mt-trace",
-                  "counter-latency-mt", "mt-system", "mt-system-metrics",
+                  "counter-latency-mt", "mt-system", "mt-system-metrics", "metrics-shortlived-scope",
                   "inventory-mt-pid", "inventory-mt-system",
                   "inventory-provider-info-pid",
                   "fifo-refused", "inventory-event-stdout",

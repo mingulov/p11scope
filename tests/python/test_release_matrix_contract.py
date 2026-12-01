@@ -3309,10 +3309,20 @@ if args[:1] == ["-n"]: args.pop(0)
 if args == ["true"]: raise SystemExit(0)
 if args[:1] == ["chown"]:
     root = pathlib.Path(config["work_root"])
-    if (len(args) >= 3 and args[1] == f"{os.getuid()}:{os.getgid()}"
+    rest = args[1:]
+    if rest[:1] == ["-R"]:
+        rest = rest[1:]
+    if (len(rest) >= 2 and rest[0] == f"{os.getuid()}:{os.getgid()}"
             and all(pathlib.Path(value).is_absolute() and ".." not in pathlib.Path(value).parts
-                    and pathlib.Path(value).is_relative_to(root) for value in args[2:])):
+                    and pathlib.Path(value).is_relative_to(root) for value in rest[1:])):
         raise SystemExit(0)  # fixture outputs already belong to the real caller
+    unknown()
+if args[:1] == ["chmod"]:
+    root = pathlib.Path(config["work_root"])
+    if (len(args) >= 4 and args[1] == "-R" and args[2] == "u+rwX"
+            and all(pathlib.Path(value).is_absolute() and ".." not in pathlib.Path(value).parts
+                    and pathlib.Path(value).is_relative_to(root) for value in args[3:])):
+        raise SystemExit(0)  # reclaim traversal chmod; fixture modes already open
     unknown()
 if len(args) < 3 or args[0] not in ("python3", sys.executable) or args[1] != "-I": unknown()
 script, body = pathlib.Path(args[2]), args[3:]

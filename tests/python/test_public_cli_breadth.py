@@ -11,6 +11,7 @@ system-scope-measure.py.
 import json
 import os
 import re
+import runpy
 import selectors
 import signal
 import subprocess
@@ -20,8 +21,11 @@ import time
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 ROOT = Path(__file__).resolve().parents[2]
 ORACLE = ROOT / "scripts/public-cli-oracle.py"
+_ORACLE_MOD = runpy.run_path(str(ORACLE))
 
 NAMES = ("C_GenerateRandom", "C_DigestInit", "C_Digest",
          "C_FindObjectsInit", "C_FindObjects", "C_FindObjectsFinal")
@@ -2094,6 +2098,93 @@ class SystemAmbientGapTests(unittest.TestCase):
         def mutate(d, l, r):
             self.disclose(d, gaps=2, skips=1)
         result = self.run_case_mt(mutate, cell="mt-shared", want=1)
+        self.assertIn("lossy or unknown observation gap class", result["detail"])
+
+
+class LoneGapStrictSystemMetricsTests(unittest.TestCase):
+    """Fix3: the lone-gap tolerance covers the strict system-scope
+    metrics-lane cells showing the identical row-only single-gap
+    shape (gaps == 1, the single finite row, causes exactly
+    ["skipped", "pid_descendant_gaps"], zero loss, exact counts).
+    Two gaps, any further cause, or a missing row still fails;
+    metrics-cgroup stays out (admitted workload member, owned by
+    the cgroup lane with its own proof)."""
+    run_case = BreadthTests.run_case
+
+    ROW = dict(_ORACLE_MOD["METRICS_SHORT_LIVED_SKIP"])
+
+    def disclose_lone(self, report):
+        report["evidence"].update(
+            completeness="PARTIAL", verdict_detail="concrete_gap",
+            pid_descendant_gaps=1,
+            skipped=[dict(self.ROW)])
+        report["evidence"]["gap_classes"]["observation"] = {
+            "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
+
+    def test_counter_counts_system_lone_row_passes(self):
+        def mutate(d, l, r):
+            self.disclose_lone(d)
+        result = self.run_case(mutate, cell="counter-counts-system")
+        self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
+        self.assertIn("pid_descendant_gaps=1", result["detail"])
+
+    def test_counter_timestamps_system_lone_row_passes(self):
+        def mutate(d, l, r):
+            self.disclose_lone(d)
+        result = self.run_case(mutate, cell="counter-timestamps-system")
+        self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
+        self.assertIn("pid_descendant_gaps=1", result["detail"])
+
+    def test_counter_latency_system_lone_row_passes(self):
+        def mutate(d, l, r):
+            self.disclose_lone(d)
+        result = self.run_case(mutate, cell="counter-latency-system")
+        self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
+        self.assertIn("pid_descendant_gaps=1", result["detail"])
+
+    def test_select_endpoint_system_lone_row_passes(self):
+        def mutate(d, l, r):
+            self.disclose_lone(d)
+        result = self.run_case(mutate, cell="select-endpoint-system")
+        self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
+        self.assertIn("pid_descendant_gaps=1", result["detail"])
+
+    def test_counter_system_two_gaps_fail(self):
+        # The ceiling stays exactly one: two gaps with the row fail.
+        def mutate(d, l, r):
+            self.disclose_lone(d)
+            d["evidence"]["pid_descendant_gaps"] = 2
+        result = self.run_case(mutate, cell="counter-counts-system", want=1)
+        self.assertIn("lossy or unknown observation gap class", result["detail"])
+
+    def test_counter_system_loader_cause_fail(self):
+        # The row excuses only the lone gap: a further cause fails.
+        def mutate(d, l, r):
+            self.disclose_lone(d)
+            d["evidence"]["gap_classes"]["observation"]["causes"].append(
+                "loader_discovery")
+        result = self.run_case(mutate, cell="counter-counts-system", want=1)
+        self.assertIn("lossy or unknown observation gap class", result["detail"])
+
+    def test_counter_system_rowless_lone_fail(self):
+        # The row is mandatory on the metrics lane: a row-less lone
+        # shape fails (the producer always files it with gaps).
+        def mutate(d, l, r):
+            self.disclose_lone(d)
+            d["evidence"]["skipped"] = []
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy", "causes": ["pid_descendant_gaps"]}
+        result = self.run_case(mutate, cell="counter-counts-system", want=1)
+        self.assertIn("lossy or unknown observation gap class", result["detail"])
+
+    def test_metrics_cgroup_lone_row_still_fails(self):
+        # Owned by lane v072-metrics-cgroup: its gap is an admitted
+        # workload member, not an unmatched exit; this lane must not
+        # accidentally cover it. Flip to pass only with that lane's
+        # proof and design.
+        def mutate(d, l, r):
+            self.disclose_lone(d)
+        result = self.run_case(mutate, cell="metrics-cgroup", want=1)
         self.assertIn("lossy or unknown observation gap class", result["detail"])
 
 

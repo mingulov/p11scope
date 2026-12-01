@@ -30,6 +30,15 @@ MT_NAMES = ("C_GenerateRandom", "C_DigestInit", "C_DigestUpdate", "C_DigestFinal
 # mid-capture, so a zero-mapper retire would show in every mode. The
 # twins inherit every mt-system ruling; they differ only in mode.
 MT_SYSTEM_CELLS = {"mt-system", "mt-system-metrics", "mt-system-trace"}
+# Fix3 (rolling disclosure follow-up): the lone-gap tolerance also
+# covers the strict system-scope metrics-lane cells that show the
+# identical row-only single-gap shape with exact counts and zero
+# loss. metrics-cgroup stays out: its gap is an admitted workload
+# member, owned by the cgroup lane with its own proof.
+LONE_GAP_SYSTEM_METRICS_CELLS = {"counter-counts-system",
+                                 "counter-timestamps-system",
+                                 "counter-latency-system",
+                                 "select-endpoint-system"}
 MT_CELLS = {"mt-metrics", "mt-errors", "mt-shared", "mt-churn", "mt-trace", "mt-system",
             "mt-system-metrics", "mt-system-trace",
             "counter-latency-mt"}
@@ -1115,13 +1124,23 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     # the mandatory scope row, so the causes name "skipped" too; the
     # stripped shape must be the same row-less one-gap shape, and a
     # profile document carrying the row still fails via the lane gate.
+    # Fix3: the twin also covers the strict system-scope metrics
+    # cells showing the identical shape (exact product evidence:
+    # gaps == 1, the single finite row, causes exactly
+    # ["skipped", "pid_descendant_gaps"], zero loss, exact counts).
+    # The profile clause keeps its original cells; a row-less lone
+    # shape on a metrics cell still fails (the row is mandatory).
+    lone_profile_cells = (cell == "system" or cell in MT_SYSTEM_CELLS)
+    lone_metrics_cells = (mode == "metrics" and (
+        cell in MT_SYSTEM_CELLS or cell in LONE_GAP_SYSTEM_METRICS_CELLS))
     ok_lone_gap = (
-        (cell == "system" or cell in MT_SYSTEM_CELLS)
+        (lone_profile_cells or lone_metrics_cells)
         and observation.get("status") == "lossy"
         and (
-            (observation.get("causes") == ["pid_descendant_gaps"]
+            (lone_profile_cells
+             and observation.get("causes") == ["pid_descendant_gaps"]
              and skip_entries == [])
-            or (mode == "metrics"
+            or (lone_metrics_cells
                 and observation.get("causes") == ["skipped", "pid_descendant_gaps"]
                 and skip_entries == [METRICS_SHORT_LIVED_SKIP])
         )

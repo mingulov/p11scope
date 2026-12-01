@@ -56,8 +56,12 @@ SCHEMA_COVERAGE = {
     "observed-profile-v3.schema.json": ("pairs", [
         "profile-none.json",
         "profile-some.json",
+        "profile-stale.json",
+        "profile-legacy.json",
         "metrics-none.json",
         "metrics-some.json",
+        "metrics-stale.json",
+        "metrics-legacy.json",
     ]),
     "inventory-v1-object-observations.schema.json": ("sections", [1]),
     **{f"inventory-v1-object-observations-v{v}.schema.json": ("sections", [v])
@@ -91,21 +95,45 @@ BONUS_PROFILE_FIXTURES = [
 ]
 
 
-# Object-observations section fixtures per version. Most versions have
-# a single content-selected instance; v1 and v9 carry the None/Some
-# pair ends (v1 minimal, v9 fully populated with null leaves), and v8
-# is the provider section with its own pair.
-OO_SECTION_FIXTURES = {
-    1: ["oo-v1-none.json"],
-    2: ["oo-v2.json"],
-    3: ["oo-v3.json"],
-    4: ["oo-v4.json"],
-    5: ["oo-v5.json"],
-    6: ["oo-v6.json"],
-    7: ["oo-v7.json"],
-    8: ["oo-v8-provider-none.json", "oo-v8-provider-some.json"],
-    9: ["oo-v9-none.json", "oo-v9-some.json"],
-}
+# Object-observations section fixtures per version, derived from the
+# versioned schema files (never a hand list): every
+# inventory-v1-object-observations[-vN].schema.json demands its
+# None/Some pair, content-selected by the production renderer. v8 is
+# the provider section with its own pair names.
+def oo_schema_versions():
+    """(version, schema filename) for every versioned OO schema file."""
+    found = []
+    for path in sorted((ROOT / "docs/schema").glob(
+            "inventory-v1-object-observations*.schema.json")):
+        name = path.name
+        if name == "inventory-v1-object-observations.schema.json":
+            found.append((1, name))
+            continue
+        stem = name.removeprefix(
+            "inventory-v1-object-observations-v").removesuffix(".schema.json")
+        if stem.isdigit():
+            found.append((int(stem), name))
+    return found
+
+
+def oo_pair_names(version):
+    """Required pair fixture names for one section version."""
+    if version == 8:
+        return ["oo-v8-provider-none.json", "oo-v8-provider-some.json"]
+    return [f"oo-v{version}-none.json", f"oo-v{version}-some.json"]
+
+
+# Envelope subsections the snapshot/ledger path emits (see
+# evidence_envelope + with_counter_snapshot/with_legacy_snapshot/
+# with_selected_detail): each must appear in at least one profile
+# and one metrics fixture, or schema regressions inside it stay
+# green. Fault-specific evidence keys outside this path are covered
+# by the mutation sweep's required-add mutations instead.
+ENVELOPE_SUBSECTIONS = [
+    "counter_collection",
+    "legacy_collection",
+    "selected_detail",
+]
 
 
 class NullablePairsTests(unittest.TestCase):
@@ -215,14 +243,15 @@ class NullablePairsTests(unittest.TestCase):
         self.assertGreater(checked, 0)
 
     def test_object_observation_sections_validate(self):
-        for version in range(1, 10):
-            filename = (
-                "inventory-v1-object-observations.schema.json"
-                if version == 1
-                else f"inventory-v1-object-observations-v{version}.schema.json")
-            for name in OO_SECTION_FIXTURES[version]:
+        versions = oo_schema_versions()
+        self.assertGreaterEqual(len(versions), 9)
+        for version, filename in versions:
+            for name in oo_pair_names(version):
                 with self.subTest(fixture=name):
                     section = json.loads((FIXTURES / name).read_text())
+                    self.assertEqual(
+                        section.get("version"), version,
+                        f"{name} must content-select version {version}")
                     if version == 8:
                         errors = self.validate_strict(section, filename)
                     else:
@@ -230,6 +259,24 @@ class NullablePairsTests(unittest.TestCase):
                             self.validation.object_observations_schema_errors(
                                 section))
                     self.assertEqual(errors, [])
+
+    def test_envelope_subsections_are_exercised(self):
+        # Guard: every envelope subsection appears in at least one
+        # profile and one metrics fixture. A subsection the fixtures
+        # never carry is a subsection whose schema regressions stay
+        # green.
+        lanes = {"profile": [], "metrics": []}
+        for name in SCHEMA_COVERAGE["observed-profile-v3.schema.json"][1]:
+            lane = "profile" if name.startswith("profile-") else "metrics"
+            document = json.loads((FIXTURES / name).read_text())
+            lanes[lane].append(
+                set(document.get("evidence", {}).keys()))
+        for lane, key_sets in lanes.items():
+            for subsection in ENVELOPE_SUBSECTIONS:
+                with self.subTest(lane=lane, subsection=subsection):
+                    self.assertTrue(
+                        any(subsection in keys for keys in key_sets),
+                        f"{subsection} never exercised in {lane} fixtures")
 
 
 if __name__ == "__main__":

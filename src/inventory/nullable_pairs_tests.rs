@@ -352,10 +352,7 @@ fn none_presentation() -> Presentation {
         library_major: 2,
         library_minor: 6,
     });
-    let mut folded_mechs = departed_nulls(
-        view.callers[0].authority,
-        view.callers[0].lifecycle,
-    );
+    let mut folded_mechs = departed_nulls(view.callers[0].authority, view.callers[0].lifecycle);
     folded_mechs.mechs = [(
         0xDEAD_BEEFu64,
         crate::discovery::caller_registry::FoldedMech {

@@ -40093,17 +40093,53 @@ fn oo_v1_none_pair() {
     oo_check_pair("oo-v1-none", &section);
 }
 
+// Some-arm enrichments that select no version above v1: a plain
+// RSA label, a non-KEM creation, valued reasons and a valued token
+// scalar. Every version's some arm is its none trigger plus these,
+// so the some arms share one maximal shape per version.
+fn oo_enrich_some(observations: &mut crate::key_operation_projection::ObjectObservations) {
+    observations.objects[0].label = Some("rsa_2048");
+    observations.objects[0].creation = Some("generate_pair");
+    observations.objects[0].birth = Some((3, 4));
+    observations.objects[0].lifetime_reason = Some("session_closed");
+    observations.objects[0].attribution_reason = Some("session_closed");
+    observations.objects[0].requested.token.scalar = Some(1);
+    observations.objects[0].requested.token.status = "value";
+}
+
 #[test]
-fn oo_v2_kem_pair() {
+fn oo_v1_some_pair() {
+    let mut observations = oo_observations_none();
+    oo_enrich_some(&mut observations);
+    oo_assert_version(&observations, 1);
+    let section = crate::key_operation_projection::object_observations_json(&observations);
+    assert!(section["objects"][0]["label"].is_string());
+    assert_eq!(section["objects"][0]["creation"], "generate_pair");
+    oo_check_pair("oo-v1-some", &section);
+}
+
+#[test]
+fn oo_v2_none_pair() {
     let mut observations = oo_observations_none();
     observations.key_operations[0].role = "encapsulation_key";
     oo_assert_version(&observations, 2);
     let section = crate::key_operation_projection::object_observations_json(&observations);
-    oo_check_pair("oo-v2", &section);
+    oo_check_pair("oo-v2-none", &section);
 }
 
 #[test]
-fn oo_v3_unattributed_pair() {
+fn oo_v2_some_pair() {
+    let mut observations = oo_observations_none();
+    observations.key_operations[0].role = "encapsulation_key";
+    oo_enrich_some(&mut observations);
+    oo_assert_version(&observations, 2);
+    let section = crate::key_operation_projection::object_observations_json(&observations);
+    assert!(section["objects"][0]["label"].is_string());
+    oo_check_pair("oo-v2-some", &section);
+}
+
+#[test]
+fn oo_v3_none_pair() {
     let mut observations = oo_observations_none();
     observations.unattributed = vec![crate::key_operation_projection::UnattributedRow {
         reason: "started_before_attach",
@@ -40111,34 +40147,81 @@ fn oo_v3_unattributed_pair() {
     }];
     oo_assert_version(&observations, 3);
     let section = crate::key_operation_projection::object_observations_json(&observations);
-    oo_check_pair("oo-v3", &section);
+    oo_check_pair("oo-v3-none", &section);
 }
 
 #[test]
-fn oo_v4_unknown_metadata_pair() {
+fn oo_v3_some_pair() {
+    let mut observations = oo_observations_none();
+    observations.unattributed = vec![crate::key_operation_projection::UnattributedRow {
+        reason: "started_before_attach",
+        count: 2,
+    }];
+    oo_enrich_some(&mut observations);
+    oo_assert_version(&observations, 3);
+    let section = crate::key_operation_projection::object_observations_json(&observations);
+    assert!(section["objects"][0]["label"].is_string());
+    oo_check_pair("oo-v3-some", &section);
+}
+
+#[test]
+fn oo_v4_none_pair() {
     let mut observations = oo_observations_none();
     observations.key_operations[0].metadata_at_use = "unknown";
     oo_assert_version(&observations, 4);
     let section = crate::key_operation_projection::object_observations_json(&observations);
-    oo_check_pair("oo-v4", &section);
+    oo_check_pair("oo-v4-none", &section);
 }
 
 #[test]
-fn oo_v5_pqc_pair() {
+fn oo_v4_some_pair() {
+    let mut observations = oo_observations_none();
+    observations.key_operations[0].metadata_at_use = "unknown";
+    oo_enrich_some(&mut observations);
+    oo_assert_version(&observations, 4);
+    let section = crate::key_operation_projection::object_observations_json(&observations);
+    assert!(section["objects"][0]["label"].is_string());
+    oo_check_pair("oo-v4-some", &section);
+}
+
+#[test]
+fn oo_v5_none_pair() {
     let mut observations = oo_observations_none();
     observations.key_operations[0].metadata_at_use = "ml_kem_768";
     oo_assert_version(&observations, 5);
     let section = crate::key_operation_projection::object_observations_json(&observations);
-    oo_check_pair("oo-v5", &section);
+    oo_check_pair("oo-v5-none", &section);
 }
 
 #[test]
-fn oo_v6_newsite_pair() {
+fn oo_v5_some_pair() {
+    let mut observations = oo_observations_none();
+    observations.key_operations[0].metadata_at_use = "ml_kem_768";
+    oo_enrich_some(&mut observations);
+    oo_assert_version(&observations, 5);
+    let section = crate::key_operation_projection::object_observations_json(&observations);
+    assert!(section["objects"][0]["label"].is_string());
+    oo_check_pair("oo-v5-some", &section);
+}
+
+#[test]
+fn oo_v6_none_pair() {
     let mut observations = oo_observations_none();
     observations.key_operations[0].metadata_at_use = "x25519";
     oo_assert_version(&observations, 6);
     let section = crate::key_operation_projection::object_observations_json(&observations);
-    oo_check_pair("oo-v6", &section);
+    oo_check_pair("oo-v6-none", &section);
+}
+
+#[test]
+fn oo_v6_some_pair() {
+    let mut observations = oo_observations_none();
+    observations.key_operations[0].metadata_at_use = "x25519";
+    oo_enrich_some(&mut observations);
+    oo_assert_version(&observations, 6);
+    let section = crate::key_operation_projection::object_observations_json(&observations);
+    assert!(section["objects"][0]["label"].is_string());
+    oo_check_pair("oo-v6-some", &section);
 }
 
 fn oo_inferred_none() -> crate::semantics_key_use::RowInference {
@@ -40170,7 +40253,7 @@ fn oo_inferred_none() -> crate::semantics_key_use::RowInference {
 }
 
 #[test]
-fn oo_v7_inferred_pair() {
+fn oo_v7_none_pair() {
     let mut observations = oo_observations_none();
     observations.key_operations[0].inferred = Some(oo_inferred_none());
     // A second row carries a nonstandard RSA detail so every optional
@@ -40217,7 +40300,19 @@ fn oo_v7_inferred_pair() {
     let section = crate::key_operation_projection::object_observations_json(&observations);
     assert!(section["key_operations"][0]["inferred_family"]["value"].is_null());
     assert!(section["key_operations"][0]["inferred_size"]["detail"].is_null());
-    oo_check_pair("oo-v7", &section);
+    oo_check_pair("oo-v7-none", &section);
+}
+
+#[test]
+fn oo_v7_some_pair() {
+    let mut observations = oo_observations_none();
+    observations.key_operations[0].inferred = Some(oo_inferred_some());
+    oo_enrich_some(&mut observations);
+    oo_assert_version(&observations, 7);
+    let section = crate::key_operation_projection::object_observations_json(&observations);
+    assert!(section["key_operations"][0]["inferred_family"]["value"].is_string());
+    assert!(section["objects"][0]["label"].is_string());
+    oo_check_pair("oo-v7-some", &section);
 }
 
 #[test]

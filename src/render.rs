@@ -23341,6 +23341,109 @@ pub(crate) mod tests {
         }
     }
 
+    // Nullable-pairs snapshot/ledger arms, rendered through the
+    // production streamer + envelope path exactly as the seal sites
+    // build documents: evidence_envelope(base, snapshot, ledger)
+    // under StreamedProfileReport / StreamedMetricsReport,
+    // materialized with to_value. profile_json/json() are this path
+    // with (None, None); every arm shares these helpers so the none
+    // arms cannot drift from the snapshot arms.
+    fn nullable_streamed_profile(
+        reports: &[crate::metrics::SlotReport],
+        ev: &Evidence,
+        state: &crate::semantics::State,
+        capture: &CaptureMeta,
+        snapshot_opt: Option<&crate::metrics::CaptureSnapshot>,
+        ledger_opt: Option<&crate::metrics::selected_detail_driver::SelectionLedger>,
+    ) -> serde_json::Value {
+        let versioned = VersionedEvidence::wrap(ev);
+        let base = versioned.evidence();
+        let envelope = super::evidence_envelope(versioned.into_value(), snapshot_opt, ledger_opt);
+        let streamer = super::StreamedProfileReport::new(
+            reports, base, &envelope, state, capture, None, false,
+        );
+        serde_json::to_value(&streamer).expect("the profile streamer serializes to a value")
+    }
+
+    fn nullable_streamed_metrics(
+        reports: &[crate::metrics::SlotReport],
+        ev: &Evidence,
+        capture: &CaptureMeta,
+        snapshot_opt: Option<&crate::metrics::CaptureSnapshot>,
+        ledger_opt: Option<&crate::metrics::selected_detail_driver::SelectionLedger>,
+    ) -> serde_json::Value {
+        let envelope = super::evidence_envelope(
+            super::metrics_evidence_base_value(ev),
+            snapshot_opt,
+            ledger_opt,
+        );
+        let streamer =
+            super::StreamedMetricsReport::new(reports, ev, &envelope, capture, None, false);
+        serde_json::to_value(&streamer).expect("the metrics streamer serializes to a value")
+    }
+
+    // The snapshot mode matches the rows' mode: the counter mode is
+    // capture-wide, so a snapshot arm with mixed modes is a document
+    // the producer can never emit (the schema's latency conditionals
+    // pin every row's latency shape to the collection mode).
+    fn nullable_fresh_snapshot(mode: CounterMode) -> crate::metrics::CaptureSnapshot {
+        let mut fixture = crate::metrics::ConsumerFixture::new();
+        fixture
+            .fresh(mode, 1, 5, None)
+            .expect("counter fixture yields a snapshot")
+    }
+
+    fn nullable_stale_snapshot() -> crate::metrics::CaptureSnapshot {
+        // A faulted re-read at the same generation: the last read went
+        // stale, so health renders null, and the partial read carries
+        // named bank gaps (see
+        // counter_bank_gaps_publish_partial_with_named_counts).
+        let mut fixture = crate::metrics::ConsumerFixture::new();
+        fixture
+            .fresh(CounterMode::Counts, 1, 5, None)
+            .expect("counter fixture yields a snapshot");
+        fixture
+            .fresh(
+                CounterMode::Counts,
+                1,
+                9,
+                Some(crate::metrics::ConsumerFault::BankGaps),
+            )
+            .expect("faulted re-read yields a stale snapshot")
+    }
+
+    fn nullable_legacy_snapshot() -> crate::metrics::CaptureSnapshot {
+        crate::metrics::CaptureSnapshot::degraded_legacy(
+            "legacy_slots",
+            "fixture legacy gaps".to_string(),
+        )
+    }
+
+    fn nullable_populated_ledger() -> crate::metrics::selected_detail_driver::SelectionLedger {
+        use crate::discovery::caller_registry::{CallerId, ModuleId as CallerModuleId};
+        use crate::inventory_promotion::RequestId;
+        use crate::metrics::selected_detail::{DetailWindowEvent, render_window_event};
+        use crate::metrics::selected_detail_driver::SelectionLedger;
+        let mut ledger = SelectionLedger::new();
+        ledger.record_event(render_window_event(
+            DetailWindowEvent::Reserved,
+            RequestId::new(1),
+            CallerId(3),
+            CallerModuleId(5),
+            1,
+            None,
+        ));
+        ledger.record_event(render_window_event(
+            DetailWindowEvent::Closed,
+            RequestId::new(1),
+            CallerId(3),
+            CallerModuleId(5),
+            2,
+            Some("delivered"),
+        ));
+        ledger
+    }
+
     #[test]
     fn profile_none_pair() {
         let mut rows = reports_fixture();
@@ -23356,12 +23459,9 @@ pub(crate) mod tests {
         rows.push(second);
         let mut capture = capture_fixture();
         capture.caller = Some(nullable_caller_none());
-        let document = profile_json(
-            &rows,
-            VersionedEvidence::wrap(&nullable_evidence_none()),
-            &state_fixture(),
-            &capture,
-        );
+        let ev = nullable_evidence_none();
+        let document =
+            nullable_streamed_profile(&rows, &ev, &state_fixture(), &capture, None, None);
         assert!(
             document["functions"][0]["latency_ns"].is_null(),
             "counts mode renders null latency"
@@ -23369,6 +23469,14 @@ pub(crate) mod tests {
         assert!(
             document["capture"]["caller"]["exe"].is_null(),
             "unreadable exe renders null"
+        );
+        assert!(
+            document["evidence"].get("counter_collection").is_none(),
+            "no snapshot means no counter_collection"
+        );
+        assert!(
+            document["evidence"].get("selected_detail").is_none(),
+            "no ledger means no selected_detail"
         );
         nullable_check_pair("profile-none", &document);
     }
@@ -23397,17 +23505,103 @@ pub(crate) mod tests {
         rows.push(init_err);
         let mut capture = capture_fixture();
         capture.caller = Some(nullable_caller_some(Some("/opt/target/execed".to_string())));
-        let document = profile_json(
+        // Uniform latency capture: every row shares the snapshot mode.
+        for row in &mut rows {
+            row.mode = CounterMode::Latency;
+        }
+        let ev = nullable_evidence_some();
+        let snapshot = nullable_fresh_snapshot(CounterMode::Latency);
+        let ledger = nullable_populated_ledger();
+        let document = nullable_streamed_profile(
             &rows,
-            VersionedEvidence::wrap(&nullable_evidence_some()),
+            &ev,
             &state_fixture(),
             &capture,
+            Some(&snapshot),
+            Some(&ledger),
         );
         assert!(
             document["functions"][0]["latency_ns"].is_object(),
             "latency mode renders a latency object"
         );
+        assert_eq!(
+            document["evidence"]["counter_collection"]["mode"], "latency",
+            "the snapshot mode matches the rows"
+        );
+        assert!(
+            document["evidence"]["counter_collection"].is_object(),
+            "a fresh snapshot carries counter_collection"
+        );
+        assert_eq!(
+            document["evidence"]["selected_detail"]["events"]
+                .as_array()
+                .expect("populated ledger renders events")
+                .len(),
+            2,
+            "the some arm carries a populated ledger"
+        );
         nullable_check_pair("profile-some", &document);
+    }
+
+    #[test]
+    fn profile_stale_pair() {
+        let mut rows = reports_fixture();
+        rows[0].mode = p11scope_ebpf_common::CounterMode::Counts;
+        rows[0].module = None;
+        let mut capture = capture_fixture();
+        capture.caller = Some(nullable_caller_none());
+        let ev = nullable_evidence_none();
+        let snapshot = nullable_stale_snapshot();
+        let ledger = crate::metrics::selected_detail_driver::SelectionLedger::new();
+        let document = nullable_streamed_profile(
+            &rows,
+            &ev,
+            &state_fixture(),
+            &capture,
+            Some(&snapshot),
+            Some(&ledger),
+        );
+        assert!(
+            document["evidence"]["counter_collection"]["health"].is_null(),
+            "a stale read renders null health"
+        );
+        assert_eq!(
+            document["evidence"]["selected_detail"]["events"]
+                .as_array()
+                .expect("an empty ledger still renders events")
+                .len(),
+            0,
+            "the stale arm carries an empty ledger"
+        );
+        nullable_check_pair("profile-stale", &document);
+    }
+
+    #[test]
+    fn profile_legacy_pair() {
+        let mut rows = reports_fixture();
+        rows[0].mode = p11scope_ebpf_common::CounterMode::Counts;
+        rows[0].module = None;
+        let mut capture = capture_fixture();
+        capture.caller = Some(nullable_caller_none());
+        let ev = nullable_evidence_none();
+        let snapshot = nullable_legacy_snapshot();
+        let document = nullable_streamed_profile(
+            &rows,
+            &ev,
+            &state_fixture(),
+            &capture,
+            Some(&snapshot),
+            None,
+        );
+        assert!(
+            document["evidence"]["legacy_collection"].is_object(),
+            "a legacy snapshot carries legacy_collection"
+        );
+        assert!(
+            document["evidence"].get("counter_collection").is_none(),
+            "a legacy snapshot carries no counter_collection"
+        );
+        nullable_check_pair("profile-legacy", &document);
     }
 
     #[test]
@@ -23417,10 +23611,15 @@ pub(crate) mod tests {
         rows[0].module = None;
         let mut capture = capture_fixture();
         capture.caller = None;
-        let document = super::json(&rows, &nullable_evidence_none(), &capture);
+        let ev = nullable_evidence_none();
+        let document = nullable_streamed_metrics(&rows, &ev, &capture, None, None);
         assert!(
             document["capture"].get("caller").is_none(),
             "missing caller omits the key"
+        );
+        assert!(
+            document["evidence"].get("counter_collection").is_none(),
+            "no snapshot means no counter_collection"
         );
         nullable_check_pair("metrics-none", &document);
     }
@@ -23432,12 +23631,84 @@ pub(crate) mod tests {
         rows[0].module = Some(crate::plan::ModuleId(8));
         let mut capture = capture_fixture();
         capture.caller = Some(nullable_caller_some(None));
-        let document = super::json(&rows, &nullable_evidence_some(), &capture);
+        // Uniform timestamps capture: every row shares the snapshot mode.
+        for row in &mut rows {
+            row.mode = CounterMode::Timestamps;
+        }
+        let ev = nullable_evidence_some();
+        let snapshot = nullable_fresh_snapshot(CounterMode::Timestamps);
+        let ledger = nullable_populated_ledger();
+        let document =
+            nullable_streamed_metrics(&rows, &ev, &capture, Some(&snapshot), Some(&ledger));
         assert!(
             document["functions"][0]["latency_ns"]["p50"].is_null(),
             "timestamps mode renders null percentiles"
         );
+        assert_eq!(
+            document["evidence"]["counter_collection"]["mode"], "timestamps",
+            "the snapshot mode matches the rows"
+        );
+        assert!(
+            document["evidence"]["counter_collection"].is_object(),
+            "a fresh snapshot carries counter_collection"
+        );
+        assert_eq!(
+            document["evidence"]["selected_detail"]["events"]
+                .as_array()
+                .expect("populated ledger renders events")
+                .len(),
+            2,
+            "the some arm carries a populated ledger"
+        );
         nullable_check_pair("metrics-some", &document);
+    }
+
+    #[test]
+    fn metrics_stale_pair() {
+        let mut rows = reports_fixture();
+        rows[0].mode = p11scope_ebpf_common::CounterMode::Counts;
+        rows[0].module = None;
+        let mut capture = capture_fixture();
+        capture.caller = None;
+        let ev = nullable_evidence_none();
+        let snapshot = nullable_stale_snapshot();
+        let ledger = crate::metrics::selected_detail_driver::SelectionLedger::new();
+        let document =
+            nullable_streamed_metrics(&rows, &ev, &capture, Some(&snapshot), Some(&ledger));
+        assert!(
+            document["evidence"]["counter_collection"]["health"].is_null(),
+            "a stale read renders null health"
+        );
+        assert_eq!(
+            document["evidence"]["selected_detail"]["events"]
+                .as_array()
+                .expect("an empty ledger still renders events")
+                .len(),
+            0,
+            "the stale arm carries an empty ledger"
+        );
+        nullable_check_pair("metrics-stale", &document);
+    }
+
+    #[test]
+    fn metrics_legacy_pair() {
+        let mut rows = reports_fixture();
+        rows[0].mode = p11scope_ebpf_common::CounterMode::Counts;
+        rows[0].module = None;
+        let mut capture = capture_fixture();
+        capture.caller = None;
+        let ev = nullable_evidence_none();
+        let snapshot = nullable_legacy_snapshot();
+        let document = nullable_streamed_metrics(&rows, &ev, &capture, Some(&snapshot), None);
+        assert!(
+            document["evidence"]["legacy_collection"].is_object(),
+            "a legacy snapshot carries legacy_collection"
+        );
+        assert!(
+            document["evidence"].get("counter_collection").is_none(),
+            "a legacy snapshot carries no counter_collection"
+        );
+        nullable_check_pair("metrics-legacy", &document);
     }
 }
 

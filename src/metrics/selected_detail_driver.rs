@@ -845,7 +845,10 @@ impl SelectionLedger {
     }
 
     #[cfg_attr(not(test), allow(dead_code))] // STAGED (6.15): called from the staged orchestration entries.
-    fn record_event(&mut self, row: serde_json::Value) {
+    // Crate-visible so the nullable-pairs fixtures can populate a
+    // ledger with rows from the real `render_window_event` builder;
+    // no behavior change (push-only, same as staged callers).
+    pub(crate) fn record_event(&mut self, row: serde_json::Value) {
         self.events.push(row);
     }
 

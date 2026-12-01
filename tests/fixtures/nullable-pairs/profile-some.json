@@ -48,6 +48,21 @@
     "authority": "hash-pinned",
     "cgroup_scope_failures": 0,
     "completeness": "COMPLETE",
+    "counter_collection": {
+      "discontinuity": false,
+      "failure": null,
+      "generation": 1,
+      "health": {
+        "contended": false,
+        "saturated": false
+      },
+      "mode": "latency",
+      "read_window": {
+        "finished_ns": 20,
+        "started_ns": 10
+      },
+      "status": "fresh"
+    },
     "coverage_retired_slots": 0,
     "discovery": [
       {
@@ -366,6 +381,25 @@
       "terminal_drain_bound": 65536,
       "terminal_drain_truncated": false
     },
+    "selected_detail": {
+      "events": [
+        {
+          "caller": 3,
+          "event": "reserved",
+          "provider": 5,
+          "request": 1,
+          "seq": 1
+        },
+        {
+          "caller": 3,
+          "event": "closed",
+          "note": "delivered",
+          "provider": 5,
+          "request": 1,
+          "seq": 2
+        }
+      ]
+    },
     "semantic_capture_failures": 0,
     "semantic_history_drops": 0,
     "semantic_key_budget": 262144,
@@ -457,7 +491,14 @@
         "outcome": "ok",
         "potential_provider": true
       },
-      "latency_ns": null,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
       "module": null,
       "module_ambiguous": false,
       "module_unresolved": false,
@@ -486,7 +527,14 @@
       "initialization": {
         "outcome": "error"
       },
-      "latency_ns": null,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
       "module": null,
       "module_ambiguous": false,
       "module_unresolved": false,

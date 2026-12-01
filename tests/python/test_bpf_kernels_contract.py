@@ -491,6 +491,10 @@ class BpfKernelsContractTests(unittest.TestCase):
     def test_positive_load_commands_request_multi(self):
         driver = (ROOT / "scripts/check-bpf-load-kernels.sh").read_text()
         self.assertIn("inventory --system --capture native --attach-backend multi", driver)
+        # The keymeta Task 7 info programs load only under the
+        # provider-info opt-in; without it their budget rows FAIL as
+        # missing, so the inventory leg must carry the flag.
+        self.assertIn("--identity-backend userspace --provider-info", driver)
         self.assertIn("--attach-backend multi --counter-mode $MODE", driver)
         self.assertIn("--prearm-module /bin/true --attach-backend multi", driver)
         self.assertNotIn("v5.15.*|v6.1.*)", driver)

@@ -29,8 +29,10 @@
 # `doctor -v` (Detailed plus Inventory objects in one file, probe-K.jsonl,
 # grouped by BTF id and scored as detailed; the Inventory groups in
 # that file are ignored there), a bounded
-# `inventory --system --capture native` (Inventory object,
-# inventory-probe-K.jsonl), one bounded `profile --system --mode
+# `inventory --system --capture native --provider-info` (Inventory
+# object, inventory-probe-K.jsonl; the opt-in loads the keymeta Task 7
+# info programs so their budget rows are measured, not missing), one
+# bounded `profile --system --mode
 # metrics --counter-mode <mode>` per mode (that mode's counter bank
 # object, counter-<mode>-probe-K.jsonl), and one bounded `profile
 # --cgroup /sys/fs/cgroup --prearm-module /bin/true` (witness object,
@@ -287,7 +289,7 @@ for KERNEL in "$@"; do
     VNG_INV_LOG="$OUTDIR/vng-inv-$KERNEL.log"
     rm -f "$PROBE_JSON" "$DOCTOR_TXT" "$INV_PROBE_JSON" "$INV_TXT" "$VNG_LOG" "$VNG_INV_LOG"
     EXEC1="cd $(q "$OUTDIR") && $STAGE; LD_PRELOAD=$(q "$PROBE") P11SCOPE_VERIFIER_STATS_FD=9 $(q "$OBSERVER") doctor -v 9>$(q "probe-$KERNEL.jsonl") >$(q "doctor-$KERNEL.txt") 2>&1; echo doctor-rc=\$?; echo guest-release=\$(uname -r)"
-    EXEC2="cd $(q "$OUTDIR") && $STAGE; ulimit -n 65536; timeout -k 10 -s INT 20 env LD_PRELOAD=$(q "$PROBE") P11SCOPE_VERIFIER_STATS_FD=9 $(q "$OBSERVER") inventory --system --capture native --attach-backend multi --identity-backend userspace 9>$(q "inventory-probe-$KERNEL.jsonl") >$(q "inventory-$KERNEL.txt") 2>&1; echo inventory-rc=\$?; echo guest-release=\$(uname -r)"
+    EXEC2="cd $(q "$OUTDIR") && $STAGE; ulimit -n 65536; timeout -k 10 -s INT 20 env LD_PRELOAD=$(q "$PROBE") P11SCOPE_VERIFIER_STATS_FD=9 $(q "$OBSERVER") inventory --system --capture native --attach-backend multi --identity-backend userspace --provider-info 9>$(q "inventory-probe-$KERNEL.jsonl") >$(q "inventory-$KERNEL.txt") 2>&1; echo inventory-rc=\$?; echo guest-release=\$(uname -r)"
     # Fail fast past the kernel command line: 950 raw bytes encode to
     # ~1270 base64 bytes, which still fits the 2048 budget beside
     # virtme's own arguments; past it the guest silently never runs.

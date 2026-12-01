@@ -722,9 +722,10 @@ _EMIT_PIN = {
         ("emit_step_summary", "print", "print(summary, file=sys.stderr)"): 1,
         ("emit_step_summary", "write", 'stream.write(summary + "\\n")'): 1,
         # CLI misuse (bad argv) and unwritable summary path: static usage
-        # plus the operator's own path in the IO error. Argv-only inputs;
-        # no capture bytes can reach these prints.
-        ("_emit_main", "print", 'print("usage: _canary_emit.py emit RETURNCODE SUMMARY_PATH", file=sys.stderr)'): 2,
+        # (the _EMIT_USAGE constant documents the optional --canary
+        # step-kind flag) plus the operator's own path in the IO error.
+        # Argv-only inputs; no capture bytes can reach these prints.
+        ("_emit_main", "print", 'print(_EMIT_USAGE, file=sys.stderr)'): 2,
         ("_emit_main", "print", 'print(f"_canary_emit.py: cannot write summary: {error}", file=sys.stderr)'): 1,
         ("<module>", "exit", "SystemExit(_emit_main(sys.argv[1:]))"): 1,
     }),

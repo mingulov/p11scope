@@ -2082,6 +2082,527 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
         )
 
 
+# Nullable/omitted schema-site sweep: every schema site the serializers
+# can emit as null (or omit) must carry a guard that a null-carrying (or
+# omitting) document exercises. The walker re-derives the site list from
+# the shipped schemas on every run, so a newly added nullable/optional
+# site is swept automatically. The test reverts each site in memory and
+# requires the mutant to fail with a site-attributed error, while a
+# non-null-at-site twin still passes (a surgical revert, not schema
+# corruption). A row fails loudly if no base document can host it.
+_SCHEMA_PATTERN_VALUES = {
+    "^$|^[a-f0-9]{64}$": "",
+    "^[a-f0-9]{64}$": "0" * 64,
+    "^c[0-9]+$": "c0",
+    "^m[0-9]+$": "m0",
+}
+
+
+def _walk_nullable_sites(node, doc_steps=(), schema_steps=(), rows=None):
+    """Every (nullable|optional) site as document/schema step paths.
+
+    Document steps use ("key",) and ("items",); schema steps add
+    ("anyOf"|"oneOf"|"allOf", index) arms. Kinds: "null" (a null arm
+    or type) or "opt" (absent from the parent required list).
+    """
+    if rows is None:
+        rows = []
+    if isinstance(node, dict):
+        if isinstance(node.get("properties"), dict):
+            required = set(node.get("required", []))
+            for key, value in node["properties"].items():
+                value_type = value.get("type", "?")
+                null_type = isinstance(value_type, list) and "null" in value_type
+                null_any = isinstance(value.get("anyOf"), list) and any(
+                    arm.get("type") == "null" for arm in value["anyOf"])
+                if null_type or null_any:
+                    rows.append({
+                        "doc": doc_steps + ((key,),),
+                        "schema": schema_steps + ((key,),),
+                        "kind": "null",
+                        "null_type": null_type,
+                        "null_any": null_any,
+                    })
+                if key not in required:
+                    rows.append({
+                        "doc": doc_steps + ((key,),),
+                        "schema": schema_steps + ((key,),),
+                        "kind": "opt",
+                    })
+                _walk_nullable_sites(
+                    value, doc_steps + ((key,),), schema_steps + ((key,),), rows)
+        for key in ("items", "additionalProperties"):
+            if isinstance(node.get(key), dict):
+                _walk_nullable_sites(
+                    node[key], doc_steps + ((key,),),
+                    schema_steps + ((key,),), rows)
+        for key in ("anyOf", "oneOf", "allOf"):
+            if isinstance(node.get(key), list):
+                for index, value in enumerate(node[key]):
+                    if isinstance(value, dict):
+                        _walk_nullable_sites(
+                            value, doc_steps,
+                            schema_steps + ((key, index),), rows)
+    return rows
+
+
+def _schema_node(schema, steps):
+    """Navigate schema steps (properties/items/anyOf arms) to one node."""
+    node = schema
+    for step in steps:
+        if len(step) == 2 and step[0] in ("anyOf", "oneOf", "allOf"):
+            node = node[step[0]][step[1]]
+        elif step[0] in ("items", "additionalProperties"):
+            node = node[step[0]]
+        else:
+            node = node["properties"][step[0]]
+    return node
+
+
+def _minimal_value(node, allow_null=True):
+    """A minimal value valid against one schema node (graft filler).
+
+    Nullable nodes graft as None when allowed; otherwise the first
+    const/enum arm, an empty array, a pattern-matching string, or the
+    required-keys object. Unknown shapes graft as None and fail loudly
+    on validation when wrong.
+    """
+    if not isinstance(node, dict):
+        return None
+    if "const" in node:
+        return copy.deepcopy(node["const"])
+    if isinstance(node.get("enum"), list) and node["enum"]:
+        return copy.deepcopy(node["enum"][0])
+    node_type = node.get("type", "?")
+    nullable = (isinstance(node_type, list) and "null" in node_type) or (
+        isinstance(node.get("anyOf"), list)
+        and any(arm.get("type") == "null" for arm in node["anyOf"]))
+    if nullable and allow_null:
+        return None
+    if isinstance(node_type, list):
+        node_type = next(
+            (name for name in node_type if name != "null"), "null")
+    if node_type == "?" and "anyOf" in node:
+        arms = [arm for arm in node["anyOf"] if arm.get("type") != "null"]
+        return _minimal_value(arms[0], allow_null) if arms else None
+    if node_type == "null":
+        return None
+    if node_type == "object":
+        return {
+            key: _minimal_value(node["properties"][key])
+            for key in node.get("required", [])
+        }
+    if node_type == "array":
+        return []
+    if node_type == "integer":
+        return max(node.get("minimum", 0), 0)
+    if node_type == "number":
+        return float(max(node.get("minimum", 0), 0))
+    if node_type == "string":
+        pattern = node.get("pattern")
+        if pattern:
+            return _SCHEMA_PATTERN_VALUES[pattern]
+        return ""
+    if node_type == "boolean":
+        return False
+    return None
+
+
+def _resolve_anyof(node):
+    """Descend through a bare anyOf to its first non-null arm."""
+    while (isinstance(node, dict) and "anyOf" in node
+           and "properties" not in node and "items" not in node):
+        arms = [arm for arm in node["anyOf"] if arm.get("type") != "null"]
+        if not arms:
+            break
+        node = arms[0]
+    return node
+
+
+def _ensure_ancestors(document, schema, steps):
+    """Graft missing (or null) ancestor containers along document steps.
+
+    Returns False on a shape conflict (a scalar where a container must
+    go, or an additionalProperties map the sweep does not address).
+    """
+    node, schema_node = document, schema
+    for step in steps:
+        schema_node = _resolve_anyof(schema_node)
+        if step[0] == "items":
+            if not isinstance(node, list):
+                return False
+            if not node:
+                node.append(_minimal_value(
+                    schema_node.get("items", {}), allow_null=False))
+            node = node[0]
+            schema_node = schema_node.get("items", {})
+        elif step[0] == "additionalProperties":
+            return False
+        else:
+            if not isinstance(node, dict):
+                return False
+            if step[0] not in node or node[step[0]] is None:
+                node[step[0]] = _minimal_value(
+                    schema_node.get("properties", {}).get(step[0], {}),
+                    allow_null=False)
+            node = node[step[0]]
+            schema_node = schema_node.get("properties", {}).get(step[0], {})
+    return True
+
+
+def _holders(document, steps):
+    """Every container addressed by steps, expanding arrays fully."""
+    nodes = [document]
+    for step in steps:
+        if step[0] == "items":
+            expanded = []
+            for node in nodes:
+                if not isinstance(node, list):
+                    return None
+                expanded.extend(node)
+            nodes = expanded
+        elif step[0] == "additionalProperties":
+            return None
+        else:
+            descended = []
+            for node in nodes:
+                if not isinstance(node, dict) or step[0] not in node:
+                    return None
+                descended.append(node[step[0]])
+            nodes = descended
+    return nodes
+
+
+def _site_id(row):
+    return "/".join(
+        "items[0]" if step == ("items",) else step[0] for step in row["doc"])
+
+
+def _revert_site(schema, row):
+    """Drop one site's null arm (or require one optional key), in memory."""
+    node = _schema_node(schema, row["schema"])
+    if row["kind"] == "null":
+        if row["null_type"]:
+            rest = [name for name in node["type"] if name != "null"]
+            node["type"] = rest[0] if len(rest) == 1 else rest
+        if row["null_any"]:
+            node["anyOf"] = [
+                arm for arm in node["anyOf"] if arm.get("type") != "null"]
+    else:
+        parent = _schema_node(schema, row["schema"][:-1])
+        parent.setdefault("required", []).append(row["doc"][-1][0])
+
+
+def _inventory_sweep_bases(row):
+    """Base documents ordered to host this row with least grafting."""
+    names = {step[0] for step in row["doc"]} - {"items"}
+    if "attach" in names:
+        return ("v071-inventory-native.json", "v071-inventory-keyops.json",
+                "v072-inventory-churn.json", None)
+    if "departed_use" in names:
+        return ("v072-inventory-churn.json", "v071-inventory-native.json",
+                "v071-inventory-keyops.json", None)
+    if names & {"mechanisms", "operations"}:
+        return ("v071-inventory-keyops.json", "v072-inventory-churn.json",
+                "v071-inventory-native.json", None)
+    return ("v071-inventory-native.json", "v072-inventory-churn.json",
+            "v071-inventory-keyops.json", None)
+
+
+_SWEEP_FIXTURE_CACHE = {}
+
+
+def _sweep_inventory_base(name):
+    """One sweep base document: a cached upgrade fixture, or None for the
+    substantive scan-system double."""
+    if name is None:
+        return substantive_inventory()
+    if name not in _SWEEP_FIXTURE_CACHE:
+        _SWEEP_FIXTURE_CACHE[name] = json.loads(
+            (ROOT / "tests/fixtures/upgrade" / name).read_text())
+    return copy.deepcopy(_SWEEP_FIXTURE_CACHE[name])
+
+
+
+
+# Pinned nullable/optional site inventory (v072-docs-truth-c14 fix2): the
+# exact site ids the walker must find in the shipped schemas. A guard
+# removal (dropped null arm, newly required key) or addition changes the
+# walked set and fails the sweep until this list is updated with its
+# review-visible delta. Regenerate from the schemas with the walker.
+_EXPECTED_SWEEP_SITES = frozenset({
+    "diff:null:/after/budgets/inventory_attach_modules",
+    "diff:null:/after/budgets/inventory_endpoints",
+    "diff:null:/after/budgets/inventory_endpoints/refused",
+    "diff:null:/after/budgets/native_preadmission",
+    "diff:null:/after/evidence/callers/items[0]/image/exe",
+    "diff:null:/after/evidence/callers/items[0]/image/exe/path",
+    "diff:null:/after/evidence/callers/items[0]/lifecycle_reason",
+    "diff:null:/after/evidence/callers/items[0]/start_time",
+    "diff:null:/after/evidence/edges/items[0]/coverage",
+    "diff:null:/after/evidence/edges/items[0]/coverage/detail",
+    "diff:null:/after/evidence/edges/items[0]/coverage/first_ns",
+    "diff:null:/after/evidence/edges/items[0]/coverage/lossy",
+    "diff:null:/after/evidence/edges/items[0]/coverage/reason",
+    "diff:null:/after/evidence/edges/items[0]/coverage/since_ns",
+    "diff:null:/after/evidence/edges/items[0]/coverage/until_ns",
+    "diff:null:/after/evidence/edges/items[0]/entries/first_seen_ns",
+    "diff:null:/after/evidence/edges/items[0]/entries/last_seen_ns",
+    "diff:null:/after/evidence/edges/items[0]/mapping/evidence",
+    "diff:null:/after/evidence/edges/items[0]/mapping/reason",
+    "diff:null:/after/evidence/modules/items[0]/admission/class",
+    "diff:null:/after/evidence/modules/items[0]/admission/endpoints",
+    "diff:null:/after/evidence/modules/items[0]/admission/history",
+    "diff:null:/after/evidence/modules/items[0]/departed_use",
+    "diff:null:/after/evidence/modules/items[0]/departed_use/identities/items[0]/exe_dev",
+    "diff:null:/after/evidence/modules/items[0]/departed_use/identities/items[0]/exe_ino",
+    "diff:null:/after/evidence/modules/items[0]/departed_use/identities/items[0]/exe_path",
+    "diff:null:/after/evidence/modules/items[0]/departed_use/identities/items[0]/lifecycle_reason",
+    "diff:null:/after/evidence/modules/items[0]/departed_use/identities/items[0]/metadata_status",
+    "diff:null:/after/evidence/modules/items[0]/departed_use/identities/items[0]/start_time",
+    "diff:null:/after/evidence/modules/items[0]/departed_use/mechanisms/items[0]/name",
+    "diff:null:/after/evidence/modules/items[0]/departed_use/operations",
+    "diff:null:/after/evidence/modules/items[0]/identity/build_id",
+    "diff:null:/after/evidence/modules/items[0]/identity/sha256",
+    "diff:null:/after/evidence/modules/items[0]/identity/source",
+    "diff:null:/after/evidence/modules/items[0]/unbound_use",
+    "diff:null:/after/evidence/modules/items[0]/unbound_use/executables/items[0]/exe",
+    "diff:null:/after/gaps/items[0]/budget",
+    "diff:null:/after/gaps/items[0]/caller",
+    "diff:null:/after/gaps/items[0]/module",
+    "diff:null:/after/gaps/items[0]/pid",
+    "diff:null:/after/loss_evidence/lifecycle",
+    "diff:null:/after/loss_evidence/native_witnesses",
+    "diff:null:/after/observation/attach",
+    "diff:null:/after/observation/attach/fallback",
+    "diff:null:/after/observation/attach/scope_filter",
+    "diff:null:/after/observation/lane",
+    "diff:null:/after/observation/lifecycle",
+    "diff:null:/after/observation/native_witnesses",
+    "diff:null:/after/observation/retirement",
+    "diff:null:/after/observation/settlement",
+    "diff:null:/after/pid_namespace",
+    "diff:null:/after/refusals/budget_counters/callers",
+    "diff:null:/after/refusals/budget_counters/edges",
+    "diff:null:/after/refusals/budget_counters/endpoints",
+    "diff:null:/after/refusals/budget_counters/inventory_attach_modules",
+    "diff:null:/after/refusals/budget_counters/inventory_endpoints",
+    "diff:null:/after/refusals/budget_counters/modules",
+    "diff:null:/after/refusals/budget_counters/native_preadmission",
+    "diff:null:/after/refusals/budget_counters/semantic_state",
+    "diff:null:/before/budgets/inventory_attach_modules",
+    "diff:null:/before/budgets/inventory_endpoints",
+    "diff:null:/before/budgets/inventory_endpoints/refused",
+    "diff:null:/before/budgets/native_preadmission",
+    "diff:null:/before/evidence/callers/items[0]/image/exe",
+    "diff:null:/before/evidence/callers/items[0]/image/exe/path",
+    "diff:null:/before/evidence/callers/items[0]/lifecycle_reason",
+    "diff:null:/before/evidence/callers/items[0]/start_time",
+    "diff:null:/before/evidence/edges/items[0]/coverage",
+    "diff:null:/before/evidence/edges/items[0]/coverage/detail",
+    "diff:null:/before/evidence/edges/items[0]/coverage/first_ns",
+    "diff:null:/before/evidence/edges/items[0]/coverage/lossy",
+    "diff:null:/before/evidence/edges/items[0]/coverage/reason",
+    "diff:null:/before/evidence/edges/items[0]/coverage/since_ns",
+    "diff:null:/before/evidence/edges/items[0]/coverage/until_ns",
+    "diff:null:/before/evidence/edges/items[0]/entries/first_seen_ns",
+    "diff:null:/before/evidence/edges/items[0]/entries/last_seen_ns",
+    "diff:null:/before/evidence/edges/items[0]/mapping/evidence",
+    "diff:null:/before/evidence/edges/items[0]/mapping/reason",
+    "diff:null:/before/evidence/modules/items[0]/admission/class",
+    "diff:null:/before/evidence/modules/items[0]/admission/endpoints",
+    "diff:null:/before/evidence/modules/items[0]/admission/history",
+    "diff:null:/before/evidence/modules/items[0]/departed_use",
+    "diff:null:/before/evidence/modules/items[0]/departed_use/identities/items[0]/exe_dev",
+    "diff:null:/before/evidence/modules/items[0]/departed_use/identities/items[0]/exe_ino",
+    "diff:null:/before/evidence/modules/items[0]/departed_use/identities/items[0]/exe_path",
+    "diff:null:/before/evidence/modules/items[0]/departed_use/identities/items[0]/lifecycle_reason",
+    "diff:null:/before/evidence/modules/items[0]/departed_use/identities/items[0]/metadata_status",
+    "diff:null:/before/evidence/modules/items[0]/departed_use/identities/items[0]/start_time",
+    "diff:null:/before/evidence/modules/items[0]/departed_use/mechanisms/items[0]/name",
+    "diff:null:/before/evidence/modules/items[0]/departed_use/operations",
+    "diff:null:/before/evidence/modules/items[0]/identity/build_id",
+    "diff:null:/before/evidence/modules/items[0]/identity/sha256",
+    "diff:null:/before/evidence/modules/items[0]/identity/source",
+    "diff:null:/before/evidence/modules/items[0]/unbound_use",
+    "diff:null:/before/evidence/modules/items[0]/unbound_use/executables/items[0]/exe",
+    "diff:null:/before/gaps/items[0]/budget",
+    "diff:null:/before/gaps/items[0]/caller",
+    "diff:null:/before/gaps/items[0]/module",
+    "diff:null:/before/gaps/items[0]/pid",
+    "diff:null:/before/loss_evidence/lifecycle",
+    "diff:null:/before/loss_evidence/native_witnesses",
+    "diff:null:/before/observation/attach",
+    "diff:null:/before/observation/attach/fallback",
+    "diff:null:/before/observation/attach/scope_filter",
+    "diff:null:/before/observation/lane",
+    "diff:null:/before/observation/lifecycle",
+    "diff:null:/before/observation/native_witnesses",
+    "diff:null:/before/observation/retirement",
+    "diff:null:/before/observation/settlement",
+    "diff:null:/before/pid_namespace",
+    "diff:null:/before/refusals/budget_counters/callers",
+    "diff:null:/before/refusals/budget_counters/edges",
+    "diff:null:/before/refusals/budget_counters/endpoints",
+    "diff:null:/before/refusals/budget_counters/inventory_attach_modules",
+    "diff:null:/before/refusals/budget_counters/inventory_endpoints",
+    "diff:null:/before/refusals/budget_counters/modules",
+    "diff:null:/before/refusals/budget_counters/native_preadmission",
+    "diff:null:/before/refusals/budget_counters/semantic_state",
+    "diff:null:/module_path_changes/items[0]/after/items[0]/sha256",
+    "diff:null:/module_path_changes/items[0]/before/items[0]/sha256",
+    "diff:null:/unresolved/items[0]/caller",
+    "diff:null:/unresolved/items[0]/module",
+    "diff:null:/unresolved/items[0]/observation",
+    "diff:opt:/after/gap_links_dropped",
+    "diff:opt:/before/gap_links_dropped",
+    "diff:opt:/module_path_changes/items[0]/after/items[0]/sha256",
+    "diff:opt:/module_path_changes/items[0]/before/items[0]/sha256",
+    "diff:opt:/unresolved/items[0]/caller",
+    "diff:opt:/unresolved/items[0]/module",
+    "diff:opt:/unresolved/items[0]/observation",
+    "inv:null:/budgets/native_preadmission",
+    "inv:null:/callers/items[0]/image/exe",
+    "inv:null:/callers/items[0]/image/exe/path",
+    "inv:null:/callers/items[0]/image/exec_id",
+    "inv:null:/callers/items[0]/image/task_cookie",
+    "inv:null:/callers/items[0]/launched_by/items[0]/exe",
+    "inv:null:/callers/items[0]/launched_by/items[0]/start_time",
+    "inv:null:/callers/items[0]/launched_by_gap",
+    "inv:null:/callers/items[0]/launched_by_unit",
+    "inv:null:/callers/items[0]/lifecycle_reason",
+    "inv:null:/callers/items[0]/metadata/cgroup/directory_inode",
+    "inv:null:/callers/items[0]/metadata/cgroup/mount_context",
+    "inv:null:/callers/items[0]/metadata/cgroup/reason",
+    "inv:null:/callers/items[0]/metadata/cgroup/source",
+    "inv:null:/callers/items[0]/metadata/container/id",
+    "inv:null:/callers/items[0]/metadata/container/reason",
+    "inv:null:/callers/items[0]/metadata/container/runtime",
+    "inv:null:/callers/items[0]/metadata/container/source",
+    "inv:null:/callers/items[0]/metadata/pod/reason",
+    "inv:null:/callers/items[0]/metadata/pod/source",
+    "inv:null:/callers/items[0]/metadata/pod/uid",
+    "inv:null:/callers/items[0]/metadata/reason",
+    "inv:null:/callers/items[0]/metadata/sample_ended_ns",
+    "inv:null:/callers/items[0]/metadata/sample_started_ns",
+    "inv:null:/callers/items[0]/metadata/validity",
+    "inv:null:/callers/items[0]/start_time",
+    "inv:null:/edges/items[0]/entries/coverage",
+    "inv:null:/edges/items[0]/entries/coverage/detail",
+    "inv:null:/edges/items[0]/entries/coverage/first_ns",
+    "inv:null:/edges/items[0]/entries/coverage/lossy",
+    "inv:null:/edges/items[0]/entries/coverage/reason",
+    "inv:null:/edges/items[0]/entries/coverage/since_ns",
+    "inv:null:/edges/items[0]/entries/coverage/until_ns",
+    "inv:null:/edges/items[0]/entries/first_seen_ns",
+    "inv:null:/edges/items[0]/entries/last_seen_ns",
+    "inv:null:/edges/items[0]/mapping/reason",
+    "inv:null:/edges/items[0]/mechanisms",
+    "inv:null:/edges/items[0]/mechanisms/items[0]/evidence/returns/items[0]/name",
+    "inv:null:/edges/items[0]/mechanisms/items[0]/name",
+    "inv:null:/edges/items[0]/operations",
+    "inv:null:/gaps/items[0]/budget",
+    "inv:null:/gaps/items[0]/caller",
+    "inv:null:/gaps/items[0]/module",
+    "inv:null:/gaps/items[0]/pid",
+    "inv:null:/instances/items[0]/reason",
+    "inv:null:/modules/items[0]/admission/class",
+    "inv:null:/modules/items[0]/admission/endpoints",
+    "inv:null:/modules/items[0]/admission/history",
+    "inv:null:/modules/items[0]/departed_use",
+    "inv:null:/modules/items[0]/departed_use/entries/coverage/first_min_ns",
+    "inv:null:/modules/items[0]/departed_use/entries/coverage/since_min_ns",
+    "inv:null:/modules/items[0]/departed_use/entries/coverage/until_max_ns",
+    "inv:null:/modules/items[0]/departed_use/entries/first_min_ns",
+    "inv:null:/modules/items[0]/departed_use/entries/last_max_ns",
+    "inv:null:/modules/items[0]/departed_use/identities/items[0]/exe",
+    "inv:null:/modules/items[0]/departed_use/identities/items[0]/exe/path",
+    "inv:null:/modules/items[0]/departed_use/identities/items[0]/lifecycle_reason",
+    "inv:null:/modules/items[0]/departed_use/identities/items[0]/metadata_status",
+    "inv:null:/modules/items[0]/departed_use/identities/items[0]/start_time",
+    "inv:null:/modules/items[0]/departed_use/instances/first_min_ns",
+    "inv:null:/modules/items[0]/departed_use/instances/last_max_ns",
+    "inv:null:/modules/items[0]/departed_use/mapping/first_min_ns",
+    "inv:null:/modules/items[0]/departed_use/mapping/last_max_ns",
+    "inv:null:/modules/items[0]/departed_use/mechanisms",
+    "inv:null:/modules/items[0]/departed_use/mechanisms/items[0]/evidence/returns/items[0]/name",
+    "inv:null:/modules/items[0]/departed_use/mechanisms/items[0]/name",
+    "inv:null:/modules/items[0]/departed_use/operations",
+    "inv:null:/modules/items[0]/identity/build_id",
+    "inv:null:/modules/items[0]/identity/sha256",
+    "inv:null:/modules/items[0]/identity/source",
+    "inv:null:/modules/items[0]/initialize/last_error_rv",
+    "inv:null:/modules/items[0]/initialize/last_error_rv/name",
+    "inv:null:/modules/items[0]/provider_info/description",
+    "inv:null:/modules/items[0]/provider_info/manufacturer",
+    "inv:null:/modules/items[0]/unbound_use",
+    "inv:null:/modules/items[0]/unbound_use/executables/items[0]/exe",
+    "inv:null:/notes/items[0]/caller",
+    "inv:null:/notes/items[0]/module",
+    "inv:null:/notes/items[0]/pid",
+    "inv:null:/observation/attach/fallback",
+    "inv:null:/observation/attach/scope_filter",
+    "inv:null:/observation/identity/fallback",
+    "inv:null:/observation/semantic_capture/final_drain",
+    "inv:null:/prearm/items[0]/attached_at_ns",
+    "inv:null:/prearm/items[0]/identity/sha256",
+    "inv:null:/prearm/items[0]/watch",
+    "inv:null:/prearm/items[0]/watch/since_ns",
+    "inv:null:/provider_observations/tokens/items[0]/manufacturer",
+    "inv:null:/provider_observations/tokens/items[0]/model",
+    "inv:null:/semantic_edges/items[0]/api_returns/count",
+    "inv:null:/semantic_edges/items[0]/entries/count",
+    "inv:null:/semantic_edges/items[0]/mechanisms",
+    "inv:null:/semantic_edges/items[0]/mechanisms/items[0]/evidence/returns/items[0]/name",
+    "inv:null:/semantic_edges/items[0]/mechanisms/items[0]/name",
+    "inv:null:/semantic_edges/items[0]/operations",
+    "inv:opt:/budgets/callers/late_refused",
+    "inv:opt:/budgets/callers/retired",
+    "inv:opt:/budgets/callers/retired_with_calls",
+    "inv:opt:/budgets/departed_use",
+    "inv:opt:/budgets/edges/folded",
+    "inv:opt:/budgets/edges/folded_entries",
+    "inv:opt:/budgets/instances/folded",
+    "inv:opt:/budgets/native_departed",
+    "inv:opt:/budgets/native_departed/pair_fold_memory_overflow",
+    "inv:opt:/callers/items[0]/app_hint",
+    "inv:opt:/callers/items[0]/launched_by/items[0]/exe_gap",
+    "inv:opt:/callers/items[0]/launched_by/items[0]/folded",
+    "inv:opt:/callers/items[0]/launched_by/items[0]/label",
+    "inv:opt:/callers/items[0]/metadata",
+    "inv:opt:/excluded_modules",
+    "inv:opt:/instance_reload_not_excluded",
+    "inv:opt:/joint_audit_subjects",
+    "inv:opt:/modules/items[0]/departed_use",
+    "inv:opt:/modules/items[0]/provider_info",
+    "inv:opt:/modules/items[0]/provider_info/description_reason",
+    "inv:opt:/modules/items[0]/provider_info/manufacturer_reason",
+    "inv:opt:/notes",
+    "inv:opt:/notes_suppressed",
+    "inv:opt:/object_observations/unattributed",
+    "inv:opt:/object_observations/unknown_key_operations/items[0]/mechanisms",
+    "inv:opt:/observation/attach",
+    "inv:opt:/observation/identity",
+    "inv:opt:/observation/lane",
+    "inv:opt:/observation/lifecycle",
+    "inv:opt:/observation/retirement",
+    "inv:opt:/observation/semantic_capture/length_insert_failures",
+    "inv:opt:/observation/semantic_capture/length_stash_mismatches",
+    "inv:opt:/observation/settlement",
+    "inv:opt:/prearm/items[0]/unobserved_windows",
+    "inv:opt:/prearm/items[0]/watch/changed",
+    "inv:opt:/prearm/items[0]/watch/ended_by",
+    "inv:opt:/prearm/items[0]/watch/until_ns",
+    "inv:opt:/provider_observations",
+    "inv:opt:/provider_observations/mechanisms/items[0]/instance",
+    "inv:opt:/provider_observations/tokens/items[0]/instance",
+    "inv:opt:/provider_observations/tokens/items[0]/manufacturer_reason",
+    "inv:opt:/provider_observations/tokens/items[0]/model_reason",
+    "inv:opt:/unmatched_excludes",
+    "inv:opt:/unmatched_forwarding",
+    "inv:opt:/unmatched_modules",
+})
+
 class UpgradeArtifactValidationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -2127,13 +2648,16 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
     def test_inventory_validator_accepts_real_pid_and_system_scopes(self):
         # The shipped schema accepts the product's own default output
         # in both scopes. The --pid leg is a real v0.7.1 release
-        # capture (native lane, scope_filter is a string). The
-        # --system leg reuses those real native bytes with exactly the
-        # two fields --system changes: the scope label, and
-        # scope_filter null (capture.rs resolves System to
-        # ScopeFilter::None on any backend, and label() renders None
-        # as null via note_native_observation; the prose contract
-        # documents null under --system).
+        # capture (native lane, scope_filter is a string). No native
+        # --system capture is checked in, so the --system leg reuses
+        # those real native bytes with the system-varying fields set
+        # per the producer contract: the scope label, scope_filter
+        # null (capture.rs resolves System to ScopeFilter::None on any
+        # backend, and label() renders None as null via
+        # note_native_observation; the prose contract documents null
+        # under --system), and the system-only observation.identity
+        # block in its exact producer shape (IdentitySummary::json:
+        # backend label plus a nullable fallback).
         pid = json.loads(
             (ROOT / "tests/fixtures/upgrade/v071-inventory-native.json").read_text())
         self.assertTrue(pid["scope"].startswith("pid:"))
@@ -2143,6 +2667,10 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
         system = copy.deepcopy(pid)
         system["scope"] = "system"
         system["observation"]["attach"]["scope_filter"] = None
+        system["observation"]["identity"] = {
+            "backend": "userspace",
+            "fallback": None,
+        }
         self.assertEqual(self.validation.inventory_errors(system), [])
 
     def test_inventory_validator_rejects_undeclared_key(self):
@@ -2331,18 +2859,133 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
         self.assertEqual(self.validation.diff_errors(document, before, after), [])
 
     def test_diff_validator_accepts_null_edge_coverage(self):
-        # The diff renderer passes edge coverage through verbatim
-        # (compare.rs clones input::Edge.coverage, whose reader
-        # accepts a missing/null coverage), so a null coverage in an
-        # input renders as null in the diff; the prose contract calls
-        # the edge coverage nullable.
+        # The diff renderer emits null when the parsed edge lacks
+        # coverage: the reader maps a missing coverage key to None
+        # (input.rs optional_object; an explicit JSON null input is
+        # refused) and the report struct serializes the Option with no
+        # skip, so the field renders as null on either side; the prose
+        # contract calls the edge coverage nullable. This test pins
+        # the output shape on both duplicated schema halves through
+        # the double, using schema-valid null-carrying inputs as
+        # scaffolding (both projections asserted null).
         before = substantive_inventory()
         after = substantive_inventory()
         before["edges"][0]["entries"]["coverage"] = None
+        after["edges"][0]["entries"]["coverage"] = None
         document = valid_diff_document(before, after)
         self.assertIsNone(
             document["before"]["evidence"]["edges"][0]["coverage"])
+        self.assertIsNone(
+            document["after"]["evidence"]["edges"][0]["coverage"])
         self.assertEqual(self.validation.diff_errors(document, before, after), [])
+
+    def test_nullable_and_optional_schema_sites_kill_reversion(self):
+        # Class-closure sweep for the nullable/omitted-output class.
+        # Every site the walker finds in the shipped schemas is
+        # reverted in memory (null arm dropped, or the key required),
+        # and a document carrying null (or the omission) at that site
+        # must fail with a site-attributed error, while a
+        # non-null-at-site twin still passes the reverted schema (a
+        # surgical revert, not corruption). Each row names its host
+        # document; a row no host can carry fails loudly instead of
+        # passing vacuously.
+        json_schema = self.validation.json_schema
+        schema_files = {
+            "inv": ROOT / "docs/schema/inventory-v1.schema.json",
+            "diff": ROOT / "docs/schema/inventory-diff-v1.schema.json",
+        }
+        schemas = {
+            short: json.loads(path.read_text()) for short, path in schema_files.items()
+        }
+        walked = {
+            short: _walk_nullable_sites(schema)
+            for short, schema in schemas.items()
+        }
+        found = {
+            f"{short}:{row['kind']}:/{_site_id(row)}"
+            for short, rows in walked.items() for row in rows
+        }
+        missing = _EXPECTED_SWEEP_SITES - found
+        extra = found - _EXPECTED_SWEEP_SITES
+        if missing or extra:
+            self.fail(
+                "sweep site drift: "
+                f"missing={sorted(missing)} extra={sorted(extra)}")
+
+        def attempt(short, schema, schema_file, row, base, full_errors):
+            parent, leaf = row["doc"][:-1], row["doc"][-1][0]
+            document = copy.deepcopy(base)
+            if not _ensure_ancestors(document, schema, parent):
+                return "ancestor graft conflict"
+            holders = _holders(document, parent)
+            if not holders or not all(
+                    isinstance(holder, dict) for holder in holders):
+                return "site holder is not an object"
+            if row["kind"] == "null":
+                holders[0][leaf] = None
+            else:
+                holders[0].pop(leaf, None)
+            accepted = full_errors(document)
+            if accepted:
+                return f"mutant rejected by current schema: {accepted[0]}"
+            reverted = copy.deepcopy(schema)
+            _revert_site(reverted, row)
+            killed = json_schema.validate(
+                document, reverted, schema_file, strict=True)
+            leaf_path = "$" + "".join(
+                "[0]" if step == ("items",) else f".{step[0]}"
+                for step in row["doc"])
+            attributed = killed and (leaf in str(killed) or any(
+                error.endswith("matches no anyOf clause")
+                and leaf_path.startswith(error.split(":")[0])
+                for error in killed))
+            if not attributed:
+                return f"revert not killed: {killed}"
+            twin = copy.deepcopy(document)
+            node = _schema_node(schema, row["schema"])
+            for holder in _holders(twin, parent):
+                if row["kind"] == "null":
+                    holder[leaf] = _minimal_value(node, allow_null=False)
+                else:
+                    parent_node = _schema_node(schema, row["schema"][:-1])
+                    holder[leaf] = _minimal_value(
+                        parent_node["properties"][leaf])
+            twin_errors = json_schema.validate(
+                twin, reverted, schema_file, strict=True)
+            if twin_errors:
+                return f"revert not surgical: {twin_errors[0]}"
+            return None
+
+        for short, rows in walked.items():
+            schema, schema_file = schemas[short], schema_files[short]
+            for row in rows:
+                site = f"{short}:{row['kind']}:/{_site_id(row)}"
+                with self.subTest(site=site):
+                    if short == "inv":
+                        candidates = [
+                            (_sweep_inventory_base(name),
+                             self.validation.inventory_errors)
+                            for name in _inventory_sweep_bases(row)
+                        ]
+                    else:
+                        before_source = substantive_inventory()
+                        after_source = substantive_inventory()
+                        candidates = [(
+                            valid_diff_document(before_source, after_source),
+                            lambda document: self.validation.diff_errors(
+                                document, before_source, after_source),
+                        )]
+                    failures = []
+                    for base, full_errors in candidates:
+                        failure = attempt(
+                            short, schema, schema_file, row, base, full_errors)
+                        if failure is None:
+                            break
+                        failures.append(failure)
+                    else:
+                        self.fail(
+                            f"no host document for {site}: "
+                            + "; ".join(failures))
 
     def test_diff_limitations_enum_matches_documented_vocabulary(self):
         # The delivered diff schema enumerates every limitation code

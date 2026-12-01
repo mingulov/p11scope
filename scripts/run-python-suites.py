@@ -100,6 +100,7 @@ RUN = [
     ("test_pkcs11_check_cell.py", []),
     ("test_e16_oracle.py", []),
     ("test_event_stdout_judge.py", []),
+    ("test_fake_sudo.py", []),
     ("test_first_use_oracle.py", []),
     ("test_first_use_sweep.py", []),
     ("test_gate0_identity.py", []),

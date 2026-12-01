@@ -37,24 +37,28 @@ OVERLAY_CELL = ("discovery::sweep_attribution::tests::d4_overlay_cells::"
 EXT4_CELL = ("discovery::sweep_attribution::tests::d4_ext4_cells::"
              "privileged_d4_ext4_inode_reuse_confirmation_parity")
 RUNNER = ROOT / "scripts/qualify-release-matrix.sh"
-# Fake sudo for the mixed host/guest dispatch shape test: only the exact
-# post-dispatch stage handoff (chown -R caller, one operand under
-# CONTROL_CHOWN_ROOT) succeeds; every other invocation is recorded for
-# the dispatch-shape assertion and refused. Same confinement rule as
-# the object fake sudo; this path never emits the chmod half.
-_MIXED_DISPATCH_SUDO = """#!/usr/bin/python3
-import json,os,pathlib,sys
-a=sys.argv[1:]
-root=os.environ["CONTROL_CHOWN_ROOT"]
-def confined(value):
-    p=pathlib.Path(value)
-    return p.is_absolute() and ".." not in p.parts and p.is_relative_to(root)
-if (len(a)==5 and a[:3]==["-n","chown","-R"]
-        and a[3]==f"{os.getuid()}:{os.getgid()}" and confined(a[4])):
-    sys.exit(0)
-open(os.environ['CONTROL_HOST_ARGS'],'w').write(json.dumps(a))
+# The one shared fake-sudo decision (tests/python/fake_sudo.py),
+# embedded verbatim into the fixture shims below (fixtures cannot
+# import the real tree, so the content travels with the fixture).
+_FAKE_SUDO_HELPER = (ROOT / "tests/python/fake_sudo.py").read_text(encoding="utf-8")
+
+# Driver for the mixed host/guest dispatch shape test around the
+# shared decision: chown-shaped argv goes to decide() with the
+# single-operand bound this call site always passes (this path never
+# emits the chmod half); every other invocation is recorded for the
+# dispatch-shape assertion and refused.
+_MIXED_DISPATCH_SUDO_DRIVER = r'''
+import json, os, sys
+argv = sys.argv[1:]
+stripped = argv[1:] if argv[:1] == ["-n"] else argv
+if stripped[:1] == ["chown"]:
+    sys.exit(decide(argv, root=os.environ["CONTROL_CHOWN_ROOT"],
+                    uid=os.getuid(), gid=os.getgid(), max_operands=1))
+open(os.environ['CONTROL_HOST_ARGS'],'w').write(json.dumps(argv))
 sys.exit(1)
-"""
+'''
+_MIXED_DISPATCH_SUDO = ("#!/usr/bin/python3\n" + _FAKE_SUDO_HELPER
+                        + "\n" + _MIXED_DISPATCH_SUDO_DRIVER)
 LIB_A = "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n4097_lp64"
 LIB_B = "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n6530_lp64"
 LIB_C = "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n8192_boundary_lp64"
@@ -1670,6 +1674,9 @@ class MatrixContract(unittest.TestCase):
         self.assertEqual(host_argv, ["-n", "env", "bash", str(stages / "host/inner.sh")])
         argv = json.loads(Path(env["CONTROL_VNG_LOG"]).read_text())
         self.assertEqual(argv[argv.index("--disk") + 1], str(image))
+        for tag in ("6.1.188", "host"):
+            self.assertTrue((outputs / tag / "verdict.json").is_file(),
+                            f"{tag} dispatch did not complete through the stage handoff")
 
     def test_mixed_dispatch_sudo_allows_only_the_confined_stage_handoff(self):
         tools = self.base / "mixed-sudo-probe"; tools.mkdir()
@@ -1683,21 +1690,31 @@ class MatrixContract(unittest.TestCase):
         def run(*arguments):
             return subprocess.run([str(sudo), *arguments], capture_output=True,
                                   text=True, timeout=5, env=env)
-        result = run("-n", "chown", "-R", identity, str(root / "host"))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for arguments in (("-n", "chown", "-R", identity, str(root / "host")),):
+            with self.subTest(arguments=arguments):
+                result = run(*arguments)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for arguments in (("-n", "chown", identity, str(root)),
                           ("-n", "chown", "--dereference", identity, str(root)),
+                          ("chown", "-R", identity, str(root)),
                           ("-n", "chown", "-R", "0:0", str(root)),
                           ("-n", "chown", "-R", identity, str(self.base / "outside")),
                           ("-n", "chown", "-R", identity, "relative/path"),
                           ("-n", "chown", "-R", identity, str(root / ".." / "evil")),
                           ("-n", "chown", "-R", identity),
-                          ("-n", "chown", "-R", identity, str(root), str(root)),
-                          ("-n", "chmod", "-R", "u+rwX", str(root)),
-                          ("-n", "chmod", "-R", "u+rwX", "relative/path")):
+                          ("-n", "chown", "-R", identity, str(root), str(root))):
+            with self.subTest(arguments=arguments):
+                result = run(*arguments)
+                self.assertEqual(result.returncode, 94, result.stdout + result.stderr)
+                self.assertIn("unknown external sudo operation", result.stderr)
+        for arguments in (("-n", "chmod", "-R", "u+rwX", str(root)),
+                          ("chmod", "-R", "u+rwX", str(root)),
+                          ("-n", "env", "bash", str(root / "host/inner.sh"))):
             with self.subTest(arguments=arguments):
                 result = run(*arguments)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(json.loads(Path(env["CONTROL_HOST_ARGS"]).read_text()),
+                         ["-n", "env", "bash", str(root / "host/inner.sh")])
 
     def controlled_guest_disk(self, stage, root, case="healthy", mounted=False):
         contract = json.loads((stage / "contract.json").read_text())
@@ -2304,29 +2321,32 @@ class MatrixContract(unittest.TestCase):
         self.assertFalse(marker.exists())
         work = Path(value["work_root"]); work.mkdir(parents=True, exist_ok=True)
         identity = f"{os.getuid()}:{os.getgid()}"
-        for arguments in (("chown", identity, str(work)),
-                          ("chown", "-R", identity, str(work)),
-                          ("chmod", "-R", "u+rwX", str(work))):
+        for arguments in (("-n", "chmod", "-R", "u+rwX", str(work)),
+                          ("-n", "chown", "-R", identity, str(work)),
+                          ("-n", "chmod", "-R", "u+rwX", str(work),
+                           str(work / "mapdump_*_object-lp64.bin"))):
             with self.subTest(arguments=arguments):
                 result = run(*arguments)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for arguments in (("/bin/true",), ("python3", "-I", str(probe), "--refusal-probe", "extra"),
                           ("python3", "-I", str(probe), "--unknown"),
-                          ("chown", "0:0", str(self.base / "outside")),
-                          ("chown", "-R", "0:0", str(work)),
-                          ("chown", identity, str(self.base / "outside")),
-                          ("chown", "-R", identity, str(self.base / "outside")),
-                          ("chown", "-R", identity, "relative/path"),
-                          ("chown", "-R", identity, str(work / ".." / "evil")),
-                          ("chown", identity),
-                          ("chown", "-R", identity),
-                          ("chmod", "-R", "u+rwX", str(self.base / "outside")),
-                          ("chmod", "644", str(work)),
-                          ("chmod", "-R", "644", str(work)),
-                          ("chmod", "-R", "u+rwX"),
-                          ("chmod", "-R", "u+rwX", ""),
-                          ("chmod", "-R", "u+rwX", "relative/path"),
-                          ("chmod", "-R", "u+rwX", str(work / ".." / "evil")),
+                          ("-n", "chown", identity, str(work)),
+                          ("chown", identity, str(work)),
+                          ("-n", "chown", "--dereference", identity, str(work)),
+                          ("chown", "-R", identity, str(work)),
+                          ("-n", "chown", "-R", "0:0", str(work)),
+                          ("-n", "chown", "-R", identity, str(self.base / "outside")),
+                          ("-n", "chown", "-R", identity, "relative/path"),
+                          ("-n", "chown", "-R", identity, str(work / ".." / "evil")),
+                          ("-n", "chown", "-R", identity),
+                          ("chmod", "-R", "u+rwX", str(work)),
+                          ("-n", "chmod", "-R", "u+rwX", str(self.base / "outside")),
+                          ("-n", "chmod", "644", str(work)),
+                          ("-n", "chmod", "-R", "644", str(work)),
+                          ("-n", "chmod", "-R", "u+rwX"),
+                          ("-n", "chmod", "-R", "u+rwX", ""),
+                          ("-n", "chmod", "-R", "u+rwX", "relative/path"),
+                          ("-n", "chmod", "-R", "u+rwX", str(work / ".." / "evil")),
                           ("python3", "-I", str(ROOT / "scripts/dump-owned-bpf-maps.py"), "--refusal-probe")):
             with self.subTest(arguments=arguments):
                 result = run(*arguments)
@@ -3292,7 +3312,13 @@ class MatrixContract(unittest.TestCase):
         )
 
 
-OBJECT_EXTERNALS = r'''
+# The one shared fake-sudo decision (tests/python/fake_sudo.py),
+# embedded verbatim: the strict copy cannot import the checkout, so
+# the dispatcher text carries the helper source. Names must not
+# collide with the dispatcher body below.
+_FAKE_SUDO_HELPER = (ROOT / "tests/python/fake_sudo.py").read_text(encoding="utf-8")
+
+_OBJECT_DISPATCH_BODY = r'''
 import hashlib, json, os, pathlib, pwd, stat, sys
 config = json.loads(pathlib.Path(os.environ["P11SCOPE_OBJECT_CONTROL"]).read_text())
 kind, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
@@ -3369,25 +3395,11 @@ assert kind == "sudo", kind
 def unknown():
     print("unknown external sudo operation", file=sys.stderr)
     raise SystemExit(94)
+raw = list(args)
 if args[:1] == ["-n"]: args.pop(0)
 if args == ["true"]: raise SystemExit(0)
-if args[:1] == ["chown"]:
-    root = pathlib.Path(config["work_root"])
-    rest = args[1:]
-    if rest[:1] == ["-R"]:
-        rest = rest[1:]  # reclaim_root_output hands trees back recursively
-    if (len(rest) >= 2 and rest[0] == f"{os.getuid()}:{os.getgid()}"
-            and all(pathlib.Path(value).is_absolute() and ".." not in pathlib.Path(value).parts
-                    and pathlib.Path(value).is_relative_to(root) for value in rest[1:])):
-        raise SystemExit(0)  # fixture outputs already belong to the real caller
-    unknown()
-if args[:1] == ["chmod"]:
-    root = pathlib.Path(config["work_root"])
-    if (len(args) >= 4 and args[1:3] == ["-R", "u+rwX"]
-            and all(pathlib.Path(value).is_absolute() and ".." not in pathlib.Path(value).parts
-                    and pathlib.Path(value).is_relative_to(root) for value in args[3:])):
-        raise SystemExit(0)  # reclaim_root_output opens mode-locked trees first
-    unknown()
+if args[:1] in (["chown"], ["chmod"]):
+    sys.exit(decide(raw, root=config["work_root"], uid=os.getuid(), gid=os.getgid()))
 if len(args) < 3 or args[0] not in ("python3", sys.executable) or args[1] != "-I": unknown()
 script, body = pathlib.Path(args[2]), args[3:]
 source = pathlib.Path(config["source_root"])
@@ -3415,6 +3427,8 @@ if script.name == "lane-lib-oracle-1.py":
     os.execv(sys.executable, [sys.executable, "-I", str(script), *body])
 unknown()
 '''
+
+OBJECT_EXTERNALS = _FAKE_SUDO_HELPER + "\n" + _OBJECT_DISPATCH_BODY
 
 
 OBJECT_ACQUISITION = r'''

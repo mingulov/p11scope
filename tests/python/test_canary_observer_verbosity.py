@@ -22,6 +22,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -29,6 +30,40 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "tests/fixtures/canary-observer-verbosity"
 DUAL_FIXTURES = ROOT / "tests/fixtures/dual-build-callers"
+
+# The one shared fake-sudo decision, embedded verbatim into the sudo
+# tripwire the fixture writes (the tripwire cannot import the real
+# tree, so the content travels with the fixture).
+_FAKE_SUDO_HELPER = (ROOT / "tests/python/fake_sudo.py").read_text(encoding="utf-8")
+
+# Tripwire driver around the shared decision: records every
+# privileged invocation, routes chown/chmod-shaped argv to decide(),
+# plants the START mapdump for stopped-canary launches, and succeeds
+# without privilege otherwise.
+_CANARY_SUDO_DRIVER = r'''
+import json
+import os
+import sys
+from pathlib import Path
+config = json.loads(Path(os.environ["P11SCOPE_CANARY_ARGV_CONFIG"]).read_text())
+row = {"kind": "sudo", "argv": sys.argv[1:], "cwd": os.getcwd()}
+with Path(config["events"]).open("a", encoding="utf-8") as stream:
+    stream.write(json.dumps(row, sort_keys=True) + "\n")
+arguments = sys.argv[1:]
+stripped = arguments[1:] if arguments[:1] == ["-n"] else arguments
+if stripped[:1] in (["chown"], ["chmod"]):
+    sys.exit(decide(arguments, root=config["work_root"], uid=os.getuid(), gid=os.getgid()))
+if "scripts/capture-stopped-canary.py" in arguments:
+    lane, out_dir = None, None
+    for index, token in enumerate(arguments):
+        if token == "--lane" and index + 1 < len(arguments):
+            lane = arguments[index + 1]
+        elif token == "--out-dir" and index + 1 < len(arguments):
+            out_dir = arguments[index + 1]
+    if lane is None or out_dir is None:
+        raise SystemExit("sudo stub: canary launch without --lane/--out-dir")
+    (Path(out_dir) / f"mapdump_START_{lane}.json").write_text("{}\n", encoding="utf-8")
+'''
 
 EXPECTED_LANES = {
     "default-safe-profile": "profile",
@@ -144,12 +179,17 @@ class CanaryObserverVerbosityTests(unittest.TestCase):
                      self.repo / ".release-rust-version")
         self.bin = self.base / "PATH tripwires"
         self.bin.mkdir()
-        for tool, stub in (("cargo", "cargo-stub.py"), ("gcc", "gcc-stub.py"),
-                           ("sudo", "sudo-stub.py")):
+        for tool, stub in (("cargo", "cargo-stub.py"), ("gcc", "gcc-stub.py")):
             target = self.bin / stub
             shutil.copy2(FIXTURES / stub, target)
             target.chmod(0o755)
             (self.bin / tool).symlink_to(stub)
+        sudo_stub = self.bin / "sudo-stub.py"
+        sudo_stub.write_text(
+            "#!" + sys.executable + "\n" + _FAKE_SUDO_HELPER + "\n" + _CANARY_SUDO_DRIVER,
+            encoding="utf-8")
+        sudo_stub.chmod(0o755)
+        (self.bin / "sudo").symlink_to("sudo-stub.py")
         for name in ("bpftool", "clang-18", "rustup", "softhsm2-util"):
             target = self.bin / name
             shutil.copy2(DUAL_FIXTURES / "unused-tool.sh", target)
@@ -218,6 +258,7 @@ class CanaryObserverVerbosityTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for arguments in (("chown", identity, str(self.work)),
                           ("-n", "chown", "--dereference", identity, str(self.work)),
+                          ("chown", "-R", identity, str(self.work)),
                           ("-n", "chown", "-R", "0:0", str(self.work)),
                           ("-n", "chown", "-R", identity, str(outside)),
                           ("-n", "chown", "-R", identity, "relative/path"),
@@ -225,6 +266,7 @@ class CanaryObserverVerbosityTests(unittest.TestCase):
                            str(self.work / ".." / "evil")),
                           ("-n", "chown", "-R", identity),
                           ("-n", "chmod", "-R", "u+rwX", str(outside)),
+                          ("chmod", "-R", "u+rwX", str(self.work)),
                           ("-n", "chmod", "-R", "644", str(self.work)),
                           ("-n", "chmod", "-R", "u+rwX"),
                           ("-n", "chmod", "-R", "u+rwX", "relative/path"),

@@ -4568,6 +4568,10 @@ fn open_tick_attempted_arm_keeps_its_gap_without_a_mark() {
             .is_none_or(|request| request.deferred_rearm != Some(view)),
         "no mark when arms ran"
     );
+    assert!(
+        engine.startup_arms_attempted.contains(&view),
+        "nested-tick presentations join the typed attempt set"
+    );
     holder.close();
 }
 

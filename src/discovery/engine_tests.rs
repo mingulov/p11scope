@@ -105817,7 +105817,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     // instead of passing green-to-green. Update deliberately with each
     // conversion (bare→guarded moves one unit from the exemption list
     // to the guarded count).
-    assert_eq!(guarded_total, 217, "guarded constructor occurrences");
+    assert_eq!(guarded_total, 218, "guarded constructor occurrences");
     assert_eq!(other, 53, "Other (allowlisted literal) occurrences");
     assert_eq!(waited, 4, "inline-waited occurrences");
     assert_eq!(
@@ -124058,9 +124058,9 @@ fn initial_exports_attempted_arm_keeps_its_gap_without_a_mark() {
 }
 
 /// Stride boundary (INV-2): 65 stamp candidates spend exactly 64
-/// probes and defer the 65th with its refresh queued. All views share
-/// the test's live pid, so marks would collapse there; the test pins
-/// probes plus the deferred set, not per-view marks.
+/// units and 64 probes, and defer the 65th with its refresh queued
+/// and no mark. The last view owns a distinct pid so its deferred
+/// re-drive is observable (not shared with stamped views).
 #[test]
 fn skipped_arm_stride_caps_probes_at_graph_stride() {
     assert_eq!(
@@ -124070,31 +124070,81 @@ fn skipped_arm_stride_caps_probes_at_graph_stride() {
     );
     let me_pid = std::process::id();
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
-    let mut candidates = vec![engine.views[0].id()];
-    for index in 0..64u32 {
+    let first_pid = child.pid();
+    let last_child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    wait_sleep_child_settled(last_child.pid());
+    let last_pid = last_child.pid();
+    let mut candidates = vec![(
+        engine.views[0].id(),
+        first_pid,
+        engine.views[0].uses_pidfd_pin(),
+    )];
+    for index in 0..63u32 {
         let view = ProcessViewId(4 + index);
         engine.views.push(ProcessView::open(view, me_pid).unwrap());
         let mut module = engine.modules[0].clone();
         module.scanned.view = view;
         engine.modules.push(module);
-        candidates.push(view);
+        let pidfd = engine
+            .views
+            .iter()
+            .find(|candidate| candidate.id() == view)
+            .expect("just pushed")
+            .uses_pidfd_pin();
+        candidates.push((view, me_pid, pidfd));
     }
+    let last = ProcessViewId(67);
+    engine
+        .views
+        .push(ProcessView::open(last, last_pid).unwrap());
+    let mut last_module = engine.modules[0].clone();
+    last_module.scanned.view = last;
+    engine.modules.push(last_module);
+    let last_pidfd = engine
+        .views
+        .iter()
+        .find(|candidate| candidate.id() == last)
+        .expect("just pushed")
+        .uses_pidfd_pin();
+    candidates.push((last, last_pid, last_pidfd));
     engine.next_view_id = 68;
     assert_eq!(candidates.len(), 65);
+    assert!(
+        candidates.iter().all(|(_, _, pidfd)| *pidfd),
+        "premise: the test host grants pidfds for every view"
+    );
+    // Pre-queue every pid (as admission does): queue costs drop to zero
+    // so the stride prices pure examination, one unit per candidate.
+    for pid in [first_pid, me_pid, last_pid] {
+        assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
+    }
+    let probes_before = crate::process::generation_probe_test::count();
     let deferred =
         engine.stamp_skipped_arm_marks(&candidates, crate::discovery::engine::GRAPH_STRIDE);
     assert_eq!(
-        engine.stamp_probe_count_for_test, 64,
-        "one probe per examined candidate, none past the stride"
+        engine.stamp_units_spent_for_test, 64,
+        "one unit per examined candidate, none past the stride"
     );
     assert_eq!(
-        deferred,
-        BTreeSet::from([candidates[64]]),
-        "only the 65th candidate defers"
+        crate::process::generation_probe_test::count() - probes_before,
+        64,
+        "one issued probe per examined candidate"
     );
+    assert_eq!(deferred, BTreeSet::from([last]), "only the 65th defers");
     assert!(
-        engine.refresh_queue.get(&me_pid).is_some(),
-        "the deferred view is still re-driven"
+        engine
+            .refresh_queue
+            .get(&first_pid)
+            .is_some_and(|request| request.deferred_rearm == Some(candidates[0].0)),
+        "examined views stamp"
+    );
+    let deferred_entry = engine
+        .refresh_queue
+        .get(&last_pid)
+        .expect("the deferred view is still re-driven");
+    assert_eq!(
+        deferred_entry.deferred_rearm, None,
+        "deferral carries no mark"
     );
     assert!(
         !engine
@@ -124106,6 +124156,7 @@ fn skipped_arm_stride_caps_probes_at_graph_stride() {
         engine.counters.object_skips
     );
     child.close();
+    last_child.close();
 }
 
 /// Stride deferral resumes next pass with no lost view: with a bound
@@ -124129,11 +124180,33 @@ fn skipped_arm_stride_deferral_resumes_without_loss() {
         engine.modules.push(module);
     }
     engine.next_view_id = 6;
+    for pid in [child_a.pid(), child_b.pid(), child_c.pid()] {
+        assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
+    }
     // Pass one with a bound of one: only the first candidate stamps.
-    let deferred = engine.stamp_skipped_arm_marks(&[view_a, ProcessViewId(4), ProcessViewId(5)], 1);
+    let pass_one: Vec<(ProcessViewId, u32, bool)> = [view_a, ProcessViewId(4), ProcessViewId(5)]
+        .iter()
+        .map(|id| {
+            let view = engine
+                .views
+                .iter()
+                .find(|candidate| candidate.id() == *id)
+                .expect("pushed view");
+            (view.id(), view.pid(), view.uses_pidfd_pin())
+        })
+        .collect();
+    assert!(
+        pass_one.iter().all(|(_, _, pidfd)| *pidfd),
+        "premise: pidfd pins price one unit each"
+    );
+    let deferred = engine.stamp_skipped_arm_marks(&pass_one, 1);
     assert_eq!(
         deferred,
         BTreeSet::from([ProcessViewId(4), ProcessViewId(5)])
+    );
+    assert_eq!(
+        engine.stamp_units_spent_for_test, 1,
+        "pass one examines only the first candidate under its bound"
     );
     assert!(
         engine
@@ -124158,10 +124231,24 @@ fn skipped_arm_stride_deferral_resumes_without_loss() {
     }
     // Pass two re-evaluates the deferred set: both stamp, and every
     // view's attach retries instead of filing.
-    let outstanding: Vec<_> = deferred.iter().copied().collect();
+    let outstanding: Vec<(ProcessViewId, u32, bool)> = deferred
+        .iter()
+        .map(|id| {
+            let view = engine
+                .views
+                .iter()
+                .find(|candidate| candidate.id() == *id)
+                .expect("deferred view survives");
+            (view.id(), view.pid(), view.uses_pidfd_pin())
+        })
+        .collect();
     let redeferred =
         engine.stamp_skipped_arm_marks(&outstanding, crate::discovery::engine::GRAPH_STRIDE);
     assert!(redeferred.is_empty(), "fresh budget stamps the rest");
+    assert_eq!(
+        engine.stamp_units_spent_for_test, 3,
+        "one unit per examined candidate across both passes"
+    );
     let mut session = ScriptedSession::default();
     for view in [view_a, ProcessViewId(4), ProcessViewId(5)] {
         let outcome = engine.attach_refreshed_exports(view, &mut session, &mut true);
@@ -124254,14 +124341,33 @@ fn skipped_arm_stamp_guards_matrix() {
     bare_module.scanned.exports.clear();
     engine.modules.push(bare_module);
     engine.next_view_id = 7;
-    let deferred = engine.stamp_skipped_arm_marks(
-        &[control, view, dead, bare],
-        crate::discovery::engine::GRAPH_STRIDE,
+    let candidates: Vec<(ProcessViewId, u32, bool)> = [control, view, dead, bare]
+        .iter()
+        .map(|id| {
+            let view = engine
+                .views
+                .iter()
+                .find(|candidate| candidate.id() == *id)
+                .expect("pushed view");
+            (view.id(), view.pid(), view.uses_pidfd_pin())
+        })
+        .collect();
+    assert!(
+        candidates.iter().all(|(_, _, pidfd)| *pidfd),
+        "premise: pidfd pins price one unit each"
     );
+    let probes_before = crate::process::generation_probe_test::count();
+    let deferred =
+        engine.stamp_skipped_arm_marks(&candidates, crate::discovery::engine::GRAPH_STRIDE);
     assert!(deferred.is_empty(), "nothing defers under the stride");
     assert_eq!(
-        engine.stamp_probe_count_for_test, 3,
-        "prepared skips free; dead, bare and control each probe once"
+        engine.stamp_units_spent_for_test, 19,
+        "pin price plus five per unqueued pid: 6 control + 1 prepared + 6 dead + 6 bare"
+    );
+    assert_eq!(
+        crate::process::generation_probe_test::count() - probes_before,
+        4,
+        "prepared skips before its probe; dead, bare and control probe once; one request probe"
     );
     assert!(
         engine
@@ -124307,6 +124413,9 @@ fn initial_exports_stride_deferral_skips_attach_without_loss() {
     module_b.scanned.view = view_b;
     engine.modules.push(module_b);
     engine.next_view_id = 5;
+    for pid in [child.pid(), me_pid] {
+        assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
+    }
     engine.stamp_stride_for_test = Some(1);
     let mut session = ScriptedSession::default();
     let mut pending = PendingViewRetirements::new();
@@ -124328,7 +124437,7 @@ fn initial_exports_stride_deferral_skips_attach_without_loss() {
         "deferral carries no mark"
     );
     assert_eq!(
-        engine.stamp_probe_count_for_test, 1,
+        engine.stamp_units_spent_for_test, 1,
         "only the stamped view is examined"
     );
     assert!(
@@ -124338,6 +124447,230 @@ fn initial_exports_stride_deferral_skips_attach_without_loss() {
             .iter()
             .any(|skip| skip.subject == "live export hook"),
         "deferral files nothing: {:?}",
+        engine.counters.object_skips
+    );
+    child.close();
+}
+
+/// Fallback pins price worst-case: one pidfd view plus one fallback
+/// view spend six units for two probes. Uniform pricing either way
+/// reds (two for all-pidfd pricing, ten for all-fallback).
+#[test]
+fn skipped_arm_stride_prices_fallback_pins_at_worst_case() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view_a = engine.views[0].id();
+    let view_b = ProcessViewId(4);
+    let fallback =
+        crate::process::start_time_pinned_process_view_for_test(view_b, std::process::id())
+            .expect("a fallback-pinned view on a live pid");
+    engine.views.push(fallback);
+    let mut module_b = engine.modules[0].clone();
+    module_b.scanned.view = view_b;
+    engine.modules.push(module_b);
+    engine.next_view_id = 5;
+    let candidates: Vec<(ProcessViewId, u32, bool)> = [view_a, view_b]
+        .iter()
+        .map(|id| {
+            let view = engine
+                .views
+                .iter()
+                .find(|candidate| candidate.id() == *id)
+                .expect("pushed view");
+            (view.id(), view.pid(), view.uses_pidfd_pin())
+        })
+        .collect();
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|(_, _, pidfd)| *pidfd)
+            .collect::<Vec<_>>(),
+        vec![true, false],
+        "premise: mixed pin kinds"
+    );
+    let probes_before = crate::process::generation_probe_test::count();
+    let deferred =
+        engine.stamp_skipped_arm_marks(&candidates, crate::discovery::engine::GRAPH_STRIDE);
+    assert!(deferred.is_empty(), "nothing defers under the stride");
+    assert_eq!(
+        engine.stamp_units_spent_for_test, 16,
+        "pin price plus five per unqueued pid: 6 pidfd plus 10 fallback"
+    );
+    assert_eq!(
+        crate::process::generation_probe_test::count() - probes_before,
+        4,
+        "two liveness probes plus one request probe per unqueued pid"
+    );
+    assert!(
+        engine
+            .refresh_queue
+            .get(&child.pid())
+            .is_some_and(|request| request.deferred_rearm == Some(view_a)),
+        "pidfd view stamped"
+    );
+    assert!(
+        engine
+            .refresh_queue
+            .get(&std::process::id())
+            .is_some_and(|request| request.deferred_rearm == Some(view_b)),
+        "fallback view stamped"
+    );
+    child.close();
+}
+
+/// Release clears attempt state: a presented view that exits and
+/// releases its ID must not pass its attempted mark to the newcomer
+/// admitted under the reused ID; the newcomer stamps and retries
+/// instead of filing the stale permanent gap.
+#[test]
+fn startup_attempt_set_clears_on_release_for_reused_ids() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    let template = engine.modules[0].clone();
+    engine.fail_next_loader_locate_for_test = true;
+    let mut session = ScriptedSession::default();
+    let mut pending = PendingViewRetirements::new();
+    let mut additions = true;
+    let (fatal, _) =
+        engine.arm_initial_views(&mut session, &mut additions, &mut pending, &|| false);
+    assert!(fatal.is_none());
+    assert!(
+        engine.startup_arms_attempted.contains(&view),
+        "premise: the failed arm was presented"
+    );
+    // The generation exits with no committed rows naming it, then the
+    // release frees the ID (models settled post-exit prune).
+    child.close();
+    engine.modules.retain(|module| module.scanned.view != view);
+    engine.release_view_id(view);
+    assert!(
+        !engine.startup_arms_attempted.contains(&view),
+        "release clears attempt state for the recycled ID"
+    );
+    // Newcomer under the reused ID, never presented.
+    let me_pid = std::process::id();
+    engine.views.retain(|candidate| candidate.id() != view);
+    engine.views.push(ProcessView::open(view, me_pid).unwrap());
+    let mut module = template;
+    module.scanned.view = view;
+    engine.modules.push(module);
+    engine.attach_initial_exports(
+        &mut session,
+        &mut true,
+        &mut pending,
+        &mut PauseClosure::new(true),
+    );
+    assert!(
+        engine
+            .refresh_queue
+            .get(&me_pid)
+            .is_some_and(|request| request.deferred_rearm == Some(view)),
+        "the reused-ID newcomer stamps like any never-armed view"
+    );
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"),
+        "no stale gap for the newcomer: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// Stamp re-drive never triggers queue relief I/O: with a full queue
+/// the relief gate refuses new requests, the allowance is untouched,
+/// and the unqueueable view keeps fail-closed filing instead of a
+/// silent deferral.
+#[test]
+fn skipped_arm_stamp_never_triggers_queue_relief() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    let pid = engine.views[0].pid();
+    for fake in 0..256u32 {
+        assert!(
+            engine.request_refresh(3_000_000 + fake, crate::attach::monotonic_ns()),
+            "filling the queue without relief"
+        );
+    }
+    assert_eq!(engine.refresh_queue.len(), 256);
+    let allowance_before = engine.refresh_queue.relief_allowance_for_test();
+    let pinfd = engine.views[0].uses_pidfd_pin();
+    let deferred = engine.stamp_skipped_arm_marks(
+        &[(view, pid, pinfd)],
+        crate::discovery::engine::GRAPH_STRIDE,
+    );
+    assert_eq!(
+        engine.refresh_queue.relief_allowance_for_test(),
+        allowance_before,
+        "no relief I/O from stamping"
+    );
+    assert!(
+        engine.refresh_queue.get(&pid).is_none(),
+        "nothing queued into a full queue"
+    );
+    assert!(
+        deferred.is_empty(),
+        "unqueueable views are not deferred silently"
+    );
+    assert_eq!(
+        engine.stamp_units_spent_for_test,
+        if pinfd { 6 } else { 10 },
+        "the pin price plus five for the missing queue entry"
+    );
+    let mut session = ScriptedSession::default();
+    let outcome = engine.attach_refreshed_exports(view, &mut session, &mut true);
+    assert!(
+        !outcome.0 && !outcome.1 && !outcome.2,
+        "unre-driveable attach files honestly: {outcome:?}"
+    );
+    assert!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"),
+        "the honest gap stands: {:?}",
+        engine.counters.object_skips
+    );
+    child.close();
+}
+
+#[test]
+fn stamp_pass_past_stride_without_queue_entry_files_instead_of_deferring() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    let pid = engine.views[0].pid();
+    let pinfd = engine.views[0].uses_pidfd_pin();
+    // A zero bound drives the only candidate straight into the
+    // over-stride branch with no queue entry to re-drive on.
+    let deferred = engine.stamp_skipped_arm_marks(&[(view, pid, pinfd)], 0);
+    assert!(
+        deferred.is_empty(),
+        "no entry, no silent deferral: {deferred:?}"
+    );
+    assert_eq!(
+        engine.stamp_units_spent_for_test, 0,
+        "nothing examined, nothing charged"
+    );
+    assert!(
+        engine.refresh_queue.get(&pid).is_none(),
+        "the deferred branch performs no queue insert of its own"
+    );
+    let mut session = ScriptedSession::default();
+    let outcome = engine.attach_refreshed_exports(view, &mut session, &mut true);
+    assert!(
+        !outcome.0 && !outcome.1 && !outcome.2,
+        "fail-closed attach files honestly: {outcome:?}"
+    );
+    assert!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"),
+        "the honest gap stands: {:?}",
         engine.counters.object_skips
     );
     child.close();

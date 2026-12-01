@@ -10778,7 +10778,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Changed incl fold + watchdog claims",
     },
-    // CHANGELOG.md:141-148 [bullet]
+    // CHANGELOG.md:145-158 [bullet]
     KeyopsUnitRow {
         id: "cl-changed#u05",
         class: "F",
@@ -10789,9 +10789,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 5,
         parts: &[
-            "- The machine profile schema leaves the four v0.7.2-new evidence fields (`pid_descendant_gaps_admitted`, `member_stop_attached`, `member_stop_unattached`, `coverage_retired_slots`) optional, with `dependentRequired` binding them all-or-none on profile documents, so v0.7.1 profiles and metrics validate against it. Current profile output always emits all four; metrics output carries only `coverage_retired_slots`. The reverse is unchanged: the v0.7.1 schema rejects 0.7.2 profiles.",
+            "- The machine profile schema leaves the four v0.7.2-new evidence fields (`pid_descendant_gaps_admitted`, `member_stop_attached`, `member_stop_unattached`, `coverage_retired_slots`) optional, with `dependentRequired` binding them all-or-none on profile documents, so v0.7.1 profiles and metrics validate against it. Current profile output always emits all four; metrics output now shares eight gap/learned counts with the profile lane (`pid_descendant_gaps`, `pid_descendant_gaps_admitted`, `member_stop_attached`, `member_stop_unattached`, `multi_rebuild_gaps`, `learned_staged_files`, `learned_event_loss`, `learned_cap_skipped`). The reverse breaks both lanes: the v0.7.1 schema rejects 0.7.2 profiles and metrics (its closed evidence object rejects the four newer fields, and its metrics `not` branch fires on the newly shared keys).",
         ],
-        evidence: "47853f9b0 + eeac96b81: optional, all-or-none on profile; metrics carries only coverage_retired_slots",
+        evidence: "47853f9b0 + eeac96b81: optional, all-or-none on profile; metrics shares eight gap/learned counts",
     },
     // CHANGELOG.md:149-160 [bullet]
     KeyopsUnitRow {
@@ -11137,6 +11137,21 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
             "- JSON-consumer note: in profile and metrics documents, three `skipped[].reason` values changed names (`process exited mid-flight`, `scan budget exhausted` and `no unique attached loader context`, all formerly `discovery unavailable` at their sites). The same vocabulary adds ten new values: `capture discovery work ceiling reached; the interval's remaining work was deferred to the next interval`, `table learning reached its 32-module per-capture cap; further provider tables were not learned`, `a learned provider's tables lost their pinned identity; its calls were not observed`, `a learned loader note never joined a planned row; its file is listed unattached`, `a learned note key names more than one live file; the note is listed without file details`, `no live pin remains for a learned note key; the note is listed without file details`, `counting probes were retired mid-capture; calls in the retire window were not observed`, `the pause arm failed before the first epoch; the owned child ran without pause protection`, `the release after a failed pause arm could not be proven; the owned child may have waited stopped` and `the run first-map stop was unavailable; descendants ran without first-map protection`. `unobserved_windows` gains the `coverage_retired` reason. Consumers that match reason strings or pin the v0.7.1 reason vocabulary must update; `discovery unavailable` itself stays for other sites. Pin the 0.7.2 schema files; do not extend the v0.7.1 enum by hand.",
         ],
         evidence: "151320dfc renames + 13-string profile/metrics reason enum (set-diffed v0.7.1..c12)",
+    },
+    // CHANGELOG.md:273-280 [bullet]
+    KeyopsUnitRow {
+        id: "cl-changed#u29",
+        class: "F",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Changed",
+        end: Some("### Fixed"),
+        shape_is_table: false,
+        index: 29,
+        parts: &[
+            "- Metrics captures now disclose short-lived-process loss instead of reading silently complete: `metrics --system` and `metrics --cgroup` read `PARTIAL` with the `pid_descendant_gaps` cause when any short-lived process is missed, and file the one `metrics short-lived scope` gap row when any gap went never-observed (all-admitted captures file no row: every mapper was scanned). Profile, trace and owned-run captures never file it (they learn with their own rows).",
+        ],
+        evidence: "metrics short-lived disclosure: PARTIAL cause plus scope row",
     },
     // CHANGELOG.md:249-249 [head]
     KeyopsUnitRow {
@@ -13822,9 +13837,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 8,
         parts: &[
-            "- Observed-profile v3 keeps its four new evidence fields (`pid_descendant_gaps_admitted`, `member_stop_attached`, `member_stop_unattached`, `coverage_retired_slots`) optional, with `dependentRequired` binding them all-or-none on profile documents, so saved v0.7.1 profiles and metrics validate against the 0.7.2 schema file. Current profile output always emits all four; metrics output carries only `coverage_retired_slots`. Validate 0.7.2 files with the 0.7.2 schema files.",
+            "- Observed-profile v3 keeps its four new evidence fields (`pid_descendant_gaps_admitted`, `member_stop_attached`, `member_stop_unattached`, `coverage_retired_slots`) optional, with `dependentRequired` binding them all-or-none on profile documents, so saved v0.7.1 profiles and metrics validate against the 0.7.2 schema file. Current profile output always emits all four; metrics output now shares eight gap/learned counts with the profile lane (`pid_descendant_gaps`, `pid_descendant_gaps_admitted`, `member_stop_attached`, `member_stop_unattached`, `multi_rebuild_gaps`, `learned_staged_files`, `learned_event_loss`, `learned_cap_skipped`). Validate 0.7.2 files with the 0.7.2 schema files.",
         ],
-        evidence: "47853f9b0 + eeac96b81: optional, all-or-none on profile; metrics carries only coverage_retired_slots",
+        evidence: "47853f9b0 + eeac96b81: optional, all-or-none on profile; metrics shares eight gap/learned counts",
     },
     // docs/releases/v0.7.2.md:95-95 [bullet]
     KeyopsUnitRow {

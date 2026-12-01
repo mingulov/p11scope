@@ -2064,6 +2064,15 @@ fn canary_literals(source: &str) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
+/// Whether the self-test output proves one sentinel family was
+/// exercised: the `scanner sentinel OK: {family}` line must match
+/// whole, since `INTERFACE` prefixes `INTERFACEALIAS` and a
+/// substring check would credit the former for the latter's line.
+fn scanner_sentinel_line_present(output: &str, family: &str) -> bool {
+    let want = format!("scanner sentinel OK: {family}");
+    output.lines().any(|line| line == want)
+}
+
 /// Pids of live processes whose argv contains `marker`.
 fn live_with_marker(marker: &str) -> Vec<u32> {
     let mut found = Vec::new();
@@ -9823,7 +9832,7 @@ aggregate-only-metrics default metrics"
     for sentinel in sentinels {
         let family = sentinel.split('_').nth(1).expect("canary family");
         assert!(
-            lanes.contains(&format!("scanner sentinel OK: {family}")),
+            scanner_sentinel_line_present(&lanes, family),
             "scanner self-test omitted fixture sentinel family {family}"
         );
     }
@@ -9874,6 +9883,19 @@ aggregate-only-metrics default metrics"
     let inspector = run_ok("python3", &["scripts/check-bpf-map-defs.py", "--self-test"]);
     assert!(inspector.contains("policy inventory self-test: OK"));
     assert!(inspector.contains("malformed map definitions rejected: OK"));
+}
+
+/// The sentinel-family match is whole-line: an `INTERFACEALIAS` line
+/// proves `INTERFACEALIAS` only, never its `INTERFACE` prefix.
+#[test]
+fn scanner_sentinel_match_is_whole_line() {
+    let output = "noise\nscanner sentinel OK: INTERFACEALIAS\ntrailing";
+    assert!(!scanner_sentinel_line_present(output, "INTERFACE"));
+    assert!(scanner_sentinel_line_present(output, "INTERFACEALIAS"));
+    assert!(!scanner_sentinel_line_present(output, "FACE"));
+    let both = "scanner sentinel OK: INTERFACE\nscanner sentinel OK: INTERFACEALIAS\n";
+    assert!(scanner_sentinel_line_present(both, "INTERFACE"));
+    assert!(scanner_sentinel_line_present(both, "INTERFACEALIAS"));
 }
 
 /// The usage text is the contract for the manifest-free CLI, and the binary must

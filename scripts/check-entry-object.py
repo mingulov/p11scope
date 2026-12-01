@@ -4546,7 +4546,7 @@ _CALLEE_RETURN_TAINT = {
     "_RINv_13p11scope_ebpf19walk_template_typesKb1_EB2_": False,
     "_RNv_13p11scope_ebpf10scope_auth": False,
     "p11_alias_capacity": False,
-    "p11_stable_cell": True,
+    "p11_stable_cell": False,
     "p11_owner_lease": False,
     "p11_owner_refund": False,
     "_RINv_20p11scope_ebpf_common14object_capture25classify_derive_mechanismNt_13p11scope_ebpf9BpfReaderEB1n_": False,
@@ -4568,7 +4568,7 @@ _CALLEE_RETURN_TAINT = {
     "_RINv_20p11scope_ebpf_common14object_capture17classify_get_slotQNt_13p11scope_ebpf9BpfReaderQNCNvB1g_26object_emit_get_attributes0EB1g_": False,
     "_RNv_13p11scope_ebpf26object_emit_get_attributes": False,
     "p11_owner_start_aggregate": False,
-    "p11_request_cell": True,
+    "p11_request_cell": False,
     "p11_owner_start_get": False,
     "p11_instance_return": False,
     "p11_link_current_identity": False,
@@ -4612,7 +4612,7 @@ _CALLEE_RETURN_OWNER = {
     "_RINv_13p11scope_ebpf19walk_template_typesKb1_EB2_": False,
     "_RNv_13p11scope_ebpf10scope_auth": False,
     "p11_alias_capacity": False,
-    "p11_stable_cell": True,
+    "p11_stable_cell": False,
     "p11_owner_lease": False,
     "p11_owner_refund": False,
     "_RINv_20p11scope_ebpf_common14object_capture25classify_derive_mechanismNt_13p11scope_ebpf9BpfReaderEB1n_": False,
@@ -4631,10 +4631,10 @@ _CALLEE_RETURN_OWNER = {
     "_RNv_13p11scope_ebpf17object_fill_entry": False,
     "_RNv_13p11scope_ebpf19object_entry_derive": False,
     "_RNv_13p11scope_ebpf20object_entry_results": False,
-    "_RINv_20p11scope_ebpf_common14object_capture17classify_get_slotQNt_13p11scope_ebpf9BpfReaderQNCNvB1g_26object_emit_get_attributes0EB1g_": True,
-    "_RNv_13p11scope_ebpf26object_emit_get_attributes": True,
+    "_RINv_20p11scope_ebpf_common14object_capture17classify_get_slotQNt_13p11scope_ebpf9BpfReaderQNCNvB1g_26object_emit_get_attributes0EB1g_": False,
+    "_RNv_13p11scope_ebpf26object_emit_get_attributes": False,
     "p11_owner_start_aggregate": False,
-    "p11_request_cell": True,
+    "p11_request_cell": False,
     "p11_owner_start_get": True,
     "p11_instance_return": False,
     "p11_link_current_identity": False,
@@ -4993,9 +4993,12 @@ def _may_hold(consumer, facts, ref, pc, is_target, _seen=None, _returns=None,
     def slot_content(slot, loadpc):
         """Whether the slot value read at loadpc may hold a target.
 
-        Only writes that may reach the load are considered (kills
-        ignored: still an over-approximation); anything else cannot
-        affect the loaded value.
+        Only writes that may reach the load are considered (call
+        and overlapping kills ignored: still an
+        over-approximation); anything else cannot affect the
+        loaded value. Same-slot stores contribute only when
+        last-live (reaching definitions: a store overwritten on
+        every path before the load never flows here).
         """
         key = ("slot", tag, slot, loadpc)
         if key in seen:
@@ -5004,12 +5007,22 @@ def _may_hold(consumer, facts, ref, pc, is_target, _seen=None, _returns=None,
             return True
         seen["__budget__"] -= 1
         seen[key] = True
+        exact = set()
+        for q, text in consumer.insns:
+            store = STORE.fullmatch(text or "")
+            if store and store[2] == "10" and store[1] == "64" \
+                    and int(store[4], 16) * (1 if store[3] == "+" else -1) == slot \
+                    and loadpc in _creach(consumer, [q]):
+                exact.add(q)
         for q, text in consumer.insns:
             store = STORE.fullmatch(text or "")
             if store and store[2] == "10":
                 width, off = int(store[1]) // 8, \
                     int(store[4], 16) * (1 if store[3] == "+" else -1)
-                if off == slot and width == 8 and loadpc in _creach(consumer, [q]):
+                if off == slot and width == 8 and q in exact:
+                    succs = [s for s in consumer.graph.get(q, []) if s != q]
+                    if loadpc not in _creach(consumer, succs, blocked=exact - {q}):
+                        continue
                     src = re.fullmatch(r"([rw])(\d+)", store[5] or "")
                     if src and visit("r" + src[2], q):
                         return True

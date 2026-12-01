@@ -5695,12 +5695,6 @@
     {
       "id": "observed-profile-v3.schema.json::/properties/evidence::require:pid_descendant_gaps",
       "killers": [
-        "metrics-k0-latency.json",
-        "metrics-k0-refused.json",
-        "metrics-legacy.json",
-        "metrics-none.json",
-        "metrics-some.json",
-        "metrics-stale.json",
         "tests/fixtures/upgrade/v071-observed-metrics.json"
       ],
       "op": "require:pid_descendant_gaps",
@@ -5711,12 +5705,6 @@
     {
       "id": "observed-profile-v3.schema.json::/properties/evidence::require:multi_rebuild_gaps",
       "killers": [
-        "metrics-k0-latency.json",
-        "metrics-k0-refused.json",
-        "metrics-legacy.json",
-        "metrics-none.json",
-        "metrics-some.json",
-        "metrics-stale.json",
         "tests/fixtures/upgrade/v071-observed-metrics.json"
       ],
       "op": "require:multi_rebuild_gaps",
@@ -5727,12 +5715,6 @@
     {
       "id": "observed-profile-v3.schema.json::/properties/evidence::require:pid_descendant_gaps_admitted",
       "killers": [
-        "metrics-k0-latency.json",
-        "metrics-k0-refused.json",
-        "metrics-legacy.json",
-        "metrics-none.json",
-        "metrics-some.json",
-        "metrics-stale.json",
         "tests/fixtures/upgrade/v071-observed-metrics.json",
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json"
@@ -5745,12 +5727,6 @@
     {
       "id": "observed-profile-v3.schema.json::/properties/evidence::require:member_stop_attached",
       "killers": [
-        "metrics-k0-latency.json",
-        "metrics-k0-refused.json",
-        "metrics-legacy.json",
-        "metrics-none.json",
-        "metrics-some.json",
-        "metrics-stale.json",
         "tests/fixtures/upgrade/v071-observed-metrics.json",
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json"
@@ -5763,12 +5739,6 @@
     {
       "id": "observed-profile-v3.schema.json::/properties/evidence::require:member_stop_unattached",
       "killers": [
-        "metrics-k0-latency.json",
-        "metrics-k0-refused.json",
-        "metrics-legacy.json",
-        "metrics-none.json",
-        "metrics-some.json",
-        "metrics-stale.json",
         "tests/fixtures/upgrade/v071-observed-metrics.json",
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json"
@@ -5781,12 +5751,6 @@
     {
       "id": "observed-profile-v3.schema.json::/properties/evidence::require:learned_staged_files",
       "killers": [
-        "metrics-k0-latency.json",
-        "metrics-k0-refused.json",
-        "metrics-legacy.json",
-        "metrics-none.json",
-        "metrics-some.json",
-        "metrics-stale.json",
         "tests/fixtures/upgrade/v071-observed-metrics.json"
       ],
       "op": "require:learned_staged_files",
@@ -5797,12 +5761,6 @@
     {
       "id": "observed-profile-v3.schema.json::/properties/evidence::require:learned_event_loss",
       "killers": [
-        "metrics-k0-latency.json",
-        "metrics-k0-refused.json",
-        "metrics-legacy.json",
-        "metrics-none.json",
-        "metrics-some.json",
-        "metrics-stale.json",
         "tests/fixtures/upgrade/v071-observed-metrics.json"
       ],
       "op": "require:learned_event_loss",
@@ -5813,12 +5771,6 @@
     {
       "id": "observed-profile-v3.schema.json::/properties/evidence::require:learned_cap_skipped",
       "killers": [
-        "metrics-k0-latency.json",
-        "metrics-k0-refused.json",
-        "metrics-legacy.json",
-        "metrics-none.json",
-        "metrics-some.json",
-        "metrics-stale.json",
         "tests/fixtures/upgrade/v071-observed-metrics.json"
       ],
       "op": "require:learned_cap_skipped",

@@ -16,7 +16,7 @@
         "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
       }
     ],
-    "privacy_mode": "allowlisted",
+    "privacy_mode": "aggregate-only",
     "ring_bytes": 33554432,
     "scope": "pid",
     "start": "t0"

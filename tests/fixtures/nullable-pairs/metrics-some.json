@@ -20,7 +20,7 @@
         "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
       }
     ],
-    "privacy_mode": "allowlisted",
+    "privacy_mode": "aggregate-only",
     "ring_bytes": 33554432,
     "scope": "pid",
     "start": "t0"
@@ -339,23 +339,99 @@
       "terminal_drain_truncated": false
     },
     "selected_detail": {
-      "events": [
-        {
-          "caller": 3,
-          "event": "reserved",
-          "provider": 5,
-          "request": 1,
-          "seq": 1
-        },
-        {
-          "caller": 3,
-          "event": "closed",
-          "note": "delivered",
-          "provider": 5,
-          "request": 1,
-          "seq": 2
-        }
-      ]
+      "aggregate": {
+        "mode": "timestamps",
+        "mode_mixed": false,
+        "rows": [
+          {
+            "entered": 10,
+            "errors": 0,
+            "file_offset": 128,
+            "max_ns": 10,
+            "object": 0,
+            "returned": 10,
+            "rv_counts": {
+              "0": 10
+            },
+            "slot": 0,
+            "total_ns": 100
+          },
+          {
+            "entered": 10,
+            "errors": 0,
+            "file_offset": 144,
+            "max_ns": 10,
+            "object": 0,
+            "returned": 10,
+            "rv_counts": {
+              "0": 10
+            },
+            "slot": 1,
+            "total_ns": 100
+          },
+          {
+            "entered": 15,
+            "errors": 1,
+            "file_offset": 160,
+            "max_ns": 10,
+            "object": 0,
+            "returned": 12,
+            "rv_counts": {
+              "0": 12
+            },
+            "slot": 2,
+            "total_ns": 120
+          },
+          {
+            "entered": 10,
+            "errors": 0,
+            "file_offset": 176,
+            "max_ns": 10,
+            "object": 0,
+            "returned": 10,
+            "rv_counts": {
+              "0": 10
+            },
+            "slot": 3,
+            "total_ns": 100
+          }
+        ],
+        "scope": "broad",
+        "seq_after": 2,
+        "seq_before": 1,
+        "unit": "calls"
+      },
+      "detail": {
+        "detail_generation": 7,
+        "mode": "timestamps",
+        "mode_mixed": false,
+        "rows": [
+          {
+            "entered": 15,
+            "errors": 1,
+            "file_offset": 160,
+            "max_ns": 10,
+            "object": 0,
+            "returned": 12,
+            "rv_counts": {
+              "0": 12
+            },
+            "slot": 2,
+            "total_ns": 120
+          }
+        ],
+        "scope": "detail",
+        "unit": "calls"
+      },
+      "events": [],
+      "selection": {
+        "endpoint": "C_Toggle0002",
+        "file_offset": 160,
+        "names": [
+          "C_Toggle0002"
+        ],
+        "slot": 2
+      }
     },
     "semantic_capture_failures": 0,
     "semantic_history_drops": 0,

@@ -56,11 +56,12 @@ SCHEMA_COVERAGE = {
     "observed-profile-v3.schema.json": ("pairs", [
         "profile-none.json",
         "profile-some.json",
-        "profile-stale.json",
         "profile-legacy.json",
         "metrics-none.json",
         "metrics-some.json",
         "metrics-stale.json",
+        "metrics-k0-latency.json",
+        "metrics-k0-refused.json",
         "metrics-legacy.json",
     ]),
     "inventory-v1-object-observations.schema.json": ("sections", [1]),
@@ -123,16 +124,31 @@ def oo_pair_names(version):
     return [f"oo-v{version}-none.json", f"oo-v{version}-some.json"]
 
 
-# Envelope subsections the snapshot/ledger path emits (see
-# evidence_envelope + with_counter_snapshot/with_legacy_snapshot/
-# with_selected_detail): each must appear in at least one profile
-# and one metrics fixture, or schema regressions inside it stay
-# green. Fault-specific evidence keys outside this path are covered
-# by the mutation sweep's required-add mutations instead.
-ENVELOPE_SUBSECTIONS = [
+# Lane truth (CLI/policy/run): counter and selected-detail captures
+# serialize as the metrics lane with aggregate-only privacy; the
+# profile lane carries legacy reads only, never a counter snapshot
+# or a ledger. Profile rows are always latency-mode (legacy reads).
+PROFILE_EVENT_PRIVACY = ("allowlisted", "unsafe-unvalidated-metadata")
+
+# Envelope subsections with the real producer route that emits them
+# and the lane whose fixtures must exercise them: metrics counter
+# snapshots (fresh/stale per mode), legacy snapshots (failed reads
+# with gaps), and K0 ledgers (selection on every attempt,
+# aggregate/detail on a clean close). Subsections no current
+# producer emits (lineage, populated event rows) are schema
+# questions, never faked fixtures.
+METRICS_SUBSECTIONS = [
     "counter_collection",
     "legacy_collection",
     "selected_detail",
+]
+PROFILE_SUBSECTIONS = [
+    "legacy_collection",
+]
+SELECTED_DETAIL_SUBSECTIONS = [
+    "selection",
+    "aggregate",
+    "detail",
 ]
 
 
@@ -260,23 +276,86 @@ class NullablePairsTests(unittest.TestCase):
                                 section))
                     self.assertEqual(errors, [])
 
-    def test_envelope_subsections_are_exercised(self):
-        # Guard: every envelope subsection appears in at least one
-        # profile and one metrics fixture. A subsection the fixtures
-        # never carry is a subsection whose schema regressions stay
-        # green.
+    def lane_documents(self):
         lanes = {"profile": [], "metrics": []}
         for name in SCHEMA_COVERAGE["observed-profile-v3.schema.json"][1]:
             lane = "profile" if name.startswith("profile-") else "metrics"
             document = json.loads((FIXTURES / name).read_text())
-            lanes[lane].append(
-                set(document.get("evidence", {}).keys()))
-        for lane, key_sets in lanes.items():
-            for subsection in ENVELOPE_SUBSECTIONS:
+            lanes[lane].append((name, document))
+        return lanes
+
+    def test_envelope_subsections_are_exercised(self):
+        # Guard: every subsection a real producer emits appears in
+        # the fixtures of the lane that emits it. A subsection the
+        # fixtures never carry is a subsection whose schema
+        # regressions stay green.
+        lanes = self.lane_documents()
+        wanted = {"profile": PROFILE_SUBSECTIONS,
+                  "metrics": METRICS_SUBSECTIONS}
+        for lane, docs in lanes.items():
+            key_sets = [set(document.get("evidence", {}).keys())
+                        for _, document in docs]
+            for subsection in wanted[lane]:
                 with self.subTest(lane=lane, subsection=subsection):
                     self.assertTrue(
                         any(subsection in keys for keys in key_sets),
                         f"{subsection} never exercised in {lane} fixtures")
+        details = [document["evidence"]["selected_detail"]
+                   for _, document in lanes["metrics"]
+                   if "selected_detail" in document.get("evidence", {})]
+        self.assertGreater(len(details), 0)
+        for subsection in SELECTED_DETAIL_SUBSECTIONS:
+            with self.subTest(subsection=subsection):
+                self.assertTrue(
+                    any(subsection in section for section in details),
+                    f"selected_detail.{subsection} never exercised")
+
+    def test_profile_lane_carries_no_counter_state(self):
+        # Producer-shape witness: the profile lane never carries a
+        # counter snapshot or a ledger, renders event privacy, and
+        # its rows are latency-mode legacy reads (latency objects).
+        for name, document in self.lane_documents()["profile"]:
+            with self.subTest(fixture=name):
+                evidence = document.get("evidence", {})
+                self.assertNotIn("counter_collection", evidence)
+                self.assertNotIn("selected_detail", evidence)
+                self.assertIn(
+                    document["capture"]["privacy_mode"],
+                    PROFILE_EVENT_PRIVACY)
+                for row in document.get("functions", []):
+                    self.assertIsInstance(
+                        row.get("latency_ns"), dict,
+                        "profile rows render latency objects")
+
+    def test_metrics_lane_is_aggregate_only(self):
+        # Producer-shape witness: the metrics lane only exists under
+        # aggregate policies, so every metrics fixture renders
+        # aggregate-only privacy; a passed ledger always records its
+        # selection attempt; legacy and counter data never mix.
+        for name, document in self.lane_documents()["metrics"]:
+            with self.subTest(fixture=name):
+                self.assertEqual(
+                    document["capture"]["privacy_mode"], "aggregate-only")
+                evidence = document.get("evidence", {})
+                if "selected_detail" in evidence:
+                    self.assertIn(
+                        "selection", evidence["selected_detail"],
+                        "a passed ledger records its selection attempt")
+                if "legacy_collection" in evidence:
+                    self.assertNotIn("counter_collection", evidence)
+
+    def test_selected_detail_matches_k0_production_shape(self):
+        # Production K0 records no window events and joins no
+        # lineage; populated event rows and lineage are staged-only
+        # shapes and must never appear as producer evidence.
+        for name, document in self.lane_documents()["metrics"]:
+            evidence = document.get("evidence", {})
+            if "selected_detail" not in evidence:
+                continue
+            with self.subTest(fixture=name):
+                section = evidence["selected_detail"]
+                self.assertNotIn("lineage", section)
+                self.assertEqual(section.get("events"), [])
 
 
 if __name__ == "__main__":

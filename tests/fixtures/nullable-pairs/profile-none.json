@@ -402,7 +402,14 @@
       "errors": 0,
       "forwarding_layer": false,
       "in_flight": 0,
-      "latency_ns": null,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
       "module": null,
       "module_ambiguous": false,
       "module_unresolved": false,
@@ -424,7 +431,14 @@
       "errors": 0,
       "forwarding_layer": false,
       "in_flight": 0,
-      "latency_ns": null,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
       "module": null,
       "module_ambiguous": false,
       "module_unresolved": false,

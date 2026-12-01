@@ -1017,10 +1017,13 @@ const SCALE_LEDGER_SLEEP_US: u64 = 5_000;
 const SCALE_LEDGER_DELAY_MS: u64 = 2_000;
 /// Applied passes the cell waits for past the mapping before it
 /// stops the observer: one for the snapshot race plus pipeline lag
-/// (the binding is guaranteed applied), two more for the join
-/// margin (calls observed, routed, and edged). The verdict never
-/// depends on how long passes take, only that they apply.
-const SCALE_APPLIED_PASSES_AFTER_MAPPING: u64 = 4;
+/// (the binding is guaranteed applied), one more for the join
+/// (calls observed, routed, and edged). The verdict never depends
+/// on how long passes take, only that they apply. Shorter runs
+/// also keep joint-stop settle comfortably inside its bound under
+/// parallel load; the early-stop twin (1) proves the wait is
+/// load-bearing.
+const SCALE_APPLIED_PASSES_AFTER_MAPPING: u64 = 3;
 /// Nominal slow pass for the ledger-window guard: paced work must
 /// cover the waited passes at this duration each.
 const SCALE_NOMINAL_PASS_SECS: u64 = 30;

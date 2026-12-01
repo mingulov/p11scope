@@ -15621,6 +15621,72 @@ mod tests {
         assert_eq!(totals["stream"]["evicted_bytes"], 0);
         assert_eq!(totals["stdout_lost"]["lines"], 0);
         assert_eq!(totals["stdout_lost"]["bytes"], 0);
+        assert_eq!(
+            totals["pending_aggregates"],
+            presentation.pending_aggregate_loss
+        );
+    }
+
+    #[test]
+    fn event_payloads_carry_pending_aggregates_until_the_final_flush() {
+        // The event markers read the same pending-aggregate loss as
+        // the text coverage line: nonzero mid-run while settled
+        // aggregates await disclosure, zero after the final flush
+        // discloses them. Without this a mid-run `totals` reads
+        // gaps:0 while text says partial.
+        let mut coordinator = coordinator();
+        stage_two_pending_aggregates(&mut coordinator);
+        coordinator.commit_batch(false).unwrap();
+        let presentation = Presentation::capture(&coordinator, "system", 1, 2, 1);
+        assert_eq!(
+            presentation.pending_aggregate_loss, 2,
+            "both aggregates stage pending"
+        );
+        let report = PassReport {
+            pass: 0,
+            scanned: 0,
+            maps_matched: 0,
+            native_callers: 0,
+            scan_callers: 0,
+            engine_changed: false,
+            pending_refresh: Vec::new(),
+            events: Vec::new(),
+            timings: crate::timing::StageTimings::new(),
+        };
+        let dir = private_tempdir();
+        let path = dir.path().join("events.jsonl");
+        let writer = EventWriter::create(&path, 1 << 20, 5).unwrap();
+        let deferred = DeferredCounts::default();
+        let marker = crate::inventory_events::pass_payload(
+            &report,
+            &presentation,
+            &presentation.object_observations,
+            0,
+            0,
+        );
+        assert_eq!(marker["pending_aggregates"], 2);
+        let totals = crate::inventory_events::totals_payload(0, &presentation, &deferred, &writer);
+        assert_eq!(totals["pending_aggregates"], 2);
+        assert!(
+            coordinator.registry_mut().stage_settled_aggregates(),
+            "the final flush stages the disclosure"
+        );
+        coordinator.commit_batch(false).unwrap();
+        let settled = Presentation::capture(&coordinator, "system", 1, 2, 2);
+        assert_eq!(
+            settled.pending_aggregate_loss, 0,
+            "settle drains every accumulator"
+        );
+        let marker = crate::inventory_events::pass_payload(
+            &report,
+            &settled,
+            &settled.object_observations,
+            0,
+            0,
+        );
+        assert_eq!(marker["pending_aggregates"], 0);
+        let totals = crate::inventory_events::totals_payload(0, &settled, &deferred, &writer);
+        assert_eq!(totals["pending_aggregates"], 0);
     }
 
     #[test]

@@ -663,6 +663,9 @@ class MatrixContract(unittest.TestCase):
         # see (the declaration itself is read, never walked).
         "scripts/qualify-public-cli.sh": {"scripts/ci/result_row.py"},
         "scripts/qualify-release-matrix.sh": {"scripts/ci/result_row.py"},
+        # The e16 fixtures include their shared protocol header, which
+        # the suffix-limited scan cannot see (LITERAL stops at .c).
+        "scripts/qualify-e16-surfaces.py": {"tests/fixtures/e16/e16_protocol.h"},
     }
 
     @classmethod
@@ -697,6 +700,7 @@ class MatrixContract(unittest.TestCase):
                     missing.setdefault(owner, []).append(name)
         self.assertEqual(missing, {})
         self.assertEqual(used, set(self.OUTSIDE_STAGE), "stale outside-stage rows")
+        self.assertLessEqual(set(self.PROSE), set(self.OUTSIDE_STAGE), "prose without an outside-stage row")
         for runner in self.RUNNER_REFERENCES:
             self.assertIn(runner, staged)
         counter = (ROOT / "scripts/ci/build-counter-fixtures.sh").read_text()
@@ -747,6 +751,17 @@ class MatrixContract(unittest.TestCase):
                     capture_output=True, text=True, check=False)
                 self.assertEqual(present.returncode, 0, present.stderr)
                 self.assertNotIn("_canary_emit", present.stderr)
+
+    def test_qualify_e16_bound_sources_are_declared(self):
+        # The strict copy must carry every input qualify-e16 binds, as
+        # the checker itself declares them: a newly bound fixture must
+        # fail here until the declaration covers it. The protocol
+        # header is pinned explicitly: the suffix scan cannot see it.
+        checker = runpy.run_path(str(ROOT / "scripts/qualify-e16-surfaces.py"))
+        bound = set(checker["BOUND_SOURCES"])
+        self.assertIn("tests/fixtures/e16/e16_protocol.h", bound)
+        declared = set(INPUTS["required"]("scripts/qualify-release-matrix.sh", "self-test"))
+        self.assertLessEqual(bound, declared)
 
     def test_every_staged_checker_list_carries_emit_helper(self):
         # Each staging list that carries a checker must also carry the

@@ -15237,9 +15237,17 @@ pub(crate) fn evidence_for(
     // names the mode gap when the capture actually lost
     // short-lived processes; profile and trace learn (with their
     // own rows) and owned runs learn from their own tree, so
-    // neither owes this row. Filed before the verdict so the
+    // neither owes this row. Mid-run admissions scanned their
+    // mappers and attached their providers through the scan, so
+    // the row files only for the never-observed remainder (gaps
+    // past admitted): an all-admitted capture still reads PARTIAL
+    // through the gap cause (pre-admission life is unobserved)
+    // but files no scope row. Filed before the verdict so the
     // `skipped` cause carries it like every other named gap.
-    if !include_selection && pid_descendant_gaps > 0 && !engine.is_owned_run() {
+    if !include_selection
+        && pid_descendant_gaps > pid_descendant_gaps_admitted
+        && !engine.is_owned_run()
+    {
         ev.skipped.push(render::capture_skipped_out(
             &crate::discovery::scan::Skipped {
                 subject: render::METRICS_SHORT_LIVED_SUBJECT.into(),
@@ -34689,6 +34697,30 @@ int main(int argc, char **argv) {
         let profile = build(&gapped, true);
         assert_eq!(profile.pid_descendant_gaps, 3);
         assert!(rows(&profile, subject).is_empty(), "{:?}", profile.skipped);
+
+        // Twin: every gap admitted (and scanned) mid-run files no
+        // scope row — no short-lived mapper went unobserved — while
+        // the verdict still reads PARTIAL through the gap cause
+        // (pre-admission life is unobserved).
+        let all_admitted = crate::discovery::engine::tests::metrics_scope_all_admitted_engine();
+        let admitted_metrics = build(&all_admitted, false);
+        assert_eq!(admitted_metrics.pid_descendant_gaps, 2);
+        assert_eq!(admitted_metrics.pid_descendant_gaps_admitted, 2);
+        assert!(
+            rows(&admitted_metrics, subject).is_empty(),
+            "{:?}",
+            admitted_metrics.skipped
+        );
+        assert_eq!(admitted_metrics.completeness, "PARTIAL");
+        assert!(
+            admitted_metrics
+                .gap_classes
+                .observation
+                .causes
+                .contains(&"pid_descendant_gaps"),
+            "{:?}",
+            admitted_metrics.gap_classes.observation.causes
+        );
     }
 
     #[test]

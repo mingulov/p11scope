@@ -21317,6 +21317,18 @@ pub(crate) fn metrics_scope_gap_engines() -> (Engine, Engine, Engine) {
     (gapped, owned, quiet)
 }
 
+/// The all-admitted twin: two descendant gaps, both admitted (and
+/// scanned) mid-run. No short-lived mapper went unobserved, so the
+/// metrics scope row owes nothing, while the verdict still gates on
+/// the gaps (pre-admission life is unobserved).
+pub(crate) fn metrics_scope_all_admitted_engine() -> Engine {
+    let mut admitted = Engine::empty();
+    admitted.scope = Scope::System;
+    admitted.pid_descendant_gaps = 2;
+    admitted.pid_descendant_gaps_admitted = 2;
+    admitted
+}
+
 pub(crate) fn selection_output_engines() -> (Engine, Engine) {
     let (_fixture, mut clean, _session, binding) = attached_selection_route();
     clean

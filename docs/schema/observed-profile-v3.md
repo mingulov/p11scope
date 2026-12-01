@@ -329,11 +329,11 @@ capture, and a consumer must dispatch on the top-level `lane` field
   profile-only selection fields are absent. Its verdict is blind to
   selection state by construction but gates on descendant gaps like
   the profile lane: a metrics capture that loses short-lived
-  processes reads `PARTIAL` with the `pid_descendant_gaps` cause and
-  the `metrics short-lived scope` gap row (metrics-lane only, never
-  filed on profile/trace or owned runs, which learn with their own
-  rows). A metrics capture that loses nothing stays
-  `COMPLETE`-eligible.
+  processes reads `PARTIAL` with the `pid_descendant_gaps` cause,
+  plus the `metrics short-lived scope` gap row when any gap went
+  never-observed (metrics-lane only, never filed on profile/trace
+  or owned runs, which learn with their own rows). A metrics
+  capture that loses nothing stays `COMPLETE`-eligible.
 
 Both current v3 lanes include `attach_backend`: the existing Session's
 `selection`, `fallback`, and `scope_filter` metadata. This disclosure does not
@@ -1394,13 +1394,16 @@ metrics lane only. Each record is
   metrics mode (no file learning)`: the metrics capture lost
   short-lived processes, and metrics never arms file learning, so
   providers mapped only by those processes were never attached. Filed
-  once per capture, only when `evidence.pid_descendant_gaps` is
-  nonzero; a metrics capture that scanned every short-lived mapper
-  attached its providers through the scan and files no row. Profile,
-  trace, and owned-run captures never file it (they learn with their
-  own rows). The gap count rides in `evidence.pid_descendant_gaps`,
-  and the row forces `PARTIAL` through the `skipped` observation
-  cause beside the gap cause itself.
+  once per capture, only when `evidence.pid_descendant_gaps` exceeds
+  `evidence.pid_descendant_gaps_admitted` (a nonzero never-observed
+  remainder); a metrics capture that scanned every short-lived
+  mapper attached its providers through the scan and files no row,
+  while still reading `PARTIAL` through the gap cause itself.
+  Profile, trace, and owned-run captures never file it (they learn
+  with their own rows). The gap count rides in
+  `evidence.pid_descendant_gaps`, and the row forces `PARTIAL`
+  through the `skipped` observation cause beside the gap cause
+  itself.
 
 Counting-coverage retirements file under their own subject. Each record
 is `{name: "counting coverage", reason}` with `reason` exactly:

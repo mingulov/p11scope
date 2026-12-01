@@ -1950,6 +1950,14 @@ main() {
     fi
     outdir=$(CDPATH='' cd "$outdir" && pwd) || exit 1
     rm -rf "$resolve_records"
+    # The fresh-outdir judge secures OUTDIR 0700. Owned children run as
+    # the sudo invoker and must traverse OUTDIR to reach their handed-over
+    # dirs (target-tmp, cell TMPDIRs); a root-only OUTDIR denies them and
+    # breaks every dropped-child cell. Hand the leaf to the invoker (root
+    # still writes through); without sudo there is no invoker to hand to.
+    if [ -n "${SUDO_UID:-}" ]; then
+        chown "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$outdir" || exit 1
+    fi
 
     # Fail fast when the curation no longer covers the binary exactly.
     # A FULL-512 run verifies the FULL-512 curation and never selects a

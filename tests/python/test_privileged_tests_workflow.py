@@ -3176,6 +3176,50 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
                 sentinel.read_text(encoding="utf-8").splitlines(),
             )
 
+    def test_run_hands_the_outdir_leaf_to_the_invoking_user(self):
+        # OUTDIR is secured 0700 by the fresh-outdir judge; owned
+        # children run as the sudo invoker and must traverse OUTDIR to
+        # reach target-tmp and cell TMPDIRs. The runner hands the leaf
+        # over before any cell runs: a root-only OUTDIR denies every
+        # dropped-child cell (counter marker and staged fixtures land
+        # Permission denied; pause tokens read unreadable and
+        # C_Initialize fails GENERAL_ERROR).
+        selector = "metrics::counter_reader::tests::counter_cli_run_counts_with_owned_child_lp64"
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            root, script, fakebin = privileged_runner_mirror(temp, self.source)
+            libtest = temp / "libtest-fake"
+            write_fake_privileged_libtest(libtest, self.source)
+            sentinel = temp / "chown-args"
+            fake = fakebin / "chown"
+            fake.write_text(
+                "#!/bin/sh\n"
+                f"printf '%s\\n' \"$@\" >>{shlex.quote(str(sentinel))}\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake.chmod(0o755)
+            outdir = temp / "runner-out"
+            env = dict(os.environ)
+            env.update({
+                "PATH": str(fakebin) + os.pathsep + env.get("PATH", ""),
+                "FAKE_LIBTEST_MODE": "pass",
+                "P11SCOPE_KNOWN_FAILING_RESULTS": str(temp / "typed-results.json"),
+                "P11SCOPE_KNOWN_FAILING_HOST": "github",
+                "SUDO_UID": "1234",
+                "SUDO_GID": "5678",
+            })
+            result = subprocess.run(
+                ["bash", str(script), str(libtest), str(outdir),
+                 "--exact-selectors", selector],
+                cwd=root, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(
+                ["1234:5678", str(outdir),
+                 "1234:5678", str(outdir / "target-tmp")],
+                sentinel.read_text(encoding="utf-8").splitlines(),
+            )
+
     def test_run_refuses_a_failing_target_tmp_handoff(self):
         selector = "metrics::counter_reader::tests::counter_cli_run_counts_with_owned_child_lp64"
         with tempfile.TemporaryDirectory() as temporary:

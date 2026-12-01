@@ -1384,11 +1384,17 @@ struct StopOwnerLedger {
 }
 
 fn assert_semantic_reconciled(
-    coordinator: &InventoryCoordinator<OsProcessSource>,
+    coordinator: &mut InventoryCoordinator<OsProcessSource>,
     lane_shed: u64,
     tag: &str,
     owners: &[StopOwnerLedger],
 ) -> Result<()> {
+    // Terminal read: shed rows accumulate silently until the settle
+    // emitter discloses them, so reconcile settles first. Every
+    // caller (live matrix cells and retained-row unit twins) reaches
+    // the same terminal rows; a repeat settle stages nothing.
+    coordinator.registry_mut().stage_settled_aggregates();
+    coordinator.registry_mut().publish();
     ensure!(
         owners.len() == 2,
         "{tag}: reconciliation covers exactly the two fixture owners, never a subset: got {}",
@@ -2303,7 +2309,7 @@ fn run_stop_offset(
         .registry()
         .instance_calls_refused(caller_b);
     let reconcile = assert_semantic_reconciled(
-        driver.coordinator,
+        &mut *driver.coordinator,
         lane_shed,
         &format!("{tag}-stop"),
         &[
@@ -4034,9 +4040,9 @@ fn record_test_gap(
 
 #[test]
 fn stop_reconciliation_accepts_healthy_two_owner_counts() {
-    let coordinator = reconciliation_test_coordinator();
+    let mut coordinator = reconciliation_test_coordinator();
     assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         0,
         "wp7-stop0-stop",
         &[
@@ -4052,9 +4058,9 @@ fn stop_reconciliation_refuses_cross_caller_compensation() {
     // An extra instance refusal charged to A must not hide a missing
     // B call: the pooled sums match (18 entered vs 16 api + 1 slot +
     // 1 inst) but per-caller A over-refuses and B under-accounts.
-    let coordinator = reconciliation_test_coordinator();
+    let mut coordinator = reconciliation_test_coordinator();
     let error = assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         0,
         "wp7-stop0-stop",
         &[
@@ -4074,9 +4080,9 @@ fn stop_reconciliation_refuses_cross_caller_compensation() {
 fn stop_reconciliation_refuses_a_b_side_silent_loss_without_refusals() {
     // B loses one call with no refusal anywhere: no cap trips, so
     // only the caller-deficit equation can catch the shortfall.
-    let coordinator = reconciliation_test_coordinator();
+    let mut coordinator = reconciliation_test_coordinator();
     let error = assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         0,
         "wp7-stop0-stop",
         &[
@@ -4096,9 +4102,9 @@ fn stop_reconciliation_refuses_a_b_side_silent_loss_without_refusals() {
 fn stop_reconciliation_refuses_instance_refusal_without_retained_reason() {
     // A's counts balance only through its instance refusal, but no
     // retained gap row discloses that refusal for A's edge.
-    let coordinator = reconciliation_test_coordinator();
+    let mut coordinator = reconciliation_test_coordinator();
     let error = assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         0,
         "wp7-stop0-stop",
         &[
@@ -4125,7 +4131,7 @@ fn stop_reconciliation_accepts_instance_refusal_with_retained_reason() {
         "instance_unproven",
     );
     assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         0,
         "wp7-stop0-stop",
         &[
@@ -4150,7 +4156,7 @@ fn stop_reconciliation_accepts_disclosed_shed_per_caller() {
         "1 calls shed without a route (unobserved=1) with 2 bindings",
     );
     assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         1,
         "wp7-stop0-stop",
         &[
@@ -4159,6 +4165,34 @@ fn stop_reconciliation_accepts_disclosed_shed_per_caller() {
         ],
     )
     .expect("a counted and disclosed shed reconciles per caller");
+}
+
+#[test]
+fn stop_reconciliation_settles_aggregated_shed_before_reading() {
+    // Killing twin for the terminal settle inside
+    // assert_semantic_reconciled: an aggregated (silent until settle)
+    // shed must reconcile. Mutation: drop the settle and
+    // unrouted_total reads 0 != lane_shed 3.
+    let mut coordinator = reconciliation_test_coordinator();
+    coordinator.registry_mut().record_aggregated_unrouted(
+        "semantic calls unrouted".into(),
+        3,
+        vec![("unobserved".into(), 3)],
+        2,
+    );
+    // Production commits records during the run; the terminal settle
+    // inside the helper discloses them.
+    coordinator.registry_mut().publish();
+    assert_semantic_reconciled(
+        &mut coordinator,
+        3,
+        "wp7-stop0-settle",
+        &[
+            stop_owner("a", 1, 1, [2, 0, 2, 0, 0]),
+            stop_owner("b", 2, 2, [15, 1, 12, 1, 0]),
+        ],
+    )
+    .expect("a settled aggregated shed reconciles per caller");
 }
 
 #[test]
@@ -4195,7 +4229,7 @@ fn stop_reconciliation_refuses_instance_refusal_when_disclosure_suppressed() {
         "the second distinct gap suppresses"
     );
     assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         0,
         "wp7-stop0-stop",
         &[
@@ -4217,7 +4251,7 @@ fn stop_reconciliation_accepts_caller_unbound_with_retained_reason() {
         "caller_unbound",
     );
     assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         0,
         "wp7-stop0-stop",
         &[
@@ -4241,7 +4275,7 @@ fn stop_reconciliation_refuses_registration_only_reason_for_a_call_refusal() {
         "negative_state_capacity",
     );
     let error = assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         0,
         "wp7-stop0-stop",
         &[
@@ -4274,7 +4308,7 @@ fn stop_reconciliation_refuses_shared_reason_when_registration_refused() {
         .registry_mut()
         .note_registration_refused(crate::discovery::caller_registry::CallerId(1));
     let error = assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         0,
         "wp7-stop0-stop",
         &[
@@ -4304,7 +4338,7 @@ fn stop_reconciliation_refuses_two_shed_with_one_disclosed() {
         "1 calls shed without a route (unobserved=1) with 2 bindings",
     );
     let error = assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         2,
         "wp7-stop0-stop",
         &[
@@ -4324,9 +4358,9 @@ fn stop_reconciliation_refuses_two_shed_with_one_disclosed() {
 fn stop_reconciliation_refuses_shed_without_a_gap() {
     // The lane counts one shed call and B is one short, but no
     // retained row discloses it.
-    let coordinator = reconciliation_test_coordinator();
+    let mut coordinator = reconciliation_test_coordinator();
     let error = assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         1,
         "wp7-stop0-stop",
         &[
@@ -4355,7 +4389,7 @@ fn stop_reconciliation_refuses_gap_without_a_shed_count() {
         "1 calls shed without a route (unobserved=1) with 2 bindings",
     );
     let error = assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         0,
         "wp7-stop0-stop",
         &[
@@ -4384,7 +4418,7 @@ fn stop_reconciliation_refuses_an_unparsable_unrouted_total() {
         "shed happened",
     );
     assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         1,
         "wp7-stop0-stop",
         &[
@@ -4407,7 +4441,7 @@ fn stop_reconciliation_refuses_a_breakdown_mismatch() {
         "2 calls shed without a route (unobserved=1) with 2 bindings",
     );
     assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         2,
         "wp7-stop0-stop",
         &[
@@ -4431,7 +4465,7 @@ fn stop_reconciliation_refuses_capacity_shed() {
         "1 calls refused at the bounded finalization limit",
     );
     let error = assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         0,
         "wp7-stop0-stop",
         &[
@@ -4460,7 +4494,7 @@ fn stop_reconciliation_refuses_foreign_shed() {
         "1 calls shed without a route (unobserved=1) from callers other than the 2 bound callers",
     );
     let error = assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         0,
         "wp7-stop0-stop",
         &[
@@ -4489,7 +4523,7 @@ fn stop_reconciliation_refuses_a_non_slot_conversion_cause() {
         "coverage",
     );
     let error = assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         0,
         "wp7-stop0-stop",
         &[
@@ -4517,7 +4551,7 @@ fn stop_reconciliation_refuses_an_instance_gap_without_a_refused_call() {
         "instance_unproven",
     );
     let error = assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         0,
         "wp7-stop0-stop",
         &[
@@ -4566,7 +4600,7 @@ fn stop_reconciliation_refuses_suppressed_slot_disclosure() {
         "the second distinct gap suppresses"
     );
     assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         0,
         "wp7-stop0-stop",
         &[
@@ -4581,9 +4615,9 @@ fn stop_reconciliation_refuses_suppressed_slot_disclosure() {
 fn stop_reconciliation_refuses_a_missing_owner() {
     // One owner cannot reconcile two callers: B's loss would be
     // invisible.
-    let coordinator = reconciliation_test_coordinator();
+    let mut coordinator = reconciliation_test_coordinator();
     assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         0,
         "wp7-stop0-stop",
         &[stop_owner("a", 1, 1, [2, 0, 2, 0, 0])],
@@ -4594,9 +4628,9 @@ fn stop_reconciliation_refuses_a_missing_owner() {
 #[test]
 fn stop_reconciliation_refuses_duplicate_owners() {
     // Two ledgers for one caller leave the other caller uncovered.
-    let coordinator = reconciliation_test_coordinator();
+    let mut coordinator = reconciliation_test_coordinator();
     assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         0,
         "wp7-stop0-stop",
         &[
@@ -4610,9 +4644,9 @@ fn stop_reconciliation_refuses_duplicate_owners() {
 #[test]
 fn stop_reconciliation_refuses_over_attribution() {
     // A attributes more calls than its semantic ledger holds.
-    let coordinator = reconciliation_test_coordinator();
+    let mut coordinator = reconciliation_test_coordinator();
     let error = assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         0,
         "wp7-stop0-stop",
         &[
@@ -4631,9 +4665,9 @@ fn stop_reconciliation_refuses_over_attribution() {
 #[test]
 fn stop_reconciliation_refuses_over_refused_slots() {
     // A refuses more slots than its count-only ledger holds.
-    let coordinator = reconciliation_test_coordinator();
+    let mut coordinator = reconciliation_test_coordinator();
     let error = assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         0,
         "wp7-stop0-stop",
         &[
@@ -4663,7 +4697,7 @@ fn stop_reconciliation_refuses_a_blank_shed_cause() {
         "1 calls shed without a route (=1) with 2 bindings",
     );
     let error = assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         1,
         "wp7-stop0-stop",
         &[
@@ -4692,7 +4726,7 @@ fn stop_reconciliation_refuses_an_unknown_shed_cause() {
         "1 calls shed without a route (test=1) with 2 bindings",
     );
     let error = assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         1,
         "wp7-stop0-stop",
         &[
@@ -4721,7 +4755,7 @@ fn stop_reconciliation_accepts_a_dropped_batch_shed() {
         "1 calls shed from a dropped abandoned batch (unobserved=1) with 2 bindings",
     );
     assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         1,
         "wp7-stop0-stop",
         &[
@@ -4745,7 +4779,7 @@ fn stop_reconciliation_refuses_a_blank_dropped_batch_cause() {
         "1 calls shed from a dropped abandoned batch (=1) with 2 bindings",
     );
     let error = assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         1,
         "wp7-stop0-stop",
         &[
@@ -4774,7 +4808,7 @@ fn stop_reconciliation_refuses_a_shed_row_with_an_unparsable_binding_count() {
         "1 calls shed without a route (unobserved=1) with two bindings",
     );
     let error = assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         1,
         "wp7-stop0-stop",
         &[
@@ -4803,7 +4837,7 @@ fn stop_reconciliation_refuses_a_shed_row_with_an_unknown_drop_word() {
         "1 calls shed from a dropped bogus batch (unobserved=1) with 2 bindings",
     );
     let error = assert_semantic_reconciled(
-        &coordinator,
+        &mut coordinator,
         1,
         "wp7-stop0-stop",
         &[

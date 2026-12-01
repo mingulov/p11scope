@@ -2141,13 +2141,13 @@ class MapDumpBoundTests(unittest.TestCase):
     def test_per_map_bound_is_exact(self):
         plain = {"type": "hash", "bytes_key": 16, "bytes_value": 432,
                  "max_entries": 1024, "oracle": "dump"}
-        self.assertEqual(capture.dumper.map_dump_json_bound(plain, 16), 3346432)
+        self.assertEqual(capture.dumper.map_dump_json_bound(plain, 16), 18092032)
         percpu = {"type": "percpu_array", "bytes_key": 4, "bytes_value": 8,
                   "max_entries": 8, "oracle": "dump"}
-        self.assertEqual(capture.dumper.map_dump_json_bound(percpu, 4), 8672)
+        self.assertEqual(capture.dumper.map_dump_json_bound(percpu, 4), 20448)
         frozen = {"type": "percpu_array", "bytes_key": 4, "bytes_value": 296,
                   "max_entries": 2112, "oracle": "dump"}
-        self.assertEqual(capture.dumper.map_dump_json_bound(frozen, 16), 71972608)
+        self.assertEqual(capture.dumper.map_dump_json_bound(frozen, 16), 394618624)
 
     def test_bound_covers_frozen_scale_json(self):
         # A full frozen STATS dump shape (2112 keys x 16 CPUs x 296 B in
@@ -2187,6 +2187,134 @@ class MapDumpBoundTests(unittest.TestCase):
         receipt = (json.dumps(normalized, separators=(",", ":")) + "\n").encode()
         self.assertLessEqual(len(receipt), bound)
 
+    def test_formatted_term_covers_transcribed_btf_vocabulary(self):
+        # Derivation pin for the _FMT allowance: exact worst-case pretty
+        # sizes recomputed from every BTF map key/value type in every
+        # shipped object (bpftool btf dump; survey 2026-11-30). Each row:
+        # (map, key_bytes, key_worst, value_bytes, value_worst). The
+        # universal 32/byte factor must cover every row. The factor
+        # rests on surveyed maxima (field names <= 20 chars, structs
+        # <= 13 members, depth <= 2, int-only vocabulary, no empty
+        # shapes); those cannot be re-read here (no built objects in
+        # this job), so BTF drift past them fails closed at acquisition
+        # (loud refusal on the next real dump), forcing explicit
+        # re-derivation. Every package-v072 run re-verifies the live
+        # coverage by dumping real BTF maps through this bound.
+        shapes = (
+            ("COOKIE_CTL", 4, 11, 40, 178),
+            ("IMAGE_TGID_INDEX", 8, 20, 8, 20),
+            ("IMAGE_CONTINUITY", 8, 20, 24, 88),
+            ("IMAGE_QUERY_CTL", 4, 11, 56, 225),
+            ("IMAGE_QUERY_REQUESTS", 8, 20, 24, 93),
+            ("SELECTED_DETAIL", 4, 11, 32, 135),
+            ("SELECTED_DSTATE", 4, 11, 8, 20),
+            ("TASK_COOKIE", 4, 11, 8, 20),
+            ("SELECTED_BCTL", 4, 11, 48, 196),
+            ("THREAD_OWNER", 4, 11, 560, 1605),
+            ("THREAD_OWNER", 4, 11, 544, 1527),
+            ("OWNER_CTL", 4, 11, 56, 263),
+            ("ROOT_AFFILIATION", 4, 11, 8, 20),
+            ("ROOT_CTL", 4, 11, 64, 326),
+            ("PROC_EPOCH", 4, 11, 152, 471),
+            ("INSTANCE_GEN", 4, 11, 8, 20),
+            ("INSTANCE_START", 16, 70, 24, 150),
+            ("WATCHED_FILES", 16, 55, 4, 11),
+            ("SLOT_FILE", 4, 11, 4, 11),
+            ("G_EPOCH", 4, 11, 8, 20),
+            ("INSTANCE_CALIB", 4, 11, 40, 151),
+            ("INSTANCE_COUNT", 4, 11, 80, 338),
+            ("JOURNAL_MARKER_CTL", 4, 11, 16, 60),
+            ("MS_CFG", 4, 11, 8, 48),
+            ("MS_CGROUP", 4, 11, 4, 11),
+            ("MS_CLEARED", 16, 55, 1, 4),
+            ("MS_STOPS", 4, 11, 40, 160),
+            ("MS_COUNTS", 4, 11, 8, 20),
+            ("anchor_slots", 4, 11, 8, 20),
+            ("anchor_observed", 4, 11, 8, 20),
+            ("anchors", 8, 20, 16, 65),
+            ("scope_bitmap", 4, 11, 8, 20),
+            ("config", 4, 11, 40, 194),
+            ("INV_BASELINE_CT", 4, 11, 56, 225),
+            ("INV_BASELINE_RQ", 4, 11, 16, 73),
+            ("PW_CFG", 4, 11, 32, 174),
+            ("PW_WATCHED", 16, 59, 4, 11),
+            ("PW_CALIB", 4, 11, 24, 87),
+            ("PW_STATE", 4, 11, 104, 420),
+            ("PW_DEPARTED", 8, 20, 24, 91),
+            ("PW_VISITED", 8, 20, 1, 4),
+            ("PW_SELF", 4, 11, 8, 20),
+            ("PW_RUN", 4, 11, 56, 211),
+        )
+        factor = capture.dumper._FMT_BYTES_PER_BYTE
+        self.assertEqual(
+            (factor, capture.dumper._FMT_BYTES_PER_ENTRY,
+             capture.dumper._FMT_BYTES_PER_CPU_VALUE), (32, 64, 64))
+        worst_ratio = 0.0
+        for name, key_bytes, key_worst, value_bytes, value_worst in shapes:
+            with self.subTest(map=name):
+                self.assertLessEqual(key_worst, factor * key_bytes)
+                self.assertLessEqual(value_worst, factor * value_bytes)
+                worst_ratio = max(worst_ratio, key_worst / key_bytes,
+                                  value_worst / value_bytes)
+        self.assertLess(worst_ratio, factor)
+
+    def test_bound_covers_live_formatted_shapes(self):
+        # Verbatim live samples (bpftool 7.7.0 over our BTF maps,
+        # 2026-11-30): scalar-struct, struct-key and percpu formatted
+        # output normalize to stripped raw cells, and the full
+        # documents fit the bound — including the formatted term alone.
+        ms_cfg = {"id": 1, "name": "MS_CFG", "type": "array",
+                  "oracle": "dump", "bytes_key": 4, "bytes_value": 8,
+                  "max_entries": 1, "map_flags": 0}
+        cfg_cell = {"key": ["0x00"] * 4, "value": ["0x00"] * 8,
+                    "formatted": {"key": 0,
+                                  "value": {"active": 0, "exempt_tgid": 0}}}
+        ms_cleared = {"id": 2, "name": "MS_CLEARED", "type": "lru_hash",
+                      "oracle": "dump", "bytes_key": 16, "bytes_value": 1,
+                      "max_entries": 64, "map_flags": 0}
+        cleared_cell = {
+            "key": ["0x08", "0x07", "0x06", "0x05", "0x04", "0x03", "0x02",
+                    "0x01", "0x01", "0x02", "0x03", "0x04", "0x05", "0x06",
+                    "0x07", "0x08"],
+            "value": ["0x09"],
+            "formatted": {"key": {"dev": 72623859790382856,
+                                  "ino": 578437695752307201},
+                          "value": 9}}
+        ms_counts = {"id": 3, "name": "MS_COUNTS", "type": "percpu_array",
+                     "oracle": "dump", "bytes_key": 4, "bytes_value": 8,
+                     "max_entries": 4, "map_flags": 0}
+        cpus = tuple(range(12))
+
+        def counts_cell(index):
+            key = ["0x%02x" % index] + ["0x00"] * 3
+            return {
+                "key": key,
+                "values": [{"cpu": cpu, "value": ["0x00"] * 8}
+                           for cpu in cpus],
+                "formatted": {"key": index, "values": [
+                    {"cpu": cpu, "value": 0} for cpu in cpus]}}
+
+        cases = ((ms_cfg, [cfg_cell], None), (ms_cleared, [cleared_cell], None),
+                 (ms_counts, [counts_cell(index) for index in range(4)], cpus))
+        for metadata, entries, possible in cases:
+            with self.subTest(map=metadata["name"]):
+                kept = capture.dumper.normalize_map_dump(
+                    entries, metadata,
+                    **({"possible_cpus": possible} if possible else {}))
+                self.assertNotIn("formatted", json.dumps(kept))
+                document = (json.dumps(entries, separators=(",", ":"))).encode()
+                ncpu = len(possible) if possible else 1
+                self.assertLessEqual(
+                    len(document),
+                    capture.dumper.map_dump_json_bound(metadata, ncpu))
+                formatted = (',\"formatted\":' + json.dumps(
+                    entries[0]["formatted"], separators=(",", ":"))).encode()
+                values_per_key = ncpu if "percpu" in metadata["type"] else 1
+                allowance = (32 * (metadata["bytes_key"] + values_per_key
+                                   * metadata["bytes_value"]) + 64
+                             + (64 * ncpu if "percpu" in metadata["type"] else 0))
+                self.assertLessEqual(len(formatted), allowance)
+
     def test_ring_bound_is_exact(self):
         ring = {"type": "ringbuf", "bytes_key": 0, "bytes_value": 0,
                 "max_entries": 33554432, "oracle": "mmap"}
@@ -2217,13 +2345,13 @@ class MapDumpBoundTests(unittest.TestCase):
                  "max_entries": 1024, "oracle": "dump"}
         foreign = {"type": "hash", "bytes_key": 16, "bytes_value": 432,
                    "max_entries": 1024, "oracle": "refuse"}
-        self.assertEqual(capture.dumper.map_dump_budget([small], 16), 3346432)
+        self.assertEqual(capture.dumper.map_dump_budget([small], 16), 18092032)
         self.assertEqual(capture.dumper.map_dump_budget([], 16), 0)
         self.assertEqual(capture.dumper.map_dump_budget([small, foreign], 16),
-                         3346432)
+                         18092032)
         frozen = {"type": "percpu_array", "bytes_key": 4, "bytes_value": 296,
                   "max_entries": 2112, "oracle": "dump"}
-        self.assertEqual(capture.dumper.map_dump_budget([frozen], 16), 71972608)
+        self.assertEqual(capture.dumper.map_dump_budget([frozen], 16), 394618624)
 
     def test_refused_lookup_bound_is_exact(self):
         # Every retained refused cell is pinned to 49 bytes; the receipt

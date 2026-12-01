@@ -215,16 +215,18 @@ flag, or whose every declaration matched, omit it. Like the keys above,
 it never feeds shares, verdicts, `gap_classes` or `completeness`.
 
 When a merge omits a planned row while pinless and capture end proves
-nothing was lost — a merge observed the same object re-pinned with
-exactly the same full opened identity as before the omission (maps
-`dev`/`ino`, held-fd identity and content hash, compared like-for-like
-against the baseline recorded at filing), the file never diverged
-afterwards, and no per-module loss surface moved during the omission
-window — the evidence also contains the optional additive
-`pin_omission_notes` key instead of the `skipped` row. The rejoin is a
-recorded merge observation, so a pin that retires again before capture
-end still proves the heal; without a baseline (the file was never
-pinned before the omission) sameness is unprovable and the skip stands.
+nothing was lost — a canonical committed-state observation recorded the
+same object re-pinned with exactly the same full opened identity as
+before the omission (maps `dev`/`ino`, held-fd identity and content
+hash, compared like-for-like against the baseline recorded at filing),
+the file never diverged afterwards, and no per-module loss surface
+moved during the omission window — the evidence also contains the
+optional additive `pin_omission_notes` key instead of the `skipped` row.
+The rejoin is observed at a live-candidate commit, a projection merge
+over committed state, or the final settle — never from an uncommitted
+candidate store — so a pin that retires again before capture end still
+proves the heal; without a baseline (the file was never pinned before
+the omission) sameness is unprovable and the skip stands.
 Captures with no settled omission omit the key (absent, never null).
 Each note carries `kind` (`transient_pin_omission`), the healed
 identity (`path`, `dev`, `ino`, `sha256`), the omission window

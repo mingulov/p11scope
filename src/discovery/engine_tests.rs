@@ -123382,6 +123382,138 @@ fn pin_omission_committed_candidate_rejoin_survives_later_pin_drop() {
     );
 }
 
+/// Twin LD (loader-deferred commit): S4 filed by a degraded build that
+/// is never applied (trial lifecycle: filing is fail-closed at
+/// construction), leaving committed state untouched and
+/// deferral-eligible — no drops, no retired slots, no revision dirt.
+/// Then a stationary loader candidate carrying a merge-invisible extra
+/// pin (an unrelated file: present in candidate, absent from committed,
+/// unreferenced by any row) commits with publication DEFERRED
+/// (merge/project counts unadvanced — no merge runs), so only the
+/// finalize commit sweep can record the rejoin, observing the persisted
+/// victim pin. The victim pin dropped before settle still leaves the
+/// recorded rejoin proving the heal. Kills drop-finalize-sweep: without
+/// it nothing ever observes the pin on the no-merge path.
+///
+/// Why persistence, not a gained healing pin: a same-identity absorb
+/// merges (alias collapse — no second row), a changed-identity absorb
+/// refuses (ambiguity), and the stationary proof forbids pre-proof
+/// non-loader extras outright, so no deferred commit can gain a healing
+/// pin as a distinct row. The deferred path observes pre-existing pins;
+/// this twin pins exactly that.
+#[test]
+fn pin_omission_deferred_loader_commit_records_rejoin() {
+    let fixture = LoaderPlanningFixture::new();
+    let (mut engine, _full) = clean_deferral_pair(&fixture);
+    let victim_row = engine
+        .plan
+        .modules
+        .iter()
+        .find(|module| module.path.ends_with("provider.so"))
+        .cloned()
+        .expect("provider row planned");
+    // Phase 1: file S4 without applying (committed keeps the row and
+    // pin; nothing retires, nothing dirties, deferral stays reachable).
+    let mut degraded_pins = engine.pinned.clone();
+    degraded_pins.remove_pin_for_test(victim_row.object);
+    let victim_view = engine
+        .modules
+        .iter()
+        .find(|module| module.object == victim_row.object)
+        .expect("victim reconciled")
+        .scanned
+        .view;
+    let raws: Vec<ScannedModule> = engine
+        .modules
+        .iter()
+        .map(|module| module.scanned.clone())
+        .filter(|module| module.view != victim_view)
+        .collect();
+    assert!(!raws.is_empty(), "peer scans remain to carry the candidate");
+    engine
+        .live_candidate(degraded_pins, raws, Vec::new())
+        .expect("construction admits the degraded candidate");
+    assert_eq!(
+        engine.capture_facts.pin_omission_windows.len(),
+        1,
+        "S4 files one window"
+    );
+    assert!(
+        matches!(
+            engine.capture_facts.pin_omission_windows[0].baseline,
+            OmissionBaseline::Identity(_)
+        ),
+        "S4 baselines the committed pin"
+    );
+    assert!(
+        engine.capture_facts.pin_omission_windows[0]
+            .rejoined
+            .is_none(),
+        "construction records no rejoin"
+    );
+    // Phase 2: stationary loader candidate plus a merge-invisible extra
+    // (fresh key, unreferenced): the extra rides the deferred commit
+    // without disturbing any deferral leg.
+    let (mut candidate, _) = fixture.candidate(&mut engine, false);
+    assert!(
+        candidate.loader_plan_proof.is_some(),
+        "stationary loader proof computed"
+    );
+    let extra_key = overlay_key(250);
+    let extra = overlay_pins(&[(extra_key, "dummy1", 9)]);
+    assert!(candidate.pinned.absorb(extra).is_empty());
+    assert!(
+        candidate
+            .pinned
+            .pinned()
+            .any(|summary| summary.key == extra_key),
+        "extra rides the candidate"
+    );
+    assert!(
+        engine
+            .pinned
+            .pinned()
+            .all(|summary| summary.key != extra_key),
+        "extra absent from committed"
+    );
+    let counts = publish_operation_counts(&engine);
+    apply_loader_planning_candidate(&mut engine, candidate);
+    assert_eq!(
+        publish_operation_counts(&engine),
+        counts,
+        "loader commit defers publication: no merge, no project"
+    );
+    assert!(
+        engine
+            .pinned
+            .pinned()
+            .any(|summary| summary.key == extra_key),
+        "extra committed"
+    );
+    assert!(
+        engine.capture_facts.pin_omission_windows[0]
+            .rejoined
+            .is_some(),
+        "commit records the rejoin"
+    );
+    let committed = engine
+        .pinned
+        .pinned()
+        .find(|summary| summary.key == victim_row.key)
+        .map(|summary| summary.id)
+        .expect("victim pin committed");
+    engine.pinned.remove_pin_for_test(committed);
+    engine.settle_terminal_drain();
+    assert!(
+        victim_history_gaps(&engine, &victim_row.path).is_empty(),
+        "gap withdrawn"
+    );
+    let notes = engine.settled_pin_omission_notes();
+    assert_eq!(notes.len(), 1, "one proof note");
+    assert_eq!(notes[0].path, victim_row.path);
+    assert_eq!(notes[0].sha256, OVERLAY_SHA);
+}
+
 /// Twin 11 (projection rejoin): same, with the rejoin observed by a
 /// projection merge instead of a live candidate.
 #[test]

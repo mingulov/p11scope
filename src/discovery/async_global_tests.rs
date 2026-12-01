@@ -3887,121 +3887,6 @@ fn cgroup_refresh_short_lived_mapper_leaves_a_disclosed_window() {
     );
 }
 
-/// Ticks with a skipped arm phase retry a live provider-owning view's
-/// export attach (typed deferred re-arm) instead of filing a stale
-/// no-context gap for an arm that never ran. Production trigger: a
-/// record-dispatch closure racing a fork-after-attach newcomer
-/// (cgroup-fork cell), where the stale skip sat beside exact counts
-/// and a fully attached probe set. Tick 1 admits with arms skipped by
-/// the seam (no gap, mark stamped); tick 2 replays the closed
-/// production tick after clearing the mark (no gap, mark re-stamped);
-/// tick 3 runs open and consumes the mark, arms, and attaches.
-#[test]
-fn skipped_arm_ticks_retry_newcomer_export_attach_without_a_stale_gap() {
-    let mut engine = Engine::empty();
-    let dir = tempfile::tempdir().expect("a scope directory");
-    engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
-    engine.max_scan_pids = 1024;
-    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    let mut session = ScriptedSession::with_records([], 0);
-    let holder = b1_softhsm_holder();
-    std::fs::write(
-        dir.path().join("cgroup.procs"),
-        format!("{}\n", holder.pid()),
-    )
-    .expect("a cgroup.procs");
-    // Tick 1: admit with the arm phase skipped by the seam.
-    engine.skip_tick_arm_for_test = true;
-    refresh_inventory_with(&mut engine, &mut session);
-    engine.skip_tick_arm_for_test = false;
-    let view = engine
-        .views
-        .iter()
-        .find(|view| view.pid() == holder.pid())
-        .map(|view| view.id())
-        .expect("premise: tick 1 admitted the holder");
-    assert!(
-        engine
-            .modules
-            .iter()
-            .any(|module| module.scanned.view == view && !module.scanned.exports.is_empty()),
-        "premise: the holder scan owns provider exports"
-    );
-    assert!(
-        engine.loader_registry.ids_for_view(view).is_empty(),
-        "premise: the skipped arms bound no context"
-    );
-    assert!(
-        !engine
-            .counters
-            .object_skips
-            .iter()
-            .any(|skip| skip.subject == "live export hook"),
-        "no stale export gap for the skipped arm: {:?}",
-        engine.counters.object_skips
-    );
-    assert!(
-        engine
-            .refresh_queue
-            .get(&holder.pid())
-            .is_some_and(|request| request.deferred_rearm == Some(view)),
-        "the skipped arm owes its typed mark"
-    );
-    // Tick 2: the closed production tick, replayed after clearing the
-    // seam's mark so only this tick's stamping can retry it.
-    engine
-        .refresh_queue
-        .get_mut(&holder.pid())
-        .expect("a queued refresh")
-        .deferred_rearm = None;
-    let mut collect: Box<DiscoveryCollector<'_>> = Box::new(Engine::collect_discovery_records);
-    let mut tick_now = crate::attach::monotonic_ns;
-    engine
-        .refresh_inventory(
-            &mut session,
-            &mut false,
-            &mut Vec::new(),
-            &mut PendingViewRetirements::new(),
-            &mut *collect,
-            &mut PauseClosure::new(false),
-            &mut tick_now,
-        )
-        .expect("the closed tick runs");
-    assert!(
-        !engine
-            .counters
-            .object_skips
-            .iter()
-            .any(|skip| skip.subject == "live export hook"),
-        "no stale export gap on the closed tick: {:?}",
-        engine.counters.object_skips
-    );
-    assert!(
-        engine
-            .refresh_queue
-            .get(&holder.pid())
-            .is_some_and(|request| request.deferred_rearm == Some(view)),
-        "the closed tick re-stamps the skipped arm's mark"
-    );
-    // Tick 3 runs open and consumes the mark, arms, and attaches:
-    // still no export gap.
-    refresh_inventory_with(&mut engine, &mut session);
-    assert!(
-        !engine.loader_registry.ids_for_view(view).is_empty(),
-        "the open tick armed the newcomer"
-    );
-    assert!(
-        !engine
-            .counters
-            .object_skips
-            .iter()
-            .any(|skip| skip.subject == "live export hook"),
-        "the re-arm attached with no gap: {:?}",
-        engine.counters.object_skips
-    );
-    holder.close();
-}
-
 /// A plan listing is no mapper (audit H1b, the manifest-held getter
 /// cell): the candidate still lists the retired module (a manifest keeps
 /// its object planned) but no scan the candidate keeps maps it, so the
@@ -4481,4 +4366,119 @@ fn async_global_conservative_replay_defers_behind_a_pending_ticket() {
             .unwrap();
         case.engine.pending_global_retirement.is_none()
     });
+}
+
+/// Ticks with a skipped arm phase retry a live provider-owning view's
+/// export attach (typed deferred re-arm) instead of filing a stale
+/// no-context gap for an arm that never ran. Production trigger: a
+/// record-dispatch closure racing a fork-after-attach newcomer
+/// (cgroup-fork cell), where the stale skip sat beside exact counts
+/// and a fully attached probe set. Tick 1 admits with arms skipped by
+/// the seam (no gap, mark stamped); tick 2 replays the closed
+/// production tick after clearing the mark (no gap, mark re-stamped);
+/// tick 3 runs open and consumes the mark, arms, and attaches.
+#[test]
+fn skipped_arm_ticks_retry_newcomer_export_attach_without_a_stale_gap() {
+    let mut engine = Engine::empty();
+    let dir = tempfile::tempdir().expect("a scope directory");
+    engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    engine.max_scan_pids = 1024;
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    let mut session = ScriptedSession::with_records([], 0);
+    let holder = b1_softhsm_holder();
+    std::fs::write(
+        dir.path().join("cgroup.procs"),
+        format!("{}\n", holder.pid()),
+    )
+    .expect("a cgroup.procs");
+    // Tick 1: admit with the arm phase skipped by the seam.
+    engine.skip_tick_arm_for_test = true;
+    refresh_inventory_with(&mut engine, &mut session);
+    engine.skip_tick_arm_for_test = false;
+    let view = engine
+        .views
+        .iter()
+        .find(|view| view.pid() == holder.pid())
+        .map(|view| view.id())
+        .expect("premise: tick 1 admitted the holder");
+    assert!(
+        engine
+            .modules
+            .iter()
+            .any(|module| module.scanned.view == view && !module.scanned.exports.is_empty()),
+        "premise: the holder scan owns provider exports"
+    );
+    assert!(
+        engine.loader_registry.ids_for_view(view).is_empty(),
+        "premise: the skipped arms bound no context"
+    );
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"),
+        "no stale export gap for the skipped arm: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine
+            .refresh_queue
+            .get(&holder.pid())
+            .is_some_and(|request| request.deferred_rearm == Some(view)),
+        "the skipped arm owes its typed mark"
+    );
+    // Tick 2: the closed production tick, replayed after clearing the
+    // seam's mark so only this tick's stamping can retry it.
+    engine
+        .refresh_queue
+        .get_mut(&holder.pid())
+        .expect("a queued refresh")
+        .deferred_rearm = None;
+    let mut collect: Box<DiscoveryCollector<'_>> = Box::new(Engine::collect_discovery_records);
+    let mut tick_now = crate::attach::monotonic_ns;
+    engine
+        .refresh_inventory(
+            &mut session,
+            &mut false,
+            &mut Vec::new(),
+            &mut PendingViewRetirements::new(),
+            &mut *collect,
+            &mut PauseClosure::new(false),
+            &mut tick_now,
+        )
+        .expect("the closed tick runs");
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"),
+        "no stale export gap on the closed tick: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine
+            .refresh_queue
+            .get(&holder.pid())
+            .is_some_and(|request| request.deferred_rearm == Some(view)),
+        "the closed tick re-stamps the skipped arm's mark"
+    );
+    // Tick 3 runs open and consumes the mark, arms, and attaches:
+    // still no export gap.
+    refresh_inventory_with(&mut engine, &mut session);
+    assert!(
+        !engine.loader_registry.ids_for_view(view).is_empty(),
+        "the open tick armed the newcomer"
+    );
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"),
+        "the re-arm attached with no gap: {:?}",
+        engine.counters.object_skips
+    );
+    holder.close();
 }

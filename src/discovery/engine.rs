@@ -1334,6 +1334,15 @@ pub struct Engine {
     /// with a ledger entry), so it shares that ledger's bound.
     consumed_leader_exit_events: BTreeSet<(u32, u64)>,
     cgroup_ingress_overflow: bool,
+    /// Every leader exit once, before matched/unmatched attribution:
+    /// the complete order ledger behind reuse proofs. Gap attribution
+    /// consumes `unmatched_leader_exit_events` without erasing the
+    /// generation-order fact a later reuse check needs; matched exits,
+    /// covered-but-viewless exits, and proved-kthread exits all land
+    /// here (a hook-unknown exit proves no ordering and is skipped).
+    /// Bounded like the unmatched ledger, with its own honest overflow.
+    all_leader_exit_events: BTreeSet<(u32, u64)>,
+    exit_order_overflow: bool,
     /// Extensive-mode executable dependency hints (6.14 Option B):
     /// capture-local exe stash, scan-learned paths, and hint counts.
     /// Disabled unless the operator armed `--track-short-lived`.
@@ -16199,6 +16208,8 @@ impl Engine {
             unmatched_leader_exit_events: BTreeSet::new(),
             consumed_leader_exit_events: BTreeSet::new(),
             cgroup_ingress_overflow: false,
+            all_leader_exit_events: BTreeSet::new(),
+            exit_order_overflow: false,
             extensive: elf_needed::ExtensiveState::new(),
             exit_map: ExitMappingState::default(),
             extensive_owned: None,
@@ -18235,6 +18246,65 @@ impl Engine {
         }
     }
 
+    /// Records one leader exit in the complete order ledger: every
+    /// ring exit lands here exactly once (set semantics dedupe
+    /// redeliveries), before matched/unmatched attribution splits it.
+    /// A hook-unknown exit proves no ordering and is skipped. Past the
+    /// bound further exits drop with one honest PARTIAL: reuse proofs
+    /// past the bound are unavailable, so affected refusals defer
+    /// instead of filing loss.
+    fn record_all_leader_exit(&mut self, pid: u32, hook_ts_ns: u64) {
+        if hook_ts_ns == 0 {
+            return;
+        }
+        if self.all_leader_exit_events.contains(&(pid, hook_ts_ns)) {
+            return;
+        }
+        if self.all_leader_exit_events.len() >= MAX_SCAN_PIDS {
+            if !self.exit_order_overflow {
+                self.exit_order_overflow = true;
+                // Filed under the consuming subsystem (not ingress
+                // tracking): the degradation is unavailable reuse
+                // proofs at refresh refusal, beside the R2 rows.
+                self.mark_partial(
+                    "live discovery refresh",
+                    "the bounded exit-order ledger overflowed; pid-reuse order proofs past the bound are unavailable",
+                );
+            }
+            return;
+        }
+        self.all_leader_exit_events.insert((pid, hook_ts_ns));
+    }
+
+    /// hg#2: seed the exit-order ledger from every leader exit in hand
+    /// before records dispatch. The exit tap in
+    /// `dispatch_lifecycle_record` records each exit as it dispatches;
+    /// a refusal judged before a same-batch exit dispatches — always,
+    /// for deferred viewless exits — would otherwise miss it and defer
+    /// dead work as unfinished with no reconciliation. The batch's own
+    /// exits are order facts whether or not they have dispatched yet,
+    /// so refusals (and relief) see them through the same function the
+    /// tap calls; dispatch re-records idempotently (overflow files the
+    /// same deduped row, only earlier in the batch).
+    fn preseed_exit_order_ledger(&mut self, queued: &[QueuedDiscoveryRecord]) {
+        for queued in queued.iter() {
+            self.note_exit_order_record(&queued.record);
+        }
+    }
+
+    /// One record's exit on the order ledger, through the same function
+    /// the dispatch tap calls. Shared by the vec-level preseed and the
+    /// single-record retain paths, so every acquisition boundary seeds
+    /// through one predicate.
+    fn note_exit_order_record(&mut self, record: &DiscoveryRecord) {
+        if matches!(
+            record.kind,
+            DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
+        ) {
+            self.record_all_leader_exit((record.pid_tgid >> 32) as u32, record.hook_ts_ns);
+        }
+    }
+
     fn record_unmatched_cgroup_leader_exit(
         &mut self,
         record: &DiscoveryRecord,
@@ -19834,13 +19904,32 @@ impl Engine {
     /// The lifecycle matcher already identified this record's retained
     /// owner. Keep that identity when an original pin now proves exit:
     /// the late record still belongs to the ended group, not a replacement.
+    /// Test-only hookless form of
+    /// [`Self::request_refresh_consumed_for_matched`]: production
+    /// matched intake always passes the record hook.
+    #[cfg(test)]
     fn request_refresh_consumed_for_view(
         &mut self,
         pid: u32,
         now_ns: Option<u64>,
         owner: ProcessViewId,
     ) -> bool {
-        self.request_refresh_with(pid, now_ns, true, Some(owner), None)
+        self.request_refresh_consumed_for_matched(pid, now_ns, owner, 0)
+    }
+
+    /// A lifecycle-matched record's refresh: the matched owner plus the
+    /// record's kernel hook clock. The waiter proof checks the exact
+    /// owner (never a same-pid sibling) and always runs the exit-order
+    /// check. A zero hook is unknown, never proof.
+    fn request_refresh_consumed_for_matched(
+        &mut self,
+        pid: u32,
+        now_ns: Option<u64>,
+        owner: ProcessViewId,
+        hook_ts_ns: u64,
+    ) -> bool {
+        let hook = (hook_ts_ns != 0).then_some(hook_ts_ns);
+        self.request_refresh_with(pid, now_ns, true, Some(owner), hook)
     }
 
     fn request_refresh_with(
@@ -19852,6 +19941,15 @@ impl Engine {
         record_hook_ts_ns: Option<u64>,
     ) -> bool {
         let collected_finish = self.collected_finish_actions.is_some();
+        // The waiter proof is owed only when relief or refusal can run
+        // (a full queue without an entry): idempotent retries and roomy
+        // accepts cost no liveness read. Collected finish consumes no
+        // proof (the queue returns before relief and the refusal arm
+        // short-circuits to loss), so it spends none either.
+        let waiter_proof = (!collected_finish
+            && self.refresh_queue.get(&pid).is_none()
+            && self.refresh_queue.len() >= MAX_PENDING_REFRESH)
+            .then(|| self.waiter_proof(pid, owner, record_hook_ts_ns));
         match self.refresh_queue.request(
             pid,
             now_ns,
@@ -19859,6 +19957,7 @@ impl Engine {
             owner,
             &self.views,
             collected_finish,
+            waiter_proof,
         ) {
             RefreshIntake::Accepted {
                 serial,
@@ -19883,7 +19982,7 @@ impl Engine {
                 // service pass — is dropped work: count it as v0.7.1 did
                 // (truncation, the newcomer's dropped age, the live-loss
                 // row), never as unfinished (run-path audit R2).
-                if consumed && !self.refused_refresh_retryable(pid, record_hook_ts_ns) {
+                if consumed && !self.refused_refresh_retryable(pid, owner, record_hook_ts_ns) {
                     self.discovery_truncated = self.discovery_truncated.saturating_add(1);
                     // Diff-first arrivals retain their known dropped age.
                     let seen = self.newcomer_first_seen.get(&pid).copied().flatten();
@@ -19933,51 +20032,93 @@ impl Engine {
         }
     }
 
-    /// Whether a refresh refused at a full queue is retried by a later
-    /// pass without a fresh record: some later service pass must run (not
-    /// the collected finish), and the member must still be reachable — a
-    /// retained view (its owed refresh re-requests) or a live pid the pass
-    /// cursor re-lists. Fail-closed: anything else is dropped work.
     /// Whether a recorded leader exit proves the generation behind a
-    /// viewless record ended: some ledger exit for `pid` at or after the
-    /// record's hook. Same clock (both BPF ktime) and same pid domain
-    /// (both ring-attributed), so the ordering is sound; a live pid
-    /// beside such an exit is a successor, never the record's owner.
+    /// viewless record ended: some complete-ledger exit for `pid` at or
+    /// after the record's hook. Same clock (both BPF ktime) and same
+    /// pid domain (both ring-attributed), so the ordering is sound; a
+    /// live pid beside such an exit is a successor, never the record's
+    /// owner. The complete ledger (not the gap-attribution subset)
+    /// keeps matched exits proving order after attribution.
     fn recorded_exit_at_or_after(&self, pid: u32, hook_ts_ns: u64) -> bool {
-        self.unmatched_leader_exit_events
+        self.all_leader_exit_events
             .range((pid, hook_ts_ns)..=(pid, u64::MAX))
             .next()
             .is_some()
     }
 
+    /// The generation proof a refresh waiter carries: relief admits a
+    /// waiter, and refusal defers it, only on a live proof. An exact
+    /// retained owner is pin-checked itself (its pid, start time, and
+    /// generation binding come from its own pin): a dead or missing
+    /// owner is never rescued by a same-pid sibling, and a pin-live
+    /// owner wins even over a contradictory exit — but only on a
+    /// generation-strong (pidfd-backed) pin, which is death-sensitive;
+    /// a weak start-time-only pin cannot prove a generation alive (an
+    /// unreaped zombie still matches), so a recorded exit of the exact
+    /// identity always wins over it. The view id must name this pid.
+    /// The exit-order check always runs, and for pid-wide (viewless or
+    /// missing-owner) work it decides before view liveness, so a live
+    /// sibling satisfies only work no exit orders away from it. A bare
+    /// pid or a dead view is not a waiter.
+    fn waiter_proof(
+        &self,
+        pid: u32,
+        owner: Option<ProcessViewId>,
+        record_hook_ts_ns: Option<u64>,
+    ) -> crate::discovery::refresh_queue::WaiterProof {
+        use crate::discovery::refresh_queue::WaiterProof;
+        let exit_proven =
+            record_hook_ts_ns.is_some_and(|hook| self.recorded_exit_at_or_after(pid, hook));
+        if let Some(id) = owner {
+            match self
+                .views
+                .iter()
+                .find(|view| view.id() == id && view.pid() == pid)
+            {
+                Some(view) if view.still_the_same() => {
+                    if exit_proven && !view.retained_pin().has_pidfd() {
+                        return WaiterProof::EndedGeneration;
+                    }
+                    return WaiterProof::LiveView;
+                }
+                Some(_) if exit_proven => return WaiterProof::EndedGeneration,
+                Some(_) => return WaiterProof::DeadView,
+                None => {}
+            }
+        }
+        if !self.views.iter().any(|view| view.pid() == pid)
+            && !self.proc_root.join(pid.to_string()).exists()
+        {
+            return WaiterProof::Gone;
+        }
+        if exit_proven {
+            return WaiterProof::EndedGeneration;
+        }
+        if self
+            .views
+            .iter()
+            .any(|view| view.pid() == pid && view.still_the_same())
+        {
+            WaiterProof::LiveView
+        } else if self.views.iter().any(|view| view.pid() == pid) {
+            WaiterProof::DeadView
+        } else {
+            WaiterProof::LivePid
+        }
+    }
+
     /// Whether a refresh refused at a full queue is retried by a later
     /// pass without a fresh record: some later service pass must run (not
     /// the collected finish), and the member must still be reachable —
-    /// a retained view of the SAME generation (its owed refresh
-    /// re-requests; a dead original under a reused pid is dropped work,
-    /// never retried) or a live pid the pass cursor re-lists whose
-    /// record predates no recorded exit (an exit at or after the hook
-    /// proves the record's generation ended, so the live pid is a
-    /// successor). Fail-closed: anything else is dropped work.
-    fn refused_refresh_retryable(&self, pid: u32, record_hook_ts_ns: Option<u64>) -> bool {
-        if self.collected_finish_actions.is_some() {
-            return false;
-        }
-        // A retained view anchors the member's generation: only the
-        // same generation (pin-verified) keeps its owed refresh.
-        if self.views.iter().any(|view| view.pid() == pid) {
-            return self
-                .views
-                .iter()
-                .any(|view| view.pid() == pid && view.still_the_same());
-        }
-        if !self.proc_root.join(pid.to_string()).exists() {
-            return false;
-        }
-        !matches!(
-            record_hook_ts_ns,
-            Some(hook) if self.recorded_exit_at_or_after(pid, hook)
-        )
+    /// a live waiter proof. Fail-closed: anything else is dropped work.
+    fn refused_refresh_retryable(
+        &self,
+        pid: u32,
+        owner: Option<ProcessViewId>,
+        record_hook_ts_ns: Option<u64>,
+    ) -> bool {
+        self.collected_finish_actions.is_none()
+            && self.waiter_proof(pid, owner, record_hook_ts_ns).is_live()
     }
 
     fn clear_refresh_for_view(&mut self, view: ProcessViewId, pid: u32) {
@@ -33176,6 +33317,14 @@ impl Engine {
         complete: bool,
         malformed: u64,
     ) -> Result<()> {
+        // F1: retained records are in hand across passes (an incomplete
+        // batch waits for its journal), so their exits seed the order
+        // ledger at retain time, before any interim refusal is judged.
+        // Dispatch re-records idempotently through the tap.
+        let records: Vec<DiscoveryRecord> = records.into_iter().collect();
+        for record in &records {
+            self.note_exit_order_record(record);
+        }
         let batch = self
             .terminal_batch
             .as_mut()
@@ -35220,6 +35369,7 @@ impl Engine {
             record.kind,
             DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
         ) {
+            self.record_all_leader_exit(pid, record.hook_ts_ns);
             self.note_exit_tap(pid, record.hook_ts_ns);
         }
         // 6.14 Option B: seed the exe-identity stash from every EXEC,
@@ -35280,10 +35430,11 @@ impl Engine {
                 if let Some(admission) = self.admitted_cgroup_views.get_mut(&view) {
                     admission.closed_ns = None;
                 }
-                let accepted = self.request_refresh_consumed_for_view(
+                let accepted = self.request_refresh_consumed_for_matched(
                     pid,
                     crate::attach::monotonic_ns(),
                     view,
+                    record.hook_ts_ns,
                 );
                 if record.kind == DISCOVERY_KIND_EXEC {
                     if accepted {
@@ -36123,6 +36274,11 @@ impl Engine {
         if let Some(batch) = self.terminal_batch.as_ref() {
             batch.authority.tag_matching(&mut diverted[diverted_base..]);
         }
+        // F1: every nested pull this pass diverted is an order fact in
+        // hand. Seed the ledger from the diverted slice before any
+        // subsequently refused head is judged: dispatch re-records
+        // idempotently when the stash rejoins and dispatches.
+        self.preseed_exit_order_ledger(&diverted[diverted_base..]);
         let fresh = diverted.len().saturating_sub(diverted_base);
         self.charge_discovery_drain(fresh, diverted_malformed);
         self.record_malformed_discovery(diverted_malformed);
@@ -36159,6 +36315,16 @@ impl Engine {
             closure.fail();
             return Ok(false);
         }
+        // hg#2/F1: no seed at pass entry. The extraction sites that
+        // own these vecs (ordinary batch, backlog quantum) seed every
+        // exit in hand — including inline retained-pid exits — before
+        // records dispatch, so a pass only ever re-sees seeded exits.
+        // Records pulled mid-pass seed where they land instead: nested
+        // diverts at the end of each pressure service pass, terminal
+        // retains in `retain_terminal_batch`. The other callers cannot
+        // meet a refusal with a same-pass exit (collected-finish
+        // singles carry no pair, session-startup vecs meet an empty
+        // queue, tick re-dispatches share the owned vec).
         // A re-parked rotation never leaks across record passes: this pass
         // sets it again only if it re-parks a head itself.
         self.pressure_rotation_pending = false;
@@ -45585,6 +45751,10 @@ impl Engine {
         let retained_pids: BTreeSet<_> = self.views.iter().map(ProcessView::pid).collect();
         self.prune_group_last_records(&retained_pids);
         self.note_session_probe_scope(session);
+        // hg#2: seed the full in-hand vec before the extraction below
+        // splits it; inline retained-pid exits never join the deferred
+        // subset, so seeding after the split would miss them.
+        self.preseed_exit_order_ledger(&queued);
         let mut deferred_exits = Vec::new();
         if self.admits_generations() {
             deferred_exits.extend(queued.extract_if(.., |queued| {
@@ -45820,6 +45990,10 @@ impl Engine {
         let retained_pids: BTreeSet<_> = self.views.iter().map(ProcessView::pid).collect();
         self.prune_group_last_records(&retained_pids);
         self.note_session_probe_scope(session);
+        // hg#2: seed the full in-hand vec before the extraction below
+        // splits it; inline retained-pid exits never join the deferred
+        // subset, so seeding after the split would miss them.
+        self.preseed_exit_order_ledger(&records);
         let mut deferred_exits = Vec::new();
         if self.admits_generations() {
             // Move-only: the deferred exits move out in encounter order;

@@ -61104,6 +61104,349 @@ fn refresh_queue_full_consumed_exec_dispatch_files_live_loss() {
     );
 }
 
+/// hg#2: a same-batch record-then-exit refusal. The batch defers the exit
+/// (the pid has no retained view) so the exec's refresh refusal is judged
+/// before the exit is recorded: the pid is /proc-live (reused), no exit is
+/// on the order ledger yet, the refusal defers as unfinished — and the exit
+/// that arrives later in the same batch never reconciles it, so the
+/// original refresh loss is uncounted. The batch's own exits are order
+/// facts whether or not they have dispatched yet, so the refusal must see
+/// them: the exit at or after the record hook proves the generation ended
+/// and the refusal files the loss, never the unfinished row.
+#[test]
+fn same_batch_record_then_exit_refusal_counts_the_original_loss() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    let pid = FAKE_PID_FLOOR + 40_000;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let mut exec = exec_record_for(pid);
+    exec.hook_ts_ns = 2_000_000;
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 3_000_000;
+    apply_ordinary_batch(
+        &mut engine,
+        &mut ScriptedSession::default(),
+        vec![exec, exit],
+    )
+    .unwrap();
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// hg#2 kind-7 twin: a `LEADER_EXIT_MAPPINGS` record seeds the order
+/// ledger exactly like kind 6 (both defer; both tap). A seed that only
+/// matched kind 6 would leave this refusal deferred.
+#[test]
+fn same_batch_mappings_exit_refusal_counts_the_original_loss() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    let pid = FAKE_PID_FLOOR + 40_002;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let mut exec = exec_record_for(pid);
+    exec.hook_ts_ns = 2_000_000;
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT_MAPPINGS;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 3_000_000;
+    apply_ordinary_batch(
+        &mut engine,
+        &mut ScriptedSession::default(),
+        vec![exec, exit],
+    )
+    .unwrap();
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// hg#2 healthy twin: a same-batch exit BEFORE the record hook is a stale
+/// exit (an older generation died before this record's clock), so it proves
+/// nothing about the record's generation and the refusal still defers.
+#[test]
+fn same_batch_stale_exit_before_record_hook_still_defers_unfinished() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    let pid = FAKE_PID_FLOOR + 40_001;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let mut exec = exec_record_for(pid);
+    exec.hook_ts_ns = 3_000_000;
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 2_000_000;
+    apply_ordinary_batch(
+        &mut engine,
+        &mut ScriptedSession::default(),
+        vec![exec, exit],
+    )
+    .unwrap();
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![R2_UNFINISHED.to_string()],
+        }
+    );
+}
+
+/// hg#2 backlog-quantum twin: the quantum extracts deferred exits from
+/// its pulled records exactly like an ordinary batch, so it seeds the
+/// order ledger from the records in hand before it extracts. Without the
+/// quantum-site seed this refusal defers as unfinished and the loss is
+/// uncounted; only the quantum-site seed makes it file the loss.
+#[test]
+fn backlog_quantum_record_then_exit_refusal_counts_the_original_loss() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    let pid = FAKE_PID_FLOOR + 40_003;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let mut exec = exec_record_for(pid);
+    exec.hook_ts_ns = 2_000_000;
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 3_000_000;
+    for record in [exec, exit] {
+        engine
+            .pending_discovery_records
+            .push(QueuedDiscoveryRecord {
+                record,
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            });
+    }
+    engine
+        .service_backlog_quantum(&mut ScriptedSession::default())
+        .unwrap();
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// hg#2 backlog-quantum healthy twin: a stale exit (before the record
+/// hook) proves nothing, so the quantum-path refusal still defers.
+#[test]
+fn backlog_quantum_stale_exit_before_record_hook_still_defers_unfinished() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    let pid = FAKE_PID_FLOOR + 40_004;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let mut exec = exec_record_for(pid);
+    exec.hook_ts_ns = 3_000_000;
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 2_000_000;
+    for record in [exec, exit] {
+        engine
+            .pending_discovery_records
+            .push(QueuedDiscoveryRecord {
+                record,
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            });
+    }
+    engine
+        .service_backlog_quantum(&mut ScriptedSession::default())
+        .unwrap();
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![R2_UNFINISHED.to_string()],
+        }
+    );
+}
+
+/// hg#2 retained-pid twin: the exit is NOT deferred (its pid is retained),
+/// so it dispatches inline after the exec. The seed covers the full
+/// in-hand vec, not just the extracted subset: a seed of the extracted
+/// exits only would leave this matched refusal deferred. The owner is a
+/// weak-pinned zombie (Tier-1 fixture): weak-live, so it yields to the
+/// recorded exit and files the loss.
+#[test]
+fn same_batch_inline_exit_for_weak_zombie_owner_counts_the_original_loss() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let view = ProcessViewId(6_031);
+    let weak =
+        crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view");
+    let admitted = weak.admitted_ns();
+    engine.views.push(weak);
+    engine.next_view_id = 6_032;
+    child
+        .inner_mut()
+        .kill()
+        .expect("kill the owner without reaping it");
+    wait_sleep_child_zombie(pid);
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let mut exec = exec_record_for(pid);
+    exec.hook_ts_ns = admitted + 1_000_000;
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = admitted + 2_000_000;
+    apply_ordinary_batch(
+        &mut engine,
+        &mut ScriptedSession::default(),
+        vec![exec, exit],
+    )
+    .unwrap();
+    // The matched exec also issues its (hookless, non-counting) retry
+    // signal, refused alongside: the established R9 dropped-plus-retry
+    // pair. Only the consumed refusal counts the loss.
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![
+                super::REFRESH_QUEUE_DROPPED_REASON.to_string(),
+                R2_RETRY_UNFINISHED.to_string(),
+            ],
+        }
+    );
+}
+
+/// hg#2 retained-pid healthy twin: a stale inline exit (before the record
+/// hook) proves nothing about the weak owner's generation, so the matched
+/// refusal still defers.
+#[test]
+fn same_batch_stale_inline_exit_for_weak_zombie_owner_still_defers_unfinished() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let view = ProcessViewId(6_033);
+    let weak =
+        crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view");
+    let admitted = weak.admitted_ns();
+    engine.views.push(weak);
+    engine.next_view_id = 6_034;
+    child
+        .inner_mut()
+        .kill()
+        .expect("kill the owner without reaping it");
+    wait_sleep_child_zombie(pid);
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let mut exec = exec_record_for(pid);
+    exec.hook_ts_ns = admitted + 2_000_000;
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = admitted + 1_000_000;
+    apply_ordinary_batch(
+        &mut engine,
+        &mut ScriptedSession::default(),
+        vec![exec, exit],
+    )
+    .unwrap();
+    // The matched exec also issues its (hookless, non-counting) retry
+    // signal, refused alongside: consumed and retry both defer.
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![R2_UNFINISHED.to_string(), R2_RETRY_UNFINISHED.to_string(),],
+        }
+    );
+}
+
+/// hy4f F6: under collected finish the queue consumes no waiter proof
+/// (`RefreshQueue::request` returns before relief) and the refusal arm
+/// short-circuits to loss, so computing the proof spends its liveness
+/// reads for nothing. The gate must skip it: zero generation probes, and
+/// the loss verdict is unchanged.
+#[test]
+fn collected_finish_refusal_computes_no_waiter_proof() {
+    let (mut engine, _proc) = r2_full_queue_engine(Scope::System);
+    let child = spawn_execed_sleep();
+    let pid = child.pid();
+    let view = ProcessViewId(6_041);
+    engine
+        .views
+        .push(ProcessView::open(view, pid).expect("live view"));
+    engine.next_view_id = 6_042;
+    engine.collected_finish_actions = Some(1);
+    let before = crate::process::generation_probe_test::count();
+    let accepted = engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
+    assert!(!accepted, "the full queue refuses");
+    assert_eq!(
+        crate::process::generation_probe_test::count() - before,
+        0,
+        "no waiter proof is computed when nothing consumes it"
+    );
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// hg#2 fixture: a full refresh queue the batch cannot drain before the
+/// head refuses. The preloaded entries name live pids (their /proc dirs
+/// exist in the hermetic root), so relief finds no departed victim; the
+/// batch runs with pressure episodes held off (`in_refresh_tick`, whose
+/// only reader is the pressure gate), so no service pass frees a slot
+/// before the head dispatches. The exit deferral, the refusal arm, the
+/// order ledger and the end-of-batch tick all run unmodified.
+fn hg2_full_queue_engine() -> (Engine, tempfile::TempDir) {
+    let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
+    for offset in 0..MAX_PENDING_REFRESH as u32 {
+        let dir = proc_root.path().join((FAKE_PID_FLOOR + offset).to_string());
+        if !dir.exists() {
+            std::fs::create_dir(dir).unwrap();
+        }
+    }
+    engine.in_refresh_tick = true;
+    (engine, proc_root)
+}
+
 #[test]
 fn refresh_queue_full_consumed_live_member_defers_unfinished() {
     // The healthy twin: a refused consumed request whose member a later
@@ -61207,9 +61550,9 @@ fn refresh_queue_full_consumed_record_exit_orders_reuse() {
         let pid = FAKE_PID_FLOOR + 30_000;
         // A live successor answers under the pid.
         std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
-        engine.unmatched_leader_exit_events.insert((pid, exit));
+        engine.all_leader_exit_events.insert((pid, exit));
         assert!(
-            engine.unmatched_leader_exit_events.contains(&(pid, exit)),
+            engine.all_leader_exit_events.contains(&(pid, exit)),
             "{label}: fixture precondition: the exit is recorded"
         );
         let accepted = match hook {
@@ -61247,7 +61590,7 @@ fn refresh_queue_full_consumed_export_record_with_exit_files_live_loss() {
     let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
     let pid = FAKE_PID_FLOOR + 10_000;
     std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
-    engine.unmatched_leader_exit_events.insert((pid, 6_000));
+    engine.all_leader_exit_events.insert((pid, 6_000));
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_FUNCTION_LIST_RETURN;
     record.symbol_id = HookRegistry::builtin().id("C_GetFunctionList").unwrap();
@@ -61286,7 +61629,7 @@ fn refresh_queue_full_consumed_selection_record_with_exit_files_live_loss() {
     let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
     let pid = FAKE_PID_FLOOR + 10_000;
     std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
-    engine.unmatched_leader_exit_events.insert((pid, 6_000));
+    engine.all_leader_exit_events.insert((pid, 6_000));
     engine.selection_bindings.insert(
         7,
         SelectionBindingFact {
@@ -61342,7 +61685,7 @@ fn refresh_queue_full_consumed_loader_record_with_exit_files_live_loss() {
     let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
     let pid = FAKE_PID_FLOOR + 10_000;
     std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
-    engine.unmatched_leader_exit_events.insert((pid, 6_000));
+    engine.all_leader_exit_events.insert((pid, 6_000));
     engine.counter_snapshot.loader_hits = 1;
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
     record.kind = DISCOVERY_KIND_LOADER;
@@ -61386,7 +61729,7 @@ fn refresh_queue_full_consumed_exec_record_with_exit_files_live_loss() {
     let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
     let pid = FAKE_PID_FLOOR + 10_000;
     std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
-    engine.unmatched_leader_exit_events.insert((pid, 6_000));
+    engine.all_leader_exit_events.insert((pid, 6_000));
     let mut record = exec_record_for(pid);
     record.hook_ts_ns = 5_000;
     engine.dispatch_lifecycle_record(
@@ -61446,6 +61789,1296 @@ fn refresh_queue_full_retry_of_a_gone_member_stays_unfinished() {
             max_dropped_age_ms: None,
             refresh_rows: vec![R2_RETRY_UNFINISHED.to_string()],
         }
+    );
+}
+
+/// Waits until `pid` reads as a zombie (an unreaped dead generation),
+/// or fails past a bounded deadline. Kill delivery is asynchronous;
+/// an immediate read would race it.
+fn wait_sleep_child_zombie(pid: u32) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !crate::process::process_is_zombie(pid) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the waiter must zombify within the deadline"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// An engine whose refresh queue is full of ownerless departed entries
+/// (fake pids, never alive), so every one is a relief victim and the
+/// next new request exercises the relief decision.
+fn relief_full_queue_engine() -> (Engine, tempfile::TempDir) {
+    let proc_root = tempfile::tempdir().expect("hermetic proc root");
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    engine.proc_root = proc_root.path().to_path_buf();
+    for offset in 0..MAX_PENDING_REFRESH as u32 {
+        assert!(engine.request_refresh_consumed(FAKE_PID_FLOOR + offset, Some(1_000)));
+    }
+    assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
+    (engine, proc_root)
+}
+
+/// Fail-closed twin: a dead retained view is not a waiter — relief
+/// must not admit its refresh for a later pass that can never service
+/// the dead generation. The refusal files the R2 loss instead.
+#[test]
+fn relief_refuses_a_dead_view_waiter_and_files_loss() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let view = ProcessViewId(5_001);
+    engine.views.push(ProcessView::open(view, pid).unwrap());
+    assert!(
+        engine.views[0].still_the_same(),
+        "fixture precondition: the retained view is live"
+    );
+    child.close();
+    assert!(
+        !engine.views[0].still_the_same(),
+        "fixture precondition: the retained generation died"
+    );
+    let accepted = engine.request_refresh_consumed_for_view(pid, Some(4_000_000), view);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// Fail-closed twin: a reused pid is not the waiter's generation — a
+/// recorded exit at the record's hook proves the waiter's generation
+/// ended, so relief must refuse and the refusal files the R2 loss.
+/// The waiter is a genuinely live process (so current relief engages
+/// through real `/proc`) with a scripted older-generation exit.
+#[test]
+fn relief_refuses_a_reused_pid_waiter_and_files_loss() {
+    let (mut engine, proc_root) = relief_full_queue_engine();
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    engine.all_leader_exit_events.insert((pid, 6_000));
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    child.close();
+}
+
+/// Healthy twin: a live retained view is a waiter — relief evicts a
+/// departed victim and admits the refresh.
+#[test]
+fn relief_admits_a_live_view_waiter() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let me = std::process::id();
+    let view = ProcessViewId(5_000);
+    engine.views.push(ProcessView::open(view, me).unwrap());
+    let victim = FAKE_PID_FLOOR;
+    assert!(
+        engine.refresh_queue.contains_key(&victim),
+        "fixture precondition: the lowest fake pid is queued"
+    );
+    let accepted = engine.request_refresh_consumed_for_view(me, Some(4_000_000), view);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: true,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![],
+        }
+    );
+    assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
+    assert!(
+        !engine.refresh_queue.contains_key(&victim),
+        "relief evicted the departed victim"
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&me),
+        "relief admitted the live waiter's refresh"
+    );
+}
+
+/// Healthy twin: a live viewless pid with no exit against its record
+/// is a waiter — relief evicts a departed victim and admits it.
+#[test]
+fn relief_admits_a_live_newcomer_waiter() {
+    let (mut engine, proc_root) = relief_full_queue_engine();
+    let pid = FAKE_PID_FLOOR + 30_000;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let victim = FAKE_PID_FLOOR;
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: true,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![],
+        }
+    );
+    assert!(
+        !engine.refresh_queue.contains_key(&victim),
+        "relief evicted the departed victim"
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&pid),
+        "relief admitted the live newcomer's refresh"
+    );
+}
+
+/// Healthy twin across the liveness-source change: a genuinely live
+/// newcomer is admitted by relief both through real `/proc` (current)
+/// and through the hermetic root (fixed).
+#[test]
+fn relief_admits_a_live_newcomer_waiter_on_either_proc_root() {
+    let (mut engine, proc_root) = relief_full_queue_engine();
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let victim = FAKE_PID_FLOOR;
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: true,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![],
+        }
+    );
+    assert!(
+        !engine.refresh_queue.contains_key(&victim),
+        "relief evicted the departed victim"
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&pid),
+        "relief admitted the live newcomer's refresh"
+    );
+    child.close();
+}
+
+/// A gone waiter is not a waiter even with a victim present: relief
+/// skips it and the refusal files the R2 loss.
+#[test]
+fn relief_skips_a_gone_waiter_and_files_loss() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let pid = FAKE_PID_FLOOR + 30_000;
+    let victim = FAKE_PID_FLOOR;
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&victim),
+        "no relief for a gone waiter: the victim stays queued"
+    );
+}
+
+/// Without a victim no relief grants: a live waiter's refused refresh
+/// still defers as unfinished work (the victim scan is preserved).
+#[test]
+fn relief_without_victim_defers_a_live_waiter() {
+    let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
+    let pid = FAKE_PID_FLOOR + 20_000;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![R2_UNFINISHED.to_string()],
+        }
+    );
+}
+
+/// An unknown hook proves nothing: a live waiter's refresh still
+/// relieves (fail-open, as before).
+#[test]
+fn relief_admits_unknown_hook_waiter() {
+    let (mut engine, proc_root) = relief_full_queue_engine();
+    let pid = FAKE_PID_FLOOR + 30_000;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let accepted = engine.request_refresh_consumed(pid, Some(4_000_000));
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: true,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![],
+        }
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&pid),
+        "relief admitted the unknown-hook waiter's refresh"
+    );
+}
+
+/// A zombie generation whose exit is recorded is dead work: relief
+/// refuses it and the refusal files the R2 loss (zombies count as
+/// gone, like everywhere else).
+#[test]
+fn relief_refuses_a_recorded_zombie_waiter_and_files_loss() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    engine.proc_root = std::path::PathBuf::from("/proc");
+    let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    child
+        .inner_mut()
+        .kill()
+        .expect("kill the waiter without reaping it");
+    wait_sleep_child_zombie(pid);
+    engine.all_leader_exit_events.insert((pid, 6_000));
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// A zombie without a recorded exit proves nothing either way: relief
+/// still admits it (fail-open, as before).
+#[test]
+fn relief_admits_an_unrecorded_zombie_waiter() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    engine.proc_root = std::path::PathBuf::from("/proc");
+    let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    child
+        .inner_mut()
+        .kill()
+        .expect("kill the waiter without reaping it");
+    wait_sleep_child_zombie(pid);
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: true,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![],
+        }
+    );
+}
+
+/// Caller-level twin (exec intake): an exec matched to a dead retained
+/// view is not a waiter — relief refuses it and the R2 loss files.
+#[test]
+fn relief_matched_exec_of_a_dead_view_files_loss() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(5_001), pid).unwrap());
+    child.close();
+    assert!(
+        !engine.views[0].still_the_same(),
+        "fixture precondition: the retained generation died"
+    );
+    engine.dispatch_lifecycle_record(
+        &mut ScriptedSession::default(),
+        &exec_record_for(pid),
+        &mut PendingViewRetirements::new(),
+    );
+    // The consumed exec refresh drops with its loss; the retirement
+    // path's own re-request carries no record, so it stays an
+    // unfinished retry row rather than a second loss.
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![
+                super::REFRESH_QUEUE_DROPPED_REASON.to_string(),
+                R2_RETRY_UNFINISHED.to_string(),
+            ],
+        }
+    );
+}
+
+/// A live process with mixed-generation retained views: the first
+/// names the dead original generation (scripted pin), the second the
+/// live successor (real pin), both under one pid. Models pid reuse
+/// without recycling real pids.
+fn mixed_generation_views() -> (ParkedSleep, ProcessView, ProcessView) {
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let dead = crate::process::reused_process_view_for_test(ProcessViewId(6_011), pid).unwrap();
+    assert!(
+        !dead.still_the_same(),
+        "fixture precondition: the original view is dead"
+    );
+    let live = ProcessView::open(ProcessViewId(6_012), pid).unwrap();
+    assert!(
+        live.still_the_same(),
+        "fixture precondition: the successor view is live"
+    );
+    (child, dead, live)
+}
+
+/// Killing twin: a refresh owned by the dead original is not rescued
+/// by its live successor sibling — the exact owner is pin-checked, so
+/// the refusal files the R2 loss (victimless queue).
+#[test]
+fn mixed_dead_owner_is_not_rescued_by_live_sibling() {
+    let (mut engine, _proc) = r2_full_queue_engine(Scope::System);
+    let (child, dead, live) = mixed_generation_views();
+    let pid = live.pid();
+    engine.views.push(dead);
+    engine.views.push(live);
+    let accepted =
+        engine.request_refresh_consumed_for_view(pid, Some(4_000_000), ProcessViewId(6_011));
+    child.close();
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// Killing twin: same, with relief victims available — relief skips
+/// the dead owner (the victim stays queued) and the loss files.
+#[test]
+fn mixed_dead_owner_skips_relief_despite_victims() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let (child, dead, live) = mixed_generation_views();
+    let pid = live.pid();
+    engine.views.push(dead);
+    engine.views.push(live);
+    let victim = FAKE_PID_FLOOR;
+    let accepted =
+        engine.request_refresh_consumed_for_view(pid, Some(4_000_000), ProcessViewId(6_011));
+    child.close();
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&victim),
+        "relief skipped the dead owner: the victim stays queued"
+    );
+}
+
+/// Killing twin: a viewless record ordered before the old generation's
+/// exit is not rescued by a live same-pid view — the exit-order check
+/// runs alongside view liveness, so the refusal files the R2 loss
+/// (victimless queue).
+#[test]
+fn mixed_viewless_hook_ordered_loss_despite_live_sibling() {
+    let (mut engine, _proc) = r2_full_queue_engine(Scope::System);
+    let (child, dead, live) = mixed_generation_views();
+    let pid = live.pid();
+    engine.views.push(dead);
+    engine.views.push(live);
+    engine.all_leader_exit_events.insert((pid, 6_000));
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
+    child.close();
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// Killing twin: same, with relief victims available — relief skips
+/// the ordered-dead record (the victim stays queued).
+#[test]
+fn mixed_viewless_hook_ordered_skips_relief_despite_victims() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let (child, dead, live) = mixed_generation_views();
+    let pid = live.pid();
+    engine.views.push(dead);
+    engine.views.push(live);
+    let victim = FAKE_PID_FLOOR;
+    engine.all_leader_exit_events.insert((pid, 6_000));
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 5_000);
+    child.close();
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&victim),
+        "relief skipped the ordered-dead record: the victim stays queued"
+    );
+}
+
+/// Healthy twin: the live successor owner still relieves even beside
+/// a recorded exit for the pid — a pin-live exact owner wins over a
+/// contradictory exit (the exit cannot belong to the live generation).
+#[test]
+fn mixed_live_owner_with_proving_exit_still_admits() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let (child, dead, live) = mixed_generation_views();
+    let pid = live.pid();
+    engine.views.push(dead);
+    engine.views.push(live);
+    let victim = FAKE_PID_FLOOR;
+    engine.all_leader_exit_events.insert((pid, 6_000));
+    let accepted = engine.request_refresh_consumed_for_matched(
+        pid,
+        Some(4_000_000),
+        ProcessViewId(6_012),
+        5_000,
+    );
+    child.close();
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: true,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![],
+        }
+    );
+    assert!(
+        !engine.refresh_queue.contains_key(&victim),
+        "relief admitted the live owner's refresh"
+    );
+}
+
+/// Healthy twin: a viewless record the exit does not order (hook past
+/// the exit) still relieves beside mixed views.
+#[test]
+fn mixed_viewless_unordered_still_admits() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let (child, dead, live) = mixed_generation_views();
+    let pid = live.pid();
+    engine.views.push(dead);
+    engine.views.push(live);
+    engine.all_leader_exit_events.insert((pid, 6_000));
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 7_000);
+    child.close();
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: true,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![],
+        }
+    );
+}
+
+/// Healthy twin: same, victimless — the unordered record defers as
+/// unfinished work.
+#[test]
+fn mixed_viewless_unordered_defers_without_victim() {
+    let (mut engine, _proc) = r2_full_queue_engine(Scope::System);
+    let (child, dead, live) = mixed_generation_views();
+    let pid = live.pid();
+    engine.views.push(dead);
+    engine.views.push(live);
+    engine.all_leader_exit_events.insert((pid, 6_000));
+    let accepted = engine.request_refresh_consumed_for_record(pid, Some(4_000_000), 7_000);
+    child.close();
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![R2_UNFINISHED.to_string()],
+        }
+    );
+}
+
+/// A missing owner degrades to the pid-wide proof: ordered before an
+/// exit it files loss; unordered (or hook-unknown) it relieves like
+/// any live pid.
+#[test]
+fn mixed_missing_owner_falls_back_to_pid_proof() {
+    for (hook, loss) in [(5_000u64, true), (7_000u64, false), (0u64, false)] {
+        let (mut engine, _proc) = relief_full_queue_engine();
+        let (child, dead, live) = mixed_generation_views();
+        let pid = live.pid();
+        engine.views.push(dead);
+        engine.views.push(live);
+        engine.all_leader_exit_events.insert((pid, 6_000));
+        let accepted = engine.request_refresh_consumed_for_matched(
+            pid,
+            Some(4_000_000),
+            ProcessViewId(9_999),
+            hook,
+        );
+        child.close();
+        let expected = if loss {
+            R2Refusal {
+                accepted: false,
+                truncated: 1,
+                dropped: 0,
+                dropped_unknown: 1,
+                max_dropped_age_ms: None,
+                refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+            }
+        } else {
+            R2Refusal {
+                accepted: true,
+                truncated: 0,
+                dropped: 0,
+                dropped_unknown: 0,
+                max_dropped_age_ms: None,
+                refresh_rows: vec![],
+            }
+        };
+        assert_eq!(r2_refusal(&engine, accepted), expected, "hook {hook}");
+    }
+}
+
+/// Killing twin: a fallback-pinned (start-time-only) owner that is
+/// an unreaped zombie still matches its weak pin, but its recorded
+/// exit always wins — relief skips it (the victim stays queued) and
+/// the refusal files the R2 loss instead of attributing dead work to
+/// a live generation.
+#[test]
+fn mixed_weak_owned_zombie_with_exit_files_loss() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let view = ProcessViewId(6_021);
+    let weak =
+        crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view");
+    assert!(
+        !weak.retained_pin().has_pidfd(),
+        "fixture precondition: the owner pin is a weak fallback"
+    );
+    engine.views.push(weak);
+    child
+        .inner_mut()
+        .kill()
+        .expect("kill the owner without reaping it");
+    wait_sleep_child_zombie(pid);
+    assert!(
+        engine.views[0].still_the_same(),
+        "fixture precondition: the weak pin still matches the zombie"
+    );
+    let victim = FAKE_PID_FLOOR;
+    engine.all_leader_exit_events.insert((pid, 6_000));
+    let accepted = engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&victim),
+        "relief skipped the weak dead owner: the victim stays queued"
+    );
+}
+
+/// Killing twin, victimless: same weak-zombie owner without relief
+/// victims — the refusal files the R2 loss instead of deferring.
+#[test]
+fn mixed_weak_owned_zombie_without_victim_files_loss() {
+    let (mut engine, _proc) = r2_full_queue_engine(Scope::System);
+    let mut child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let view = ProcessViewId(6_021);
+    engine.views.push(
+        crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view"),
+    );
+    child
+        .inner_mut()
+        .kill()
+        .expect("kill the owner without reaping it");
+    wait_sleep_child_zombie(pid);
+    engine.all_leader_exit_events.insert((pid, 6_000));
+    let accepted = engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// Healthy twin: a weak-pinned LIVE owner with no ordering exit still
+/// relieves — the strength gate only yields to a recorded exit, it
+/// never demotes live weak work by itself.
+#[test]
+fn mixed_weak_live_owner_without_exit_still_admits() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let view = ProcessViewId(6_021);
+    engine.views.push(
+        crate::process::start_time_pinned_process_view_for_test(view, pid).expect("weak view"),
+    );
+    assert!(
+        !engine.views[0].retained_pin().has_pidfd(),
+        "fixture precondition: the owner pin is a weak fallback"
+    );
+    let victim = FAKE_PID_FLOOR;
+    let accepted = engine.request_refresh_consumed_for_matched(pid, Some(4_000_000), view, 5_000);
+    child.close();
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: true,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![],
+        }
+    );
+    assert!(
+        !engine.refresh_queue.contains_key(&victim),
+        "relief admitted the live weak owner's refresh"
+    );
+}
+
+/// A mismatched owner id (naming a view of another pid) is not the
+/// waiter's generation: the proof degrades to the pid-wide verdict
+/// instead of borrowing a foreign pin.
+#[test]
+fn mismatched_owner_id_falls_back_to_pid_proof() {
+    let (mut engine, _proc) = relief_full_queue_engine();
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(6_022), pid).unwrap());
+    // A gone pid validated against another pid's live view: without
+    // the pid check the foreign pin would wrongly prove it live.
+    let gone = FAKE_PID_FLOOR + 30_000;
+    let victim = FAKE_PID_FLOOR;
+    let accepted = engine.request_refresh_consumed_for_matched(
+        gone,
+        Some(4_000_000),
+        ProcessViewId(6_022),
+        5_000,
+    );
+    child.close();
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&victim),
+        "relief skipped the mismatched owner: the victim stays queued"
+    );
+}
+
+/// Pid-wide proof with all dead views and a live pid: no live
+/// sibling exists to satisfy the work, so the dead views read dead
+/// and the refusal files the R2 loss.
+#[test]
+fn pid_wide_all_dead_views_read_dead() {
+    let (mut engine, proc_root) = relief_full_queue_engine();
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let dead = crate::process::reused_process_view_for_test(ProcessViewId(6_013), pid).unwrap();
+    engine.views.push(dead);
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let victim = FAKE_PID_FLOOR;
+    let accepted = engine.request_refresh_consumed(pid, Some(4_000_000));
+    child.close();
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&victim),
+        "relief skipped the dead views: the victim stays queued"
+    );
+}
+
+/// An engine past a matched exit, ready for a reuse refusal: a live
+/// view admitted with a cgroup admission, a matched leader exit
+/// dispatched through the real funnel (closing the admission and
+/// landing in the order ledger, but not in the unmatched ledger),
+/// the view retired (the closed admission survives the removal), the
+/// pid live again under a successor, and a full queue (with relief
+/// victims when `victims`, fully owned otherwise). Returns the
+/// engine, its proc root, the pid, and the exit hook.
+fn matched_exit_reused_state(victims: bool) -> (Engine, tempfile::TempDir, u32, u64) {
+    let (mut engine, proc) = if victims {
+        relief_full_queue_engine()
+    } else {
+        r2_full_queue_engine(Scope::System)
+    };
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let view = ProcessViewId(6_001);
+    engine.views.push(ProcessView::open(view, pid).unwrap());
+    let exit_hook = engine.views[0].admitted_ns();
+    engine.admitted_cgroup_views.insert(
+        view,
+        CgroupAdmission {
+            pid,
+            admitted_ns: 1,
+            closed_ns: None,
+        },
+    );
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = exit_hook;
+    engine.dispatch_lifecycle_record(
+        &mut ScriptedSession::default(),
+        &exit,
+        &mut PendingViewRetirements::new(),
+    );
+    assert_eq!(
+        engine
+            .admitted_cgroup_views
+            .get(&view)
+            .and_then(|admission| admission.closed_ns),
+        Some(exit_hook),
+        "fixture precondition: the exit matched and closed the admission"
+    );
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, exit_hook)),
+        "fixture precondition: the matched exit lands in the order ledger"
+    );
+    assert!(
+        !engine
+            .unmatched_leader_exit_events
+            .contains(&(pid, exit_hook)),
+        "fixture precondition: the matched exit stays out of the unmatched ledger"
+    );
+    // The view retires; the closed admission survives the removal.
+    engine.views.retain(|candidate| candidate.id() != view);
+    // The original died; a successor answers under the pid.
+    child.close();
+    std::fs::create_dir(proc.path().join(pid.to_string())).unwrap();
+    (engine, proc, pid, exit_hook)
+}
+
+/// Admitted-then-retired twin (export intake): the record predates a
+/// matched exit, so the live pid is a successor and the refused
+/// refresh drops with the R2 loss.
+#[test]
+fn matched_exit_orders_export_reuse_loss() {
+    let (mut engine, _proc, pid, exit_hook) = matched_exit_reused_state(false);
+    let hook = exit_hook.saturating_sub(1_000);
+    assert!(hook < exit_hook, "the record predates the exit");
+    let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    record.kind = DISCOVERY_KIND_FUNCTION_LIST_RETURN;
+    record.symbol_id = HookRegistry::builtin().id("C_GetFunctionList").unwrap();
+    record.pid_tgid = u64::from(pid) << 32;
+    record.hook_ts_ns = hook;
+    let outcome = engine
+        .process_export_record(
+            &record,
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    assert_eq!(
+        outcome,
+        DiscoveryRecordOutcome::Rejected(RecordRejection::ExportNoRetainedView)
+    );
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// Admitted-then-retired twin (selection intake): same ordering
+/// through the selection lowering seam.
+#[test]
+fn matched_exit_orders_selection_reuse_loss() {
+    let (mut engine, _proc, pid, exit_hook) = matched_exit_reused_state(false);
+    let hook = exit_hook.saturating_sub(1_000);
+    assert!(hook < exit_hook, "the record predates the exit");
+    engine.selection_bindings.insert(
+        7,
+        SelectionBindingFact {
+            id: 7,
+            context: LoaderContextId::from_case_id(1),
+            view: ProcessViewId(999),
+            object: PinnedObjectId(1),
+            file_offset: 0,
+            hook_id: HookRegistry::builtin().id("C_GetInterface").unwrap(),
+            abi: HookAbi::Interface,
+            attached: true,
+            retired: false,
+            provider: plan::ModuleId(0),
+            observed: false,
+            coverage: SelectionCoverageState::OwnedOpen(NonZeroU64::new(1).unwrap()),
+        },
+    );
+    let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    record.kind = DISCOVERY_KIND_INTERFACE_RETURN;
+    record.pid_tgid = u64::from(pid) << 32;
+    record.binding_id = 7;
+    record.hook_ts_ns = hook;
+    let outcome = engine
+        .process_selection_lowering(
+            &record,
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    assert_eq!(
+        outcome,
+        DiscoveryRecordOutcome::Rejected(RecordRejection::SelectionUnattributed)
+    );
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// Admitted-then-retired twin (loader intake): same ordering through
+/// the loader seam.
+#[test]
+fn matched_exit_orders_loader_reuse_loss() {
+    let (mut engine, _proc, pid, exit_hook) = matched_exit_reused_state(false);
+    let hook = exit_hook.saturating_sub(1_000);
+    assert!(hook < exit_hook, "the record predates the exit");
+    engine.counter_snapshot.loader_hits = 1;
+    let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    record.kind = DISCOVERY_KIND_LOADER;
+    record.pid_tgid = u64::from(pid) << 32;
+    record.hook_ts_ns = hook;
+    let outcome = engine
+        .process_loader_record(
+            QueuedDiscoveryRecord {
+                record,
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            },
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+    assert_eq!(
+        outcome,
+        DiscoveryRecordOutcome::Rejected(RecordRejection::LoaderNoRetainedView)
+    );
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// Admitted-then-retired twin (exec intake): same ordering through
+/// the unmatched exec seam (the view is gone, so no owner matches).
+#[test]
+fn matched_exit_orders_exec_reuse_loss() {
+    let (mut engine, _proc, pid, exit_hook) = matched_exit_reused_state(false);
+    let hook = exit_hook.saturating_sub(1_000);
+    assert!(hook < exit_hook, "the record predates the exit");
+    let mut record = exec_record_for(pid);
+    record.hook_ts_ns = hook;
+    engine.dispatch_lifecycle_record(
+        &mut ScriptedSession::default(),
+        &record,
+        &mut PendingViewRetirements::new(),
+    );
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// Integrated twin: even with relief victims available, a record
+/// that predates a matched exit is not a waiter — relief skips it
+/// (the victim stays queued) and the refusal files the R2 loss.
+#[test]
+fn matched_exit_reuse_skips_relief_despite_victims() {
+    let (mut engine, _proc, pid, exit_hook) = matched_exit_reused_state(true);
+    let hook = exit_hook.saturating_sub(1_000);
+    assert!(hook < exit_hook, "the record predates the exit");
+    let victim = FAKE_PID_FLOOR;
+    assert!(
+        engine.refresh_queue.contains_key(&victim),
+        "fixture precondition: a relief victim is queued"
+    );
+    let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    record.kind = DISCOVERY_KIND_FUNCTION_LIST_RETURN;
+    record.symbol_id = HookRegistry::builtin().id("C_GetFunctionList").unwrap();
+    record.pid_tgid = u64::from(pid) << 32;
+    record.hook_ts_ns = hook;
+    engine
+        .process_export_record(
+            &record,
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&victim),
+        "relief skipped the dead waiter: the victim stays queued"
+    );
+}
+
+/// The order ledger splits from gap attribution: a matched exit lands
+/// in the order ledger while the unmatched ledger stays empty.
+#[test]
+fn matched_exit_lands_only_in_the_order_ledger() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let view = ProcessViewId(6_002);
+    engine.views.push(ProcessView::open(view, pid).unwrap());
+    let hook = engine.views[0].admitted_ns();
+    engine.admitted_cgroup_views.insert(
+        view,
+        CgroupAdmission {
+            pid,
+            admitted_ns: 1,
+            closed_ns: None,
+        },
+    );
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = hook;
+    engine.dispatch_lifecycle_record(
+        &mut ScriptedSession::default(),
+        &exit,
+        &mut PendingViewRetirements::new(),
+    );
+    child.close();
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, hook)),
+        "a matched exit lands in the order ledger"
+    );
+    assert!(
+        engine.unmatched_leader_exit_events.is_empty(),
+        "a matched exit stays out of gap attribution"
+    );
+}
+
+/// An unmatched exit lands in both ledgers: ordering and gap
+/// attribution share the fact.
+#[test]
+fn unmatched_exit_lands_in_both_ledgers() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    let pid = FAKE_PID_FLOOR + 40_000;
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 6_000;
+    engine.dispatch_lifecycle_record(
+        &mut ScriptedSession::default(),
+        &exit,
+        &mut PendingViewRetirements::new(),
+    );
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 6_000)),
+        "an unmatched exit lands in the order ledger"
+    );
+    assert!(
+        engine.unmatched_leader_exit_events.contains(&(pid, 6_000)),
+        "an unmatched exit lands in gap attribution"
+    );
+}
+
+/// A covered-but-viewless exit (the view retired before the ring exit
+/// arrived) still lands in the order ledger; gap attribution skips it
+/// because the admission already covers the generation.
+#[test]
+fn covered_exit_lands_only_in_the_order_ledger() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    let pid = FAKE_PID_FLOOR + 40_000;
+    engine.admitted_cgroup_views.insert(
+        ProcessViewId(6_003),
+        CgroupAdmission {
+            pid,
+            admitted_ns: 1,
+            closed_ns: None,
+        },
+    );
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 6_000;
+    engine.dispatch_lifecycle_record(
+        &mut ScriptedSession::default(),
+        &exit,
+        &mut PendingViewRetirements::new(),
+    );
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 6_000)),
+        "a covered exit lands in the order ledger"
+    );
+    assert!(
+        engine.unmatched_leader_exit_events.is_empty(),
+        "a covered exit stays out of gap attribution"
+    );
+}
+
+/// A proved-kthread exit lands in the order ledger (the death fact is
+/// real) while gap attribution skips kthreads.
+#[test]
+fn kthread_exit_lands_only_in_the_order_ledger() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    let pid = FAKE_PID_FLOOR + 40_000;
+    engine.known_kernel_threads.insert(pid, 0);
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 6_000;
+    engine.dispatch_lifecycle_record(
+        &mut ScriptedSession::default(),
+        &exit,
+        &mut PendingViewRetirements::new(),
+    );
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 6_000)),
+        "a kthread exit lands in the order ledger"
+    );
+    assert!(
+        engine.unmatched_leader_exit_events.is_empty(),
+        "a kthread exit stays out of gap attribution"
+    );
+}
+
+/// A redelivered exit records once: the second delivery changes
+/// nothing and files nothing new.
+#[test]
+fn redelivered_exit_records_once_in_the_order_ledger() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    let pid = FAKE_PID_FLOOR + 40_000;
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 6_000;
+    for _ in 0..2 {
+        engine.dispatch_lifecycle_record(
+            &mut ScriptedSession::default(),
+            &exit,
+            &mut PendingViewRetirements::new(),
+        );
+    }
+    assert_eq!(engine.all_leader_exit_events.len(), 1);
+    assert!(engine.all_leader_exit_events.contains(&(pid, 6_000)));
+}
+
+/// A hook-unknown exit proves no ordering and stays out of the order
+/// ledger.
+#[test]
+fn hook_unknown_exit_stays_out_of_the_order_ledger() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    let pid = FAKE_PID_FLOOR + 40_000;
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 0;
+    engine.dispatch_lifecycle_record(
+        &mut ScriptedSession::default(),
+        &exit,
+        &mut PendingViewRetirements::new(),
+    );
+    assert!(
+        engine.all_leader_exit_events.is_empty(),
+        "a hook-unknown exit records nothing"
+    );
+}
+
+/// Past the bound further exits drop with one honest PARTIAL; earlier
+/// entries keep proving order.
+#[test]
+fn order_ledger_overflow_files_once_and_keeps_earlier_proofs() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    for offset in 0..MAX_SCAN_PIDS as u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 1_000 + u64::from(offset));
+    }
+    assert_eq!(engine.all_leader_exit_events.len(), MAX_SCAN_PIDS);
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.reason.contains("exit-order ledger overflowed")),
+        "no overflow PARTIAL at the bound"
+    );
+    engine.record_all_leader_exit(FAKE_PID_FLOOR + 50_000, 9_000);
+    engine.record_all_leader_exit(FAKE_PID_FLOOR + 50_001, 9_001);
+    assert_eq!(engine.all_leader_exit_events.len(), MAX_SCAN_PIDS);
+    let overflows: Vec<_> = engine
+        .counters
+        .object_skips
+        .iter()
+        .filter(|skip| skip.reason.contains("exit-order ledger overflowed"))
+        .collect();
+    assert_eq!(overflows.len(), 1, "overflow files exactly once");
+    assert_eq!(
+        overflows[0].subject, "live discovery refresh",
+        "the overflow files under its consuming subsystem, leaving ingress counts stable"
+    );
+    assert!(
+        engine
+            .all_leader_exit_events
+            .contains(&(FAKE_PID_FLOOR, 1_000)),
+        "earlier entries keep proving order past the overflow"
     );
 }
 
@@ -68977,6 +70610,301 @@ fn pressure_service_diverts_nested_terminal_pulls_behind_parked() {
     assert_eq!(
         engine.discovery_truncated, 0,
         "diverting never drops the pulled records"
+    );
+}
+
+/// F1: a nested pull that carries the parked head's exit seeds the order
+/// ledger before the head is refused. The head exec parks for pressure;
+/// the eligible selection's service pass pulls the head's exit, diverts
+/// it behind the parked prefix, and stays incomplete; the rotation then
+/// rules every entry out (the rest are parked-protected) and the head is
+/// refused in the same pass. The proving exit was already in hand, so
+/// the refusal must file the R2 loss, never the unfinished row.
+#[test]
+fn pressure_diverted_exit_for_parked_head_files_the_refresh_loss() {
+    let (mut fixture, mut engine, armed, _record, mut session) = armed_seed_route(1);
+    engine.frame_work_budget_ns = u64::MAX;
+    let proc_root = tempfile::tempdir().expect("hermetic proc root");
+    engine.proc_root = proc_root.path().to_path_buf();
+    let pid = engine.views[0].pid();
+    let pid2 = fixture.spawn_peer();
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
+    engine.next_view_id = 2;
+    engine
+        .begin_terminal_drain(armed, Vec::new(), || {
+            Err::<(), _>(anyhow::anyhow!("deferred"))
+        })
+        .unwrap()
+        .unwrap_err();
+    // The head: a live viewless pid (a reused pid's successor).
+    let sleeper = spawn_execed_sleep();
+    let head = sleeper.pid();
+    // Full queue: pid (terminal-protected), pid2 (the eligible
+    // selection), 254 parked-protected fakes. The fakes carry dead
+    // owners (relief only evicts ownerless entries), and every
+    // preloaded pid reads live, so relief finds no departed victim
+    // for the head. (relieve_one reads real /proc, not the hermetic
+    // root — a pre-existing test-only divergence; production agrees.)
+    assert!(engine.request_refresh_consumed(pid, Some(1_000)));
+    assert!(engine.request_refresh_consumed(pid2, Some(1_500)));
+    for offset in 0..254u32 {
+        assert!(engine.request_refresh_consumed_for_view(
+            FAKE_PID_FLOOR + offset,
+            Some(2_000 + u64::from(offset)),
+            ProcessViewId(1000 + offset),
+        ));
+        std::fs::create_dir(proc_root.path().join((FAKE_PID_FLOOR + offset).to_string())).unwrap();
+    }
+    assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
+    for live in [pid, pid2, head] {
+        std::fs::create_dir(proc_root.path().join(live.to_string())).unwrap();
+    }
+    let pid2_before = engine.refresh_queue[&pid2].clone();
+    // The nested pull carries the head's exit at/after the head hook.
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(head) << 32;
+    exit.hook_ts_ns = 3_000_000;
+    session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(exit)))].into();
+    // The parked prefix: the head exec plus one suffix exec per
+    // protected preload pid, so the rotation has exactly one
+    // selectable entry (pid2) and exhausts in a single opportunity.
+    let mut head_exec = exec_record_for(head);
+    head_exec.hook_ts_ns = 2_000_000;
+    let mut records: Vec<QueuedDiscoveryRecord> = std::iter::once(head_exec)
+        .chain((0..254u32).map(|offset| {
+            let mut exec = exec_record_for(FAKE_PID_FLOOR + offset);
+            exec.hook_ts_ns = u64::MAX;
+            exec
+        }))
+        .map(|record| QueuedDiscoveryRecord {
+            record,
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        })
+        .collect();
+    let mut collect = Engine::collect_discovery_records;
+    engine
+        .process_discovery_records(
+            &mut session,
+            &mut records,
+            &mut PendingViewRetirements::new(),
+            &mut true,
+            &mut collect,
+            &mut PauseClosure::new(true),
+        )
+        .expect("pressure service keeps the batch alive");
+    assert_eq!(
+        engine.pressure_service_passes, 1,
+        "one opportunity runs one selected transaction"
+    );
+    assert_eq!(
+        engine.pressure_attempts, 1,
+        "the live selection rescans: a real attempt"
+    );
+    assert_eq!(
+        engine.refresh_queue.get(&pid2),
+        Some(&pid2_before),
+        "the diverting selection keeps its serial and age"
+    );
+    assert_eq!(
+        engine.refresh_queue.len(),
+        MAX_PENDING_REFRESH,
+        "no slot freed: the rotation exhausted"
+    );
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    assert_eq!(
+        engine.pending_discovery_records.len(),
+        1,
+        "the diverted exit waits behind the dispatched prefix"
+    );
+    let diverted = &engine.pending_discovery_records[0].record;
+    assert_eq!(diverted.kind, DISCOVERY_KIND_LEADER_EXIT);
+    assert_eq!((diverted.pid_tgid >> 32) as u32, head);
+}
+
+/// F1 healthy twin: a diverted exit BEFORE the head hook is stale (an
+/// older generation died before the head's clock), so it proves nothing
+/// and the exhausted-rotation refusal still defers.
+#[test]
+fn pressure_diverted_stale_exit_for_parked_head_still_defers_unfinished() {
+    let (mut fixture, mut engine, armed, _record, mut session) = armed_seed_route(1);
+    engine.frame_work_budget_ns = u64::MAX;
+    let proc_root = tempfile::tempdir().expect("hermetic proc root");
+    engine.proc_root = proc_root.path().to_path_buf();
+    let pid = engine.views[0].pid();
+    let pid2 = fixture.spawn_peer();
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
+    engine.next_view_id = 2;
+    engine
+        .begin_terminal_drain(armed, Vec::new(), || {
+            Err::<(), _>(anyhow::anyhow!("deferred"))
+        })
+        .unwrap()
+        .unwrap_err();
+    let sleeper = spawn_execed_sleep();
+    let head = sleeper.pid();
+    assert!(engine.request_refresh_consumed(pid, Some(1_000)));
+    assert!(engine.request_refresh_consumed(pid2, Some(1_500)));
+    for offset in 0..254u32 {
+        assert!(engine.request_refresh_consumed_for_view(
+            FAKE_PID_FLOOR + offset,
+            Some(2_000 + u64::from(offset)),
+            ProcessViewId(1000 + offset),
+        ));
+        std::fs::create_dir(proc_root.path().join((FAKE_PID_FLOOR + offset).to_string())).unwrap();
+    }
+    assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
+    for live in [pid, pid2, head] {
+        std::fs::create_dir(proc_root.path().join(live.to_string())).unwrap();
+    }
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(head) << 32;
+    exit.hook_ts_ns = 1_000_000;
+    session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(exit)))].into();
+    let mut head_exec = exec_record_for(head);
+    head_exec.hook_ts_ns = 2_000_000;
+    let mut records: Vec<QueuedDiscoveryRecord> = std::iter::once(head_exec)
+        .chain((0..254u32).map(|offset| {
+            let mut exec = exec_record_for(FAKE_PID_FLOOR + offset);
+            exec.hook_ts_ns = u64::MAX;
+            exec
+        }))
+        .map(|record| QueuedDiscoveryRecord {
+            record,
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        })
+        .collect();
+    let mut collect = Engine::collect_discovery_records;
+    engine
+        .process_discovery_records(
+            &mut session,
+            &mut records,
+            &mut PendingViewRetirements::new(),
+            &mut true,
+            &mut collect,
+            &mut PauseClosure::new(true),
+        )
+        .expect("pressure service keeps the batch alive");
+    assert_eq!(
+        engine.pressure_service_passes, 1,
+        "one opportunity runs one selected transaction"
+    );
+    assert_eq!(
+        engine.refresh_queue.len(),
+        MAX_PENDING_REFRESH,
+        "no slot freed: the rotation exhausted"
+    );
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![R2_UNFINISHED.to_string()],
+        }
+    );
+}
+
+/// F1 terminal-hold twin: an exit retained in an incomplete terminal
+/// batch is in hand across passes, so it seeds the ledger at retain
+/// time. A later batch's refusal of the same pid must file the R2 loss
+/// even though the exit never dispatched. The batch still holds the
+/// exit afterwards, proving the seed came from the retain, not the tap.
+#[test]
+fn terminal_retained_exit_for_later_refusal_files_the_refresh_loss() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    let pid = FAKE_PID_FLOOR + 40_010;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    engine.terminal_batch = Some(TerminalBatch::empty(TerminalAuthority {
+        owner: LoaderContextId::from_case_id(0),
+        exports: Vec::new(),
+    }));
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 3_000_000;
+    engine
+        .retain_terminal_batch(vec![exit], false, 0)
+        .expect("the incomplete batch retains");
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 3_000_000)),
+        "the retain seeds the ledger before anything dispatches"
+    );
+    let mut exec = exec_record_for(pid);
+    exec.hook_ts_ns = 2_000_000;
+    apply_ordinary_batch(&mut engine, &mut ScriptedSession::default(), vec![exec]).unwrap();
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    assert_eq!(
+        engine
+            .terminal_batch
+            .as_ref()
+            .expect("the incomplete batch survives the batch")
+            .len(),
+        1,
+        "the exit is still held: the loss came from the retain seed"
+    );
+}
+
+/// F1 terminal-hold healthy twin: a retained stale exit (before the
+/// record hook) proves nothing, so the later refusal still defers.
+#[test]
+fn terminal_retained_stale_exit_for_later_refusal_still_defers_unfinished() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    let pid = FAKE_PID_FLOOR + 40_011;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    engine.terminal_batch = Some(TerminalBatch::empty(TerminalAuthority {
+        owner: LoaderContextId::from_case_id(0),
+        exports: Vec::new(),
+    }));
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 1_000_000;
+    engine
+        .retain_terminal_batch(vec![exit], false, 0)
+        .expect("the incomplete batch retains");
+    let mut exec = exec_record_for(pid);
+    exec.hook_ts_ns = 2_000_000;
+    apply_ordinary_batch(&mut engine, &mut ScriptedSession::default(), vec![exec]).unwrap();
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![R2_UNFINISHED.to_string()],
+        }
     );
 }
 

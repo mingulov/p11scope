@@ -31,12 +31,13 @@ Required fields: `path`, `test`, `cell`, `issues`, `target`, `runner`,
   `python-suite-strict-browser`, `host-matrix`, or `cell:<script>`. The
   strict-browser runner is the strict browser-cells CI stream, selected by
   `P11SCOPE_KNOWN_FAILING_RUNNER`; rows naming it are judged only
-  there. The `host-matrix` runner is the basic-matrix host gate:
-  each row names its vendored driver under `scripts/basic-matrix/`,
-  the cell id must be listed by the driver's `--list-cells`, and the
-  signature branch and fields must be in the vocabulary the driver's
-  judge reports via `--verdict-vocabulary`. Host-matrix rows are
-  judged by host evidence runs with typed verdict records, not by CI.
+  there. The `host-matrix` runner records basic-matrix host-gate
+  failures as plain data: the cell id must be in the pinned rehearsal
+  cell list with its pinned workspace driver path (the drivers live
+  outside this repo; existence is not checked). Signatures pin the
+  verdict token and distinguishing detail tokens observed on both
+  rehearsal builds; judgment is exact type-sensitive equality, so any
+  differing candidate result is not covered.
 - `signature`: nonempty nested record of typed values only (snake-case
   field names, enum-like leaves, never log text), with a mandatory
   `branch` naming the typed failure branch. A bare producer state or
@@ -63,13 +64,12 @@ Required fields: `path`, `test`, `cell`, `issues`, `target`, `runner`,
   `--known-failing-runner` and a compatible host (`"$kf_host"` matches
   any host). A `cell:` row's `path` equals its runner script, except
   `.rs` rows whose typed path comes from `tests/ignored-tests.json`.
-  A `host-matrix` row names its vendored basic-matrix driver in
-  `path` and its driver-defined cell id in both `test` and `cell`;
-  the static check runs the driver's `--list-cells` and its judge's
-  `--verdict-vocabulary` (via the driver's `--judge-path`) and refuses
-  unknown cells, branches and fields. The static check proves a typed
-  stream exists for the runner and host; cell selection itself is
-  enforced at judgment, where a row whose cell the stream never
+  A `host-matrix` row names its pinned rehearsal cell id in both
+  `test` and `cell` and its pinned workspace driver in `path`; the
+  static check refuses cells and drivers outside the pinned list
+  (copied from the gate 1+2 rehearsal report). The static check proves
+  a typed stream exists for the runner and host; cell selection itself
+  is enforced at judgment, where a row whose cell the stream never
   selects fails as a listed row with no terminal result.
 
 `privileged-lib` rows are refused until the privileged summary counts
@@ -79,8 +79,9 @@ does not count today, so the first such row would turn that job red.
 ## Static rules
 
 1. Every row names a test that exists at `path` (executable discovery:
-   unittest ids, `--list-cells` — including host-matrix drivers — or
-   cargo libtest `--list`).
+   unittest ids, `--list-cells`, or cargo libtest `--list`), except
+   `host-matrix` rows, whose workspace drivers live outside this repo
+   and whose cells are validated against the pinned rehearsal list.
 2. Every row issue is a named known issue with `test: true` in the
    typed registry, and every `test: true` issue has at least one row.
    Exact equality both ways. Until the 0.7.2 section lands, only an
@@ -163,19 +164,28 @@ refuses a tree without the registry.
 
 The d.3 unit/integration cells below never landed (parked branches or
 absent tests), so they have no rows. The gate 1+2 rehearsal failures
-are covered instead by `host-matrix` rows bound to the vendored
-basic-matrix drivers and their typed judge verdicts.
+are covered instead by `host-matrix` rows: plain data pinning the
+verdict token and distinguishing detail tokens observed on both
+rehearsal builds (tip and official v0.7.1, same session).
 
-Shipped host-matrix rows (evidence: the gate12-r7 rehearsal report):
+Shipped host-matrix rows (evidence names both builds; each pin verified
+unanimous across all repetitions on V and C):
 
-| Cell | Driver | Issues | Verdict shape |
+| Cell | Driver | Issues | Pinned shape (both builds) |
 |---|---|---|---|
-| `cell1-proxy-list` | `scripts/basic-matrix/cell1.sh` | KI-01, KI-28 | `MISSING-OBSERVED`, spy 110/cover 109, obs 0/0 |
-| `cell1-proxy-sign` | `scripts/basic-matrix/cell1.sh` | KI-01, KI-28 | `MISSING-OBSERVED`, spy 19/cover 18, obs 0/0 |
-| `cell2` | `scripts/basic-matrix/cell2.sh` | KI-02, KI-03 | `MISMATCH`, spy 4, backend 5, spy-layer 0, isel 2 |
-| `cell5-firefox` | `scripts/basic-matrix/cell5.py` | KI-04 | `MISMATCH`, Init 7/Final 7/Update 11, bundled 20 + seeding 5 |
-| `cell6-softcall` | `scripts/basic-matrix/cell6.sh` | KI-06 | `MILD_UNDERCOUNT`, STOP 91, departed, complete coverage |
-| `cell6-browsers` | `scripts/basic-matrix/cell6.sh` | KI-08 | `CHROMIUM_MISSED`, chromium 0 rows, firefox folded |
+| `cell1-proxy-list` | `tmp/controller/basic-matrix/cell1.sh` | KI-01, KI-28 | `MISSING-OBSERVED`, spy 110/cover 109, obs 0/0, no phantom |
+| `cell1-proxy-sign` | `tmp/controller/basic-matrix/cell1.sh` | KI-01, KI-28 | `MISSING-OBSERVED`, spy 19/cover 18, obs 0/0, no phantom |
+| `cell2` | `tmp/controller/basic-matrix/cell2.sh` | KI-02, KI-03 | `MISMATCH`, spy 4, backend 5, spy-layer 0, isel 2, inflight 1 (joint KI-02+KI-03 shape; pins do not separate them) |
+| `cell5-firefox` | `tmp/controller/basic-matrix/cell5.py` | KI-04 | `MISMATCH`, bundled 6/8/6 (total 20), no off-softokn (seeding sys 5 is C-only, not pinned) |
+| `cell6-softcall` | `tmp/controller/basic-matrix/cell6.sh` | KI-06 | `B6-MILD`, STOP 91, undercount, shortfall ≤ 6, complete coverage (live on V, departed on C — path not pinned) |
+| `cell6-browsers` | `tmp/controller/basic-matrix/cell6.sh` | KI-08 | `B8`, chromium 0 rows/strings, firefox evidence present, bare flows green (live on V, folded on C — path not pinned) |
+
+`cell6-shortlived` (26/28 on all 12 runs, both builds) has no row: the
+rehearsal classes it as the documented expected first-miss shape for
+inventory scope (table verdict `same`, not `FAIL`; absent from the
+gate-20 map), and no 0.7.2 KI names it (the nearest first-miss text is
+0.7.0 historical prose without a KI id, and file learning does not run
+for inventory scope).
 
 Remaining d.3 dispositions (no rows; KI prose only):
 

@@ -21,7 +21,7 @@
       "evidence": "spark-v072-hosts-fedora-browser-races.report.md"
     },
     {
-      "path": "scripts/basic-matrix/cell1.sh",
+      "path": "tmp/controller/basic-matrix/cell1.sh",
       "test": "cell1-proxy-list",
       "cell": "cell1-proxy-list",
       "issues": [
@@ -42,20 +42,21 @@
         "pending": 0,
         "event_loss": 0,
         "unattributed_n": 0,
-        "unknown_n": 0
+        "unknown_n": 0,
+        "in_flight_at_end": 0
       },
       "lane": "task/v080-run-proxy-outer",
       "mode": "always",
-      "reason": "proxy list shows zero observed calls (MISSING-OBSERVED, spy 110/cover 109, obs 0/0) on fedora, 6/6, same on v0.7.1 and tip; isel_n/bad vary by timing and are not pinned",
+      "reason": "proxy list shows zero observed calls (MISSING-OBSERVED, spy 110/cover 109, obs 0/0, no phantom) on fedora, 6/6 on both V 0.7.1 and C tip; isel_n/bad vary by timing and are not pinned",
       "last_green_sha": "unknown",
       "hosts": [
         "fedora"
       ],
       "since": "v0.7.1",
-      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md"
+      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
     },
     {
-      "path": "scripts/basic-matrix/cell1.sh",
+      "path": "tmp/controller/basic-matrix/cell1.sh",
       "test": "cell1-proxy-sign",
       "cell": "cell1-proxy-sign",
       "issues": [
@@ -76,20 +77,21 @@
         "pending": 0,
         "event_loss": 0,
         "unattributed_n": 0,
-        "unknown_n": 0
+        "unknown_n": 0,
+        "in_flight_at_end": 0
       },
       "lane": "task/v080-run-proxy-outer",
       "mode": "always",
-      "reason": "proxy sign shows zero observed calls (MISSING-OBSERVED, spy 19/cover 18, obs 0/0) on fedora, 6/6, same on v0.7.1 and tip; isel_n/bad vary by timing and are not pinned",
+      "reason": "proxy sign shows zero observed calls (MISSING-OBSERVED, spy 19/cover 18, obs 0/0, no phantom) on fedora, 6/6 on both V 0.7.1 and C tip; isel_n/bad vary by timing and are not pinned",
       "last_green_sha": "unknown",
       "hosts": [
         "fedora"
       ],
       "since": "v0.7.1",
-      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md"
+      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
     },
     {
-      "path": "scripts/basic-matrix/cell2.sh",
+      "path": "tmp/controller/basic-matrix/cell2.sh",
       "test": "cell2",
       "cell": "cell2",
       "issues": [
@@ -112,20 +114,21 @@
         "event_loss": 0,
         "unattributed_n": 0,
         "unknown_n": 0,
-        "bad": 4
+        "bad": 4,
+        "in_flight_at_end": 1
       },
       "lane": "task/v080-run-proxy-outer",
       "mode": "always",
-      "reason": "OpenSC without reader mismatches (spy 4, backend 5, spy-layer 0, isel 2, GI-acquired) on fedora, 3/3 identical, same on v0.7.1 and tip",
+      "reason": "OpenSC without reader mismatches (spy 4, backend 5, spy-layer 0, isel 2, GI-acquired, inflight 1) on fedora, 3/3 identical on both builds; the joint shape exhibits KI-02 (wrapper-late zero) and KI-03 (phantom inflight) together and the pins do not separate them",
       "last_green_sha": "unknown",
       "hosts": [
         "fedora"
       ],
       "since": "v0.7.1",
-      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md"
+      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
     },
     {
-      "path": "scripts/basic-matrix/cell5.py",
+      "path": "tmp/controller/basic-matrix/cell5.py",
       "test": "cell5-firefox",
       "cell": "cell5-firefox",
       "issues": [
@@ -136,12 +139,11 @@
       "signature": {
         "cell": "cell5-firefox",
         "branch": "MISMATCH",
-        "init": 7,
+        "bundled_init": 6,
+        "bundled_update": 8,
+        "bundled_final": 6,
+        "bundled_total": 20,
         "single": 0,
-        "final": 7,
-        "update": 11,
-        "bundled": 20,
-        "sys": 5,
         "other_signs": 0,
         "hs_ok": true,
         "flow_loaded": true,
@@ -150,16 +152,16 @@
       },
       "lane": "task/v080-firefox-cc-sign",
       "mode": "always",
-      "reason": "firefox client-cert sign mismatches (Init 7/Final 7/Update 11, bundled 20 + seeding 5, no off-softokn) on fedora, 6/6 identical, same class on v0.7.1 and tip; mechanism rows vary and are not pinned",
+      "reason": "firefox client-cert sign mismatches with bundled 6/8/6 (total 20, no off-softokn) on fedora, 6/6 on both builds; C additionally observes the deterministic seeding op (sys 5) that V never shows, so sys/totals are not pinned; mechanism rows vary and are not pinned",
       "last_green_sha": "unknown",
       "hosts": [
         "fedora"
       ],
       "since": "v0.7.1",
-      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md"
+      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
     },
     {
-      "path": "scripts/basic-matrix/cell6.sh",
+      "path": "tmp/controller/basic-matrix/cell6.sh",
       "test": "cell6-softcall",
       "cell": "cell6-softcall",
       "issues": [
@@ -169,31 +171,24 @@
       "runner": "host-matrix",
       "signature": {
         "cell": "cell6-softcall",
-        "branch": "MILD_UNDERCOUNT",
+        "branch": "B6-MILD",
         "stop_n": 91,
-        "observed_src": "departed",
-        "live_rows": 0,
-        "departed_present": true,
-        "departed_callers": 1,
-        "departed_edges": 1,
-        "coverage_counted": 1,
-        "coverage_lossy": 0,
-        "coverage_unknown_empty": true,
         "undercount": true,
-        "shortfall_le_6": true
+        "shortfall_le_6": true,
+        "coverage_complete": true
       },
       "lane": "task/v080-inventory-trickle-loss",
       "mode": "always",
-      "reason": "softcall anchor undercounts into departed (STOP 91, 85-90 counted, complete coverage) on fedora, 6/6, same mild loss on v0.7.1 (live path) and tip (departed path); exact count varies by run and is not pinned",
+      "reason": "softcall anchor undercounts (STOP 91, shortfall 1-6, complete coverage) on fedora, 6/6 on both builds; V keeps live rows while C folds to departed, so recording-path fields are not pinned, only the shared mild-undercount shape",
       "last_green_sha": "unknown",
       "hosts": [
         "fedora"
       ],
       "since": "v0.7.1",
-      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md"
+      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
     },
     {
-      "path": "scripts/basic-matrix/cell6.sh",
+      "path": "tmp/controller/basic-matrix/cell6.sh",
       "test": "cell6-browsers",
       "cell": "cell6-browsers",
       "issues": [
@@ -203,22 +198,21 @@
       "runner": "host-matrix",
       "signature": {
         "cell": "cell6-browsers",
-        "branch": "CHROMIUM_MISSED",
+        "branch": "B8",
         "chromium_rows": 0,
         "chromium_strings": false,
-        "firefox_live_rows": 0,
-        "firefox_departed": true,
+        "firefox_strings": true,
         "bare_ok": true
       },
       "lane": "task/v080-system-browser-children",
       "mode": "always",
-      "reason": "system browsers race (chromium missed entirely, firefox folded to departed, bare flows green) on fedora, 6/6 FAIL, same race on v0.7.1 and tip; firefox volumes/identities vary by draw and are not pinned",
+      "reason": "system browsers race (chromium missed entirely with no strings, firefox evidence present, bare flows green) on fedora, 6/6 FAIL on both builds; V keeps firefox live rows while C folds to departed with varying volumes, so only the shared presence/absence shape is pinned (identity linkage is a workspace-judge issue, see fix2 report)",
       "last_green_sha": "unknown",
       "hosts": [
         "fedora"
       ],
       "since": "v0.7.1",
-      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md"
+      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
     }
   ]
 }

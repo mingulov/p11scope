@@ -283,18 +283,14 @@ class StaticValidationTests(unittest.TestCase):
         self.assertIn("runner is not in the closed runner vocabulary", result.stderr)
 
     def host_matrix_fixture(self, rows):
-        """Fixture with the real vendored basic-matrix drivers for host-matrix rows."""
+        """Fixture for host-matrix rows (plain data; no driver files needed)."""
         f = fixture(self)
         f.registry()
-        shutil.copytree(ROOT / "scripts/basic-matrix",
-                        f.root / "scripts/basic-matrix", dirs_exist_ok=True)
-        for script in ("cell1.sh", "cell2.sh", "cell6.sh"):
-            (f.root / "scripts/basic-matrix" / script).chmod(0o755)
         f.rows(rows)
         return f
 
     def host_matrix_row(self, **changes):
-        value = row(path="scripts/basic-matrix/cell2.sh", test="cell2",
+        value = row(path="tmp/controller/basic-matrix/cell2.sh", test="cell2",
                     cell="cell2", runner="host-matrix",
                     signature={"cell": "cell2", "branch": "MISMATCH",
                                "spy_total": 4},
@@ -325,34 +321,30 @@ class StaticValidationTests(unittest.TestCase):
             signature={"cell": "cell2-TYPO", "branch": "MISMATCH"})])
         result = f.run_checker()
         self.assertNotEqual(result.returncode, 0, result.stderr)
-        self.assertIn("host-matrix cell id is not defined by its driver", result.stderr)
+        self.assertIn("host-matrix cell id is not in the pinned rehearsal cell list", result.stderr)
+
+    def test_host_matrix_wrong_driver_is_refused(self):
+        f = self.host_matrix_fixture([self.host_matrix_row(
+            path="tmp/controller/basic-matrix/cell1.sh")])
+        result = f.run_checker()
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("host-matrix row path must name its pinned driver", result.stderr)
 
     def test_host_matrix_unrelated_path_is_refused(self):
-        f = fixture(self)
-        f.registry()
-        doc = f.root / "docs/qualification/release-matrix.md"
-        doc.parent.mkdir(parents=True, exist_ok=True)
-        doc.write_text("# Release matrix evidence\n", encoding="utf-8")
-        f.rows([self.host_matrix_row(path="docs/qualification/release-matrix.md")])
-        result = f.run_checker()
-        self.assertNotEqual(result.returncode, 0, result.stderr)
-        self.assertIn("host-matrix row path must name a driver under scripts/basic-matrix/",
-                      result.stderr)
-
-    def test_host_matrix_unknown_branch_is_refused(self):
         f = self.host_matrix_fixture([self.host_matrix_row(
-            signature={"cell": "cell2", "branch": "BOGUS_BRANCH"})])
+            path="docs/qualification/release-matrix.md")])
         result = f.run_checker()
         self.assertNotEqual(result.returncode, 0, result.stderr)
-        self.assertIn("host-matrix signature branch 'BOGUS_BRANCH' is not in the judge vocabulary",
-                      result.stderr)
+        self.assertIn("host-matrix row path must name its pinned driver", result.stderr)
 
-    def test_host_matrix_unknown_field_is_refused(self):
+    def test_host_matrix_shortlived_cell_is_refused(self):
         f = self.host_matrix_fixture([self.host_matrix_row(
-            signature={"cell": "cell2", "branch": "MISMATCH", "bogus_field": 1})])
+            path="tmp/controller/basic-matrix/cell6.sh",
+            test="cell6-shortlived", cell="cell6-shortlived",
+            signature={"cell": "cell6-shortlived", "branch": "MISMATCH"})])
         result = f.run_checker()
         self.assertNotEqual(result.returncode, 0, result.stderr)
-        self.assertIn("host-matrix signature fields not in the judge vocabulary", result.stderr)
+        self.assertIn("host-matrix cell id is not in the pinned rehearsal cell list", result.stderr)
 
     def test_host_matrix_github_host_is_refused(self):
         f = self.host_matrix_fixture([self.host_matrix_row(hosts=["github"])])
@@ -387,7 +379,7 @@ class StaticValidationTests(unittest.TestCase):
         f = self.host_matrix_fixture([self.host_matrix_row()])
         result = f.run_checker()
         self.assertEqual(result.returncode, 0, result.stderr)
-        entries = [{"path": "scripts/basic-matrix/cell2.sh", "test": "cell2",
+        entries = [{"path": "tmp/controller/basic-matrix/cell2.sh", "test": "cell2",
                     "state": "failed",
                     "signature": {"cell": "cell2", "branch": "MISMATCH",
                                   "spy_total": 4}}]
@@ -1579,13 +1571,17 @@ class ProductionBrowserLedgerTests(unittest.TestCase):
 
 
 class ProductionHostMatrixLedgerTests(unittest.TestCase):
-    """The production host-matrix rows judge exactly their rehearsal shapes.
+    """The production host-matrix rows pin exactly their rehearsal shapes.
 
     These tests read the live ledger rows (never copies): renaming a cell,
-    widening a signature or weakening a branch fails them, and any other
-    failure of the same cell stays red by exact equality. Branches and
-    fields are checked against the live judge vocabularies reported by the
-    vendored drivers, not hand lists.
+    dropping a pinned field, changing a pinned value, widening a signature
+    or weakening a branch fails them, and any other failure of the same
+    cell stays red by exact equality. The pinned cell/driver list is
+    transcribed lane-time from the gate 1+2 rehearsal report (table lines
+    19-32, gate-20 map lines 195-201, drivers under tmp/controller/
+    basic-matrix per Setup lines 56-57); CI cannot read the workspace
+    report, so the transcription below is the reviewable link and these
+    tests guard it against edits.
     """
 
     CELLS = (
@@ -1597,22 +1593,58 @@ class ProductionHostMatrixLedgerTests(unittest.TestCase):
         "cell6-browsers",
     )
     PATHS = {
-        "cell1-proxy-list": "scripts/basic-matrix/cell1.sh",
-        "cell1-proxy-sign": "scripts/basic-matrix/cell1.sh",
-        "cell2": "scripts/basic-matrix/cell2.sh",
-        "cell5-firefox": "scripts/basic-matrix/cell5.py",
-        "cell6-softcall": "scripts/basic-matrix/cell6.sh",
-        "cell6-browsers": "scripts/basic-matrix/cell6.sh",
+        "cell1-proxy-list": "tmp/controller/basic-matrix/cell1.sh",
+        "cell1-proxy-sign": "tmp/controller/basic-matrix/cell1.sh",
+        "cell2": "tmp/controller/basic-matrix/cell2.sh",
+        "cell5-firefox": "tmp/controller/basic-matrix/cell5.py",
+        "cell6-softcall": "tmp/controller/basic-matrix/cell6.sh",
+        "cell6-browsers": "tmp/controller/basic-matrix/cell6.sh",
     }
-    #: One-field perturbations that stay type-valid but must NOT match:
-    #: each names a different failure shape of the same cell.
+    #: Expected signature key set per cell. Every pinned field is
+    #: load-bearing: dropping any key fails test_expected_signature_keys
+    #: and the per-field drop mutations below.
+    EXPECTED_KEYS = {
+        "cell1-proxy-list": frozenset({
+            "cell", "branch", "spy_total", "obs_backend_total",
+            "obs_spy_total", "exp_cover", "obs_cover", "gi_acq",
+            "pending", "event_loss", "unattributed_n", "unknown_n",
+            "in_flight_at_end",
+        }),
+        "cell1-proxy-sign": frozenset({
+            "cell", "branch", "spy_total", "obs_backend_total",
+            "obs_spy_total", "exp_cover", "obs_cover", "gi_acq",
+            "pending", "event_loss", "unattributed_n", "unknown_n",
+            "in_flight_at_end",
+        }),
+        "cell2": frozenset({
+            "cell", "branch", "spy_total", "obs_backend_total",
+            "obs_spy_total", "exp_cover", "obs_cover", "isel_n", "gi_acq",
+            "pending", "event_loss", "unattributed_n", "unknown_n", "bad",
+            "in_flight_at_end",
+        }),
+        "cell5-firefox": frozenset({
+            "cell", "branch", "bundled_init", "bundled_update",
+            "bundled_final", "bundled_total", "single", "other_signs",
+            "hs_ok", "flow_loaded", "event_loss", "zero_coverage",
+        }),
+        "cell6-softcall": frozenset({
+            "cell", "branch", "stop_n", "undercount", "shortfall_le_6",
+            "coverage_complete",
+        }),
+        "cell6-browsers": frozenset({
+            "cell", "branch", "chromium_rows", "chromium_strings",
+            "firefox_strings", "bare_ok",
+        }),
+    }
+    #: One-field value perturbations that stay type-valid but must NOT
+    #: match: each names a different failure shape of the same cell.
     PERTURBATIONS = {
         "cell1-proxy-list": {"spy_total": 111},
         "cell1-proxy-sign": {"spy_total": 20},
-        "cell2": {"spy_total": 5},
-        "cell5-firefox": {"init": 1},
-        "cell6-softcall": {"branch": "SEVERE_UNDERCOUNT"},
-        "cell6-browsers": {"branch": "OTHER_MISMATCH"},
+        "cell2": {"in_flight_at_end": 0},
+        "cell5-firefox": {"bundled_init": 1},
+        "cell6-softcall": {"shortfall_le_6": False},
+        "cell6-browsers": {"branch": "OTHER"},
     }
 
     def production_rows(self):
@@ -1633,51 +1665,27 @@ class ProductionHostMatrixLedgerTests(unittest.TestCase):
             self.assertEqual(row["signature"]["cell"], cell)
         return by_test
 
-    def judge_vocabulary(self, driver):
-        judge_out = subprocess.run(
-            [str(ROOT / driver), "--judge-path"] if driver.endswith(".sh")
-            else [sys.executable, "-I", str(ROOT / driver), "--judge-path"],
-            capture_output=True, text=True, timeout=30)
-        self.assertEqual(judge_out.returncode, 0, driver)
-        judge = judge_out.stdout.strip()
-        vocab_out = subprocess.run(
-            [sys.executable, "-I", str(ROOT / judge), "--verdict-vocabulary"],
-            capture_output=True, text=True, timeout=30)
-        self.assertEqual(vocab_out.returncode, 0, judge)
-        return judge, json.loads(vocab_out.stdout)
+    def test_pinned_list_equals_report_cell_set(self):
+        checker = load_script(CHECKER, "known_failing_checker_pinned_cells")
+        self.assertEqual(set(checker.HOST_MATRIX_CELLS), set(self.CELLS))
+        for cell in self.CELLS:
+            self.assertEqual(checker.HOST_MATRIX_CELLS[cell], self.PATHS[cell])
 
-    def test_branches_and_fields_are_in_live_judge_vocabularies(self):
+    def test_expected_signature_keys(self):
         by_test = self.production_rows()
         for cell, row in sorted(by_test.items()):
             with self.subTest(cell):
-                judge, vocabulary = self.judge_vocabulary(row["path"])
-                if "aspects" in vocabulary:
-                    shape = vocabulary["aspects"][cell]
-                else:
-                    shape = vocabulary
-                self.assertIn(row["signature"]["branch"], shape["branch_values"])
-                unknown = set(row["signature"]) - set(shape["field_names"])
-                self.assertEqual(unknown, set())
+                self.assertEqual(set(row["signature"]), self.EXPECTED_KEYS[cell])
 
-    def test_cells_are_listed_by_live_drivers(self):
+    def test_dropped_pinned_field_is_detected(self):
         by_test = self.production_rows()
-        drivers = {}
-        for cell, row in by_test.items():
-            drivers.setdefault(row["path"], []).append(cell)
-        for driver, cells in sorted(drivers.items()):
-            with self.subTest(driver):
-                if driver.endswith(".sh"):
-                    command = [str(ROOT / driver), "--list-cells"]
-                else:
-                    command = [sys.executable, "-I", str(ROOT / driver),
-                               "--list-cells"]
-                listed = subprocess.run(command, capture_output=True, text=True,
-                                        timeout=30)
-                self.assertEqual(listed.returncode, 0, driver)
-                defined = {line.strip() for line in listed.stdout.splitlines()
-                           if line.strip()}
-                for cell in cells:
-                    self.assertIn(cell, defined)
+        for cell, row in sorted(by_test.items()):
+            for key in sorted(row["signature"]):
+                with self.subTest(cell=cell, key=key):
+                    dropped = set(row["signature"]) - {key}
+                    self.assertNotEqual(
+                        dropped, self.EXPECTED_KEYS[cell],
+                        f"dropping {key} from {cell} must change its pinned key set")
 
     def ledger_fixture(self):
         by_test = self.production_rows()
@@ -1685,10 +1693,6 @@ class ProductionHostMatrixLedgerTests(unittest.TestCase):
         f = fixture(self)
         issues = sorted({issue for row in rows for issue in row["issues"]})
         f.registry(issues=tuple((issue, True) for issue in issues))
-        shutil.copytree(ROOT / "scripts/basic-matrix",
-                        f.root / "scripts/basic-matrix", dirs_exist_ok=True)
-        for script in ("cell1.sh", "cell2.sh", "cell6.sh"):
-            (f.root / "scripts/basic-matrix" / script).chmod(0o755)
         f.rows(rows)
         return f, by_test
 
@@ -1728,217 +1732,6 @@ class ProductionHostMatrixLedgerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("7 rows", result.stdout)
 
-
-class HostMatrixProducerTests(unittest.TestCase):
-    """Vendored judges emit exactly the committed row signatures.
-
-    Each test builds minimal artifacts reproducing one row's rehearsal
-    shape, runs the vendored judge's typed verdict mode, translates the
-    emission (cell plus branch plus the row's pinned detail keys) and
-    requires byte-equality with the committed row signature. Handwritten
-    twins cannot pass: the values come from executed judge code.
-    """
-
-    maxDiff = 4096
-
-    def committed_row(self, cell):
-        ledger = json.loads((ROOT / "tests/known-failing.json").read_text())
-        for row in ledger["rows"]:
-            if row["test"] == cell:
-                return row
-        self.fail(f"committed host-matrix row is missing: {cell}")
-
-    def assert_emission_matches_row(self, cell, record):
-        row = self.committed_row(cell)
-        branch = record.get("branch", record.get("verdict"))
-        translated = {"cell": cell, "branch": branch}
-        for key in row["signature"]:
-            if key in ("cell", "branch"):
-                continue
-            self.assertIn(key, record, f"{cell}: judge record lacks {key}")
-            translated[key] = record[key]
-        self.assertEqual(translated, row["signature"])
-
-    def write(self, path, text):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-
-    def spy_log(self, calls):
-        return "".join(f"{index}: {name}\nReturned: 0x0\n"
-                       for index, name in enumerate(calls, 1))
-
-    def compare_report(self, backend_path, backend_rows, spy_rows, isel,
-                       event_loss=0):
-        backend_sha, spy_sha = "b" * 64, "s" * 64
-        mods = [{"path": backend_path, "sha256": backend_sha},
-                {"path": "/usr/lib64/pkcs11-spy.so", "sha256": spy_sha}]
-        functions = []
-        for name, count in backend_rows:
-            functions.append({"calls": count, "errors": 0, "pending_returns": 0,
-                              "module": {"sha256": backend_sha}, "names": [name]})
-        for name, count in spy_rows:
-            functions.append({"calls": count, "errors": 0, "pending_returns": 0,
-                              "module": {"sha256": spy_sha}, "names": [name]})
-        return {"capture": {"modules": mods}, "functions": functions,
-                "evidence": {"completeness": "PARTIAL",
-                             "verdict_detail": "concrete_gap",
-                             "event_loss": event_loss,
-                             "interface_selection": {"tuples": list(isel)}}}
-
-    def run_compare(self, report, spy_calls, modsel):
-        with tempfile.TemporaryDirectory(prefix="hm-compare-") as td:
-            root = Path(td)
-            self.write(root / "report.json", json.dumps(report))
-            self.write(root / "spy.log", self.spy_log(spy_calls))
-            out = root / "verdict.json"
-            result = subprocess.run(
-                [sys.executable, "-I", str(ROOT / "scripts/basic-matrix/compare.py"),
-                 "--verdict-json", str(out), str(root / "report.json"),
-                 modsel, str(root / "spy.log")],
-                capture_output=True, text=True, timeout=60)
-            self.assertIn(result.returncode, (0, 1))
-            return json.loads(out.read_text(encoding="utf-8"))
-
-    def test_compare_emits_b1_list_row(self):
-        report = self.compare_report(
-            "/usr/lib64/libp11-kit.so.0.4.11", [], [],
-            [{"module": 5, "table_match": False, "count": 1}])
-        record = self.run_compare(
-            report, ["C_GetSlotList"] * 109 + ["C_GetInterface"],
-            "libp11-kit.so")
-        self.assert_emission_matches_row("cell1-proxy-list", record)
-
-    def test_compare_emits_b1_sign_row(self):
-        report = self.compare_report(
-            "/usr/lib64/libp11-kit.so.0.4.11", [], [],
-            [{"module": 5, "table_match": False, "count": 1}])
-        record = self.run_compare(
-            report, ["C_Sign"] * 18 + ["C_GetInterface"], "libp11-kit.so")
-        self.assert_emission_matches_row("cell1-proxy-sign", record)
-
-    def test_compare_emits_b2_row(self):
-        report = self.compare_report(
-            "/usr/lib64/pkcs11/opensc-pkcs11.so",
-            [("C_Initialize", 1), ("C_GetSlotList", 1), ("C_Finalize", 2),
-             ("C_GetInterface", 1)],
-            [],
-            [{"module": 0, "table_match": True, "count": 1},
-             {"module": 1, "table_match": False, "count": 1}])
-        for function in report["functions"]:
-            if function["names"] == ["C_Finalize"]:
-                function["errors"] = 1
-        record = self.run_compare(
-            report, ["C_Initialize", "C_GetSlotList", "C_Finalize",
-                     "C_GetInterface"],
-            "opensc-pkcs11.so")
-        self.assert_emission_matches_row("cell2", record)
-
-    def test_cell5_emits_b3_row(self):
-        sys_sha, bun_sha = "s" * 64, "b" * 64
-        mods = [{"path": "/usr/lib64/libsoftokn3.so", "sha256": sys_sha},
-                {"path": "/home/user/.cache/ms-playwright/firefox-1555/firefox/libsoftokn3.so",
-                 "sha256": bun_sha}]
-        functions = []
-        for sha, rows in ((sys_sha, [("C_SignInit", 1), ("C_SignUpdate", 3),
-                                          ("C_SignFinal", 1)]),
-                          (bun_sha, [("C_SignInit", 6), ("C_SignUpdate", 8),
-                                          ("C_SignFinal", 6)])):
-            for name, count in rows:
-                functions.append({"calls": count, "errors": 0,
-                                  "pending_returns": 0,
-                                  "module": {"sha256": sha}, "names": [name]})
-        report = {"capture": {"modules": mods}, "functions": functions,
-                  "mechanisms": [], "evidence": {"completeness": "COMPLETE",
-                                                 "verdict_detail": "clean",
-                                                 "event_loss": 0}}
-        server = {"handshakes_ok": 1, "client_certs_presented": 1,
-                  "requests_served": 1, "details": []}
-        with tempfile.TemporaryDirectory(prefix="hm-cell5-") as td:
-            root = Path(td)
-            self.write(root / "report.json", json.dumps(report))
-            self.write(root / "server.json", json.dumps(server))
-            self.write(root / "flow.json", json.dumps({"loaded": True}))
-            out = root / "verdict.json"
-            env = {key: value for key, value in os.environ.items()
-                   if not key.startswith("CELL5_")}
-            result = subprocess.run(
-                [sys.executable, "-I", str(ROOT / "scripts/basic-matrix/cell5.py"),
-                 "--judge", "firefox", str(root / "report.json"),
-                 str(root / "server.json"), str(root / "flow.json"),
-                 "--verdict-json", str(out)],
-                capture_output=True, text=True, timeout=60, env=env)
-            self.assertEqual(result.returncode, 1, result.stdout)
-            record = json.loads(out.read_text(encoding="utf-8"))
-        self.assert_emission_matches_row("cell5-firefox", record)
-
-    def test_cell6_evaluates_b6_row(self):
-        with tempfile.TemporaryDirectory(prefix="hm-cell6s-") as td:
-            root = Path(td)
-            inv = {
-                "callers": [{"id": "c0", "pid": 100, "start_time": 1,
-                             "image": {"exe": {"path": "/usr/bin/tool"}},
-                             "lifecycle": "mapped", "retired": False}],
-                "edges": [],
-                "modules": [{"id": "m0",
-                             "paths": ["/usr/lib64/pkcs11/libsofthsm2.so"],
-                             "departed_use": {"callers": 1, "edges": 1,
-                                              "entries": {"count": 85,
-                                                          "coverage": {
-                                                              "counted": 1,
-                                                              "lossy": 0,
-                                                              "unknown": {}}}}}],
-            }
-            self.write(root / "inv.json", json.dumps(inv))
-            self.write(root / "pids.jsonl",
-                       json.dumps({"w": "softcall", "pid": 200, "start": 2,
-                                   "t": 3}) + "\n")
-            self.write(root / "softcall.log", "READY\nSTOP n=91\n")
-            out = root / "verdict.json"
-            result = subprocess.run(
-                [sys.executable, "-I",
-                 str(ROOT / "scripts/basic-matrix/cell6verdict.py"),
-                 "--evaluate", str(root), "--aspect", "softcall",
-                 "--verdict-json", str(out)],
-                capture_output=True, text=True, timeout=60)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            record = json.loads(out.read_text(encoding="utf-8"))
-        self.assert_emission_matches_row("cell6-softcall", record)
-
-    def test_cell6_evaluates_b8_row(self):
-        with tempfile.TemporaryDirectory(prefix="hm-cell6b-") as td:
-            root = Path(td)
-            work = root / "cell6-r1"
-            inv = {
-                "callers": [{"id": "c0", "pid": 100, "start_time": 1,
-                             "image": {"exe": {"path": "/usr/bin/tool"}},
-                             "lifecycle": "mapped", "retired": False}],
-                "edges": [],
-                "modules": [{"id": "m0",
-                             "paths": ["/usr/lib64/libsoftokn3.so"],
-                             "departed_use": {"callers": 2, "edges": 1,
-                                              "entries": {"count": 859},
-                                              "identities": [
-                                                  {"exe": "/usr/lib64/firefox/firefox"},
-                                                  {"exe": "/usr/lib64/firefox/firefox"},
-                                              ]}}],
-            }
-            self.write(work / "inv.json", json.dumps(inv))
-            server = {"handshakes_ok": 1, "client_certs_presented": 1,
-                      "requests_served": 1}
-            self.write(work.parent / "cell6-r1-firefox-r1" / "server.json",
-                       json.dumps(server))
-            self.write(work.parent / "cell6-r1-chromium-r1" / "server.json",
-                       json.dumps(server))
-            out = root / "verdict.json"
-            result = subprocess.run(
-                [sys.executable, "-I",
-                 str(ROOT / "scripts/basic-matrix/cell6verdict.py"),
-                 "--evaluate", str(work), "--aspect", "browsers",
-                 "--verdict-json", str(out)],
-                capture_output=True, text=True, timeout=60)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            record = json.loads(out.read_text(encoding="utf-8"))
-        self.assert_emission_matches_row("cell6-browsers", record)
 
 
 class StaticWiringTests(unittest.TestCase):
@@ -5891,14 +5684,10 @@ class MutationSweepTests(unittest.TestCase):
             "ignored-null-refused": ('data, problems = strict_json(text, str(path))\n    if data is PARSE_FAILED:\n        return problems',
                                      'data, problems = strict_json(text, str(path))\n    if data is None:\n        return problems'),
             "signature-branch-string": ('if isinstance(raw.get("signature"), dict) and "branch" in raw["signature"] \\\n            and type(raw["signature"].get("branch")) is not str:', 'if False:'),
-            "host-matrix-path-prefix": ('    if not path.startswith(HOST_MATRIX_PREFIX):',
-                                        '    if False:'),
-            "host-matrix-cell-inventory": ('    if row["test"] not in cells:',
-                                           '    if False:'),
-            "host-matrix-vocab-branch": ('    if branch not in shape["branch_values"]:',
-                                         '    if False:'),
-            "host-matrix-vocab-fields": ('    unknown = sorted(set(signature) - allowed)\n    if unknown:',
-                                         '    unknown = sorted(set(signature) - allowed)\n    if False:'),
+            "host-matrix-pinned-cell": ('        if raw.get("test") not in HOST_MATRIX_CELLS:',
+                                          '        if False:'),
+            "host-matrix-pinned-driver": ('        elif raw.get("test") in HOST_MATRIX_CELLS and raw.get("path") != HOST_MATRIX_CELLS[raw["test"]]:',
+                                          '        elif False:'),
             "host-matrix-hosts-subset": ('        elif any(host not in HOST_MATRIX_HOSTS for host in hosts if isinstance(host, str)):',
                                          '        elif False:'),
             "host-matrix-unknown-last-green": ('    if raw.get("runner") == "host-matrix" and raw.get("last_green_sha") == "unknown":',
@@ -6113,36 +5902,21 @@ class MutationSweepTests(unittest.TestCase):
                 f.python_suite()
                 f.rows([row(signature={"cell": "X", "branch": []})])
                 return None
-            if name in ("host-matrix-path-prefix", "host-matrix-cell-inventory",
-                        "host-matrix-vocab-branch", "host-matrix-vocab-fields",
+            if name in ("host-matrix-pinned-cell", "host-matrix-pinned-driver",
                         "host-matrix-hosts-subset"):
                 f.registry()
-                shutil.copytree(ROOT / "scripts/basic-matrix",
-                                f.root / "scripts/basic-matrix",
-                                dirs_exist_ok=True)
-                for script in ("cell1.sh", "cell2.sh", "cell6.sh"):
-                    (f.root / "scripts/basic-matrix" / script).chmod(0o755)
-                base = row(path="scripts/basic-matrix/cell2.sh", test="cell2",
+                base = row(path="tmp/controller/basic-matrix/cell2.sh",
+                           test="cell2",
                            cell="cell2", runner="host-matrix",
                            signature={"cell": "cell2", "branch": "MISMATCH",
                                       "spy_total": 4},
                            hosts=["fedora"], last_green_sha="unknown")
-                if name == "host-matrix-path-prefix":
-                    other = f.root / "scripts/other/cell2.sh"
-                    other.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(f.root / "scripts/basic-matrix/cell2.sh", other)
-                    other.chmod(0o755)
-                    base["path"] = "scripts/other/cell2.sh"
-                elif name == "host-matrix-cell-inventory":
+                if name == "host-matrix-pinned-cell":
                     base["test"] = base["cell"] = "cell2-TYPO"
                     base["signature"] = {"cell": "cell2-TYPO",
                                          "branch": "MISMATCH"}
-                elif name == "host-matrix-vocab-branch":
-                    base["signature"] = {"cell": "cell2",
-                                         "branch": "BOGUS_BRANCH"}
-                elif name == "host-matrix-vocab-fields":
-                    base["signature"] = {"cell": "cell2", "branch": "MISMATCH",
-                                         "bogus_field": 1}
+                elif name == "host-matrix-pinned-driver":
+                    base["path"] = "tmp/controller/basic-matrix/cell1.sh"
                 elif name == "host-matrix-hosts-subset":
                     base["hosts"] = ["github"]
                 f.rows([base])

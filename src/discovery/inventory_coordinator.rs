@@ -1276,16 +1276,18 @@ fn inventory_config(endpoint_budget: InventoryBudget) -> Result<InventoryDiscove
 /// (man time_namespaces). Anything unreadable or unparseable is an
 /// unknown offset, never comparable: the stale-exit guard then stays
 /// off and exits record unfiltered, so genuine exits are never
-/// silently suppressed.
+/// silently suppressed. Fully absent files are the exception: a kernel
+/// without time namespaces (`CONFIG_TIME_NS=n`) exposes none of them,
+/// so every clock shares the init origin and compares.
 fn exit_clocks_comparable() -> bool {
     crate::attach::clock_origins_comparable()
 }
 
 #[cfg(test)]
 fn exit_clocks_comparable_with(
-    active: Option<&std::path::PathBuf>,
-    children: Option<&std::path::PathBuf>,
-    offsets: Option<&str>,
+    active: crate::attach::TimeNsRead<&std::path::PathBuf>,
+    children: crate::attach::TimeNsRead<&std::path::PathBuf>,
+    offsets: crate::attach::TimeNsRead<&str>,
 ) -> bool {
     crate::attach::clock_origins_comparable_with(active, children, offsets)
 }
@@ -43599,38 +43601,221 @@ exit 0
         );
     }
 
-    /// H6 stale attribution, clock comparability: the detector agrees
-    /// with this process's ACTIVE time namespace — identical
-    /// active/children namespaces plus a zero monotonic offset read
-    /// comparable, anything else (or anything unreadable) reads
-    /// unvalidated.
+    /// The live clock test's oracle as a helper: identical namespaces
+    /// plus a zero monotonic offset read comparable, anything else
+    /// (or anything unreadable) reads unvalidated. Fully absent files
+    /// compare: no time namespaces, one origin (a `CONFIG_TIME_NS=n`
+    /// kernel exposes none of them).
+    ///
+    /// The oracle keeps its own verdict (including its lenient offsets
+    /// scan) so it stays an independent cross-check of production's
+    /// strict parse; it shares only the read classification
+    /// ([`TimeNsRead`](crate::attach::TimeNsRead): exactly `ENOENT`
+    /// reads absent).
+    fn oracle_clock_verdict(
+        active: crate::attach::TimeNsRead<&std::path::PathBuf>,
+        children: crate::attach::TimeNsRead<&std::path::PathBuf>,
+        offsets: crate::attach::TimeNsRead<&str>,
+    ) -> bool {
+        use crate::attach::TimeNsRead::{Absent, Present, Unreadable};
+        if matches!((&active, &children, &offsets), (Absent, Absent, Absent)) {
+            return true;
+        }
+        if matches!(
+            (&active, &children, &offsets),
+            (Unreadable, _, _)
+                | (_, Unreadable, _)
+                | (_, _, Unreadable)
+                | (Absent, _, _)
+                | (_, Absent, _)
+                | (_, _, Absent)
+        ) {
+            return false;
+        }
+        let (Present(active), Present(children), Present(offsets)) = (active, children, offsets)
+        else {
+            unreachable!("every non-present shape returned above");
+        };
+        if active != children {
+            return false;
+        }
+        offsets
+            .lines()
+            .find_map(|line| {
+                let mut fields = line.split_whitespace();
+                if fields.next()? != "monotonic" {
+                    return None;
+                }
+                let (sec, nsec) = (fields.next()?, fields.next()?);
+                Some(sec.parse::<i64>().ok()? == 0 && nsec.parse::<i64>().ok()? == 0)
+            })
+            .unwrap_or(false)
+    }
+
+    /// The oracle's inputs under a `/proc/self`-shaped root, read through
+    /// the shared readers (exactly `ENOENT` reads absent). The live test
+    /// passes `/proc/self`; the wiring test passes an empty dir, which
+    /// reads exactly like a `CONFIG_TIME_NS=n` kernel.
+    fn oracle_clock_inputs_under(
+        root: &std::path::Path,
+    ) -> (
+        crate::attach::TimeNsRead<std::path::PathBuf>,
+        crate::attach::TimeNsRead<std::path::PathBuf>,
+        crate::attach::TimeNsRead<String>,
+    ) {
+        let path = |leaf: &str| {
+            root.join(leaf)
+                .to_str()
+                .expect("test proc roots are UTF-8")
+                .to_string()
+        };
+        (
+            crate::attach::read_ns_link(&path("ns/time")),
+            crate::attach::read_ns_link(&path("ns/time_for_children")),
+            crate::attach::read_ns_offsets(&path("timens_offsets")),
+        )
+    }
+
     #[test]
     fn exit_clock_comparability_matches_this_process_offsets() {
-        let namespaces_match = match (
-            std::fs::read_link("/proc/self/ns/time"),
-            std::fs::read_link("/proc/self/ns/time_for_children"),
-        ) {
-            (Ok(active), Ok(children)) => active == children,
-            _ => false,
-        };
-        let offsets_zero = std::fs::read_to_string("/proc/self/timens_offsets")
-            .ok()
-            .and_then(|offsets| {
-                offsets.lines().find_map(|line| {
-                    let mut fields = line.split_whitespace();
-                    if fields.next()? != "monotonic" {
-                        return None;
-                    }
-                    let (sec, nsec) = (fields.next()?, fields.next()?);
-                    Some(sec.parse::<i64>().ok()? == 0 && nsec.parse::<i64>().ok()? == 0)
-                })
-            })
-            .unwrap_or(false);
+        let (active, children, offsets) =
+            oracle_clock_inputs_under(std::path::Path::new("/proc/self"));
         assert_eq!(
             super::exit_clocks_comparable(),
-            namespaces_match && offsets_zero,
+            oracle_clock_verdict(active.as_ref(), children.as_ref(), offsets.as_deref()),
             "the detector reads this process's active time namespace"
         );
+    }
+
+    /// hg#3 wiring: an empty root reads all-absent through the shared
+    /// readers — exactly the `CONFIG_TIME_NS=n` shape — and the oracle
+    /// compares it, agreeing with production. The live test takes this
+    /// same path on that kernel; it is never skipped.
+    #[test]
+    fn clock_oracle_compares_an_empty_root_like_no_time_namespaces() {
+        use crate::attach::TimeNsRead::Absent;
+        let root = tempfile::tempdir().expect("empty proc root");
+        let (active, children, offsets) = oracle_clock_inputs_under(root.path());
+        assert!(
+            matches!((&active, &children, &offsets), (Absent, Absent, Absent)),
+            "an empty root reads all-absent: {active:?} {children:?} {offsets:?}"
+        );
+        assert!(
+            oracle_clock_verdict(active.as_ref(), children.as_ref(), offsets.as_deref()),
+            "the oracle compares the all-absent shape"
+        );
+        assert!(
+            super::exit_clocks_comparable_with(Absent, Absent, Absent),
+            "production compares the all-absent shape"
+        );
+    }
+
+    /// hg#3: the live oracle and production agree on every
+    /// read-classification shape, including the all-absent
+    /// `CONFIG_TIME_NS=n` configuration. Offsets strings are
+    /// well-formed (as real kernels expose): adversarial-parse shapes
+    /// are excluded by design, since the oracle keeps its own lenient
+    /// scan as an independent cross-check of production's strict parse.
+    #[test]
+    fn clock_oracle_agrees_with_production_on_every_read_shape() {
+        use crate::attach::TimeNsRead::{Absent, Present, Unreadable};
+        let same: std::path::PathBuf = "time:[4026531834]".into();
+        let other: std::path::PathBuf = "time:[4026532900]".into();
+        let zero = "monotonic           0         0\nboottime            0         0\n";
+        let offset = "monotonic           5         0\nboottime            0         0\n";
+        let no_monotonic = "boottime            0         0\n";
+        type Row<'a> = (
+            &'a str,
+            crate::attach::TimeNsRead<&'a std::path::PathBuf>,
+            crate::attach::TimeNsRead<&'a std::path::PathBuf>,
+            crate::attach::TimeNsRead<&'a str>,
+            bool,
+        );
+        let rows: Vec<Row<'_>> = vec![
+            ("all absent compare", Absent, Absent, Absent, true),
+            (
+                "unreadable active never compares",
+                Unreadable,
+                Present(&same),
+                Present(zero),
+                false,
+            ),
+            (
+                "unreadable children never compare",
+                Present(&same),
+                Unreadable,
+                Present(zero),
+                false,
+            ),
+            (
+                "unreadable offsets never compare",
+                Present(&same),
+                Present(&same),
+                Unreadable,
+                false,
+            ),
+            (
+                "partially absent active never compares",
+                Absent,
+                Present(&same),
+                Present(zero),
+                false,
+            ),
+            (
+                "partially absent children never compare",
+                Present(&same),
+                Absent,
+                Present(zero),
+                false,
+            ),
+            (
+                "partially absent offsets never compare",
+                Present(&same),
+                Present(&same),
+                Absent,
+                false,
+            ),
+            (
+                "identical namespaces with zero offsets compare",
+                Present(&same),
+                Present(&same),
+                Present(zero),
+                true,
+            ),
+            (
+                "differing namespaces never compare",
+                Present(&same),
+                Present(&other),
+                Present(zero),
+                false,
+            ),
+            (
+                "a nonzero offset never compares",
+                Present(&same),
+                Present(&same),
+                Present(offset),
+                false,
+            ),
+            (
+                "a missing monotonic line never compares",
+                Present(&same),
+                Present(&same),
+                Present(no_monotonic),
+                false,
+            ),
+        ];
+        for (name, active, children, offsets, expected) in rows {
+            assert_eq!(
+                oracle_clock_verdict(active, children, offsets),
+                expected,
+                "oracle verdict: {name}"
+            );
+            assert_eq!(
+                super::exit_clocks_comparable_with(active, children, offsets),
+                expected,
+                "production verdict: {name}"
+            );
+        }
     }
 
     /// H6 stale attribution, active time namespace (F7b): the offsets
@@ -43639,42 +43824,77 @@ exit 0
     /// otherwise an offset active namespace plus a zero-offset
     /// children namespace would wrongly enable comparison and suppress
     /// genuine exits. Anything unreadable stays incomparable (closed).
+    /// Fully absent files compare: no time namespaces, one origin.
     #[test]
     fn differing_time_namespaces_read_incomparable_despite_zero_offsets() {
+        use crate::attach::TimeNsRead::{Absent, Present, Unreadable};
+
         let active: std::path::PathBuf = "time:[4026531834]".into();
         let children_same: std::path::PathBuf = "time:[4026531834]".into();
         let children_other: std::path::PathBuf = "time:[4026532900]".into();
         let zero = "monotonic           0         0\nboottime            0         0\n";
         let offset = "monotonic           5         0\nboottime            0         0\n";
         assert!(
-            super::exit_clocks_comparable_with(Some(&active), Some(&children_same), Some(zero)),
+            super::exit_clocks_comparable_with(
+                Present(&active),
+                Present(&children_same),
+                Present(zero)
+            ),
             "identical namespaces with a zero offset compare"
         );
         assert!(
-            !super::exit_clocks_comparable_with(Some(&active), Some(&children_other), Some(zero)),
+            super::exit_clocks_comparable_with(Absent, Absent, Absent),
+            "absent files compare: a kernel without time namespaces shares one origin"
+        );
+        assert!(
+            !super::exit_clocks_comparable_with(
+                Present(&active),
+                Present(&children_other),
+                Present(zero)
+            ),
             "differing namespaces never compare, even with a zero offset"
         );
         assert!(
-            !super::exit_clocks_comparable_with(Some(&active), Some(&children_same), Some(offset)),
+            !super::exit_clocks_comparable_with(
+                Present(&active),
+                Present(&children_same),
+                Present(offset)
+            ),
             "a nonzero offset never compares"
         );
         assert!(
-            !super::exit_clocks_comparable_with(None, Some(&children_same), Some(zero)),
+            !super::exit_clocks_comparable_with(Absent, Present(&children_same), Present(zero)),
+            "a partially absent set reads incomparable"
+        );
+        assert!(
+            !super::exit_clocks_comparable_with(Present(&active), Absent, Present(zero)),
+            "a partially absent set reads incomparable"
+        );
+        assert!(
+            !super::exit_clocks_comparable_with(Present(&active), Present(&children_same), Absent),
+            "partially absent offsets read incomparable"
+        );
+        assert!(
+            !super::exit_clocks_comparable_with(Unreadable, Present(&children_same), Present(zero)),
             "an unreadable active namespace reads incomparable"
         );
         assert!(
-            !super::exit_clocks_comparable_with(Some(&active), None, Some(zero)),
+            !super::exit_clocks_comparable_with(Present(&active), Unreadable, Present(zero)),
             "an unreadable children namespace reads incomparable"
         );
         assert!(
-            !super::exit_clocks_comparable_with(Some(&active), Some(&children_same), None),
+            !super::exit_clocks_comparable_with(
+                Present(&active),
+                Present(&children_same),
+                Unreadable
+            ),
             "unreadable offsets read incomparable"
         );
         assert!(
             !super::exit_clocks_comparable_with(
-                Some(&active),
-                Some(&children_same),
-                Some("monotonic           xx         0\n")
+                Present(&active),
+                Present(&children_same),
+                Present("monotonic           xx         0\n")
             ),
             "unparseable offsets read incomparable"
         );
@@ -59254,6 +59474,8 @@ mod continuity_clock_tests {
     use super::*;
     #[test]
     fn pid_continuity_clock_origin_rejects_duplicate_and_malformed_offsets() {
+        use crate::attach::TimeNsRead::Present;
+
         let ns = std::path::PathBuf::from("time:[7]");
         for text in [
             "monotonic 0 0\nmonotonic 0 0",
@@ -59262,7 +59484,7 @@ mod continuity_clock_tests {
             "monotonic 0 0 extra",
         ] {
             assert!(
-                !exit_clocks_comparable_with(Some(&ns), Some(&ns), Some(text)),
+                !exit_clocks_comparable_with(Present(&ns), Present(&ns), Present(text)),
                 "malformed/duplicate offset must not be rescued: {text}"
             );
         }

@@ -1918,6 +1918,17 @@ def owned_map_surfaces(label, manifest, expected, prefix, extra=()):
     return surfaces
 
 
+def lane_extra_maps(lane):
+    """Auxiliary maps a lane dumps beside its capture inventory.
+
+    The owned lanes dump the five hook maps when their hooks start
+    (or none on a refused start); every other lane dumps the capture
+    inventory only. The caller passes this as the `extra` set, so a
+    lane that never produces hook maps can never accept them.
+    """
+    return MEMBER_STOP_MAP_NAMES if lane in OWNED_METRICS_LANES else ()
+
+
 def assert_exact_owned_map_inventory(work, lane, expected, extra=()):
     return owned_map_surfaces(
         lane,
@@ -3527,6 +3538,14 @@ def main(argv=None):
             base = owned_map_surfaces("lane", manifest, SAFE_MAPS, prefix,
                                       extra=MEMBER_STOP_MAP_NAMES)
             assert len(base) == len(SAFE_MAPS)
+            # The matrix grants the auxiliary set to the owned lanes
+            # only: any other lane accepting hook rows (or an owned
+            # lane refusing them) breaks the inventory contract.
+            assert lane_extra_maps("owned-default-metrics") == MEMBER_STOP_MAP_NAMES
+            assert lane_extra_maps("owned-feature-metrics") == MEMBER_STOP_MAP_NAMES
+            for lane in ("default-safe-profile", "aggregate-only-metrics",
+                         "object-lp64", "no-such-lane"):
+                assert lane_extra_maps(lane) == (), lane
 
             for label, mutate in (
                 # The frozen name-keyed dispatch: every ringbuf that is not EVENTS
@@ -3559,6 +3578,10 @@ def main(argv=None):
                 mutate(mutated)
                 reject(label, lambda mutated=mutated:
                        owned_map_surfaces("lane", mutated, SAFE_MAPS, prefix))
+            # Fresh surfaces: the base loop above unlinks the DISCOVERY
+            # ring file, and these cases must fail on their own
+            # inventory/surface defect, never on that leftover.
+            write_surfaces(owned)
             for label, mutate in (
                 # A partial hook set is an inventory mismatch, like any
                 # other: the owned lane carries all five or none.
@@ -3580,6 +3603,13 @@ def main(argv=None):
             rejected.append(json.loads(json.dumps(owned[-1])))
             reject("hook map without extra",
                    lambda: owned_map_surfaces("lane", rejected, SAFE_MAPS, prefix))
+            # An auxiliary set overlapping the capture inventory is a
+            # caller bug, refused even when the names would otherwise
+            # match: the overlap check runs before inventory matching.
+            reject("auxiliary overlaps inventory",
+                   lambda: owned_map_surfaces(
+                       "lane", owned, set(SAFE_MAPS) | MEMBER_STOP_MAP_NAMES,
+                       prefix, extra={"MS_CFG"}))
             print("owned map surface mutations are all rejected: OK")
 
             # `owned_map_surfaces` pairs a refusal with the file the scan reads;
@@ -3662,8 +3692,7 @@ def main(argv=None):
     }
     lane_surfaces = {
         lane: assert_exact_owned_map_inventory(
-            work, lane, expected,
-            extra=MEMBER_STOP_MAP_NAMES if lane in OWNED_METRICS_LANES else ())
+            work, lane, expected, extra=lane_extra_maps(lane))
         for lane, expected in lanes.items()
     }
     object_lane = "object-lp64" if target_bits == 64 else "object-ia32"

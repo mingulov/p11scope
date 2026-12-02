@@ -7213,14 +7213,9 @@ mod tests {
         );
     }
 
-    /// Inner driver of `census_fallback_prints_no_notice_by_default`:
-    /// runs the census-failure confirmation branch once (the strict
-    /// refusal closes custody, the bounded immediate fallback proves
-    /// on). Re-exec-only meaningful under default verbosity;
-    /// harmless (one held temp file, dropped after) as an ordinary
-    /// passing cell.
-    #[test]
-    fn census_fallback_notice_smoke() {
+    /// One examined object offered into fresh custody: the shared
+    /// census-failure setup for the fallback-notice smoke cells.
+    fn census_fallback_custody() -> ExaminedCustody {
         use std::os::unix::fs::MetadataExt;
         let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 2);
         let mut custody = ExaminedCustody::new(owner, BTreeMap::new());
@@ -7246,14 +7241,41 @@ mod tests {
             },
             file
         ));
+        custody
+    }
+
+    /// Runs the census-failure confirmation branch once and checks the
+    /// fallback outcome: the strict refusal closes custody and the
+    /// bounded immediate fallback proves on.
+    fn drive_census_fallback_once(custody: &mut ExaminedCustody) {
         let policy =
-            identity_confirmation_policy(&mut custody, Err("injected census failure".into()))
-                .unwrap();
+            identity_confirmation_policy(custody, Err("injected census failure".into())).unwrap();
         assert_eq!(
             (policy.headroom, policy.workers, policy.retained),
             (3, 0, 0)
         );
         assert!(custody.failed());
+    }
+
+    /// Inner driver of `census_fallback_prints_no_notice_by_default`:
+    /// runs the census-failure confirmation branch once. Re-exec-only
+    /// meaningful under default verbosity; harmless (one held temp
+    /// file, dropped after) as an ordinary passing cell.
+    #[test]
+    fn census_fallback_notice_smoke() {
+        let mut custody = census_fallback_custody();
+        drive_census_fallback_once(&mut custody);
+    }
+
+    /// Inner driver of `census_fallback_prints_notice_when_verbose`:
+    /// the same census-failure branch under verbose output, so the
+    /// fallback notice prints. Re-exec-only meaningful; harmless as
+    /// an ordinary passing cell (the guard restores prior verbosity).
+    #[test]
+    fn census_fallback_notice_verbose_smoke() {
+        let _verbose = crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Verbose);
+        let mut custody = census_fallback_custody();
+        drive_census_fallback_once(&mut custody);
     }
 
     /// CLI-1 suppresses informational stderr notes by default: a sweep
@@ -7281,6 +7303,34 @@ mod tests {
         assert!(
             !stdout.contains("fell back to serial") && !stderr.contains("fell back to serial"),
             "fallback notice printed: {stdout}{stderr}"
+        );
+    }
+
+    /// The verbose half of the CLI-1 pair: the same census fallback
+    /// prints its notice under `-v`. Re-execs this binary to run
+    /// exactly the verbose smoke cell above and asserts the inner
+    /// positive ran (exit 0 plus `1 passed`, never a zero-match pass)
+    /// with the notice on stderr.
+    #[test]
+    fn census_fallback_prints_notice_when_verbose() {
+        let exe = std::env::current_exe().expect("own test binary");
+        let output = std::process::Command::new(exe)
+            .arg("--exact")
+            .arg("inspect_system::tests::census_fallback_notice_verbose_smoke")
+            .arg("--nocapture")
+            .arg("--test-threads=1")
+            .output()
+            .expect("re-exec the smoke cell");
+        assert!(output.status.success(), "inner exit: {}", output.status);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stdout.contains("test result: ok. 1 passed; 0 failed"),
+            "inner positive missing: {stdout}"
+        );
+        assert!(
+            stderr.contains("fell back to serial"),
+            "fallback notice missing under -v: {stdout}{stderr}"
         );
     }
 

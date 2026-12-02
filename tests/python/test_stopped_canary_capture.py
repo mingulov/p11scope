@@ -400,6 +400,10 @@ class FakeMaps(capture.LiveMaps):
     def refuse(self, item, deadline):
         capture.remaining(deadline)
         assert item['oracle'] == 'refused-lookup', item
+        # Live refusal probes through the retained fd (KeyError when
+        # the map was never pinned); the fake enforces the same
+        # ordering so an unpinned refusal fails here, not on the host.
+        assert item['id'] in self.fd_by_id, item
         self.calls.append((item['name'], deadline))
         # What a real bpf(BPF_MAP_LOOKUP_ELEM) answers for every key of a map
         # whose ops define no map_fd_sys_lookup_elem, empty or populated.
@@ -3413,6 +3417,26 @@ class StoppedCanaryCaptureTests(unittest.TestCase):
             external = capture.parse_args(base + ['--workload-pid', str(os.getpid()), '--generation', '1',
                                                    '--'] + config.observer_args)
             self.assertEqual(external.workload_origin, 'external')
+
+    def test_owned_config_refuses_stale_member_stop_destination(self):
+        # The five hook dumps are pre-claimed destinations on owned
+        # lanes: a stale file fails validation before any acquisition
+        # starts, so a previous run's bytes can never be mistaken for
+        # this run's dump. External lanes never dump them.
+        with tempfile.TemporaryDirectory() as directory:
+            config = owned_config(os.getpid(), directory, 'ready_first', str(self.program), str(self.matrix))
+            base = []
+            for name in ('lane', 'variant', 'mode', 'privacy', 'workload_mode', 'out_dir', 'prefix',
+                         'ready', 'go', 'done', 'finish', 'observer_log', 'workload_log', 'reader', 'obj',
+                         'target_bits'):
+                base += ['--' + name.replace('_', '-'), str(getattr(config, name))]
+            parsed = capture.parse_args(base + ['--workload-origin', 'owned', '--'] + config.observer_args)
+            capture.validate_config(parsed)
+            stale = Path(directory) / f'mapdump_MS_STOPS_{parsed.lane}.json'
+            stale.write_text('stale')
+            with self.assertRaises(capture.CaptureError) as raised:
+                capture.validate_config(parsed)
+            self.assertIn('existing acquisition destination', str(raised.exception))
 
     def test_object_attributes_cli_defaults_present_and_refuses_unknown(self):
         with tempfile.TemporaryDirectory() as directory:

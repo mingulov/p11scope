@@ -1564,7 +1564,13 @@ fn privileged_inventory_system_manifest_scale4097_softsm_edges_lp64() -> Result<
 /// drop and fails. Typed records only: the `--ledger-singletons`
 /// transcript (the nonzero main-phase precondition), the
 /// `semantic_edges[]`/`gaps[]`/`modules[]` arrays, and the
-/// MAPPED-after-gate plus alive-at-stop proofs.
+/// MAPPED-after-gate plus alive-at-stop proofs. Precise limits: the
+/// twin proves nonzero bound work plus an edge or a ledger-bound
+/// gap; it cannot see partial loss (one edged call beside dropped
+/// remainder passes), per-caller shed attribution, or count-level
+/// cover. Identity-bound disclosure is accepted for v0.7.2 by
+/// controller ruling; per-caller shed/unrouted accounting in the
+/// report is on the later list.
 /// `P11SCOPE_SCALE2_TARGET` raises the target up to 8,192 as above.
 /// Prints SCALE2_E2E lines. Root BPF lane, serial, a few minutes.
 #[test]
@@ -1702,23 +1708,35 @@ fn ledger_preregistration_gap(
 /// The non-prearmed twin's verdict: nonzero bound main-phase work
 /// plus, per the bound calls, an attached edge or a ledger-bound
 /// named gap (a refusal naming the ledger caller, or pre-registration
-/// use naming the ledger caller and module). Ruling, documented:
-/// count-level shed conservation is unachievable for a late provider
-/// (pre-attach calls are never observed, so no shed total can cover
-/// them; a live attached run showed main=33240 against
-/// joined+shed=26102), so the gap arm is identity-bound disclosure,
-/// not accounting. Per-caller shed counts would need a product
-/// change, out of lane scope.
+/// use naming the ledger caller and module). One caller's evidence
+/// never covers another's silence: `other_caller_silenced` fails the
+/// verdict even beside an edge or a bound gap.
+/// Precise limits (accepted for v0.7.2 by controller ruling for this
+/// fix round; per-caller shed/unrouted accounting in the report is on
+/// the later list). PROVES: (1) nonzero bound main-phase work ran;
+/// (2) either a populated ledger edge or a ledger-bound named gap
+/// exists; (3) no fully-silent shape passes. CANNOT SEE: partial or
+/// post-registration loss (one edged call beside a dropped remainder
+/// has the same inputs as a clean run); per-caller shed attribution
+/// (unrouted aggregates are lane-wide); count-level cover (pre-attach
+/// calls are never observed, so no total can account for them).
 fn scale_late_provider_verdict(
     populated: usize,
     main_calls: u64,
     ledger_refused: bool,
     ledger_prereg: bool,
+    other_caller_silenced: bool,
 ) -> Result<&'static str> {
     ensure!(
         main_calls > 0,
         "the twin needs nonzero bound main-phase calls, got {main_calls}"
     );
+    if other_caller_silenced {
+        anyhow::bail!(
+            "a second caller issued bound calls but grew no edges and no bound gap: \
+             the ledger's evidence never covers it"
+        );
+    }
     if populated > 0 {
         return Ok("edges");
     }
@@ -1734,7 +1752,7 @@ fn scale_late_provider_verdict(
 #[test]
 fn scale_twin_verdict_accepts_an_attached_edge_with_work() {
     assert_eq!(
-        scale_late_provider_verdict(1, 100, false, false).unwrap(),
+        scale_late_provider_verdict(1, 100, false, false, false).unwrap(),
         "edges"
     );
 }
@@ -1743,7 +1761,7 @@ fn scale_twin_verdict_accepts_an_attached_edge_with_work() {
 fn scale_twin_verdict_rejects_zero_main_calls_with_an_edge() {
     // An edge without bound work proves nothing: a zero-call run must
     // fail even when an edge row exists.
-    let error = scale_late_provider_verdict(1, 0, false, false)
+    let error = scale_late_provider_verdict(1, 0, false, false, false)
         .expect_err("zero main calls must fail even with an edge");
     assert!(
         format!("{error:#}").contains("nonzero bound"),
@@ -1754,7 +1772,7 @@ fn scale_twin_verdict_rejects_zero_main_calls_with_an_edge() {
 #[test]
 fn scale_twin_verdict_accepts_a_caller_bound_refusal() {
     assert_eq!(
-        scale_late_provider_verdict(0, 100, true, false).unwrap(),
+        scale_late_provider_verdict(0, 100, true, false, false).unwrap(),
         "late-attach-gaps"
     );
 }
@@ -1762,14 +1780,14 @@ fn scale_twin_verdict_accepts_a_caller_bound_refusal() {
 #[test]
 fn scale_twin_verdict_accepts_a_ledger_preregistration_gap() {
     assert_eq!(
-        scale_late_provider_verdict(0, 100, false, true).unwrap(),
+        scale_late_provider_verdict(0, 100, false, true, false).unwrap(),
         "late-attach-gaps"
     );
 }
 
 #[test]
 fn scale_twin_verdict_refuses_silence() {
-    let error = scale_late_provider_verdict(0, 100, false, false)
+    let error = scale_late_provider_verdict(0, 100, false, false, false)
         .expect_err("a bound call with neither edge nor gap fails");
     assert!(
         format!("{error:#}").contains("silent drop"),
@@ -1804,8 +1822,29 @@ fn scale_twin_verdict_rejects_gaps_for_other_identities() {
     let refused = ledger_admission_refused(&gaps, "c7");
     let prereg = ledger_preregistration_gap(&gaps, "c7", &std::collections::BTreeSet::from(["m7"]));
     assert!(
-        scale_late_provider_verdict(0, 100, refused, prereg).is_err(),
+        scale_late_provider_verdict(0, 100, refused, prereg, false).is_err(),
         "gaps for other identities must not satisfy the twin"
+    );
+}
+
+#[test]
+fn scale_twin_verdict_rejects_a_bound_gap_masking_a_silenced_second_caller() {
+    // Anti-masking: caller A's gap is bound, but caller B issued
+    // bound calls and grew neither edges nor a bound gap. The verdict
+    // must fail: A's evidence never covers B's silence. The edge arm
+    // gets the same rule. (Live, the fixture has a single bound
+    // caller, so this input is always false there; see the call site.)
+    let error = scale_late_provider_verdict(0, 100, true, false, true)
+        .expect_err("a bound gap must not mask a silenced second caller");
+    assert!(
+        format!("{error:#}").contains("second caller"),
+        "the error names the uncovered caller: {error:#}"
+    );
+    let error = scale_late_provider_verdict(1, 100, false, false, true)
+        .expect_err("an edge must not mask a silenced second caller");
+    assert!(
+        format!("{error:#}").contains("second caller"),
+        "the error names the uncovered caller: {error:#}"
     );
 }
 
@@ -1978,11 +2017,11 @@ fn scale_twin_precondition_rejects_a_mapped_idle_workload() -> Result<()> {
     let main = scale_ledger_phase_calls(&transcript, "main");
     assert_eq!(main, 0, "zero iterations issue zero main calls");
     assert!(
-        scale_late_provider_verdict(1, main, false, false).is_err(),
+        scale_late_provider_verdict(1, main, false, false, false).is_err(),
         "zero main calls must fail even with an edge"
     );
     assert!(
-        scale_late_provider_verdict(0, main, true, true).is_err(),
+        scale_late_provider_verdict(0, main, true, true, false).is_err(),
         "zero main calls must fail even with named gaps"
     );
     Ok(())
@@ -2763,8 +2802,16 @@ fn scale4097_inner(
         let prereg = ledger_caller.is_some_and(|caller| {
             ledger_preregistration_gap(gaps, caller, &ledger_module_labels(&report, module))
         });
-        println!("SCALE2_E2E twin_inputs main={main_calls} refused={refused} prereg={prereg}");
-        let verdict = scale_late_provider_verdict(populated, main_calls, refused, prereg)?;
+        // Single bound caller: the holder maps but never calls, and
+        // ambient callers carry no bound-work expectation, so a
+        // silenced second caller cannot arise live; the shape is
+        // pinned by unit test only.
+        let other_silenced = false;
+        println!(
+            "SCALE2_E2E twin_inputs main={main_calls} refused={refused} prereg={prereg} silenced={other_silenced}"
+        );
+        let verdict =
+            scale_late_provider_verdict(populated, main_calls, refused, prereg, other_silenced)?;
         println!("SCALE2_E2E verdict={verdict}");
     }
     let observations = report

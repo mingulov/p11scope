@@ -616,6 +616,97 @@ class WrapperTests(unittest.TestCase):
                 self.assertIn(b"run only via scripts/ci/run-private.sh",
                               direct.stderr)
 
+    def test_wrapper_names_reported_stage_on_failure(self):
+        staged = ("step failed at stage build:hostile-smoke; exit 7; "
+                  "output withheld")
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            result, summary, logged = self._run_wrapped(
+                ["bash", "-c",
+                 'echo "build:hostile-smoke" >"$RUN_PRIVATE_STAGE_FILE"; '
+                 "echo body-output; exit 7"],
+                directory)
+        self.assertEqual(result.returncode, 7)
+        self.assertEqual(result.stdout, b"")
+        self.assertEqual(result.stderr, (staged + "\n").encode())
+        self.assertEqual(summary, (staged + "\n").encode())
+        self.assertIn(b"body-output", logged)
+        self.assertNotIn(b"body-output",
+                         result.stdout + result.stderr + summary)
+
+    def test_wrapper_ignores_missing_or_invalid_stage(self):
+        pin = canary_checker.fixture_sentinels()["PIN"]
+        # No token written: the plain line, same exit code.
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            result, summary, _ = self._run_wrapped(
+                ["sh", "-c", "exit 5"], directory)
+        self.assertEqual(result.returncode, 5)
+        self.assertEqual(result.stderr,
+                         (FIXED_STEP_FAILURE + "\n").encode())
+        self.assertEqual(summary, (FIXED_STEP_FAILURE + "\n").encode())
+        # A garbage token -- even carrying the plant -- can only
+        # render the plain line, never its own bytes.
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            result, summary, _ = self._run_wrapped(
+                ["bash", "-c",
+                 f'printf "%s" "{pin.decode("ascii")}" '
+                 '>"$RUN_PRIVATE_STAGE_FILE"; exit 5'],
+                directory)
+        self.assertEqual(result.returncode, 5)
+        self.assertEqual(result.stderr,
+                         (FIXED_STEP_FAILURE + "\n").encode())
+        self.assertEqual(summary, (FIXED_STEP_FAILURE + "\n").encode())
+        self.assertNotIn(pin, result.stdout + result.stderr + summary)
+
+    def test_wrapper_ignores_stage_on_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            result, summary, _ = self._run_wrapped(
+                ["bash", "-c",
+                 'echo "build:discover" >"$RUN_PRIVATE_STAGE_FILE"; true'],
+                directory)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, (FIXED_PASS + "\n").encode())
+        self.assertEqual(summary, (FIXED_PASS + "\n").encode())
+
+    def test_wrapper_canary_wins_over_stage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            result, summary, _ = self._run_wrapped(
+                ["bash", "-c",
+                 'echo "build:discover" >"$RUN_PRIVATE_STAGE_FILE"; '
+                 "exit 3"],
+                directory, canary=True)
+        self.assertEqual(result.returncode, 3)
+        self.assertEqual(result.stderr, (FIXED_FAILURE + "\n").encode())
+        self.assertEqual(summary, (FIXED_FAILURE + "\n").encode())
+
+
+class StageReferenceTests(unittest.TestCase):
+    def test_only_release_step_writes_stage_file(self):
+        # The stage file is a private wrapper/leaf convention: only
+        # the wrapper (which exports it) and the release step (which
+        # reports its stages) may reference it, so no other wrapped
+        # step can misattribute a failure class. Workflows pass no
+        # stage paths; the emitter takes the wrapper's own sibling.
+        holders = set()
+        for base in (ROOT / "scripts", WORKFLOWS):
+            for path in sorted(base.rglob("*")):
+                if not path.is_file() or path.is_symlink():
+                    continue
+                try:
+                    text = path.read_text(encoding="utf-8")
+                except (OSError, UnicodeError):
+                    continue
+                if "RUN_PRIVATE_STAGE_FILE" in text:
+                    holders.add(str(path.relative_to(ROOT)))
+        self.assertEqual(holders, {
+            "scripts/ci/run-private.sh",
+            "scripts/ci/release-build-step.sh",
+        })
+
 
 class OracleRedactionTests(unittest.TestCase):
     """Devin fix7 #2 sites: planted bytes never reach oracle output."""
@@ -723,7 +814,13 @@ class EmitterTests(unittest.TestCase):
                         ["emit", "0"], ["bogus", "0", "y"],
                         ["emit", "--canary"], ["emit", "--canary", "x", "y"],
                         ["emit", "0", "y", "--canary"],
-                        ["emit", "--canary", "0"]):
+                        ["emit", "--canary", "0"],
+                        ["emit", "--stage-file"],
+                        ["emit", "--stage-file", "f"],
+                        ["emit", "--stage-file", "f", "x", "y", "z"],
+                        ["emit", "0", "y", "--stage-file", "f"],
+                        ["emit", "--canary", "--stage-file"],
+                        ["emit", "--stage-file", "f", "--canary", "0", "y"]):
                 with self.subTest(argv=argv):
                     result = subprocess.run(
                         [sys.executable, "-I",
@@ -731,6 +828,157 @@ class EmitterTests(unittest.TestCase):
                         capture_output=True, text=True, check=False)
                     self.assertEqual(result.returncode, 2)
                     self.assertIn("usage:", result.stderr)
+
+    def test_release_stages_match_pinned_enum(self):
+        self.assertEqual(tuple(emit.RELEASE_STAGES), (
+            "build:preflight",
+            "build:privacy-gate",
+            "build:attach-e2e",
+            "build:static-build",
+            "build:discover",
+            "build:helper-smoke",
+            "build:static-smoke",
+            "build:hostile-smoke",
+            "build:dist",
+            "build:finalize",
+            "export-source",
+            "release-notices",
+            "package-release",
+        ))
+        self.assertEqual(
+            emit.STEP_STAGE_FAILURE,
+            "step failed at stage {stage}; exit {code}; output withheld")
+
+    def test_stage_failure_renders_exact_lines(self):
+        for stage in emit.RELEASE_STAGES:
+            for code in (1, 2, 37, 77, 139, 255):
+                with self.subTest(stage=stage, code=code):
+                    self.assertEqual(
+                        emit.render_step_stage_failure(stage, code),
+                        f"step failed at stage {stage}; exit {code}; "
+                        "output withheld")
+
+    def test_stage_failure_rejects_nonmember_and_bad_codes(self):
+        for stage in ("", "build", "build:", "build:EVIL",
+                      "build:discover ", " export-source",
+                      "export-source\npackage-release",
+                      "build:discover\nprivacy canary passed",
+                      "../../../etc/passwd", "step failed; output withheld",
+                      None, 0, b"build:discover"):
+            with self.subTest(stage=stage):
+                with self.assertRaises(ValueError):
+                    emit.render_step_stage_failure(stage, 1)
+        for code in (0, -1, 256, 999, "1", None, True, 1.0):
+            with self.subTest(code=code):
+                with self.assertRaises(TypeError):
+                    emit.render_step_stage_failure("build:discover", code)
+
+    def test_read_stage_token_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            self.assertIsNone(emit.read_stage_token(None))
+            self.assertIsNone(
+                emit.read_stage_token(directory / "missing"))
+            empty = directory / "empty.stage"
+            empty.write_text("")
+            self.assertIsNone(emit.read_stage_token(empty))
+            blank = directory / "blank.stage"
+            blank.write_text("  \n")
+            self.assertIsNone(emit.read_stage_token(blank))
+            garbage = directory / "garbage.stage"
+            garbage.write_text("not a stage\n")
+            self.assertIsNone(emit.read_stage_token(garbage))
+            valid = directory / "valid.stage"
+            valid.write_text("build:discover\n")
+            self.assertEqual(emit.read_stage_token(valid),
+                             "build:discover")
+            padded = directory / "padded.stage"
+            padded.write_text("  export-source  \n")
+            self.assertEqual(emit.read_stage_token(padded),
+                             "export-source")
+            # Only the first line is read: a valid token stays valid
+            # even when trailing lines carry garbage, and a garbage
+            # first line never resolves through a later valid one.
+            trailed = directory / "trailed.stage"
+            trailed.write_text("build:discover\nEVIL\n")
+            self.assertEqual(emit.read_stage_token(trailed),
+                             "build:discover")
+            buried = directory / "buried.stage"
+            buried.write_text("EVIL\nbuild:discover\n")
+            self.assertIsNone(emit.read_stage_token(buried))
+            binary = directory / "binary.stage"
+            binary.write_bytes(b"\xff\xfe invalid utf-8 \x00\n")
+            self.assertIsNone(emit.read_stage_token(binary))
+            nested = directory / "nested"
+            nested.mkdir()
+            self.assertIsNone(emit.read_stage_token(nested))
+
+    def test_emit_cli_stage_file_end_to_end(self):
+        staged = ("step failed at stage build:discover; exit 3; "
+                  "output withheld")
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            token = directory / "token.stage"
+            token.write_text("build:discover\n")
+            summary = directory / "staged.summary"
+            result = subprocess.run(
+                [sys.executable, "-I", str(ROOT / "scripts/_canary_emit.py"),
+                 "emit", "--stage-file", str(token), "3", str(summary)],
+                capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(result.stderr, staged + "\n")
+            self.assertEqual(summary.read_text(), staged + "\n")
+            # Every non-token stage input renders the plain line.
+            for name, body in (("missing", None), ("empty", ""),
+                               ("garbage", "EVIL-DATA\n")):
+                with self.subTest(name=name):
+                    stage = directory / f"{name}.stage"
+                    if body is not None:
+                        stage.write_text(body)
+                    plain = directory / f"{name}.summary"
+                    result = subprocess.run(
+                        [sys.executable, "-I",
+                         str(ROOT / "scripts/_canary_emit.py"),
+                         "emit", "--stage-file", str(stage), "3",
+                         str(plain)],
+                        capture_output=True, text=True, check=False)
+                    self.assertEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(result.stderr,
+                                     FIXED_STEP_FAILURE + "\n")
+                    self.assertEqual(plain.read_text(),
+                                     FIXED_STEP_FAILURE + "\n")
+            # A pass stays a pass and a canary stays a canary even
+            # when a valid token is present.
+            passed = directory / "pass.summary"
+            result = subprocess.run(
+                [sys.executable, "-I", str(ROOT / "scripts/_canary_emit.py"),
+                 "emit", "--stage-file", str(token), "0", str(passed)],
+                capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, FIXED_PASS + "\n")
+            self.assertEqual(passed.read_text(), FIXED_PASS + "\n")
+            canary = directory / "canary.summary"
+            result = subprocess.run(
+                [sys.executable, "-I", str(ROOT / "scripts/_canary_emit.py"),
+                 "emit", "--canary", "--stage-file", str(token), "3",
+                 str(canary)],
+                capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.stderr, FIXED_FAILURE + "\n")
+            self.assertEqual(canary.read_text(), FIXED_FAILURE + "\n")
+            # An unbounded failure code fails closed to the plain line.
+            unbounded = directory / "unbounded.summary"
+            result = subprocess.run(
+                [sys.executable, "-I", str(ROOT / "scripts/_canary_emit.py"),
+                 "emit", "--stage-file", str(token), "999",
+                 str(unbounded)],
+                capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.stderr, FIXED_STEP_FAILURE + "\n")
+            self.assertEqual(unbounded.read_text(),
+                             FIXED_STEP_FAILURE + "\n")
 
 
 if __name__ == "__main__":

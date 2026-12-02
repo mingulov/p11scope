@@ -471,6 +471,13 @@ def value(option):
 if name == "build-release.sh":
     mode = value("--capture-mode")
     if os.environ.get("FAIL_CHILD") == "builder" or mode == os.environ.get("FAIL_MODE"):
+        # Like the real driver, the receipt root exists for every
+        # body failure; only the stdout log depends on progress.
+        receipt = pathlib.Path(args[-1])
+        receipt.mkdir()
+        headers = os.environ.get("FAIL_HEADERS")
+        if headers is not None:
+            (receipt / "stdout.log").write_text(headers + "\\n")
         sys.exit(37)
     receipt = pathlib.Path(args[-1])
     receipt.mkdir()
@@ -506,18 +513,25 @@ else:
             (ci / name).symlink_to(ROOT / "scripts/ci" / name)
         (scripts / "_canary_emit.py").symlink_to(ROOT / "scripts/_canary_emit.py")
 
-    def assemble(self, mode, *, jobs="2", failure="", fail_mode=""):
+    def assemble(self, mode, *, jobs="2", failure="", fail_mode="",
+                   fail_headers=None, tag=""):
         self.assertTrue(WORKFLOW.is_file(), "the package-only workflow is missing")
-        runner = self.base / (mode + "-" + (failure or fail_mode or "success"))
+        runner = self.base / (mode + "-" + (failure or fail_mode or "success") + tag)
         runner.mkdir()
         public = "public" if mode == "full" else "public-p0"
         env = {**self.env, "RUNNER_TEMP": str(runner), "CAPTURE_MODE": mode,
                "BUILD_JOBS": jobs, "PUBLIC_DIRECTORY": public,
                "FAIL_CHILD": failure, "FAIL_MODE": fail_mode}
+        if fail_headers is not None:
+            env["FAIL_HEADERS"] = fail_headers
         result = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c",
                                  step("Build and assemble public package")["run"]],
                                 cwd=self.repo, env=env, text=True, capture_output=True, timeout=10)
         return result, runner / "release-evidence" / public
+
+    @staticmethod
+    def summary_of(public):
+        return public.parent / "receipt" / "canary.summary"
 
     def test_real_assembly_passes_mode_jobs_and_exact_source_receipt_arguments(self):
         self.prepare_package_children()
@@ -547,6 +561,115 @@ else:
                 result, public = self.assemble("full", failure=failure)
                 self.assertEqual(result.returncode, status, result.stdout + result.stderr)
                 self.assertFalse(public.exists())
+
+    def test_failed_stage_names_its_failure_class_in_the_summary(self):
+        # The real wrapper, step and emitter with stub children: each
+        # failing stage exits with its own code and the summary names
+        # the stage token plus that code. The builder stub writes no
+        # receipt log here, so the build failure is unattributed
+        # preflight; the receipt failure surfaces through the package
+        # stage, which is the stage that exited.
+        self.prepare_package_children()
+        result, public = self.assemble("full")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.summary_of(public).read_text(),
+                         "privacy canary passed\n")
+        for failure, status, token in (
+                ("builder", 37, "build:preflight"),
+                ("source", 39, "export-source"),
+                ("notices", 41, "release-notices"),
+                ("package", 43, "package-release"),
+                ("receipt", 45, "package-release")):
+            with self.subTest(failure=failure):
+                result, public = self.assemble("full", failure=failure)
+                self.assertEqual(result.returncode, status,
+                                 result.stdout + result.stderr)
+                self.assertEqual(
+                    self.summary_of(public).read_text(),
+                    f"step failed at stage {token}; exit {status}; "
+                    "output withheld\n")
+
+    def test_builder_failure_attributes_the_furthest_body_header(self):
+        # The build token refines to the furthest release-body header
+        # in the receipt stdout log; sub-script lane headers never
+        # match, and a log without a known header -- or log-shaped
+        # hostile text -- falls back to preflight, never to raw log
+        # bytes. Every (header, token) row runs the real step.
+        self.prepare_package_children()
+        rows = (
+            ("=== release privacy gate ===", "build:privacy-gate"),
+            ("=== p11scope: dynamic-build attach correctness ===",
+             "build:attach-e2e"),
+            ("=== p11scope: isolated safe-only official static build ===",
+             "build:static-build"),
+            ("=== p11scope-discover: dynamic glibc + dynamic musl builds ===",
+             "build:discover"),
+            ("=== packaged discovery helper smoke ===",
+             "build:helper-smoke"),
+            ("=== p11scope: smoke run of the packaged STATIC artifact itself ===",
+             "build:static-smoke"),
+            ("=== official static hostile-target smoke ===",
+             "build:hostile-smoke"),
+            ("=== dist/ ===", "build:dist"),
+            # A finished body that still exits nonzero failed in
+            # finalize, not in the body.
+            ("=== build-release: ALL OK ===", "build:finalize"),
+        )
+        for index, (header, token) in enumerate(rows):
+            with self.subTest(header=header):
+                # Earlier headers plus interleaved sub-script lane
+                # headers prove the furthest BODY header wins.
+                log = "\n".join([
+                    "=== release privacy gate ===",
+                    "=== owned-default-metrics (default owned metrics) ===",
+                    "=== build ===",
+                    header,
+                    "=== some-later-sub-script-lane (default trace) ===",
+                ])
+                result, public = self.assemble(
+                    "full", failure="builder", fail_headers=log,
+                    tag=f"-{index}")
+                self.assertEqual(result.returncode, 37,
+                                 result.stdout + result.stderr)
+                self.assertEqual(
+                    self.summary_of(public).read_text(),
+                    f"step failed at stage {token}; exit 37; "
+                    "output withheld\n")
+        # No known header anywhere: only sub-script lanes, hostile
+        # lookalikes, an empty log. All preflight, none echoed.
+        hostile = "=== release privacy gate ===\n".replace("gate", "gate ")
+        for index, log in enumerate((
+                "=== owned-default-metrics (default owned metrics) ===\n"
+                "=== build ===",
+                hostile + "===  ===\n=== x === y ===",
+                "",
+                "plain text without headers\n",
+        )):
+            with self.subTest(log=log):
+                result, public = self.assemble(
+                    "full", failure="builder", fail_headers=log,
+                    tag=f"-fallback-{index}")
+                self.assertEqual(result.returncode, 37,
+                                 result.stdout + result.stderr)
+                summary = self.summary_of(public).read_text()
+                self.assertEqual(
+                    summary,
+                    "step failed at stage build:preflight; exit 37; "
+                    "output withheld\n")
+                self.assertNotIn("owned-default-metrics", summary)
+
+    def test_build_headers_stay_in_sync_with_the_release_body(self):
+        # The step maps the release body's own === headers; if the
+        # body renames one, the mapping must follow in the same patch
+        # instead of silently degrading to preflight.
+        body = (ROOT / "scripts/build-release.sh").read_text()
+        headers = re.findall(r'^echo "(=== .* ===)"$', body, re.M)
+        self.assertEqual(len(headers), 9)
+        self.assertEqual(len(set(headers)), 9)
+        step_body = (ROOT / "scripts/ci/release-build-step.sh").read_text()
+        matched = re.findall(r"-e '(=== .* ===)'", step_body)
+        self.assertEqual(len(matched), 9)
+        self.assertEqual(set(matched), set(headers))
 
     def test_failed_body_logs_name_the_furthest_stage_and_dump_the_tails(self):
         # The release body redirects into the receipt logs, which no

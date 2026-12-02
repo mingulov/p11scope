@@ -499,8 +499,7 @@ struct Collection {
     /// into the confirmation reads.
     budget: CaptureWorkBudget,
     /// Per-swept-pid maps-snapshot digest: the next pass's skip priors.
-    /// Under the cap (no sweep ran) this carries proved members'
-    /// tier snapshots instead (see `retain_proven_tier_priors`).
+    /// Empty under the cap (no sweep ran).
     digests: BTreeMap<u32, u64>,
     /// Per-swept-pid generation start-time, read beside the digest:
     /// every swept pid pairs a prior, not only read members. Pids
@@ -645,123 +644,6 @@ pub(crate) fn unchanged_skip_set(
         }
     }
     stable.difference(&representatives).copied().collect()
-}
-
-/// The swept pids whose maps changed since the priors: a retained
-/// digest plus a matching live generation with differing bytes. This
-/// mirrors [`unchanged_skip_set`]'s match (same priors, same
-/// generation gate) and inverts only the digest comparison, so the two
-/// never disagree about a member: matched digests skip deep scanning
-/// while differing digests rush selection first (see
-/// `MemberTiers::changed`). Members without priors (first pass,
-/// backstop cohort, pid reuse) and unreadable generations never
-/// qualify.
-pub(crate) fn changed_pid_set(
-    sweep: &[(u32, Vec<MapEntry>)],
-    priors: &ScanPriors,
-    generations: &BTreeMap<u32, u64>,
-) -> BTreeSet<u32> {
-    let mut changed = BTreeSet::new();
-    if priors.digests.is_empty() {
-        return changed;
-    }
-    for (pid, entries) in sweep {
-        let Some((Some(start), digest)) = priors.digests.get(pid) else {
-            continue;
-        };
-        if generations.get(pid) != Some(start) {
-            continue;
-        }
-        if digest_maps_snapshot(entries) != *digest {
-            changed.insert(*pid);
-        }
-    }
-    changed
-}
-
-/// The swept pids no comparison can prove: members without priors
-/// (the rolling-backstop cohort, newcomers, members the prior pass
-/// never saw) or with a live generation that mismatches the retained
-/// one (pid reuse), plus members whose retained generation was
-/// unreadable. This is the complement of the comparable set
-/// ([`changed_pid_set`] plus the skip-eligible stable members): the
-/// three never overlap, so a member is changed, stable, or unproven,
-/// never two. Filled into `MemberTiers::unproven` by the selection
-/// caller (which holds the sweep and priors) only when priors exist.
-pub(crate) fn unproven_pid_set(
-    sweep: &[(u32, Vec<MapEntry>)],
-    priors: &ScanPriors,
-    generations: &BTreeMap<u32, u64>,
-) -> BTreeSet<u32> {
-    let mut unproven = BTreeSet::new();
-    if priors.digests.is_empty() {
-        return unproven;
-    }
-    for (pid, _) in sweep {
-        let Some((seeded, _)) = priors.digests.get(pid) else {
-            unproven.insert(*pid);
-            continue;
-        };
-        let comparable = seeded
-            .zip(generations.get(pid).copied())
-            .is_some_and(|(a, b)| a == b);
-        if !comparable {
-            unproven.insert(*pid);
-        }
-    }
-    unproven
-}
-
-/// Under-cap tiering snapshots: per-member maps plus live
-/// generations, for ordering and next-pass priors seeding.
-type TieringSnapshots = (Vec<(u32, Vec<MapEntry>)>, BTreeMap<u32, u64>);
-
-/// Whether a member's scan outcome proves its snapshot for next-pass
-/// priors: deep-scanned (decoded) or maps-confirmed (attributed by
-/// exact maps identity) members hold their state across identical
-/// snapshots; failed, refused, exited, and unselected members proved
-/// nothing, so seeding their snapshot would skip them next pass on
-/// an identical digest and seal the miss.
-fn member_proves_tier_priors(status: &MemberStatus) -> bool {
-    matches!(status, MemberStatus::Scanned | MemberStatus::MapsMatched)
-}
-
-/// Keep tier snapshots for proved members only (see
-/// [`member_proves_tier_priors`]): drops every unproven pid from both
-/// maps so the next pass re-proves them instead of skipping.
-fn retain_proven_tier_priors(
-    tier_digests: &mut BTreeMap<u32, u64>,
-    tier_generations: &mut BTreeMap<u32, u64>,
-    proven: &BTreeSet<u32>,
-) {
-    tier_digests.retain(|pid, _| proven.contains(pid));
-    tier_generations.retain(|pid, _| proven.contains(pid));
-}
-
-/// Under-cap tiering snapshots without a sweep: read every member's
-/// maps once plus its generation. Ordering only: unreadable or
-/// unparsable members simply stay in their old tier (fail-closed
-/// toward the previous order), and failures never file tiering gaps —
-/// the member's own deep scan reports its outcome. Uncharged
-/// scheduler overhead like the skip computation. The caller also
-/// records these digests for next-pass priors (under-cap passes never
-/// swept, so without this seeding no pass would ever compare).
-fn tiering_snapshots(pids: &[u32]) -> TieringSnapshots {
-    let mut sweep = Vec::with_capacity(pids.len());
-    let mut generations = BTreeMap::new();
-    for pid in pids {
-        let Ok(bytes) = std::fs::read(format!("/proc/{pid}/maps")) else {
-            continue;
-        };
-        let Ok(entries) = p11scope_manifest::maps::parse_maps(&bytes) else {
-            continue;
-        };
-        sweep.push((*pid, entries));
-        if let Ok(start) = crate::process::process_start_time(*pid) {
-            generations.insert(*pid, start);
-        }
-    }
-    (sweep, generations)
 }
 
 /// Pair one pass's sweep digests with the start-times read beside them:
@@ -916,11 +798,6 @@ fn collect_members_identity(
     // then, from its counts.
     let mut sweep = Vec::new();
     let mut sweep_unavailable = BTreeSet::new();
-    // Under-cap priors seeding (see below): tiering snapshots recorded
-    // for the next pass to compare against. Stays empty over the cap
-    // (the sweep covers it).
-    let mut tier_digests: BTreeMap<u32, u64> = BTreeMap::new();
-    let mut tier_generations: BTreeMap<u32, u64> = BTreeMap::new();
     let cap_hit = census_over_cap(&pids, Path::new("/proc"), cap);
     let mut selected: Vec<u32> = if cap_hit {
         progress!(
@@ -935,31 +812,6 @@ fn collect_members_identity(
             scope_gaps.push(PidGap::scope(skip));
         }
         let select_start = monotonic_ns();
-        // Changed-maps priority (see MemberTiers::changed): members whose
-        // swept digest differs from priors refresh stale published state
-        // first, ahead of merely fresh coverage. Generations are re-read
-        // here (cheap stats); the skip block below recomputes its own
-        // from the same sweep, so the two never share mutable pass
-        // state. Empty priors (first pass) select exactly as before.
-        let mut tiers_selected = tiers.clone();
-        if !priors.digests.is_empty() {
-            let select_generations: BTreeMap<u32, u64> = swept
-                .iter()
-                .filter_map(|(pid, _)| {
-                    crate::process::process_start_time(*pid)
-                        .ok()
-                        .map(|start| (*pid, start))
-                })
-                .collect();
-            tiers_selected.changed = changed_pid_set(&swept, priors, &select_generations);
-            tiers_selected.unproven = unproven_pid_set(&swept, priors, &select_generations);
-            if !tiers_selected.changed.is_empty() {
-                progress!(
-                    "p11scope: {} changed members select first...",
-                    tiers_selected.changed.len()
-                );
-            }
-        }
         // The stored sweep keeps every pid for maps attribution; only the
         // selection input drops the threads with no user memory.
         let selected = select_excluding_kernel_threads(
@@ -968,7 +820,7 @@ fn collect_members_identity(
             Path::new("/proc"),
             cap,
             &mut budget,
-            &tiers_selected,
+            tiers,
         );
         timings.span(StageKind::Scan, "select", select_start, monotonic_ns());
         sweep = swept;
@@ -980,43 +832,7 @@ fn collect_members_identity(
             pids.len()
         );
         budget.charge(tiers.identity_checks);
-        // Tiering snapshots double as priors seeding: under-cap passes
-        // never swept, so without recording these no pass would ever
-        // compare. Seeding feeds ordering only (changed/unproven
-        // first); every member still scans.
-        let (tiering_sweep, tiering_generations) = tiering_snapshots(&pids);
-        progress!(
-            "p11scope: tiering snapshots recorded for {} members...",
-            tiering_sweep.len()
-        );
-        let ordered = if priors.digests.is_empty() {
-            // First pass: no priors, no changed set; order exactly as
-            // before.
-            tiers.order_under_cap(&pids)
-        } else {
-            // Changed-maps priority without a sweep, then changed-first
-            // order over all members. No skip filter under the cap:
-            // skipped members confirm through the sweep-fed maps-match
-            // path, which does not exist without a sweep, so skipping
-            // here would freeze their edges (a joint sibling stayed
-            // Uncertain across 16 passes). Every member scans every
-            // pass, exactly as before; only the order improved.
-            let mut tiering_tiers = tiers.clone();
-            tiering_tiers.changed = changed_pid_set(&tiering_sweep, priors, &tiering_generations);
-            tiering_tiers.unproven = unproven_pid_set(&tiering_sweep, priors, &tiering_generations);
-            if !tiering_tiers.changed.is_empty() {
-                progress!(
-                    "p11scope: {} changed members order first...",
-                    tiering_tiers.changed.len()
-                );
-            }
-            tiering_tiers.order_under_cap(&pids)
-        };
-        for (pid, entries) in &tiering_sweep {
-            tier_digests.insert(*pid, digest_maps_snapshot(entries));
-        }
-        tier_generations.extend(tiering_generations);
-        ordered
+        tiers.order_under_cap(&pids)
     };
 
     // Cross-pass deep-scan skip: selected members whose maps digest and
@@ -1025,7 +841,7 @@ fn collect_members_identity(
     // (their mappings are byte-identical to decoded ones). Under the cap
     // no sweep ran, so nothing skips. Selection order is untouched: the
     // filter only drops proven-unchanged members from its output.
-    let mut digests: BTreeMap<u32, u64> = sweep
+    let digests: BTreeMap<u32, u64> = sweep
         .iter()
         .map(|(pid, entries)| (*pid, digest_maps_snapshot(entries)))
         .collect();
@@ -1033,7 +849,7 @@ fn collect_members_identity(
     // cover members no deep scan or maps match reached, not only read
     // members. One stat read per pid; unreadable pids pair with `None`
     // and never skip.
-    let mut generations: BTreeMap<u32, u64> = sweep
+    let generations: BTreeMap<u32, u64> = sweep
         .iter()
         .filter_map(|(pid, _)| {
             crate::process::process_start_time(*pid)
@@ -1060,10 +876,7 @@ fn collect_members_identity(
             selected_set.retain(|pid| !skip.contains(pid));
         }
     }
-    // Under-cap seeding merges after the deep loop (below): only
-    // proved members seed priors, and proof is known once members
-    // report. Merging here would seed snapshots for members whose
-    // scan then fails and seal the miss behind an identical digest.
+
     let mut custody = identity.then(|| {
         let mut callers = BTreeMap::new();
         for (pid, entries) in &sweep {
@@ -1146,19 +959,6 @@ fn collect_members_identity(
             reason: crate::process_access::gap_reason(block, Some(unreadable)),
         }));
     }
-    // Decode-gated seeding: tier snapshots join next-pass priors only
-    // for members this pass proved (deep-scanned or maps-confirmed).
-    // Members whose scan failed, refused, or never ran (arrival-abort
-    // cut) carry no priors and re-prove next pass as unproven, so a
-    // transient miss reseeds as unproven instead of comparing stale.
-    let proven: BTreeSet<u32> = members
-        .iter()
-        .filter(|member| member_proves_tier_priors(&member.status))
-        .map(|member| member.pid)
-        .collect();
-    retain_proven_tier_priors(&mut tier_digests, &mut tier_generations, &proven);
-    digests.extend(tier_digests);
-    generations.extend(tier_generations);
     (
         Collection {
             enumerated: pids,
@@ -13188,151 +12988,6 @@ mod maps_skip_tests {
         assert!(
             unchanged_skip_set(&sweep, &prior, live).is_empty(),
             "pid reuse scans; the stable peer represents the object"
-        );
-    }
-
-    /// Changed-maps detection mirrors the skip match and inverts only
-    /// the digest comparison: retained digest plus matching generation
-    /// with differing bytes qualifies; same bytes, missing priors,
-    /// generation mismatch (pid reuse) and empty priors never do. The
-    /// skip set agrees exactly (stable skips, changed rushes), so the
-    /// two never disagree about a member.
-    #[test]
-    fn changed_pid_set_mirrors_the_skip_match_inverted() {
-        use super::changed_pid_set;
-        use std::collections::{BTreeMap, BTreeSet};
-
-        let before = digest_maps_snapshot(&snapshot());
-        let mut after = snapshot();
-        after.push(entry(0x3000, 33, "/usr/lib/softhsm/libsofthsm2.so"));
-        let sweep = vec![
-            (4242, snapshot()),
-            (4243, after.clone()),
-            (4244, snapshot()),
-            (4245, after),
-        ];
-        let priors = grouped_priors(
-            &[
-                (4242, Some(77), before),
-                (4243, Some(78), before),
-                (4245, Some(79), before),
-            ],
-            &[],
-        );
-        let generations: BTreeMap<u32, u64> = [(4242, 77), (4243, 78), (4244, 80), (4245, 81)]
-            .into_iter()
-            .collect();
-        assert_eq!(
-            changed_pid_set(&sweep, &priors, &generations),
-            BTreeSet::from([4243]),
-            "only the digest-differing member with matching generation qualifies"
-        );
-        assert!(
-            changed_pid_set(&sweep, &ScanPriors::empty(), &generations).is_empty(),
-            "empty priors (first pass) change nothing"
-        );
-        let live = |pid: u32| generations.get(&pid).copied();
-        assert_eq!(
-            unchanged_skip_set(&sweep, &priors, live),
-            BTreeSet::from([4242]),
-            "the stable peer skips while the changed one rushes"
-        );
-    }
-
-    /// Unproven members are the complement of the comparable set: no
-    /// priors (the backstop cohort, newcomers), a mismatching live
-    /// generation (pid reuse), or an unreadable retained generation
-    /// qualify; comparable members (changed or stable) never do, so
-    /// the three never overlap. Empty priors (first pass) prove
-    /// nothing either way.
-    #[test]
-    fn unproven_pid_set_complements_the_comparable_set() {
-        use super::{changed_pid_set, unproven_pid_set};
-        use std::collections::{BTreeMap, BTreeSet};
-
-        let before = digest_maps_snapshot(&snapshot());
-        let mut after = snapshot();
-        after.push(entry(0x3000, 33, "/usr/lib/softhsm/libsofthsm2.so"));
-        let sweep = vec![
-            (4242, snapshot()),
-            (4243, after.clone()),
-            (4244, snapshot()),
-            (4245, after),
-            (4246, snapshot()),
-        ];
-        let priors = grouped_priors(
-            &[
-                (4242, Some(77), before),
-                (4243, Some(78), before),
-                (4245, Some(79), before),
-                (4246, None, before),
-            ],
-            &[],
-        );
-        let generations: BTreeMap<u32, u64> =
-            [(4242, 77), (4243, 78), (4244, 80), (4245, 81), (4246, 82)]
-                .into_iter()
-                .collect();
-        assert_eq!(
-            unproven_pid_set(&sweep, &priors, &generations),
-            BTreeSet::from([4244, 4245, 4246]),
-            "no priors, pid reuse, and an unreadable retained generation qualify"
-        );
-        assert!(
-            unproven_pid_set(&sweep, &ScanPriors::empty(), &generations).is_empty(),
-            "empty priors (first pass) leave every member legacy-ordered"
-        );
-        let changed = changed_pid_set(&sweep, &priors, &generations);
-        let unproven = unproven_pid_set(&sweep, &priors, &generations);
-        assert!(
-            changed.is_disjoint(&unproven),
-            "changed and unproven never overlap: {changed:?} vs {unproven:?}"
-        );
-        let live = |pid: u32| generations.get(&pid).copied();
-        assert!(
-            unchanged_skip_set(&sweep, &priors, live).is_disjoint(&unproven),
-            "stable and unproven never overlap"
-        );
-    }
-
-    /// Decode-gated seeding: only proved members seed next-pass priors.
-    /// Scanned (decoded) and maps-confirmed members hold their state;
-    /// failed, refused, exited, and unselected members proved nothing,
-    /// so their snapshots must not seed (seeding one would skip it
-    /// next pass on an identical digest and seal the miss). The retain
-    /// drops unproven pids from both maps together.
-    #[test]
-    fn tier_priors_seed_proved_members_only() {
-        use super::{MemberStatus, member_proves_tier_priors, retain_proven_tier_priors};
-        use std::collections::{BTreeMap, BTreeSet};
-
-        assert!(member_proves_tier_priors(&MemberStatus::Scanned));
-        assert!(member_proves_tier_priors(&MemberStatus::MapsMatched));
-        assert!(!member_proves_tier_priors(
-            &MemberStatus::MemoryUnavailable { reason: "busy" }
-        ));
-        assert!(!member_proves_tier_priors(&MemberStatus::Unreadable {
-            reason: "denied".into()
-        }));
-        assert!(!member_proves_tier_priors(&MemberStatus::Exited));
-        assert!(!member_proves_tier_priors(&MemberStatus::NotSelected {
-            loss: None
-        }));
-
-        let mut digests: BTreeMap<u32, u64> =
-            [(11, 0xA), (12, 0xB), (13, 0xC)].into_iter().collect();
-        let mut generations: BTreeMap<u32, u64> =
-            [(11, 110), (12, 120), (13, 130)].into_iter().collect();
-        retain_proven_tier_priors(&mut digests, &mut generations, &BTreeSet::from([11, 13]));
-        assert_eq!(
-            digests,
-            [(11, 0xA), (13, 0xC)].into_iter().collect(),
-            "the unproven snapshot drops from digests"
-        );
-        assert_eq!(
-            generations,
-            [(11, 110), (13, 130)].into_iter().collect(),
-            "generations drop with their digest"
         );
     }
 

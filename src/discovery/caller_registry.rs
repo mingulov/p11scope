@@ -13100,11 +13100,33 @@ pub(crate) mod tests {
     /// stream's `gap_repeated` channel carries repeats by design.
     /// Residual: a source-text lint, not a type proof — interior
     /// `unsafe` or a new `&mut` accessor would need review.)
+    /// The one exception is the aggregated-shed rewrite in
+    /// `push_aggregated_shed`: an aggregate row's reason carries
+    /// its summed total, so a repeat filing rewrites the reason
+    /// in place (same slot, same subject, monotonically growing
+    /// total, index and repeats untouched) and re-keys the index
+    /// with the swap. The exemption below pins every mutation
+    /// spelling to that function plus an exact site count, and
+    /// the aggregated-shed twins pin the behavior; anything
+    /// anywhere else still fails.
     #[test]
     fn no_code_path_mutates_a_published_gap_row() {
         let source = include_str!("caller_registry.rs");
+        let lines: Vec<&str> = source.lines().collect();
+        let enclosing = |site: usize| {
+            (0..site)
+                .rev()
+                .find_map(|index| {
+                    lines[index]
+                        .strip_prefix("    fn ")
+                        .and_then(|rest| rest.split('(').next())
+                        .map(str::to_string)
+                })
+                .unwrap()
+        };
         // Each forbidden primitive is spelled in two halves so this
         // test's own literals never match themselves.
+        let mut exempted = 0usize;
         for (left, right) in [
             ("mem::replace(&mut retain", "ed"),
             ("mem::replace(&mut self.ga", "ps"),
@@ -13139,12 +13161,26 @@ pub(crate) mod tests {
             ("self.ga", "ps["),
         ] {
             let forbidden = format!("{left}{right}");
-            assert!(
-                !source.contains(&forbidden),
-                "retained-row mutation primitive present: {forbidden}"
-            );
+            let sites: Vec<usize> = lines
+                .iter()
+                .enumerate()
+                .filter(|(_, line)| line.contains(&forbidden))
+                .map(|(index, _)| index)
+                .collect();
+            for site in &sites {
+                assert_eq!(
+                    enclosing(*site),
+                    "push_aggregated_shed",
+                    "retained-row mutation primitive outside the aggregated-shed rewrite: {forbidden} at line {}",
+                    site + 1,
+                );
+            }
+            exempted += sites.len();
         }
-        let lines: Vec<&str> = source.lines().collect();
+        // Exactly the rewrite block's three spellings (fetch, swap,
+        // re-key): a fourth mutation line anywhere, in or out of
+        // the exempted function, fails here.
+        assert_eq!(exempted, 3, "unexpected mutation-spelling count");
         for (left, right) in [("self.gaps.p", "ush"), ("gap_index.ins", "ert")] {
             let retained = format!("{left}{right}");
             let sites: Vec<usize> = lines
@@ -13153,18 +13189,22 @@ pub(crate) mod tests {
                 .filter(|(_, line)| line.contains(&retained))
                 .map(|(index, _)| index)
                 .collect();
+            if (left, right) == ("gap_index.ins", "ert") {
+                // The rewrite re-keys the swapped reason alongside
+                // the one retention point.
+                assert_eq!(sites.len(), 2, "two {retained} sites: {sites:?}");
+                let owners: Vec<String> = sites.iter().map(|site| enclosing(*site)).collect();
+                assert!(
+                    owners.contains(&"push_gap_classified".to_string())
+                        && owners.contains(&"push_aggregated_shed".to_string()),
+                    "{retained} lives outside the retention point and the rewrite: {owners:?}"
+                );
+                continue;
+            }
             assert_eq!(sites.len(), 1, "one {retained} site: {sites:?}");
-            let enclosing = (0..sites[0])
-                .rev()
-                .find_map(|index| {
-                    lines[index]
-                        .strip_prefix("    fn ")
-                        .and_then(|rest| rest.split('(').next())
-                        .map(str::to_string)
-                })
-                .unwrap();
             assert_eq!(
-                enclosing, "push_gap_classified",
+                enclosing(sites[0]),
+                "push_gap_classified",
                 "{retained} lives outside the one retention point"
             );
         }

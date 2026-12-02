@@ -112,6 +112,38 @@ pub(crate) enum RefreshIntake {
     },
 }
 
+/// Whether a refresh waiter names work a later pass can service: the
+/// generation proof relief and refusal share. Computed by the engine
+/// (it owns views, the exit ledger, and the proc root); consumed by
+/// queue relief and the R2 filing decision alike. A bare pid or a
+/// dead view is not a waiter: the `DeadView`, `EndedGeneration`, and
+/// `Gone` skips below refuse relief and file loss identically.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WaiterProof {
+    /// A retained view of the same generation (pin-verified): its
+    /// owed refresh re-requests.
+    LiveView,
+    /// A viewless live pid whose record predates no recorded exit:
+    /// the pass cursor re-lists it.
+    LivePid,
+    /// A retained view exists but its generation died, even under a
+    /// reused pid: dropped work, never admitted or deferred.
+    DeadView,
+    /// A viewless live pid whose record's generation provably ended
+    /// (a successor answers, or an unreaped zombie lingers): dropped
+    /// work, never admitted or deferred.
+    EndedGeneration,
+    /// No retained view and no live pid: dropped work.
+    Gone,
+}
+
+impl WaiterProof {
+    /// Whether the waiter names serviceable work.
+    pub(crate) fn is_live(self) -> bool {
+        matches!(self, WaiterProof::LiveView | WaiterProof::LivePid)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct RefreshQueue {
     queue: BTreeMap<u32, RefreshRequest>,
@@ -264,9 +296,12 @@ impl RefreshQueue {
     /// idempotent signals (no new state: the exec re-arm protocol
     /// pins prepared serials, so retries must not churn them). A
     /// full queue relieves one departed ownerless entry for a live
-    /// waiter before refusing. `views` resolves owners and judges
-    /// liveness; `collected_finish` tells whether the stop-time
-    /// collected finish (no service pass) is running.
+    /// waiter before refusing. `views` resolves owners; `collected_finish`
+    /// tells whether the stop-time collected finish (no service pass)
+    /// is running; `waiter_proof` is the engine's typed generation
+    /// proof, present exactly when relief can run (a full queue
+    /// without an entry — idempotent retries and roomy accepts cost
+    /// no liveness read).
     pub(crate) fn request(
         &mut self,
         pid: u32,
@@ -275,6 +310,7 @@ impl RefreshQueue {
         owner: Option<ProcessViewId>,
         views: &[ProcessView],
         collected_finish: bool,
+        waiter_proof: Option<WaiterProof>,
     ) -> RefreshIntake {
         let existing = self.queue.get(&pid).cloned();
         #[cfg(test)]
@@ -288,7 +324,9 @@ impl RefreshQueue {
         }
         if existing.is_none()
             && self.queue.len() >= MAX_PENDING_REFRESH
-            && self.relieve_one(pid, views, collected_finish).is_none()
+            && self
+                .relieve_one(views, collected_finish, waiter_proof)
+                .is_none()
         {
             return RefreshIntake::QueueFull { consumed };
         }
@@ -365,35 +403,43 @@ impl RefreshQueue {
     /// dead pids starves a late provider's holder unboundedly. Only
     /// entries with no retained owner, no view, and no /proc directory
     /// are evicted, so live pressure waiters keep their pinned
-    /// retention. A departed newcomer never triggers relief (it would
-    /// only churn the queue). A zombie leader keeps its /proc entry
-    /// while a worker still runs, so path liveness retains the whole
-    /// live group. Relief is live-operation only: during the
-    /// collected finish at stop no refresh service pass runs, so an
-    /// admitted head would sit unserviced; refuse it instead. The
-    /// sweep spends the per-pass allowance one `/proc` examination at
-    /// a time and stops at zero, so arrivals past one full sweep per
-    /// pass refuse without scanning. A refused retry, or refused
-    /// consumed work whose member is still reachable (a retained view
-    /// or a live `/proc` entry), defers and retries next pass; refused
-    /// consumed work of a gone member, or under the collected finish,
-    /// is dropped with its loss by the engine (run-path R2,
+    /// retention. The waiter proves its generation with a typed
+    /// [`WaiterProof`]: a bare pid or a dead view is not a waiter and
+    /// skips relief (a departed newcomer would only churn the queue).
+    /// A missing victim `/proc` entry cannot be a reuse, so victim
+    /// eviction stays a bare existence check. Relief is live-operation
+    /// only: during the collected finish at stop no refresh service
+    /// pass runs, so an admitted head would sit unserviced; refuse it
+    /// instead. The sweep spends the per-pass allowance one `/proc`
+    /// examination at a time (the waiter's own liveness examination
+    /// charges one unit exactly when no retained view names it, as the
+    /// retired waiter probe did) and stops at zero, so arrivals past
+    /// one full sweep per pass refuse without scanning. A refused
+    /// retry, or refused consumed work whose member is still reachable
+    /// (a live proof), defers and retries next pass; refused consumed
+    /// work of a gone member, or under the collected finish, is
+    /// dropped with its loss by the engine (run-path R2,
     /// `Engine::refused_refresh_retryable`).
     pub(crate) fn relieve_one(
         &mut self,
-        waiter: u32,
         views: &[ProcessView],
         collected_finish: bool,
+        waiter_proof: Option<WaiterProof>,
     ) -> Option<u32> {
         if collected_finish || self.relief_allowance == 0 {
             return None;
         }
-        let waiter_live = views.iter().any(|view| view.pid() == waiter);
-        let newcomer_live = waiter_live || {
+        let proof = waiter_proof.expect("relief runs only with a computed waiter proof");
+        // Charge the waiter's liveness examination like the retired
+        // waiter probe: one unit exactly when no retained view names
+        // the waiter pid.
+        if matches!(
+            proof,
+            WaiterProof::LivePid | WaiterProof::EndedGeneration | WaiterProof::Gone
+        ) {
             self.relief_allowance -= 1;
-            std::path::Path::new(&format!("/proc/{waiter}")).exists()
-        };
-        if !newcomer_live {
+        }
+        if !proof.is_live() {
             return None;
         }
         let mut victim = None;
@@ -678,7 +724,7 @@ mod tests {
         let mut queue = RefreshQueue::new();
         assert!(queue.is_empty());
         let views: Vec<ProcessView> = Vec::new();
-        let intake = queue.request(10, Some(100), false, None, &views, false);
+        let intake = queue.request(10, Some(100), false, None, &views, false, None);
         assert!(matches!(
             intake,
             RefreshIntake::Accepted {
@@ -687,7 +733,7 @@ mod tests {
                 inserted: true,
             }
         ));
-        let intake = queue.request(10, Some(200), false, None, &views, false);
+        let intake = queue.request(10, Some(200), false, None, &views, false, None);
         assert!(
             matches!(
                 intake,
@@ -700,7 +746,7 @@ mod tests {
             "a retry re-queue retains without a new serial"
         );
         assert_eq!(queue.get(&10).unwrap().first_seen_ns, Some(100));
-        let intake = queue.request(10, Some(200), true, None, &views, false);
+        let intake = queue.request(10, Some(200), true, None, &views, false, None);
         assert!(
             matches!(
                 intake,
@@ -714,14 +760,22 @@ mod tests {
         );
         let snap = queue.snapshot();
         assert_eq!(snap.get(&10), Some(&2));
-        queue.request(20, Some(200), false, None, &views, false);
+        queue.request(20, Some(200), false, None, &views, false, None);
         queue.complete(&snap, &BTreeSet::new());
         assert!(queue.get(&10).is_none());
         assert!(queue.get(&20).is_some());
         let snap = queue.snapshot();
         queue.complete(&snap, &BTreeSet::from([20]));
         assert!(queue.get(&20).is_some(), "failed entries stay queued");
-        queue.request(30, Some(200), false, Some(ProcessViewId(7)), &views, false);
+        queue.request(
+            30,
+            Some(200),
+            false,
+            Some(ProcessViewId(7)),
+            &views,
+            false,
+            None,
+        );
         queue.clear_for_view(ProcessViewId(8), 30);
         assert!(queue.get(&30).is_some(), "a foreign view clears nothing");
         queue.clear_for_view(ProcessViewId(7), 30);
@@ -738,7 +792,7 @@ mod tests {
         let views: Vec<ProcessView> = Vec::new();
         for offset in 0..MAX_PENDING_REFRESH {
             let pid = 4_000_000 + offset as u32;
-            let intake = queue.request(pid, Some(100), false, None, &views, false);
+            let intake = queue.request(pid, Some(100), false, None, &views, false, None);
             assert!(matches!(intake, RefreshIntake::Accepted { .. }));
         }
         assert_eq!(queue.len(), MAX_PENDING_REFRESH);
@@ -746,7 +800,15 @@ mod tests {
         // one departed entry and the waiter queues.
         let me = std::process::id();
         let views = vec![ProcessView::open(ProcessViewId(0), me).unwrap()];
-        let intake = queue.request(me, Some(200), false, None, &views, false);
+        let intake = queue.request(
+            me,
+            Some(200),
+            false,
+            None,
+            &views,
+            false,
+            Some(WaiterProof::LiveView),
+        );
         assert!(
             matches!(intake, RefreshIntake::Accepted { .. }),
             "relief evicts a departed entry for the waiter"
@@ -754,7 +816,7 @@ mod tests {
         assert_eq!(queue.len(), MAX_PENDING_REFRESH);
         // Serial exhaustion refuses even an existing entry's renewal.
         queue.set_last_serial_for_test(u64::MAX);
-        let intake = queue.request(me, Some(200), true, None, &views, false);
+        let intake = queue.request(me, Some(200), true, None, &views, false, None);
         assert!(
             matches!(intake, RefreshIntake::SerialsExhausted { .. }),
             "exhausted serials refuse"
@@ -777,9 +839,9 @@ mod tests {
         // re-queue is an idempotent signal the service consumes.
         let mut queue = RefreshQueue::new();
         let views: Vec<ProcessView> = Vec::new();
-        queue.request(10, Some(100), false, None, &views, false);
+        queue.request(10, Some(100), false, None, &views, false, None);
         let snap = queue.snapshot();
-        queue.request(10, Some(100), true, None, &views, false);
+        queue.request(10, Some(100), true, None, &views, false, None);
         assert_eq!(
             queue.snapshot().get(&10),
             Some(&2),
@@ -790,7 +852,7 @@ mod tests {
             queue.get(&10).is_some(),
             "renewed-during-service survives completion"
         );
-        queue.request(10, Some(100), false, None, &views, false);
+        queue.request(10, Some(100), false, None, &views, false, None);
         assert_eq!(
             queue.snapshot().get(&10),
             Some(&2),
@@ -804,9 +866,9 @@ mod tests {
         // Renewal stamps: inserts stamp now; re-queues restamp the
         // renewal clock but keep the scheduling age.
         let mut queue = RefreshQueue::new();
-        queue.request(10, Some(100), false, None, &views, false);
+        queue.request(10, Some(100), false, None, &views, false, None);
         assert_eq!(queue.get(&10).unwrap().renewed_ns, Some(100));
-        queue.request(10, Some(200), true, None, &views, false);
+        queue.request(10, Some(200), true, None, &views, false, None);
         let renewed = queue.get(&10).unwrap();
         assert_eq!(renewed.first_seen_ns, Some(100));
         assert_eq!(renewed.renewed_ns, Some(200));
@@ -814,25 +876,33 @@ mod tests {
         // the matched exit go; successors, unknown clocks and owned
         // entries stay.
         let mut queue = RefreshQueue::new();
-        queue.request(11, Some(100), false, None, &views, false);
+        queue.request(11, Some(100), false, None, &views, false, None);
         assert!(queue.reclaim_on_exit(11, 200));
         assert!(queue.get(&11).is_none());
         let mut queue = RefreshQueue::new();
-        queue.request(12, Some(100), false, None, &views, false);
-        queue.request(12, Some(300), true, None, &views, false);
+        queue.request(12, Some(100), false, None, &views, false, None);
+        queue.request(12, Some(300), true, None, &views, false, None);
         assert!(
             !queue.reclaim_on_exit(12, 200),
             "a successor's renewal keeps the request across a deferred old exit"
         );
         assert!(queue.get(&12).is_some());
         let mut queue = RefreshQueue::new();
-        queue.request(13, None, false, None, &views, false);
+        queue.request(13, None, false, None, &views, false, None);
         assert!(
             !queue.reclaim_on_exit(13, 200),
             "unknown clocks keep the work"
         );
         let mut queue = RefreshQueue::new();
-        queue.request(14, Some(100), false, Some(ProcessViewId(7)), &views, false);
+        queue.request(
+            14,
+            Some(100),
+            false,
+            Some(ProcessViewId(7)),
+            &views,
+            false,
+            None,
+        );
         assert!(
             !queue.reclaim_on_exit(14, 200),
             "owned entries retire with their view"
@@ -853,11 +923,11 @@ mod tests {
         // Self sorts first (real pids < 5M fake floor): ownerless,
         // viewless, present in /proc — examined, never evicted.
         let live = std::process::id();
-        queue.request(live, Some(100), false, None, &views, false);
-        queue.request(5_000_000, Some(100), false, None, &views, false);
+        queue.request(live, Some(100), false, None, &views, false, None);
+        queue.request(5_000_000, Some(100), false, None, &views, false, None);
         queue.set_relief_allowance_for_test(1);
         assert_eq!(
-            queue.relieve_one(1, &views, false),
+            queue.relieve_one(&views, false, Some(WaiterProof::LivePid)),
             None,
             "an exhausted sweep leaves even a present victim unexamined"
         );
@@ -865,10 +935,83 @@ mod tests {
         queue.begin_pass();
         assert_eq!(queue.relief_allowance_for_test(), 256);
         assert_eq!(
-            queue.relieve_one(1, &views, false),
+            queue.relieve_one(&views, false, Some(WaiterProof::LivePid)),
             Some(5_000_000),
             "the next pass examines and evicts the victim"
         );
         assert!(queue.get(&5_000_000).is_none());
+    }
+
+    /// Relief waiter proof table: live proofs grant (evicting the
+    /// lowest departed victim); dead, ended, and gone proofs skip
+    /// without touching victims. A bare pid or a dead view is not a
+    /// waiter.
+    #[test]
+    fn relief_waiter_proof_table() {
+        use super::WaiterProof::{DeadView, EndedGeneration, Gone, LivePid, LiveView};
+        let views: Vec<ProcessView> = Vec::new();
+        for (proof, live) in [
+            (LiveView, true),
+            (LivePid, true),
+            (DeadView, false),
+            (EndedGeneration, false),
+            (Gone, false),
+        ] {
+            let mut queue = RefreshQueue::new();
+            for offset in 0..MAX_PENDING_REFRESH {
+                let pid = 4_000_000 + offset as u32;
+                let intake = queue.request(pid, Some(100), false, None, &views, false, None);
+                assert!(matches!(intake, RefreshIntake::Accepted { .. }));
+            }
+            assert_eq!(
+                queue.relieve_one(&views, false, Some(proof)),
+                live.then_some(4_000_000),
+                "proof {proof:?} grants iff live"
+            );
+            assert_eq!(
+                queue.get(&4_000_000).is_some(),
+                !live,
+                "proof {proof:?} evicts the victim iff live"
+            );
+        }
+    }
+
+    /// The waiter examination charges the sweep allowance exactly when
+    /// no retained view names the waiter (a full queue of owned
+    /// entries has no examinable victim, so only the waiter spends).
+    #[test]
+    fn relief_waiter_spend_mirrors_view_presence() {
+        use super::WaiterProof::{DeadView, EndedGeneration, Gone, LivePid, LiveView};
+        let views: Vec<ProcessView> = Vec::new();
+        for (proof, spent) in [
+            (LiveView, 0u32),
+            (DeadView, 0u32),
+            (LivePid, 1u32),
+            (EndedGeneration, 1u32),
+            (Gone, 1u32),
+        ] {
+            let mut queue = RefreshQueue::new();
+            for offset in 0..MAX_PENDING_REFRESH {
+                let pid = 4_000_000 + offset as u32;
+                let intake = queue.request(
+                    pid,
+                    Some(100),
+                    false,
+                    Some(ProcessViewId(offset as u32)),
+                    &views,
+                    false,
+                    None,
+                );
+                assert!(matches!(intake, RefreshIntake::Accepted { .. }));
+            }
+            // Owned entries skip the victim scan for free; only the
+            // waiter examination can spend.
+            assert_eq!(queue.relieve_one(&views, false, Some(proof)), None);
+            assert_eq!(
+                queue.relief_allowance_for_test(),
+                RELIEF_SCAN_PER_PASS - spent,
+                "proof {proof:?} spends iff viewless"
+            );
+        }
     }
 }

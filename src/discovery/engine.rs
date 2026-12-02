@@ -3962,17 +3962,11 @@ fn pin_omission_window_whole(
         whole = whole.saturating_add(module.skipped.len() as u64);
     }
     whole = whole
-        .saturating_add(
-            skips_by_module
-                .get(&module_id)
-                .map_or(0, BTreeMap::len) as u64,
-        )
+        .saturating_add(skips_by_module.get(&module_id).map_or(0, BTreeMap::len) as u64)
         .saturating_add(window.history_skips.len() as u64)
         .saturating_add(2);
     let timing_len = |baseline: &PinnedTimingKey| {
-        timing_by_maps
-            .get(&baseline.maps_key())
-            .map_or(0, Vec::len) as u64
+        timing_by_maps.get(&baseline.maps_key()).map_or(0, Vec::len) as u64
     };
     match &window.baseline {
         OmissionBaseline::Unprovable => {}
@@ -24247,11 +24241,9 @@ impl Engine {
         // returns before `finalize_candidate`, and trial/isolation
         // candidates never reach it, so an uncommitted rejoin can never
         // be recorded.
-        let _ = self.capture_facts.observe_pin_rejoins(
-            &self.plan,
-            &self.pinned,
-            &mut self.budget,
-        );
+        let _ = self
+            .capture_facts
+            .observe_pin_rejoins(&self.plan, &self.pinned, &mut self.budget);
         for binding in self.selection_bindings.values_mut() {
             if let Some(module) = self
                 .plan
@@ -32766,11 +32758,8 @@ impl Engine {
                 break;
             }
             if !matches!(
-                self.capture_facts.observe_pin_rejoins(
-                    &self.plan,
-                    &self.pinned,
-                    &mut self.budget
-                ),
+                self.capture_facts
+                    .observe_pin_rejoins(&self.plan, &self.pinned, &mut self.budget),
                 PinSweepOutcome::Advanced
             ) {
                 break;

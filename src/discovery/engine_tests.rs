@@ -124227,11 +124227,10 @@ fn pin_omission_blocked_window_is_never_swept_again() {
         });
     let spent_before = engine.budget.work_units_count();
     let whole = expected_pin_sweep_spend(&engine, 0, 1);
-    let outcome = engine.capture_facts.observe_pin_rejoins(
-        &engine.plan,
-        &engine.pinned,
-        &mut engine.budget,
-    );
+    let outcome =
+        engine
+            .capture_facts
+            .observe_pin_rejoins(&engine.plan, &engine.pinned, &mut engine.budget);
     assert_eq!(outcome, PinSweepOutcome::Wrapped);
     assert!(
         engine.capture_facts.pin_omission_windows.is_empty(),
@@ -124326,12 +124325,13 @@ fn pin_omission_sweep_charges_the_shared_budget_and_resumes_past_refusal() {
     // First pass: the ceiling admits the index plus exactly two windows.
     let spent_before = engine.budget.work_units_count();
     let first = expected_pin_sweep_spend(&engine, 0, 2);
-    engine.budget.set_work_ceiling_for_test(spent_before + first);
-    let outcome = engine.capture_facts.observe_pin_rejoins(
-        &engine.plan,
-        &engine.pinned,
-        &mut engine.budget,
-    );
+    engine
+        .budget
+        .set_work_ceiling_for_test(spent_before + first);
+    let outcome =
+        engine
+            .capture_facts
+            .observe_pin_rejoins(&engine.plan, &engine.pinned, &mut engine.budget);
     assert_eq!(outcome, PinSweepOutcome::Advanced);
     assert_eq!(
         engine.capture_facts.pin_omission_cursor, 2,
@@ -124350,11 +124350,10 @@ fn pin_omission_sweep_charges_the_shared_budget_and_resumes_past_refusal() {
     let second = expected_pin_sweep_spend(&engine, 2, 2);
     engine.budget.set_work_ceiling_for_test(second);
     let spent_before = engine.budget.work_units_count();
-    let outcome = engine.capture_facts.observe_pin_rejoins(
-        &engine.plan,
-        &engine.pinned,
-        &mut engine.budget,
-    );
+    let outcome =
+        engine
+            .capture_facts
+            .observe_pin_rejoins(&engine.plan, &engine.pinned, &mut engine.budget);
     assert_eq!(outcome, PinSweepOutcome::Advanced);
     assert_eq!(
         engine.capture_facts.pin_omission_cursor, 4,
@@ -124373,11 +124372,10 @@ fn pin_omission_sweep_charges_the_shared_budget_and_resumes_past_refusal() {
     let third = expected_pin_sweep_spend(&engine, 4, 1);
     engine.budget.set_work_ceiling_for_test(third);
     let spent_before = engine.budget.work_units_count();
-    let outcome = engine.capture_facts.observe_pin_rejoins(
-        &engine.plan,
-        &engine.pinned,
-        &mut engine.budget,
-    );
+    let outcome =
+        engine
+            .capture_facts
+            .observe_pin_rejoins(&engine.plan, &engine.pinned, &mut engine.budget);
     assert_eq!(outcome, PinSweepOutcome::Wrapped);
     assert_eq!(
         engine.capture_facts.pin_omission_cursor, 0,
@@ -124415,11 +124413,10 @@ fn pin_omission_sweep_defaults_to_the_shared_stride() {
     file_direct_omission_windows(&mut engine, &module, GRAPH_STRIDE + 1);
     let spent_before = engine.budget.work_units_count();
     let whole = expected_pin_sweep_spend(&engine, 0, GRAPH_STRIDE);
-    let outcome = engine.capture_facts.observe_pin_rejoins(
-        &engine.plan,
-        &engine.pinned,
-        &mut engine.budget,
-    );
+    let outcome =
+        engine
+            .capture_facts
+            .observe_pin_rejoins(&engine.plan, &engine.pinned, &mut engine.budget);
     assert_eq!(outcome, PinSweepOutcome::Advanced);
     assert_eq!(
         engine.budget.work_units_count() - spent_before,
@@ -124484,12 +124481,13 @@ fn pin_omission_sweep_observes_only_charged_windows() {
     file_direct_omission_windows(&mut engine, &module, 3);
     let spent_before = engine.budget.work_units_count();
     let first = expected_pin_sweep_spend(&engine, 0, 1);
-    engine.budget.set_work_ceiling_for_test(spent_before + first);
-    let outcome = engine.capture_facts.observe_pin_rejoins(
-        &engine.plan,
-        &engine.pinned,
-        &mut engine.budget,
-    );
+    engine
+        .budget
+        .set_work_ceiling_for_test(spent_before + first);
+    let outcome =
+        engine
+            .capture_facts
+            .observe_pin_rejoins(&engine.plan, &engine.pinned, &mut engine.budget);
     assert_eq!(outcome, PinSweepOutcome::Advanced);
     assert_eq!(
         engine.budget.work_units_count() - spent_before,
@@ -124519,11 +124517,10 @@ fn pin_omission_sweep_observes_only_charged_windows() {
     let rest = expected_pin_sweep_spend(&engine, 1, 2);
     engine.budget.set_work_ceiling_for_test(rest);
     let spent_before = engine.budget.work_units_count();
-    let outcome = engine.capture_facts.observe_pin_rejoins(
-        &engine.plan,
-        &engine.pinned,
-        &mut engine.budget,
-    );
+    let outcome =
+        engine
+            .capture_facts
+            .observe_pin_rejoins(&engine.plan, &engine.pinned, &mut engine.budget);
     assert_eq!(outcome, PinSweepOutcome::Wrapped);
     assert_eq!(
         engine.budget.work_units_count() - spent_before,
@@ -124566,11 +124563,10 @@ fn pin_omission_sweep_defers_whole_when_the_index_cost_is_refused() {
     engine
         .budget
         .set_work_ceiling_for_test(spent_before + index_whole - 1);
-    let outcome = engine.capture_facts.observe_pin_rejoins(
-        &engine.plan,
-        &engine.pinned,
-        &mut engine.budget,
-    );
+    let outcome =
+        engine
+            .capture_facts
+            .observe_pin_rejoins(&engine.plan, &engine.pinned, &mut engine.budget);
     assert_eq!(outcome, PinSweepOutcome::Refused);
     assert_eq!(
         engine.capture_facts.pin_omission_cursor, 0,
@@ -124597,11 +124593,10 @@ fn pin_omission_sweep_defers_whole_when_the_index_cost_is_refused() {
     let whole = expected_pin_sweep_spend(&engine, 0, 3);
     engine.budget.set_work_ceiling_for_test(whole);
     let spent_before = engine.budget.work_units_count();
-    let outcome = engine.capture_facts.observe_pin_rejoins(
-        &engine.plan,
-        &engine.pinned,
-        &mut engine.budget,
-    );
+    let outcome =
+        engine
+            .capture_facts
+            .observe_pin_rejoins(&engine.plan, &engine.pinned, &mut engine.budget);
     assert_eq!(outcome, PinSweepOutcome::Wrapped);
     assert_eq!(
         engine.budget.work_units_count() - spent_before,
@@ -124681,9 +124676,7 @@ fn pin_omission_blocked_shared_key_cannot_settle_across_chunks() {
         .capture_facts
         .pin_omission_windows
         .iter_mut()
-        .find(|window| {
-            window.history_key == shared && window.provenance.module_id == victim_row.id
-        })
+        .find(|window| window.history_key == shared && window.provenance.module_id == victim_row.id)
         .expect("sibling window recorded");
     sibling.provenance.key = Some(overlay_key(99));
     engine.settle_terminal_drain();
@@ -124721,17 +124714,13 @@ fn pin_omission_proof_refuses_a_blocked_key() {
         .cloned()
         .expect("healthy row planned");
     file_direct_omission_windows(&mut engine, &module, 1);
-    let outcome = engine.capture_facts.observe_pin_rejoins(
-        &engine.plan,
-        &engine.pinned,
-        &mut engine.budget,
-    );
+    let outcome =
+        engine
+            .capture_facts
+            .observe_pin_rejoins(&engine.plan, &engine.pinned, &mut engine.budget);
     assert_eq!(outcome, PinSweepOutcome::Wrapped);
     let window = engine.capture_facts.pin_omission_windows[0].clone();
-    assert!(
-        window.rejoined.is_some(),
-        "the sweep records the rejoin"
-    );
+    assert!(window.rejoined.is_some(), "the sweep records the rejoin");
     let settled_ns = crate::attach::monotonic_ns().unwrap_or(0);
     assert!(
         engine.pin_omission_proof(&window, settled_ns).is_some(),

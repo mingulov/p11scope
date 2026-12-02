@@ -76457,6 +76457,111 @@ fn automatic_exec_completed_rearm_final_clock_unknown_or_incomparable_refuses() 
     }
 }
 
+/// Absent-files twin: a kernel without time namespaces exposes none
+/// of the three files, so the completed re-arm's final clock check
+/// compares and the re-arm is accepted (v0.7.1 bound these rows).
+#[test]
+fn automatic_exec_completed_rearm_final_clock_absent_files_accepts() {
+    let (_fixture, mut engine, mut session, _record) =
+        completed_rearm_route(DISCOVERY_EXEC_SAME_TASK_CANDIDATE);
+    let candidate = carried_completed_rearm(&mut engine, &mut session);
+    let (identities, calls, frontier) = {
+        let mut pairs = session.pid_continuity.as_ref().unwrap().borrow_mut();
+        pairs.script_completed_clock_origins(None, None, None);
+        (
+            pairs.identities(),
+            pairs.native_attach_calls,
+            pairs.completed_frontier(),
+        )
+    };
+    let detach_calls = session
+        .detached_slot_indices
+        .iter()
+        .filter(|slots| !slots.is_empty())
+        .count();
+    let gap = session.physical_gap_summary();
+    assert!(
+        engine
+            .apply_candidate(&mut session, candidate, &mut true, false, &[])
+            .unwrap()
+            .accepted(),
+        "absent time-namespace files compare, so the re-arm is accepted"
+    );
+    let pairs = session.pid_continuity.as_ref().unwrap().borrow();
+    assert_eq!(pairs.completed_clock_frontiers, [frontier]);
+    assert_eq!(pairs.completed_health_frontiers, [frontier]);
+    assert_eq!(pairs.native_attach_calls, calls);
+    assert_eq!(pairs.identities(), identities);
+    assert_eq!(
+        session
+            .detached_slot_indices
+            .iter()
+            .filter(|slots| !slots.is_empty())
+            .count(),
+        detach_calls
+    );
+    assert_eq!(session.physical_gap_summary(), gap);
+}
+
+/// Unreadable-files twin: files that exist but cannot be read are an
+/// unknown offset, never comparable, so the completed re-arm's final
+/// clock check refuses exactly like a mismatched or unparseable one.
+#[test]
+fn automatic_exec_completed_rearm_final_clock_unreadable_refuses() {
+    use crate::attach::TimeNsRead::{Present, Unreadable};
+
+    for (label, active, children, offsets) in [
+        (
+            "unreadable links",
+            Unreadable,
+            Unreadable,
+            Present("monotonic 0 0"),
+        ),
+        (
+            "unreadable offsets",
+            Present("time:[7]"),
+            Present("time:[7]"),
+            Unreadable,
+        ),
+        ("all unreadable", Unreadable, Unreadable, Unreadable),
+    ] {
+        let (_fixture, mut engine, mut session, _record) =
+            completed_rearm_route(DISCOVERY_EXEC_SAME_TASK_CANDIDATE);
+        let candidate = carried_completed_rearm(&mut engine, &mut session);
+        let pid = engine.views[0].pid();
+        let view = engine.views[0].id();
+        let request = engine.refresh_queue[&pid].clone();
+        let (identities, calls) = {
+            let mut pairs = session.pid_continuity.as_ref().unwrap().borrow_mut();
+            pairs.script_completed_clock_reads(active, children, offsets);
+            (pairs.identities(), pairs.native_attach_calls)
+        };
+        let detach_calls = session
+            .detached_slot_indices
+            .iter()
+            .filter(|slots| !slots.is_empty())
+            .count();
+        let outcome = engine
+            .apply_candidate(&mut session, candidate, &mut true, false, &[])
+            .unwrap();
+        assert!(outcome.refused(), "{label}: unreadable files refuse");
+        assert_eq!(engine.refresh_queue[&pid], request);
+        assert_eq!(engine.exec_rearm_views[&view], Some(request.serial));
+        let pairs = session.pid_continuity.as_ref().unwrap().borrow();
+        assert_eq!(pairs.completed_clock_frontiers.len(), 1);
+        assert_eq!(pairs.native_attach_calls, calls);
+        assert_eq!(pairs.identities(), identities);
+        assert_eq!(
+            session
+                .detached_slot_indices
+                .iter()
+                .filter(|slots| !slots.is_empty())
+                .count(),
+            detach_calls
+        );
+    }
+}
+
 #[test]
 fn automatic_exec_completed_rearm_final_clock_healthy_origin_keeps_current_pairs() {
     let (_fixture, mut engine, mut session, _record) =

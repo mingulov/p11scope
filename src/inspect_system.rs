@@ -2760,8 +2760,8 @@ pub(crate) fn is_unexamined_maps_gap(gap: &PidGap) -> bool {
 }
 
 /// The pid-less "maps attribution" summary's fixed frame, shared by the
-/// format below and [`is_budget_only_attribution_summary`] so the two
-/// cannot drift.
+/// format below and [`is_budget_only_attribution_summary_parts`] so the
+/// two cannot drift.
 const ATTRIBUTION_SUMMARY_PREFIX: &str =
     "processes mapping pinned provider objects were not attributed to them: ";
 const ATTRIBUTION_SUMMARY_SUFFIX: &str = " (per-process reasons in the process table)";
@@ -2804,8 +2804,11 @@ pub(crate) fn is_budget_only_attribution_summary_parts(
     };
     !counts.is_empty()
         && counts.split(", ").all(|part| {
-            part.split_once(' ')
-                .is_some_and(|(_, label)| label == "budget")
+            part.split_once(' ').is_some_and(|(count, label)| {
+                label == "budget"
+                    && !count.is_empty()
+                    && count.bytes().all(|byte| byte.is_ascii_digit())
+            })
         })
 }
 
@@ -11327,6 +11330,15 @@ int main(int argc, char **argv) {
                 reason: "processes mapping pinned provider objects were not attributed".into(),
             })),
             "a truncated frame never matches"
+        );
+        assert!(
+            !matches(&PidGap::scope(Skipped {
+                subject: "maps attribution".into(),
+                reason: "processes mapping pinned provider objects were not attributed to them: \
+                         many budget (per-process reasons in the process table)"
+                    .into(),
+            })),
+            "a non-decimal count never matches"
         );
         assert!(
             !matches(&unexamined_maps_gap(4242, 2)),

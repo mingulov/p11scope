@@ -15135,7 +15135,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "entry-classification paragraph",
     },
-    // docs/schema/inventory-v1.md:1852-1859 [bullet]
+    // docs/schema/inventory-v1.md:1852-1861 [bullet]
     KeyopsUnitRow {
         id: "inv1-class#u14",
         class: "F",
@@ -15146,11 +15146,11 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 14,
         parts: &[
-            "- `deferred_reproved`: a budget-deferral row for postponed work that then completed — a per-pid `maps attribution` budget row whose caller incarnation later proved its edge, or a budget-only attribution summary a later budget-clean pass superseded. The earlier row was true for its pass (the pass stopped before the pid) but claims nothing about the final document, so it renders here (history kept, verdict withdrawn). A caller that never proves keeps the gap, and a recurrence returns it to `gaps`.",
+            "- `deferred_reproved`: a budget-deferral row superseded once no budget deferral is outstanding — a per-pid `maps attribution` budget row whose caller incarnation later proved its edge (postponed work completed), or a budget-only attribution summary a later budget-clean pass superseded (any never-proved caller keeps its own gap beside it). The earlier row was true for its pass (the pass stopped before the pid) but claims nothing about the final document, so it renders here (history kept, verdict withdrawn). A caller that never proves keeps the gap, and a recurrence returns it to `gaps`.",
         ],
         evidence: "entry-classification paragraph",
     },
-    // docs/schema/inventory-v1.md:1861-1862 [para]
+    // docs/schema/inventory-v1.md:1863-1864 [para]
     KeyopsUnitRow {
         id: "inv1-class#u15",
         class: "F",
@@ -15165,7 +15165,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "entry-classification paragraph",
     },
-    // docs/schema/inventory-v1.md:1864-1875 [para]
+    // docs/schema/inventory-v1.md:1866-1877 [para]
     KeyopsUnitRow {
         id: "inv1-class#u16",
         class: "F",

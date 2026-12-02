@@ -224,9 +224,12 @@ moved during the omission window — the evidence also contains the
 optional additive `pin_omission_notes` key instead of the `skipped` row.
 The rejoin is observed at a live-candidate commit, a projection merge
 over committed state, or the final settle — never from an uncommitted
-candidate store — so a pin that retires again before capture end still
-proves the heal; without a baseline (the file was never pinned before
-the omission) sameness is unprovable and the skip stands.
+candidate store. Each sweep observes at most one graph stride of
+windows past a resume cursor, so a rejoin that lands and retires again
+between its window's observations is missed and the skip stands (fail
+closed); a rejoin observed before the pin retires still proves the
+heal. Without a baseline (the file was never pinned before the
+omission) sameness is unprovable and the skip stands.
 Captures with no settled omission omit the key (absent, never null).
 Each note carries `kind` (`transient_pin_omission`), the healed
 identity (`path`, `dev`, `ino`, `sha256`), the omission window

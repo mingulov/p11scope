@@ -4657,16 +4657,25 @@ fn closed_tick_budget_deferral_resumes_without_loss() {
         .count();
     assert_eq!(marked, 0, "nothing stamps past a drained stamp");
     assert!(
-        !engine.stamp_sweep_completed,
-        "the drained sweep marks itself incomplete"
+        !engine.pending_stamp.is_empty(),
+        "the drained sweep leaves work pending"
     );
-    assert!(
-        engine.stamp_deferred.is_empty(),
-        "a pre-visit refusal names nothing sticky"
-    );
+    for pid in &pids {
+        let view = engine
+            .views
+            .iter()
+            .find(|view| view.pid() == *pid)
+            .expect("the admitted view survives");
+        let generation = super::StampGeneration::of(view);
+        assert_eq!(
+            engine.pending_stamp.outstanding.get(&view.id()),
+            Some(&generation),
+            "a pre-visit refusal still records every candidate, generation-tagged"
+        );
+    }
     assert_eq!(
-        engine.stamp_cursor, None,
-        "a pre-visit refusal leaves no resume point"
+        engine.pending_stamp.frontier, None,
+        "a pre-visit refusal leaves no mid-candidate frontier"
     );
     for pid in &pids {
         assert!(
@@ -4804,8 +4813,8 @@ fn closed_tick_defers_owed_getter_debts_until_rearm() {
         )
         .expect("the closed tick runs");
     assert!(
-        !engine.stamp_sweep_completed,
-        "the drained sweep marks itself incomplete"
+        !engine.pending_stamp.is_empty(),
+        "the drained sweep leaves work pending"
     );
     for view in &views {
         assert!(
@@ -4852,6 +4861,127 @@ fn closed_tick_defers_owed_getter_debts_until_rearm() {
             .iter()
             .any(|skip| skip.subject == "live export hook"),
         "the re-arm attached with no gap: {:?}",
+        engine.counters.object_skips
+    );
+    for holder in holders {
+        holder.close();
+    }
+}
+
+/// A quiet cgroup tick still services pending stamp work: with the
+/// queue cleared and no churn, the general idle return would end the
+/// tick — but pending candidates force the pass, so the sweep marks
+/// and re-queues them, and the next tick arms every holder with no
+/// gap. Dropping the pending term from the idle gate strands them.
+#[test]
+fn quiet_cgroup_tick_services_pending_stamp_sweep() {
+    let mut engine = Engine::empty();
+    let dir = tempfile::tempdir().expect("a scope directory");
+    engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    engine.max_scan_pids = 1024;
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    let mut session = ScriptedSession::with_records([], 0);
+    let holders = [
+        b1_softhsm_holder(),
+        b1_softhsm_holder(),
+        b1_softhsm_holder(),
+    ];
+    let listing: String = holders
+        .iter()
+        .map(|holder| format!("{}\n", holder.pid()))
+        .collect();
+    std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
+    engine.skip_tick_arm_for_test = true;
+    let pids: Vec<u32> = holders.iter().map(|holder| holder.pid()).collect();
+    // Admit with retries: the first scans can race holder startup, and
+    // every holder must own provider exports before the drained pass.
+    for _ in 0..6 {
+        for pid in &pids {
+            engine.request_refresh(*pid, crate::attach::monotonic_ns());
+        }
+        refresh_inventory_with(&mut engine, &mut session);
+        let settled = pids.iter().all(|pid| {
+            engine.views.iter().any(|view| {
+                view.pid() == *pid
+                    && engine.modules.iter().any(|module| {
+                        module.scanned.view == view.id() && !module.scanned.exports.is_empty()
+                    })
+            })
+        });
+        if settled {
+            break;
+        }
+    }
+    assert_eq!(engine.views.len(), 3, "premise: all three admitted");
+    // Refuse a whole closed pass pre-visit with entries present, so
+    // all three stay outstanding; then clear every queue entry, leaving
+    // quiet plus pending with no re-drive.
+    engine.stamp_drain_for_test = u64::MAX;
+    let mut collect: Box<DiscoveryCollector<'_>> = Box::new(Engine::collect_discovery_records);
+    let mut tick_now = crate::attach::monotonic_ns;
+    engine
+        .refresh_inventory(
+            &mut session,
+            &mut false,
+            &mut Vec::new(),
+            &mut PendingViewRetirements::new(),
+            &mut *collect,
+            &mut PauseClosure::new(false),
+            &mut tick_now,
+        )
+        .expect("the drained tick runs");
+    assert!(
+        !engine.pending_stamp.is_empty(),
+        "premise: the drained pass leaves work pending"
+    );
+    engine.refresh_queue.clear_for_test();
+    assert!(
+        engine.refresh_queue.is_empty(),
+        "premise: no churn and no queue entries"
+    );
+    // The quiet tick forces past the idle return and services the
+    // sweep: every holder marks and re-queues.
+    engine.skip_tick_arm_for_test = false;
+    engine.stamp_drain_for_test = 0;
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "the drained pass tripped the shared stop"
+    );
+    refresh_inventory_with(&mut engine, &mut session);
+    for pid in &pids {
+        assert!(
+            engine
+                .refresh_queue
+                .get(pid)
+                .is_some_and(|request| request.deferred_rearm.is_some()),
+            "the quiet tick serviced and re-queued every holder"
+        );
+    }
+    assert!(
+        engine.pending_stamp.is_empty(),
+        "service completes every candidate"
+    );
+    // The re-queued entries arm on the following tick with no gap.
+    refresh_inventory_with(&mut engine, &mut session);
+    for pid in &pids {
+        let view = engine
+            .views
+            .iter()
+            .find(|view| view.pid() == *pid)
+            .map(|view| view.id())
+            .expect("the view survives");
+        assert!(
+            !engine.loader_registry.ids_for_view(view).is_empty(),
+            "the next tick armed every holder"
+        );
+    }
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"),
+        "the re-driven attach files nothing: {:?}",
         engine.counters.object_skips
     );
     for holder in holders {

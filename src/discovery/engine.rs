@@ -47,8 +47,8 @@ use crate::discovery::refresh_queue::{
 };
 use crate::discovery::scan::{
     CaptureWorkBudget, LoaderElfFacts, LoaderFactsKey, MapsReadBuffers, MapsReadLimits,
-    NO_TABLE_FOUND_MARKER, ObjectExports, ScanLimits, ScanOutcome, ScanRequest,
-    ScannedEntry, ScannedInterface, ScannedModule, ScannedTable, Skipped, decode_exact_table,
+    NO_TABLE_FOUND_MARKER, ObjectExports, ScanLimits, ScanOutcome, ScanRequest, ScannedEntry,
+    ScannedInterface, ScannedModule, ScannedTable, Skipped, decode_exact_table,
     decode_observed_words, decoded_table_addresses, exact_legacy_prefix_bytes,
     exact_table_addresses_n, exact_table_bytes, export_agreement, index_maps_or_refuse,
     is_provider_mapping, no_table_found_reason, published_walk, read_elf_snapshot,
@@ -1463,29 +1463,13 @@ pub struct Engine {
     /// of `set_work_units_for_test`. Zero in all other tests.
     #[cfg(test)]
     stamp_drain_for_test: u64,
-    /// Views whose stamp examination refused mid-candidate and has not
-    /// completed since (sticky across passes, unlike the per-pass
-    /// examined set): their re-arm is owed and pending, so their
-    /// export attach is skipped and their owed manifest-getter debts
-    /// wait instead of filing a no-context gap for an arm that never
-    /// ran. Removed when examination completes (marked or
-    /// guard-decided), when the view's own arm runs, or on release
-    /// (same generation rule as the attempt set below); whatever
-    /// remains at run end files the typed deferred-at-end gap.
-    stamp_deferred: BTreeSet<ProcessViewId>,
-    /// Resume point of the stamp sweep: the candidate refused
-    /// mid-examination and the subphase to restart it at. `None`
-    /// sweeps fresh from the enumeration start. A refused-then-absent
-    /// id self-heals (resume finds nothing, the sweep restarts fresh),
-    /// so release need not prune this.
-    stamp_cursor: Option<(ProcessViewId, StampPhase)>,
-    /// Whether the latest stamp sweep visited every candidate without
-    /// refusal (virgin `true`: no sweep has refused yet). The tick-top
-    /// getter payment skips the whole payment while false: debts from
-    /// an incomplete sweep stay owed untouched, since unvisited
-    /// candidates cannot be named without the visits the budget
-    /// just refused.
-    stamp_sweep_completed: bool,
+    /// The pending stamp-sweep work: the mid-candidate frontier plus
+    /// every candidate owed examination, generation-tagged. Callers
+    /// seed it (startup, closed tick) and service it (every tick while
+    /// non-empty, before arms); attach and getter payment skip
+    /// outstanding views; arm and release prune it; whatever remains
+    /// at run end files the typed deferred-at-end gap with its count.
+    pending_stamp: PendingStamp,
     /// Views presented to a loader arm, in presentation order of the
     /// last run: `arm_initial_views` clears and fills this (including
     /// arms that failed — presentation, not success), the owned
@@ -1719,11 +1703,18 @@ const INITIAL_ARMING_SUBJECT: &str = "initial loader arming";
 /// published output keeps one entry however many intervals exhaust.
 pub(crate) const WORK_INTERVAL_GAP_SUBJECT: &str = "live discovery work budget";
 pub(crate) const WORK_INTERVAL_GAP_REASON: &str = "capture discovery work ceiling reached; the interval's remaining work was deferred to the next interval";
-/// Named gap for views still stamp-deferred when the run ends: fixed
-/// text (never "no context" — their arms never ran), so the published
-/// output keeps one entry however many views are deferred.
+/// Named gap for views still stamp-deferred when the run ends: one entry
+/// however many views are deferred (never "no context" — their arms
+/// never ran); the reason always names the outstanding count.
 pub(crate) const STAMP_DEFERRED_AT_END_SUBJECT: &str = "live discovery work budget";
-pub(crate) const STAMP_DEFERRED_AT_END_REASON: &str = "the stamp pass still deferred views when the run ended; their export and getter attach never ran";
+/// The deferred-at-end reason, always naming the outstanding count:
+/// fixed shape, so the published fold stays in the closed vocabulary
+/// (the count rides this internal record and diagnostics).
+pub(crate) fn stamp_deferred_at_end_reason(outstanding: usize) -> String {
+    format!(
+        "the stamp pass still deferred views when the run ended (outstanding: {outstanding}); their export and getter attach never ran"
+    )
+}
 
 /// Minimum spacing between discovery batches serviced between initial
 /// loader arms: a late provider arriving during post-ready arming is
@@ -6710,24 +6701,73 @@ enum StampPhase {
 
 /// What one candidate's examination decided. Only budget refusal
 /// stops the sweep; a refused re-drive (full queue, entryless) stays
-/// sticky while the sweep moves on.
+/// outstanding while the sweep moves on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StampExamOutcome {
-    /// Marked or guard-decided: recorded examined, sticky cleared.
+    /// Marked or guard-decided: leaves outstanding.
     Completed,
-    /// Examined but unmarkable: stays sticky, sweep continues.
+    /// Examined but unmarkable: stays outstanding, sweep continues.
     RedriveRefused,
-    /// Stopped inside `phase`: cursor plus sticky persisted, sweep stops.
+    /// Stopped inside `phase`: frontier persisted, sweep stops.
     BudgetRefused(StampPhase),
 }
 
-/// What one stamp sweep did: the views it examined to completion this
-/// pass (marked or guard-decided), and whether it visited every
-/// candidate without refusal.
-#[derive(Debug)]
-struct StampSweepOutcome {
-    examined: BTreeSet<ProcessViewId>,
-    completed: bool,
+/// Generation proof one stamp candidate carries: the pid plus the
+/// `/proc` start time retained when its view opened — the same basis
+/// the fallback-pin liveness proof compares. Exact equality resumes
+/// a phase; anything else restarts at Registry, never mid-phase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StampGeneration {
+    pid: u32,
+    start_time: Option<u64>,
+}
+
+impl StampGeneration {
+    fn of(view: &ProcessView) -> Self {
+        Self {
+            pid: view.pid(),
+            start_time: view.start_time(),
+        }
+    }
+}
+
+/// The one typed pending stamp-sweep state, owned by the engine: the
+/// mid-candidate frontier plus every candidate owed examination.
+/// Generation-tagged so a recycled view id never resumes another
+/// generation's phase; arm and release prunes keep it exact.
+#[derive(Debug, Default)]
+struct PendingStamp {
+    /// Mid-candidate resume point: the refused candidate, the
+    /// generation proof it carried, and the subphase to restart it
+    /// at. `None` examines every outstanding candidate from Registry.
+    frontier: Option<(ProcessViewId, StampGeneration, StampPhase)>,
+    /// Candidates owed examination, each with the generation proof it
+    /// carried when seeded: never-visited views plus views refused
+    /// mid-candidate (or refused a re-drive insert). Removed on
+    /// examination completion, on the view's own arm, or on release;
+    /// whatever remains at run end files the typed gap.
+    outstanding: BTreeMap<ProcessViewId, StampGeneration>,
+}
+
+impl PendingStamp {
+    fn is_empty(&self) -> bool {
+        self.frontier.is_none() && self.outstanding.is_empty()
+    }
+
+    /// Forgets one view's pending work (its arm ran, or it was
+    /// released): its attach runs honestly, and a newcomer admitted
+    /// under its recycled id starts with no inherited phase.
+    fn remove_view(&mut self, view: ProcessViewId) {
+        self.outstanding.remove(&view);
+        if self.frontier.is_some_and(|(id, _, _)| id == view) {
+            self.frontier = None;
+        }
+    }
+
+    fn clear(&mut self) {
+        self.frontier = None;
+        self.outstanding.clear();
+    }
 }
 
 /// Typed loader-attach resolution for one view (fail-closed): the single
@@ -15696,9 +15736,7 @@ impl Engine {
             skip_tick_arm_for_test: false,
             #[cfg(test)]
             stamp_drain_for_test: 0,
-            stamp_deferred: BTreeSet::new(),
-            stamp_cursor: None,
-            stamp_sweep_completed: true,
+            pending_stamp: PendingStamp::default(),
             startup_arms_attempted: BTreeSet::new(),
             #[cfg(test)]
             fail_inventory_candidate_call_for_test: None,
@@ -18155,11 +18193,12 @@ impl Engine {
         // must not inherit the retired generation's attempted mark
         // (which would suppress the stamp its own skipped arm is owed).
         self.startup_arms_attempted.remove(&id);
-        // Same generation rule for the deferred set: the newcomer was
-        // never deferred, so its attach runs and its getter debts pay
-        // instead of waiting on the retired generation's pending
-        // re-arm.
-        self.stamp_deferred.remove(&id);
+        // Same generation rule for the pending stamp state: the
+        // newcomer was never deferred, so its attach runs and its
+        // getter debts pay instead of waiting on the retired
+        // generation's pending re-arm — and no sweep resumes the
+        // retired generation's frontier phase under the recycled id.
+        self.pending_stamp.remove_view(id);
         self.getter_pass_owed.remove(&id);
         // Its selection bindings fail closed now, as a retirement's do: a
         // C_GetInterface selection on the released view is never reported
@@ -30130,183 +30169,155 @@ impl Engine {
         Ok(sites)
     }
 
-    /// Stamps the typed deferred re-arm each skipped loader arm owes its
-    /// view: the export attach then retries on the existing
-    /// [`LoaderAttachResolution::NoneDeferredRearm`] path instead of filing
-    /// a stale no-context gap for an arm that never ran. Only live views
-    /// whose scanned exports the attach would hook through a loader
-    /// context are stamped: gated (provider-free) views and export-less
-    /// views (their attach early-returns) queue no refresh, exec-protocol
-    /// entries keep their exact queued state (their handshake drives the
-    /// re-arm), ambiguous or prepared-but-unattached registries keep
-    /// their fail-closed filing, and dead views keep today's filing
-    /// (their exit accounting owns them).
-    ///
-    /// Charging (INV-2) is per unit of real work through the shared
-    /// capture budget — the same [`CaptureWorkBudget`] the drain sink,
-    /// harvest and loader scan charge — never a private counter and
-    /// never a precomputed worst case. The sweep charges `charge(1)`
-    /// before every visit (each enumerated position, each registry
-    /// slot, each module) and admits every liveness-proof native call
-    /// through the same budget via [`ProcessView::metered_generation`]
-    /// (single-issue, no-retry primitives). On the first refusal it
-    /// stops immediately, persists the [`StampPhase`] cursor and the
-    /// sticky [`Self::stamp_deferred`] entry, and does no further
-    /// work; the next sweep resumes there. Map operations (entry
-    /// checks, length reads, set inserts, the relief-gated re-drive
-    /// with the known owner) are O(1) bookkeeping and uncharged.
-    ///
-    /// `tick_order` is `None` on the startup pass (enumerate retained
-    /// views, skipping attempted ones by O(1) set lookup) or the tick
-    /// arm order with its id snapshot (members are candidates by
-    /// construction). Positions that shifted under a retirement are
-    /// skipped as complete: release already cleared everything they
-    /// owed. A refused cursor id that left candidacy restarts the
-    /// sweep fresh once, then proceeds. Returns the views examined
-    /// to completion this pass and whether the sweep visited every
-    /// candidate without refusal; callers skip export attach for
-    /// sticky-or-unexamined candidates and skip the getter payment
-    /// entirely on an incomplete sweep. This pass deliberately does
-    /// not consult the frame deadline: the shared budget bounds it
+    /// Seeds pending stamp candidates from the current retained views
+    /// (startup): every view outside the attempt set is owed
+    /// examination, generation-tagged. O(1) bookkeeping per view over
+    /// caller-held state — naming the set the sweep will examine, not
+    /// examining it: a refusal before the first visit still records
+    /// the full outstanding set, so the run-end disclosure names every
+    /// candidate whose attach never ran.
+    fn seed_pending_stamp_startup(&mut self) {
+        let Engine {
+            views,
+            pending_stamp,
+            startup_arms_attempted,
+            ..
+        } = self;
+        for view in views.iter() {
+            if !startup_arms_attempted.contains(&view.id()) {
+                pending_stamp
+                    .outstanding
+                    .insert(view.id(), StampGeneration::of(view));
+            }
+        }
+    }
+
+    /// Seeds pending stamp candidates from the tick arm order (closed
+    /// tick): every order member skipped its arm this pass. Snapshot
+    /// ids resolve against current views, so a retirement between the
+    /// order snapshot and this seed matches nothing and is skipped —
+    /// release cleared everything it owed. Same O(1) naming as the
+    /// startup seed; examination stays charged per unit.
+    fn seed_pending_stamp_from_order(&mut self, order: &[usize], ids: &[ProcessViewId]) {
+        let members: BTreeSet<ProcessViewId> = order
+            .iter()
+            .filter_map(|position| ids.get(*position).copied())
+            .collect();
+        let Engine {
+            views,
+            pending_stamp,
+            ..
+        } = self;
+        for view in views.iter() {
+            if members.contains(&view.id()) {
+                pending_stamp
+                    .outstanding
+                    .insert(view.id(), StampGeneration::of(view));
+            }
+        }
+    }
+
+    /// Services the pending stamp sweep over the current retained
+    /// views: every outstanding candidate is examined, charging
+    /// `charge(1)` before every visit (each enumerated position, each
+    /// registry slot, each module) and admitting every liveness-proof
+    /// native call through the same shared [`CaptureWorkBudget`] via
+    /// [`ProcessView::metered_generation`] (single-issue, no-retry
+    /// primitives) — the same budget the drain sink, harvest and
+    /// loader scan charge, never a private counter and never a
+    /// precomputed worst case. The frontier candidate resumes at its
+    /// proven subphase when its generation still matches, otherwise
+    /// at Registry; every other candidate starts at Registry. On the
+    /// first refusal the sweep stops immediately with frontier and
+    /// outstanding persisted and does no further work; a full walk
+    /// clears the frontier. Completed examinations (marked or
+    /// guard-decided: prepared registry, dead or unproven generation,
+    /// export-less modules, exec-protocol entry) leave outstanding;
+    /// re-drive refusals stay outstanding while the sweep moves on.
+    /// Map operations (entry checks, length reads, set inserts, the
+    /// relief-gated re-drive with the known owner) are O(1)
+    /// bookkeeping and uncharged. This pass deliberately does not
+    /// consult the frame deadline: the shared budget bounds it
     /// independently of wall time.
-    fn stamp_skipped_arm_marks(
-        &mut self,
-        tick_order: Option<(&[usize], &[ProcessViewId])>,
-    ) -> StampSweepOutcome {
+    fn stamp_service_pending(&mut self) {
         #[cfg(test)]
         {
             let _ = self.budget.charge(self.stamp_drain_for_test);
         }
-        let mut examined = BTreeSet::new();
-        let (completed, matched) =
-            self.stamp_sweep_pass(tick_order, self.stamp_cursor, &mut examined);
-        if matched {
-            self.stamp_sweep_completed = completed;
-            if completed {
-                self.stamp_cursor = None;
-            }
-            return StampSweepOutcome {
-                examined,
-                completed,
-            };
-        }
-        // The cursor id left candidacy (released, armed, or churned out
-        // of the order): sweep once more fresh. A virgin sweep always
-        // matches, so this terminates.
-        let (completed, _) = self.stamp_sweep_pass(tick_order, None, &mut examined);
-        self.stamp_sweep_completed = completed;
-        if completed {
-            self.stamp_cursor = None;
-        }
-        StampSweepOutcome {
-            examined,
-            completed,
-        }
-    }
-
-    /// One stamp sweep over the enumeration: `None` streams retained
-    /// view positions (startup, skipping attempted ids); `Some`
-    /// streams the tick arm order (members are candidates). `resume`
-    /// skips to its id (charging each skipped visit) and restarts it
-    /// at its phase; `None` examines from the start. Returns whether
-    /// every position was visited without refusal, and whether the
-    /// resume id was found (`None` matches trivially).
-    fn stamp_sweep_pass(
-        &mut self,
-        tick_order: Option<(&[usize], &[ProcessViewId])>,
-        resume: Option<(ProcessViewId, StampPhase)>,
-        examined: &mut BTreeSet<ProcessViewId>,
-    ) -> (bool, bool) {
-        let mut matched = resume.is_none();
-        let mut phase = resume.map(|(_, phase)| phase).unwrap_or(StampPhase::Registry);
-        let expected = resume.map(|(id, _)| id);
-        let len = match tick_order {
-            None => self.views.len(),
-            Some((order, _)) => order.len(),
-        };
         let mut index = 0;
-        while index < len {
-            // Charge the visit first; on refusal the cursor already
-            // points at the last refused candidate (or is virgin when
-            // nothing was ever examined), so stop with no further work.
+        while index < self.views.len() {
+            // Charge the visit first; on refusal outstanding already
+            // names every candidate (the caller seeded before the
+            // first charge), so stop with no further work.
             if !self.budget.charge(1) {
-                return (false, matched);
+                return;
             }
-            let position = match tick_order {
-                None => index,
-                Some((order, _)) => order[index],
-            };
-            let snapshot = match tick_order {
-                None => None,
-                Some((_, ids)) => ids.get(index).copied(),
-            };
-            let Some(view) = self.views.get(position).map(ProcessView::id) else {
-                // Tick positions can dangle (retirements between the
-                // order snapshot and this sweep); startup positions
-                // cannot (same-pass views). Either way the snapshot id,
-                // if any, counts complete — release cleared everything
-                // it owed — and the sweep moves on.
-                if let Some(id) = snapshot {
-                    examined.insert(id);
-                    self.stamp_deferred.remove(&id);
-                }
+            let Some(view) = self.views.get(index) else {
                 index += 1;
                 continue;
             };
-            if tick_order.is_some() && Some(view) != snapshot {
-                // The position shifted under a retirement: treat the
-                // snapshot id as complete (release cleared its debts)
-                // and examine nothing here; the shifted view is
-                // re-examined under a fresh order next pass.
-                if let Some(id) = snapshot {
-                    examined.insert(id);
-                    self.stamp_deferred.remove(&id);
-                }
+            let (id, generation) = (view.id(), StampGeneration::of(view));
+            let Some(stored) = self.pending_stamp.outstanding.get(&id).copied() else {
                 index += 1;
                 continue;
-            }
-            // Startup candidacy by O(1) set lookup; tick members qualify.
-            if tick_order.is_none() && self.startup_arms_attempted.contains(&view) {
-                index += 1;
-                continue;
-            }
-            if !matched {
-                if Some(view) != expected {
-                    index += 1;
-                    continue;
+            };
+            // Resume the frontier candidate at its proven subphase
+            // only on an exact generation match; a mismatch (or any
+            // other candidate) restarts at Registry, refreshing the
+            // stored proof — a phase proven for one generation never
+            // runs for another.
+            let from = match self.pending_stamp.frontier {
+                Some((frontier_id, frontier_gen, phase))
+                    if frontier_id == id && frontier_gen == generation =>
+                {
+                    phase
                 }
-                matched = true;
-            } else {
-                phase = StampPhase::Registry;
-            }
+                _ => {
+                    if stored != generation {
+                        self.pending_stamp.outstanding.insert(id, generation);
+                    }
+                    StampPhase::Registry
+                }
+            };
             // The single place examination outcomes land: completed
-            // views record examined with sticky cleared, re-drive
-            // refusals stay sticky while the sweep moves on, and only
-            // a budget refusal stops it with the cursor persisted.
-            match self.stamp_examine_candidate(view, position, phase) {
+            // views leave outstanding, re-drive refusals stay
+            // outstanding while the sweep moves on, and only a budget
+            // refusal stops it with the frontier persisted.
+            match self.stamp_examine_candidate(id, index, from) {
                 StampExamOutcome::Completed => {
-                    examined.insert(view);
-                    self.stamp_deferred.remove(&view);
+                    self.pending_stamp.outstanding.remove(&id);
+                    if self
+                        .pending_stamp
+                        .frontier
+                        .is_some_and(|(frontier_id, _, _)| frontier_id == id)
+                    {
+                        self.pending_stamp.frontier = None;
+                    }
                     index += 1;
                 }
                 StampExamOutcome::RedriveRefused => {
-                    self.stamp_deferred.insert(view);
+                    if self
+                        .pending_stamp
+                        .frontier
+                        .is_some_and(|(frontier_id, _, _)| frontier_id == id)
+                    {
+                        self.pending_stamp.frontier = None;
+                    }
                     index += 1;
                 }
                 StampExamOutcome::BudgetRefused(at) => {
-                    self.stamp_cursor = Some((view, at));
-                    self.stamp_deferred.insert(view);
-                    return (false, true);
+                    self.pending_stamp.frontier = Some((id, generation, at));
+                    return;
                 }
             }
         }
-        (true, matched)
+        self.pending_stamp.frontier = None;
     }
 
     /// Examines one stamp candidate from `phase`, charging every visit
     /// and native call first. The outcome drives the sweep: completed
-    /// examinations continue it, a refused re-drive stays sticky while
-    /// it continues, and only a budget refusal stops it. All map
+    /// examinations continue it, a refused re-drive stays outstanding
+    /// while it continues, and only a budget refusal stops it. All map
     /// operations are O(1) bookkeeping.
     fn stamp_examine_candidate(
         &mut self,
@@ -30403,7 +30414,7 @@ impl Engine {
                         request.deferred_rearm = Some(id);
                     }
                     // A refused queue (full, entryless) marks nothing:
-                    // the view stays sticky-deferred with no gap filed
+                    // the view stays outstanding with no gap filed
                     // and retries next interval, while the sweep moves
                     // on (entry-holders past it can still complete).
                     return if self
@@ -30857,12 +30868,11 @@ impl Engine {
 
     /// Runs the getter pass a loader record scan owed each retained view
     /// (see `getter_pass_owed`), in view order. A spent frame keeps the
-    /// rest owed for the next tick. Views in `stamp_deferred` — the
-    /// sticky stamp-deferral set, passed by both callers — also stay
-    /// owed: their re-arm has not landed yet, so paying now would file
-    /// a permanent no-context gap for an arm that never ran. Callers
-    /// skip this whole payment while a sweep is incomplete, keeping
-    /// unvisited candidates' debts untouched.
+    /// rest owed for the next tick. Outstanding stamp candidates also
+    /// stay owed: their re-arm has not landed yet, so paying now would
+    /// file a permanent no-context gap for an arm that never ran. Every
+    /// other owed debt pays: the sweep named the full candidate set up
+    /// front, so no bulk skip is needed.
     fn run_owed_getter_passes(
         &mut self,
         session: &mut dyn EngineSession,
@@ -30870,19 +30880,18 @@ impl Engine {
         pending_views: &mut PendingViewRetirements,
         closure: &mut PauseClosure,
         export_incomplete: &mut BTreeSet<ProcessViewId>,
-        stamp_deferred: &BTreeSet<ProcessViewId>,
     ) {
         let owed = std::mem::take(&mut self.getter_pass_owed);
         for view in owed {
             if !self.views.iter().any(|candidate| candidate.id() == view) {
                 continue;
             }
-            // A sticky-deferred view must not pay its getter debt yet:
+            // An outstanding view must not pay its getter debt yet:
             // with no context and no mark the attach below would file
             // the permanent no-context gap this lane removes. The debt
             // stays owed; the re-armed pass pays it, with a context or
             // a mark in hand.
-            if stamp_deferred.contains(&view) {
+            if self.pending_stamp.outstanding.contains_key(&view) {
                 self.getter_pass_owed.insert(view);
                 continue;
             }
@@ -30930,20 +30939,19 @@ impl Engine {
         // retries on the typed path instead of filing a stale no-context
         // gap for an arm that never ran. The queued refresh re-drives
         // them on the first live tick, whose arm attempt consumes the
-        // mark. Candidates the sweep cannot finish stay sticky-deferred
-        // past this attach (no stamp, no gap filed) and resume next
-        // interval, like an H-1 deferral one interval later.
-        let sweep = self.stamp_skipped_arm_marks(None);
+        // mark. Candidates the sweep cannot finish stay outstanding
+        // past this attach (no stamp, no gap filed) and every later
+        // tick services them before its arms, like an H-1 deferral one
+        // interval later.
+        self.seed_pending_stamp_startup();
+        self.stamp_service_pending();
         let mut export_incomplete = BTreeSet::new();
         let mut attached_any = false;
         for view in views {
-            // Skip sticky-deferred views and unexamined candidates (all
-            // O(1) set lookups over the sweep's own sets — no engine
-            // scans). Attempted views always attach: their arm ran.
-            if self.stamp_deferred.contains(&view)
-                || (!self.startup_arms_attempted.contains(&view)
-                    && !sweep.examined.contains(&view))
-            {
+            // Skip outstanding candidates (one O(1) lookup over the
+            // pending set — no engine scans). Attempted views always
+            // attach: their arm ran, so they were never seeded.
+            if self.pending_stamp.outstanding.contains_key(&view) {
                 export_incomplete.insert(view);
                 continue;
             }
@@ -31845,15 +31853,16 @@ impl Engine {
         // stale mark would retry forever after the re-arm resolved another
         // way (success or ordinary failure on a retained entry, whose
         // ordinary re-queues leave existing fields untouched).
-        // It also clears any stamp deferral: the arm ran, so the view's
-        // attach files honestly on failure instead of waiting.
+        // It also clears any pending stamp work: the arm ran, so the
+        // view's attach files honestly on failure instead of waiting,
+        // and no later sweep resumes a phase for this attempt.
         let pid = self.views[position].pid();
         if let Some(request) = self.refresh_queue.get_mut(&pid)
             && request.deferred_rearm == Some(view_id)
         {
             request.deferred_rearm = None;
         }
-        self.stamp_deferred.remove(&view_id);
+        self.pending_stamp.remove_view(view_id);
         self.loader_arms = self.loader_arms.saturating_add(1);
         let named = matches!(self.scope, Scope::Pid(_));
         let result = self.arm_loader_for_view(position, session, additions_allowed, pending_views);
@@ -38295,24 +38304,20 @@ impl Engine {
         // a quiet tick (no request, nothing new or removed) returns before
         // the export loop below, and a named-pid capture with no request
         // returns earlier still. Pay the debt first, every tick.
-        if !self.getter_pass_owed.is_empty()
-            && *additions_allowed
-            && self.stamp_sweep_completed
-        {
+        // Outstanding views keep their debts inside the payment: those
+        // re-arms have not landed yet, so paying now would file a
+        // permanent no-context gap for an arm that never ran. (Debts
+        // originate only on the armed record path, so a never-armed
+        // debt holder is always outstanding; seeding this tick's new
+        // candidates later cannot strand one.)
+        if !self.getter_pass_owed.is_empty() && *additions_allowed {
             let mut export_incomplete = BTreeSet::new();
-            // Sticky-deferred views keep their debts: those re-arms
-            // have not landed yet, so paying now would file a
-            // permanent no-context gap for an arm that never ran. (An
-            // incomplete previous sweep skips this whole payment
-            // above, keeping unvisited candidates' debts untouched.)
-            let stamp_deferred = self.stamp_deferred.clone();
             self.run_owed_getter_passes(
                 session,
                 additions_allowed,
                 pending_views,
                 closure,
                 &mut export_incomplete,
-                &stamp_deferred,
             );
             // A skipped pass (a refused maps read, a closed cycle) is
             // requested like the tick's skipped export work.
@@ -38417,7 +38422,10 @@ impl Engine {
             if self.views.is_empty() {
                 bail!("the named process generation is no longer retained");
             }
-            if self.refresh_queue.is_empty() {
+            // Pending stamp work forces the pass like a queued request:
+            // the sweep must be serviced before arms even with an
+            // otherwise quiet queue.
+            if self.refresh_queue.is_empty() && self.pending_stamp.is_empty() {
                 return Ok(false);
             }
         }
@@ -38646,10 +38654,15 @@ impl Engine {
         // tick proceeds to assembly so a proven-unmapped carrier retires
         // on the next genuinely idle pass instead of waiting for
         // unrelated activity. With no carriers the check short-circuits.
+        // Pending stamp work forces the pass like churn: the sweep must
+        // be serviced before arms even on an otherwise quiet tick, so a
+        // startup-deferred child marks, arms and attaches instead of
+        // waiting out the capture.
         if removed.is_empty()
             && refreshed.is_empty()
             && new_pids.is_empty()
             && !self.carried_rows_would_drop()
+            && self.pending_stamp.is_empty()
         {
             self.complete_refresh_requests(&serviced_requests, &failed_refresh_pids);
             // A tick that completed without dropping breaks the
@@ -39705,6 +39718,24 @@ impl Engine {
         #[cfg(not(test))]
         let skip_arm = false;
         let arms_ran = *additions_allowed && !skip_arm;
+        // A tick that closed additions skipped every loader arm — that is
+        // the typed never-attempted set for this pass — but the export
+        // loop below still runs: without the typed mark its attach would
+        // file a permanent no-context gap for an arm that never ran, a
+        // stale PARTIAL skip beside exact counts. Seed those members,
+        // then service the pending sweep before the arm phase on every
+        // tick (open or closed) while work is outstanding, charging
+        // every visit and native call through the shared budget: the
+        // queued re-drive lands before this tick's arms run, so the next
+        // live tick arms and attaches a startup-deferred child instead
+        // of stranding it. An open tick with nothing pending runs no
+        // sweep at all; it never fabricates a completed one.
+        if !arms_ran {
+            self.seed_pending_stamp_from_order(&tick_arm_order, &tick_view_ids);
+        }
+        if !self.pending_stamp.is_empty() {
+            self.stamp_service_pending();
+        }
         let arm_result = if arms_ran {
             arm_refreshed_views_with(&tick_arm_order, |position| {
                 // H-1: a spent live frame arms no more views; each one left
@@ -39742,30 +39773,12 @@ impl Engine {
         } else {
             Ok(false)
         };
-        // A tick that closed additions skipped every loader arm — that is
-        // the typed never-attempted set for this pass — but the export
-        // loop below still runs: without the typed mark its attach would
-        // file a permanent no-context gap for an arm that never ran, a
-        // stale PARTIAL skip beside exact counts (the re-arm lands on the
-        // next open tick and attaches). Stamp the deferred re-arm each
-        // skipped arm owes over the arm order, charging every visit and
-        // native call through the shared budget, so the attach retries
-        // on the existing typed path; the U-07 sweep below re-requests
-        // these views and the next arm attempt consumes the mark.
-        // Refused candidates stay sticky-deferred past the export loop
-        // with no gap filed and resume next interval. Arms that ran
-        // leave nothing to stamp: the vacuous outcome keeps the
-        // cross-pass cursor (a refused view may return) while the flag
-        // records that this pass refused nothing.
-        let sweep = if arms_ran {
-            self.stamp_sweep_completed = true;
-            StampSweepOutcome {
-                examined: BTreeSet::new(),
-                completed: true,
-            }
-        } else {
-            self.stamp_skipped_arm_marks(Some((&tick_arm_order, &tick_view_ids)))
-        };
+        // The pending sweep already ran above (seeded on closed ticks,
+        // serviced before arms on any tick with work outstanding); the
+        // U-07 sweep below re-requests these views and the next arm
+        // attempt consumes the mark. Refused candidates stay
+        // outstanding past the export loop with no gap filed and resume
+        // next interval.
         self.child_priority_spared = child_priority_deferred;
         // Views whose export work the closed tick skipped, booked by the
         // helper shared with startup attach.
@@ -39793,15 +39806,12 @@ impl Engine {
                         export_incomplete.insert(view);
                         continue;
                     }
-                    // Budget deferral mirrors H-1: sticky-deferred
-                    // views, and order members this pass never
-                    // examined, skip their attach (all O(1) set
-                    // lookups — no engine scans), leaving no gap for
-                    // an arm that never ran; the next interval
+                    // Budget deferral mirrors H-1: outstanding views
+                    // skip their attach (one O(1) lookup over the
+                    // pending set — no engine scans), leaving no gap
+                    // for an arm that never ran; the next interval
                     // re-evaluates them.
-                    if self.stamp_deferred.contains(&view)
-                        || (!arms_ran && !sweep.examined.contains(&view))
-                    {
+                    if self.pending_stamp.outstanding.contains_key(&view) {
                         export_incomplete.insert(view);
                         continue;
                     }
@@ -39815,21 +39825,16 @@ impl Engine {
                         &mut export_incomplete,
                     );
                 }
-                // An incomplete sweep leaves unvisited candidates
-                // unnamed (naming them needs the visits the budget
-                // just refused), so the whole payment waits: debts
-                // stay owed untouched until a sweep completes.
-                if sweep.completed {
-                    let stamp_deferred = self.stamp_deferred.clone();
-                    self.run_owed_getter_passes(
-                        session,
-                        additions_allowed,
-                        pending_views,
-                        closure,
-                        &mut export_incomplete,
-                        &stamp_deferred,
-                    );
-                }
+                // Outstanding views keep their debts inside the
+                // payment; every other owed debt pays now that the
+                // sweep named the full candidate set up front.
+                self.run_owed_getter_passes(
+                    session,
+                    additions_allowed,
+                    pending_views,
+                    closure,
+                    &mut export_incomplete,
+                );
                 None
             }
             Err(error) => Some(error),
@@ -39936,13 +39941,15 @@ impl Engine {
             && self.capture_facts.staged.is_none()
             && !self.learned_unapplied
             && self.pending_learned.is_empty()
+            && self.pending_stamp.is_empty()
     }
 
     /// A framed discovery pass: the ring always drains, and any records,
-    /// malformed items, queued work, or pid scope upgrades to the full
-    /// pass same-frame — loader events are never delayed. Only a quiet
-    /// sweep-driven frame skips the inventory, unless `force_full`
-    /// (the run loop's periodic full frame) says otherwise.
+    /// malformed items, queued work, pending stamp work, or pid scope
+    /// upgrades to the full pass same-frame — loader events are never
+    /// delayed. Only a quiet sweep-driven frame skips the inventory,
+    /// unless `force_full` (the run loop's periodic full frame) says
+    /// otherwise.
     pub fn drain_discovery_shallow(
         &mut self,
         session: &mut Session,
@@ -44418,19 +44425,37 @@ impl Engine {
     }
 
     /// Files the typed deferred-at-end gap when the run ends with
-    /// stamp-deferred views outstanding: fixed text (never "no
-    /// context" — their arms never ran), one entry however many views,
-    /// then clears the set so a second call is a no-op. Called once
-    /// from the run loop's terminal sequence, beside the noise flush.
-    pub(crate) fn note_stamp_deferred_at_end(&mut self) {
-        if self.stamp_deferred.is_empty() {
-            return;
+    /// stamp work pending: one entry naming the outstanding count
+    /// (never "no context" — their arms never ran), then clears the
+    /// pending state so a second call is a no-op. Returns the filed
+    /// row so the run loop can publish it onto the returned evidence
+    /// (counters alone are built too late to reach the document).
+    /// Called once from the run loop's terminal sequence, beside the
+    /// noise flush.
+    pub(crate) fn note_stamp_deferred_at_end(&mut self) -> Option<Skipped> {
+        if self.pending_stamp.is_empty() {
+            return None;
         }
-        self.stamp_deferred.clear();
-        self.note_object_skips(vec![Skipped {
+        // Every pending trace counts: the outstanding candidates, plus
+        // one for a frontier whose candidate left without pruning (a
+        // stuck refusal pointer — unreachable, since arm, release and
+        // examination all prune together, but fail-closed if it ever
+        // stands alone).
+        let mut outstanding = self.pending_stamp.outstanding.len();
+        if self
+            .pending_stamp
+            .frontier
+            .is_some_and(|(id, _, _)| !self.pending_stamp.outstanding.contains_key(&id))
+        {
+            outstanding += 1;
+        }
+        self.pending_stamp.clear();
+        let row = Skipped {
             subject: STAMP_DEFERRED_AT_END_SUBJECT.into(),
-            reason: STAMP_DEFERRED_AT_END_REASON.into(),
-        }]);
+            reason: stamp_deferred_at_end_reason(outstanding),
+        };
+        self.note_object_skips(vec![row.clone()]);
+        Some(row)
     }
 
     /// A terminal discovery drain that failed at any stop files

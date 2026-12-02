@@ -446,12 +446,14 @@ Since: new with the departed-caller fold in v0.7.2. Planned fix: 0.8.0.
 ### KI-38: Views deferred past run end disclose one typed gap
 
 When the shared capture budget refuses a skipped arm's examination,
-the view is deferred with no gap filed and retried on later passes.
-If the run ends while views are still deferred, the report carries
-one typed `live discovery work budget` row ("the stamp pass still
-deferred views when the run ended; ...") instead of per-view
-no-context gaps. This only triggers under genuine budget exhaustion
-in the final interval; ordinary runs complete every examination.
+the view stays outstanding with no gap filed, and every later tick
+services the pending sweep before its arms. If the run ends while
+stamp work is still pending, the report carries one typed
+`live discovery work budget` row naming the outstanding count
+("the stamp pass still deferred views when the run ended
+(outstanding: N); ...") instead of per-view no-context gaps. This
+only triggers under genuine budget exhaustion in the final interval;
+ordinary runs complete every examination.
 
 Since: new with the cursor-charged stamp sweep in v0.7.2. Planned fix: none (by design).
 

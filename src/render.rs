@@ -2514,6 +2514,38 @@ fn physical_gap_category_requires_exact_internal_subject_and_description() {
     }
 }
 
+/// The stamp deferred-at-end row publishes in the closed vocabulary:
+/// the internal record always names the outstanding count, while the
+/// published row folds to the generic discovery skip the schema
+/// accepts — the judge's tolerated ambient shape — whatever the
+/// count. (Its interval sibling is an exact allowlisted pair; the
+/// count makes exact registration impossible without a schema change,
+/// so the fold is by design.)
+#[cfg(test)]
+#[test]
+fn stamp_deferred_at_end_row_publishes_in_closed_vocabulary() {
+    use crate::discovery::engine as stamp;
+    for outstanding in [1usize, 2, 27] {
+        let row = Skipped {
+            subject: stamp::STAMP_DEFERRED_AT_END_SUBJECT.into(),
+            reason: stamp::stamp_deferred_at_end_reason(outstanding),
+        };
+        assert!(
+            row.reason.contains(&outstanding.to_string()),
+            "the internal record names the count: {}",
+            row.reason
+        );
+        let projected = capture_skipped_out(&row);
+        assert_eq!(projected.name, DISCOVERY_SUBJECT, "{outstanding}");
+        assert_eq!(projected.reason, DISCOVERY_UNAVAILABLE, "{outstanding}");
+        assert_eq!(
+            serde_json::to_value(&projected).unwrap(),
+            serde_json::json!({"name": "discovery subject", "reason": "discovery unavailable"}),
+            "the published row is the judge's tolerated ambient shape"
+        );
+    }
+}
+
 /// Run-tree gaps project under their own subject with their finite
 /// reason intact; anything else under the subject fails closed to the
 /// generic discovery skip instead of breaking the closed vocabulary.

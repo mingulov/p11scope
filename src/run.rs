@@ -4186,7 +4186,7 @@ fn run_loop(
     // and defers the rest, so the loop's end check comes sooner (H-1).
     engine.set_cancel_flag(interrupted.stop_token());
     let drain = resolve_drain_cadence(kind, drain_interval);
-    let evidence = match kind {
+    let mut evidence = match kind {
         Kind::Profile => {
             let out = match out {
                 OutputSink::Profile(file) => Some(*file),
@@ -4238,9 +4238,14 @@ fn run_loop(
     // U-19: flush the live discovery-noise summary on every exit, a failed
     // or second-signal-abandoned capture included, before its error returns.
     engine.report_discovery_noise();
-    // Views still stamp-deferred at run end disclose one typed gap (never
-    // "no context"): their export and getter attach never ran.
-    engine.note_stamp_deferred_at_end();
+    // Views still stamp-pending at run end disclose one typed gap (never
+    // "no context"): their export and getter attach never ran. The row
+    // publishes onto the returned evidence like the terminal ring
+    // outcome — counters alone are built after the document seals.
+    let stamp_row = engine.note_stamp_deferred_at_end();
+    if let (Ok(published), Some(row)) = (evidence.as_mut(), stamp_row) {
+        published.skipped.push(render::capture_skipped_out(&row));
+    }
     evidence
 }
 
@@ -24398,7 +24403,7 @@ int main(int argc, char **argv) {
         let flush = body
             .find("engine.report_discovery_noise();")
             .expect("run_loop flushes the discovery noise");
-        let captures = &body[body.find("let evidence = match kind {").unwrap()..flush];
+        let captures = &body[body.find("evidence = match kind {").unwrap()..flush];
         assert!(captures.contains("capture_profile("));
         assert!(captures.contains("capture_trace("));
         assert!(
@@ -24413,8 +24418,10 @@ int main(int argc, char **argv) {
         );
     }
 
-    /// The run loop discloses stamp-deferred views once at run end,
-    /// beside the noise flush and before any error returns.
+    /// The run loop discloses stamp-pending views once at run end,
+    /// beside the noise flush and before any error returns — and
+    /// publishes the filed row onto the returned evidence, since
+    /// counters alone are built after the document seals.
     #[test]
     fn run_loop_files_stamp_deferred_gap_before_returning() {
         let source = include_str!("run.rs");
@@ -24430,15 +24437,25 @@ int main(int argc, char **argv) {
             .expect("run_loop flushes the discovery noise");
         let tail = &body[flush..];
         assert!(
-            tail.contains("engine.note_stamp_deferred_at_end();"),
-            "run_loop discloses still-deferred views at run end"
+            tail.contains("engine.note_stamp_deferred_at_end()"),
+            "run_loop discloses still-pending views at run end"
         );
         assert!(
-            !tail.split_once("engine.note_stamp_deferred_at_end();")
+            !tail
+                .split_once("engine.note_stamp_deferred_at_end()")
                 .unwrap()
                 .0
                 .contains(")?"),
             "the disclosure runs before any error returns"
+        );
+        let filed = tail.find("engine.note_stamp_deferred_at_end()").unwrap();
+        let published = tail
+            .find("published.skipped.push(render::capture_skipped_out(&row));")
+            .expect("run_loop publishes the filed row onto the returned evidence");
+        assert!(filed < published, "the row publishes after it is filed");
+        assert!(
+            !tail[published..].contains(")?"),
+            "the publication runs before any error returns"
         );
     }
 
@@ -33056,7 +33073,7 @@ int main(int argc, char **argv) {
             .find("engine.set_cancel_flag(interrupted.stop_token());")
             .expect("engine wiring exists");
         let dispatch = body
-            .find("let evidence = match kind {")
+            .find("evidence = match kind {")
             .expect("capture dispatch exists");
         assert!(
             wire < dispatch,

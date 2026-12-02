@@ -121271,13 +121271,14 @@ fn initial_exports_attempted_arm_keeps_its_gap_without_a_mark() {
     child.close();
 }
 
-/// Per-unit cursor deferral (INV-2): a candidate refused mid-examination
+/// Per-unit pending deferral (INV-2): a candidate refused mid-examination
 /// stops immediately — no further visit, probe, native call, mark,
-/// queue mutation or gap — with the cursor and sticky entry persisted;
-/// a fresh allowance resumes it mid-examination and completes it for
-/// exactly the observed visits plus native calls. Entryless by
-/// construction: deferral needs no queued refresh. All spend is
-/// observed through the shared ledger itself, never a private counter.
+/// queue mutation or gap — with the frontier and outstanding entry
+/// persisted; a fresh allowance resumes it mid-examination and
+/// completes it for exactly the observed visits plus native calls.
+/// Entryless by construction: deferral needs no queued refresh. All
+/// spend is observed through the shared ledger itself, never a private
+/// counter.
 #[test]
 fn stamp_cursor_stops_on_refusal_and_resumes() {
     assert_eq!(
@@ -121288,6 +121289,7 @@ fn stamp_cursor_stops_on_refusal_and_resumes() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
     let pid = engine.views[0].pid();
+    let generation = super::StampGeneration::of(&engine.views[0]);
     assert!(
         engine.views[0].retained_pin_arc().has_pidfd(),
         "premise: the test host grants a pidfd, so liveness costs one native call"
@@ -121302,22 +121304,21 @@ fn stamp_cursor_stops_on_refusal_and_resumes() {
     engine.budget.set_work_ceiling_for_test(spent_before + 11);
     let natives_before = crate::process::metered_io::syscall_test::count();
     let probes_before = crate::process::generation_probe_test::count();
-    let outcome = engine.stamp_skipped_arm_marks(None);
-    assert!(!outcome.completed, "refusal stops the sweep");
-    assert!(outcome.examined.is_empty(), "nothing completed");
-    assert_eq!(
-        engine.stamp_cursor,
-        Some((view, super::StampPhase::Registry)),
-        "the cursor persists the refusal point"
-    );
-    assert_eq!(
-        engine.stamp_deferred,
-        BTreeSet::from([view]),
-        "mid-exam refusal defers without any entry"
-    );
+    engine.seed_pending_stamp_startup();
+    engine.stamp_service_pending();
     assert!(
-        !engine.stamp_sweep_completed,
-        "the incomplete sweep shows on the flag"
+        !engine.pending_stamp.is_empty(),
+        "refusal stops the sweep with work pending"
+    );
+    assert_eq!(
+        engine.pending_stamp.frontier,
+        Some((view, generation, super::StampPhase::Registry)),
+        "the frontier persists the refusal point, generation-tagged"
+    );
+    assert_eq!(
+        engine.pending_stamp.outstanding.get(&view),
+        Some(&generation),
+        "mid-exam refusal defers without any entry"
     );
     assert_eq!(
         engine.budget.work_units_count() - spent_before,
@@ -121359,19 +121360,15 @@ fn stamp_cursor_stops_on_refusal_and_resumes() {
         .iter()
         .position(|module| module.scanned.view == view && !module.scanned.exports.is_empty())
         .expect("premise: the fixture view owns exports");
-    let expected = 1
-        + crate::discovery::loader::MAX_LOADER_CONTEXTS as u64
-        + 1
-        + (match_at as u64 + 1);
+    let expected =
+        1 + crate::discovery::loader::MAX_LOADER_CONTEXTS as u64 + 1 + (match_at as u64 + 1);
     let spent_before = engine.budget.work_units_count();
     let natives_before = crate::process::metered_io::syscall_test::count();
     let probes_before = crate::process::generation_probe_test::count();
-    let outcome = engine.stamp_skipped_arm_marks(None);
-    assert!(outcome.completed, "fresh allowance completes the sweep");
-    assert_eq!(
-        outcome.examined,
-        BTreeSet::from([view]),
-        "the refused candidate completes on resume"
+    engine.stamp_service_pending();
+    assert!(
+        engine.pending_stamp.is_empty(),
+        "fresh allowance completes the sweep with nothing pending"
     );
     assert_eq!(
         engine.budget.work_units_count() - spent_before,
@@ -121403,10 +121400,13 @@ fn stamp_cursor_stops_on_refusal_and_resumes() {
         "the known owner travels with the re-drive"
     );
     assert!(
-        engine.stamp_deferred.is_empty(),
-        "completion clears the sticky entry"
+        engine.pending_stamp.outstanding.is_empty(),
+        "completion clears the outstanding entry"
     );
-    assert_eq!(engine.stamp_cursor, None, "a clean sweep clears the cursor");
+    assert_eq!(
+        engine.pending_stamp.frontier, None,
+        "a clean sweep clears the frontier"
+    );
     let mut session = ScriptedSession::default();
     let outcome = engine.attach_refreshed_exports(view, &mut session, &mut true);
     assert!(
@@ -121425,13 +121425,14 @@ fn stamp_cursor_stops_on_refusal_and_resumes() {
     child.close();
 }
 
-/// Cursor deferral resumes mid-examination with no lost view: pass one
+/// Pending deferral resumes mid-examination with no lost view: pass one
 /// completes the first candidate and refuses mid-modules on the
-/// second (cursor plus sticky entry, no mark, no queue mutation, no
-/// gap); pass two resumes at the cursor's subphase without redoing
-/// its completed registry and liveness work, completes the rest, and
-/// every view's attach then retries instead of filing. Entryless
-/// throughout: deferral and resume need no queued refresh.
+/// second (frontier plus outstanding entry, no mark, no queue
+/// mutation, no gap); pass two resumes at the frontier's subphase
+/// without redoing its completed registry and liveness work,
+/// completes the rest, and every view's attach then retries instead
+/// of filing. Entryless throughout: deferral and resume need no
+/// queued refresh.
 #[test]
 fn skipped_arm_budget_deferral_resumes_without_loss() {
     let (child_a, mut engine, _modules) = engine_with_one_accepted_provider();
@@ -121488,25 +121489,35 @@ fn skipped_arm_budget_deferral_resumes_without_loss() {
     // full registry, live proof and one module visit.
     let spent_before = engine.budget.work_units_count();
     let probes_before = crate::process::generation_probe_test::count();
-    engine.budget.set_work_ceiling_for_test(
-        spent_before + cost_a + 1 + registry + natives_b + 1,
+    engine
+        .budget
+        .set_work_ceiling_for_test(spent_before + cost_a + 1 + registry + natives_b + 1);
+    engine.seed_pending_stamp_startup();
+    engine.stamp_service_pending();
+    assert!(
+        !engine.pending_stamp.is_empty(),
+        "refusal stops the sweep with work pending"
     );
-    let outcome = engine.stamp_skipped_arm_marks(None);
-    assert!(!outcome.completed, "refusal stops the sweep");
-    assert_eq!(
-        outcome.examined,
-        BTreeSet::from([view_a]),
-        "only the first candidate completes"
+    assert!(
+        !engine.pending_stamp.outstanding.contains_key(&view_a),
+        "the first candidate completes and leaves outstanding"
+    );
+    let generation_b = super::StampGeneration::of(
+        engine
+            .views
+            .iter()
+            .find(|candidate| candidate.id() == view_b)
+            .expect("pushed view"),
     );
     assert_eq!(
-        engine.stamp_cursor,
-        Some((view_b, super::StampPhase::Modules)),
-        "the cursor persists mid-examination"
+        engine.pending_stamp.frontier,
+        Some((view_b, generation_b, super::StampPhase::Modules)),
+        "the frontier persists mid-examination, generation-tagged"
     );
     assert_eq!(
-        engine.stamp_deferred,
-        BTreeSet::from([view_b]),
-        "only the refused candidate defers"
+        engine.pending_stamp.outstanding.get(&view_b),
+        Some(&generation_b),
+        "only the refused candidate stays outstanding"
     );
     assert_eq!(
         engine.budget.work_units_count() - spent_before,
@@ -121539,12 +121550,10 @@ fn skipped_arm_budget_deferral_resumes_without_loss() {
         "pass one tripped the shared stop"
     );
     let spent_before = engine.budget.work_units_count();
-    let outcome = engine.stamp_skipped_arm_marks(None);
-    assert!(outcome.completed, "fresh allowance completes the sweep");
-    assert_eq!(
-        outcome.examined,
-        BTreeSet::from([view_b, view_c]),
-        "resume skips the completed view"
+    engine.stamp_service_pending();
+    assert!(
+        engine.pending_stamp.is_empty(),
+        "fresh allowance completes the sweep with nothing pending"
     );
     let match_b = engine
         .modules
@@ -121560,10 +121569,13 @@ fn skipped_arm_budget_deferral_resumes_without_loss() {
         "resume skips completed work and finishes the rest"
     );
     assert!(
-        engine.stamp_deferred.is_empty(),
-        "completion clears every sticky entry"
+        engine.pending_stamp.outstanding.is_empty(),
+        "completion clears every outstanding entry"
     );
-    assert_eq!(engine.stamp_cursor, None, "a clean sweep clears the cursor");
+    assert_eq!(
+        engine.pending_stamp.frontier, None,
+        "a clean sweep clears the frontier"
+    );
     let mut session = ScriptedSession::default();
     for view in [view_a, view_b, view_c] {
         let outcome = engine.attach_refreshed_exports(view, &mut session, &mut true);
@@ -121688,11 +121700,7 @@ fn skipped_arm_stamp_guards_matrix() {
     };
     let registry = crate::discovery::loader::MAX_LOADER_CONTEXTS as u64;
     let prepared_hit = (0..registry)
-        .position(|slot| {
-            engine
-                .loader_registry
-                .slot_names_view(view, slot as usize)
-        })
+        .position(|slot| engine.loader_registry.slot_names_view(view, slot as usize))
         .expect("premise: the prepared context sits in the registry") as u64
         + 1;
     let expected = 1
@@ -121704,12 +121712,11 @@ fn skipped_arm_stamp_guards_matrix() {
     let spent_before = engine.budget.work_units_count();
     let natives_before = crate::process::metered_io::syscall_test::count();
     let probes_before = crate::process::generation_probe_test::count();
-    let outcome = engine.stamp_skipped_arm_marks(None);
-    assert!(outcome.completed, "nothing defers with a full allowance");
-    assert_eq!(
-        outcome.examined,
-        BTreeSet::from([view, control, dead, bare]),
-        "every view completes examination"
+    engine.seed_pending_stamp_startup();
+    engine.stamp_service_pending();
+    assert!(
+        engine.pending_stamp.is_empty(),
+        "nothing defers with a full allowance: every view completes examination"
     );
     assert_eq!(
         engine.budget.work_units_count() - spent_before,
@@ -121760,7 +121767,7 @@ fn skipped_arm_stamp_guards_matrix() {
     child.close();
 }
 
-/// Startup cursor deferral mirrors H-1: with credit for one full
+/// Startup pending deferral mirrors H-1: with credit for one full
 /// examination plus a visit and ten slots, the second never-armed
 /// view defers mid-registry past initial export attach with no mark,
 /// no entry and no filing, while the first stamps and retries.
@@ -121789,8 +121796,7 @@ fn initial_exports_budget_deferral_skips_attach_without_loss() {
         .position(|module| module.scanned.view == view_a && !module.scanned.exports.is_empty())
         .expect("premise: the fixture view owns exports") as u64
         + 1;
-    let exam_a =
-        1 + crate::discovery::loader::MAX_LOADER_CONTEXTS as u64 + natives_a + match_a;
+    let exam_a = 1 + crate::discovery::loader::MAX_LOADER_CONTEXTS as u64 + natives_a + match_a;
     let spent_before = engine.budget.work_units_count();
     engine
         .budget
@@ -121806,15 +121812,26 @@ fn initial_exports_budget_deferral_skips_attach_without_loss() {
             .is_some_and(|request| request.deferred_rearm == Some(view_a)),
         "the first view stamps"
     );
-    assert_eq!(
-        engine.stamp_cursor,
-        Some((view_b, super::StampPhase::Registry)),
-        "the sweep stops mid-examination"
+    let generation_b = super::StampGeneration::of(
+        engine
+            .views
+            .iter()
+            .find(|candidate| candidate.id() == view_b)
+            .expect("pushed view"),
     );
     assert_eq!(
-        engine.stamp_deferred,
-        BTreeSet::from([view_b]),
+        engine.pending_stamp.frontier,
+        Some((view_b, generation_b, super::StampPhase::Registry)),
+        "the sweep stops mid-examination, generation-tagged"
+    );
+    assert_eq!(
+        engine.pending_stamp.outstanding.get(&view_b),
+        Some(&generation_b),
         "only the refused candidate defers"
+    );
+    assert!(
+        !engine.pending_stamp.outstanding.contains_key(&view_a),
+        "the stamped view leaves outstanding"
     );
     assert!(
         engine.refresh_queue.get(&me_pid).is_none(),
@@ -121890,12 +121907,11 @@ fn skipped_arm_whole_costs_fallback_pins_at_worst_case() {
     let spent_before = engine.budget.work_units_count();
     let natives_before = crate::process::metered_io::syscall_test::count();
     let probes_before = crate::process::generation_probe_test::count();
-    let outcome = engine.stamp_skipped_arm_marks(None);
-    assert!(outcome.completed, "nothing defers with a full allowance");
-    assert_eq!(
-        outcome.examined,
-        BTreeSet::from([view_a, view_b]),
-        "both views complete examination"
+    engine.seed_pending_stamp_startup();
+    engine.stamp_service_pending();
+    assert!(
+        engine.pending_stamp.is_empty(),
+        "nothing defers with a full allowance: both views complete examination"
     );
     assert_eq!(
         engine.budget.work_units_count() - spent_before,
@@ -121991,7 +122007,7 @@ fn startup_attempt_set_clears_on_release_for_reused_ids() {
 
 /// Stamp re-drive never triggers queue relief I/O: with a full queue
 /// the relief gate refuses the insert, the allowance is untouched,
-/// and the unmarkable view stays sticky-deferred with no gap filed
+/// and the unmarkable view stays outstanding with no gap filed
 /// instead of a silent loss; once the queue drains it completes and
 /// retries.
 #[test]
@@ -121999,6 +122015,7 @@ fn skipped_arm_stamp_never_triggers_queue_relief() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
     let pid = engine.views[0].pid();
+    let generation = super::StampGeneration::of(&engine.views[0]);
     for fake in 0..256u32 {
         assert!(
             engine.request_refresh(3_000_000 + fake, crate::attach::monotonic_ns()),
@@ -122007,19 +122024,16 @@ fn skipped_arm_stamp_never_triggers_queue_relief() {
     }
     assert_eq!(engine.refresh_queue.len(), 256);
     let allowance_before = engine.refresh_queue.relief_allowance_for_test();
-    let outcome = engine.stamp_skipped_arm_marks(None);
-    assert!(
-        outcome.completed,
-        "a refused re-drive is not a budget refusal"
-    );
-    assert!(
-        outcome.examined.is_empty(),
-        "nothing completes without its mark"
+    engine.seed_pending_stamp_startup();
+    engine.stamp_service_pending();
+    assert_eq!(
+        engine.pending_stamp.frontier, None,
+        "a refused re-drive is not a budget refusal: the walk finishes"
     );
     assert_eq!(
-        engine.stamp_deferred,
-        BTreeSet::from([view]),
-        "the unmarkable view stays sticky-deferred"
+        engine.pending_stamp.outstanding.get(&view),
+        Some(&generation),
+        "the unmarkable view stays outstanding without its mark"
     );
     assert_eq!(
         engine.refresh_queue.relief_allowance_for_test(),
@@ -122042,16 +122056,10 @@ fn skipped_arm_stamp_never_triggers_queue_relief() {
     // The queue drains: the next sweep completes the view, whose
     // attach then retries instead of filing.
     engine.refresh_queue.clear_for_test();
-    let outcome = engine.stamp_skipped_arm_marks(None);
-    assert!(outcome.completed, "the resumed sweep completes");
-    assert_eq!(
-        outcome.examined,
-        BTreeSet::from([view]),
-        "room in the queue completes the view"
-    );
+    engine.stamp_service_pending();
     assert!(
-        engine.stamp_deferred.is_empty(),
-        "completion clears the sticky entry"
+        engine.pending_stamp.is_empty(),
+        "room in the queue completes the view with nothing pending"
     );
     let mut session = ScriptedSession::default();
     let outcome = engine.attach_refreshed_exports(view, &mut session, &mut true);
@@ -122073,13 +122081,14 @@ fn skipped_arm_stamp_never_triggers_queue_relief() {
 
 /// Entryless refusal files nothing and completes later: an entryless
 /// candidate refused mid-examination defers with no mark, no queue
-/// mutation and no gap; a fresh allowance resumes it at the cursor,
+/// mutation and no gap; a fresh allowance resumes it at the frontier,
 /// queues its re-drive with the known owner, and its attach retries.
 #[test]
 fn stamp_entryless_refused_defers_without_gap_and_completes_later() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
     let pid = engine.views[0].pid();
+    let generation = super::StampGeneration::of(&engine.views[0]);
     assert!(
         engine.refresh_queue.get(&pid).is_none(),
         "premise: entryless, as an unrequested newcomer"
@@ -122087,16 +122096,20 @@ fn stamp_entryless_refused_defers_without_gap_and_completes_later() {
     // Refuse mid-registry: the visit plus ten slots admit.
     let spent_before = engine.budget.work_units_count();
     engine.budget.set_work_ceiling_for_test(spent_before + 11);
-    let outcome = engine.stamp_skipped_arm_marks(None);
-    assert!(!outcome.completed, "refusal stops the sweep");
-    assert_eq!(
-        engine.stamp_cursor,
-        Some((view, super::StampPhase::Registry)),
-        "the cursor persists mid-examination"
+    engine.seed_pending_stamp_startup();
+    engine.stamp_service_pending();
+    assert!(
+        !engine.pending_stamp.is_empty(),
+        "refusal stops the sweep with work pending"
     );
     assert_eq!(
-        engine.stamp_deferred,
-        BTreeSet::from([view]),
+        engine.pending_stamp.frontier,
+        Some((view, generation, super::StampPhase::Registry)),
+        "the frontier persists mid-examination, generation-tagged"
+    );
+    assert_eq!(
+        engine.pending_stamp.outstanding.get(&view),
+        Some(&generation),
         "entryless refusal still defers"
     );
     assert!(
@@ -122119,12 +122132,10 @@ fn stamp_entryless_refused_defers_without_gap_and_completes_later() {
         engine.budget.pass_owner().end_pass().is_some(),
         "the refusal tripped the shared stop"
     );
-    let outcome = engine.stamp_skipped_arm_marks(None);
-    assert!(outcome.completed, "fresh allowance completes the sweep");
-    assert_eq!(
-        outcome.examined,
-        BTreeSet::from([view]),
-        "the refused candidate completes on resume"
+    engine.stamp_service_pending();
+    assert!(
+        engine.pending_stamp.is_empty(),
+        "fresh allowance completes the sweep with nothing pending"
     );
     let entry = engine
         .refresh_queue
@@ -122141,8 +122152,8 @@ fn stamp_entryless_refused_defers_without_gap_and_completes_later() {
         "the known owner travels with the re-drive"
     );
     assert!(
-        engine.stamp_deferred.is_empty(),
-        "completion clears the sticky entry"
+        engine.pending_stamp.outstanding.is_empty(),
+        "completion clears the outstanding entry"
     );
     let mut session = ScriptedSession::default();
     let outcome = engine.attach_refreshed_exports(view, &mut session, &mut true);
@@ -122188,21 +122199,24 @@ fn deferred_view_keeps_owed_getter_debt_until_rearm() {
     );
     assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
     // Startup pass on a spent allowance: the sweep refuses before its
-    // first visit, so nothing is named sticky, but the incomplete
-    // flag routes the view past attach and payment; nothing files.
+    // first visit, but the seed already named the full outstanding
+    // set, which routes the view past attach and payment; nothing
+    // files.
     engine.budget.set_work_ceiling_for_test(1);
     engine.budget.set_work_units_for_test(1);
     let mut session = ScriptedSession::default();
     let mut pending = PendingViewRetirements::new();
     let mut closure = PauseClosure::new(true);
     engine.attach_initial_exports(&mut session, &mut true, &mut pending, &mut closure);
-    assert!(
-        !engine.stamp_sweep_completed,
-        "the refused sweep marks itself incomplete"
+    let generation = super::StampGeneration::of(&engine.views[0]);
+    assert_eq!(
+        engine.pending_stamp.outstanding.get(&view),
+        Some(&generation),
+        "a pre-visit refusal still records the full outstanding set"
     );
-    assert!(
-        engine.stamp_deferred.is_empty(),
-        "a pre-visit refusal names nothing sticky"
+    assert_eq!(
+        engine.pending_stamp.frontier, None,
+        "refused before any candidate, there is no mid-candidate frontier"
     );
     assert!(
         engine
@@ -122262,12 +122276,11 @@ fn stamp_marks_entry_holder_past_full_queue_without_relief() {
     }
     assert_eq!(engine.refresh_queue.len(), 256);
     let allowance_before = engine.refresh_queue.relief_allowance_for_test();
-    let outcome = engine.stamp_skipped_arm_marks(None);
-    assert!(outcome.completed, "a full queue refuses no budget");
-    assert_eq!(
-        outcome.examined,
-        BTreeSet::from([view]),
-        "an examined candidate completes"
+    engine.seed_pending_stamp_startup();
+    engine.stamp_service_pending();
+    assert!(
+        engine.pending_stamp.is_empty(),
+        "a full queue refuses no budget: the examined candidate completes"
     );
     assert_eq!(
         engine.refresh_queue.relief_allowance_for_test(),
@@ -122301,27 +122314,33 @@ fn stamp_marks_entry_holder_past_full_queue_without_relief() {
     child.close();
 }
 
-/// Release clears the sticky deferral: a deferred view that exits
-/// and releases its ID must not pass its pending re-arm to the
-/// newcomer admitted under the reused ID; the newcomer's debts pay
-/// instead of waiting on the retired generation.
+/// Release clears the pending deferral: a deferred view that exits
+/// and releases its ID must not pass its pending re-arm — or its
+/// frontier phase — to the newcomer admitted under the reused ID;
+/// the newcomer's debts pay instead of waiting on the retired
+/// generation.
 #[test]
 fn persisted_deferral_set_clears_on_release_for_reused_ids() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
+    let generation = super::StampGeneration::of(&engine.views[0]);
     // Defer for real mid-examination: the visit plus ten slots admit.
     let spent_before = engine.budget.work_units_count();
     engine.budget.set_work_ceiling_for_test(spent_before + 11);
-    let outcome = engine.stamp_skipped_arm_marks(None);
-    assert!(!outcome.completed, "refusal stops the sweep");
-    assert_eq!(
-        engine.stamp_cursor,
-        Some((view, super::StampPhase::Registry)),
-        "the cursor persists mid-examination"
+    engine.seed_pending_stamp_startup();
+    engine.stamp_service_pending();
+    assert!(
+        !engine.pending_stamp.is_empty(),
+        "refusal stops the sweep with work pending"
     );
     assert_eq!(
-        engine.stamp_deferred,
-        BTreeSet::from([view]),
+        engine.pending_stamp.frontier,
+        Some((view, generation, super::StampPhase::Registry)),
+        "the frontier persists mid-examination, generation-tagged"
+    );
+    assert_eq!(
+        engine.pending_stamp.outstanding.get(&view),
+        Some(&generation),
         "mid-exam refusal defers"
     );
     // The generation exits with no committed rows naming it, then the
@@ -122330,8 +122349,12 @@ fn persisted_deferral_set_clears_on_release_for_reused_ids() {
     engine.modules.retain(|module| module.scanned.view != view);
     engine.release_view_id(view);
     assert!(
-        !engine.stamp_deferred.contains(&view),
-        "release clears the sticky deferral for the recycled ID"
+        !engine.pending_stamp.outstanding.contains_key(&view),
+        "release clears the outstanding entry for the recycled ID"
+    );
+    assert_eq!(
+        engine.pending_stamp.frontier, None,
+        "release clears the retired generation's frontier"
     );
     // Newcomer under the reused ID pays its debts: nothing holds them
     // on the retired generation's pending re-arm.
@@ -122339,7 +122362,6 @@ fn persisted_deferral_set_clears_on_release_for_reused_ids() {
     engine.views.retain(|candidate| candidate.id() != view);
     engine.views.push(ProcessView::open(view, me_pid).unwrap());
     engine.getter_pass_owed.insert(view);
-    let skip = engine.stamp_deferred.clone();
     let mut session = ScriptedSession::default();
     let mut pending = PendingViewRetirements::new();
     let mut closure = PauseClosure::new(true);
@@ -122350,7 +122372,6 @@ fn persisted_deferral_set_clears_on_release_for_reused_ids() {
         &mut pending,
         &mut closure,
         &mut incomplete,
-        &skip,
     );
     assert!(
         !engine.getter_pass_owed.contains(&view),
@@ -122361,8 +122382,8 @@ fn persisted_deferral_set_clears_on_release_for_reused_ids() {
 /// Refusal inside the liveness proof issues no further native call: a
 /// fallback view refused between its open's two admissions proves
 /// nothing further — the open never reaches the kernel — with the
-/// cursor at Liveness and no mark or gap; a fresh allowance completes
-/// the proof and stamps it. Native calls counted exactly.
+/// frontier at Liveness and no mark or gap; a fresh allowance
+/// completes the proof and stamps it. Native calls counted exactly.
 #[test]
 fn stamp_refusal_inside_liveness_proof_issues_no_native_call() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
@@ -122398,16 +122419,27 @@ fn stamp_refusal_inside_liveness_proof_issues_no_native_call() {
         .set_work_ceiling_for_test(spent_before + cost_a + 1 + registry + 1);
     let natives_before = crate::process::metered_io::syscall_test::count();
     let probes_before = crate::process::generation_probe_test::count();
-    let outcome = engine.stamp_skipped_arm_marks(None);
-    assert!(!outcome.completed, "refusal stops the sweep");
-    assert_eq!(
-        engine.stamp_cursor,
-        Some((view_b, super::StampPhase::Liveness)),
-        "the cursor persists inside the proof"
+    engine.seed_pending_stamp_startup();
+    engine.stamp_service_pending();
+    assert!(
+        !engine.pending_stamp.is_empty(),
+        "refusal stops the sweep with work pending"
+    );
+    let generation_b = super::StampGeneration::of(
+        engine
+            .views
+            .iter()
+            .find(|candidate| candidate.id() == view_b)
+            .expect("pushed view"),
     );
     assert_eq!(
-        engine.stamp_deferred,
-        BTreeSet::from([view_b]),
+        engine.pending_stamp.frontier,
+        Some((view_b, generation_b, super::StampPhase::Liveness)),
+        "the frontier persists inside the proof, generation-tagged"
+    );
+    assert_eq!(
+        engine.pending_stamp.outstanding.get(&view_b),
+        Some(&generation_b),
         "the refused proof defers"
     );
     assert_eq!(
@@ -122437,16 +122469,10 @@ fn stamp_refusal_inside_liveness_proof_issues_no_native_call() {
         engine.budget.pass_owner().end_pass().is_some(),
         "the refusal tripped the shared stop"
     );
-    let outcome = engine.stamp_skipped_arm_marks(None);
-    assert!(outcome.completed, "fresh allowance completes the sweep");
-    assert_eq!(
-        outcome.examined,
-        BTreeSet::from([view_b]),
-        "resume skips the completed view and finishes the refused one"
-    );
+    engine.stamp_service_pending();
     assert!(
-        engine.stamp_deferred.is_empty(),
-        "completion clears the sticky entry"
+        engine.pending_stamp.is_empty(),
+        "fresh allowance completes the sweep: resume skips the completed view and finishes the refused one"
     );
     let mut session = ScriptedSession::default();
     for view in [view_a, view_b] {
@@ -122470,7 +122496,7 @@ fn stamp_refusal_inside_liveness_proof_issues_no_native_call() {
 
 /// Refusal after the proof's open closes exactly once, then stops: the
 /// pre-bought close runs during unwind with no further reads, probes
-/// or phases, and the cursor waits at Liveness for the next pass.
+/// or phases, and the frontier waits at Liveness for the next pass.
 #[test]
 fn stamp_refusal_after_proof_open_closes_once_and_stops() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
@@ -122505,12 +122531,23 @@ fn stamp_refusal_after_proof_open_closes_once_and_stops() {
         .budget
         .set_work_ceiling_for_test(spent_before + cost_a + 1 + registry + 2);
     let natives_before = crate::process::metered_io::syscall_test::count();
-    let outcome = engine.stamp_skipped_arm_marks(None);
-    assert!(!outcome.completed, "refusal stops the sweep");
+    engine.seed_pending_stamp_startup();
+    engine.stamp_service_pending();
+    assert!(
+        !engine.pending_stamp.is_empty(),
+        "refusal stops the sweep with work pending"
+    );
+    let generation_b = super::StampGeneration::of(
+        engine
+            .views
+            .iter()
+            .find(|candidate| candidate.id() == view_b)
+            .expect("pushed view"),
+    );
     assert_eq!(
-        engine.stamp_cursor,
-        Some((view_b, super::StampPhase::Liveness)),
-        "the cursor persists inside the proof"
+        engine.pending_stamp.frontier,
+        Some((view_b, generation_b, super::StampPhase::Liveness)),
+        "the frontier persists inside the proof, generation-tagged"
     );
     assert_eq!(
         engine.budget.work_units_count() - spent_before,
@@ -122525,10 +122562,7 @@ fn stamp_refusal_after_proof_open_closes_once_and_stops() {
     assert_eq!(
         crate::process::metered_io::syscall_test::since(natives_before)
             .into_iter()
-            .filter(|op| matches!(
-                op,
-                crate::process::metered_io::NativeOp::Read
-            ))
+            .filter(|op| matches!(op, crate::process::metered_io::NativeOp::Read))
             .count(),
         0,
         "no read issues past the refusal"
@@ -122560,13 +122594,12 @@ fn stamp_liveness_read_eintr_fails_closed_without_retry() {
         0,
         libc::EINTR,
     );
-    let outcome = engine.stamp_skipped_arm_marks(None);
+    engine.seed_pending_stamp_startup();
+    engine.stamp_service_pending();
     crate::process::metered_io::syscall_test::disarm();
-    assert!(outcome.completed, "the proof fails closed, not refused");
-    assert_eq!(
-        outcome.examined,
-        BTreeSet::from([view, view_b]),
-        "both views complete examination"
+    assert!(
+        engine.pending_stamp.is_empty(),
+        "the proof fails closed, not refused: both views complete examination"
     );
     assert_eq!(
         crate::process::metered_io::syscall_test::count() - natives_before,
@@ -122604,74 +122637,89 @@ fn stamp_liveness_read_eintr_fails_closed_without_retry() {
     child.close();
 }
 
-/// Run end discloses sticky deferral once, never as no-context: with a
-/// view still deferred, the terminal hook files the fixed typed gap
-/// and clears the set, so a second call files nothing more.
+/// Run end discloses pending deferral once, never as no-context:
+/// with a view still outstanding, the terminal hook files the typed
+/// gap naming the count, returns the row for publication, and clears
+/// the pending state, so a second call files nothing more.
 #[test]
 fn run_end_files_typed_gap_for_still_deferred_views() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
     let spent_before = engine.budget.work_units_count();
     engine.budget.set_work_ceiling_for_test(spent_before + 11);
-    let outcome = engine.stamp_skipped_arm_marks(None);
-    assert!(!outcome.completed, "refusal stops the sweep");
-    assert_eq!(
-        engine.stamp_deferred,
-        BTreeSet::from([view]),
+    engine.seed_pending_stamp_startup();
+    engine.stamp_service_pending();
+    assert!(
+        !engine.pending_stamp.is_empty(),
+        "refusal stops the sweep with work pending"
+    );
+    assert!(
+        engine.pending_stamp.outstanding.contains_key(&view),
         "premise: the view defers mid-examination"
     );
-    engine.note_stamp_deferred_at_end();
+    let row = engine.note_stamp_deferred_at_end();
+    let expected = "the stamp pass still deferred views when the run ended (outstanding: 1); their export and getter attach never ran".to_string();
+    assert_eq!(
+        row.as_ref().map(|skip| skip.reason.clone()),
+        Some(expected.clone()),
+        "the hook returns the filed row, naming the count"
+    );
     assert!(
-        engine
-            .counters
-            .object_skips
-            .iter()
-            .any(|skip| skip.subject
-                == crate::discovery::engine::STAMP_DEFERRED_AT_END_SUBJECT
-                && skip.reason == crate::discovery::engine::STAMP_DEFERRED_AT_END_REASON),
+        engine.counters.object_skips.iter().any(|skip| skip.subject
+            == crate::discovery::engine::STAMP_DEFERRED_AT_END_SUBJECT
+            && skip.reason == expected),
         "the typed deferred-at-end gap stands: {:?}",
         engine.counters.object_skips
     );
     assert!(
-        !engine.counters.object_skips.iter().any(|skip| skip
-            .reason
-            .contains("no context")),
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.reason.contains("no context")),
         "never a no-context gap for an arm that never ran: {:?}",
         engine.counters.object_skips
     );
     assert!(
-        engine.stamp_deferred.is_empty(),
-        "the hook clears the set"
+        engine.pending_stamp.is_empty(),
+        "the hook clears the pending state"
     );
-    engine.note_stamp_deferred_at_end();
+    assert_eq!(
+        engine.note_stamp_deferred_at_end(),
+        None,
+        "a second call files nothing more"
+    );
     assert_eq!(
         engine
             .counters
             .object_skips
             .iter()
-            .filter(|skip| skip.subject
-                == crate::discovery::engine::STAMP_DEFERRED_AT_END_SUBJECT)
+            .filter(|skip| skip.subject == crate::discovery::engine::STAMP_DEFERRED_AT_END_SUBJECT)
             .count(),
         1,
-        "a second call files nothing more"
+        "exactly one typed row stands"
     );
     child.close();
 }
 
 /// A deferred arm that runs clears its deferral: V defers mid-exam,
-/// then the arm phase presents and ordinarily fails it; sticky clears
-/// and the attach files the honest attempted-arm gap.
+/// then the arm phase presents and ordinarily fails it; pending
+/// clears (frontier included) and the attach files the honest
+/// attempted-arm gap.
 #[test]
 fn deferred_arm_that_runs_and_fails_files_honestly() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
     let spent_before = engine.budget.work_units_count();
     engine.budget.set_work_ceiling_for_test(spent_before + 11);
-    let outcome = engine.stamp_skipped_arm_marks(None);
-    assert!(!outcome.completed, "refusal stops the sweep");
-    assert_eq!(
-        engine.stamp_deferred,
-        BTreeSet::from([view]),
+    engine.seed_pending_stamp_startup();
+    engine.stamp_service_pending();
+    assert!(
+        !engine.pending_stamp.is_empty(),
+        "refusal stops the sweep with work pending"
+    );
+    assert!(
+        engine.pending_stamp.outstanding.contains_key(&view),
         "premise: the view defers mid-examination"
     );
     engine.budget.set_work_ceiling_for_test(u64::MAX);
@@ -122691,8 +122739,12 @@ fn deferred_arm_that_runs_and_fails_files_honestly() {
         "the arm presented the view"
     );
     assert!(
-        !engine.stamp_deferred.contains(&view),
-        "the attempt clears the sticky deferral"
+        !engine.pending_stamp.outstanding.contains_key(&view),
+        "the attempt clears the outstanding entry"
+    );
+    assert_eq!(
+        engine.pending_stamp.frontier, None,
+        "the attempt clears the frontier too: no phase resumes for a ran arm"
     );
     let mut closure = PauseClosure::new(true);
     engine.attach_initial_exports(&mut session, &mut true, &mut pending, &mut closure);
@@ -122753,10 +122805,12 @@ fn startup_empty_attempt_set_stamps_every_unattempted_view() {
     child.close();
 }
 
-/// Sticky debts wait across completed ticks for an absent view: V2
-/// defers mid-exam, then two open ticks keep its debt — caller-1 and
-/// caller-2 both skip via sticky — while V1 arms and attaches, and
-/// nothing files no-context.
+/// Outstanding debts wait across drained closed ticks for an absent
+/// view: V2 defers mid-exam, then two drained closed ticks keep its
+/// debt — both payments skip via outstanding — with the frontier
+/// preserved and the re-seeded order member held; a third, open tick
+/// on a fresh allowance services, completes and pays it while V1
+/// arms and attaches, and nothing files no-context.
 #[test]
 fn absent_sticky_view_keeps_debt_across_ticks() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
@@ -122781,30 +122835,76 @@ fn absent_sticky_view_keeps_debt_across_ticks() {
         .position(|module| module.scanned.view == view_a && !module.scanned.exports.is_empty())
         .expect("premise: the fixture view owns exports") as u64
         + 1;
-    let exam_a =
-        1 + crate::discovery::loader::MAX_LOADER_CONTEXTS as u64 + natives_a + match_a;
+    let exam_a = 1 + crate::discovery::loader::MAX_LOADER_CONTEXTS as u64 + natives_a + match_a;
     let spent_before = engine.budget.work_units_count();
-    engine.budget.set_work_ceiling_for_test(spent_before + exam_a + 11);
+    engine
+        .budget
+        .set_work_ceiling_for_test(spent_before + exam_a + 11);
     let mut session = ScriptedSession::default();
     let mut pending = PendingViewRetirements::new();
     let mut closure = PauseClosure::new(true);
     engine.attach_initial_exports(&mut session, &mut true, &mut pending, &mut closure);
-    assert_eq!(
-        engine.stamp_cursor,
-        Some((view_b, super::StampPhase::Registry)),
-        "startup refuses mid-examination"
+    let generation_b = super::StampGeneration::of(
+        engine
+            .views
+            .iter()
+            .find(|candidate| candidate.id() == view_b)
+            .expect("pushed view"),
     );
     assert_eq!(
-        engine.stamp_deferred,
-        BTreeSet::from([view_b]),
+        engine.pending_stamp.frontier,
+        Some((view_b, generation_b, super::StampPhase::Registry)),
+        "startup refuses mid-examination, generation-tagged"
+    );
+    assert_eq!(
+        engine.pending_stamp.outstanding.get(&view_b),
+        Some(&generation_b),
         "only the refused candidate defers"
     );
-    // First open tick: bulk-skipped top payment (prior sweep
-    // incomplete), V1 arms, vacuous completion keeps the cursor.
+    // Two drained closed ticks: no arms run, the service refuses
+    // pre-visit, both payments skip the outstanding debt, the order
+    // re-seeds its members, and the frontier persists untouched.
+    engine.stamp_drain_for_test = u64::MAX;
+    engine.skip_tick_arm_for_test = true;
+    for tick in 1..=2 {
+        refresh_inventory_once(&mut engine);
+        assert!(
+            engine.getter_pass_owed.contains(&view_b),
+            "the absent debt survives drained tick {tick}"
+        );
+        assert_eq!(
+            engine.pending_stamp.outstanding.get(&view_b),
+            Some(&generation_b),
+            "a pre-visit refusal keeps the full outstanding set on tick {tick}"
+        );
+        assert!(
+            engine.pending_stamp.outstanding.contains_key(&view_a),
+            "the closed tick re-seeds its order members on tick {tick}"
+        );
+        assert_eq!(
+            engine.pending_stamp.frontier,
+            Some((view_b, generation_b, super::StampPhase::Registry)),
+            "a pre-visit refusal preserves the frontier on tick {tick}"
+        );
+        assert!(
+            !engine
+                .counters
+                .object_skips
+                .iter()
+                .any(|skip| skip.reason.contains("no unique attached loader context")),
+            "no permanent gap on drained tick {tick}: {:?}",
+            engine.counters.object_skips
+        );
+    }
+    // Fresh allowance on an open tick: the tick services B to its
+    // export-less guard decision, pays the debt, arms the queued
+    // view, and clears.
+    engine.stamp_drain_for_test = 0;
+    engine.skip_tick_arm_for_test = false;
     engine.budget.set_work_ceiling_for_test(u64::MAX);
     assert!(
         engine.budget.pass_owner().end_pass().is_some(),
-        "startup tripped the shared stop"
+        "the drains tripped the shared stop"
     );
     refresh_inventory_once(&mut engine);
     assert!(
@@ -122812,35 +122912,687 @@ fn absent_sticky_view_keeps_debt_across_ticks() {
         "the tick armed the queued view"
     );
     assert!(
-        engine.getter_pass_owed.contains(&view_b),
-        "the absent debt survives the first tick"
+        !engine.getter_pass_owed.contains(&view_b),
+        "the serviced debt pays"
     );
     assert!(
-        engine.stamp_deferred.contains(&view_b),
-        "absence keeps the sticky entry"
+        engine.pending_stamp.is_empty(),
+        "service completes the absent view with nothing pending"
     );
     assert!(
-        engine.stamp_sweep_completed,
-        "the open tick writes vacuous completion"
-    );
-    assert_eq!(
-        engine.stamp_cursor,
-        Some((view_b, super::StampPhase::Registry)),
-        "the open tick preserves the resume point"
-    );
-    // Second open tick: the completed flag runs the top payment,
-    // which still skips the sticky debt; nothing files.
-    refresh_inventory_once(&mut engine);
-    assert!(
-        engine.getter_pass_owed.contains(&view_b),
-        "the sticky debt waits across completed ticks"
-    );
-    assert!(
-        !engine.counters.object_skips.iter().any(|skip| skip
-            .reason
-            .contains("no unique attached loader context")),
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.reason.contains("no unique attached loader context")),
         "no permanent gap for the deferred view: {:?}",
         engine.counters.object_skips
+    );
+    child.close();
+}
+
+/// Production-shaped resume: an entryless startup deferral arms and
+/// attaches on ordinary live ticks with no manual sweep — the open
+/// tick services the pending sweep before its arms, so the deferred
+/// child marks, arms and attaches instead of stranding with no
+/// re-drive and no gap.
+#[test]
+fn startup_deferred_entryless_view_arms_and_attaches_on_live_ticks() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    let pid = engine.views[0].pid();
+    assert!(
+        engine.refresh_queue.get(&pid).is_none(),
+        "premise: entryless, as an unrequested newcomer"
+    );
+    // Startup attach on a spent allowance: the seed names the
+    // candidate, the service refuses pre-visit, attach skips, and
+    // nothing files or queues.
+    engine.budget.set_work_ceiling_for_test(1);
+    engine.budget.set_work_units_for_test(1);
+    let mut session = ScriptedSession::default();
+    let mut pending = PendingViewRetirements::new();
+    let mut closure = PauseClosure::new(true);
+    engine.attach_initial_exports(&mut session, &mut true, &mut pending, &mut closure);
+    let generation = super::StampGeneration::of(&engine.views[0]);
+    assert_eq!(
+        engine.pending_stamp.outstanding.get(&view),
+        Some(&generation),
+        "startup deferral records the entryless candidate"
+    );
+    assert!(
+        engine.refresh_queue.get(&pid).is_none(),
+        "deferral performs no queue insert of its own"
+    );
+    assert!(
+        engine.counters.object_skips.is_empty(),
+        "startup deferral files nothing: {:?}",
+        engine.counters.object_skips
+    );
+    // Ordinary live ticks, no manual sweep: the serviced mark arms
+    // the child and its attach lands with no gap.
+    engine.budget.set_work_units_for_test(0);
+    engine.budget.set_work_ceiling_for_test(u64::MAX);
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "startup tripped the shared stop"
+    );
+    for _ in 0..5 {
+        if !engine.loader_registry.ids_for_view(view).is_empty() {
+            break;
+        }
+        refresh_inventory_once(&mut engine);
+    }
+    assert!(
+        !engine.loader_registry.ids_for_view(view).is_empty(),
+        "live ticks armed the startup-deferred child"
+    );
+    assert!(
+        engine.pending_stamp.is_empty(),
+        "the serviced sweep leaves nothing pending"
+    );
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"),
+        "the re-driven attach files nothing: {:?}",
+        engine.counters.object_skips
+    );
+    child.close();
+}
+
+/// A recycled view id never resumes the retired generation's phase:
+/// with a Modules frontier for the old generation, release clears
+/// frontier and outstanding; a newcomer admitted under the recycled
+/// id is then examined from Registry (the exact ledger proves the
+/// registry walk re-ran) with its own stored proof.
+#[test]
+fn recycled_view_id_restarts_newcomer_at_registry() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    let generation = super::StampGeneration::of(&engine.views[0]);
+    let natives = if engine.views[0].retained_pin_arc().has_pidfd() {
+        1u64
+    } else {
+        4u64
+    };
+    let registry = crate::discovery::loader::MAX_LOADER_CONTEXTS as u64;
+    // Refuse at the first module visit: the visit, full registry and
+    // live proof admit, parking the frontier at Modules.
+    let spent_before = engine.budget.work_units_count();
+    engine
+        .budget
+        .set_work_ceiling_for_test(spent_before + 1 + registry + natives);
+    engine.seed_pending_stamp_startup();
+    engine.stamp_service_pending();
+    assert_eq!(
+        engine.pending_stamp.frontier,
+        Some((view, generation, super::StampPhase::Modules)),
+        "premise: the frontier parks mid-examination"
+    );
+    // The generation exits and releases the id.
+    let template = engine.modules[0].clone();
+    child.close();
+    engine.modules.retain(|module| module.scanned.view != view);
+    engine.release_view_id(view);
+    assert_eq!(
+        engine.pending_stamp.frontier, None,
+        "release clears the retired generation's frontier"
+    );
+    assert!(
+        engine.pending_stamp.outstanding.is_empty(),
+        "release clears the retired generation's outstanding entry"
+    );
+    // Newcomer under the recycled id, never presented, export-bearing.
+    let me_pid = std::process::id();
+    engine.views.retain(|candidate| candidate.id() != view);
+    engine.views.push(ProcessView::open(view, me_pid).unwrap());
+    let mut module = template;
+    module.scanned.view = view;
+    engine.modules.push(module);
+    let newcomer = super::StampGeneration::of(
+        engine
+            .views
+            .iter()
+            .find(|candidate| candidate.id() == view)
+            .expect("recycled view"),
+    );
+    assert_ne!(
+        newcomer, generation,
+        "premise: the newcomer carries a different generation proof"
+    );
+    // Fresh allowance: the newcomer examines from Registry — the full
+    // walk spends — never resuming the retired Modules phase.
+    engine.budget.set_work_ceiling_for_test(u64::MAX);
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "the refusal tripped the shared stop"
+    );
+    let match_at = engine
+        .modules
+        .iter()
+        .position(|module| module.scanned.view == view && !module.scanned.exports.is_empty())
+        .expect("premise: the newcomer owns exports") as u64
+        + 1;
+    let newcomer_natives = if engine
+        .views
+        .iter()
+        .find(|candidate| candidate.id() == view)
+        .expect("recycled view")
+        .retained_pin_arc()
+        .has_pidfd()
+    {
+        1u64
+    } else {
+        4u64
+    };
+    let spent_before = engine.budget.work_units_count();
+    engine.seed_pending_stamp_startup();
+    assert_eq!(
+        engine.pending_stamp.outstanding.get(&view),
+        Some(&newcomer),
+        "the seed stores the newcomer's own proof"
+    );
+    engine.stamp_service_pending();
+    assert_eq!(
+        engine.budget.work_units_count() - spent_before,
+        1 + registry + newcomer_natives + match_at,
+        "the newcomer pays the full examination from Registry"
+    );
+    assert!(
+        engine.pending_stamp.is_empty(),
+        "the newcomer completes with nothing pending"
+    );
+    assert!(
+        engine
+            .refresh_queue
+            .get(&me_pid)
+            .is_some_and(|request| request.deferred_rearm == Some(view)),
+        "the newcomer stamps under its own generation"
+    );
+}
+
+/// A generation mismatch restarts at Registry even with the frontier
+/// intact: when the frontier's proof no longer matches the current
+/// view (no release ran — production removals always release, so this
+/// is defense in depth), the sweep re-proves from the first guard
+/// instead of resuming the stale phase, and refreshes the stored
+/// proof. The exact ledger proves the registry walk re-ran.
+#[test]
+fn frontier_generation_mismatch_restarts_at_registry() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    let natives = if engine.views[0].retained_pin_arc().has_pidfd() {
+        1u64
+    } else {
+        4u64
+    };
+    let registry = crate::discovery::loader::MAX_LOADER_CONTEXTS as u64;
+    // Refuse at the first module visit, parking the frontier at Modules.
+    let spent_before = engine.budget.work_units_count();
+    engine
+        .budget
+        .set_work_ceiling_for_test(spent_before + 1 + registry + natives);
+    engine.seed_pending_stamp_startup();
+    engine.stamp_service_pending();
+    let (frontier_view, frontier_gen, frontier_phase) = engine
+        .pending_stamp
+        .frontier
+        .expect("premise: frontier parks");
+    assert_eq!(frontier_view, view);
+    assert_eq!(frontier_phase, super::StampPhase::Modules);
+    // In-place generation change with no release (unreachable in
+    // production: every removal path releases first).
+    let me_pid = std::process::id();
+    let position = engine
+        .views
+        .iter()
+        .position(|candidate| candidate.id() == view)
+        .expect("premise: the view sits retained");
+    engine.views[position] = ProcessView::open(view, me_pid).unwrap();
+    let current = super::StampGeneration::of(&engine.views[position]);
+    assert_ne!(
+        current, frontier_gen,
+        "premise: the current proof differs from the frontier's"
+    );
+    // Mismatch restarts at Registry, not the stale Modules phase: with
+    // credit for a visit plus ten slots, the re-proof spends exactly
+    // that and parks the frontier at Registry under the current proof.
+    // (Resuming Modules would complete instead: one visit plus the
+    // first-module match, a cleared frontier, and a queued mark.)
+    engine.budget.set_work_ceiling_for_test(u64::MAX);
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "the refusal tripped the shared stop"
+    );
+    let spent_before = engine.budget.work_units_count();
+    engine.budget.set_work_ceiling_for_test(spent_before + 11);
+    engine.stamp_service_pending();
+    assert_eq!(
+        engine.budget.work_units_count() - spent_before,
+        11,
+        "a mismatched frontier re-proves from Registry"
+    );
+    assert_eq!(
+        engine.pending_stamp.frontier,
+        Some((view, current, super::StampPhase::Registry)),
+        "the frontier re-parks at Registry under the current proof"
+    );
+    assert_eq!(
+        engine.pending_stamp.outstanding.get(&view),
+        Some(&current),
+        "the stored proof refreshes to the current generation"
+    );
+    assert!(
+        engine.refresh_queue.get(&me_pid).is_none(),
+        "no mark queues before the re-proof completes"
+    );
+    // Fresh allowance completes the re-proof.
+    engine.budget.set_work_ceiling_for_test(u64::MAX);
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "the re-proof refusal tripped the shared stop"
+    );
+    engine.stamp_service_pending();
+    assert!(
+        engine.pending_stamp.is_empty(),
+        "nothing pending after the re-proof"
+    );
+    assert!(
+        engine
+            .refresh_queue
+            .get(&me_pid)
+            .is_some_and(|request| request.deferred_rearm == Some(view)),
+        "the re-proven view stamps under its current generation"
+    );
+    child.close();
+}
+
+/// Run end after a pre-visit refusal discloses the full outstanding
+/// set once: a drained startup names every candidate with no
+/// frontier; the terminal hook files exactly one typed gap naming
+/// the count, returns the row for publication, and clears. Never a
+/// no-context row.
+#[test]
+fn run_end_after_pre_visit_refusal_discloses_full_outstanding_count() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view_a = engine.views[0].id();
+    let me_pid = std::process::id();
+    let view_b = ProcessViewId(4);
+    engine
+        .views
+        .push(ProcessView::open(view_b, me_pid).unwrap());
+    let mut module_b = engine.modules[0].clone();
+    module_b.scanned.view = view_b;
+    engine.modules.push(module_b);
+    engine.next_view_id = 5;
+    // Drained startup: the seed names both candidates, the service
+    // refuses before its first visit, and nothing files or queues.
+    engine.budget.set_work_ceiling_for_test(1);
+    engine.budget.set_work_units_for_test(1);
+    let mut session = ScriptedSession::default();
+    let mut pending = PendingViewRetirements::new();
+    let mut closure = PauseClosure::new(true);
+    engine.attach_initial_exports(&mut session, &mut true, &mut pending, &mut closure);
+    assert_eq!(
+        engine.pending_stamp.outstanding.len(),
+        2,
+        "a pre-visit refusal still records the full outstanding set"
+    );
+    assert!(
+        engine.pending_stamp.outstanding.contains_key(&view_a)
+            && engine.pending_stamp.outstanding.contains_key(&view_b),
+        "both candidates named"
+    );
+    assert_eq!(
+        engine.pending_stamp.frontier, None,
+        "refused before any candidate, there is no mid-candidate frontier"
+    );
+    assert!(
+        engine.counters.object_skips.is_empty(),
+        "deferral files nothing: {:?}",
+        engine.counters.object_skips
+    );
+    // Run end: exactly one typed gap naming the count of two.
+    let row = engine.note_stamp_deferred_at_end();
+    let expected = "the stamp pass still deferred views when the run ended (outstanding: 2); their export and getter attach never ran".to_string();
+    assert_eq!(
+        row.as_ref()
+            .map(|skip| (skip.subject.clone(), skip.reason.clone())),
+        Some((
+            crate::discovery::engine::STAMP_DEFERRED_AT_END_SUBJECT.to_string(),
+            expected.clone()
+        )),
+        "the hook returns the filed row, naming the count"
+    );
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| skip.subject
+            == crate::discovery::engine::STAMP_DEFERRED_AT_END_SUBJECT
+            && skip.reason == expected),
+        "the typed deferred-at-end gap stands: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.reason.contains("no context")),
+        "never a no-context gap for arms that never ran: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine.pending_stamp.is_empty(),
+        "the hook clears the pending state"
+    );
+    assert_eq!(
+        engine.note_stamp_deferred_at_end(),
+        None,
+        "a second call files nothing more"
+    );
+    child.close();
+}
+
+/// A full walk clears an unmatched frontier: with a frontier whose
+/// candidate left outstanding without pruning (defense in depth —
+/// arm, release and examination prune together), the next service
+/// examines nothing for it and drops the stale pointer instead of
+/// carrying it forever.
+#[test]
+fn full_walk_clears_unmatched_frontier() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    let generation = super::StampGeneration::of(&engine.views[0]);
+    engine.pending_stamp.frontier = Some((view, generation, super::StampPhase::Modules));
+    assert!(
+        engine.pending_stamp.outstanding.is_empty(),
+        "premise: the frontier names no outstanding candidate"
+    );
+    let spent_before = engine.budget.work_units_count();
+    let probes_before = crate::process::generation_probe_test::count();
+    engine.stamp_service_pending();
+    assert_eq!(
+        engine.pending_stamp.frontier, None,
+        "a full walk clears the unmatched frontier"
+    );
+    assert_eq!(
+        engine.budget.work_units_count() - spent_before,
+        1,
+        "one charged visit, nothing examined"
+    );
+    assert_eq!(
+        crate::process::generation_probe_test::count() - probes_before,
+        0,
+        "no probe issues for a non-candidate"
+    );
+    child.close();
+}
+
+/// The quiet tick-top payment pays non-outstanding debts: with a debt
+/// owed and nothing else queued, the tick-top payment pays it and the
+/// tick returns before export attach — which the empty skip ledger
+/// proves, since the attempted view's attach would have filed.
+#[test]
+fn quiet_tick_top_payment_pays_non_outstanding_debts() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    engine.startup_arms_attempted.insert(view);
+    engine.getter_pass_owed.insert(view);
+    assert!(
+        engine.pending_stamp.is_empty(),
+        "premise: no stamp work is pending"
+    );
+    refresh_inventory_once(&mut engine);
+    assert!(
+        !engine.getter_pass_owed.contains(&view),
+        "the tick-top payment pays the debt"
+    );
+    assert!(
+        engine.counters.object_skips.is_empty(),
+        "no attach ran on the quiet tick: {:?}",
+        engine.counters.object_skips
+    );
+    child.close();
+}
+
+/// Run end with nothing pending files nothing: the terminal hook
+/// returns no row and the skip ledger stays empty.
+#[test]
+fn run_end_with_nothing_pending_files_nothing() {
+    let (_child, mut engine, _modules) = engine_with_one_accepted_provider();
+    assert!(
+        engine.pending_stamp.is_empty(),
+        "premise: no stamp work is pending"
+    );
+    assert_eq!(
+        engine.note_stamp_deferred_at_end(),
+        None,
+        "an empty pending state files nothing"
+    );
+    assert!(
+        engine.counters.object_skips.is_empty(),
+        "no row stands: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// Run end with a lone frontier still discloses: a frontier whose
+/// candidate left without pruning (defense in depth) files the typed
+/// gap counting the stuck pointer, returns the row, and clears.
+#[test]
+fn run_end_files_with_frontier_only() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    let generation = super::StampGeneration::of(&engine.views[0]);
+    engine.pending_stamp.frontier = Some((view, generation, super::StampPhase::Liveness));
+    assert!(
+        engine.pending_stamp.outstanding.is_empty(),
+        "premise: the frontier stands alone"
+    );
+    let row = engine.note_stamp_deferred_at_end();
+    let expected = "the stamp pass still deferred views when the run ended (outstanding: 1); their export and getter attach never ran".to_string();
+    assert_eq!(
+        row.map(|skip| skip.reason),
+        Some(expected.clone()),
+        "the hook counts the stuck pointer"
+    );
+    assert!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.reason == expected),
+        "the typed gap stands: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine.pending_stamp.is_empty(),
+        "the hook clears the pending state"
+    );
+    child.close();
+}
+
+/// Pending stamp work keeps a frame out of shallow-idle: an engine
+/// that is otherwise fully quiet still takes the full pass while
+/// candidates are outstanding, so the sweep is serviced.
+#[test]
+fn pending_stamp_work_forces_full_frames() {
+    let (_child, mut engine, _modules) = engine_with_one_accepted_provider();
+    engine.scope = crate::attach::Scope::System;
+    assert!(
+        engine.discovery_shallow_idle(),
+        "premise: the quiet engine idles"
+    );
+    let view = engine.views[0].id();
+    let generation = super::StampGeneration::of(&engine.views[0]);
+    engine.pending_stamp.outstanding.insert(view, generation);
+    assert!(
+        !engine.discovery_shallow_idle(),
+        "pending stamp work forces the full pass"
+    );
+    engine.pending_stamp.clear();
+    assert!(
+        engine.discovery_shallow_idle(),
+        "a cleared pending state idles again"
+    );
+}
+
+/// Completion clears the frontier before a later refusal: with the
+/// frontier parked mid-examination, a pass that completes the
+/// candidate and then refuses a later visit leaves no stale pointer
+/// behind — the next pass re-seeds and re-examines from Registry
+/// instead of resuming a dead phase.
+#[test]
+fn completed_frontier_clears_before_later_refusal() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view_v = engine.views[0].id();
+    let pid_v = engine.views[0].pid();
+    let view_w = ProcessViewId(4);
+    engine
+        .views
+        .push(ProcessView::open(view_w, std::process::id()).unwrap());
+    engine.next_view_id = 5;
+    let generation_v = super::StampGeneration::of(&engine.views[0]);
+    let natives_v = if engine.views[0].retained_pin_arc().has_pidfd() {
+        1u64
+    } else {
+        4u64
+    };
+    let registry = crate::discovery::loader::MAX_LOADER_CONTEXTS as u64;
+    // Park the frontier at V's Modules: visit, full registry and live
+    // proof admit, the first module visit refuses.
+    let spent_before = engine.budget.work_units_count();
+    engine
+        .budget
+        .set_work_ceiling_for_test(spent_before + 1 + registry + natives_v);
+    engine.seed_pending_stamp_startup();
+    engine.stamp_service_pending();
+    assert_eq!(
+        engine.pending_stamp.frontier,
+        Some((view_v, generation_v, super::StampPhase::Modules)),
+        "premise: the frontier parks mid-examination"
+    );
+    // V completes, then W's visit refuses: the completion clears the
+    // frontier even though the sweep stops refused.
+    engine.budget.set_work_ceiling_for_test(u64::MAX);
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "the refusal tripped the shared stop"
+    );
+    let match_v = engine
+        .modules
+        .iter()
+        .position(|module| module.scanned.view == view_v && !module.scanned.exports.is_empty())
+        .expect("premise: the fixture view owns exports") as u64
+        + 1;
+    let spent_before = engine.budget.work_units_count();
+    engine
+        .budget
+        .set_work_ceiling_for_test(spent_before + 1 + match_v);
+    engine.stamp_service_pending();
+    assert_eq!(
+        engine.budget.work_units_count() - spent_before,
+        1 + match_v,
+        "V resumes at Modules and completes; W's visit refuses uncharged"
+    );
+    assert_eq!(
+        engine.pending_stamp.frontier, None,
+        "completion clears the frontier before the later refusal"
+    );
+    assert!(
+        !engine.pending_stamp.outstanding.contains_key(&view_v),
+        "the completed view leaves outstanding"
+    );
+    assert!(
+        engine.pending_stamp.outstanding.contains_key(&view_w),
+        "the refused visit keeps W outstanding"
+    );
+    assert!(
+        engine
+            .refresh_queue
+            .get(&pid_v)
+            .is_some_and(|request| request.deferred_rearm == Some(view_v)),
+        "V holds its mark"
+    );
+    child.close();
+}
+
+/// A refused re-drive clears the frontier before a later refusal:
+/// with the frontier parked mid-examination and the queue full, a
+/// pass that re-drives into the full queue and then refuses a later
+/// visit stays outstanding but leaves no stale pointer behind.
+#[test]
+fn redrive_refused_frontier_clears_before_later_refusal() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view_v = engine.views[0].id();
+    let pid_v = engine.views[0].pid();
+    let view_w = ProcessViewId(4);
+    engine
+        .views
+        .push(ProcessView::open(view_w, std::process::id()).unwrap());
+    engine.next_view_id = 5;
+    let generation_v = super::StampGeneration::of(&engine.views[0]);
+    let natives_v = if engine.views[0].retained_pin_arc().has_pidfd() {
+        1u64
+    } else {
+        4u64
+    };
+    let registry = crate::discovery::loader::MAX_LOADER_CONTEXTS as u64;
+    // Park the frontier at V's Modules.
+    let spent_before = engine.budget.work_units_count();
+    engine
+        .budget
+        .set_work_ceiling_for_test(spent_before + 1 + registry + natives_v);
+    engine.seed_pending_stamp_startup();
+    engine.stamp_service_pending();
+    assert_eq!(
+        engine.pending_stamp.frontier,
+        Some((view_v, generation_v, super::StampPhase::Modules)),
+        "premise: the frontier parks mid-examination"
+    );
+    // Fill the queue, then resume: V reaches its tail, the relief
+    // gate refuses the insert, and W's visit refuses after it.
+    for fake in 0..256u32 {
+        assert!(
+            engine.request_refresh(3_000_000 + fake, crate::attach::monotonic_ns()),
+            "filling the queue without relief"
+        );
+    }
+    engine.budget.set_work_ceiling_for_test(u64::MAX);
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "the refusal tripped the shared stop"
+    );
+    let match_v = engine
+        .modules
+        .iter()
+        .position(|module| module.scanned.view == view_v && !module.scanned.exports.is_empty())
+        .expect("premise: the fixture view owns exports") as u64
+        + 1;
+    let spent_before = engine.budget.work_units_count();
+    engine
+        .budget
+        .set_work_ceiling_for_test(spent_before + 1 + match_v);
+    engine.stamp_service_pending();
+    assert_eq!(
+        engine.budget.work_units_count() - spent_before,
+        1 + match_v,
+        "V resumes at Modules and its tail refuses uncharged; W's visit refuses"
+    );
+    assert_eq!(
+        engine.pending_stamp.frontier, None,
+        "the refused re-drive clears the frontier before the later refusal"
+    );
+    assert!(
+        engine.pending_stamp.outstanding.contains_key(&view_v)
+            && engine.pending_stamp.outstanding.contains_key(&view_w),
+        "both views stay outstanding"
+    );
+    assert!(
+        engine.refresh_queue.get(&pid_v).is_none(),
+        "nothing queues into a full queue"
     );
     child.close();
 }

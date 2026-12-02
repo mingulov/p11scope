@@ -20018,7 +20018,7 @@ impl Engine {
     /// request or counting an unperformed retry as another dropped record.
     /// `None` keeps the original arrival clock-unknown.
     fn request_refresh(&mut self, pid: u32, now_ns: Option<u64>) -> bool {
-        let accepted = self.request_refresh_with(pid, now_ns, false, None);
+        let accepted = self.request_refresh_with(pid, now_ns, false, None, None);
         if !accepted {
             // A retained owner's skipped setup/replacement must remain owed
             // when the PID queue cannot accept it. The existing bounded
@@ -20037,9 +20037,25 @@ impl Engine {
     /// Each consumed record renews pending intent while keeping its first
     /// arrival mark. A refusal at a full queue defers only when a later pass
     /// services the member; otherwise it files explicit loss evidence
-    /// (`refused_refresh_retryable`).
+    /// (`refused_refresh_retryable`). Test-only: production intake passes
+    /// the record hook through [`Self::request_refresh_consumed_for_record`].
+    #[cfg(test)]
     fn request_refresh_consumed(&mut self, pid: u32, now_ns: Option<u64>) -> bool {
-        self.request_refresh_with(pid, now_ns, true, None)
+        self.request_refresh_with(pid, now_ns, true, None, None)
+    }
+
+    /// A consumed record's refresh with its kernel hook clock: a later
+    /// pass retries the member only while its generation may still own
+    /// the pid — a recorded exit at or after the hook proves reuse
+    /// (`refused_refresh_retryable`). A zero hook is unknown, never proof.
+    fn request_refresh_consumed_for_record(
+        &mut self,
+        pid: u32,
+        now_ns: Option<u64>,
+        hook_ts_ns: u64,
+    ) -> bool {
+        let hook = (hook_ts_ns != 0).then_some(hook_ts_ns);
+        self.request_refresh_with(pid, now_ns, true, None, hook)
     }
 
     /// The lifecycle matcher already identified this record's retained
@@ -20051,7 +20067,7 @@ impl Engine {
         now_ns: Option<u64>,
         owner: ProcessViewId,
     ) -> bool {
-        self.request_refresh_with(pid, now_ns, true, Some(owner))
+        self.request_refresh_with(pid, now_ns, true, Some(owner), None)
     }
 
     fn request_refresh_with(
@@ -20060,6 +20076,7 @@ impl Engine {
         now_ns: Option<u64>,
         consumed: bool,
         owner: Option<ProcessViewId>,
+        record_hook_ts_ns: Option<u64>,
     ) -> bool {
         let collected_finish = self.collected_finish_actions.is_some();
         match self.refresh_queue.request(
@@ -20093,7 +20110,7 @@ impl Engine {
                 // service pass — is dropped work: count it as v0.7.1 did
                 // (truncation, the newcomer's dropped age, the live-loss
                 // row), never as unfinished (run-path audit R2).
-                if consumed && !self.refused_refresh_retryable(pid) {
+                if consumed && !self.refused_refresh_retryable(pid, record_hook_ts_ns) {
                     self.discovery_truncated = self.discovery_truncated.saturating_add(1);
                     // Diff-first arrivals retain their known dropped age.
                     let seen = self.newcomer_first_seen.get(&pid).copied().flatten();
@@ -20148,10 +20165,46 @@ impl Engine {
     /// the collected finish), and the member must still be reachable — a
     /// retained view (its owed refresh re-requests) or a live pid the pass
     /// cursor re-lists. Fail-closed: anything else is dropped work.
-    fn refused_refresh_retryable(&self, pid: u32) -> bool {
-        self.collected_finish_actions.is_none()
-            && (self.views.iter().any(|view| view.pid() == pid)
-                || self.proc_root.join(pid.to_string()).exists())
+    /// Whether a recorded leader exit proves the generation behind a
+    /// viewless record ended: some ledger exit for `pid` at or after the
+    /// record's hook. Same clock (both BPF ktime) and same pid domain
+    /// (both ring-attributed), so the ordering is sound; a live pid
+    /// beside such an exit is a successor, never the record's owner.
+    fn recorded_exit_at_or_after(&self, pid: u32, hook_ts_ns: u64) -> bool {
+        self.unmatched_leader_exit_events
+            .range((pid, hook_ts_ns)..=(pid, u64::MAX))
+            .next()
+            .is_some()
+    }
+
+    /// Whether a refresh refused at a full queue is retried by a later
+    /// pass without a fresh record: some later service pass must run (not
+    /// the collected finish), and the member must still be reachable —
+    /// a retained view of the SAME generation (its owed refresh
+    /// re-requests; a dead original under a reused pid is dropped work,
+    /// never retried) or a live pid the pass cursor re-lists whose
+    /// record predates no recorded exit (an exit at or after the hook
+    /// proves the record's generation ended, so the live pid is a
+    /// successor). Fail-closed: anything else is dropped work.
+    fn refused_refresh_retryable(&self, pid: u32, record_hook_ts_ns: Option<u64>) -> bool {
+        if self.collected_finish_actions.is_some() {
+            return false;
+        }
+        // A retained view anchors the member's generation: only the
+        // same generation (pin-verified) keeps its owed refresh.
+        if self.views.iter().any(|view| view.pid() == pid) {
+            return self
+                .views
+                .iter()
+                .any(|view| view.pid() == pid && view.still_the_same());
+        }
+        if !self.proc_root.join(pid.to_string()).exists() {
+            return false;
+        }
+        !matches!(
+            record_hook_ts_ns,
+            Some(hook) if self.recorded_exit_at_or_after(pid, hook)
+        )
     }
 
     fn clear_refresh_for_view(&mut self, view: ProcessViewId, pid: u32) {
@@ -24718,7 +24771,11 @@ impl Engine {
         let pid = (record.pid_tgid >> 32) as u32;
         self.note_getter_return(pid);
         let Some(position) = self.views.iter().position(|view| view.pid() == pid) else {
-            self.request_refresh_consumed(pid, crate::attach::monotonic_ns());
+            self.request_refresh_consumed_for_record(
+                pid,
+                crate::attach::monotonic_ns(),
+                record.hook_ts_ns,
+            );
             self.mark_live_loss(
                 "live export discovery",
                 "an export record had no retained process generation",
@@ -25029,7 +25086,11 @@ impl Engine {
         let Some(position) = self.views.iter().position(|view| {
             view.id() == binding_view && view.pid() == pid && view.still_the_same()
         }) else {
-            self.request_refresh_consumed(pid, crate::attach::monotonic_ns());
+            self.request_refresh_consumed_for_record(
+                pid,
+                crate::attach::monotonic_ns(),
+                record.hook_ts_ns,
+            );
             self.mark_live_loss(
                 "live interface selection",
                 "a selection result had no retained process generation when its table was validated",
@@ -29256,7 +29317,11 @@ impl Engine {
         }
         let pid = (record.pid_tgid >> 32) as u32;
         let Some(position) = self.views.iter().position(|view| view.pid() == pid) else {
-            self.request_refresh_consumed(pid, crate::attach::monotonic_ns());
+            self.request_refresh_consumed_for_record(
+                pid,
+                crate::attach::monotonic_ns(),
+                record.hook_ts_ns,
+            );
             // A late record bound to a recorded proven-ended original by
             // pid and hook time counts exit-only; anything else stays a
             // real loss. Never pid alone (reuse).
@@ -35490,7 +35555,11 @@ impl Engine {
         {
             // An exec replaces the image whose data broke the pass.
             self.held_back.remove(&pid);
-            self.request_refresh_consumed(pid, crate::attach::monotonic_ns());
+            self.request_refresh_consumed_for_record(
+                pid,
+                crate::attach::monotonic_ns(),
+                record.hook_ts_ns,
+            );
             None
         } else {
             if matches!(

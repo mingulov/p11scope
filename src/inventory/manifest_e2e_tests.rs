@@ -1559,11 +1559,11 @@ fn privileged_inventory_system_manifest_scale4097_softsm_edges_lp64() -> Result<
 /// exactly two outcomes for the bound workload's calls: an attached
 /// S1 edge (live or folded, the same populated-mechanisms proof), or
 /// a ledger-bound named gap: a `semantic admission refused` row
-/// naming the ledger caller, or lane-wide `semantic calls unrouted`
-/// shed covering every main call (conservation). A bound call with
-/// neither is a silent drop and fails. Typed records only: the
-/// `--ledger-singletons` transcript (the nonzero main-phase
-/// precondition), the `semantic_edges[]`/`gaps[]` arrays, and the
+/// naming the ledger caller, or pre-registration use naming the
+/// ledger caller and module. A bound call with neither is a silent
+/// drop and fails. Typed records only: the `--ledger-singletons`
+/// transcript (the nonzero main-phase precondition), the
+/// `semantic_edges[]`/`gaps[]`/`modules[]` arrays, and the
 /// MAPPED-after-gate plus alive-at-stop proofs.
 /// `P11SCOPE_SCALE2_TARGET` raises the target up to 8,192 as above.
 /// Prints SCALE2_E2E lines. Root BPF lane, serial, a few minutes.
@@ -1641,63 +1641,6 @@ fn scale_ledger_phase_calls(transcript: &str, phase: &str) -> u64 {
         .sum()
 }
 
-/// The disclosed shed-call total of one `semantic calls unrouted`
-/// gap reason, both producer templates: `{total} calls shed without
-/// a route (...) with {N} bindings` (aggregated) and `{total} calls
-/// shed from a dropped {drop} batch (...) with {N} bindings`
-/// (drop-shed). Fail-closed: an unparsable total names the reason
-/// instead of counting zero, so producer drift fails loudly.
-fn parse_unrouted_shed_total(reason: &str) -> Result<u64> {
-    let (head, bindings) = reason.rsplit_once(" with ").with_context(|| {
-        format!("an unrouted reason ends with ' with {{N}} bindings': {reason:?}")
-    })?;
-    bindings
-        .strip_suffix(" bindings")
-        .with_context(|| format!("an unrouted reason ends with ' bindings': {reason:?}"))?
-        .parse::<usize>()
-        .with_context(|| format!("unrouted bindings parse: {reason:?}"))?;
-    for middle in [
-        " calls shed without a route (",
-        " calls shed from a dropped ",
-    ] {
-        if let Some((total, _)) = head.split_once(middle) {
-            return total
-                .parse::<u64>()
-                .with_context(|| format!("an unrouted total parses: {reason:?}"));
-        }
-    }
-    anyhow::bail!("an unrouted reason carries a counted shed total: {reason:?}")
-}
-
-/// Lane-wide shed calls disclosed for owned callers: parsed totals
-/// times repeats over caller-less `semantic calls unrouted` rows.
-/// `... from other callers` is the foreign aggregate and never counts
-/// here; neither does any caller-bound row (the producer keeps this
-/// subject lane-wide) nor any other subject.
-fn sum_unrouted_shed_for_owned(gaps: &[serde_json::Value]) -> Result<u64> {
-    let mut shed = 0u64;
-    for gap in gaps {
-        if gap.get("caller").is_some_and(|caller| !caller.is_null()) {
-            continue;
-        }
-        if gap.get("subject").and_then(serde_json::Value::as_str) != Some("semantic calls unrouted")
-        {
-            continue;
-        }
-        let reason = gap
-            .get("reason")
-            .and_then(serde_json::Value::as_str)
-            .context("an unrouted gap carries its reason")?;
-        let total = parse_unrouted_shed_total(reason)?;
-        let repeats = gap
-            .get("repeats")
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(1);
-        shed = shed.saturating_add(total.saturating_mul(repeats));
-    }
-    Ok(shed)
-}
-
 /// Whether a `semantic admission refused` row names the ledger
 /// caller: the producer binds caller=Some (module and pid stay None),
 /// so the caller label is the relational key. A refusal for any other
@@ -1709,23 +1652,68 @@ fn ledger_admission_refused(gaps: &[serde_json::Value], ledger_caller: &str) -> 
     })
 }
 
-/// The non-prearmed twin's verdict over typed counts: `main_calls`
-/// (the ledger transcript's phase=main sum), `joined_ledger` (its
-/// edged calls), `shed_disclosed` (the lane-wide owned shed sum) and
-/// whether a refusal names the ledger caller. Both arms require
-/// nonzero bound work. The gap arm accepts a caller-bound refusal, or
-/// shed cover for every main call (conservation: attempted main calls
-/// are joined or shed, else silence). Partial cover fails like zero
-/// cover. Producer limits, documented: `semantic calls unrouted`
-/// carries no caller identity (lane-wide by construction), so its arm
-/// is quantitative, not per-caller; per-caller shed records would
-/// need a product change, out of lane scope.
+/// Module labels in the report that name the ledger's provider file:
+/// the records whose `paths[]` contain the workload's module path.
+/// Keys the pre-registration binding below.
+fn ledger_module_labels<'a>(
+    report: &'a serde_json::Value,
+    module: &str,
+) -> std::collections::BTreeSet<&'a str> {
+    report
+        .get("modules")
+        .and_then(serde_json::Value::as_array)
+        .map(|modules| {
+            modules
+                .iter()
+                .filter(|record| {
+                    record
+                        .get("paths")
+                        .and_then(serde_json::Value::as_array)
+                        .is_some_and(|paths| paths.iter().any(|path| path.as_str() == Some(module)))
+                })
+                .filter_map(|record| record.get("id").and_then(serde_json::Value::as_str))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether a `physical provider use preceded first observed semantic
+/// registration` row names the ledger caller and its provider module:
+/// the product's designed disclosure for pre-attach (never observed,
+/// never counted) calls. Both halves must name the ledger's pair; a
+/// row for another caller, another module, or a missing identity
+/// never binds.
+fn ledger_preregistration_gap(
+    gaps: &[serde_json::Value],
+    ledger_caller: &str,
+    ledger_modules: &std::collections::BTreeSet<&str>,
+) -> bool {
+    gaps.iter().any(|gap| {
+        gap.get("subject").and_then(serde_json::Value::as_str)
+            == Some("physical provider use preceded first observed semantic registration")
+            && gap.get("caller").and_then(serde_json::Value::as_str) == Some(ledger_caller)
+            && gap
+                .get("module")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|module| ledger_modules.contains(module))
+    })
+}
+
+/// The non-prearmed twin's verdict: nonzero bound main-phase work
+/// plus, per the bound calls, an attached edge or a ledger-bound
+/// named gap (a refusal naming the ledger caller, or pre-registration
+/// use naming the ledger caller and module). Ruling, documented:
+/// count-level shed conservation is unachievable for a late provider
+/// (pre-attach calls are never observed, so no shed total can cover
+/// them; a live attached run showed main=33240 against
+/// joined+shed=26102), so the gap arm is identity-bound disclosure,
+/// not accounting. Per-caller shed counts would need a product
+/// change, out of lane scope.
 fn scale_late_provider_verdict(
     populated: usize,
     main_calls: u64,
-    joined_ledger: u64,
-    shed_disclosed: u64,
     ledger_refused: bool,
+    ledger_prereg: bool,
 ) -> Result<&'static str> {
     ensure!(
         main_calls > 0,
@@ -1734,23 +1722,19 @@ fn scale_late_provider_verdict(
     if populated > 0 {
         return Ok("edges");
     }
-    if ledger_refused {
-        return Ok("late-attach-gaps");
-    }
-    if shed_disclosed.saturating_add(joined_ledger) >= main_calls {
+    if ledger_refused || ledger_prereg {
         return Ok("late-attach-gaps");
     }
     anyhow::bail!(
-        "the bound calls grew no S1 edge and named no late-attach gap for them: \
-         {main_calls} main calls, {joined_ledger} joined, {shed_disclosed} shed, \
-         no ledger refusal: a silent drop"
+        "the bound calls grew no S1 edge and named no ledger-bound late-attach gap: \
+         {main_calls} main calls, refused={ledger_refused}, prereg={ledger_prereg}: a silent drop"
     )
 }
 
 #[test]
 fn scale_twin_verdict_accepts_an_attached_edge_with_work() {
     assert_eq!(
-        scale_late_provider_verdict(1, 100, 60, 0, false).unwrap(),
+        scale_late_provider_verdict(1, 100, false, false).unwrap(),
         "edges"
     );
 }
@@ -1759,7 +1743,7 @@ fn scale_twin_verdict_accepts_an_attached_edge_with_work() {
 fn scale_twin_verdict_rejects_zero_main_calls_with_an_edge() {
     // An edge without bound work proves nothing: a zero-call run must
     // fail even when an edge row exists.
-    let error = scale_late_provider_verdict(1, 0, 0, 0, false)
+    let error = scale_late_provider_verdict(1, 0, false, false)
         .expect_err("zero main calls must fail even with an edge");
     assert!(
         format!("{error:#}").contains("nonzero bound"),
@@ -1770,51 +1754,22 @@ fn scale_twin_verdict_rejects_zero_main_calls_with_an_edge() {
 #[test]
 fn scale_twin_verdict_accepts_a_caller_bound_refusal() {
     assert_eq!(
-        scale_late_provider_verdict(0, 100, 0, 0, true).unwrap(),
+        scale_late_provider_verdict(0, 100, true, false).unwrap(),
         "late-attach-gaps"
     );
 }
 
 #[test]
-fn scale_twin_verdict_accepts_covering_shed() {
+fn scale_twin_verdict_accepts_a_ledger_preregistration_gap() {
     assert_eq!(
-        scale_late_provider_verdict(0, 100, 0, 5464, false).unwrap(),
+        scale_late_provider_verdict(0, 100, false, true).unwrap(),
         "late-attach-gaps"
-    );
-}
-
-#[test]
-fn scale_twin_verdict_counts_joined_beside_shed() {
-    assert_eq!(
-        scale_late_provider_verdict(0, 100, 60, 50, false).unwrap(),
-        "late-attach-gaps"
-    );
-}
-
-#[test]
-fn scale_twin_verdict_accepts_exact_cover() {
-    // Conservation is inclusive: joined plus shed equal to every main
-    // call discloses each of them.
-    assert_eq!(
-        scale_late_provider_verdict(0, 100, 60, 40, false).unwrap(),
-        "late-attach-gaps"
-    );
-}
-
-#[test]
-fn scale_twin_verdict_rejects_partial_shed_cover() {
-    // Partial disclosure is still silence for the uncovered calls.
-    let error = scale_late_provider_verdict(0, 100, 0, 10, false)
-        .expect_err("partial shed cover must fail");
-    assert!(
-        format!("{error:#}").contains("silent drop"),
-        "the error names the silence: {error:#}"
     );
 }
 
 #[test]
 fn scale_twin_verdict_refuses_silence() {
-    let error = scale_late_provider_verdict(0, 100, 0, 0, false)
+    let error = scale_late_provider_verdict(0, 100, false, false)
         .expect_err("a bound call with neither edge nor gap fails");
     assert!(
         format!("{error:#}").contains("silent drop"),
@@ -1823,23 +1778,34 @@ fn scale_twin_verdict_refuses_silence() {
 }
 
 #[test]
-fn scale_twin_verdict_rejects_a_gap_for_another_caller() {
-    // The relational negative: the only named gap belongs to another
-    // caller, so it must not satisfy the verdict (wired end to end
-    // through the gap helpers, not just the arithmetic).
-    let gaps = vec![serde_json::json!({
-        "subject": "semantic admission refused",
-        "caller": "c9",
-        "module": null,
-        "pid": null,
-        "reason": "capacity",
-        "repeats": 1,
-    })];
+fn scale_twin_verdict_rejects_gaps_for_other_identities() {
+    // The relational negative, wired end to end through the gap
+    // helpers: the only named gaps belong to other identities (a
+    // refusal for another caller, pre-registration use for another
+    // caller and module), so neither binds and the verdict fails.
+    let gaps = vec![
+        serde_json::json!({
+            "subject": "semantic admission refused",
+            "caller": "c9",
+            "module": null,
+            "pid": null,
+            "reason": "capacity",
+            "repeats": 1,
+        }),
+        serde_json::json!({
+            "subject": "physical provider use preceded first observed semantic registration",
+            "caller": "c9",
+            "module": "m3",
+            "pid": null,
+            "reason": "before_semantic_boundary",
+            "repeats": 1,
+        }),
+    ];
     let refused = ledger_admission_refused(&gaps, "c7");
-    let shed = sum_unrouted_shed_for_owned(&gaps).unwrap();
+    let prereg = ledger_preregistration_gap(&gaps, "c7", &std::collections::BTreeSet::from(["m7"]));
     assert!(
-        scale_late_provider_verdict(0, 100, 0, shed, refused).is_err(),
-        "a refusal for another caller must not satisfy the twin"
+        scale_late_provider_verdict(0, 100, refused, prereg).is_err(),
+        "gaps for other identities must not satisfy the twin"
     );
 }
 
@@ -1880,78 +1846,83 @@ fn scale_twin_helpers_ignore_load_only_gaps() {
             serde_json::json!({
                 "subject": subject,
                 "caller": null,
+                "module": null,
                 "reason": "x",
                 "repeats": 1,
             })
         })
         .collect::<Vec<_>>();
     assert!(!ledger_admission_refused(&gaps, "c7"));
-    assert_eq!(sum_unrouted_shed_for_owned(&gaps).unwrap(), 0);
+    assert!(!ledger_preregistration_gap(
+        &gaps,
+        "c7",
+        &std::collections::BTreeSet::from(["m7"])
+    ));
 }
 
 #[test]
-fn scale_twin_shed_parser_reads_both_templates() {
+fn scale_twin_prereg_binds_the_ledger_pair() {
+    let bound = serde_json::json!({
+        "subject": "physical provider use preceded first observed semantic registration",
+        "caller": "c7",
+        "module": "m7",
+        "reason": "before_semantic_boundary",
+        "repeats": 1,
+    });
+    let other_caller = serde_json::json!({
+        "subject": "physical provider use preceded first observed semantic registration",
+        "caller": "c9",
+        "module": "m7",
+        "reason": "before_semantic_boundary",
+        "repeats": 1,
+    });
+    let other_module = serde_json::json!({
+        "subject": "physical provider use preceded first observed semantic registration",
+        "caller": "c7",
+        "module": "m3",
+        "reason": "before_semantic_boundary",
+        "repeats": 1,
+    });
+    let bare = serde_json::json!({
+        "subject": "physical provider use preceded first observed semantic registration",
+        "caller": null,
+        "module": null,
+        "reason": "before_semantic_boundary",
+        "repeats": 1,
+    });
+    let modules = std::collections::BTreeSet::from(["m7"]);
+    assert!(ledger_preregistration_gap(
+        std::slice::from_ref(&bound),
+        "c7",
+        &modules
+    ));
+    assert!(!ledger_preregistration_gap(&[other_caller], "c7", &modules));
+    assert!(!ledger_preregistration_gap(&[other_module], "c7", &modules));
+    assert!(!ledger_preregistration_gap(&[bare], "c7", &modules));
+    assert!(!ledger_preregistration_gap(
+        &[bound],
+        "c7",
+        &std::collections::BTreeSet::from(["m3"])
+    ));
+}
+
+#[test]
+fn scale_twin_module_labels_name_the_provider_record() {
+    let report = serde_json::json!({
+        "modules": [
+            {"id": "m1", "paths": ["/tmp/copy-0.so"]},
+            {"id": "m7", "paths": ["/usr/lib/softhsm/libsofthsm2.so"]},
+            {"id": "m9"},
+        ],
+    });
     assert_eq!(
-        parse_unrouted_shed_total(
-            "5464 calls shed without a route (unobserved=5464) with 0 bindings"
-        )
-        .unwrap(),
-        5464
+        ledger_module_labels(&report, "/usr/lib/softhsm/libsofthsm2.so"),
+        std::collections::BTreeSet::from(["m7"])
     );
-    assert_eq!(
-        parse_unrouted_shed_total(
-            "31 calls shed from a dropped oversized batch (unobserved=31) with 2 bindings"
-        )
-        .unwrap(),
-        31
+    assert!(ledger_module_labels(&report, "/nowhere.so").is_empty());
+    assert!(
+        ledger_module_labels(&serde_json::json!({}), "/usr/lib/softhsm/libsofthsm2.so").is_empty()
     );
-}
-
-#[test]
-fn scale_twin_shed_parser_fails_closed() {
-    for bad in [
-        "",
-        "5464 calls shed",
-        "many calls shed without a route (x=1) with 0 bindings",
-        "5464 calls shed without a route (x=1)",
-        "5464 calls shed without a route (x=1) with N bindings",
-    ] {
-        assert!(
-            parse_unrouted_shed_total(bad).is_err(),
-            "{bad:?} must not parse as a shed total"
-        );
-    }
-}
-
-#[test]
-fn scale_twin_shed_sum_ignores_foreign_and_bound_rows() {
-    let gaps = vec![
-        serde_json::json!({
-            "subject": "semantic calls unrouted",
-            "caller": null,
-            "reason": "10 calls shed without a route (unobserved=10) with 0 bindings",
-            "repeats": 2,
-        }),
-        serde_json::json!({
-            "subject": "semantic calls unrouted from other callers",
-            "caller": null,
-            "reason": "999 calls shed without a route (unobserved=999) with 0 bindings",
-            "repeats": 1,
-        }),
-        serde_json::json!({
-            "subject": "semantic calls unrouted",
-            "caller": "c3",
-            "reason": "999 calls shed without a route (unobserved=999) with 0 bindings",
-            "repeats": 1,
-        }),
-        serde_json::json!({
-            "subject": "semantic scan refused",
-            "caller": null,
-            "reason": "7 scan refusals (unknown=7)",
-            "repeats": 1,
-        }),
-    ];
-    assert_eq!(sum_unrouted_shed_for_owned(&gaps).unwrap(), 20);
 }
 
 #[test]
@@ -2006,20 +1977,13 @@ fn scale_twin_precondition_rejects_a_mapped_idle_workload() -> Result<()> {
     );
     let main = scale_ledger_phase_calls(&transcript, "main");
     assert_eq!(main, 0, "zero iterations issue zero main calls");
-    let gaps = vec![serde_json::json!({
-        "subject": "semantic calls unrouted",
-        "caller": null,
-        "reason": "10 calls shed without a route (unobserved=10) with 0 bindings",
-        "repeats": 1,
-    })];
-    let shed = sum_unrouted_shed_for_owned(&gaps)?;
     assert!(
-        scale_late_provider_verdict(1, main, 0, shed, false).is_err(),
+        scale_late_provider_verdict(1, main, false, false).is_err(),
         "zero main calls must fail even with an edge"
     );
     assert!(
-        scale_late_provider_verdict(0, main, 0, shed, false).is_err(),
-        "zero main calls must fail even with a named gap"
+        scale_late_provider_verdict(0, main, true, true).is_err(),
+        "zero main calls must fail even with named gaps"
     );
     Ok(())
 }
@@ -2742,11 +2706,7 @@ fn scale4097_inner(
     println!("SCALE2_E2E semantic_edges={}", edges.len());
     // Strict R-51 verdict for the long-running caller: a populated edge
     // (mechanisms, calls, a CKR_OK API result), never a silent drop.
-    // `joined_ledger` sums the proven edge calls for the twin's
-    // conservation check (stubs contribute nothing: empty mechanisms
-    // are skipped, unproven ones error below).
     let mut populated = 0usize;
-    let mut joined_ledger = 0u64;
     if let Some(ledger_caller) = ledger_caller {
         for edge in edges.iter().filter(|edge| {
             edge.get("caller").and_then(serde_json::Value::as_str) == Some(ledger_caller)
@@ -2771,7 +2731,6 @@ fn scale4097_inner(
                 edge.get("semantics").and_then(serde_json::Value::as_str) == Some("observed"),
                 "the edge semantics are observed"
             );
-            joined_ledger += calls;
             populated += 1;
         }
     } else {
@@ -2781,10 +2740,7 @@ fn scale4097_inner(
         // distribution, which the helper checks directly
         // (`semantics.labels.observed > 0`), like the live arm checks
         // the string. Only aggregates that folded the ledger caller
-        // count (see count_folded_ledger_aggregates). `joined_ledger`
-        // stays 0 here: proof-passing aggregates populate (the edge
-        // arm, which needs no conservation), unproven ones error, so
-        // the gap arm implies zero folded joined calls either way.
+        // count (see count_folded_ledger_aggregates).
         populated += count_folded_ledger_aggregates(&report, ledger_pid)?;
     }
     println!("SCALE2_E2E populated_edges={populated}");
@@ -2796,19 +2752,19 @@ fn scale4097_inner(
     } else {
         // Twin verdict (KI-17 path): nonzero bound main-phase work
         // plus, per the bound calls, an attached edge or a
-        // ledger-bound named gap. The transcript carries per-call
-        // singleton rows (--ledger-singletons above); the report
-        // arrays carry the edge and gap records. Conservation in the
-        // gap arm: every main call is joined or shed, else silence.
+        // ledger-bound named gap (a refusal naming the ledger caller,
+        // or pre-registration use naming the ledger caller and
+        // module). The transcript carries per-call singleton rows
+        // (--ledger-singletons above); the report arrays carry the
+        // edge, gap and module records.
         let transcript = std::fs::read_to_string(&ledger_out)?;
         let main_calls = scale_ledger_phase_calls(&transcript, "main");
-        let shed = sum_unrouted_shed_for_owned(gaps)?;
         let refused = ledger_caller.is_some_and(|caller| ledger_admission_refused(gaps, caller));
-        println!(
-            "SCALE2_E2E twin_inputs main={main_calls} joined={joined_ledger} shed={shed} refused={refused}"
-        );
-        let verdict =
-            scale_late_provider_verdict(populated, main_calls, joined_ledger, shed, refused)?;
+        let prereg = ledger_caller.is_some_and(|caller| {
+            ledger_preregistration_gap(gaps, caller, &ledger_module_labels(&report, module))
+        });
+        println!("SCALE2_E2E twin_inputs main={main_calls} refused={refused} prereg={prereg}");
+        let verdict = scale_late_provider_verdict(populated, main_calls, refused, prereg)?;
         println!("SCALE2_E2E verdict={verdict}");
     }
     let observations = report

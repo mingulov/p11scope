@@ -517,12 +517,16 @@ versioned separately and are opaque, exact dispatch keys.
   different sources. Labels and mechanisms always come from the same
   sources now; no bound is raised and overflow keeps its typed
   counters.
-- A process admitted while the capture is still arming, or on a pass
-  that closed additions, now retries its provider attach on the next
-  pass instead of filing a permanent no-context gap beside exact
-  counts: every skipped loader arm stamps the deferred re-arm it owes,
-  charged against the unchanged pass budget and scoped to live
-  export-bearing views. Startup races no longer leave a stale PARTIAL
+- A loader arm skipped while the capture is still arming, or on a pass
+  that closed additions, now stamps the deferred re-arm it owes so the
+  provider attach retries on the next pass, instead of filing a
+  permanent no-context gap beside exact counts. Each stamp is charged
+  against the unchanged pass budget and goes only to live views whose
+  scanned exports the attach would hook; views that owe no re-arm keep
+  their fail-closed filing. Attempt marks are scoped to the view
+  generation, so a newcomer admitted under a recycled view id cannot
+  inherit the retired generation's mark and lose the gap its own
+  skipped arm is owed. Startup races no longer leave a stale PARTIAL
   skip.
 - Pass markers and periodic totals in the event stream now carry the
   settled losses still awaiting disclosure (`pending_aggregates`),
@@ -569,7 +573,7 @@ Known issues in 0.7.2 (details in [Known limitations in 0.7.2](docs/known-limita
 - [KI-35](docs/known-limitations.md#ki-35): Firefox without a PKCS#11 module can read PARTIAL under `run`.
 - [KI-36](docs/known-limitations.md#ki-36): a stop can drop the last inventory calls without counting them.
 - [KI-37](docs/known-limitations.md#ki-37): `inventory diff` marks every user of a module changed when one caller folds.
-- [KI-38](docs/known-limitations.md#ki-38): a `--system` run can end PARTIAL when processes exit before discovery finishes.
+- [KI-39](docs/known-limitations.md#ki-39): an `inventory --system` run can end PARTIAL when processes exit before discovery finishes.
 
 Other limits retained from earlier releases include:
 

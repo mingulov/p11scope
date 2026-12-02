@@ -11706,7 +11706,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "066b04f6a folded instance labels",
     },
-    // CHANGELOG.md:519-525 [bullet]
+    // CHANGELOG.md:519-529 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u47",
         class: "A",
@@ -11717,11 +11717,11 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 47,
         parts: &[
-            "- A process admitted while the capture is still arming, or on a pass that closed additions, now retries its provider attach on the next pass instead of filing a permanent no-context gap beside exact counts: every skipped loader arm stamps the deferred re-arm it owes, charged against the unchanged pass budget and scoped to live export-bearing views. Startup races no longer leave a stale PARTIAL skip.",
+            "- A loader arm skipped while the capture is still arming, or on a pass that closed additions, now stamps the deferred re-arm it owes so the provider attach retries on the next pass, instead of filing a permanent no-context gap beside exact counts. Each stamp is charged against the unchanged pass budget and goes only to live views whose scanned exports the attach would hook; views that owe no re-arm keep their fail-closed filing. Attempt marks are scoped to the view generation, so a newcomer admitted under a recycled view id cannot inherit the retired generation's mark and lose the gap its own skipped arm is owed. Startup races no longer leave a stale PARTIAL skip.",
         ],
         evidence: "27d344ce1 skipped-arm retry",
     },
-    // CHANGELOG.md:526-530 [bullet]
+    // CHANGELOG.md:530-534 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u48",
         class: "A",
@@ -12439,7 +12439,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 KI index",
     },
-    // CHANGELOG.md:571-571 [bullet]
+    // CHANGELOG.md:575-575 [bullet]
     KeyopsUnitRow {
         id: "cl-index#u45",
         class: "K",
@@ -12450,7 +12450,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 37,
         parts: &[
-            "- [KI-38](docs/known-limitations.md#ki-38): a `--system` run can end PARTIAL when processes exit before discovery finishes.",
+            "- [KI-39](docs/known-limitations.md#ki-39): an `inventory --system` run can end PARTIAL when processes exit before discovery finishes.",
         ],
         evidence: "0.7.2 KI index",
     },
@@ -12967,7 +12967,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 22,
         parts: &[
-            "- The kernel probes keep entry and return paired across mode changes, count each refused call once, and return a replaced probe to full detail.",
+            "- The kernel probes keep entry and return paired across mode changes, count each refused call once per probe firing, and return a replaced probe to full detail.",
         ],
         evidence: "3a8c31f60/aedc60410/0345c55c6 probe pairing and counts",
     },
@@ -12984,7 +12984,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 23,
         parts: &[
-            "- The install packages ship license and size metadata from the manifests, and removing the RPM takes its doc tree with it.",
+            "- The install packages ship corrected license and installed-size metadata, and removing the RPM takes its doc tree with it.",
         ],
         evidence: "98124daeb/70bbf877c/b08761059 package metadata",
     },
@@ -13018,7 +13018,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 25,
         parts: &[
-            "- A provider reached through a private mount now matches its own identity, so its learned rows attach instead of staying unattached.",
+            "- A provider reached through a private clone or bind mount of a tmpfs the observer can see now matches its own identity, so its learned rows attach instead of staying unattached.",
         ],
         evidence: "cb503e26e private-mount identity",
     },
@@ -13624,7 +13624,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 36,
         parts: &[
-            "- [KI-38](../known-limitations.md#ki-38): a `--system` run can end PARTIAL when processes exit before discovery finishes.",
+            "- [KI-39](../known-limitations.md#ki-39): an `inventory --system` run can end PARTIAL when processes exit before discovery finishes.",
         ],
         evidence: "release-notes KI index",
     },
@@ -13978,7 +13978,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "<!-- p11scope-known-issues-v1 {\"schema\":\"p11scope/known-issues/v1\",\"issues\":[{\"id\":\"KI-01\",\"test\":true},{\"id\":\"KI-02\",\"test\":true},{\"id\":\"KI-03\",\"test\":true},{\"id\":\"KI-04\",\"test\":true},{\"id\":\"KI-05\",\"test\":false},{\"id\":\"KI-06\",\"test\":true},{\"id\":\"KI-07\",\"test\":false},{\"id\":\"KI-08\",\"test\":true},{\"id\":\"KI-09\",\"test\":false},{\"id\":\"KI-11\",\"test\":false},{\"id\":\"KI-12\",\"test\":false},{\"id\":\"KI-13\",\"test\":false},{\"id\":\"KI-14\",\"test\":false},{\"id\":\"KI-15\",\"test\":false},{\"id\":\"KI-16\",\"test\":false},{\"id\":\"KI-17\",\"test\":false},{\"id\":\"KI-18\",\"test\":false},{\"id\":\"KI-19\",\"test\":false},{\"id\":\"KI-20\",\"test\":false},{\"id\":\"KI-21\",\"test\":false},{\"id\":\"KI-22\",\"test\":false},{\"id\":\"KI-23\",\"test\":false},{\"id\":\"KI-24\",\"test\":false},{\"id\":\"KI-25\",\"test\":true},{\"id\":\"KI-26\",\"test\":false},{\"id\":\"KI-27\",\"test\":false},{\"id\":\"KI-28\",\"test\":true},{\"id\":\"KI-30\",\"test\":false},{\"id\":\"KI-31\",\"test\":false},{\"id\":\"KI-32\",\"test\":false},{\"id\":\"KI-33\",\"test\":false},{\"id\":\"KI-34\",\"test\":false},{\"id\":\"KI-35\",\"test\":false},{\"id\":\"KI-36\",\"test\":false},{\"id\":\"KI-37\",\"test\":false,{\"id\":\"KI-38\",\"test\":false}]} -->",
+            "<!-- p11scope-known-issues-v1 {\"schema\":\"p11scope/known-issues/v1\",\"issues\":[{\"id\":\"KI-01\",\"test\":true},{\"id\":\"KI-02\",\"test\":true},{\"id\":\"KI-03\",\"test\":true},{\"id\":\"KI-04\",\"test\":true},{\"id\":\"KI-05\",\"test\":false},{\"id\":\"KI-06\",\"test\":true},{\"id\":\"KI-07\",\"test\":false},{\"id\":\"KI-08\",\"test\":true},{\"id\":\"KI-09\",\"test\":false},{\"id\":\"KI-11\",\"test\":false},{\"id\":\"KI-12\",\"test\":false},{\"id\":\"KI-13\",\"test\":false},{\"id\":\"KI-14\",\"test\":false},{\"id\":\"KI-15\",\"test\":false},{\"id\":\"KI-16\",\"test\":false},{\"id\":\"KI-17\",\"test\":false},{\"id\":\"KI-18\",\"test\":false},{\"id\":\"KI-19\",\"test\":false},{\"id\":\"KI-20\",\"test\":false},{\"id\":\"KI-21\",\"test\":false},{\"id\":\"KI-22\",\"test\":false},{\"id\":\"KI-23\",\"test\":false},{\"id\":\"KI-24\",\"test\":false},{\"id\":\"KI-25\",\"test\":true},{\"id\":\"KI-26\",\"test\":false},{\"id\":\"KI-27\",\"test\":false},{\"id\":\"KI-28\",\"test\":true},{\"id\":\"KI-30\",\"test\":false},{\"id\":\"KI-31\",\"test\":false},{\"id\":\"KI-32\",\"test\":false},{\"id\":\"KI-33\",\"test\":false},{\"id\":\"KI-34\",\"test\":false},{\"id\":\"KI-35\",\"test\":false},{\"id\":\"KI-36\",\"test\":false},{\"id\":\"KI-37\",\"test\":false,{\"id\":\"KI-39\",\"test\":false}]} -->",
         ],
         evidence: "KI registry block",
     },
@@ -14250,7 +14250,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-37\"></a>",
-        end: Some("<a id=\"ki-38\"></a>"),
+        end: Some("<a id=\"ki-39\"></a>"),
         shape_is_table: false,
         index: 0,
         parts: &["<a id=\"ki-37\"></a>"],
@@ -14263,7 +14263,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-37\"></a>",
-        end: Some("<a id=\"ki-38\"></a>"),
+        end: Some("<a id=\"ki-39\"></a>"),
         shape_is_table: false,
         index: 1,
         parts: &[
@@ -14278,7 +14278,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-37\"></a>",
-        end: Some("<a id=\"ki-38\"></a>"),
+        end: Some("<a id=\"ki-39\"></a>"),
         shape_is_table: false,
         index: 2,
         parts: &[
@@ -14293,7 +14293,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-37\"></a>",
-        end: Some("<a id=\"ki-38\"></a>"),
+        end: Some("<a id=\"ki-39\"></a>"),
         shape_is_table: false,
         index: 3,
         parts: &["Since: new with the departed-caller fold in v0.7.2. Planned fix: 0.8.0."],
@@ -14301,59 +14301,59 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
     },
     // docs/known-limitations.md:445-445 [anchor]
     KeyopsUnitRow {
-        id: "kl-ki38#u00",
+        id: "kl-ki39#u00",
         class: "K",
         file: "docs/known-limitations.md",
         after: None,
-        start: "<a id=\"ki-38\"></a>",
+        start: "<a id=\"ki-39\"></a>",
         end: Some("## Known limitations in 0.7.0"),
         shape_is_table: false,
         index: 0,
-        parts: &["<a id=\"ki-38\"></a>"],
-        evidence: "KI-38 early-exit PARTIAL",
+        parts: &["<a id=\"ki-39\"></a>"],
+        evidence: "KI-39 early-exit PARTIAL",
     },
     // docs/known-limitations.md:446-446 [head]
     KeyopsUnitRow {
-        id: "kl-ki38#u01",
+        id: "kl-ki39#u01",
         class: "K",
         file: "docs/known-limitations.md",
         after: None,
-        start: "<a id=\"ki-38\"></a>",
+        start: "<a id=\"ki-39\"></a>",
         end: Some("## Known limitations in 0.7.0"),
         shape_is_table: false,
         index: 1,
         parts: &[
-            "### KI-38: A `--system` run can end PARTIAL when processes exit before discovery finishes",
+            "### KI-39: An `inventory --system` run can end PARTIAL when processes exit before discovery finishes",
         ],
-        evidence: "KI-38 early-exit PARTIAL",
+        evidence: "KI-39 early-exit PARTIAL",
     },
     // docs/known-limitations.md:448-448 [para]
     KeyopsUnitRow {
-        id: "kl-ki38#u02",
+        id: "kl-ki39#u02",
         class: "K",
         file: "docs/known-limitations.md",
         after: None,
-        start: "<a id=\"ki-38\"></a>",
+        start: "<a id=\"ki-39\"></a>",
         end: Some("## Known limitations in 0.7.0"),
         shape_is_table: false,
         index: 2,
         parts: &[
             "A short `inventory --system` capture can read PARTIAL when processes exit before the observer's first examination reaches them: the observer files named short-lived-process gaps for the missed processes and the capture continues. Counts for examined processes stay exact. Narrow the scope with `--pid` when a clean verdict matters.",
         ],
-        evidence: "KI-38 early-exit PARTIAL",
+        evidence: "KI-39 early-exit PARTIAL",
     },
     // docs/known-limitations.md:450-450 [para]
     KeyopsUnitRow {
-        id: "kl-ki38#u03",
+        id: "kl-ki39#u03",
         class: "K",
         file: "docs/known-limitations.md",
         after: None,
-        start: "<a id=\"ki-38\"></a>",
+        start: "<a id=\"ki-39\"></a>",
         end: Some("## Known limitations in 0.7.0"),
         shape_is_table: false,
         index: 3,
         parts: &["Since: v0.7.1 behaves the same. Planned fix: 0.8.0."],
-        evidence: "KI-38 early-exit PARTIAL",
+        evidence: "KI-39 early-exit PARTIAL",
     },
     // docs/known-limitations.md:327-327 [anchor]
     KeyopsUnitRow {

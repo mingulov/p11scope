@@ -2562,7 +2562,7 @@
   },
   {
    "id": "CL-F-evmarkers",
-   "site": "CHANGELOG.md:527",
+   "site": "CHANGELOG.md:531",
    "claim": "event markers carry pending aggregates",
    "commits": [
     {
@@ -3274,13 +3274,13 @@
    "measurement": "new with the departed-caller fold"
   },
   {
-   "id": "KI-38",
+   "id": "KI-39",
    "site": "docs/known-limitations.md:446",
    "claim": "short system run PARTIAL on early exits",
    "commits": [],
    "measurement": "HIST: churn PARTIAL since 0.7.0",
-   "guard": "kl-ki38#u02",
-   "unit": "KI-38",
+   "guard": "kl-ki39#u02",
+   "unit": "KI-39",
    "limits": [
     {
      "symbol": "short-lived processes never scanned",

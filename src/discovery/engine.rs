@@ -32390,6 +32390,27 @@ impl Engine {
         self.admits_generations() && !self.view_owns_provider(view_id)
     }
 
+    /// Stamps the typed deferred re-arm for `view_id` on its queued
+    /// refresh entry: export and manifest-getter attach retry (once,
+    /// next pass) on exactly this fact, never on mere queue presence.
+    /// If the queue refused the request there is no entry to stamp, so
+    /// no retry is owed; a view that already left resolves no pid and
+    /// stamps nothing. The single stamping site for every deferral.
+    fn stamp_deferred_rearm(&mut self, view_id: ProcessViewId) {
+        let Some(pid) = self
+            .views
+            .iter()
+            .find(|candidate| candidate.id() == view_id)
+            .map(ProcessView::pid)
+        else {
+            return;
+        };
+        self.request_refresh(pid, crate::attach::monotonic_ns());
+        if let Some(request) = self.refresh_queue.get_mut(&pid) {
+            request.deferred_rearm = Some(view_id);
+        }
+    }
+
     fn arm_loader_or_partial(
         &mut self,
         position: usize,
@@ -32503,16 +32524,8 @@ impl Engine {
                 // this is per-view scheduling, not frame exhaustion,
                 // and the tick's U-07 sweep notes none either.
                 // (`generation_valid` held, so `position` still names
-                // this view.) Stamp the typed deferred re-arm on the
-                // queued entry: export and manifest-getter attach retry
-                // (once, next pass) on exactly this fact, never on mere
-                // queue presence. If the queue refused the request there
-                // is no entry to stamp, so no retry is owed.
-                let pid = self.views[position].pid();
-                self.request_refresh(pid, crate::attach::monotonic_ns());
-                if let Some(request) = self.refresh_queue.get_mut(&pid) {
-                    request.deferred_rearm = Some(view_id);
-                }
+                // this view.)
+                self.stamp_deferred_rearm(view_id);
                 Ok(changed)
             }
             LoaderArmOutcome::Changed(changed) => Ok(changed),
@@ -32523,6 +32536,16 @@ impl Engine {
             }
             LoaderArmOutcome::Invariant(error) => Err(error),
             LoaderArmOutcome::GenerationLost { changed, failure } => {
+                // A deferral that also lost the generation owes the same
+                // re-arm: binding was never attempted, so the next pass
+                // rescans and arms it. No stamp for a loss the exit
+                // already accounts: a dead view with no live context can
+                // never produce a future loader hit.
+                if matches!(failure, Some(LoaderArmFailure::Deferred { .. }))
+                    && !lost_to_expected_exit
+                {
+                    self.stamp_deferred_rearm(view_id);
+                }
                 self.queue_stale_views(&[view_id].into_iter().collect(), pending_views);
                 self.mark_generation_change(
                     view_id,

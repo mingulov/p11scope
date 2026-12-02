@@ -469,21 +469,21 @@ and never proves an app identity. See the app identity rows of
   coverage distribution with its instant bounds), `mapping` the
   state/evidence distributions with interruptions, instant bounds and
   the bounded distinct-reason set (`reasons_overflow` past 32),
-  `semantics.labels` the per-label counts, `mechanisms` one row per
-  folded mechanism id in the edge-row shape (calls/errors summed,
-  operation categories unioned, recency maxed, function/return
-  provenance unioned under the live per-edge bounds with `truncated`
-  ORed; `null` while no folded row held one), `mechanisms_overflow`
-  the rows past the 256-per-module / 4096 run-wide bounds (their
-  calls and errors still folded), `operations` the edge keys summed
-  with the settlement accounted (`settled_machines/pending/detached/
-  open` end here; `settled_active` keeps the machines'
-  category/state distribution under a 64-row bound with its
-  overflow; `null` while no folded row held claims),
-  `instances` the folded load lifetimes (state distribution,
-  `settled_live` rows torn down at the fold, reason distribution,
-  instant bounds, API-return sums, lossy rows and loss reasons),
-  and `identities` the folded callers' named rows
+  `semantics.labels` the per-label counts over folded edge rows and
+  folded instance semantic rows, `mechanisms` one row per folded
+  mechanism id in the edge-row shape (calls/errors summed, operation
+  categories unioned, recency maxed, function/return provenance
+  unioned under the live per-edge bounds with `truncated` ORed;
+  `null` while no folded row held one), `mechanisms_overflow` the
+  rows past the 256-per-module / 4096 run-wide bounds (their calls
+  and errors still folded), `operations` the edge keys summed with
+  the settlement accounted (`settled_machines/pending/detached/ open`
+  end here; `settled_active` keeps the machines' category/state
+  distribution under a 64-row bound with its overflow; `null` while
+  no folded row held claims), `instances` the folded load lifetimes
+  (state distribution, `settled_live` rows torn down at the fold,
+  reason distribution, instant bounds, API-return sums, lossy rows
+  and loss reasons), and `identities` the folded callers' named rows
   (`caller`/`pid`/`start_time`/`incarnation`/`exe`/`authority`/
   `lifecycle`/`lifecycle_reason`/instants/`exec_observed`/
   `metadata_status`) up to the 4096-per-module / 16384 run-wide

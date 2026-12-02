@@ -272,12 +272,12 @@ versioned separately and are opaque, exact dispatch keys.
   exited 128+signal); a further stop still exits 128+signal.
 - Metrics captures now disclose short-lived-process loss instead of
   reading silently complete: `metrics --system` and `metrics --cgroup`
-  read `PARTIAL` with the `pid_descendant_gaps` cause when any
-  short-lived process is missed, and file the one
-  `metrics short-lived scope` gap row when any gap went
-  never-observed (all-admitted captures file no row: every mapper was
-  scanned). Profile, trace and owned-run captures never file it (they
-  learn with their own rows).
+  read `PARTIAL` with the `pid_descendant_gaps` cause when any short-lived
+  process is missed, and file the one `metrics short-lived scope` gap
+  row when any gap went never-observed (all-admitted captures file no
+  row: every admitted process was scanned at admission; its pre-admission
+  life stays unobserved (PARTIAL)). Profile, trace and owned-run captures
+  never file it (they learn with their own rows).
 
 ### Fixed
 

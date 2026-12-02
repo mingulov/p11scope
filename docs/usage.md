@@ -938,15 +938,15 @@ learning being unavailable (no fanotify privilege) is a named gap,
 never a failed capture. Set `P11SCOPE_DISABLE_FILE_LEARNING=1` to turn
 learning off (also a named gap); see
 [Environment (`P11SCOPE_*`)](#environment-p11scope_).
-File learning does not run under `--mode metrics`: without an
-explicit `--prearm-module`, a metrics capture never attaches
-providers mapped only by short-lived processes that exit before any
-scan examines them. A metrics capture that loses
-short-lived processes reads `PARTIAL`, never silently complete,
-with the `pid_descendant_gaps` cause, plus the
-`metrics short-lived scope` gap row when any gap went
-never-observed (all-admitted captures file no row: every mapper
-was scanned). For short-lived providers under `--system`,
+File learning does not run under `--mode metrics`: without an explicit
+`--prearm-module`, a metrics capture never attaches providers mapped
+only by short-lived processes that exit before any scan examines them.
+A metrics capture that loses short-lived processes reads `PARTIAL`,
+never silently complete, with the `pid_descendant_gaps` cause, plus
+the `metrics short-lived scope` gap row when any gap went
+never-observed (all-admitted captures file no row: every admitted
+process was scanned at admission; its pre-admission life stays
+unobserved (PARTIAL)). For short-lived providers under `--system`,
 capture in profile mode instead, or pass `--prearm-module PATH` for
 each provider file so metrics watches it from before it loads.
 Any admission after the initial sweep, and any unmatched leader exit, keeps

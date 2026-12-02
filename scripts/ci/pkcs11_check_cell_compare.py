@@ -212,6 +212,25 @@ def row_rv_totals(functions):
     return totals
 
 
+def overcount_check(oracle, capture, alias_totals):
+    """[((fn, rv_hex), upper, got)] where capture exceeds its alias total.
+
+    capture fans each row's rv_counts under every alias name, so a
+    per-name (fn, rv) cell can honestly reach, but never exceed, the
+    row alias total for that name (the summed `calls` of the rows
+    carrying it): every rv bucket is part of its row's calls. A cell
+    above its alias total double-counts returns. Only oracle pairs
+    are bounded (unobserved names contribute nothing on either side).
+    """
+    over = []
+    for key in sorted(oracle):
+        got = capture.get(key, 0)
+        upper = alias_totals.get(key[0], 0)
+        if got > upper:
+            over.append((key, upper, got))
+    return over
+
+
 def subset_check(oracle, capture, rv_totals):
     """(mismatches, call_recall, pair_recall, oracle_calls).
 
@@ -221,6 +240,9 @@ def subset_check(oracle, capture, rv_totals):
     from row_rv_totals) bounds the claim both ways: covered calls cap
     at the true total per rv, and any rv whose oracle demand exceeds
     its row total is a budget mismatch.
+
+    One-sided by itself (got >= want passes): callers also run
+    overcount_check for the upper bound.
     """
     oracle_calls = sum(oracle.values())
     if oracle_calls == 0:
@@ -247,6 +269,132 @@ def subset_check(oracle, capture, rv_totals):
     call_recall = covered / oracle_calls
     pair_recall = satisfied / len(oracle) if oracle else 0.0
     return mismatches, call_recall, pair_recall, oracle_calls
+
+
+# Expected terminal verdict per (mode, leg): (completeness,
+# verdict_detail, {gap class: sorted causes}, skipped rows). Smoke is
+# pinned from the bccb71bba (run 46940050181) and 85a4fb307 (run
+# 46895171391) pkcs11-check-smoke artifacts, whose legs read identical
+# shapes at both commits; full from the 64658b4cc pkcs11-check-full
+# artifact (single sample). Both legs read PARTIAL/concrete_gap with
+# full recall: the discovery-unavailable skips predate the v0.7.2
+# window, so they are pinned, not excused. Smoke pins the skipped
+# multiset (stable across both samples); full pins the skipped pair
+# set (repeat counts look timing-driven on one sample).
+EXPECTED_TERMINAL = {
+    ("smoke", "b"): (
+        "PARTIAL", "concrete_gap",
+        {"observation": ["loader_discovery", "pid_descendant_gaps",
+                         "skipped"],
+         "attribution": ["semantic_unverified_slots"],
+         "semantics": []},
+        [("discovery subject", "discovery unavailable"),
+         ("discovery subject", "discovery unavailable")],
+    ),
+    ("smoke", "c"): (
+        "PARTIAL", "concrete_gap",
+        {"observation": ["loader_discovery", "pid_descendant_gaps",
+                         "skipped"],
+         "attribution": ["discovery_uncorroborated"],
+         "semantics": []},
+        [("discovery subject", "discovery unavailable"),
+         ("discovery subject", "discovery unavailable")],
+    ),
+    ("full", "b"): (
+        "PARTIAL", "concrete_gap",
+        {"observation": ["discovery_truncated", "in_flight_at_end",
+                         "loader_discovery", "pause_partial",
+                         "pid_descendant_gaps", "skipped",
+                         "unprotected_live_windows"],
+         "attribution": ["semantic_unverified_slots"],
+         "semantics": []},
+        [("discovery subject", "discovery unavailable"),
+         ("discovery subject", "prearm object unavailable"),
+         ("learned provider file",
+          "a provider file was learned after its first use; "
+          "its earlier calls were not observed")],
+    ),
+    ("full", "c"): (
+        "PARTIAL", "concrete_gap",
+        {"observation": ["in_flight_at_end", "loader_discovery",
+                         "pause_partial", "pid_descendant_gaps",
+                         "skipped"],
+         "attribution": ["discovery_uncorroborated"],
+         "semantics": ["auth_state_ambiguities",
+                       "semantic_capture_failures",
+                       "state_reconciliations"]},
+        [("discovery subject", "discovery unavailable"),
+         ("discovery subject", "prearm object unavailable"),
+         ("learned provider file",
+          "a provider file was learned after its first use; "
+          "its earlier calls were not observed")],
+    ),
+}
+# Modes whose skipped pin is a set of pairs (multiplicity unchecked).
+SKIPPED_SET_MODES = frozenset({"full"})
+
+
+def terminal_verdict_check(observed, mode, leg):
+    """(ok, detail): the leg reads its pinned terminal verdict exactly.
+
+    completeness, verdict_detail and the per-class cause sets compare
+    by exact equality; skipped rows compare as a multiset in smoke
+    and as a pair set in full (see EXPECTED_TERMINAL). Malformed
+    evidence refuses. A drift in either direction (a new loss row or
+    a silently healed PARTIAL) fails naming the field.
+    """
+    expected = EXPECTED_TERMINAL[(mode, leg)]
+    want_complete, want_detail, want_causes, want_skipped = expected
+    evidence = observed.get("evidence")
+    if not isinstance(evidence, dict):
+        return False, "evidence is not an object"
+    got_complete = evidence.get("completeness")
+    if got_complete != want_complete:
+        return False, (
+            f"completeness: want {want_complete!r}, "
+            f"got {got_complete!r}")
+    got_detail = evidence.get("verdict_detail")
+    if got_detail != want_detail:
+        return False, (
+            f"verdict_detail: want {want_detail!r}, "
+            f"got {got_detail!r}")
+    classes = evidence.get("gap_classes")
+    if not isinstance(classes, dict):
+        return False, "gap_classes is not an object"
+    for name in ("observation", "attribution", "semantics"):
+        entry = classes.get(name)
+        if not isinstance(entry, dict) or not isinstance(
+                entry.get("causes"), list):
+            return False, f"gap_classes.{name}.causes is not an array"
+        got = sorted(entry["causes"])
+        want = sorted(want_causes[name])
+        if got != want:
+            return False, (
+                f"gap_classes.{name}.causes: want {want}, got {got}")
+    skipped = evidence.get("skipped")
+    if not isinstance(skipped, list):
+        return False, "skipped is not an array"
+    pairs = []
+    for row in skipped:
+        if not isinstance(row, dict):
+            return False, "skipped row is not an object"
+        name = row.get("name")
+        reason = row.get("reason")
+        if not isinstance(name, str) or not isinstance(reason, str):
+            return False, "skipped row lacks string name/reason"
+        pairs.append((name, reason))
+    if mode in SKIPPED_SET_MODES:
+        if set(pairs) != set(want_skipped):
+            return False, (
+                f"skipped pairs: want {sorted(set(want_skipped))}, "
+                f"got {sorted(set(pairs))}")
+    elif sorted(pairs) != sorted(want_skipped):
+        return False, (
+            f"skipped rows: want {sorted(want_skipped)}, "
+            f"got {sorted(pairs)}")
+    return True, (
+        f"terminal {got_complete}/{got_detail} with pinned causes "
+        f"and {len(pairs)} skipped rows")
 
 
 def slot_exhaustion_evidence(observed):
@@ -323,8 +471,10 @@ def main(argv):
         print(f"identical-results: {'PASS' if identical_ok else 'FAIL'} {identical_detail}")
 
         # Observer clean: exits match base, observed.json valid v3.
-        capture_c, _, observed_c = capture_counts(args.observed_c)
-        capture_b, _, observed_b = capture_counts(args.observed_b)
+        capture_c, by_name_c, observed_c = capture_counts(
+            args.observed_c)
+        capture_b, by_name_b, observed_b = capture_counts(
+            args.observed_b)
         schema_b = observed_b.get("schema", "")
         schema_c = observed_c.get("schema", "")
         schema_ok = schema_b == "p11scope/observed-profile/v3" and schema_c == schema_b
@@ -344,29 +494,46 @@ def main(argv):
         )
         print(f"observer-clean: {'PASS' if observer_ok else 'FAIL'} {observer_detail}")
 
-        # Leg (c) oracle subset.
+        # Leg (c) oracle subset, both directions, plus the pinned
+        # terminal verdict.
         oracle_c, traced_c, excluded_c = oracle_counts(args.report_c)
         mismatches_c, recall_c, pair_c, total_c = subset_check(
             oracle_c, capture_c, row_rv_totals(observed_c.get("functions")))
+        over_c = overcount_check(oracle_c, capture_c, by_name_c)
+        verdict_c, verdict_detail_c = terminal_verdict_check(
+            observed_c, args.mode, "c")
         if mismatches_c is None:
             manifest_ok = False
             manifest_detail = "oracle logged 0 calls (vacuous)"
         else:
-            manifest_ok = not mismatches_c
+            manifest_ok = (not mismatches_c and not over_c
+                           and verdict_c)
             manifest_detail = (
                 f"oracle {total_c} calls in {len(oracle_c)} (fn,rv) pairs "
                 f"({traced_c} tests, {excluded_c} misattributed excluded); "
                 f"call_recall={recall_c:.4f} pair_recall={pair_c:.4f}; "
-                f"mismatches={len(mismatches_c)}"
+                f"mismatches={len(mismatches_c)} "
+                f"overcount={len(over_c)} verdict={verdict_c}"
             )
             for (fn, rv), want, got in mismatches_c[:5]:
                 manifest_detail += f"; {fn} {rv}: want {want} got {got}"
+            for (fn, rv), upper, got in over_c[:5]:
+                manifest_detail += (
+                    f"; {fn} {rv}: alias total {upper} "
+                    f"< captured {got}")
+            if not verdict_c:
+                manifest_detail += f"; terminal: {verdict_detail_c}"
         print(f"manifest-exact: {'PASS' if manifest_ok else 'FAIL'} {manifest_detail}")
 
-        # Leg (b) default coverage vs floor.
+        # Leg (b) default coverage vs floor, plus the upper bound
+        # and the pinned terminal verdict on the passing path. The
+        # named blind arms keep their own shape (no verdict pin).
         oracle_b, traced_b, excluded_b = oracle_counts(args.report_b)
         mismatches_b, recall_b, pair_b, total_b = subset_check(
             oracle_b, capture_b, row_rv_totals(observed_b.get("functions")))
+        over_b = overcount_check(oracle_b, capture_b, by_name_b)
+        verdict_b, verdict_detail_b = terminal_verdict_check(
+            observed_b, args.mode, "b")
         if mismatches_b is None:
             coverage_ok = False
             coverage_expected = False
@@ -378,11 +545,19 @@ def main(argv):
                 f"default call_recall={recall_b:.4f} pair_recall={pair_b:.4f} "
                 f"oracle={total_b} calls ({traced_b} tests, {excluded_b} excluded) "
                 f"floor={args.floor:.2f} slot_exhaustion={exhausted} "
-                f"zero_probe={zero_probe}"
+                f"zero_probe={zero_probe} overcount={len(over_b)} "
+                f"verdict={verdict_b}"
             )
             if recall_b >= args.floor:
-                coverage_ok = True
+                coverage_ok = (not over_b and verdict_b)
                 coverage_expected = False
+                for (fn, rv), upper, got in over_b[:5]:
+                    coverage_detail += (
+                        f"; {fn} {rv}: alias total {upper} "
+                        f"< captured {got}")
+                if not verdict_b:
+                    coverage_detail += (
+                        f"; terminal: {verdict_detail_b}")
             elif recall_b < 0.05 and (exhausted or zero_probe):
                 coverage_ok = False
                 coverage_expected = True

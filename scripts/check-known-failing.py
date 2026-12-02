@@ -26,11 +26,14 @@ invocation stream (no undeclared workflow cells; row-to-declaration
 unification is deferred to 0.7.3), and exact `cell: known-failing`
 ignored-test entries. The eleven pre-existing inverted declarations are a
 closed legacy baseline until their 0.7.3 migration. Host-limited rows for
-hosts without a CI judge (fedora, fedora-sm1) and privileged-lib rows
-(the summary job does not count XFAIL yet) are refused. The
+hosts without a CI judge (fedora, fedora-sm1) are refused, except for
+`host-matrix` rows where the host run itself is the judge; privileged-lib
+rows (the summary job does not count XFAIL yet) are refused. The
 `python-suite-strict-browser` runner is the strict browser-cells CI
 stream: a row naming it is judged only there, never in the plain
-scripts stream where its live cells skip.
+scripts stream where its live cells skip. The `host-matrix` runner is the
+manual basic-matrix host gate: its cells live in the workspace controller,
+so executable discovery is skipped and `cell` must equal `test`.
 
 With `--results`, the checker judges schema
 `p11scope/known-failing-results/v1`:
@@ -82,7 +85,7 @@ ISSUE_MARKER = "<!-- p11scope-known-issues-v1"
 TARGETS = {"0.7.3", "0.8.0"}
 MODES = {"always", "intermittent"}
 HOSTS = {"fedora", "fedora-sm1", "vng", "github"}
-BASE_RUNNERS = {"privileged-lib", "python-suite", "python-suite-strict-browser"}
+BASE_RUNNERS = {"privileged-lib", "python-suite", "python-suite-strict-browser", "host-matrix"}
 #: Runners produced by scripts/run-python-suites.py typed streams. The
 #: strict-browser stream is the P11SCOPE_BROWSER_STRICT=1 browser-cells
 #: CI job (live prerequisites required, skips are failures); the plain
@@ -273,8 +276,8 @@ def validate_row(raw, index):
         problems.append(f"{label}: test must be a nonempty exact test or cell id")
     if not typed_string(raw["cell"]):
         problems.append(f"{label}: cell must be a stable typed cell token")
-    if isinstance(raw["runner"], str) and raw["runner"].startswith("cell:") and raw["cell"] != raw["test"]:
-        problems.append(f"{label}: cell must equal the cell id in test for cell runners")
+    if isinstance(raw["runner"], str) and (raw["runner"].startswith("cell:") or raw["runner"] == "host-matrix") and raw["cell"] != raw["test"]:
+        problems.append(f"{label}: cell must equal the cell id in test for cell and host-matrix runners")
     issues = raw["issues"]
     if (not isinstance(issues, list) or not issues
             or any(not isinstance(issue, str) or not ISSUE_RE.fullmatch(issue) for issue in issues)
@@ -315,7 +318,7 @@ def validate_row(raw, index):
             problems.append(f"{label}: hosts must be a unique nonempty subset of {', '.join(sorted(HOSTS))}")
     if "hosts" in raw and isinstance(raw["hosts"], list):
         limited = [host for host in raw["hosts"] if host in ("fedora", "fedora-sm1")]
-        if limited:
+        if limited and raw.get("runner") != "host-matrix":
             problems.append(f"{label}: hosts {', '.join(limited)} have no CI judge: host-limited rows are refused until one exists")
         if raw.get("runner") in PYTHON_SUITE_RUNNERS and "github" not in raw["hosts"]:
             problems.append(f"{label}: {raw['runner']} rows without github have no CI judge: "
@@ -1027,7 +1030,7 @@ def validate_static(root, list_path, discover_executables=True):
         except (OSError, ValueError):
             problems.append(f"{row['path']}: path escapes the repository root")
             continue
-        if discover_executables and not test_exists(root, row):
+        if discover_executables and row["runner"] != "host-matrix" and not test_exists(root, row):
             problems.append(f"{row['path']}: executable discovery did not find exact test id: {row['test']}")
         if not python_suite_registered(root, row):
             problems.append(f"{row['path']}: suite invocation is not registered in scripts/run-python-suites.py")

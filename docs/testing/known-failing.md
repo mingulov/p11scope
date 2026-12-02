@@ -28,11 +28,12 @@ Required fields: `path`, `test`, `cell`, `issues`, `target`, `runner`,
   marker line (`Status: draft (not released)`), the row is refused.
   Draft-marked notes are not a release.
 - `runner`: `privileged-lib`, `python-suite`,
-  `python-suite-strict-browser`, or `cell:<script>`. The strict-browser
-  runner is the strict browser-cells CI stream, selected by
+  `python-suite-strict-browser`, `host-matrix`, or `cell:<script>`. The
+  strict-browser runner is the strict browser-cells CI stream, selected by
   `P11SCOPE_KNOWN_FAILING_RUNNER`; rows naming it are judged only
-  there. There is no `host-matrix` runner: the schema as implemented
-  is accepted (controller ruling, fix4 brief N8).
+  there. The `host-matrix` runner is the manual basic-matrix host gate
+  (workspace controller cells on `fedora`/`fedora-sm1`); its rows are
+  judged by host evidence runs, not by CI.
 - `signature`: nonempty nested record of typed values only (snake-case
   field names, enum-like leaves, never log text), with a mandatory
   `branch` naming the typed failure branch. A bare producer state or
@@ -42,12 +43,12 @@ Required fields: `path`, `test`, `cell`, `issues`, `target`, `runner`,
   plain human text. `last_green_sha`: newest passing commit, 40-hex.
 - `hosts`: optional unique nonempty subset of `github`, `vng`,
   `fedora`, `fedora-sm1`. Rows naming `fedora` or `fedora-sm1` are
-  refused: no CI job judges those hosts, so rule 4 (a stale row
-  fails) is unenforceable there. They stay KI prose until a host
+  refused, except for `host-matrix` rows where the host run itself is
+  the judge. Other host-limited failures stay KI prose until a host
   judge exists.
 - `mode`: `always` (must fail; a pass is a stale row) or `intermittent`
   (may pass; a failure must match `signature` exactly, type-sensitive).
-- Every row has a CI judge. A `python-suite` or
+- Every row has a judge. A `python-suite` or
   `python-suite-strict-browser` row needs `github` in `hosts`, or no
   `hosts` (suite streams are judged only with host `github`; the
   browser-cells job judges the strict-browser stream). A `cell:` row
@@ -55,6 +56,9 @@ Required fields: `path`, `test`, `cell`, `issues`, `target`, `runner`,
   `--known-failing-runner` and a compatible host (`"$kf_host"` matches
   any host). A `cell:` row's `path` equals its runner script, except
   `.rs` rows whose typed path comes from `tests/ignored-tests.json`.
+  A `host-matrix` row names its basic-matrix cell id in both `test`
+  and `cell`, skips executable discovery (its driver lives in the
+  workspace controller), and is judged by its host evidence run.
   The static check proves a typed stream exists for the runner and
   host; cell selection itself is enforced at judgment, where a row
   whose cell the stream never selects fails as a listed row with no

@@ -19,6 +19,123 @@
       "reason": "a stopped browser child exits before its stopping file is proven, so member-stop intake files a first-use skip row (mid-flight or learned-first-use) that trips the structural check while zero rows and zero probes hold",
       "last_green_sha": "7d96600cc1ca053164679e06be0eb69597794e97",
       "evidence": "spark-v072-hosts-fedora-browser-races.report.md"
+    },
+    {
+      "path": "docs/qualification/release-matrix.md",
+      "test": "cell1-proxy",
+      "cell": "cell1-proxy",
+      "issues": [
+        "KI-01",
+        "KI-28"
+      ],
+      "target": "0.8.0",
+      "runner": "host-matrix",
+      "signature": {
+        "cell": "cell1-proxy",
+        "branch": "missing_observed"
+      },
+      "lane": "task/v080-run-proxy-outer",
+      "mode": "always",
+      "reason": "proxy leg shows zero observed calls (MISSING-OBSERVED) on fedora, 12/12 ops, same on v0.7.1 and tip",
+      "last_green_sha": "00147d894953a3a366516bbb24f827037d60b430",
+      "hosts": [
+        "fedora"
+      ],
+      "since": "v0.7.1",
+      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md"
+    },
+    {
+      "path": "docs/qualification/release-matrix.md",
+      "test": "cell2",
+      "cell": "cell2",
+      "issues": [
+        "KI-02",
+        "KI-03"
+      ],
+      "target": "0.8.0",
+      "runner": "host-matrix",
+      "signature": {
+        "cell": "cell2",
+        "branch": "mismatch"
+      },
+      "lane": "task/v080-run-proxy-outer",
+      "mode": "always",
+      "reason": "OpenSC without reader mismatches (rc=1, spy 4/backend 5, inflight 1) on fedora, 3/3, same on v0.7.1 and tip",
+      "last_green_sha": "00147d894953a3a366516bbb24f827037d60b430",
+      "hosts": [
+        "fedora"
+      ],
+      "since": "v0.7.1",
+      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md"
+    },
+    {
+      "path": "docs/qualification/release-matrix.md",
+      "test": "cell5-firefox",
+      "cell": "cell5-firefox",
+      "issues": [
+        "KI-04"
+      ],
+      "target": "0.8.0",
+      "runner": "host-matrix",
+      "signature": {
+        "cell": "cell5-firefox",
+        "branch": "mismatch"
+      },
+      "lane": "task/v080-firefox-cc-sign",
+      "mode": "always",
+      "reason": "firefox client-cert sign mismatches (bundled 6/8/6 plus seeding) on fedora, 6/6, same class on v0.7.1 and tip",
+      "last_green_sha": "00147d894953a3a366516bbb24f827037d60b430",
+      "hosts": [
+        "fedora"
+      ],
+      "since": "v0.7.1",
+      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md"
+    },
+    {
+      "path": "docs/qualification/release-matrix.md",
+      "test": "cell6-softcall",
+      "cell": "cell6-softcall",
+      "issues": [
+        "KI-06"
+      ],
+      "target": "0.8.0",
+      "runner": "host-matrix",
+      "signature": {
+        "cell": "cell6-softcall",
+        "branch": "b6_mild"
+      },
+      "lane": "task/v080-inventory-trickle-loss",
+      "mode": "always",
+      "reason": "softcall anchor undercounts (85-90 of 91) with complete coverage on fedora, 6/6, same mild loss on v0.7.1 and tip",
+      "last_green_sha": "00147d894953a3a366516bbb24f827037d60b430",
+      "hosts": [
+        "fedora"
+      ],
+      "since": "v0.7.1",
+      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md"
+    },
+    {
+      "path": "docs/qualification/release-matrix.md",
+      "test": "cell6-browsers",
+      "cell": "cell6-browsers",
+      "issues": [
+        "KI-08"
+      ],
+      "target": "0.8.0",
+      "runner": "host-matrix",
+      "signature": {
+        "cell": "cell6-browsers",
+        "branch": "b8_race"
+      },
+      "lane": "task/v080-system-browser-children",
+      "mode": "always",
+      "reason": "system browsers race (firefox live/departed draw, chromium missed) on fedora, 6/6 FAIL, same race on v0.7.1 and tip",
+      "last_green_sha": "00147d894953a3a366516bbb24f827037d60b430",
+      "hosts": [
+        "fedora"
+      ],
+      "since": "v0.7.1",
+      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md"
     }
   ]
 }

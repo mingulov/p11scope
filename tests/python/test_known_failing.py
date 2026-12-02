@@ -274,15 +274,60 @@ class StaticValidationTests(unittest.TestCase):
         self.assertIn("suite invocation is not registered", result.stderr)
 
     def test_wrong_vocabulary_runner_is_refused(self):
-        for runner in ("bogus-runner", "host-matrix"):
-            with self.subTest(runner=runner):
-                f = fixture(self)
-                f.registry()
-                f.python_suite()
-                f.rows([row(runner=runner)])
-                result = f.run_checker()
-                self.assertNotEqual(result.returncode, 0, result.stderr)
-                self.assertIn("runner is not in the closed runner vocabulary", result.stderr)
+        f = fixture(self)
+        f.registry()
+        f.python_suite()
+        f.rows([row(runner="bogus-runner")])
+        result = f.run_checker()
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("runner is not in the closed runner vocabulary", result.stderr)
+
+    def test_host_matrix_row_with_fedora_passes(self):
+        f = fixture(self)
+        f.registry()
+        doc = f.root / "docs/qualification/release-matrix.md"
+        doc.parent.mkdir(parents=True, exist_ok=True)
+        doc.write_text("# Release matrix evidence\n", encoding="utf-8")
+        f.rows([row(path="docs/qualification/release-matrix.md", test="cell1-proxy",
+                    cell="cell1-proxy", runner="host-matrix",
+                    signature={"cell": "cell1-proxy", "branch": "missing_observed"},
+                    hosts=["fedora"])])
+        result = f.run_checker()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_host_matrix_cell_must_equal_test(self):
+        f = fixture(self)
+        f.registry()
+        doc = f.root / "docs/qualification/release-matrix.md"
+        doc.parent.mkdir(parents=True, exist_ok=True)
+        doc.write_text("# Release matrix evidence\n", encoding="utf-8")
+        f.rows([row(path="docs/qualification/release-matrix.md", test="cell1-proxy",
+                    cell="OTHER", runner="host-matrix",
+                    signature={"cell": "OTHER", "branch": "missing_observed"},
+                    hosts=["fedora"])])
+        result = f.run_checker()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cell must equal the cell id in test for cell and host-matrix runners", result.stderr)
+
+    def test_host_matrix_results_judgment_matches_signature(self):
+        f = fixture(self)
+        f.registry()
+        doc = f.root / "docs/qualification/release-matrix.md"
+        doc.parent.mkdir(parents=True, exist_ok=True)
+        doc.write_text("# Release matrix evidence\n", encoding="utf-8")
+        f.rows([row(path="docs/qualification/release-matrix.md", test="cell1-proxy",
+                    cell="cell1-proxy", runner="host-matrix",
+                    signature={"cell": "cell1-proxy", "branch": "missing_observed"},
+                    hosts=["fedora"])])
+        result = f.run_checker()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        entries = [{"path": "docs/qualification/release-matrix.md", "test": "cell1-proxy",
+                    "state": "failed",
+                    "signature": {"cell": "cell1-proxy", "branch": "missing_observed"}}]
+        results_path = f.results_file(result_doc(entries, runner="host-matrix", host="fedora"))
+        result = f.run_checker("--results", str(results_path))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("1 expected failures", result.stdout)
 
     def test_python_suite_judge_host_pins_ci_typed_host(self):
         # The checker hardcodes github as the only python-suite judge host;
@@ -5392,9 +5437,9 @@ class MutationSweepTests(unittest.TestCase):
             "workflow-runner": ('if invocation["runner"] is None or not valid_runner(invocation["runner"]):', 'if False:'),
             "duplicate-result": ('            if key in results:\n                problems.append', '            if False:\n                problems.append'),
             "signature-branch-required": ('if isinstance(raw["signature"], dict) and "branch" not in raw["signature"]:', 'if False:'),
-            "host-limited-refused": ("if limited:\n            problems.append", "if False:\n            problems.append"),
+            "host-limited-refused": ("if limited and raw.get(\"runner\") != \"host-matrix\":\n            problems.append", "if False:\n            problems.append"),
             "release-needs-registry": ('if (root / "docs/releases/v0.7.2.md").is_file() and not registry_present:', 'if False:'),
-            "cell-equality-runner": ('if isinstance(raw["runner"], str) and raw["runner"].startswith("cell:") and raw["cell"] != raw["test"]:', 'if False:'),
+            "cell-equality-runner": ('if isinstance(raw["runner"], str) and (raw["runner"].startswith("cell:") or raw["runner"] == "host-matrix") and raw["cell"] != raw["test"]:', 'if False:'),
             "cell-equality-signature": ('if isinstance(raw["signature"], dict) and "cell" in raw["signature"] and raw["signature"]["cell"] != raw["cell"]:', 'if False:'),
             "privileged-lib-refused": ('if raw["runner"] == "privileged-lib":', 'if False:'),
             "runner-vocabulary": ('if not valid_runner(raw["runner"]):', 'if False:'),

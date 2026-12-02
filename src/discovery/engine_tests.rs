@@ -102592,6 +102592,324 @@ fn deferred_rearm_mark_cleared_on_view_release() {
     assert!(request.deferred_rearm.is_none(), "release clears the mark");
 }
 
+/// Whether the permanent no-context export gap is filed.
+fn export_no_context_gap_filed(engine: &Engine) -> bool {
+    engine.counters.object_skips.iter().any(|skip| {
+        skip.subject == "live export hook"
+            && skip.reason == "a refreshed provider had no unique attached loader context"
+    })
+}
+
+/// Proxy-lane twin: a deferred loader arm stamps the typed re-arm mark
+/// and export attach retries with no gap; a claimless retag between
+/// the deferral and the re-arm moves the pin revision but leaves the
+/// mark, so the retry still fires; the landed re-arm then attaches
+/// with no mark and no gap.
+#[test]
+fn proxy_deferred_rearm_survives_a_claimless_retag_without_a_gap() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    let pid = engine.views[0].pid();
+    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    assert!(engine.loader_registry.ids_for_view(view).is_empty());
+    // The loader arm defers: the typed mark stamps, nothing binds.
+    engine.inject_loader_pin_skip_for_test = Some(Skipped {
+        subject: crate::discovery::identity::PIN_WAIT_SUBJECT.into(),
+        reason: format!(
+            "opening object within retained target root: {}",
+            crate::discovery::identity::PIN_BUDGET_STOP_DETAIL
+        ),
+    });
+    engine
+        .arm_loader_or_partial(
+            0,
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    assert!(
+        engine
+            .refresh_queue
+            .get(&pid)
+            .is_some_and(|request| request.deferred_rearm == Some(view)),
+        "a deferred arm stamps the typed mark"
+    );
+    assert!(
+        engine.loader_registry.ids_for_view(view).is_empty(),
+        "a deferred arm binds no context"
+    );
+    // Export attach retries with no gap.
+    let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
+    assert_eq!(outcome, (false, false, true, false));
+    assert!(
+        !export_no_context_gap_filed(&engine),
+        "the retry files no gap"
+    );
+    // A claimless retag moves the revision but leaves the mark alone.
+    let revision_before = engine.pinned.revision();
+    engine.pinned.drop_view_claims(view);
+    assert_eq!(
+        engine.pinned.revision(),
+        revision_before + 1,
+        "the claimless retag bumps the revision exactly once"
+    );
+    assert!(
+        engine
+            .refresh_queue
+            .get(&pid)
+            .is_some_and(|request| request.deferred_rearm == Some(view)),
+        "the retag leaves the typed mark alone"
+    );
+    // Export attach still retries with no gap.
+    let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
+    assert_eq!(outcome, (false, false, true, false));
+    assert!(
+        !export_no_context_gap_filed(&engine),
+        "the retry still files no gap"
+    );
+    // The re-arm lands: the attempt consumes the mark and binds.
+    engine
+        .arm_loader_or_partial(
+            0,
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    assert!(
+        engine
+            .refresh_queue
+            .get(&pid)
+            .is_none_or(|request| request.deferred_rearm != Some(view)),
+        "a landed re-arm consumes the mark"
+    );
+    assert!(
+        !engine.loader_registry.ids_for_view(view).is_empty(),
+        "the re-arm landed a context"
+    );
+    // Export attach with no re-arm mark attaches with no gap.
+    let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
+    child.close();
+    assert_ne!(
+        outcome,
+        (false, false, true, false),
+        "the landed re-arm attaches instead of retrying"
+    );
+    assert!(
+        !export_no_context_gap_filed(&engine),
+        "no no-context gap across defer, retag, re-arm and attach: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// A deferred arm that also loses the generation owes the same re-arm:
+/// the mark re-stamps on `GenerationLost{Deferred}`, so export attach
+/// retries with no permanent gap instead of filing one.
+#[test]
+fn generation_lost_deferred_rearm_retries_without_filing_the_gap() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    engine.scope = Scope::System;
+    let view = engine.views[0].id();
+    let pid = engine.views[0].pid();
+    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    assert!(engine.loader_registry.ids_for_view(view).is_empty());
+    let pin_wait_skip = || Skipped {
+        subject: crate::discovery::identity::PIN_WAIT_SUBJECT.into(),
+        reason: format!(
+            "opening object within retained target root: {}",
+            crate::discovery::identity::PIN_BUDGET_STOP_DETAIL
+        ),
+    };
+    // The loader arm defers: the typed mark stamps, nothing binds.
+    engine.inject_loader_pin_skip_for_test = Some(pin_wait_skip());
+    engine
+        .arm_loader_or_partial(
+            0,
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    assert!(
+        engine
+            .refresh_queue
+            .get(&pid)
+            .is_some_and(|request| request.deferred_rearm == Some(view)),
+        "a deferred arm stamps the typed mark"
+    );
+    // A claimless retag moves the revision but leaves the mark alone.
+    let revision_before = engine.pinned.revision();
+    engine.pinned.drop_view_claims(view);
+    assert_eq!(
+        engine.pinned.revision(),
+        revision_before + 1,
+        "the claimless retag bumps the revision exactly once"
+    );
+    // The re-arm attempt defers again and loses the generation: the
+    // mark re-stamps for the owed re-arm.
+    engine.inject_loader_pin_skip_for_test = Some(pin_wait_skip());
+    engine.lose_generation_after_arm_for_test = true;
+    engine
+        .arm_loader_or_partial(
+            0,
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    assert!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live discovery generation"
+                && skip.reason
+                    == "a stale generation report was contradicted or unprovable on pin recheck; retirement deferred"),
+        "the pin recheck contradicts the lost generation on this live view: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live loader arming"
+                && skip.reason == "the process generation changed before the loader-arm postcheck"),
+        "the lost generation files its change row: {:?}",
+        engine.counters.object_skips
+    );
+    // Export attach retries with no permanent gap.
+    let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
+    assert_eq!(
+        outcome,
+        (false, false, true, false),
+        "a GenerationLost{{Deferred}} arm re-stamps the typed mark, so attach retries"
+    );
+    assert!(
+        !export_no_context_gap_filed(&engine),
+        "the retry files no gap"
+    );
+    assert!(
+        engine
+            .refresh_queue
+            .get(&pid)
+            .is_some_and(|request| request.deferred_rearm == Some(view)),
+        "the retry rides the re-stamped typed mark"
+    );
+    // The owed re-arm lands next: the mark consumes and the attach
+    // proceeds with no gap.
+    engine
+        .arm_loader_or_partial(
+            0,
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    assert!(
+        !engine.loader_registry.ids_for_view(view).is_empty(),
+        "the owed re-arm landed a context"
+    );
+    let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
+    child.close();
+    assert_ne!(
+        outcome,
+        (false, false, true, false),
+        "the landed re-arm attaches instead of retrying"
+    );
+    assert!(
+        !export_no_context_gap_filed(&engine),
+        "no no-context gap across the lost re-arm: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// A generation lost around an ordinary arm failure owes no re-arm:
+/// the failure was attempted and disclosed, so the mark stays unstamped
+/// and export attach files its honest gap instead of retrying.
+#[test]
+fn generation_lost_ordinary_failure_stamps_no_mark() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    engine.scope = Scope::System;
+    let view = engine.views[0].id();
+    let pid = engine.views[0].pid();
+    engine.modules[0].scanned.exports = vec!["C_GetFunctionList".into()];
+    engine.fail_next_loader_locate_for_test = true;
+    engine.lose_generation_after_arm_for_test = true;
+    engine
+        .arm_loader_or_partial(
+            0,
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    assert!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live loader arming"
+                && skip.reason == "the process generation changed before the loader-arm postcheck"),
+        "the lost generation files its change row: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine
+            .refresh_queue
+            .get(&pid)
+            .is_none_or(|request| request.deferred_rearm != Some(view)),
+        "a GenerationLost{{Ordinary}} arm stamps no mark"
+    );
+    let outcome = engine.attach_refreshed_exports(view, &mut ScriptedSession::default(), &mut true);
+    child.close();
+    assert_eq!(
+        outcome,
+        (false, false, false, false),
+        "an attempted-but-failed arm files honestly instead of retrying"
+    );
+    assert!(
+        export_no_context_gap_filed(&engine),
+        "the honest no-context gap files: {:?}",
+        engine.counters.object_skips
+    );
+}
+
+/// The expected-exit gate's other half: a generation lost to a proven
+/// exit stays out of the loader aggregate (it can never produce a
+/// future loader hit). The stamp gate reads the same flag, so this
+/// pins the exited disjunct for both uses.
+#[test]
+fn generation_lost_to_a_proven_exit_stays_out_of_the_loader_aggregate() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    engine.scope = Scope::System;
+    let view = engine.views[0].id();
+    child.close();
+    assert_eq!(
+        engine.views[0].original_exited(),
+        Ok(true),
+        "fixture precondition: the pin proves the exit"
+    );
+    engine.fail_next_loader_locate_for_test = true;
+    engine
+        .arm_loader_or_partial(
+            0,
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    assert_eq!(view, engine.views[0].id());
+    let aggregate = engine.loader_discovery();
+    assert_eq!(
+        aggregate.strategies.unavailable, 0,
+        "a loss the exit accounts records nothing: {:?}",
+        engine.counters.object_skips
+    );
+    assert_eq!(aggregate.dlopen_timing.none, 0);
+}
+
 /// A tick stopped by queued retirements postpones nothing observable
 /// only when every queued retirement is an ending group and no newcomer,
 /// refreshed live view or rejected retry waits behind it.

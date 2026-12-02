@@ -181,7 +181,14 @@ def function_owner_matches(function, sha256, dev, ino):
 
 
 def judge_run_observed(observed, module_path, oracle=None, capture=None):
-    """(pass, detail, recall-or-None) for the run-leg observed row."""
+    """(pass, detail, recall-or-None) for the run-leg observed row.
+
+    The manifest leg must observe the provider (calls > 0) AND, when
+    an rv-trace oracle logged calls, reproduce it exactly: recall
+    1.0 in both directions (no undercount below the oracle, no
+    captured cell above its row alias total). Legs without an oracle
+    (tool probes) or with an empty oracle keep the calls gate only.
+    """
     sha256, dev, ino = file_identity(module_path)
     calls = 0
     rows = 0
@@ -189,6 +196,7 @@ def judge_run_observed(observed, module_path, oracle=None, capture=None):
     null_rows = 0
     total_rows = 0
     target_totals = {}
+    alias_totals = {}
     for function in observed.get("functions", []):
         total_rows += 1
         if not isinstance(function.get("module"), dict):
@@ -197,11 +205,14 @@ def judge_run_observed(observed, module_path, oracle=None, capture=None):
         how = function_owner_matches(function, sha256, dev, ino)
         if how is None:
             continue
-        calls += int(function.get("calls", 0))
+        row_calls = int(function.get("calls", 0))
+        calls += row_calls
         rows += 1
         names = [str(name) for name in function.get("names", [])]
         if not names or names == [UNNAMED]:
             continue
+        for name in names:
+            alias_totals[name] = alias_totals.get(name, 0) + row_calls
         for rv_hex, count in (function.get("rv_counts") or {}).items():
             target_totals[rv_hex] = target_totals.get(rv_hex, 0) + int(count)
         joins.add(how)
@@ -209,6 +220,8 @@ def judge_run_observed(observed, module_path, oracle=None, capture=None):
     detail = (f"{calls} calls on {rows} rows via {join_text} join "
               f"({total_rows} rows total, {null_rows} null-module)")
     recall = None
+    undercount = False
+    over = []
     if oracle is not None and capture is not None:
         mismatches, call_recall, pair_recall, total = _BASE.subset_check(
             oracle, capture, target_totals)
@@ -216,11 +229,21 @@ def judge_run_observed(observed, module_path, oracle=None, capture=None):
             detail += "; oracle logged 0 calls (no recall denominator)"
         else:
             recall = call_recall
+            undercount = call_recall != 1.0
+            over = _BASE.overcount_check(oracle, capture, alias_totals)
             detail += (f"; oracle call_recall={call_recall:.4f} "
-                       f"pair_recall={pair_recall:.4f} over {total} calls")
-    if calls > 0:
-        return True, detail, recall
-    return False, f"not observed: {detail}", recall
+                       f"pair_recall={pair_recall:.4f} over {total} calls; "
+                       f"overcount={len(over)}")
+            for (fn, rv_hex), upper, got in over[:5]:
+                detail += (f"; {fn} {rv_hex}: alias total {upper} "
+                           f"< captured {got}")
+    if calls <= 0:
+        return False, f"not observed: {detail}", recall
+    if undercount:
+        return False, f"undercount: {detail}", recall
+    if over:
+        return False, f"overcount: {detail}", recall
+    return True, detail, recall
 
 
 UNNAMED = "unknown"

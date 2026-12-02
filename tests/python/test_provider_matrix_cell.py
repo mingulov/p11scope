@@ -299,6 +299,110 @@ class RunObservedTests(unittest.TestCase):
             self.assertTrue(ok, detail)
             self.assertIn("dev-ino", detail)
 
+    def test_exact_oracle_passes_with_recall_one(self):
+        rv = "0x0000000000000000"
+        with tempfile.TemporaryDirectory() as tmp:
+            module = make_module(tmp)
+            rows = [function_row(["C_Initialize"],
+                                 module_identity(module), 7, {rv: 7})]
+            observed = observed_doc(rows)
+            capture, _ = _COMPARE.target_capture(observed, str(module))
+            oracle = {("C_Initialize", rv): 7}
+            ok, detail, recall = _COMPARE.judge_run_observed(
+                observed, str(module), oracle, capture)
+            self.assertTrue(ok, detail)
+            self.assertEqual(recall, 1.0)
+            self.assertIn("call_recall=1.0000", detail)
+            self.assertIn("overcount=0", detail)
+
+    def test_recall_below_one_fails_as_undercount(self):
+        # Observed but short: 6 calls against 10 traced is a severe
+        # undercount, not an observed provider.
+        rv = "0x0000000000000000"
+        with tempfile.TemporaryDirectory() as tmp:
+            module = make_module(tmp)
+            rows = [function_row(["C_Initialize"],
+                                 module_identity(module), 6, {rv: 6})]
+            observed = observed_doc(rows)
+            capture, _ = _COMPARE.target_capture(observed, str(module))
+            oracle = {("C_Initialize", rv): 10}
+            ok, detail, recall = _COMPARE.judge_run_observed(
+                observed, str(module), oracle, capture)
+            self.assertFalse(ok, detail)
+            self.assertIn("undercount", detail)
+            self.assertEqual(recall, 0.6)
+
+    def test_doubled_returns_fail_despite_full_recall(self):
+        # The provider half of G7: 10 captured over 5 traced keeps
+        # recall 1.0 (subset) but exceeds the row alias total of 5.
+        rv = "0x0000000000000000"
+        with tempfile.TemporaryDirectory() as tmp:
+            module = make_module(tmp)
+            rows = [function_row(["C_Initialize"],
+                                 module_identity(module), 5, {rv: 10})]
+            observed = observed_doc(rows)
+            capture, _ = _COMPARE.target_capture(observed, str(module))
+            oracle = {("C_Initialize", rv): 5}
+            ok, detail, recall = _COMPARE.judge_run_observed(
+                observed, str(module), oracle, capture)
+            self.assertFalse(ok, detail)
+            self.assertEqual(recall, 1.0)
+            self.assertIn("overcount", detail)
+            self.assertIn("alias total 5 < captured 10", detail)
+
+    def test_aliased_row_with_sufficient_budget_passes(self):
+        # One shared row [C_A, C_B] with 10 calls covers 5+5 alias
+        # demands with recall 1.0, and each alias reaches (never
+        # exceeds) its total of 10.
+        rv = "0x0000000000000000"
+        with tempfile.TemporaryDirectory() as tmp:
+            module = make_module(tmp)
+            rows = [function_row(["C_A", "C_B"],
+                                 module_identity(module), 10, {rv: 10})]
+            observed = observed_doc(rows)
+            capture, _ = _COMPARE.target_capture(observed, str(module))
+            oracle = {("C_A", rv): 5, ("C_B", rv): 5}
+            ok, detail, recall = _COMPARE.judge_run_observed(
+                observed, str(module), oracle, capture)
+            self.assertTrue(ok, detail)
+            self.assertEqual(recall, 1.0)
+            self.assertIn("overcount=0", detail)
+
+    def test_aliased_budget_shortfall_fails_as_undercount(self):
+        # One shared row with 5 calls cannot satisfy 5+5 alias
+        # demands: the budget mismatch caps recall at 0.5 and the
+        # row fails as an undercount.
+        rv = "0x0000000000000000"
+        with tempfile.TemporaryDirectory() as tmp:
+            module = make_module(tmp)
+            rows = [function_row(["C_A", "C_B"],
+                                 module_identity(module), 5, {rv: 5})]
+            observed = observed_doc(rows)
+            capture, _ = _COMPARE.target_capture(observed, str(module))
+            oracle = {("C_A", rv): 5, ("C_B", rv): 5}
+            ok, detail, recall = _COMPARE.judge_run_observed(
+                observed, str(module), oracle, capture)
+            self.assertFalse(ok, detail)
+            self.assertEqual(recall, 0.5)
+            self.assertIn("undercount", detail)
+
+    def test_empty_oracle_keeps_calls_gate(self):
+        # No traced calls means no recall denominator: the row keeps
+        # its historical calls gate (documented reading of "whenever
+        # an rv-trace oracle exists").
+        with tempfile.TemporaryDirectory() as tmp:
+            module = make_module(tmp)
+            rows = [function_row(["C_Initialize"],
+                                 module_identity(module), 7,
+                                 {"0x0000000000000000": 7})]
+            observed = observed_doc(rows)
+            capture, _ = _COMPARE.target_capture(observed, str(module))
+            ok, detail, recall = _COMPARE.judge_run_observed(
+                observed, str(module), {}, capture)
+            self.assertTrue(ok, detail)
+            self.assertIsNone(recall)
+            self.assertIn("no recall denominator", detail)
+
 
 class DefaultCoverageTests(unittest.TestCase):
     def test_backend_rows_are_not_target_coverage(self):

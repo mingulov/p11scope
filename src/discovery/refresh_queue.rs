@@ -302,6 +302,7 @@ impl RefreshQueue {
     /// proof, present exactly when relief can run (a full queue
     /// without an entry — idempotent retries and roomy accepts cost
     /// no liveness read).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn request(
         &mut self,
         pid: u32,

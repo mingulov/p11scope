@@ -445,7 +445,7 @@ Since: new with the departed-caller fold in v0.7.2. Planned fix: 0.8.0.
 <a id="ki-39"></a>
 ### KI-39: An `inventory --system` run can end PARTIAL when processes exit before discovery finishes
 
-A short `inventory --system` capture can read PARTIAL when processes exit before the observer's first examination reaches them: the observer files named short-lived-process gaps for the missed processes and the capture continues. Counts for examined processes stay exact. Narrow the scope with `--pid` when a clean verdict matters.
+A short `inventory --system` capture can read PARTIAL when processes exit before the observer's first examination reaches them: the observer files a named short-lived-process gap counting the missed processes and the capture continues. Counts for examined processes stay exact. Narrow the scope with `--pid` when a clean verdict matters.
 
 Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 

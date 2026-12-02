@@ -517,17 +517,12 @@ versioned separately and are opaque, exact dispatch keys.
   different sources. Labels and mechanisms always come from the same
   sources now; no bound is raised and overflow keeps its typed
   counters.
-- A loader arm skipped while the capture is still arming, or on a pass
-  that closed additions, now stamps the deferred re-arm it owes so the
-  provider attach retries on the next pass, instead of filing a
-  permanent no-context gap beside exact counts. Each stamp is charged
-  against the unchanged pass budget and goes only to live views whose
-  scanned exports the attach would hook; views that owe no re-arm keep
-  their fail-closed filing. Attempt marks are scoped to the view
-  generation, so a newcomer admitted under a recycled view id cannot
-  inherit the retired generation's mark and lose the gap its own
-  skipped arm is owed. Startup races no longer leave a stale PARTIAL
-  skip.
+- A provider attachment skipped during startup, or on a pass that
+  closed additions, is now retried where possible instead of filing a
+  permanent gap beside exact counts. Retries stay within the existing
+  pass limits and apply only where the attach would hook; cases that
+  cannot be retried still report a gap. Startup races no longer leave
+  a stale PARTIAL skip.
 - Pass markers and periodic totals in the event stream now carry the
   settled losses still awaiting disclosure (`pending_aggregates`),
   so a mid-run stream reads partial like the text coverage line

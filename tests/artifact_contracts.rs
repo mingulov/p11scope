@@ -11706,7 +11706,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "066b04f6a folded instance labels",
     },
-    // CHANGELOG.md:519-529 [bullet]
+    // CHANGELOG.md:519-524 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u47",
         class: "A",
@@ -11717,11 +11717,11 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 47,
         parts: &[
-            "- A loader arm skipped while the capture is still arming, or on a pass that closed additions, now stamps the deferred re-arm it owes so the provider attach retries on the next pass, instead of filing a permanent no-context gap beside exact counts. Each stamp is charged against the unchanged pass budget and goes only to live views whose scanned exports the attach would hook; views that owe no re-arm keep their fail-closed filing. Attempt marks are scoped to the view generation, so a newcomer admitted under a recycled view id cannot inherit the retired generation's mark and lose the gap its own skipped arm is owed. Startup races no longer leave a stale PARTIAL skip.",
+            "- A provider attachment skipped during startup, or on a pass that closed additions, is now retried where possible instead of filing a permanent gap beside exact counts. Retries stay within the existing pass limits and apply only where the attach would hook; cases that cannot be retried still report a gap. Startup races no longer leave a stale PARTIAL skip.",
         ],
         evidence: "27d344ce1 skipped-arm retry",
     },
-    // CHANGELOG.md:530-534 [bullet]
+    // CHANGELOG.md:525-529 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u48",
         class: "A",
@@ -12439,7 +12439,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 KI index",
     },
-    // CHANGELOG.md:575-575 [bullet]
+    // CHANGELOG.md:570-570 [bullet]
     KeyopsUnitRow {
         id: "cl-index#u45",
         class: "K",
@@ -14338,7 +14338,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 2,
         parts: &[
-            "A short `inventory --system` capture can read PARTIAL when processes exit before the observer's first examination reaches them: the observer files named short-lived-process gaps for the missed processes and the capture continues. Counts for examined processes stay exact. Narrow the scope with `--pid` when a clean verdict matters.",
+            "A short `inventory --system` capture can read PARTIAL when processes exit before the observer's first examination reaches them: the observer files a named short-lived-process gap counting the missed processes and the capture continues. Counts for examined processes stay exact. Narrow the scope with `--pid` when a clean verdict matters.",
         ],
         evidence: "KI-39 early-exit PARTIAL",
     },

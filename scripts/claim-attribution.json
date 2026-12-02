@@ -2562,7 +2562,7 @@
   },
   {
    "id": "CL-F-evmarkers",
-   "site": "CHANGELOG.md:531",
+   "site": "CHANGELOG.md:526",
    "claim": "event markers carry pending aggregates",
    "commits": [
     {

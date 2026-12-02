@@ -21,9 +21,9 @@
       "evidence": "spark-v072-hosts-fedora-browser-races.report.md"
     },
     {
-      "path": "docs/qualification/release-matrix.md",
-      "test": "cell1-proxy",
-      "cell": "cell1-proxy",
+      "path": "scripts/basic-matrix/cell1.sh",
+      "test": "cell1-proxy-list",
+      "cell": "cell1-proxy-list",
       "issues": [
         "KI-01",
         "KI-28"
@@ -31,13 +31,23 @@
       "target": "0.8.0",
       "runner": "host-matrix",
       "signature": {
-        "cell": "cell1-proxy",
-        "branch": "missing_observed"
+        "cell": "cell1-proxy-list",
+        "branch": "MISSING-OBSERVED",
+        "spy_total": 110,
+        "obs_backend_total": 0,
+        "obs_spy_total": 0,
+        "exp_cover": 109,
+        "obs_cover": 0,
+        "gi_acq": false,
+        "pending": 0,
+        "event_loss": 0,
+        "unattributed_n": 0,
+        "unknown_n": 0
       },
       "lane": "task/v080-run-proxy-outer",
       "mode": "always",
-      "reason": "proxy leg shows zero observed calls (MISSING-OBSERVED) on fedora, 12/12 ops, same on v0.7.1 and tip",
-      "last_green_sha": "00147d894953a3a366516bbb24f827037d60b430",
+      "reason": "proxy list shows zero observed calls (MISSING-OBSERVED, spy 110/cover 109, obs 0/0) on fedora, 6/6, same on v0.7.1 and tip; isel_n/bad vary by timing and are not pinned",
+      "last_green_sha": "unknown",
       "hosts": [
         "fedora"
       ],
@@ -45,7 +55,41 @@
       "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md"
     },
     {
-      "path": "docs/qualification/release-matrix.md",
+      "path": "scripts/basic-matrix/cell1.sh",
+      "test": "cell1-proxy-sign",
+      "cell": "cell1-proxy-sign",
+      "issues": [
+        "KI-01",
+        "KI-28"
+      ],
+      "target": "0.8.0",
+      "runner": "host-matrix",
+      "signature": {
+        "cell": "cell1-proxy-sign",
+        "branch": "MISSING-OBSERVED",
+        "spy_total": 19,
+        "obs_backend_total": 0,
+        "obs_spy_total": 0,
+        "exp_cover": 18,
+        "obs_cover": 0,
+        "gi_acq": false,
+        "pending": 0,
+        "event_loss": 0,
+        "unattributed_n": 0,
+        "unknown_n": 0
+      },
+      "lane": "task/v080-run-proxy-outer",
+      "mode": "always",
+      "reason": "proxy sign shows zero observed calls (MISSING-OBSERVED, spy 19/cover 18, obs 0/0) on fedora, 6/6, same on v0.7.1 and tip; isel_n/bad vary by timing and are not pinned",
+      "last_green_sha": "unknown",
+      "hosts": [
+        "fedora"
+      ],
+      "since": "v0.7.1",
+      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md"
+    },
+    {
+      "path": "scripts/basic-matrix/cell2.sh",
       "test": "cell2",
       "cell": "cell2",
       "issues": [
@@ -56,12 +100,24 @@
       "runner": "host-matrix",
       "signature": {
         "cell": "cell2",
-        "branch": "mismatch"
+        "branch": "MISMATCH",
+        "spy_total": 4,
+        "obs_backend_total": 5,
+        "obs_spy_total": 0,
+        "exp_cover": 3,
+        "obs_cover": 4,
+        "isel_n": 2,
+        "gi_acq": true,
+        "pending": 0,
+        "event_loss": 0,
+        "unattributed_n": 0,
+        "unknown_n": 0,
+        "bad": 4
       },
       "lane": "task/v080-run-proxy-outer",
       "mode": "always",
-      "reason": "OpenSC without reader mismatches (rc=1, spy 4/backend 5, inflight 1) on fedora, 3/3, same on v0.7.1 and tip",
-      "last_green_sha": "00147d894953a3a366516bbb24f827037d60b430",
+      "reason": "OpenSC without reader mismatches (spy 4, backend 5, spy-layer 0, isel 2, GI-acquired) on fedora, 3/3 identical, same on v0.7.1 and tip",
+      "last_green_sha": "unknown",
       "hosts": [
         "fedora"
       ],
@@ -69,7 +125,7 @@
       "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md"
     },
     {
-      "path": "docs/qualification/release-matrix.md",
+      "path": "scripts/basic-matrix/cell5.py",
       "test": "cell5-firefox",
       "cell": "cell5-firefox",
       "issues": [
@@ -79,12 +135,23 @@
       "runner": "host-matrix",
       "signature": {
         "cell": "cell5-firefox",
-        "branch": "mismatch"
+        "branch": "MISMATCH",
+        "init": 7,
+        "single": 0,
+        "final": 7,
+        "update": 11,
+        "bundled": 20,
+        "sys": 5,
+        "other_signs": 0,
+        "hs_ok": true,
+        "flow_loaded": true,
+        "event_loss": 0,
+        "zero_coverage": false
       },
       "lane": "task/v080-firefox-cc-sign",
       "mode": "always",
-      "reason": "firefox client-cert sign mismatches (bundled 6/8/6 plus seeding) on fedora, 6/6, same class on v0.7.1 and tip",
-      "last_green_sha": "00147d894953a3a366516bbb24f827037d60b430",
+      "reason": "firefox client-cert sign mismatches (Init 7/Final 7/Update 11, bundled 20 + seeding 5, no off-softokn) on fedora, 6/6 identical, same class on v0.7.1 and tip; mechanism rows vary and are not pinned",
+      "last_green_sha": "unknown",
       "hosts": [
         "fedora"
       ],
@@ -92,7 +159,7 @@
       "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md"
     },
     {
-      "path": "docs/qualification/release-matrix.md",
+      "path": "scripts/basic-matrix/cell6.sh",
       "test": "cell6-softcall",
       "cell": "cell6-softcall",
       "issues": [
@@ -102,12 +169,23 @@
       "runner": "host-matrix",
       "signature": {
         "cell": "cell6-softcall",
-        "branch": "b6_mild"
+        "branch": "MILD_UNDERCOUNT",
+        "stop_n": 91,
+        "observed_src": "departed",
+        "live_rows": 0,
+        "departed_present": true,
+        "departed_callers": 1,
+        "departed_edges": 1,
+        "coverage_counted": 1,
+        "coverage_lossy": 0,
+        "coverage_unknown_empty": true,
+        "undercount": true,
+        "shortfall_le_6": true
       },
       "lane": "task/v080-inventory-trickle-loss",
       "mode": "always",
-      "reason": "softcall anchor undercounts (85-90 of 91) with complete coverage on fedora, 6/6, same mild loss on v0.7.1 and tip",
-      "last_green_sha": "00147d894953a3a366516bbb24f827037d60b430",
+      "reason": "softcall anchor undercounts into departed (STOP 91, 85-90 counted, complete coverage) on fedora, 6/6, same mild loss on v0.7.1 (live path) and tip (departed path); exact count varies by run and is not pinned",
+      "last_green_sha": "unknown",
       "hosts": [
         "fedora"
       ],
@@ -115,7 +193,7 @@
       "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md"
     },
     {
-      "path": "docs/qualification/release-matrix.md",
+      "path": "scripts/basic-matrix/cell6.sh",
       "test": "cell6-browsers",
       "cell": "cell6-browsers",
       "issues": [
@@ -125,12 +203,17 @@
       "runner": "host-matrix",
       "signature": {
         "cell": "cell6-browsers",
-        "branch": "b8_race"
+        "branch": "CHROMIUM_MISSED",
+        "chromium_rows": 0,
+        "chromium_strings": false,
+        "firefox_live_rows": 0,
+        "firefox_departed": true,
+        "bare_ok": true
       },
       "lane": "task/v080-system-browser-children",
       "mode": "always",
-      "reason": "system browsers race (firefox live/departed draw, chromium missed) on fedora, 6/6 FAIL, same race on v0.7.1 and tip",
-      "last_green_sha": "00147d894953a3a366516bbb24f827037d60b430",
+      "reason": "system browsers race (chromium missed entirely, firefox folded to departed, bare flows green) on fedora, 6/6 FAIL, same race on v0.7.1 and tip; firefox volumes/identities vary by draw and are not pinned",
+      "last_green_sha": "unknown",
       "hosts": [
         "fedora"
       ],

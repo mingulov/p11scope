@@ -18,9 +18,9 @@ Required fields: `path`, `test`, `cell`, `issues`, `target`, `runner`,
 - `path`: clean repository-relative POSIX path of the test file or cell script.
 - `test`: exact test id: Rust `module::path::name`, Python
   `Class.test_name`, or a cell name.
-- `cell`: stable typed cell token. For `cell:` runners it must equal
-  `test`; when the signature carries a `cell` field it must equal the
-  row `cell`.
+- `cell`: stable typed cell token. For `cell:` and `host-matrix`
+  runners it must equal `test`; when the signature carries a `cell`
+  field it must equal the row `cell`.
 - `issues`: nonempty unique list of `KI-nn` ids. One row may cover two
   issues.
 - `target`: `0.7.3` or `0.8.0`. A row expires at its target release:
@@ -31,21 +31,28 @@ Required fields: `path`, `test`, `cell`, `issues`, `target`, `runner`,
   `python-suite-strict-browser`, `host-matrix`, or `cell:<script>`. The
   strict-browser runner is the strict browser-cells CI stream, selected by
   `P11SCOPE_KNOWN_FAILING_RUNNER`; rows naming it are judged only
-  there. The `host-matrix` runner is the manual basic-matrix host gate
-  (workspace controller cells on `fedora`/`fedora-sm1`); its rows are
-  judged by host evidence runs, not by CI.
+  there. The `host-matrix` runner is the basic-matrix host gate:
+  each row names its vendored driver under `scripts/basic-matrix/`,
+  the cell id must be listed by the driver's `--list-cells`, and the
+  signature branch and fields must be in the vocabulary the driver's
+  judge reports via `--verdict-vocabulary`. Host-matrix rows are
+  judged by host evidence runs with typed verdict records, not by CI.
 - `signature`: nonempty nested record of typed values only (snake-case
   field names, enum-like leaves, never log text), with a mandatory
   `branch` naming the typed failure branch. A bare producer state or
   scope token is refused as a branch: Python rows need a test-raised
   `p11scope_signature`.
 - `lane`: the lane that owns the fix. `reason`: nonempty printable
-  plain human text. `last_green_sha`: newest passing commit, 40-hex.
+  plain human text. `last_green_sha`: newest passing commit, 40-hex,
+  or `unknown` (host-matrix rows only, when no passing commit was
+  observed — never write an unverified SHA).
 - `hosts`: optional unique nonempty subset of `github`, `vng`,
-  `fedora`, `fedora-sm1`. Rows naming `fedora` or `fedora-sm1` are
-  refused, except for `host-matrix` rows where the host run itself is
-  the judge. Other host-limited failures stay KI prose until a host
-  judge exists.
+  `fedora`, `fedora-sm1` — but required for `host-matrix` rows, which
+  must name a nonempty subset of `fedora`, `fedora-sm1` only (the
+  judges run only there). Other rows naming `fedora` or `fedora-sm1`
+  are refused: no CI job judges those hosts, so rule 4 (a stale row
+  fails) is unenforceable there. Other host-limited failures stay KI
+  prose until a host judge exists.
 - `mode`: `always` (must fail; a pass is a stale row) or `intermittent`
   (may pass; a failure must match `signature` exactly, type-sensitive).
 - Every row has a judge. A `python-suite` or
@@ -56,13 +63,14 @@ Required fields: `path`, `test`, `cell`, `issues`, `target`, `runner`,
   `--known-failing-runner` and a compatible host (`"$kf_host"` matches
   any host). A `cell:` row's `path` equals its runner script, except
   `.rs` rows whose typed path comes from `tests/ignored-tests.json`.
-  A `host-matrix` row names its basic-matrix cell id in both `test`
-  and `cell`, skips executable discovery (its driver lives in the
-  workspace controller), and is judged by its host evidence run.
-  The static check proves a typed stream exists for the runner and
-  host; cell selection itself is enforced at judgment, where a row
-  whose cell the stream never selects fails as a listed row with no
-  terminal result.
+  A `host-matrix` row names its vendored basic-matrix driver in
+  `path` and its driver-defined cell id in both `test` and `cell`;
+  the static check runs the driver's `--list-cells` and its judge's
+  `--verdict-vocabulary` (via the driver's `--judge-path`) and refuses
+  unknown cells, branches and fields. The static check proves a typed
+  stream exists for the runner and host; cell selection itself is
+  enforced at judgment, where a row whose cell the stream never
+  selects fails as a listed row with no terminal result.
 
 `privileged-lib` rows are refused until the privileged summary counts
 `XFAIL` rows: a typed row prints `XFAIL`, which `Prove full coverage`
@@ -71,7 +79,8 @@ does not count today, so the first such row would turn that job red.
 ## Static rules
 
 1. Every row names a test that exists at `path` (executable discovery:
-   unittest ids, `--list-cells`, or cargo libtest `--list`).
+   unittest ids, `--list-cells` — including host-matrix drivers — or
+   cargo libtest `--list`).
 2. Every row issue is a named known issue with `test: true` in the
    typed registry, and every `test: true` issue has at least one row.
    Exact equality both ways. Until the 0.7.2 section lands, only an
@@ -152,24 +161,42 @@ refuses a tree without the registry.
 
 ## 0.7.2 row dispositions (plan section d.3)
 
+The d.3 unit/integration cells below never landed (parked branches or
+absent tests), so they have no rows. The gate 1+2 rehearsal failures
+are covered instead by `host-matrix` rows bound to the vendored
+basic-matrix drivers and their typed judge verdicts.
+
+Shipped host-matrix rows (evidence: the gate12-r7 rehearsal report):
+
+| Cell | Driver | Issues | Verdict shape |
+|---|---|---|---|
+| `cell1-proxy-list` | `scripts/basic-matrix/cell1.sh` | KI-01, KI-28 | `MISSING-OBSERVED`, spy 110/cover 109, obs 0/0 |
+| `cell1-proxy-sign` | `scripts/basic-matrix/cell1.sh` | KI-01, KI-28 | `MISSING-OBSERVED`, spy 19/cover 18, obs 0/0 |
+| `cell2` | `scripts/basic-matrix/cell2.sh` | KI-02, KI-03 | `MISMATCH`, spy 4, backend 5, spy-layer 0, isel 2 |
+| `cell5-firefox` | `scripts/basic-matrix/cell5.py` | KI-04 | `MISMATCH`, Init 7/Final 7/Update 11, bundled 20 + seeding 5 |
+| `cell6-softcall` | `scripts/basic-matrix/cell6.sh` | KI-06 | `MILD_UNDERCOUNT`, STOP 91, departed, complete coverage |
+| `cell6-browsers` | `scripts/basic-matrix/cell6.sh` | KI-08 | `CHROMIUM_MISSED`, chromium 0 rows, firefox folded |
+
+Remaining d.3 dispositions (no rows; KI prose only):
+
 | # | Test | Issue | Disposition |
 |---|---|---|---|
-| 1 | `LiveOuterCells.test_rpo_proxy_outer_exact` (wrapper part) | KI-02 | Not shipped: test file absent from the tree; failure is fedora/fedora-sm1-only with no host judge. KI prose only. |
-| 2 | `LiveOuterCells.test_rpo_opensc_outer` | KI-02, KI-03 | Same as 1. KI prose only. |
-| 3 | New strict proxy-layer cell on the fedora shape | KI-01 | Same as 1; test still to be written. KI prose only. |
-| 4 | `BrowserFirefoxCC.test_ff_cc_sign_attributed_under_run_default` | KI-04 | Dropped: test lives only on the parked `v080-firefox-cc-sign` branch (21:17 ruling). |
-| 5 | `test_system_default_covers_browser_children` | KI-08 | Not shipped: lane did not park and the test is absent from the tree. |
+| 1 | `LiveOuterCells.test_rpo_proxy_outer_exact` (wrapper part) | KI-02 | Superseded by the `cell2` host-matrix row; the unit test file is absent from the tree. |
+| 2 | `LiveOuterCells.test_rpo_opensc_outer` | KI-02, KI-03 | Superseded by the `cell2` host-matrix row; the unit test file is absent from the tree. |
+| 3 | New strict proxy-layer cell on the fedora shape | KI-01 | Superseded by the `cell1-proxy-list`/`cell1-proxy-sign` host-matrix rows; the unit test was never written. |
+| 4 | `BrowserFirefoxCC.test_ff_cc_sign_attributed_under_run_default` | KI-04 | Superseded by the `cell5-firefox` host-matrix row; the unit test lives only on the parked `v080-firefox-cc-sign` branch (21:17 ruling). |
+| 5 | `test_system_default_covers_browser_children` | KI-08 | Superseded by the `cell6-browsers` host-matrix row; the lane did not park and the test is absent from the tree. |
 | 6 | `test_cr_first_with_background_provider_covers_browser` | KI-11 | Dropped: test lives only on the parked `v080-chromium-bootstrap` branch (21:17 ruling). |
 | 7 | `test_cr_first_ec_with_background_provider_covers_browser` | KI-11 | Same as 6. |
-| 8 | `native_system_trickle_counts_every_post_attach_call_lp64` | KI-06 | Not shipped: lane did not park and the test is absent from the tree. |
+| 8 | `native_system_trickle_counts_every_post_attach_call_lp64` | KI-06 | Superseded by the `cell6-softcall` host-matrix row; the lane did not park and the test is absent from the tree. |
 | 9 | CR-RUN-DEFAULT cell | KI-24 | Not shipped: lane did not park and the cell is absent from the tree. |
-| 10 | cell `mt-exact` (`scripts/qualify-public-cli.sh`) | KI-12 | Not shipped: `hosts: ["fedora-sm1"]` is refused without a host judge; the script has no `--list-cells` inventory either. KI prose only. |
+| 10 | cell `mt-exact` (`scripts/qualify-public-cli.sh`) | KI-12 | Not shipped: non-host-matrix `hosts: ["fedora-sm1"]` is refused without a CI judge; the script has no `--list-cells` inventory either. KI prose only. |
 | 11 | `privileged_run_tree_arming_exhaustion_still_stages_and_counts` (`tests/run_tree.rs`) | KI-13 | Not shipped: its known failure is a legacy `--intermittent-failure` cell whose default typed signature carries no `branch`, so no typed row signature can match it; qualifying it needs a sidecar producer. KI prose only. |
 
 No other 0.7.2 failures need rows: every other d.3 issue either has no
 committed failing test ("no test yet" prose) or is owned by a later
-lane. FF-NOMOD (`BrowserCells.test_ff_nomod_observes_nothing`) gets a
-row post-tag (controller ruling 2026-11-25 17:02).
+lane. FF-NOMOD (`BrowserCells.test_ff_nomod_observes_nothing`) keeps its
+strict-browser row (controller ruling 2026-11-25 17:02).
 
 ## Python-suite producer notes
 

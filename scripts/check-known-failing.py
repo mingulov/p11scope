@@ -32,8 +32,12 @@ rows (the summary job does not count XFAIL yet) are refused. The
 `python-suite-strict-browser` runner is the strict browser-cells CI
 stream: a row naming it is judged only there, never in the plain
 scripts stream where its live cells skip. The `host-matrix` runner is the
-manual basic-matrix host gate: its cells live in the workspace controller,
-so executable discovery is skipped and `cell` must equal `test`.
+basic-matrix host gate: each row names its vendored driver under
+`scripts/basic-matrix/`, `cell` must equal `test`, the cell id must be
+listed by the driver's `--list-cells`, the signature branch and fields
+must be in the vocabulary the driver's judge reports via
+`--verdict-vocabulary`, hosts must name `fedora`/`fedora-sm1` only, and
+`last_green_sha` may be `unknown` when no passing commit was observed.
 
 With `--results`, the checker judges schema
 `p11scope/known-failing-results/v1`:
@@ -308,14 +312,25 @@ def validate_row(raw, index):
     if not isinstance(raw["reason"], str) or not raw["reason"].strip() or any(
             ord(character) < 32 or ord(character) == 127 for character in raw["reason"]):
         problems.append(f"{label}: reason must be nonempty printable plain text")
-    if not isinstance(raw["last_green_sha"], str) or not SHA_RE.fullmatch(raw["last_green_sha"]):
-        problems.append(f"{label}: last_green_sha must be a 40-hex commit SHA")
+    if raw.get("runner") == "host-matrix" and raw.get("last_green_sha") == "unknown":
+        pass
+    elif not isinstance(raw["last_green_sha"], str) or not SHA_RE.fullmatch(raw["last_green_sha"]):
+        problems.append(f"{label}: last_green_sha must be a 40-hex commit SHA"
+                        + (" or unknown" if raw.get("runner") == "host-matrix" else ""))
     if "hosts" in raw:
         hosts = raw["hosts"]
         if (not isinstance(hosts, list) or not hosts
                 or any(not isinstance(host, str) or host not in HOSTS for host in hosts)
                 or len(set(hosts)) != len(hosts)):
             problems.append(f"{label}: hosts must be a unique nonempty subset of {', '.join(sorted(HOSTS))}")
+    if raw.get("runner") == "host-matrix":
+        hosts = raw.get("hosts")
+        if not isinstance(hosts, list) or not hosts:
+            problems.append(f"{label}: host-matrix rows must name their hosts "
+                            f"(nonempty subset of {', '.join(HOST_MATRIX_HOSTS)})")
+        elif any(host not in HOST_MATRIX_HOSTS for host in hosts if isinstance(host, str)):
+            problems.append(f"{label}: host-matrix hosts must be a subset of "
+                            f"{', '.join(HOST_MATRIX_HOSTS)}: the judge runs only there")
     if "hosts" in raw and isinstance(raw["hosts"], list):
         limited = [host for host in raw["hosts"] if host in ("fedora", "fedora-sm1")]
         if limited and raw.get("runner") != "host-matrix":
@@ -542,6 +557,154 @@ def test_exists(root, row):
     except (OSError, ValueError):
         return False
     return False
+
+
+HOST_MATRIX_PREFIX = "scripts/basic-matrix/"
+HOST_MATRIX_HOSTS = ("fedora", "fedora-sm1")
+
+
+def host_matrix_query(root, relpath, flag, timeout):
+    """Run a vendored basic-matrix driver/judge query flag.
+
+    Returns stripped stdout on success, or None when the query cannot be
+    answered (missing file, non-executable shell driver, nonzero exit,
+    timeout, undecodable output). `.sh` drivers execute directly; `.py`
+    judges run under the current interpreter. Anything else is refused.
+    """
+    script = root / relpath
+    try:
+        if relpath.endswith(".sh"):
+            if not os.access(script, os.X_OK):
+                return None
+            command = [str(script), flag]
+        elif relpath.endswith(".py"):
+            if not script.is_file():
+                return None
+            command = [sys.executable, "-I", str(script), flag]
+        else:
+            return None
+        result = subprocess.run(command, capture_output=True, text=True,
+                                timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    if result.returncode != 0:
+        return None
+    try:
+        return result.stdout.strip()
+    except (UnicodeError, ValueError):
+        return None
+
+
+def host_matrix_cells(root, relpath):
+    """Cell ids the driver defines, or None when unreadable."""
+    output = host_matrix_query(root, relpath, "--list-cells", 10)
+    if output is None:
+        return None
+    return {line.strip() for line in output.splitlines() if line.strip()}
+
+
+def host_matrix_judge(root, relpath):
+    """The judge path the driver names, or None when unreadable/invalid."""
+    output = host_matrix_query(root, relpath, "--judge-path", 10)
+    if output is None:
+        return None
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    if len(lines) != 1:
+        return None
+    judge = lines[0]
+    if not valid_relative_path(judge) or not judge.startswith(HOST_MATRIX_PREFIX):
+        return None
+    if not (root / judge).is_file():
+        return None
+    return judge
+
+
+def host_matrix_vocabulary(root, judge):
+    """The judge's signature vocabulary, or None when unreadable/invalid.
+
+    Either {"branch_values": [...], "field_names": [...]} (one verdict
+    shape) or {"aspects": {cell: {...}}} (per-cell shapes, as for cell6).
+    """
+    output = host_matrix_query(root, judge, "--verdict-vocabulary", 30)
+    if output is None:
+        return None
+    try:
+        vocabulary = json.loads(output)
+    except ValueError:
+        return None
+    if not isinstance(vocabulary, dict):
+        return None
+    def shape_ok(shape):
+        return (isinstance(shape, dict) and set(shape) == {"branch_values", "field_names"}
+                and isinstance(shape["branch_values"], list) and shape["branch_values"]
+                and all(isinstance(branch, str) and branch for branch in shape["branch_values"])
+                and isinstance(shape["field_names"], list) and shape["field_names"]
+                and all(isinstance(field, str) and field for field in shape["field_names"]))
+    if "aspects" in vocabulary:
+        aspects = vocabulary.get("aspects")
+        if (set(vocabulary) != {"aspects"} or not isinstance(aspects, dict)
+                or not aspects):
+            return None
+        if not all(isinstance(cell, str) and cell and shape_ok(shape)
+                   for cell, shape in aspects.items()):
+            return None
+        return vocabulary
+    if shape_ok(vocabulary):
+        return vocabulary
+    return None
+
+
+def validate_host_matrix_row(root, row, caches):
+    """Validate a host-matrix row against its driver and judge.
+
+    `caches` holds per-validation "cells", "judges" and "vocabularies"
+    dicts keyed by relative path, so each driver/judge query runs once.
+    Returns a list of problems (empty when valid).
+    """
+    problems = []
+    path = row["path"]
+    if not path.startswith(HOST_MATRIX_PREFIX):
+        return [f"{row['test']}: host-matrix row path must name a driver under "
+                f"{HOST_MATRIX_PREFIX}: {path}"]
+    if path not in caches["cells"]:
+        caches["cells"][path] = host_matrix_cells(root, path)
+    cells = caches["cells"][path]
+    if cells is None:
+        return [f"{path}: host-matrix driver cell inventory cannot be read "
+                f"({path} --list-cells failed)"]
+    if row["test"] not in cells:
+        return [f"{row['test']}: host-matrix cell id is not defined by its driver "
+                f"({row['test']} not in {path} --list-cells)"]
+    if path not in caches["judges"]:
+        caches["judges"][path] = host_matrix_judge(root, path)
+    judge = caches["judges"][path]
+    if judge is None:
+        return [f"{path}: host-matrix driver does not name its judge "
+                f"({path} --judge-path failed or not under {HOST_MATRIX_PREFIX})"]
+    if judge not in caches["vocabularies"]:
+        caches["vocabularies"][judge] = host_matrix_vocabulary(root, judge)
+    vocabulary = caches["vocabularies"][judge]
+    if vocabulary is None:
+        return [f"{judge}: host-matrix judge vocabulary cannot be read "
+                f"({judge} --verdict-vocabulary failed)"]
+    if "aspects" in vocabulary:
+        shape = vocabulary["aspects"].get(row["cell"])
+        if shape is None:
+            return [f"{row['test']}: host-matrix judge has no vocabulary aspect "
+                    f"for cell {row['cell']} ({judge})"]
+    else:
+        shape = vocabulary
+    signature = row["signature"]
+    branch = signature.get("branch")
+    if branch not in shape["branch_values"]:
+        problems.append(f"{row['test']}: host-matrix signature branch {branch!r} "
+                        f"is not in the judge vocabulary for {row['cell']} ({judge})")
+    allowed = set(shape["field_names"])
+    unknown = sorted(set(signature) - allowed)
+    if unknown:
+        problems.append(f"{row['test']}: host-matrix signature fields not in the judge "
+                        f"vocabulary for {row['cell']}: {', '.join(unknown)}")
+    return problems
 
 
 def registry_run_entries(registry_path):
@@ -1012,6 +1175,7 @@ def validate_static(root, list_path, discover_executables=True):
             problems.append("rows for issues not marked test=yes: " + ", ".join(rows_not_test_yes))
 
     seen_row_keys = set()
+    host_matrix_caches = {"cells": {}, "judges": {}, "vocabularies": {}}
     for row in rows:
         key = (row["runner"], *row_key(row))
         if key in seen_row_keys:
@@ -1030,7 +1194,10 @@ def validate_static(root, list_path, discover_executables=True):
         except (OSError, ValueError):
             problems.append(f"{row['path']}: path escapes the repository root")
             continue
-        if discover_executables and row["runner"] != "host-matrix" and not test_exists(root, row):
+        if row["runner"] == "host-matrix":
+            if discover_executables:
+                problems.extend(validate_host_matrix_row(root, row, host_matrix_caches))
+        elif discover_executables and not test_exists(root, row):
             problems.append(f"{row['path']}: executable discovery did not find exact test id: {row['test']}")
         if not python_suite_registered(root, row):
             problems.append(f"{row['path']}: suite invocation is not registered in scripts/run-python-suites.py")

@@ -627,6 +627,34 @@ class ResidualGates(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "receipt pairing drifted"):
             check_release_preview_block(block)
 
+    def test_release_preview_requires_mkdir_setup(self):
+        block = release_job().replace(
+            'mkdir -m 700 "$RUNNER_TEMP/release-evidence"',
+            'mkdir -m 700 /tmp/other-evidence', 1)
+        with self.assertRaisesRegex(AssertionError, "release-evidence dir setup missing"):
+            check_release_preview_block(block)
+
+    def test_release_preview_requires_both_invocations(self):
+        lines = [line for line in release_job().splitlines()
+                 if "--capture-mode p0" not in line]
+        with self.assertRaisesRegex(
+                AssertionError, "each get one wrapped build-release call"):
+            check_release_preview_block("\n".join(lines))
+
+    def test_release_preview_refuses_third_invocation(self):
+        lines = release_job().splitlines()
+        full = next(line for line in lines
+                    if "run-private.sh" in line and "build-release.sh" in line
+                    and "--capture-mode" not in line)
+        with self.assertRaisesRegex(
+                AssertionError, "each get one wrapped build-release call"):
+            check_release_preview_block(release_job() + "\n" + full + "\n")
+
+    def test_release_preview_refuses_bare_call(self):
+        block = release_job() + "\n      - run: scripts/build-release.sh --help\n"
+        with self.assertRaisesRegex(AssertionError, "unwrapped build-release call"):
+            check_release_preview_block(block)
+
     def test_evidence_gates_use_exact_match_only(self):
         # Mechanical: the evidence-word gates accept by full-string
         # membership only. Substring/prefix matching on the captured

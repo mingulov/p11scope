@@ -122023,10 +122023,11 @@ fn file_direct_omission_windows(
 /// Expected whole sweep cost for the pacing twins, computed from visible
 /// state with the production formula (index visits plus one window whole
 /// per window): pins, skips and modules for the index; per window the
-/// module-row lookup, the entry snapshot, the skips compare against both
-/// maps' sizes, the refusal and lowering lookups, and every timing-key
-/// compare in its baseline groups. Replicates rather than calls the
-/// producer so a formula drift breaks the exact-spend assertions loudly.
+/// module-row lookup, the entry snapshot plus the entry-set compare
+/// against both sets' sizes, the skips compare against both maps' sizes,
+/// the refusal and lowering lookups, and every timing-key compare in its
+/// baseline groups. Replicates rather than calls the producer so a
+/// formula drift breaks the exact-spend assertions loudly.
 fn expected_pin_sweep_spend(engine: &Engine, start: usize, windows: usize) -> u64 {
     let history = engine.capture_facts.visible_history();
     let mut spend = engine.pinned.pin_count() as u64
@@ -122048,6 +122049,7 @@ fn expected_pin_sweep_spend(engine: &Engine, start: usize, windows: usize) -> u6
         {
             spend += module.skipped.len() as u64;
         }
+        spend += window.entries_skipped.len() as u64;
         spend += history
             .skips
             .iter()
@@ -122071,6 +122073,34 @@ fn expected_pin_sweep_spend(engine: &Engine, start: usize, windows: usize) -> u6
         }
     }
     spend
+}
+
+/// Expected whole proof cost for the settle twins, computed from visible
+/// state with the production formula: the blocked-key backstop probe,
+/// three continuity probes per baseline file, the entry-set compare
+/// against both sets' sizes, the skips compare against the indexed group
+/// plus the snapshot, the refusal and lowering lookups, the note
+/// assembly, and the note's path clone. Replicates rather than calls the
+/// producer so a formula drift breaks the exact-spend assertions loudly.
+fn expected_proof_whole(engine: &Engine, index: usize) -> u64 {
+    let window = &engine.capture_facts.pin_omission_windows[index];
+    let files = match &window.baseline {
+        OmissionBaseline::DroppedSlot { .. } => 2u64,
+        _ => 1u64,
+    };
+    let history = engine.capture_facts.visible_history();
+    1 + 3 * files
+        + window.last_seen_entries_skipped.len() as u64
+        + window.entries_skipped.len() as u64
+        + history
+            .skips
+            .iter()
+            .filter(|(occurrence, _)| occurrence.module() == window.provenance.module_id)
+            .count() as u64
+        + window.history_skips.len() as u64
+        + 2
+        + 1
+        + window.provenance.path.len() as u64
 }
 
 /// Twin 1 (healed): a transient omission with no loss settles to a note.
@@ -124722,8 +124752,11 @@ fn pin_omission_proof_refuses_a_blocked_key() {
     let window = engine.capture_facts.pin_omission_windows[0].clone();
     assert!(window.rejoined.is_some(), "the sweep records the rejoin");
     let settled_ns = crate::attach::monotonic_ns().unwrap_or(0);
+    let skips_index = BTreeMap::from([(module.id, window.history_skips.clone())]);
     assert!(
-        engine.pin_omission_proof(&window, settled_ns).is_some(),
+        engine
+            .pin_omission_proof(&window, settled_ns, &skips_index)
+            .is_some(),
         "unblocked window proves"
     );
     engine
@@ -124731,7 +124764,9 @@ fn pin_omission_proof_refuses_a_blocked_key() {
         .blocked_pin_omission_keys
         .insert(window.history_key.clone());
     assert!(
-        engine.pin_omission_proof(&window, settled_ns).is_none(),
+        engine
+            .pin_omission_proof(&window, settled_ns, &skips_index)
+            .is_none(),
         "blocked key never proves"
     );
 }
@@ -124772,6 +124807,137 @@ fn pin_omission_settle_observes_survivors_after_a_fully_evicted_first_chunk() {
         engine.settled_pin_omission_notes().len(),
         3,
         "every survivor proves out past the evicted chunk"
+    );
+}
+
+/// Settle-charging twin: judging builds one skips index (charged by
+/// construction: skips plus queued windows), charges one proof whole per
+/// judged window, and charges one loss removal plus a plan-skip retain
+/// scan per healed group. The spend is exact; a removed charge
+/// under-spends and turns the assertion RED.
+#[test]
+fn pin_omission_settle_proof_charges_one_index_build_and_n_window_checks() {
+    let (mut engine, _victim, healthy, _) = committed_two_provider_engine_with_pin_loss();
+    let module = engine
+        .plan
+        .modules
+        .iter()
+        .find(|module| module.object == healthy)
+        .cloned()
+        .expect("healthy row planned");
+    let keys = file_direct_omission_windows(&mut engine, &module, 3);
+    let spent_before = engine.budget.work_units_count();
+    // The settle sweep observes all three in one pass (3 < stride).
+    let sweep = expected_pin_sweep_spend(&engine, 0, 3);
+    let index =
+        engine.capture_facts.visible_history().skips.len() as u64 + 3;
+    let proof: u64 = (0..3).map(|index| expected_proof_whole(&engine, index)).sum();
+    let apply = 3 * (1 + engine.plan.skipped.len() as u64);
+    engine.settle_healed_pin_omissions();
+    assert_eq!(
+        engine.budget.work_units_count() - spent_before,
+        sweep + index + proof + apply,
+        "sweep plus one index build, three window checks, three applications"
+    );
+    for key in &keys {
+        assert!(
+            !engine.capture_facts.history.losses.contains_key(key),
+            "gap {key:?} withdrawn"
+        );
+    }
+    assert_eq!(
+        engine.settled_pin_omission_notes().len(),
+        3,
+        "every window proves"
+    );
+}
+
+/// Settle-refusal twin: when the shared budget refuses a proof charge,
+/// judging stops with every window extended back and every skip
+/// standing — and a renewed allowance settles them on retry. Judging
+/// past the refusal would withdraw a gap and turn the assertions RED.
+/// The second phase admits the apply charge but refuses the proof, so
+/// only the proof gate (not the apply backstop) holds the line.
+#[test]
+fn pin_omission_settle_proof_defers_on_budget_refusal() {
+    let (mut engine, _victim, healthy, _) = committed_two_provider_engine_with_pin_loss();
+    let module = engine
+        .plan
+        .modules
+        .iter()
+        .find(|module| module.object == healthy)
+        .cloned()
+        .expect("healthy row planned");
+    let keys = file_direct_omission_windows(&mut engine, &module, 3);
+    // The ceiling admits the sweep plus the index but refuses the first
+    // window proof.
+    let spent_before = engine.budget.work_units_count();
+    let sweep = expected_pin_sweep_spend(&engine, 0, 3);
+    let index = engine.capture_facts.visible_history().skips.len() as u64 + 3;
+    engine
+        .budget
+        .set_work_ceiling_for_test(spent_before + sweep + index);
+    engine.settle_healed_pin_omissions();
+    assert_eq!(
+        engine.budget.work_units_count() - spent_before,
+        sweep + index,
+        "sweep plus index build, no window judged"
+    );
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "the refusal trips the shared stop the interval discloses"
+    );
+    // The ceiling admits the sweep, the index and one apply, but still
+    // refuses the first window proof: only the proof gate holds.
+    let apply_one = 1 + engine.plan.skipped.len() as u64;
+    assert!(
+        expected_proof_whole(&engine, 0) > apply_one,
+        "the proof costs more than the apply it guards"
+    );
+    let sweep = expected_pin_sweep_spend(&engine, 0, 3);
+    let index = engine.capture_facts.visible_history().skips.len() as u64 + 3;
+    engine
+        .budget
+        .set_work_ceiling_for_test(sweep + index + apply_one);
+    let spent_before = engine.budget.work_units_count();
+    engine.settle_healed_pin_omissions();
+    assert_eq!(
+        engine.budget.work_units_count() - spent_before,
+        sweep + index,
+        "sweep plus index build, no window judged"
+    );
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "the refusal trips the shared stop the interval discloses"
+    );
+    assert_eq!(
+        engine.capture_facts.pin_omission_windows.len(),
+        3,
+        "every window extended back unjudged"
+    );
+    for key in &keys {
+        assert!(
+            engine.capture_facts.history.losses.contains_key(key),
+            "gap {key:?} stands"
+        );
+    }
+    assert!(
+        engine.settled_pin_omission_notes().is_empty(),
+        "no note without judgment"
+    );
+    // The renewed allowance settles the deferred queue whole.
+    engine.budget.set_work_ceiling_for_test(1_000_000);
+    engine.settle_healed_pin_omissions();
+    for key in &keys {
+        assert!(
+            !engine.capture_facts.history.losses.contains_key(key),
+            "gap {key:?} withdrawn on retry"
+        );
+    }
+    assert_eq!(
+        engine.settled_pin_omission_notes().len(),
+        3,
+        "every window proves on retry"
     );
 }
 

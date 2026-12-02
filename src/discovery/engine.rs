@@ -3680,9 +3680,10 @@ impl CaptureFacts {
     /// up front (one unit per pinned object, history skip and plan
     /// module); each window then costs its whole worst-case visit
     /// count before it is observed (the module-row lookup, the entry
-    /// snapshot, the skips compare against both maps' sizes, the
-    /// refusal and lowering lookups, and every timing-key compare in
-    /// its baseline groups). At most one graph stride of windows is
+    /// snapshot plus the entry-set compare against both sets' sizes,
+    /// the skips compare against both maps' sizes, the refusal and
+    /// lowering lookups, and every timing-key compare in its baseline
+    /// groups). At most one graph stride of windows is
     /// observed per pass either way, against the shared stride, never
     /// raised. The only uncharged work is O(1) map bookkeeping per
     /// visit, the stride-bounded eviction shuffle over already-charged
@@ -3927,6 +3928,38 @@ fn observe_baseline_identity_in(
     (rejoin, diverged)
 }
 
+/// One window's whole worst-case proof cost, in shared budget units:
+/// the blocked-key backstop probe, three continuity probes per baseline
+/// file, the entry-set compare against both sets' sizes, the skips
+/// compare against the indexed group plus the snapshot (borrowed, never
+/// cloned), the refusal and lowering lookups, the note assembly, and the
+/// note's path clone. Charged before the window is judged; a refusal
+/// leaves it (and every group past it) unjudged for a fail-closed
+/// settle. Baseline, flag and stamp compares are O(1) CPU, uncharged
+/// like map bookkeeping.
+fn pin_omission_proof_whole(
+    window: &PinOmissionWindow,
+    skips_index: &BTreeMap<plan::ModuleId, BTreeMap<DecodedOccurrence, Skipped>>,
+) -> u64 {
+    let files = match &window.baseline {
+        OmissionBaseline::DroppedSlot { .. } => 2u64,
+        _ => 1u64,
+    };
+    1u64
+        .saturating_add(3 * files)
+        .saturating_add(window.last_seen_entries_skipped.len() as u64)
+        .saturating_add(window.entries_skipped.len() as u64)
+        .saturating_add(
+            skips_index
+                .get(&window.provenance.module_id)
+                .map_or(0, BTreeMap::len) as u64,
+        )
+        .saturating_add(window.history_skips.len() as u64)
+        .saturating_add(2)
+        .saturating_add(1)
+        .saturating_add(window.provenance.path.len() as u64)
+}
+
 /// Whether an observed window can never settle: no baseline was ever
 /// observable, a loss surface moved mid-window, a same-key pin diverged,
 /// or the module row re-keyed. Such windows move to the blocked set at
@@ -3962,6 +3995,7 @@ fn pin_omission_window_whole(
         whole = whole.saturating_add(module.skipped.len() as u64);
     }
     whole = whole
+        .saturating_add(window.entries_skipped.len() as u64)
         .saturating_add(skips_by_module.get(&module_id).map_or(0, BTreeMap::len) as u64)
         .saturating_add(window.history_skips.len() as u64)
         .saturating_add(2);
@@ -32743,6 +32777,16 @@ impl Engine {
     /// Nothing here reads end-state plan rows: retired rows leave the
     /// live plan while their rendered history and sticky loss records
     /// persist.
+    ///
+    /// Charging (INV-2): judging goes through the shared capture
+    /// budget too — one skips index per settle (one unit per history
+    /// skip plus one per queued window grouped), one proof whole per
+    /// judged window, and one loss removal plus a plan-skip retain
+    /// scan per healed group, each charged before the work. A refusal
+    /// stops judging with every unjudged window extended back and
+    /// every skip standing: at capture end there is no next pass, so
+    /// unjudged stays unknown. Windows borrow their module's index
+    /// group; nothing clones per window.
     fn settle_healed_pin_omissions(&mut self) {
         // Bounded sweeps to completion: the cursor restarts so every
         // window is observed in final state; each pass observes at most
@@ -32772,6 +32816,27 @@ impl Engine {
         if windows.is_empty() {
             return;
         }
+        // ONE skips index per settle, charged by construction: one unit
+        // per history skip visited plus one per queued window grouped
+        // below. Windows borrow their module's group; nothing clones
+        // per window. A refusal judges nothing: every window goes back
+        // and every skip stands.
+        // Direct field read (not `visible_history()`): disjoint from
+        // the budget and plan below, so the borrows coexist.
+        let history = self.capture_facts.staged.as_ref().unwrap_or(&self.capture_facts.history);
+        let index_whole = (history.skips.len() + windows.len()) as u64;
+        if !self.budget.charge(index_whole) {
+            self.capture_facts.pin_omission_windows.extend(windows);
+            return;
+        }
+        let mut skips_index: BTreeMap<plan::ModuleId, BTreeMap<DecodedOccurrence, Skipped>> =
+            BTreeMap::new();
+        for (occurrence, skip) in history.skips.iter() {
+            skips_index
+                .entry(occurrence.module())
+                .or_default()
+                .insert(occurrence.clone(), skip.clone());
+        }
         let mut by_key: BTreeMap<(String, String), Vec<PinOmissionWindow>> = BTreeMap::new();
         for window in windows {
             by_key
@@ -32779,7 +32844,8 @@ impl Engine {
                 .or_default()
                 .push(window);
         }
-        for (key, group) in by_key {
+        let mut groups = by_key.into_iter();
+        while let Some((key, group)) = groups.next() {
             // Structural: a blocked entry never settles, even when a
             // sibling window observed clean in an earlier chunk before
             // the key blocked in a later chunk of the same settle
@@ -32791,8 +32857,17 @@ impl Engine {
             }
             let mut notes = Vec::new();
             let mut healed = true;
+            let mut refused = false;
             for window in &group {
-                match self.pin_omission_proof(window, settled_ns) {
+                if !self
+                    .budget
+                    .charge(pin_omission_proof_whole(window, &skips_index))
+                {
+                    healed = false;
+                    refused = true;
+                    break;
+                }
+                match self.pin_omission_proof(window, settled_ns, &skips_index) {
                     Some(note) => notes.push(note),
                     None => {
                         healed = false;
@@ -32800,9 +32875,30 @@ impl Engine {
                     }
                 }
             }
+            if refused {
+                // Nothing further can charge: this group and every
+                // unjudged group keep their skips.
+                self.capture_facts.pin_omission_windows.extend(group);
+                for (_, rest) in groups.by_ref() {
+                    self.capture_facts.pin_omission_windows.extend(rest);
+                }
+                break;
+            }
             if !healed {
                 self.capture_facts.pin_omission_windows.extend(group);
                 continue;
+            }
+            // Applying a healed group costs the loss removal plus the
+            // plan-skip retain scan, charged before the work. A refusal
+            // applies nothing: this group and every unjudged group keep
+            // their skips.
+            let apply_whole = 1u64.saturating_add(self.plan.skipped.len() as u64);
+            if !self.budget.charge(apply_whole) {
+                self.capture_facts.pin_omission_windows.extend(group);
+                for (_, rest) in groups.by_ref() {
+                    self.capture_facts.pin_omission_windows.extend(rest);
+                }
+                break;
             }
             // Staging is a capture-start transaction, always resolved
             // before the capture runs; at settle only .history holds gaps.
@@ -32824,11 +32920,14 @@ impl Engine {
     /// digest), that identity never wavered (stable row key, no
     /// same-key divergence, clean continuity sets), and no per-module
     /// loss surface moved (mid-window latch plus last-seen entries and
-    /// the sticky history surfaces). `None` keeps the skip.
+    /// the sticky history surfaces). `None` keeps the skip. The skips
+    /// group comes borrowed from the settle index: no per-window scan
+    /// or clone (its cost is charged by [`pin_omission_proof_whole`]).
     fn pin_omission_proof(
         &self,
         window: &PinOmissionWindow,
         settled_ns: u64,
+        skips_index: &BTreeMap<plan::ModuleId, BTreeMap<DecodedOccurrence, Skipped>>,
     ) -> Option<render::PinOmissionNote> {
         // Structural backstop: a blocked entry never settles, even if
         // its window reached proof (the settle filter drops these
@@ -32886,21 +32985,21 @@ impl Engine {
             return None;
         }
         let history = self.capture_facts.visible_history();
-        let skips_now: BTreeMap<DecodedOccurrence, Skipped> = history
-            .skips
-            .iter()
-            .filter(|(occurrence, _)| occurrence.module() == window.provenance.module_id)
-            .map(|(occurrence, skip)| (occurrence.clone(), skip.clone()))
-            .collect();
-        if skips_now != window.history_skips {
+        // Borrowed from the settle index: every entry on both sides is
+        // charged by the whole-cost formula; nothing clones per window.
+        let skips_equal = match skips_index.get(&window.provenance.module_id) {
+            Some(skips_now) => *skips_now == window.history_skips,
+            None => window.history_skips.is_empty(),
+        };
+        if !skips_equal {
             return None;
         }
-        let refused_now = history.refusals.get(&window.provenance.module_id).cloned();
-        if refused_now != window.refusal {
+        let refused_now = history.refusals.get(&window.provenance.module_id);
+        if refused_now != window.refusal.as_ref() {
             return None;
         }
-        let lowered_now = history.lowerings.get(&window.provenance.module_id).cloned();
-        if lowered_now != window.lowering {
+        let lowered_now = history.lowerings.get(&window.provenance.module_id);
+        if lowered_now != window.lowering.as_ref() {
             return None;
         }
         // A failed clock reads 0; the note's stamps must be present and
@@ -32927,7 +33026,9 @@ impl Engine {
             module_entries_skipped_at_omission: window.entries_skipped.len(),
             module_entries_skipped_at_settle: window.last_seen_entries_skipped.len(),
             module_history_skips_at_omission: window.history_skips.len(),
-            module_history_skips_at_settle: skips_now.len(),
+            module_history_skips_at_settle: skips_index
+                .get(&window.provenance.module_id)
+                .map_or(0, BTreeMap::len),
             module_refused_at_omission: window.refusal.is_some(),
             module_refused_at_settle: refused_now.is_some(),
             module_lowered_at_omission: window.lowering.is_some(),

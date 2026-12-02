@@ -1547,10 +1547,11 @@ fn privileged_inventory_system_manifest_scale4097_softsm_edges_lp64() -> Result<
 /// S1 edge (live or folded, the same populated-mechanisms proof), or
 /// a named late-attach gap disclosing the loss (the R-51 route-loss
 /// pair). A bound call with neither is a silent drop and fails. Typed
-/// records only: the `semantic_edges[]`/`gaps[]` arrays plus the
-/// ledger's LEDGER transcript. `P11SCOPE_SCALE2_TARGET` raises the
-/// target up to 8,192 as above. Prints SCALE2_E2E lines. Root BPF
-/// lane, serial, a few minutes.
+/// records only: the `semantic_edges[]`/`gaps[]` arrays, with the
+/// bound calls proven running by the MAPPED-after-gate proof and the
+/// alive-at-stop check. `P11SCOPE_SCALE2_TARGET` raises the target up
+/// to 8,192 as above. Prints SCALE2_E2E lines. Root BPF lane, serial,
+/// a few minutes.
 #[test]
 #[ignore = "privileged: inventory --system --manifest over 4097+ endpoints without prearm attaches an S1 edge or names a late-attach gap, never silence"]
 fn privileged_inventory_system_manifest_scale4097_lateprovider_lp64() -> Result<()> {
@@ -1601,21 +1602,6 @@ fn scale_late_attach_gap_disclosed(gaps: &[serde_json::Value]) -> bool {
             Some("semantic calls unrouted" | "semantic admission refused")
         )
     })
-}
-
-/// Bound calls the scale ledger issued: the summed `n` over its typed
-/// LEDGER records. The twin's verdict needs this precondition: an edge
-/// or a gap means nothing when the workload issued no calls, and a
-/// zero-call run is a fixture failure, not coverage.
-fn scale_ledger_bound_calls(transcript: &str) -> u64 {
-    transcript
-        .lines()
-        .filter(|line| line.starts_with("LEDGER "))
-        .filter_map(|line| {
-            line.split_whitespace()
-                .find_map(|field| field.strip_prefix("n=")?.parse::<u64>().ok())
-        })
-        .sum()
 }
 
 /// The non-prearmed twin's verdict over the ledger caller's populated
@@ -1674,16 +1660,6 @@ fn scale_twin_verdict_refuses_load_only_gaps() {
             "{subject} is load, not coverage"
         );
     }
-}
-
-#[test]
-fn scale_ledger_bound_calls_sums_n_over_typed_records() {
-    let transcript = "IDENT cell=E pid=1\n\
-         LEDGER cell=E module=/m.so fn=C_Sign mech=- n=10 bad=0 phase=main\n\
-         MAPPED cell=E pid=1\n\
-         LEDGER cell=E module=/m.so fn=C_Sign mech=- n=5 bad=0 phase=main\n";
-    assert_eq!(scale_ledger_bound_calls(transcript), 15);
-    assert_eq!(scale_ledger_bound_calls("IDENT cell=E pid=1\n"), 0);
 }
 
 /// Counts the ledger caller's populated folded aggregates in a scale
@@ -2218,6 +2194,13 @@ fn scale4097_inner(
         }
         std::thread::sleep(Duration::from_millis(100));
     };
+    // Twin only (cf. the headline cell): the ledger mapped post-gate
+    // and must still be running its paced loop at observer stop, so
+    // the verdict's bound calls are real, not a dead workload with
+    // ambient gaps. The prearmed cell keeps its historical shape.
+    if !prearm_module {
+        target.ensure_alive("at observer stop")?;
+    }
     target.kill();
     drop(holder);
     let rc = status.code().unwrap_or(-1);
@@ -2441,13 +2424,11 @@ fn scale4097_inner(
         // Twin verdict (KI-17 path): the bound calls either attached
         // (a populated edge, same proof as above) or shed with a
         // named late-attach gap; neither is a silent drop. Typed
-        // records only: the gaps array plus the LEDGER transcript.
-        let bound = scale_ledger_bound_calls(&std::fs::read_to_string(&ledger_out)?);
-        println!("SCALE2_E2E ledger_bound_calls={bound}");
-        ensure!(
-            bound > 0,
-            "the ledger issued bound calls (a zero-call run cannot pin the late path)"
-        );
+        // records only: the `semantic_edges[]`/`gaps[]` arrays. The
+        // bound calls are the MAPPED ledger's paced loop, proven
+        // running by the MAPPED-after-gate proof and the alive-at-stop
+        // check: its LEDGER transcript cannot serve here (it flushes
+        // only after all 40k paced iterations, long past the stop).
         let verdict = scale_late_provider_verdict(populated, gaps)?;
         println!("SCALE2_E2E verdict={verdict}");
     }

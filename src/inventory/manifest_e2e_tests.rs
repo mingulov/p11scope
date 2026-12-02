@@ -1946,6 +1946,71 @@ fn scale_twin_prereg_binds_the_ledger_pair() {
 }
 
 #[test]
+fn scale_twin_gap_path_accepts_a_report_shaped_starved_run() {
+    // Extraction-level proof for the gap-accept path (no live run
+    // needed): a report-shaped fixture for a starved ledger (no
+    // edges, live main-phase magnitude) flows through the same
+    // module-label extraction and gap helpers the live site calls,
+    // and the verdict accepts via each bound disclosure in turn.
+    // Guards against JSON-shape drift the narrow unit fixtures would
+    // miss (modules[] id/paths keys, null module on refusals).
+    let live_main = 35990u64;
+    let prereg_report = serde_json::json!({
+        "modules": [
+            {"id": "m1", "paths": ["/tmp/copy-0.so"]},
+            {"id": "m7", "paths": ["/usr/lib/softhsm/libsofthsm2.so"]},
+        ],
+        "gaps": [
+            {
+                "subject": "physical provider use preceded first observed semantic registration",
+                "caller": "c7",
+                "module": "m7",
+                "pid": null,
+                "reason": "before_semantic_boundary",
+                "repeats": 1,
+            },
+            {
+                "subject": "semantic calls unrouted",
+                "caller": null,
+                "module": null,
+                "pid": null,
+                "reason": "10 calls shed without a route (unobserved=10) with 0 bindings",
+                "repeats": 1,
+            },
+        ],
+    });
+    let gaps = prereg_report["gaps"].as_array().unwrap();
+    let modules = ledger_module_labels(&prereg_report, "/usr/lib/softhsm/libsofthsm2.so");
+    let refused = ledger_admission_refused(gaps, "c7");
+    let prereg = ledger_preregistration_gap(gaps, "c7", &modules);
+    assert!(prereg);
+    assert_eq!(
+        scale_late_provider_verdict(0, live_main, refused, prereg, false).unwrap(),
+        "late-attach-gaps"
+    );
+    let refused_report = serde_json::json!({
+        "modules": [{"id": "m7", "paths": ["/usr/lib/softhsm/libsofthsm2.so"]}],
+        "gaps": [{
+            "subject": "semantic admission refused",
+            "caller": "c7",
+            "module": null,
+            "pid": null,
+            "reason": "capacity",
+            "repeats": 1,
+        }],
+    });
+    let gaps = refused_report["gaps"].as_array().unwrap();
+    let modules = ledger_module_labels(&refused_report, "/usr/lib/softhsm/libsofthsm2.so");
+    let refused = ledger_admission_refused(gaps, "c7");
+    let prereg = ledger_preregistration_gap(gaps, "c7", &modules);
+    assert!(refused);
+    assert_eq!(
+        scale_late_provider_verdict(0, live_main, refused, prereg, false).unwrap(),
+        "late-attach-gaps"
+    );
+}
+
+#[test]
 fn scale_twin_module_labels_name_the_provider_record() {
     let report = serde_json::json!({
         "modules": [

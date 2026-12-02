@@ -143,16 +143,16 @@ def emit_step_summary(returncode, summary_path, canary=False, stage_file=None):
     """Write the constant step summary for a CI boundary wrapper run.
 
     The returncode selects pass/fail (zero passes, anything else
-    fails); the step kind selects the failure constant: a canary step
-    keeps its hits/files counts, a non-canary step reports only that
-    it failed with its output withheld. A non-canary step may also
-    name its failure class: when stage_file carries a RELEASE_STAGES
-    token and the code is a bounded failure exit, the summary names
-    that stage and code; any other stage input renders the plain
-    line. Only the constant line is written and printed, to stdout on
-    pass and stderr on failure. Renderer only: always succeeds when
-    its arguments parse, so a summary failure can never mask the step
-    code.
+    fails); the step kind selects the constant: a canary step keeps
+    its pass line or its hits/files counts, a non-canary step reports
+    only that it passed or failed with its output withheld. A
+    non-canary step may also name its failure class: when stage_file
+    carries a RELEASE_STAGES token and the code is a bounded failure
+    exit, the summary names that stage and code; any other stage input
+    renders the plain line. Only the constant line is written and
+    printed, to stdout on pass and stderr on failure. Renderer only:
+    always succeeds when its arguments parse, so a summary failure
+    can never mask the step code.
     """
     if returncode == 0:
         summary = render_privacy_passed() if canary else render_step_passed()

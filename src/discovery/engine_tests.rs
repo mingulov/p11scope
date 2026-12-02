@@ -124321,6 +124321,171 @@ fn pin_omission_settle_observes_past_the_first_stride_to_completion() {
     );
 }
 
+/// Settlement twin: two windows sharing one history key across a chunk
+/// boundary, on different modules. The early sibling observes clean
+/// before the key blocks; the late sibling latches in a later chunk.
+/// A blocked entry never settles: the shared gap stands with no note
+/// even though the early sibling proves alone. Without the structural
+/// block the early sibling heals the shared entry (false heal).
+#[test]
+fn pin_omission_blocked_shared_key_cannot_settle_across_chunks() {
+    let (mut engine, victim_id, healthy, _) = committed_two_provider_engine_with_pin_loss();
+    let module = engine
+        .plan
+        .modules
+        .iter()
+        .find(|module| module.object == healthy)
+        .cloned()
+        .expect("healthy row planned");
+    let victim_row = engine
+        .plan
+        .modules
+        .iter()
+        .find(|module| module.object == victim_id)
+        .cloned()
+        .expect("victim row planned");
+    // The shared key's first window plus fillers for the first chunk.
+    let keys = file_direct_omission_windows(&mut engine, &module, GRAPH_STRIDE);
+    assert_eq!(
+        engine.capture_facts.pin_omission_windows.len(),
+        GRAPH_STRIDE,
+        "first chunk filed"
+    );
+    // The late sibling: same history key, different object and module,
+    // provable baseline (records; blocks only when its sweep latches).
+    let shared = keys[0].clone();
+    let baseline = engine
+        .pinned
+        .owned_timing_key(module.object)
+        .expect("module pinned");
+    engine.capture_facts.record_pin_omission(
+        &engine.plan,
+        PinGapProvenance {
+            module_id: victim_row.id,
+            object: victim_id,
+            key: None,
+            slot_index: None,
+            path: victim_row.path.clone(),
+        },
+        &Skipped {
+            subject: shared.0.clone(),
+            reason: shared.1.clone(),
+        },
+        Some(baseline),
+        false,
+    );
+    assert_eq!(
+        engine.capture_facts.pin_omission_windows.len(),
+        GRAPH_STRIDE + 1,
+        "sibling recorded past the first chunk"
+    );
+    // The sibling's module row re-keys: its sweep latches unsettleable.
+    let sibling = engine
+        .capture_facts
+        .pin_omission_windows
+        .iter_mut()
+        .find(|window| {
+            window.history_key == shared && window.provenance.module_id == victim_row.id
+        })
+        .expect("sibling window recorded");
+    sibling.provenance.key = Some(overlay_key(99));
+    engine.settle_terminal_drain();
+    assert!(
+        engine
+            .capture_facts
+            .blocked_pin_omission_keys
+            .contains(&shared),
+        "the late latch blocks the shared key: {:?}",
+        engine.capture_facts.blocked_pin_omission_keys
+    );
+    assert!(
+        engine.capture_facts.history.losses.contains_key(&shared),
+        "the blocked shared entry stands"
+    );
+    assert_eq!(
+        engine.settled_pin_omission_notes().len(),
+        GRAPH_STRIDE - 1,
+        "every unblocked window proves; the shared entry files no note"
+    );
+}
+
+/// Proof twin: the healing proof refuses a blocked key even when the
+/// window reached proof with everything else clean (the settle filter
+/// drops these groups first; this backstops it if it ever doesn't).
+/// Removing the re-check turns the second assertion RED.
+#[test]
+fn pin_omission_proof_refuses_a_blocked_key() {
+    let (mut engine, _victim, healthy, _) = committed_two_provider_engine_with_pin_loss();
+    let module = engine
+        .plan
+        .modules
+        .iter()
+        .find(|module| module.object == healthy)
+        .cloned()
+        .expect("healthy row planned");
+    file_direct_omission_windows(&mut engine, &module, 1);
+    engine
+        .capture_facts
+        .observe_pin_rejoins(&engine.plan, &engine.pinned);
+    let window = engine.capture_facts.pin_omission_windows[0].clone();
+    assert!(
+        window.rejoined.is_some(),
+        "the sweep records the rejoin"
+    );
+    let settled_ns = crate::attach::monotonic_ns().unwrap_or(0);
+    assert!(
+        engine.pin_omission_proof(&window, settled_ns).is_some(),
+        "unblocked window proves"
+    );
+    engine
+        .capture_facts
+        .blocked_pin_omission_keys
+        .insert(window.history_key.clone());
+    assert!(
+        engine.pin_omission_proof(&window, settled_ns).is_none(),
+        "blocked key never proves"
+    );
+}
+
+/// Settlement twin: a first chunk that evicts entirely must not end the
+/// settle cycle. Every survivor past it is still observed in final
+/// state: ending the loop on a zero cursor strands survivors on stale
+/// state and their healable gaps stand.
+#[test]
+fn pin_omission_settle_observes_survivors_after_a_fully_evicted_first_chunk() {
+    let (mut engine, _victim, healthy, _) = committed_two_provider_engine_with_pin_loss();
+    let module = engine
+        .plan
+        .modules
+        .iter()
+        .find(|module| module.object == healthy)
+        .cloned()
+        .expect("healthy row planned");
+    let keys = file_direct_omission_windows(&mut engine, &module, GRAPH_STRIDE + 3);
+    // The whole first chunk re-keys: its sweep evicts every window.
+    for window in engine.capture_facts.pin_omission_windows[..GRAPH_STRIDE].iter_mut() {
+        window.provenance.key = Some(overlay_key(99));
+    }
+    engine.settle_terminal_drain();
+    for key in &keys[..GRAPH_STRIDE] {
+        assert!(
+            engine.capture_facts.history.losses.contains_key(key),
+            "evicted gap {key:?} stands"
+        );
+    }
+    for key in &keys[GRAPH_STRIDE..] {
+        assert!(
+            !engine.capture_facts.history.losses.contains_key(key),
+            "survivor gap {key:?} withdrawn"
+        );
+    }
+    assert_eq!(
+        engine.settled_pin_omission_notes().len(),
+        3,
+        "every survivor proves out past the evicted chunk"
+    );
+}
+
 /// Mechanism twin for the startup admission race (directly injected
 /// unarmed newcomer, no arm phase ran): its initial export attach
 /// retries instead of filing a stale no-context gap, and the queued

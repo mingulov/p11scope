@@ -3678,11 +3678,17 @@ impl CaptureFacts {
     /// unsettleable (no baseline, moved loss, diverged identity, re-keyed
     /// module) move their history key to the blocked set and leave the
     /// queue: they still block their group at settle but are never swept
-    /// again.
-    fn observe_pin_rejoins(&mut self, plan: &plan::AttachPlan, pinned: &PinnedObjects) {
+    /// again. Returns whether the sweep wrapped past the pre-sweep tail
+    /// (every survivor observed this cycle): callers that sweep to
+    /// completion loop on this, never on the cursor value.
+    fn observe_pin_rejoins(
+        &mut self,
+        plan: &plan::AttachPlan,
+        pinned: &PinnedObjects,
+    ) -> bool {
         if self.pin_omission_windows.is_empty() {
             self.pin_omission_cursor = 0;
-            return;
+            return true;
         }
         #[cfg(not(test))]
         let stride = GRAPH_STRIDE.max(1);
@@ -3729,9 +3735,10 @@ impl CaptureFacts {
         let end = start.saturating_add(stride).min(pre_len);
         if start >= end {
             // A stale cursor (only external mutation can strand it past
-            // the tail) heals by wrapping: the next sweep restarts.
+            // the tail) heals by wrapping: the next sweep restarts, and
+            // a completion loop ends instead of spinning on no progress.
             self.pin_omission_cursor = 0;
-            return;
+            return true;
         }
         #[cfg(test)]
         let mut swept = 0u64;
@@ -3815,6 +3822,12 @@ impl CaptureFacts {
         // blocked tail of the chunk, and resume after the kept. Tail
         // windows swapped in sit at or past the cursor, so none is
         // skipped; reaching the pre-sweep tail wraps the cursor.
+        //
+        // The return reports a real wrap (the tail was reached, so every
+        // survivor was observed this cycle), never the cursor value: a
+        // fully evicted chunk also parks the cursor at its start, which
+        // reads 0 without having observed anything past it.
+        let wrapped = end == pre_len;
         if !blocked_in_chunk.is_empty() {
             self.blocked_pin_omission_keys
                 .extend(blocked_in_chunk.iter().cloned());
@@ -3828,12 +3841,13 @@ impl CaptureFacts {
             for index in (write..end).rev() {
                 self.pin_omission_windows.swap_remove(index);
             }
-            self.pin_omission_cursor = if end == pre_len { 0 } else { write };
-        } else if end == pre_len {
+            self.pin_omission_cursor = if wrapped { 0 } else { write };
+        } else if wrapped {
             self.pin_omission_cursor = 0;
         } else {
             self.pin_omission_cursor = end;
         }
+        wrapped
     }
 }
 
@@ -32646,16 +32660,19 @@ impl Engine {
         // Bounded sweeps to completion: the cursor restarts so every
         // window is observed in final state; each pass observes at most
         // one stride, so the final observation costs no more per pass
-        // than any commit's. The loop ends when the cursor wraps (the
-        // full cycle observed every survivor) or the queue drains.
+        // than any commit's. The loop ends on a real wrap (the full
+        // cycle observed every survivor) or when the queue drains —
+        // never on the cursor value, which a fully evicted chunk also
+        // parks at its start.
         self.capture_facts.pin_omission_cursor = 0;
         loop {
             if self.capture_facts.pin_omission_windows.is_empty() {
                 break;
             }
-            self.capture_facts
-                .observe_pin_rejoins(&self.plan, &self.pinned);
-            if self.capture_facts.pin_omission_cursor == 0 {
+            if self
+                .capture_facts
+                .observe_pin_rejoins(&self.plan, &self.pinned)
+            {
                 break;
             }
         }
@@ -32673,11 +32690,16 @@ impl Engine {
                 .or_default()
                 .push(window);
         }
-        // Blocked groups need no handling here: their windows never
-        // survive the sweep above (the sweep drops blocked-key windows
-        // unobserved), so no group forms for them and their skips stand
-        // untouched.
         for (key, group) in by_key {
+            // Structural: a blocked entry never settles, even when a
+            // sibling window observed clean in an earlier chunk before
+            // the key blocked in a later chunk of the same settle
+            // cycle. The sweep drops blocked-key windows unobserved,
+            // but a window it already kept is never revisited.
+            if self.capture_facts.blocked_pin_omission_keys.contains(&key) {
+                self.capture_facts.pin_omission_windows.extend(group);
+                continue;
+            }
             let mut notes = Vec::new();
             let mut healed = true;
             for window in &group {
@@ -32719,6 +32741,16 @@ impl Engine {
         window: &PinOmissionWindow,
         settled_ns: u64,
     ) -> Option<render::PinOmissionNote> {
+        // Structural backstop: a blocked entry never settles, even if
+        // its window reached proof (the settle filter drops these
+        // groups first; this refuses them if it ever doesn't).
+        if self
+            .capture_facts
+            .blocked_pin_omission_keys
+            .contains(&window.history_key)
+        {
+            return None;
+        }
         // The rejoin must equal the baseline exactly: a same-key file
         // with changed bytes (or a touch, which moves ctime) never
         // proves the same object. Dropped-slot windows need both files.

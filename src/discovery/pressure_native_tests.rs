@@ -4884,7 +4884,7 @@ fn refresh_ledger_records_every_queue_event() {
     assert_eq!(entry.prev_serial, Some(1));
     // Idempotent retry records nothing.
     let before = engine.refresh_queue.refresh_ledger().len();
-    assert!(engine.request_refresh_with(head_pid, Some(3_000), false, None));
+    assert!(engine.request_refresh_with(head_pid, Some(3_000), false, None, None));
     assert_eq!(engine.refresh_queue.refresh_ledger().len(), before);
     // Production completion drops the renewed generation and records
     // exactly it.

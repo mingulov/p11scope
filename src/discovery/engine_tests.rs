@@ -61098,6 +61098,262 @@ fn refresh_queue_full_consumed_retained_view_defers_unfinished() {
     );
 }
 
+/// Fail-closed twin: a retained view whose generation died is dropped
+/// work even when the pid lives again — a dead original under a reused
+/// pid never retries (its owed refresh belongs to the dead generation).
+#[test]
+fn refresh_queue_full_consumed_reused_pid_with_dead_view_files_live_loss() {
+    let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
+    let mut command = std::process::Command::new("sleep");
+    command.arg("600");
+    let child = ParkedSleep::spawn_unparked(&mut command);
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(5_001), pid).unwrap());
+    assert!(
+        engine.views[0].still_the_same(),
+        "fixture precondition: the retained view is live"
+    );
+    child.close();
+    assert!(
+        !engine.views[0].still_the_same(),
+        "fixture precondition: the retained generation died"
+    );
+    // The pid is reused: a live successor answers under the same number.
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let accepted = engine.request_refresh_consumed(pid, Some(4_000_000));
+    assert_eq!(
+        r2_refusal(&engine, accepted),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// A recorded exit at or after a viewless record's hook proves the
+/// record's generation ended, so the live pid is a successor and its
+/// refused refresh is dropped work. An exit that predates the hook, or
+/// an unknown hook, proves nothing and still defers.
+#[test]
+fn refresh_queue_full_consumed_record_exit_orders_reuse() {
+    for (label, hook, exit, loss) in [
+        ("exit after hook", Some(1_000u64), 2_000u64, true),
+        ("exit at hook", Some(2_000u64), 2_000u64, true),
+        ("exit before hook", Some(3_000u64), 2_000u64, false),
+        ("unknown hook", None, 2_000u64, false),
+        ("zero hook", Some(0u64), 2_000u64, false),
+    ] {
+        let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
+        let pid = FAKE_PID_FLOOR + 30_000;
+        // A live successor answers under the pid.
+        std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+        engine.unmatched_leader_exit_events.insert((pid, exit));
+        assert!(
+            engine.unmatched_leader_exit_events.contains(&(pid, exit)),
+            "{label}: fixture precondition: the exit is recorded"
+        );
+        let accepted = match hook {
+            Some(hook) => engine.request_refresh_consumed_for_record(pid, Some(4_000_000), hook),
+            None => engine.request_refresh_consumed(pid, Some(4_000_000)),
+        };
+        let expected = if loss {
+            R2Refusal {
+                accepted: false,
+                truncated: 1,
+                dropped: 0,
+                dropped_unknown: 1,
+                max_dropped_age_ms: None,
+                refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+            }
+        } else {
+            R2Refusal {
+                accepted: false,
+                truncated: 0,
+                dropped: 0,
+                dropped_unknown: 0,
+                max_dropped_age_ms: None,
+                refresh_rows: vec![R2_UNFINISHED.to_string()],
+            }
+        };
+        assert_eq!(r2_refusal(&engine, accepted), expected, "{label}");
+    }
+}
+
+/// Caller-level twin (export intake): an export record whose hook
+/// predates a recorded exit belongs to a dead generation — at a full
+/// queue its refresh is dropped with the R2 loss, never deferred.
+#[test]
+fn refresh_queue_full_consumed_export_record_with_exit_files_live_loss() {
+    let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
+    let pid = FAKE_PID_FLOOR + 10_000;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    engine.unmatched_leader_exit_events.insert((pid, 6_000));
+    let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    record.kind = DISCOVERY_KIND_FUNCTION_LIST_RETURN;
+    record.symbol_id = HookRegistry::builtin().id("C_GetFunctionList").unwrap();
+    record.pid_tgid = u64::from(pid) << 32;
+    record.hook_ts_ns = 5_000;
+    let outcome = engine
+        .process_export_record(
+            &record,
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    assert_eq!(
+        outcome,
+        DiscoveryRecordOutcome::Rejected(RecordRejection::ExportNoRetainedView)
+    );
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// Caller-level twin (selection intake): a selection result whose hook
+/// predates a recorded exit belongs to a dead generation — at a full
+/// queue its refresh is dropped with the R2 loss, never deferred.
+#[test]
+fn refresh_queue_full_consumed_selection_record_with_exit_files_live_loss() {
+    let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
+    let pid = FAKE_PID_FLOOR + 10_000;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    engine.unmatched_leader_exit_events.insert((pid, 6_000));
+    engine.selection_bindings.insert(
+        7,
+        SelectionBindingFact {
+            id: 7,
+            context: LoaderContextId::from_case_id(1),
+            view: ProcessViewId(999),
+            object: PinnedObjectId(1),
+            file_offset: 0,
+            hook_id: HookRegistry::builtin().id("C_GetInterface").unwrap(),
+            abi: HookAbi::Interface,
+            attached: true,
+            retired: false,
+            provider: plan::ModuleId(0),
+            observed: false,
+            coverage: SelectionCoverageState::OwnedOpen(NonZeroU64::new(1).unwrap()),
+        },
+    );
+    let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    record.kind = DISCOVERY_KIND_INTERFACE_RETURN;
+    record.pid_tgid = u64::from(pid) << 32;
+    record.binding_id = 7;
+    record.hook_ts_ns = 5_000;
+    let outcome = engine
+        .process_selection_lowering(
+            &record,
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    assert_eq!(
+        outcome,
+        DiscoveryRecordOutcome::Rejected(RecordRejection::SelectionUnattributed)
+    );
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// Caller-level twin (loader intake): a loader hit whose hook predates
+/// a recorded exit belongs to a dead generation — at a full queue its
+/// refresh is dropped with the R2 loss, never deferred.
+#[test]
+fn refresh_queue_full_consumed_loader_record_with_exit_files_live_loss() {
+    let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
+    let pid = FAKE_PID_FLOOR + 10_000;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    engine.unmatched_leader_exit_events.insert((pid, 6_000));
+    engine.counter_snapshot.loader_hits = 1;
+    let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    record.kind = DISCOVERY_KIND_LOADER;
+    record.pid_tgid = u64::from(pid) << 32;
+    record.hook_ts_ns = 5_000;
+    let outcome = engine
+        .process_loader_record(
+            QueuedDiscoveryRecord {
+                record,
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            },
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+    assert_eq!(
+        outcome,
+        DiscoveryRecordOutcome::Rejected(RecordRejection::LoaderNoRetainedView)
+    );
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// Caller-level twin (exec intake): an unmatched exec whose hook
+/// predates a recorded exit belongs to a dead generation — at a full
+/// queue its refresh is dropped with the R2 loss, never deferred.
+#[test]
+fn refresh_queue_full_consumed_exec_record_with_exit_files_live_loss() {
+    let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
+    let pid = FAKE_PID_FLOOR + 10_000;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    engine.unmatched_leader_exit_events.insert((pid, 6_000));
+    let mut record = exec_record_for(pid);
+    record.hook_ts_ns = 5_000;
+    engine.dispatch_lifecycle_record(
+        &mut ScriptedSession::default(),
+        &record,
+        &mut PendingViewRetirements::new(),
+    );
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
 #[test]
 fn refresh_queue_full_consumed_under_collected_finish_files_live_loss() {
     // The collected finish runs no service pass: even a live member's

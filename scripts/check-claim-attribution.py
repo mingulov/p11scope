@@ -18,7 +18,7 @@ Units (keys the checker derives; every one needs exactly one row):
 
 Row evidence (a row with neither fails as an empty row):
   commits[]  each citation's SHA must be an ancestor of --tip and NOT an
-      ancestor of --base (default tip is rolling #5 fb61dc270; the
+      ancestor of --base (default tip is rolling #7 part 2 03d6ee3ca; the
       integrator passes the candidate). Patch-id is diagnostic only: an
       off-line SHA fails even with an on-line twin, and the reason names
       the twin to cite instead ("cite X instead"). Every symbol must
@@ -35,7 +35,7 @@ only when units and rows match exactly and every row passes.
 
 Usage:
   python3 -I scripts/check-claim-attribution.py [--base v0.7.1]
-      [--tip fb61dc270] [--data scripts/claim-attribution.json]
+      [--tip 03d6ee3ca] [--data scripts/claim-attribution.json]
 Prints one JSON verdict document to stdout, a human summary to stderr.
 Exit 1: row/unit failures. Exit 2: usage, schema, or extraction errors.
 """
@@ -51,7 +51,7 @@ _PATH_SPEC = re.compile(r"^[\w./-]+\.(rs|md|json|py|sh|c|h|toml|yml|txt|sum):")
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DATA = ROOT / "scripts" / "claim-attribution.json"
 DEFAULT_BASE = "v0.7.1"
-DEFAULT_TIP = "fb61dc270"
+DEFAULT_TIP = "03d6ee3ca"
 CLAIM_FILES = frozenset({
     "CHANGELOG.md",
     "docs/releases/v0.7.2.md",

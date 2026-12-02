@@ -510,6 +510,25 @@ versioned separately and are opaque, exact dispatch keys.
   the probe window — death by signal (exit 130) when the signal was
   not ignored, or a silently lost stop that ran on when SIGINT was
   inherited ignored by a backgrounded launch — and is intended.
+- A folded caller whose edge was withheld but whose instances were
+  observed now folds the instances' live semantic labels into the
+  module's per-label distribution beside the edge's own label, instead
+  of folding withheld-only labels with observed mechanisms from
+  different sources. Labels and mechanisms always come from the same
+  sources now; no bound is raised and overflow keeps its typed
+  counters.
+- A process admitted while the capture is still arming, or on a pass
+  that closed additions, now retries its provider attach on the next
+  pass instead of filing a permanent no-context gap beside exact
+  counts: every skipped loader arm stamps the deferred re-arm it owes,
+  charged against the unchanged pass budget and scoped to live
+  export-bearing views. Startup races no longer leave a stale PARTIAL
+  skip.
+- Pass markers and periodic totals in the event stream now carry the
+  settled losses still awaiting disclosure (`pending_aggregates`),
+  so a mid-run stream reads partial like the text coverage line
+  instead of a clean zero. The count is additive and settles to zero
+  once the final flush discloses the rows.
 
 ### Known limitations
 
@@ -550,6 +569,7 @@ Known issues in 0.7.2 (details in [Known limitations in 0.7.2](docs/known-limita
 - [KI-35](docs/known-limitations.md#ki-35): Firefox without a PKCS#11 module can read PARTIAL under `run`.
 - [KI-36](docs/known-limitations.md#ki-36): a stop can drop the last inventory calls without counting them.
 - [KI-37](docs/known-limitations.md#ki-37): `inventory diff` marks every user of a module changed when one caller folds.
+- [KI-38](docs/known-limitations.md#ki-38): a `--system` run can end PARTIAL when processes exit before discovery finishes.
 
 Other limits retained from earlier releases include:
 

@@ -455,8 +455,145 @@
    "limits": []
   },
   {
+   "id": "WN-handback",
+   "site": "docs/releases/v0.7.2.md:35",
+   "claim": "capture survives per-process failures",
+   "commits": [
+    {
+     "sha": "de7e2bd31",
+     "symbols": [
+      "degrades to a counted gap",
+      "scan failed, exit"
+     ]
+    },
+    {
+     "sha": "1fad2e511",
+     "symbols": [
+      "deferred_fatal",
+      "the fatal returns after publication"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u21",
+   "unit": "notes:whatsnew:20",
+   "limits": []
+  },
+  {
+   "id": "WN-bpf",
+   "site": "docs/releases/v0.7.2.md:36",
+   "claim": "probe pairing and refused-call counts",
+   "commits": [
+    {
+     "sha": "3a8c31f60",
+     "symbols": [
+      "COUNT_ONLY_SWITCHED",
+      "without_switch_bit"
+     ]
+    },
+    {
+     "sha": "aedc60410",
+     "symbols": [
+      "attests the admitted",
+      "counts exactly once per probe firing"
+     ]
+    },
+    {
+     "sha": "0345c55c6",
+     "symbols": [
+      "SLOT_COUNT_ONLY_CLEARED",
+      "clear_count_only_switches"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u22",
+   "unit": "notes:whatsnew:21",
+   "limits": []
+  },
+  {
+   "id": "WN-packaging",
+   "site": "docs/releases/v0.7.2.md:37",
+   "claim": "package license, size and doc metadata",
+   "commits": [
+    {
+     "sha": "98124daeb",
+     "symbols": [
+      "license_rollup",
+      "workspace_crate_licenses"
+     ]
+    },
+    {
+     "sha": "70bbf877c",
+     "symbols": [
+      "Installed-Size",
+      "payload"
+     ]
+    },
+    {
+     "sha": "b08761059",
+     "symbols": [
+      "doc_dir_entries",
+      "%dir"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u23",
+   "unit": "notes:whatsnew:22",
+   "limits": []
+  },
+  {
+   "id": "WN-pressure",
+   "site": "docs/releases/v0.7.2.md:38",
+   "claim": "loader slots recycle under pressure",
+   "commits": [
+    {
+     "sha": "ae5c961ba",
+     "symbols": [
+      "free_slot",
+      "incarnation_start_ns"
+     ]
+    },
+    {
+     "sha": "c8693eef1",
+     "symbols": [
+      "reusing_retired"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u24",
+   "unit": "notes:whatsnew:23",
+   "limits": []
+  },
+  {
+   "id": "WN-privatemount",
+   "site": "docs/releases/v0.7.2.md:39",
+   "claim": "private-mount providers match identity",
+   "commits": [
+    {
+     "sha": "cb503e26e",
+     "symbols": [
+      "mount_super_options_for_tmpfs_device"
+     ]
+    },
+    {
+     "sha": "d12652a7a",
+     "symbols": [
+      "stat_dev_pair",
+      "from_kdev"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "notes-new#u25",
+   "unit": "notes:whatsnew:24",
+   "limits": []
+  },
+  {
    "id": "UP-compat",
-   "site": "docs/releases/v0.7.2.md:87",
+   "site": "docs/releases/v0.7.2.md:83",
    "claim": "JSON compat warning",
    "commits": [
     {
@@ -474,7 +611,7 @@
   },
   {
    "id": "UP-keysizes",
-   "site": "docs/releases/v0.7.2.md:88",
+   "site": "docs/releases/v0.7.2.md:84",
    "claim": "sizes flag conditions",
    "commits": [
     {
@@ -491,7 +628,7 @@
   },
   {
    "id": "UP-fold",
-   "site": "docs/releases/v0.7.2.md:89",
+   "site": "docs/releases/v0.7.2.md:85",
    "claim": "fold consumer action",
    "commits": [
     {
@@ -509,7 +646,7 @@
   },
   {
    "id": "UP-notes",
-   "site": "docs/releases/v0.7.2.md:90",
+   "site": "docs/releases/v0.7.2.md:86",
    "claim": "notes[] surface",
    "commits": [
     {
@@ -526,7 +663,7 @@
   },
   {
    "id": "UP-versions",
-   "site": "docs/releases/v0.7.2.md:91",
+   "site": "docs/releases/v0.7.2.md:87",
    "claim": "v6/v7/v9 sections",
    "commits": [
     {
@@ -555,7 +692,7 @@
   },
   {
    "id": "UP-opcounts",
-   "site": "docs/releases/v0.7.2.md:92",
+   "site": "docs/releases/v0.7.2.md:88",
    "claim": "length-query convention",
    "commits": [
     {
@@ -573,7 +710,7 @@
   },
   {
    "id": "UP-v1v5",
-   "site": "docs/releases/v0.7.2.md:93",
+   "site": "docs/releases/v0.7.2.md:89",
    "claim": "new status reason",
    "commits": [
     {
@@ -590,7 +727,7 @@
   },
   {
    "id": "UP-B3",
-   "site": "docs/releases/v0.7.2.md:94",
+   "site": "docs/releases/v0.7.2.md:90",
    "claim": "optional evidence fields",
    "commits": [
     {
@@ -613,7 +750,7 @@
   },
   {
    "id": "UP-mixed",
-   "site": "docs/releases/v0.7.2.md:95",
+   "site": "docs/releases/v0.7.2.md:91",
    "claim": "mixed-version caveat",
    "commits": [
     {
@@ -637,7 +774,7 @@
   },
   {
    "id": "UP-prefold",
-   "site": "docs/releases/v0.7.2.md:96",
+   "site": "docs/releases/v0.7.2.md:92",
    "claim": "sided pre-fold names",
    "commits": [
     {
@@ -655,7 +792,7 @@
   },
   {
    "id": "UP-textrows",
-   "site": "docs/releases/v0.7.2.md:97",
+   "site": "docs/releases/v0.7.2.md:93",
    "claim": "text surface additions",
    "commits": [
     {
@@ -685,7 +822,7 @@
   },
   {
    "id": "UP-reasons",
-   "site": "docs/releases/v0.7.2.md:98",
+   "site": "docs/releases/v0.7.2.md:94",
    "claim": "reason vocabulary change",
    "commits": [
     {
@@ -727,7 +864,7 @@
   },
   {
    "id": "UP-v7",
-   "site": "docs/releases/v0.7.2.md:99",
+   "site": "docs/releases/v0.7.2.md:95",
    "claim": "v7 is the norm",
    "commits": [
     {
@@ -744,7 +881,7 @@
   },
   {
    "id": "UP-slower",
-   "site": "docs/releases/v0.7.2.md:100",
+   "site": "docs/releases/v0.7.2.md:96",
    "claim": "perf observation",
    "commits": [
     {
@@ -761,7 +898,7 @@
   },
   {
    "id": "UP-pausenever",
-   "site": "docs/releases/v0.7.2.md:101",
+   "site": "docs/releases/v0.7.2.md:97",
    "claim": "pause-never stops",
    "commits": [
     {
@@ -779,7 +916,7 @@
   },
   {
    "id": "UP-stophold",
-   "site": "docs/releases/v0.7.2.md:102",
+   "site": "docs/releases/v0.7.2.md:98",
    "claim": "rejected-identity resume",
    "commits": [
     {
@@ -802,7 +939,7 @@
   },
   {
    "id": "UP-churn",
-   "site": "docs/releases/v0.7.2.md:103",
+   "site": "docs/releases/v0.7.2.md:99",
    "claim": "churn attach rate",
    "commits": [
     {
@@ -2360,6 +2497,88 @@
    "limits": []
   },
   {
+   "id": "CL-F-foldlabels",
+   "site": "CHANGELOG.md:513",
+   "claim": "folded instance semantic labels",
+   "commits": [
+    {
+     "sha": "066b04f6a",
+     "symbols": [
+      "instance_semantic_label",
+      "INSTANCE_SEMANTIC_NO_CALLS"
+     ]
+    },
+    {
+     "sha": "03d6ee3ca",
+     "symbols": [
+      "folded_reducer_past_the_run_wide_mechanism_bound_counts_overflow",
+      "unknown census reads the same"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u46",
+   "unit": "CHANGELOG:Fixed:45",
+   "limits": []
+  },
+  {
+   "id": "CL-F-stampretry",
+   "site": "CHANGELOG.md:520",
+   "claim": "skipped arms retry past startup races",
+   "commits": [
+    {
+     "sha": "27d344ce1",
+     "symbols": [
+      "stamp_skipped_arm_marks",
+      "NoneDeferredRearm"
+     ]
+    },
+    {
+     "sha": "3d32adbe1",
+     "symbols": [
+      "startup_arms_attempted",
+      "precomputed"
+     ]
+    },
+    {
+     "sha": "a60c448b9",
+     "symbols": [
+      "GRAPH_STRIDE",
+      "startup_arms_attempted"
+     ]
+    },
+    {
+     "sha": "1ba8b7a9a",
+     "symbols": [
+      "export-less views",
+      "their attach early-returns"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u47",
+   "unit": "CHANGELOG:Fixed:46",
+   "limits": []
+  },
+  {
+   "id": "CL-F-evmarkers",
+   "site": "CHANGELOG.md:527",
+   "claim": "event markers carry pending aggregates",
+   "commits": [
+    {
+     "sha": "c9afb6d70",
+     "symbols": [
+      "pending_aggregates",
+      "pending_aggregate_loss"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u48",
+   "unit": "CHANGELOG:Fixed:47",
+   "limits": []
+  },
+  {
    "id": "KI-30",
    "site": "docs/known-limitations.md:358",
    "claim": "retire PARTIAL remainder",
@@ -2889,7 +3108,7 @@
   {
    "id": "X-1",
    "unit": "X-1",
-   "site": "docs/known-limitations.md:3103",
+   "site": "docs/known-limitations.md:3110",
    "claim": "loader recycle",
    "commits": [
     {
@@ -3003,7 +3222,7 @@
   {
    "id": "UP-rvbound",
    "unit": "notes:upgrade:17",
-   "site": "docs/releases/v0.7.2.md:104",
+   "site": "docs/releases/v0.7.2.md:100",
    "claim": "RV lower bound",
    "commits": [
     {
@@ -3019,7 +3238,7 @@
   {
    "id": "UP-detach",
    "unit": "notes:upgrade:18",
-   "site": "docs/releases/v0.7.2.md:105",
+   "site": "docs/releases/v0.7.2.md:101",
    "claim": "first detach signal",
    "commits": [
     {
@@ -3053,6 +3272,21 @@
    ],
    "guard": "kl-ki37#u02",
    "measurement": "new with the departed-caller fold"
+  },
+  {
+   "id": "KI-38",
+   "site": "docs/known-limitations.md:446",
+   "claim": "short system run PARTIAL on early exits",
+   "commits": [],
+   "measurement": "HIST: churn PARTIAL since 0.7.0",
+   "guard": "kl-ki38#u02",
+   "unit": "KI-38",
+   "limits": [
+    {
+     "symbol": "short-lived processes never scanned",
+     "v071": "present"
+    }
+   ]
   }
  ]
 }

@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CHECKER = ROOT / "scripts" / "check-claim-attribution.py"
 TABLE = ROOT / "scripts" / "claim-attribution.json"
-TIP = "fb61dc270"
+TIP = "03d6ee3ca"
 
 
 def run_checker(*args):
@@ -261,9 +261,9 @@ class ClaimAttribution(unittest.TestCase):
             )
             punits, perrs = checker["extract_units_from_texts"](probe, notes, kilimits)
             self.assertEqual(perrs, [])
-            self.assertIn("CHANGELOG:Fixed:45", punits)
+            self.assertIn("CHANGELOG:Fixed:48", punits)
             self.assertEqual(len(punits), len(units) + 1)
-            self.assertNotIn("CHANGELOG:Fixed:45", table_units)
+            self.assertNotIn("CHANGELOG:Fixed:48", table_units)
 
     def test_row_sites_match_derived_source_lines(self):
         # Row sites are derived from the release docs at test time and

@@ -216,6 +216,8 @@ impl E2eWorkload {
             "--late",
             "--delay-ms",
             &delay_ms.to_string(),
+            "--sleep-us",
+            &sleep_us.to_string(),
         ]);
         if matches!(lifetime, E2eLifetime::HoldAfterWork) {
             command.arg("--hold");

@@ -32,6 +32,11 @@ PASS_MESSAGES = {
 #: object, no capture content in any form.
 STEP_FAILURE = "step failed; output withheld"
 
+#: The wrapper pass line for a non-canary step: the wrapped command
+#: is not a canary checker, so the canary pass line would misattribute
+#: the pass. A constant, like every other emitted line.
+STEP_PASSED = "step passed; output withheld"
+
 _MAX_COUNT = 999999
 
 
@@ -64,19 +69,24 @@ def render_step_failure():
     return STEP_FAILURE
 
 
+def render_step_passed():
+    """The exact non-canary pass line; a constant, no capture content."""
+    return STEP_PASSED
+
+
 def emit_step_summary(returncode, summary_path, canary=False):
     """Write the constant step summary for a CI boundary wrapper run.
 
     The returncode selects pass/fail (zero passes, anything else
-    fails); the step kind selects the failure constant: a canary step
-    keeps its hits/files counts, a non-canary step reports only that
-    it failed with its output withheld. Only the constant line is
-    written and printed, to stdout on pass and stderr on failure.
-    Renderer only: always succeeds when its arguments parse, so a
-    summary failure can never mask the step code.
+    fails); the step kind selects the constant: a canary step keeps
+    its pass line or its hits/files counts, a non-canary step reports
+    only that it passed or failed with its output withheld. Only the
+    constant line is written and printed, to stdout on pass and stderr
+    on failure. Renderer only: always succeeds when its arguments
+    parse, so a summary failure can never mask the step code.
     """
     if returncode == 0:
-        summary = render_privacy_passed()
+        summary = render_privacy_passed() if canary else render_step_passed()
     elif canary:
         summary = render_privacy_failure()
     else:

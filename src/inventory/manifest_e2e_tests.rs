@@ -180,6 +180,10 @@ impl E2eWorkload {
     // Unconditionally --late (restored): every cell's provider loads
     // after its gate opens (the P7 late-provider shape); the scale and
     // man1 cells prove it with a MAPPED-after-gate check.
+    // `ledger_singletons` passes the fixture's --ledger-singletons
+    // flag (one LEDGER row flushed per returned call), so a verdict
+    // can count typed workload calls before DONE; only the
+    // non-prearmed scale twin needs mid-run rows.
     #[allow(clippy::too_many_arguments)]
     fn spawn(
         &self,
@@ -190,6 +194,7 @@ impl E2eWorkload {
         delay_ms: u64,
         sleep_us: u64,
         lifetime: E2eLifetime,
+        ledger_singletons: bool,
     ) -> Result<E2eProcess> {
         use std::os::unix::fs::OpenOptionsExt as _;
 
@@ -221,6 +226,9 @@ impl E2eWorkload {
         ]);
         if matches!(lifetime, E2eLifetime::HoldAfterWork) {
             command.arg("--hold");
+        }
+        if ledger_singletons {
+            command.arg("--ledger-singletons");
         }
         let child = command
             .env("SOFTHSM2_CONF", &self.conf)
@@ -534,6 +542,7 @@ fn headline_workload_holds_after_done_without_adding_calls() -> Result<()> {
         0,
         0,
         E2eLifetime::HoldAfterWork,
+        false,
     )?;
     held.wait_for("READY ", Duration::from_secs(30))?;
     std::fs::write(&held_gate, b"open\n")?;
@@ -552,6 +561,7 @@ fn headline_workload_holds_after_done_without_adding_calls() -> Result<()> {
         0,
         0,
         E2eLifetime::ExitAfterWork,
+        false,
     )?;
     control.wait_for("READY ", Duration::from_secs(30))?;
     std::fs::write(&control_gate, b"open\n")?;
@@ -630,6 +640,7 @@ fn headline_workload_reports_early_exit_status_and_private_diagnostics() -> Resu
         0,
         0,
         E2eLifetime::HoldAfterWork,
+        false,
     )?;
     target.wait_for("READY ", Duration::from_secs(30))?;
     std::fs::write(&gate, b"open\n")?;
@@ -779,6 +790,7 @@ fn man1_e2e_inner(workload: &E2eWorkload, module: &str, observer: &Path) -> Resu
         2_000,
         0,
         E2eLifetime::HoldAfterWork,
+        false,
     )?;
     // READY prints before the gate wait: the workload is up and its
     // dlopen is held until the cell opens the gate post-attach.
@@ -1070,6 +1082,7 @@ fn scale_spawner_cmdline_carries_the_configured_sleep_us() -> Result<()> {
         SCALE_LEDGER_DELAY_MS,
         SCALE_LEDGER_SLEEP_US,
         E2eLifetime::ExitAfterWork,
+        false,
     )?;
     target.wait_for("READY ", Duration::from_secs(30))?;
     target.ensure_alive("while its cmdline is read")?;
@@ -1545,13 +1558,15 @@ fn privileged_inventory_system_manifest_scale4097_softsm_edges_lp64() -> Result<
 /// pins the un-prearmed late-discovery path instead. It accepts
 /// exactly two outcomes for the bound workload's calls: an attached
 /// S1 edge (live or folded, the same populated-mechanisms proof), or
-/// a named late-attach gap disclosing the loss (the R-51 route-loss
-/// pair). A bound call with neither is a silent drop and fails. Typed
-/// records only: the `semantic_edges[]`/`gaps[]` arrays, with the
-/// bound calls proven running by the MAPPED-after-gate proof and the
-/// alive-at-stop check. `P11SCOPE_SCALE2_TARGET` raises the target up
-/// to 8,192 as above. Prints SCALE2_E2E lines. Root BPF lane, serial,
-/// a few minutes.
+/// a ledger-bound named gap: a `semantic admission refused` row
+/// naming the ledger caller, or lane-wide `semantic calls unrouted`
+/// shed covering every main call (conservation). A bound call with
+/// neither is a silent drop and fails. Typed records only: the
+/// `--ledger-singletons` transcript (the nonzero main-phase
+/// precondition), the `semantic_edges[]`/`gaps[]` arrays, and the
+/// MAPPED-after-gate plus alive-at-stop proofs.
+/// `P11SCOPE_SCALE2_TARGET` raises the target up to 8,192 as above.
+/// Prints SCALE2_E2E lines. Root BPF lane, serial, a few minutes.
 #[test]
 #[ignore = "privileged: inventory --system --manifest over 4097+ endpoints without prearm attaches an S1 edge or names a late-attach gap, never silence"]
 fn privileged_inventory_system_manifest_scale4097_lateprovider_lp64() -> Result<()> {
@@ -1589,58 +1604,217 @@ fn mechanism_proof(mechanisms: &[serde_json::Value]) -> Result<(u64, bool)> {
     Ok((calls, ok))
 }
 
-/// Whether a scale report's typed gaps disclose late-attach loss for
-/// a bound caller: the R-51 route-loss pair the headline cell
-/// accepts — shed calls without a route, or refused admission. Load
-/// gaps (`stopped before attach`, `joint events staging saturated`)
-/// never satisfy this: a run carrying only those never attached at
-/// all and reports load, not coverage.
-fn scale_late_attach_gap_disclosed(gaps: &[serde_json::Value]) -> bool {
+/// Whether the scale fixture's ledger carries --ledger-singletons:
+/// only the non-prearmed twin counts mid-run transcript rows, so only
+/// it pays the per-call flush volume; every other cell keeps the
+/// historical batched transcript.
+fn scale_ledger_singletons(prearm_module: bool) -> bool {
+    !prearm_module
+}
+
+#[test]
+fn scale_twin_carries_singletons_only_unprearmed() {
+    assert!(scale_ledger_singletons(false));
+    assert!(!scale_ledger_singletons(true));
+}
+
+/// Bound calls the scale ledger issued in one workload phase: the
+/// summed `n` over typed LEDGER records carrying `phase=<phase>`.
+/// Setup/teardown rows never count toward the twin's precondition:
+/// the bound work is the paced main loop. Requires the workload's
+/// --ledger-singletons flushes (one row per returned call); without
+/// them the transcript holds no per-call rows before DONE, and
+/// `LEDGER_UNFLUSHED` die-path rows never match the `LEDGER ` prefix.
+fn scale_ledger_phase_calls(transcript: &str, phase: &str) -> u64 {
+    transcript
+        .lines()
+        .filter(|line| line.starts_with("LEDGER "))
+        .filter_map(|line| {
+            let calls = line
+                .split_whitespace()
+                .find_map(|field| field.strip_prefix("n=")?.parse::<u64>().ok())?;
+            let found = line
+                .split_whitespace()
+                .find_map(|field| field.strip_prefix("phase="))?;
+            (found == phase).then_some(calls)
+        })
+        .sum()
+}
+
+/// The disclosed shed-call total of one `semantic calls unrouted`
+/// gap reason, both producer templates: `{total} calls shed without
+/// a route (...) with {N} bindings` (aggregated) and `{total} calls
+/// shed from a dropped {drop} batch (...) with {N} bindings`
+/// (drop-shed). Fail-closed: an unparsable total names the reason
+/// instead of counting zero, so producer drift fails loudly.
+fn parse_unrouted_shed_total(reason: &str) -> Result<u64> {
+    let (head, bindings) = reason.rsplit_once(" with ").with_context(|| {
+        format!("an unrouted reason ends with ' with {{N}} bindings': {reason:?}")
+    })?;
+    bindings
+        .strip_suffix(" bindings")
+        .with_context(|| format!("an unrouted reason ends with ' bindings': {reason:?}"))?
+        .parse::<usize>()
+        .with_context(|| format!("unrouted bindings parse: {reason:?}"))?;
+    for middle in [
+        " calls shed without a route (",
+        " calls shed from a dropped ",
+    ] {
+        if let Some((total, _)) = head.split_once(middle) {
+            return total
+                .parse::<u64>()
+                .with_context(|| format!("an unrouted total parses: {reason:?}"));
+        }
+    }
+    anyhow::bail!("an unrouted reason carries a counted shed total: {reason:?}")
+}
+
+/// Lane-wide shed calls disclosed for owned callers: parsed totals
+/// times repeats over caller-less `semantic calls unrouted` rows.
+/// `... from other callers` is the foreign aggregate and never counts
+/// here; neither does any caller-bound row (the producer keeps this
+/// subject lane-wide) nor any other subject.
+fn sum_unrouted_shed_for_owned(gaps: &[serde_json::Value]) -> Result<u64> {
+    let mut shed = 0u64;
+    for gap in gaps {
+        if gap.get("caller").is_some_and(|caller| !caller.is_null()) {
+            continue;
+        }
+        if gap.get("subject").and_then(serde_json::Value::as_str) != Some("semantic calls unrouted")
+        {
+            continue;
+        }
+        let reason = gap
+            .get("reason")
+            .and_then(serde_json::Value::as_str)
+            .context("an unrouted gap carries its reason")?;
+        let total = parse_unrouted_shed_total(reason)?;
+        let repeats = gap
+            .get("repeats")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(1);
+        shed = shed.saturating_add(total.saturating_mul(repeats));
+    }
+    Ok(shed)
+}
+
+/// Whether a `semantic admission refused` row names the ledger
+/// caller: the producer binds caller=Some (module and pid stay None),
+/// so the caller label is the relational key. A refusal for any other
+/// caller, or a caller-less row, never satisfies the twin.
+fn ledger_admission_refused(gaps: &[serde_json::Value], ledger_caller: &str) -> bool {
     gaps.iter().any(|gap| {
-        matches!(
-            gap.get("subject").and_then(serde_json::Value::as_str),
-            Some("semantic calls unrouted" | "semantic admission refused")
-        )
+        gap.get("subject").and_then(serde_json::Value::as_str) == Some("semantic admission refused")
+            && gap.get("caller").and_then(serde_json::Value::as_str) == Some(ledger_caller)
     })
 }
 
-/// The non-prearmed twin's verdict over the ledger caller's populated
-/// S1 edges and the report's typed gaps: `edges` when an edge
-/// attached, `late-attach-gaps` when a named gap discloses the loss,
-/// an error naming the silence otherwise.
+/// The non-prearmed twin's verdict over typed counts: `main_calls`
+/// (the ledger transcript's phase=main sum), `joined_ledger` (its
+/// edged calls), `shed_disclosed` (the lane-wide owned shed sum) and
+/// whether a refusal names the ledger caller. Both arms require
+/// nonzero bound work. The gap arm accepts a caller-bound refusal, or
+/// shed cover for every main call (conservation: attempted main calls
+/// are joined or shed, else silence). Partial cover fails like zero
+/// cover. Producer limits, documented: `semantic calls unrouted`
+/// carries no caller identity (lane-wide by construction), so its arm
+/// is quantitative, not per-caller; per-caller shed records would
+/// need a product change, out of lane scope.
 fn scale_late_provider_verdict(
     populated: usize,
-    gaps: &[serde_json::Value],
+    main_calls: u64,
+    joined_ledger: u64,
+    shed_disclosed: u64,
+    ledger_refused: bool,
 ) -> Result<&'static str> {
+    ensure!(
+        main_calls > 0,
+        "the twin needs nonzero bound main-phase calls, got {main_calls}"
+    );
     if populated > 0 {
         return Ok("edges");
     }
-    if scale_late_attach_gap_disclosed(gaps) {
+    if ledger_refused {
         return Ok("late-attach-gaps");
     }
-    anyhow::bail!("the bound calls grew no S1 edge and named no late-attach gap: a silent drop")
-}
-
-#[test]
-fn scale_twin_verdict_accepts_an_attached_edge() {
-    assert_eq!(scale_late_provider_verdict(1, &[]).unwrap(), "edges");
-}
-
-#[test]
-fn scale_twin_verdict_accepts_each_named_late_attach_gap() {
-    for subject in ["semantic calls unrouted", "semantic admission refused"] {
-        let gaps = vec![serde_json::json!({"subject": subject, "reason": "x"})];
-        assert_eq!(
-            scale_late_provider_verdict(0, &gaps).unwrap(),
-            "late-attach-gaps",
-            "{subject} discloses the loss"
-        );
+    if shed_disclosed.saturating_add(joined_ledger) >= main_calls {
+        return Ok("late-attach-gaps");
     }
+    anyhow::bail!(
+        "the bound calls grew no S1 edge and named no late-attach gap for them: \
+         {main_calls} main calls, {joined_ledger} joined, {shed_disclosed} shed, \
+         no ledger refusal: a silent drop"
+    )
+}
+
+#[test]
+fn scale_twin_verdict_accepts_an_attached_edge_with_work() {
+    assert_eq!(
+        scale_late_provider_verdict(1, 100, 60, 0, false).unwrap(),
+        "edges"
+    );
+}
+
+#[test]
+fn scale_twin_verdict_rejects_zero_main_calls_with_an_edge() {
+    // An edge without bound work proves nothing: a zero-call run must
+    // fail even when an edge row exists.
+    let error = scale_late_provider_verdict(1, 0, 0, 0, false)
+        .expect_err("zero main calls must fail even with an edge");
+    assert!(
+        format!("{error:#}").contains("nonzero bound"),
+        "the error names the missing bound work: {error:#}"
+    );
+}
+
+#[test]
+fn scale_twin_verdict_accepts_a_caller_bound_refusal() {
+    assert_eq!(
+        scale_late_provider_verdict(0, 100, 0, 0, true).unwrap(),
+        "late-attach-gaps"
+    );
+}
+
+#[test]
+fn scale_twin_verdict_accepts_covering_shed() {
+    assert_eq!(
+        scale_late_provider_verdict(0, 100, 0, 5464, false).unwrap(),
+        "late-attach-gaps"
+    );
+}
+
+#[test]
+fn scale_twin_verdict_counts_joined_beside_shed() {
+    assert_eq!(
+        scale_late_provider_verdict(0, 100, 60, 50, false).unwrap(),
+        "late-attach-gaps"
+    );
+}
+
+#[test]
+fn scale_twin_verdict_accepts_exact_cover() {
+    // Conservation is inclusive: joined plus shed equal to every main
+    // call discloses each of them.
+    assert_eq!(
+        scale_late_provider_verdict(0, 100, 60, 40, false).unwrap(),
+        "late-attach-gaps"
+    );
+}
+
+#[test]
+fn scale_twin_verdict_rejects_partial_shed_cover() {
+    // Partial disclosure is still silence for the uncovered calls.
+    let error = scale_late_provider_verdict(0, 100, 0, 10, false)
+        .expect_err("partial shed cover must fail");
+    assert!(
+        format!("{error:#}").contains("silent drop"),
+        "the error names the silence: {error:#}"
+    );
 }
 
 #[test]
 fn scale_twin_verdict_refuses_silence() {
-    let error = scale_late_provider_verdict(0, &[])
+    let error = scale_late_provider_verdict(0, 100, 0, 0, false)
         .expect_err("a bound call with neither edge nor gap fails");
     assert!(
         format!("{error:#}").contains("silent drop"),
@@ -1649,17 +1823,205 @@ fn scale_twin_verdict_refuses_silence() {
 }
 
 #[test]
-fn scale_twin_verdict_refuses_load_only_gaps() {
+fn scale_twin_verdict_rejects_a_gap_for_another_caller() {
+    // The relational negative: the only named gap belongs to another
+    // caller, so it must not satisfy the verdict (wired end to end
+    // through the gap helpers, not just the arithmetic).
+    let gaps = vec![serde_json::json!({
+        "subject": "semantic admission refused",
+        "caller": "c9",
+        "module": null,
+        "pid": null,
+        "reason": "capacity",
+        "repeats": 1,
+    })];
+    let refused = ledger_admission_refused(&gaps, "c7");
+    let shed = sum_unrouted_shed_for_owned(&gaps).unwrap();
+    assert!(
+        scale_late_provider_verdict(0, 100, 0, shed, refused).is_err(),
+        "a refusal for another caller must not satisfy the twin"
+    );
+}
+
+#[test]
+fn scale_twin_refusal_binds_the_ledger_caller() {
+    let bound = serde_json::json!({
+        "subject": "semantic admission refused",
+        "caller": "c7",
+        "reason": "capacity",
+        "repeats": 1,
+    });
+    let other = serde_json::json!({
+        "subject": "semantic admission refused",
+        "caller": "c9",
+        "reason": "capacity",
+        "repeats": 1,
+    });
+    let bare = serde_json::json!({
+        "subject": "semantic admission refused",
+        "caller": null,
+        "reason": "capacity",
+        "repeats": 1,
+    });
+    assert!(ledger_admission_refused(std::slice::from_ref(&bound), "c7"));
+    assert!(!ledger_admission_refused(&[other], "c7"));
+    assert!(!ledger_admission_refused(&[bare], "c7"));
+    assert!(!ledger_admission_refused(&[bound], "c9"));
+}
+
+#[test]
+fn scale_twin_helpers_ignore_load_only_gaps() {
     // Stopped-before-attach / staging-saturated name host load, not
-    // late-attach coverage: accepting them would green a run that
-    // never attached at all.
-    for subject in ["stopped before attach", "joint events staging saturated"] {
-        let gaps = vec![serde_json::json!({"subject": subject, "reason": "x"})];
+    // late-attach coverage: neither helper admits them, so the
+    // verdict below can only fail.
+    let gaps = ["stopped before attach", "joint events staging saturated"]
+        .into_iter()
+        .map(|subject| {
+            serde_json::json!({
+                "subject": subject,
+                "caller": null,
+                "reason": "x",
+                "repeats": 1,
+            })
+        })
+        .collect::<Vec<_>>();
+    assert!(!ledger_admission_refused(&gaps, "c7"));
+    assert_eq!(sum_unrouted_shed_for_owned(&gaps).unwrap(), 0);
+}
+
+#[test]
+fn scale_twin_shed_parser_reads_both_templates() {
+    assert_eq!(
+        parse_unrouted_shed_total(
+            "5464 calls shed without a route (unobserved=5464) with 0 bindings"
+        )
+        .unwrap(),
+        5464
+    );
+    assert_eq!(
+        parse_unrouted_shed_total(
+            "31 calls shed from a dropped oversized batch (unobserved=31) with 2 bindings"
+        )
+        .unwrap(),
+        31
+    );
+}
+
+#[test]
+fn scale_twin_shed_parser_fails_closed() {
+    for bad in [
+        "",
+        "5464 calls shed",
+        "many calls shed without a route (x=1) with 0 bindings",
+        "5464 calls shed without a route (x=1)",
+        "5464 calls shed without a route (x=1) with N bindings",
+    ] {
         assert!(
-            scale_late_provider_verdict(0, &gaps).is_err(),
-            "{subject} is load, not coverage"
+            parse_unrouted_shed_total(bad).is_err(),
+            "{bad:?} must not parse as a shed total"
         );
     }
+}
+
+#[test]
+fn scale_twin_shed_sum_ignores_foreign_and_bound_rows() {
+    let gaps = vec![
+        serde_json::json!({
+            "subject": "semantic calls unrouted",
+            "caller": null,
+            "reason": "10 calls shed without a route (unobserved=10) with 0 bindings",
+            "repeats": 2,
+        }),
+        serde_json::json!({
+            "subject": "semantic calls unrouted from other callers",
+            "caller": null,
+            "reason": "999 calls shed without a route (unobserved=999) with 0 bindings",
+            "repeats": 1,
+        }),
+        serde_json::json!({
+            "subject": "semantic calls unrouted",
+            "caller": "c3",
+            "reason": "999 calls shed without a route (unobserved=999) with 0 bindings",
+            "repeats": 1,
+        }),
+        serde_json::json!({
+            "subject": "semantic scan refused",
+            "caller": null,
+            "reason": "7 scan refusals (unknown=7)",
+            "repeats": 1,
+        }),
+    ];
+    assert_eq!(sum_unrouted_shed_for_owned(&gaps).unwrap(), 20);
+}
+
+#[test]
+fn scale_ledger_phase_calls_counts_only_the_named_phase() {
+    let transcript = "IDENT cell=E pid=1 start=1 gen=0 exe=/bin/ledger\n\
+         LEDGER cell=E pid=1 start=1 gen=0 exe=/bin/ledger module=/m.so fn=C_Initialize mech=- n=10 bad=0 phase=setup t0=1 t1=2\n\
+         LEDGER cell=E pid=1 start=1 gen=0 exe=/bin/ledger module=/m.so fn=C_Sign mech=- n=5 bad=0 phase=main t0=3 t1=4\n\
+         LEDGER cell=E pid=1 start=1 gen=0 exe=/bin/ledger module=/m.so fn=C_Sign mech=- n=7 bad=0 phase=main t0=5 t1=6\n\
+         LEDGER cell=E pid=1 start=1 gen=0 exe=/bin/ledger module=/m.so fn=C_Finalize mech=- n=3 bad=0 phase=teardown t0=7 t1=8\n\
+         LEDGER_UNFLUSHED cell=E pid=1 reason=lock-held\n";
+    assert_eq!(scale_ledger_phase_calls(transcript, "main"), 12);
+    assert_eq!(scale_ledger_phase_calls(transcript, "setup"), 10);
+    assert_eq!(scale_ledger_phase_calls(transcript, "teardown"), 3);
+    assert_eq!(scale_ledger_phase_calls("IDENT cell=E pid=1\n", "main"), 0);
+}
+
+#[test]
+fn scale_twin_precondition_rejects_a_mapped_idle_workload() -> Result<()> {
+    // Negative control: MAPPED plus alive proves nothing about calls.
+    // Zero main iterations with singleton flushes: setup runs
+    // (setup-phase LEDGER rows prove the flushes engaged), the main
+    // loop issues nothing, --hold keeps the process alive. The twin's
+    // verdict must reject this run even with an edge and a named gap,
+    // since neither proves bound work.
+    let module = softhsm_path()?;
+    let workload = E2eWorkload::build(&module)?;
+    let out = workload.path("idle.out");
+    let gate = workload.path("idle.gate");
+    let mut target = workload.spawn(
+        &out,
+        &module,
+        &gate,
+        0,
+        0,
+        SCALE_LEDGER_SLEEP_US,
+        E2eLifetime::HoldAfterWork,
+        true,
+    )?;
+    target.wait_for("READY ", Duration::from_secs(30))?;
+    ensure!(
+        !target.has("MAPPED "),
+        "the idle workload mapped before its gate opened"
+    );
+    std::fs::write(&gate, b"open\n")?;
+    target.wait_for("MAPPED ", Duration::from_secs(60))?;
+    target.wait_for("DONE ", Duration::from_secs(60))?;
+    target.ensure_alive("holding after idle work")?;
+    let transcript = std::fs::read_to_string(&out)?;
+    assert!(
+        scale_ledger_phase_calls(&transcript, "setup") > 0,
+        "singleton flushes engaged: setup rows are present"
+    );
+    let main = scale_ledger_phase_calls(&transcript, "main");
+    assert_eq!(main, 0, "zero iterations issue zero main calls");
+    let gaps = vec![serde_json::json!({
+        "subject": "semantic calls unrouted",
+        "caller": null,
+        "reason": "10 calls shed without a route (unobserved=10) with 0 bindings",
+        "repeats": 1,
+    })];
+    let shed = sum_unrouted_shed_for_owned(&gaps)?;
+    assert!(
+        scale_late_provider_verdict(1, main, 0, shed, false).is_err(),
+        "zero main calls must fail even with an edge"
+    );
+    assert!(
+        scale_late_provider_verdict(0, main, 0, shed, false).is_err(),
+        "zero main calls must fail even with a named gap"
+    );
+    Ok(())
 }
 
 /// Counts the ledger caller's populated folded aggregates in a scale
@@ -2031,7 +2393,9 @@ fn scale4097_inner(
     // in flight whenever the binding forms, at a drain-sustainable rate.
     // Late dlopen (restored P7 shape): the mapping appears after the
     // gate opens; --prearm-module (below, prearmed cell only) is the
-    // KI-17 causal control so it attaches despite churn. The
+    // KI-17 causal control so it attaches despite churn. The twin
+    // additionally passes --ledger-singletons (per-call LEDGER rows),
+    // so its verdict counts typed main-phase calls before DONE. The
     // MAPPED-after-gate proof below shows the late scenario ran (a
     // pre-mapped mutant fails it).
     let mut target = workload.spawn(
@@ -2042,6 +2406,7 @@ fn scale4097_inner(
         SCALE_LEDGER_DELAY_MS,
         SCALE_LEDGER_SLEEP_US,
         E2eLifetime::ExitAfterWork,
+        scale_ledger_singletons(prearm_module),
     )?;
     target.wait_for("READY ", Duration::from_secs(30))?;
     let ledger_pid = target.child.id();
@@ -2377,7 +2742,11 @@ fn scale4097_inner(
     println!("SCALE2_E2E semantic_edges={}", edges.len());
     // Strict R-51 verdict for the long-running caller: a populated edge
     // (mechanisms, calls, a CKR_OK API result), never a silent drop.
+    // `joined_ledger` sums the proven edge calls for the twin's
+    // conservation check (stubs contribute nothing: empty mechanisms
+    // are skipped, unproven ones error below).
     let mut populated = 0usize;
+    let mut joined_ledger = 0u64;
     if let Some(ledger_caller) = ledger_caller {
         for edge in edges.iter().filter(|edge| {
             edge.get("caller").and_then(serde_json::Value::as_str) == Some(ledger_caller)
@@ -2402,6 +2771,7 @@ fn scale4097_inner(
                 edge.get("semantics").and_then(serde_json::Value::as_str) == Some("observed"),
                 "the edge semantics are observed"
             );
+            joined_ledger += calls;
             populated += 1;
         }
     } else {
@@ -2411,7 +2781,10 @@ fn scale4097_inner(
         // distribution, which the helper checks directly
         // (`semantics.labels.observed > 0`), like the live arm checks
         // the string. Only aggregates that folded the ledger caller
-        // count (see count_folded_ledger_aggregates).
+        // count (see count_folded_ledger_aggregates). `joined_ledger`
+        // stays 0 here: proof-passing aggregates populate (the edge
+        // arm, which needs no conservation), unproven ones error, so
+        // the gap arm implies zero folded joined calls either way.
         populated += count_folded_ledger_aggregates(&report, ledger_pid)?;
     }
     println!("SCALE2_E2E populated_edges={populated}");
@@ -2421,15 +2794,21 @@ fn scale4097_inner(
             "the long-running caller grows a populated S1 edge"
         );
     } else {
-        // Twin verdict (KI-17 path): the bound calls either attached
-        // (a populated edge, same proof as above) or shed with a
-        // named late-attach gap; neither is a silent drop. Typed
-        // records only: the `semantic_edges[]`/`gaps[]` arrays. The
-        // bound calls are the MAPPED ledger's paced loop, proven
-        // running by the MAPPED-after-gate proof and the alive-at-stop
-        // check: its LEDGER transcript cannot serve here (it flushes
-        // only after all 40k paced iterations, long past the stop).
-        let verdict = scale_late_provider_verdict(populated, gaps)?;
+        // Twin verdict (KI-17 path): nonzero bound main-phase work
+        // plus, per the bound calls, an attached edge or a
+        // ledger-bound named gap. The transcript carries per-call
+        // singleton rows (--ledger-singletons above); the report
+        // arrays carry the edge and gap records. Conservation in the
+        // gap arm: every main call is joined or shed, else silence.
+        let transcript = std::fs::read_to_string(&ledger_out)?;
+        let main_calls = scale_ledger_phase_calls(&transcript, "main");
+        let shed = sum_unrouted_shed_for_owned(gaps)?;
+        let refused = ledger_caller.is_some_and(|caller| ledger_admission_refused(gaps, caller));
+        println!(
+            "SCALE2_E2E twin_inputs main={main_calls} joined={joined_ledger} shed={shed} refused={refused}"
+        );
+        let verdict =
+            scale_late_provider_verdict(populated, main_calls, joined_ledger, shed, refused)?;
         println!("SCALE2_E2E verdict={verdict}");
     }
     let observations = report

@@ -33439,6 +33439,15 @@ impl Engine {
         {
             bail!("terminal loader drain batch cannot be restored");
         }
+        // Restored records are in hand across the pause boundary (the
+        // batch waits for terminal dispatch), so their exits seed the
+        // order ledger at install time, before any interim refusal is
+        // judged — like `retain_terminal_batch` seeds at retain time.
+        // Dispatch re-records idempotently through the tap.
+        let records: Vec<DiscoveryRecord> = records.into_iter().collect();
+        for record in &records {
+            self.note_exit_order_record(record);
+        }
         batch.extend(records);
         self.terminal_batch = Some(batch);
         Ok(())

@@ -39,6 +39,7 @@ import _canary_emit as emit
 
 FIXED_FAILURE = "privacy canary failed: 1 hits in 1 files; diagnostics withheld"
 FIXED_STEP_FAILURE = "step failed; output withheld"
+FIXED_STEP_PASS = "step passed; output withheld"
 FIXED_PASS = "privacy canary passed"
 
 # Jobs containing lane steps (workflows that run build-release.sh,
@@ -538,6 +539,15 @@ class WrapperTests(unittest.TestCase):
             result, summary, _ = self._run_wrapped(
                 ["true"], directory)
             self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, (FIXED_STEP_PASS + "\n").encode())
+            self.assertEqual(result.stderr, b"")
+            self.assertEqual(summary, (FIXED_STEP_PASS + "\n").encode())
+            self.assertNotIn(b"canary", result.stdout + summary)
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            result, summary, _ = self._run_wrapped(
+                ["true"], directory, canary=True)
+            self.assertEqual(result.returncode, 0)
             self.assertEqual(result.stdout, (FIXED_PASS + "\n").encode())
             self.assertEqual(result.stderr, b"")
             self.assertEqual(summary, (FIXED_PASS + "\n").encode())
@@ -663,6 +673,10 @@ class EmitterTests(unittest.TestCase):
         self.assertEqual(emit.render_step_failure(), FIXED_STEP_FAILURE)
         self.assertEqual(emit.STEP_FAILURE, FIXED_STEP_FAILURE)
 
+    def test_step_pass_renders_exact_constant(self):
+        self.assertEqual(emit.render_step_passed(), FIXED_STEP_PASS)
+        self.assertEqual(emit.STEP_PASSED, FIXED_STEP_PASS)
+
     def test_emit_cli_maps_returncode(self):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
@@ -672,9 +686,18 @@ class EmitterTests(unittest.TestCase):
                  "emit", "0", str(passed)],
                 capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, FIXED_STEP_PASS + "\n")
+            self.assertEqual(result.stderr, "")
+            self.assertEqual(passed.read_text(), FIXED_STEP_PASS + "\n")
+            canary_passed = directory / "canary-pass.summary"
+            result = subprocess.run(
+                [sys.executable, "-I", str(ROOT / "scripts/_canary_emit.py"),
+                 "emit", "--canary", "0", str(canary_passed)],
+                capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0)
             self.assertEqual(result.stdout, FIXED_PASS + "\n")
             self.assertEqual(result.stderr, "")
-            self.assertEqual(passed.read_text(), FIXED_PASS + "\n")
+            self.assertEqual(canary_passed.read_text(), FIXED_PASS + "\n")
             failed = directory / "fail.summary"
             result = subprocess.run(
                 [sys.executable, "-I", str(ROOT / "scripts/_canary_emit.py"),

@@ -4477,11 +4477,11 @@ impl ClassicDriver<'_> {
     }
 
     /// The settled-aggregate leg of the final dispatcher: every
-    /// aggregated gap (unrouted, exhaustion, demoted-placement,
-    /// INFO lane) publishes once here with its final count, after
-    /// every lane stopped, through the one shared finish function.
-    /// Commits only when something staged, so an unaccumulated run
-    /// keeps its commit count.
+    /// aggregated gap (shed, unrouted, exhaustion,
+    /// demoted-placement, INFO lane) publishes once here with its
+    /// final count, after every lane stopped, through the one shared
+    /// finish function. Commits only when something staged, so an
+    /// unaccumulated run keeps its commit count.
     fn commit_settled_aggregate_disclosure(&mut self) {
         if self.coordinator.disclose_settled_aggregates_for_final() {
             self.commit_tail_disclosure("settled aggregate disclosure");

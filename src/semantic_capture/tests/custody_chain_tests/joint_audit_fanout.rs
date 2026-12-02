@@ -3119,6 +3119,21 @@ fn joint_collected_stop_report_records_stop_take_shed_as_gap() {
         "the armed shed must fire into the stop report"
     );
     // The stop's contribution lands in the typed loss row, not stranded.
+    // Settle: accumulated sheds disclose before the row assertion.
+    fixture
+        .scene
+        .real
+        .scene
+        .coordinator
+        .registry_mut()
+        .stage_settled_aggregates();
+    fixture
+        .scene
+        .real
+        .scene
+        .coordinator
+        .registry_mut()
+        .publish();
     let coordinator = &fixture.scene.real.scene.coordinator;
     let gaps = coordinator.registry().gaps();
     let shed: Vec<_> = gaps
@@ -3189,6 +3204,21 @@ fn joint_collected_stop_at_q_drains_pending_ingress_refusal() {
         "the real at-Q drain carried the pending refusal"
     );
     // The stop's contribution lands in the typed loss row, not stranded.
+    // Settle: accumulated sheds disclose before the row assertion.
+    fixture
+        .scene
+        .real
+        .scene
+        .coordinator
+        .registry_mut()
+        .stage_settled_aggregates();
+    fixture
+        .scene
+        .real
+        .scene
+        .coordinator
+        .registry_mut()
+        .publish();
     let coordinator = &fixture.scene.real.scene.coordinator;
     let gaps = coordinator.registry().gaps();
     let shed: Vec<_> = gaps
@@ -3301,6 +3331,22 @@ fn joint_collected_stop_report_sheds_stop_disclosures_past_a_full_ledger() {
             .any(|id| *id == 10_001),
         "the over-cap stop identity sheds"
     );
+    // Settle: accumulated sheds disclose before the row assertion.
+    fixture
+        .scene
+        .real
+        .scene
+        .coordinator
+        .registry_mut()
+        .stage_settled_aggregates();
+    fixture
+        .scene
+        .real
+        .scene
+        .coordinator
+        .registry_mut()
+        .publish();
+    let coordinator = &fixture.scene.real.scene.coordinator;
     let gaps = coordinator.registry().gaps();
     let shed_gaps: Vec<_> = gaps
         .iter()

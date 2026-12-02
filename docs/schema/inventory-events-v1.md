@@ -155,10 +155,10 @@ Every line carries the same envelope plus its `kind`-specific `event`:
   (deep-scanned plus maps-matched); `maps_matched` counts those past
   the deep-scan cap attributed by exact maps identity (see
   `inventory-v1.md`). The additive `pending_aggregates` counts settled
-  aggregate losses (unrouted, exhaustion, demoted-placement, INFO
-  lane) still awaiting their disclosure rows: nonzero mid-run while
-  the accumulators hold undisclosed loss, zero once the final flush
-  disclosed them. Consumers that derive coverage from markers must
+  aggregate losses (shed, unrouted, exhaustion, demoted-placement,
+  INFO lane) still awaiting their disclosure rows: nonzero mid-run
+  while the accumulators hold undisclosed loss, zero once the final
+  flush disclosed them. Consumers that derive coverage from markers must
   read it beside `new_gaps`, or a mid-run stream reads clean while
   the text coverage line reads partial. A native
   run's stop commits once more after its last pass (the terminal witness

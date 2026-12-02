@@ -13495,6 +13495,9 @@ mod b17_wire_projection {
             "each shed stage files its count"
         );
         coordinator.registry_mut().publish();
+        // Settle: accumulated sheds disclose before the row assertion.
+        coordinator.registry_mut().stage_settled_aggregates();
+        coordinator.registry_mut().publish();
         let gaps = coordinator.registry().gaps();
         let shed_gaps: Vec<_> = gaps
             .iter()
@@ -13570,6 +13573,9 @@ mod b17_wire_projection {
             ],
             "each shed stage files its counts"
         );
+        coordinator.registry_mut().publish();
+        // Settle: accumulated sheds disclose before the row assertion.
+        coordinator.registry_mut().stage_settled_aggregates();
         coordinator.registry_mut().publish();
         let gaps = coordinator.registry().gaps();
         assert_eq!(

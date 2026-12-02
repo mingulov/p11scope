@@ -736,12 +736,12 @@ pub(crate) struct Presentation {
     pub gaps: Vec<GapView>,
     pub gaps_suppressed: u64,
     /// Typed pending-aggregate loss count: accumulator entries
-    /// awaiting settle disclosure (unrouted keys, the exhaustion
-    /// condition, demoted keys, the INFO lane). Coverage reads this
-    /// instead of waiting for rows, so a mid-run view with
-    /// known-but-undisclosed loss reports partial without
-    /// publishing a mutable gap identity. Always zero once the
-    /// settle disclosure ran.
+    /// awaiting settle disclosure (shed loss keys, unrouted keys,
+    /// the exhaustion condition, demoted keys, the INFO lane).
+    /// Coverage reads this instead of waiting for rows, so a
+    /// mid-run view with known-but-undisclosed loss reports partial
+    /// without publishing a mutable gap identity. Always zero once
+    /// the settle disclosure ran.
     pub pending_aggregate_loss: u64,
     /// Typed non-loss rows (additive within v1): never counted toward
     /// PARTIAL. Empty on most runs.

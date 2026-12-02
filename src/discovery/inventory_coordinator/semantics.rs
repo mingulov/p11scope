@@ -3049,9 +3049,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// ledger, disclosing shed under the one vocabulary. Shared by
     /// staging (every same-domain batch, including backpressure
     /// drops) and the collected stop union (appended after staging):
-    /// every drop lands in the one lane-wide aggregate row with its
-    /// summed total, never one row per stage. Count snapshots stay
-    /// exact. Zero sheds record nothing.
+    /// every drop lands in the one lane-wide aggregate accumulator
+    /// with its summed total, disclosed as one immutable row at
+    /// settle, never one row per stage. Count snapshots stay exact.
+    /// Zero sheds record nothing.
     pub(crate) fn drain_reload_disclosures_into_ledger(
         &mut self,
         domain: NativeDomainId,
@@ -3080,13 +3081,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         );
     }
 
-    /// Stage-time disclosure of shed take-drain refresh interests:
+    /// Stage-time filing of shed take-drain refresh interests:
     /// refused interests (requeue- or ingress-refused) file the
-    /// lane-wide aggregate loss row; stale, moved or custody-lost
-    /// interests file the lane-wide aggregate note row. Both fold
-    /// every stage into one row with a stable identity, so churn
-    /// with only stale interests never drives a PARTIAL verdict
-    /// while a refusal still does. Zero counts record nothing.
+    /// lane-wide aggregate loss accumulator; stale, moved or
+    /// custody-lost interests file the lane-wide aggregate note
+    /// accumulator. Both fold every stage into one row with a stable
+    /// identity at the settle disclosure, so churn with only stale
+    /// interests never drives a PARTIAL verdict while a refusal
+    /// still does. Zero counts record nothing.
     pub(crate) fn record_take_refresh_shed(&mut self, refused: u32, stale: u32) {
         if refused > 0 {
             self.registry.record_aggregated_shed(
@@ -6322,6 +6324,9 @@ mod finalizer_history_tests {
             0,
             "the commit applies the stage-time filings"
         );
+        // Settle: accumulated sheds disclose before the row assertion.
+        coordinator.registry_mut().stage_settled_aggregates();
+        coordinator.registry_mut().publish();
         let gaps = coordinator.registry().gaps();
         let loss: Vec<_> = gaps
             .iter()
@@ -6355,6 +6360,9 @@ mod finalizer_history_tests {
         for stale in [3u32, 2u32, 1u32] {
             coordinator.stage_semantic_batch(shed_test_batch(domain, 0, stale));
         }
+        coordinator.registry_mut().publish();
+        // Settle: accumulated sheds disclose before the row assertion.
+        coordinator.registry_mut().stage_settled_aggregates();
         coordinator.registry_mut().publish();
         let gaps = coordinator.registry().gaps();
         assert!(
@@ -6393,6 +6401,9 @@ mod finalizer_history_tests {
         // stay loss gaps and PARTIAL contributors.
         let (mut coordinator, _lane, domain) = drop_test_lanes();
         coordinator.stage_semantic_batch(shed_test_batch(domain, 1, 0));
+        coordinator.registry_mut().publish();
+        // Settle: accumulated sheds disclose before the row assertion.
+        coordinator.registry_mut().stage_settled_aggregates();
         coordinator.registry_mut().publish();
         let gaps = coordinator.registry().gaps();
         let loss: Vec<_> = gaps

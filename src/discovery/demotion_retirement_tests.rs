@@ -9924,6 +9924,7 @@ fn demotion_retirement_round6_gone_caller_recovery_settles_without_suspend() {
             base,
             base_since: 300,
             pid: 7,
+            owner_start: None,
         },
     );
     scene.native.scene.coordinator.pair_counts.remove(&key);
@@ -10631,6 +10632,7 @@ fn recovery_staging_gaps_latched_revival_then_stages_growth() {
                     base_since: 100,
                     pruned_since: 100,
                     pid: 7,
+                    owner_start: None,
                 },
             );
     }
@@ -10645,6 +10647,7 @@ fn recovery_staging_gaps_latched_revival_then_stages_growth() {
                 base: watermark,
                 base_since: 100,
                 pid: 7,
+                owner_start: None,
             },
         );
         scene

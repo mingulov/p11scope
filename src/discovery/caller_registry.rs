@@ -9830,6 +9830,7 @@ pub(crate) mod tests {
         reopen_attempts: usize,
         leader_exit_queries: usize,
         gone_calls: u64,
+        start_calls: u64,
         /// Pids whose pidfd open fails (FD pressure, seccomp): `open`
         /// still mints the tick-only fallback pin, recorded in
         /// `weak_pins`. Liveness keeps comparing start times; only the
@@ -9927,6 +9928,10 @@ pub(crate) mod tests {
 
         pub(crate) fn gone_calls(&self) -> u64 {
             self.state.borrow().gone_calls
+        }
+
+        pub(crate) fn start_calls(&self) -> u64 {
+            self.state.borrow().start_calls
         }
 
         /// The leader zombifies but stays unreaped: its pidfd and start
@@ -10074,8 +10079,9 @@ pub(crate) mod tests {
         }
 
         fn start_time(&self, pid: u32) -> Option<u64> {
-            self.state
-                .borrow()
+            let mut state = self.state.borrow_mut();
+            state.start_calls = state.start_calls.saturating_add(1);
+            state
                 .processes
                 .get(&pid)
                 .filter(|process| process.alive && process.readable)

@@ -124829,9 +124829,10 @@ fn pin_omission_settle_proof_charges_one_index_build_and_n_window_checks() {
     let spent_before = engine.budget.work_units_count();
     // The settle sweep observes all three in one pass (3 < stride).
     let sweep = expected_pin_sweep_spend(&engine, 0, 3);
-    let index =
-        engine.capture_facts.visible_history().skips.len() as u64 + 3;
-    let proof: u64 = (0..3).map(|index| expected_proof_whole(&engine, index)).sum();
+    let index = engine.capture_facts.visible_history().skips.len() as u64 + 3;
+    let proof: u64 = (0..3)
+        .map(|index| expected_proof_whole(&engine, index))
+        .sum();
     let apply = 3 * (1 + engine.plan.skipped.len() as u64);
     engine.settle_healed_pin_omissions();
     assert_eq!(

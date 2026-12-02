@@ -3945,8 +3945,7 @@ fn pin_omission_proof_whole(
         OmissionBaseline::DroppedSlot { .. } => 2u64,
         _ => 1u64,
     };
-    1u64
-        .saturating_add(3 * files)
+    1u64.saturating_add(3 * files)
         .saturating_add(window.last_seen_entries_skipped.len() as u64)
         .saturating_add(window.entries_skipped.len() as u64)
         .saturating_add(
@@ -32823,7 +32822,11 @@ impl Engine {
         // and every skip stands.
         // Direct field read (not `visible_history()`): disjoint from
         // the budget and plan below, so the borrows coexist.
-        let history = self.capture_facts.staged.as_ref().unwrap_or(&self.capture_facts.history);
+        let history = self
+            .capture_facts
+            .staged
+            .as_ref()
+            .unwrap_or(&self.capture_facts.history);
         let index_whole = (history.skips.len() + windows.len()) as u64;
         if !self.budget.charge(index_whole) {
             self.capture_facts.pin_omission_windows.extend(windows);

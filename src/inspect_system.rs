@@ -2759,59 +2759,6 @@ pub(crate) fn is_unexamined_maps_gap(gap: &PidGap) -> bool {
         && gap.reason.contains("no deep scan examined this pass")
 }
 
-/// The pid-less "maps attribution" summary's fixed frame, shared by the
-/// format below and [`is_budget_only_attribution_summary_parts`] so the
-/// two cannot drift.
-const ATTRIBUTION_SUMMARY_PREFIX: &str =
-    "processes mapping pinned provider objects were not attributed to them: ";
-const ATTRIBUTION_SUMMARY_SUFFIX: &str = " (per-process reasons in the process table)";
-
-/// The pid-less "maps attribution" summary for one pass's unattributed
-/// processes, counting losses by category with per-process reasons in
-/// the process table. Single source for the summary text.
-pub(crate) fn attribution_loss_summary_reason(losses: &BTreeMap<AttributionLoss, usize>) -> String {
-    let parts: Vec<String> = losses
-        .iter()
-        .map(|(loss, count)| format!("{count} {}", loss.label()))
-        .collect();
-    format!(
-        "{ATTRIBUTION_SUMMARY_PREFIX}{}{ATTRIBUTION_SUMMARY_SUFFIX}",
-        parts.join(", ")
-    )
-}
-
-/// Whether a gap is a pid-less "maps attribution" summary counting
-/// budget losses only: such a summary stands only for deferred work (a
-/// pass that stopped before some pids), so a later budget-clean pass
-/// supersedes it once the deferred work completes — while any
-/// still-unproven pid keeps its own per-pid loss row and the verdict.
-/// Pure over the reason text, beside the format site; a format drift
-/// fails closed (the summary stands). Loose fields because retained
-/// registry rows are not `PidGap`s.
-pub(crate) fn is_budget_only_attribution_summary_parts(
-    pid: Option<u32>,
-    subject: &str,
-    reason: &str,
-) -> bool {
-    if pid.is_some() || subject != "maps attribution" {
-        return false;
-    }
-    let counts = reason
-        .strip_prefix(ATTRIBUTION_SUMMARY_PREFIX)
-        .and_then(|rest| rest.strip_suffix(ATTRIBUTION_SUMMARY_SUFFIX));
-    let Some(counts) = counts else {
-        return false;
-    };
-    !counts.is_empty()
-        && counts.split(", ").all(|part| {
-            part.split_once(' ').is_some_and(|(count, label)| {
-                label == "budget"
-                    && !count.is_empty()
-                    && count.bytes().all(|byte| byte.is_ascii_digit())
-            })
-        })
-}
-
 /// The sweep-refusal gap reason for an object sweep matching cannot use:
 /// names where the object lives and why. A tmpfs mount whose options
 /// could not be read is unproven, not non-unique, so it gets its own
@@ -3235,9 +3182,17 @@ fn assemble(
             ));
         }
         if lost > 0 {
+            let parts: Vec<String> = losses
+                .iter()
+                .map(|(loss, count)| format!("{count} {}", loss.label()))
+                .collect();
             gaps.push(PidGap::scope(Skipped {
                 subject: "maps attribution".into(),
-                reason: attribution_loss_summary_reason(&losses),
+                reason: format!(
+                    "processes mapping pinned provider objects were not attributed to them: {} \
+                     (per-process reasons in the process table)",
+                    parts.join(", ")
+                ),
             }));
         }
     }
@@ -11276,74 +11231,6 @@ int main(int argc, char **argv) {
         let verbose = render_text_with_verbosity(&catalog, crate::cli::TextVerbosity::Verbose);
         assert!(verbose.contains("maps 13 shared objects"), "{verbose}");
         assert!(verbose.contains("maps 14 shared objects"), "{verbose}");
-    }
-
-    /// Summary twin: a pid-less attribution summary counts as
-    /// budget-only exactly when every counted category is `budget` —
-    /// the coordinator supersedes only those. A mixed summary, a
-    /// per-pid row, or foreign text never matches.
-    #[test]
-    fn budget_only_attribution_summary_matches_its_format() {
-        let matches = |gap: &PidGap| {
-            is_budget_only_attribution_summary_parts(gap.pid, &gap.subject, &gap.reason)
-        };
-        let summary = |losses: &BTreeMap<AttributionLoss, usize>| {
-            PidGap::scope(Skipped {
-                subject: "maps attribution".into(),
-                reason: attribution_loss_summary_reason(losses),
-            })
-        };
-        let budget_only: BTreeMap<AttributionLoss, usize> =
-            [(AttributionLoss::Budget, 3)].into_iter().collect();
-        assert!(
-            matches(&summary(&budget_only)),
-            "a budget-only summary matches"
-        );
-        let mixed: BTreeMap<AttributionLoss, usize> = [
-            (AttributionLoss::Budget, 2),
-            (AttributionLoss::OverlayKernelUnavailable, 1),
-        ]
-        .into_iter()
-        .collect();
-        assert!(!matches(&summary(&mixed)), "a mixed summary never matches");
-        let overlay_only: BTreeMap<AttributionLoss, usize> =
-            [(AttributionLoss::OverlayKernelUnavailable, 1)]
-                .into_iter()
-                .collect();
-        assert!(
-            !matches(&summary(&overlay_only)),
-            "a non-budget summary never matches"
-        );
-        assert!(
-            !matches(&PidGap::member(
-                4242,
-                Skipped {
-                    subject: "maps attribution".into(),
-                    reason: attribution_loss_summary_reason(&budget_only),
-                }
-            )),
-            "a per-pid row never matches"
-        );
-        assert!(
-            !matches(&PidGap::scope(Skipped {
-                subject: "maps attribution".into(),
-                reason: "processes mapping pinned provider objects were not attributed".into(),
-            })),
-            "a truncated frame never matches"
-        );
-        assert!(
-            !matches(&PidGap::scope(Skipped {
-                subject: "maps attribution".into(),
-                reason: "processes mapping pinned provider objects were not attributed to them: \
-                         many budget (per-process reasons in the process table)"
-                    .into(),
-            })),
-            "a non-decimal count never matches"
-        );
-        assert!(
-            !matches(&unexamined_maps_gap(4242, 2)),
-            "an unexamined-maps row never matches"
-        );
     }
 
     /// Item 10 retired: over-capacity file skips no longer fold by

@@ -3850,15 +3850,6 @@ pub(crate) enum NoteKind {
     /// falsely claim final completeness, so the earlier row renders
     /// as a note (history kept, verdict withdrawn).
     CoverageSuperseded,
-    /// A budget-deferral row postponed work then completed: a per-pid
-    /// `maps attribution` budget row whose caller incarnation later
-    /// proved its edge, or a budget-only attribution summary a later
-    /// budget-clean pass superseded. The row was true for its pass
-    /// (the pass stopped before the pid) but claims nothing about the
-    /// final document, so it renders here (history kept, verdict
-    /// withdrawn). A caller that never proves keeps the gap, and a
-    /// recurrence returns it to `gaps`.
-    DeferredReproved,
 }
 
 impl NoteKind {
@@ -3870,7 +3861,6 @@ impl NoteKind {
             Self::MemberDemoted => "member_demoted",
             Self::FoldDeferredOversized => "fold_deferred_oversized",
             Self::CoverageSuperseded => "coverage_superseded",
-            Self::DeferredReproved => "deferred_reproved",
         }
     }
 }

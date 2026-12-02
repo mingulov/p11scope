@@ -1849,16 +1849,6 @@ note has the gap fields (`caller`, `module`, `pid`, `subject`, `reason`,
   its pass but would falsely claim final completeness beside the loss,
   so it renders here (history kept, verdict withdrawn). Final
   completeness holds only when every observed caller has its edge.
-- `deferred_reproved`: a budget-deferral row superseded once no budget
-  deferral is outstanding — a per-pid `maps attribution` budget row
-  whose caller incarnation later proved its edge (postponed work
-  completed), or a budget-only attribution summary a later
-  budget-clean pass superseded (any never-proved caller keeps its own
-  gap beside it). The earlier row was true for its pass (the pass
-  stopped before the pid) but claims nothing about the final
-  document, so it renders here (history kept, verdict withdrawn). A
-  caller that never proves keeps the gap, and a recurrence returns it
-  to `gaps`.
 
 `notes_suppressed` (present with `notes`) counts distinct notes dropped past
 the `--max-gaps` bound, which notes share with gaps; it is not a loss.

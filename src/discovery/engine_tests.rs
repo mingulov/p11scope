@@ -70910,6 +70910,102 @@ fn terminal_retained_stale_exit_for_later_refusal_still_defers_unfinished() {
     );
 }
 
+/// Restore twin: coordinator-held records reinstalled through
+/// `install_terminal_batch` seed the order ledger at install time,
+/// like retained records do at retain time. Without the seed the
+/// restored exit is invisible to a refusal judged before terminal
+/// dispatch, and the original refresh loss goes uncounted.
+#[test]
+fn terminal_restored_exit_for_later_refusal_files_the_refresh_loss() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    let pid = FAKE_PID_FLOOR + 40_012;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let owner = LoaderContextId::from_case_id(0);
+    engine.terminal_journal = Some(TerminalJournal {
+        owner,
+        dispatch_started: false,
+        retry_used: false,
+    });
+    let batch = TerminalBatch::empty(TerminalAuthority {
+        owner,
+        exports: Vec::new(),
+    });
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 3_000_000;
+    engine
+        .install_terminal_batch(batch, vec![exit])
+        .expect("the restore installs");
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 3_000_000)),
+        "the install seeds the ledger before anything dispatches"
+    );
+    let mut exec = exec_record_for(pid);
+    exec.hook_ts_ns = 2_000_000;
+    apply_ordinary_batch(&mut engine, &mut ScriptedSession::default(), vec![exec]).unwrap();
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    assert_eq!(
+        engine
+            .terminal_batch
+            .as_ref()
+            .expect("the installed batch survives the batch")
+            .len(),
+        1,
+        "the exit is still held: the loss came from the install seed"
+    );
+}
+
+/// Restore healthy twin: a restored stale exit (before the record
+/// hook) proves nothing, so the later refusal still defers.
+#[test]
+fn terminal_restored_stale_exit_for_later_refusal_still_defers_unfinished() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    let pid = FAKE_PID_FLOOR + 40_013;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let owner = LoaderContextId::from_case_id(0);
+    engine.terminal_journal = Some(TerminalJournal {
+        owner,
+        dispatch_started: false,
+        retry_used: false,
+    });
+    let batch = TerminalBatch::empty(TerminalAuthority {
+        owner,
+        exports: Vec::new(),
+    });
+    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+    exit.pid_tgid = u64::from(pid) << 32;
+    exit.hook_ts_ns = 1_000_000;
+    engine
+        .install_terminal_batch(batch, vec![exit])
+        .expect("the restore installs");
+    let mut exec = exec_record_for(pid);
+    exec.hook_ts_ns = 2_000_000;
+    apply_ordinary_batch(&mut engine, &mut ScriptedSession::default(), vec![exec]).unwrap();
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 0,
+            dropped: 0,
+            dropped_unknown: 0,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![R2_UNFINISHED.to_string()],
+        }
+    );
+}
+
 /// H5 rotation: one bounded snapshot rotation per held head. Two low-ID
 /// live selections fail honestly (real rescan attempts, retained with
 /// serials and ages), an absent snapshot entry is skipped without an

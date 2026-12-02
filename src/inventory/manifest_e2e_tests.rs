@@ -1051,6 +1051,52 @@ const _: () = assert!(
     "paced rate stays drain-sustainable"
 );
 
+#[test]
+fn scale_spawner_cmdline_carries_the_configured_sleep_us() -> Result<()> {
+    // NB2 twin: the spawner once took `sleep_us` but never passed it
+    // on, so the ledger ran unpaced while the constant guards above
+    // still passed. This pins what is actually spawned: the live
+    // child's /proc cmdline must carry `--sleep-us
+    // <SCALE_LEDGER_SLEEP_US>` exactly once.
+    let module = softhsm_path()?;
+    let workload = E2eWorkload::build(&module)?;
+    let out = workload.path("sleep-pin.out");
+    let gate = workload.path("sleep-pin.gate");
+    let mut target = workload.spawn(
+        &out,
+        &module,
+        &gate,
+        SCALE_LEDGER_ITERS,
+        SCALE_LEDGER_DELAY_MS,
+        SCALE_LEDGER_SLEEP_US,
+        E2eLifetime::ExitAfterWork,
+    )?;
+    target.wait_for("READY ", Duration::from_secs(30))?;
+    target.ensure_alive("while its cmdline is read")?;
+    let cmdline = std::fs::read(format!("/proc/{}/cmdline", target.child.id()))?;
+    let args: Vec<String> = cmdline
+        .split(|byte| *byte == 0)
+        .filter(|arg| !arg.is_empty())
+        .map(|arg| String::from_utf8_lossy(arg).into_owned())
+        .collect();
+    let position = args
+        .iter()
+        .position(|arg| arg == "--sleep-us")
+        .context("the spawned ledger carries --sleep-us")?;
+    ensure!(
+        args.get(position + 1)
+            .is_some_and(|value| *value == SCALE_LEDGER_SLEEP_US.to_string()),
+        "the spawned --sleep-us is {}, got {:?}",
+        SCALE_LEDGER_SLEEP_US,
+        args.get(position + 1)
+    );
+    ensure!(
+        args.iter().filter(|arg| *arg == "--sleep-us").count() == 1,
+        "the spawned ledger carries --sleep-us exactly once: {args:?}"
+    );
+    Ok(())
+}
+
 /// The endpoint target for this run: the default 4,097 or the
 /// `P11SCOPE_SCALE2_TARGET` override inside 4,097..=8,192.
 fn scale_target() -> Result<u64> {
@@ -1463,6 +1509,11 @@ impl Drop for ScaleHolder {
 /// KI-17 would starve that late mapping under churn, so the observer
 /// carries `--prearm-module` for it (with the mech manifest beside
 /// it) and the `prearm[]` row assert proves the control engaged.
+/// Controller ruling (rolling #7 part 3 NB1): this cell covers S1
+/// edges at scale with the KI-17 workaround engaged; the un-prearmed
+/// late-discovery path at scale is pinned by the
+/// `..._scale4097_lateprovider_lp64` twin instead, which accepts an
+/// attached edge or a named late-attach gap and refuses silence.
 /// The observer's 900s duration is a hang backstop only: the cell
 /// SIGTERMs after applied passes past the mapping (by ~600s at the
 /// latest), so the verdict waits on records, never on time. A fixed
@@ -1482,7 +1533,33 @@ fn privileged_inventory_system_manifest_scale4097_softsm_edges_lp64() -> Result<
     let module = softhsm_path()?;
     let observer = observer_binary()?;
     let workload = E2eWorkload::build(&module)?;
-    let outcome = scale4097_inner(&workload, &module, &observer, endpoint_target);
+    let outcome = scale4097_inner(&workload, &module, &observer, endpoint_target, true);
+    keep_workload_on_failure(workload, outcome, "SCALE2_E2E")
+}
+
+/// `--system --manifest` at inventory scale without `--prearm-module`:
+/// the same 4,097+ fixture as the cell above, so the ledger provider
+/// loads late (P7, after the gate opens past attach) with no pre-armed
+/// offsets. Controller ruling (rolling #7 part 3 NB1): the prearmed
+/// cell covers S1 edges at scale with the KI-17 workaround; this twin
+/// pins the un-prearmed late-discovery path instead. It accepts
+/// exactly two outcomes for the bound workload's calls: an attached
+/// S1 edge (live or folded, the same populated-mechanisms proof), or
+/// a named late-attach gap disclosing the loss (the R-51 route-loss
+/// pair). A bound call with neither is a silent drop and fails. Typed
+/// records only: the `semantic_edges[]`/`gaps[]` arrays plus the
+/// ledger's LEDGER transcript. `P11SCOPE_SCALE2_TARGET` raises the
+/// target up to 8,192 as above. Prints SCALE2_E2E lines. Root BPF
+/// lane, serial, a few minutes.
+#[test]
+#[ignore = "privileged: inventory --system --manifest over 4097+ endpoints without prearm attaches an S1 edge or names a late-attach gap, never silence"]
+fn privileged_inventory_system_manifest_scale4097_lateprovider_lp64() -> Result<()> {
+    let endpoint_target = scale_target()?;
+    println!("SCALE2_E2E target={endpoint_target}");
+    let module = softhsm_path()?;
+    let observer = observer_binary()?;
+    let workload = E2eWorkload::build(&module)?;
+    let outcome = scale4097_inner(&workload, &module, &observer, endpoint_target, false);
     keep_workload_on_failure(workload, outcome, "SCALE2_E2E")
 }
 
@@ -1509,6 +1586,104 @@ fn mechanism_proof(mechanisms: &[serde_json::Value]) -> Result<(u64, bool)> {
             .any(|ret| ret.get("rv").and_then(serde_json::Value::as_u64) == Some(0));
     }
     Ok((calls, ok))
+}
+
+/// Whether a scale report's typed gaps disclose late-attach loss for
+/// a bound caller: the R-51 route-loss pair the headline cell
+/// accepts — shed calls without a route, or refused admission. Load
+/// gaps (`stopped before attach`, `joint events staging saturated`)
+/// never satisfy this: a run carrying only those never attached at
+/// all and reports load, not coverage.
+fn scale_late_attach_gap_disclosed(gaps: &[serde_json::Value]) -> bool {
+    gaps.iter().any(|gap| {
+        matches!(
+            gap.get("subject").and_then(serde_json::Value::as_str),
+            Some("semantic calls unrouted" | "semantic admission refused")
+        )
+    })
+}
+
+/// Bound calls the scale ledger issued: the summed `n` over its typed
+/// LEDGER records. The twin's verdict needs this precondition: an edge
+/// or a gap means nothing when the workload issued no calls, and a
+/// zero-call run is a fixture failure, not coverage.
+fn scale_ledger_bound_calls(transcript: &str) -> u64 {
+    transcript
+        .lines()
+        .filter(|line| line.starts_with("LEDGER "))
+        .filter_map(|line| {
+            line.split_whitespace()
+                .find_map(|field| field.strip_prefix("n=")?.parse::<u64>().ok())
+        })
+        .sum()
+}
+
+/// The non-prearmed twin's verdict over the ledger caller's populated
+/// S1 edges and the report's typed gaps: `edges` when an edge
+/// attached, `late-attach-gaps` when a named gap discloses the loss,
+/// an error naming the silence otherwise.
+fn scale_late_provider_verdict(
+    populated: usize,
+    gaps: &[serde_json::Value],
+) -> Result<&'static str> {
+    if populated > 0 {
+        return Ok("edges");
+    }
+    if scale_late_attach_gap_disclosed(gaps) {
+        return Ok("late-attach-gaps");
+    }
+    anyhow::bail!("the bound calls grew no S1 edge and named no late-attach gap: a silent drop")
+}
+
+#[test]
+fn scale_twin_verdict_accepts_an_attached_edge() {
+    assert_eq!(scale_late_provider_verdict(1, &[]).unwrap(), "edges");
+}
+
+#[test]
+fn scale_twin_verdict_accepts_each_named_late_attach_gap() {
+    for subject in ["semantic calls unrouted", "semantic admission refused"] {
+        let gaps = vec![serde_json::json!({"subject": subject, "reason": "x"})];
+        assert_eq!(
+            scale_late_provider_verdict(0, &gaps).unwrap(),
+            "late-attach-gaps",
+            "{subject} discloses the loss"
+        );
+    }
+}
+
+#[test]
+fn scale_twin_verdict_refuses_silence() {
+    let error = scale_late_provider_verdict(0, &[])
+        .expect_err("a bound call with neither edge nor gap fails");
+    assert!(
+        format!("{error:#}").contains("silent drop"),
+        "the error names the silence: {error:#}"
+    );
+}
+
+#[test]
+fn scale_twin_verdict_refuses_load_only_gaps() {
+    // Stopped-before-attach / staging-saturated name host load, not
+    // late-attach coverage: accepting them would green a run that
+    // never attached at all.
+    for subject in ["stopped before attach", "joint events staging saturated"] {
+        let gaps = vec![serde_json::json!({"subject": subject, "reason": "x"})];
+        assert!(
+            scale_late_provider_verdict(0, &gaps).is_err(),
+            "{subject} is load, not coverage"
+        );
+    }
+}
+
+#[test]
+fn scale_ledger_bound_calls_sums_n_over_typed_records() {
+    let transcript = "IDENT cell=E pid=1\n\
+         LEDGER cell=E module=/m.so fn=C_Sign mech=- n=10 bad=0 phase=main\n\
+         MAPPED cell=E pid=1\n\
+         LEDGER cell=E module=/m.so fn=C_Sign mech=- n=5 bad=0 phase=main\n";
+    assert_eq!(scale_ledger_bound_calls(transcript), 15);
+    assert_eq!(scale_ledger_bound_calls("IDENT cell=E pid=1\n"), 0);
 }
 
 /// Counts the ledger caller's populated folded aggregates in a scale
@@ -1740,6 +1915,7 @@ fn scale4097_inner(
     module: &str,
     observer: &Path,
     endpoint_target: u64,
+    prearm_module: bool,
 ) -> Result<()> {
     // Distinct copies, one full-surface manifest each, until the
     // resolved total reaches the target past the default budget. Near
@@ -1878,9 +2054,10 @@ fn scale4097_inner(
     // Paced, window-spanning ledger work (see SCALE_LEDGER_*): calls stay
     // in flight whenever the binding forms, at a drain-sustainable rate.
     // Late dlopen (restored P7 shape): the mapping appears after the
-    // gate opens; --prearm-module (below) is the KI-17 causal control
-    // so it attaches despite churn. The MAPPED-after-gate proof below
-    // shows the late scenario ran (a pre-mapped mutant fails it).
+    // gate opens; --prearm-module (below, prearmed cell only) is the
+    // KI-17 causal control so it attaches despite churn. The
+    // MAPPED-after-gate proof below shows the late scenario ran (a
+    // pre-mapped mutant fails it).
     let mut target = workload.spawn(
         &ledger_out,
         module,
@@ -1904,13 +2081,17 @@ fn scale4097_inner(
             .arg("--manifest")
             .arg(manifest.to_str().context("manifest path")?);
     }
-    // KI-17 causal control: the ledger's provider loads mid-capture
-    // (--late below), which attaches late or never under churn without
-    // pre-proven offsets. Pre-arming pins the file and attaches its
-    // proved offsets (with the mech manifest beside it), so the late
-    // mapping binds instead of starving. The prearm[] row assert below
-    // proves the control engaged (dropping the flag fails it).
-    command.arg("--prearm-module").arg(module);
+    // KI-17 causal control (prearmed cell only): the ledger's
+    // provider loads mid-capture (--late below), which attaches late
+    // or never under churn without pre-proven offsets. Pre-arming
+    // pins the file and attaches its proved offsets (with the mech
+    // manifest beside it), so the late mapping binds instead of
+    // starving. The prearm[] row assert below proves the control
+    // engaged (dropping the flag fails it). The twin omits the flag,
+    // so the late mapping faces churn un-prearmed.
+    if prearm_module {
+        command.arg("--prearm-module").arg(module);
+    }
     // The duration is a hang backstop only, never the verdict window:
     // the sequencing below SIGTERMs on applied-pass records by ~600s
     // at the latest, while the duration fires no earlier than 900s,
@@ -2096,31 +2277,50 @@ fn scale4097_inner(
     // ledger's module, it was observed mapped, and its offsets
     // attached (non-null stamp). Dropping --prearm-module leaves no
     // row and fails here even on a quiet host where the edge might
-    // still form, so this pins the mechanism rather than luck.
-    let prearm = report
-        .get("prearm")
-        .and_then(serde_json::Value::as_array)
-        .context("prearm array")?;
-    let pinned = prearm
-        .iter()
-        .filter(|row| row.get("path").and_then(serde_json::Value::as_str) == Some(module))
-        .collect::<Vec<_>>();
-    ensure!(
-        pinned.len() == 1,
-        "exactly one prearm row names the ledger module, got {}",
-        pinned.len()
-    );
-    ensure!(
-        pinned[0].get("mapped").and_then(serde_json::Value::as_bool) == Some(true),
-        "the pre-armed ledger module was observed mapped"
-    );
-    ensure!(
-        pinned[0]
-            .get("attached_at_ns")
-            .is_some_and(|stamp| !stamp.is_null()),
-        "the pre-armed offsets attached"
-    );
-    println!("SCALE2_E2E prearm_mapped={module}");
+    // still form, so this pins the mechanism rather than luck. The
+    // twin asserts the converse: no row names the module, pinning
+    // the un-prearmed late path (a row here would mean the control
+    // leaked back in).
+    if prearm_module {
+        let prearm = report
+            .get("prearm")
+            .and_then(serde_json::Value::as_array)
+            .context("prearm array")?;
+        let pinned = prearm
+            .iter()
+            .filter(|row| row.get("path").and_then(serde_json::Value::as_str) == Some(module))
+            .collect::<Vec<_>>();
+        ensure!(
+            pinned.len() == 1,
+            "exactly one prearm row names the ledger module, got {}",
+            pinned.len()
+        );
+        ensure!(
+            pinned[0].get("mapped").and_then(serde_json::Value::as_bool) == Some(true),
+            "the pre-armed ledger module was observed mapped"
+        );
+        ensure!(
+            pinned[0]
+                .get("attached_at_ns")
+                .is_some_and(|stamp| !stamp.is_null()),
+            "the pre-armed offsets attached"
+        );
+        println!("SCALE2_E2E prearm_mapped={module}");
+    } else {
+        let armed = report
+            .get("prearm")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|prearm| {
+                prearm
+                    .iter()
+                    .any(|row| row.get("path").and_then(serde_json::Value::as_str) == Some(module))
+            });
+        ensure!(
+            !armed,
+            "the twin runs un-prearmed: no prearm row may name the ledger module"
+        );
+        println!("SCALE2_E2E prearm=none");
+    }
     let gaps = report
         .get("gaps")
         .and_then(serde_json::Value::as_array)
@@ -2232,10 +2432,25 @@ fn scale4097_inner(
         populated += count_folded_ledger_aggregates(&report, ledger_pid)?;
     }
     println!("SCALE2_E2E populated_edges={populated}");
-    ensure!(
-        populated > 0,
-        "the long-running caller grows a populated S1 edge"
-    );
+    if prearm_module {
+        ensure!(
+            populated > 0,
+            "the long-running caller grows a populated S1 edge"
+        );
+    } else {
+        // Twin verdict (KI-17 path): the bound calls either attached
+        // (a populated edge, same proof as above) or shed with a
+        // named late-attach gap; neither is a silent drop. Typed
+        // records only: the gaps array plus the LEDGER transcript.
+        let bound = scale_ledger_bound_calls(&std::fs::read_to_string(&ledger_out)?);
+        println!("SCALE2_E2E ledger_bound_calls={bound}");
+        ensure!(
+            bound > 0,
+            "the ledger issued bound calls (a zero-call run cannot pin the late path)"
+        );
+        let verdict = scale_late_provider_verdict(populated, gaps)?;
+        println!("SCALE2_E2E verdict={verdict}");
+    }
     let observations = report
         .get("object_observations")
         .context("object_observations")?;

@@ -1434,6 +1434,12 @@
     },
     {
       "file": "src/inventory/manifest_e2e_tests.rs",
+      "path": "inventory::manifest_e2e_tests::privileged_inventory_system_manifest_scale4097_lateprovider_lp64",
+      "reason": "privileged: inventory --system --manifest over 4097+ endpoints without prearm attaches an S1 edge or names a late-attach gap, never silence",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/inventory/manifest_e2e_tests.rs",
       "path": "inventory::manifest_e2e_tests::privileged_inventory_pid_key_operations_mt_sign_rows_exact",
       "reason": "privileged: mt per-key sign rows plus named race buckets equal the ledger exactly",
       "cell": "privileged"

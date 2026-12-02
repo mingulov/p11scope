@@ -4570,16 +4570,17 @@ fn open_tick_attempted_arm_keeps_its_gap_without_a_mark() {
     );
     assert!(
         engine.startup_arms_attempted.contains(&view),
-        "nested-tick presentations join the typed attempt set"
+        "open-tick presentations join the typed attempt set"
     );
     holder.close();
 }
 
 /// Tick budget deferral mirrors H-1: with the stamp drained on a
-/// closed tick, all three admitted views defer past export attach
-/// with refreshes queued and no marks, so nothing files; the next
-/// open tick arms and attaches all three with no gap. Refresh itself
-/// succeeds (modules intact), so the export skip is load-bearing.
+/// closed tick, the sweep refuses before its first visit, so all
+/// three admitted views skip export attach unexamined with no marks
+/// and nothing files; the next open tick arms and attaches all three
+/// with no gap. Refresh itself succeeds (modules intact), so the
+/// export skip is load-bearing.
 #[test]
 fn closed_tick_budget_deferral_resumes_without_loss() {
     let mut engine = Engine::empty();
@@ -4655,10 +4656,17 @@ fn closed_tick_budget_deferral_resumes_without_loss() {
         })
         .count();
     assert_eq!(marked, 0, "nothing stamps past a drained stamp");
+    assert!(
+        !engine.stamp_sweep_completed,
+        "the drained sweep marks itself incomplete"
+    );
+    assert!(
+        engine.stamp_deferred.is_empty(),
+        "a pre-visit refusal names nothing sticky"
+    );
     assert_eq!(
-        engine.last_stamp_deferred.len(),
-        3,
-        "all three defer whole, non-vacuously"
+        engine.stamp_cursor, None,
+        "a pre-visit refusal leaves no resume point"
     );
     for pid in &pids {
         assert!(
@@ -4719,10 +4727,10 @@ fn closed_tick_budget_deferral_resumes_without_loss() {
     }
 }
 
-/// Closed-tick getter deferral: views the closed pass deferred whole
-/// with owed debts keep them through the post-export payment, which
-/// sees the fresh deferral; the next open tick arms every view and
-/// pays with no gap. (Routing only — no manifests here, so no getter
+/// Closed-tick getter deferral: with the stamp drained, the incomplete
+/// sweep skips the post-export payment wholesale, so every owed debt
+/// stays owed untouched; the next open tick arms every view and pays
+/// with no gap. (Routing only — no manifests here, so no getter
 /// attach could file; the no-filing half lives with the manifest
 /// twin.)
 #[test]
@@ -4795,15 +4803,14 @@ fn closed_tick_defers_owed_getter_debts_until_rearm() {
             &mut tick_now,
         )
         .expect("the closed tick runs");
-    assert_eq!(
-        engine.last_stamp_deferred.len(),
-        3,
-        "all three defer whole, non-vacuously"
+    assert!(
+        !engine.stamp_sweep_completed,
+        "the drained sweep marks itself incomplete"
     );
     for view in &views {
         assert!(
             engine.getter_pass_owed.contains(view),
-            "the post-export payment keeps deferred debts"
+            "the skipped payment keeps every debt untouched"
         );
     }
     assert!(

@@ -121271,14 +121271,15 @@ fn initial_exports_attempted_arm_keeps_its_gap_without_a_mark() {
     child.close();
 }
 
-/// Whole-cost deferral (INV-2): a candidate whose whole worst-case
-/// cost the shared budget refuses is deferred whole — no scan, no
-/// probe, no mark, no queue mutation, no gap filed — and a fresh
-/// allowance examines and stamps it for exactly its whole cost. All
-/// spend is observed through the shared ledger itself, never a
-/// private counter.
+/// Per-unit cursor deferral (INV-2): a candidate refused mid-examination
+/// stops immediately — no further visit, probe, native call, mark,
+/// queue mutation or gap — with the cursor and sticky entry persisted;
+/// a fresh allowance resumes it mid-examination and completes it for
+/// exactly the observed visits plus native calls. Entryless by
+/// construction: deferral needs no queued refresh. All spend is
+/// observed through the shared ledger itself, never a private counter.
 #[test]
-fn stamp_candidate_past_budget_credit_defers_whole_without_half_run() {
+fn stamp_cursor_stops_on_refusal_and_resumes() {
     assert_eq!(
         crate::discovery::engine::GRAPH_STRIDE,
         64,
@@ -121287,49 +121288,55 @@ fn stamp_candidate_past_budget_credit_defers_whole_without_half_run() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
     let pid = engine.views[0].pid();
-    let pinfd = engine.views[0].uses_pidfd_pin();
-    // Pre-queue the pid, as admission does: the refused candidate can
-    // defer onto its queued refresh.
-    assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
-    let probe = if pinfd {
-        1u64
-    } else {
-        crate::discovery::scan::CLOSING_GENERATION_UNITS
-    };
-    let whole = crate::discovery::loader::MAX_LOADER_CONTEXTS as u64
-        + engine.views.len() as u64
-        + engine.modules.len() as u64
-        + probe;
-    // Leave exactly one unit short of the whole cost.
-    engine.budget.set_work_ceiling_for_test(whole + 1000);
-    engine.budget.set_work_units_for_test(1001);
+    assert!(
+        engine.views[0].retained_pin_arc().has_pidfd(),
+        "premise: the test host grants a pidfd, so liveness costs one native call"
+    );
+    assert!(
+        engine.refresh_queue.get(&pid).is_none(),
+        "premise: entryless, as an unrequested newcomer"
+    );
+    // Refuse mid-registry: the visit plus ten slots admit, the eleventh
+    // slot's charge refuses.
     let spent_before = engine.budget.work_units_count();
+    engine.budget.set_work_ceiling_for_test(spent_before + 11);
+    let natives_before = crate::process::metered_io::syscall_test::count();
     let probes_before = crate::process::generation_probe_test::count();
-    let deferred = engine.stamp_skipped_arm_marks(&[(view, pid, pinfd)]);
+    let outcome = engine.stamp_skipped_arm_marks(None);
+    assert!(!outcome.completed, "refusal stops the sweep");
+    assert!(outcome.examined.is_empty(), "nothing completed");
     assert_eq!(
-        deferred,
-        BTreeSet::from([view]),
-        "refused whole cost defers, not half-runs"
+        engine.stamp_cursor,
+        Some((view, super::StampPhase::Registry)),
+        "the cursor persists the refusal point"
     );
     assert_eq!(
-        engine.budget.work_units_count(),
-        spent_before,
-        "a refused charge spends nothing"
+        engine.stamp_deferred,
+        BTreeSet::from([view]),
+        "mid-exam refusal defers without any entry"
+    );
+    assert!(
+        !engine.stamp_sweep_completed,
+        "the incomplete sweep shows on the flag"
+    );
+    assert_eq!(
+        engine.budget.work_units_count() - spent_before,
+        11,
+        "exactly the admitted visits spend"
+    );
+    assert_eq!(
+        crate::process::metered_io::syscall_test::count() - natives_before,
+        0,
+        "no native call issues past the refusal"
     );
     assert_eq!(
         crate::process::generation_probe_test::count() - probes_before,
         0,
-        "no probe issues past the credit"
+        "no probe issues past the refusal"
     );
-    let entry = engine
-        .refresh_queue
-        .get(&pid)
-        .expect("the queued refresh survives");
-    assert_eq!(entry.deferred_rearm, None, "no mark without examination");
-    assert_eq!(
-        engine.last_stamp_deferred,
-        BTreeSet::from([view]),
-        "the pass persists its deferral"
+    assert!(
+        engine.refresh_queue.get(&pid).is_none(),
+        "no queue mutation without examination"
     );
     assert!(
         !engine
@@ -121340,35 +121347,51 @@ fn stamp_candidate_past_budget_credit_defers_whole_without_half_run() {
         "deferral files nothing: {:?}",
         engine.counters.object_skips
     );
-    // A fresh allowance examines and stamps the same candidate for
-    // exactly its whole cost, with the known owner on the entry and a
-    // single liveness probe (no owner-resolution probe runs).
-    engine.budget.set_work_units_for_test(0);
+    // A fresh allowance resumes mid-registry and completes: one visit,
+    // a full empty-registry walk, one poll, modules to the match.
+    engine.budget.set_work_ceiling_for_test(u64::MAX);
     assert!(
         engine.budget.pass_owner().end_pass().is_some(),
         "the refusal tripped the shared stop the interval discloses"
     );
+    let match_at = engine
+        .modules
+        .iter()
+        .position(|module| module.scanned.view == view && !module.scanned.exports.is_empty())
+        .expect("premise: the fixture view owns exports");
+    let expected = 1
+        + crate::discovery::loader::MAX_LOADER_CONTEXTS as u64
+        + 1
+        + (match_at as u64 + 1);
     let spent_before = engine.budget.work_units_count();
+    let natives_before = crate::process::metered_io::syscall_test::count();
     let probes_before = crate::process::generation_probe_test::count();
-    let redeferred = engine.stamp_skipped_arm_marks(&[(view, pid, pinfd)]);
-    assert!(
-        redeferred.is_empty(),
-        "fresh credit examines: {redeferred:?}"
+    let outcome = engine.stamp_skipped_arm_marks(None);
+    assert!(outcome.completed, "fresh allowance completes the sweep");
+    assert_eq!(
+        outcome.examined,
+        BTreeSet::from([view]),
+        "the refused candidate completes on resume"
     );
     assert_eq!(
         engine.budget.work_units_count() - spent_before,
-        whole,
-        "exact whole cost through the shared ledger"
+        expected,
+        "exact visits plus native calls through the shared ledger"
+    );
+    assert_eq!(
+        crate::process::metered_io::syscall_test::count() - natives_before,
+        1,
+        "the resumed proof issues its single poll"
     );
     assert_eq!(
         crate::process::generation_probe_test::count() - probes_before,
         1,
-        "one liveness probe, no resolution probe"
+        "one metered liveness probe, no resolution probe"
     );
     let entry = engine
         .refresh_queue
         .get(&pid)
-        .expect("the examined view holds its entry");
+        .expect("completion queues the re-drive");
     assert_eq!(
         entry.deferred_rearm,
         Some(view),
@@ -121380,9 +121403,10 @@ fn stamp_candidate_past_budget_credit_defers_whole_without_half_run() {
         "the known owner travels with the re-drive"
     );
     assert!(
-        engine.last_stamp_deferred.is_empty(),
-        "an examining pass clears the persisted set"
+        engine.stamp_deferred.is_empty(),
+        "completion clears the sticky entry"
     );
+    assert_eq!(engine.stamp_cursor, None, "a clean sweep clears the cursor");
     let mut session = ScriptedSession::default();
     let outcome = engine.attach_refreshed_exports(view, &mut session, &mut true);
     assert!(
@@ -121401,11 +121425,13 @@ fn stamp_candidate_past_budget_credit_defers_whole_without_half_run() {
     child.close();
 }
 
-/// Budget deferral resumes next pass with no lost view: with credit
-/// for exactly one whole cost, the first candidate stamps and the
-/// rest defer with refreshes queued and no marks; restamping the
-/// deferred set marks them, and every view's attach then retries
-/// instead of filing.
+/// Cursor deferral resumes mid-examination with no lost view: pass one
+/// completes the first candidate and refuses mid-modules on the
+/// second (cursor plus sticky entry, no mark, no queue mutation, no
+/// gap); pass two resumes at the cursor's subphase without redoing
+/// its completed registry and liveness work, completes the rest, and
+/// every view's attach then retries instead of filing. Entryless
+/// throughout: deferral and resume need no queued refresh.
 #[test]
 fn skipped_arm_budget_deferral_resumes_without_loss() {
     let (child_a, mut engine, _modules) = engine_with_one_accepted_provider();
@@ -121414,7 +121440,9 @@ fn skipped_arm_budget_deferral_resumes_without_loss() {
     let child_c = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
     wait_sleep_child_settled(child_c.pid());
     let view_a = engine.views[0].id();
-    for (view, child) in [(ProcessViewId(4), &child_b), (ProcessViewId(5), &child_c)] {
+    let view_b = ProcessViewId(4);
+    let view_c = ProcessViewId(5);
+    for (view, child) in [(view_b, &child_b), (view_c, &child_c)] {
         engine
             .views
             .push(ProcessView::open(view, child.pid()).unwrap());
@@ -121423,95 +121451,121 @@ fn skipped_arm_budget_deferral_resumes_without_loss() {
         engine.modules.push(module);
     }
     engine.next_view_id = 6;
-    for pid in [child_a.pid(), child_b.pid(), child_c.pid()] {
-        assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
-    }
-    // Pass one with credit for exactly one whole cost: only the first
-    // candidate stamps.
-    let pass_one: Vec<(ProcessViewId, u32, bool)> = [view_a, ProcessViewId(4), ProcessViewId(5)]
-        .iter()
-        .map(|id| {
-            let view = engine
-                .views
-                .iter()
-                .find(|candidate| candidate.id() == *id)
-                .expect("pushed view");
-            (view.id(), view.pid(), view.uses_pidfd_pin())
-        })
-        .collect();
-    let slots = crate::discovery::loader::MAX_LOADER_CONTEXTS as u64;
-    let shape = engine.views.len() as u64 + engine.modules.len() as u64;
-    let whole = |pinfd: bool| {
-        slots.saturating_add(shape).saturating_add(if pinfd {
-            1u64
-        } else {
-            crate::discovery::scan::CLOSING_GENERATION_UNITS
-        })
+    // Per-candidate exact examination cost: one visit, a full
+    // empty-registry walk, the pin's native calls, modules to the match.
+    let exam_cost = |engine: &Engine, id: ProcessViewId| -> u64 {
+        let pinfd = engine
+            .views
+            .iter()
+            .find(|candidate| candidate.id() == id)
+            .expect("pushed view")
+            .retained_pin_arc()
+            .has_pidfd();
+        let natives = if pinfd { 1u64 } else { 4u64 };
+        let match_at = engine
+            .modules
+            .iter()
+            .position(|module| module.scanned.view == id && !module.scanned.exports.is_empty())
+            .expect("pushed module") as u64;
+        1 + crate::discovery::loader::MAX_LOADER_CONTEXTS as u64 + natives + (match_at + 1)
     };
+    let cost_a = exam_cost(&engine, view_a);
+    let cost_c = exam_cost(&engine, view_c);
+    let natives_b = if engine
+        .views
+        .iter()
+        .find(|candidate| candidate.id() == view_b)
+        .expect("pushed view")
+        .retained_pin_arc()
+        .has_pidfd()
+    {
+        1u64
+    } else {
+        4u64
+    };
+    let registry = crate::discovery::loader::MAX_LOADER_CONTEXTS as u64;
+    // Pass one: A completes; B refuses mid-modules, after its visit,
+    // full registry, live proof and one module visit.
     let spent_before = engine.budget.work_units_count();
-    engine
-        .budget
-        .set_work_ceiling_for_test(spent_before + whole(pass_one[0].2));
-    let deferred = engine.stamp_skipped_arm_marks(&pass_one);
+    let probes_before = crate::process::generation_probe_test::count();
+    engine.budget.set_work_ceiling_for_test(
+        spent_before + cost_a + 1 + registry + natives_b + 1,
+    );
+    let outcome = engine.stamp_skipped_arm_marks(None);
+    assert!(!outcome.completed, "refusal stops the sweep");
     assert_eq!(
-        deferred,
-        BTreeSet::from([ProcessViewId(4), ProcessViewId(5)])
+        outcome.examined,
+        BTreeSet::from([view_a]),
+        "only the first candidate completes"
+    );
+    assert_eq!(
+        engine.stamp_cursor,
+        Some((view_b, super::StampPhase::Modules)),
+        "the cursor persists mid-examination"
+    );
+    assert_eq!(
+        engine.stamp_deferred,
+        BTreeSet::from([view_b]),
+        "only the refused candidate defers"
     );
     assert_eq!(
         engine.budget.work_units_count() - spent_before,
-        whole(pass_one[0].2),
-        "pass one charges exactly the examined candidate's whole cost"
+        cost_a + 1 + registry + natives_b + 1,
+        "pass one charges exactly the completed examination plus the admitted visits"
+    );
+    assert_eq!(
+        crate::process::generation_probe_test::count() - probes_before,
+        2,
+        "both views prove liveness; the refusal lands past the proofs"
     );
     assert!(
         engine
             .refresh_queue
             .get(&child_a.pid())
             .is_some_and(|request| request.deferred_rearm == Some(view_a)),
-        "the stamped view holds its mark"
+        "the completed view holds its mark"
     );
-    for (pid, view) in [
-        (child_b.pid(), ProcessViewId(4)),
-        (child_c.pid(), ProcessViewId(5)),
-    ] {
-        let entry = engine
-            .refresh_queue
-            .get(&pid)
-            .expect("deferred views queue a refresh");
-        assert_eq!(
-            entry.deferred_rearm, None,
-            "deferred views carry no mark yet"
+    for pid in [child_b.pid(), child_c.pid()] {
+        assert!(
+            engine.refresh_queue.get(&pid).is_none(),
+            "no queue mutation without completed examination"
         );
-        let _ = view;
     }
-    // Pass two re-evaluates the deferred set: both stamp, and every
-    // view's attach retries instead of filing.
-    let outstanding: Vec<(ProcessViewId, u32, bool)> = deferred
-        .iter()
-        .map(|id| {
-            let view = engine
-                .views
-                .iter()
-                .find(|candidate| candidate.id() == *id)
-                .expect("deferred view survives");
-            (view.id(), view.pid(), view.uses_pidfd_pin())
-        })
-        .collect();
-    engine.budget.set_work_units_for_test(0);
+    // Pass two resumes at the cursor (one cheap visit past A, no
+    // re-examination) and completes the rest.
     engine.budget.set_work_ceiling_for_test(u64::MAX);
     assert!(
         engine.budget.pass_owner().end_pass().is_some(),
         "pass one tripped the shared stop"
     );
     let spent_before = engine.budget.work_units_count();
-    let redeferred = engine.stamp_skipped_arm_marks(&outstanding);
-    assert!(redeferred.is_empty(), "fresh budget stamps the rest");
+    let outcome = engine.stamp_skipped_arm_marks(None);
+    assert!(outcome.completed, "fresh allowance completes the sweep");
+    assert_eq!(
+        outcome.examined,
+        BTreeSet::from([view_b, view_c]),
+        "resume skips the completed view"
+    );
+    let match_b = engine
+        .modules
+        .iter()
+        .position(|module| module.scanned.view == view_b && !module.scanned.exports.is_empty())
+        .expect("pushed module") as u64
+        + 1;
     assert_eq!(
         engine.budget.work_units_count() - spent_before,
-        whole(outstanding[0].2) + whole(outstanding[1].2),
-        "pass two charges each resumed whole cost"
+        // One visit past A, B's visit plus its restarted module scan
+        // (completed registry and proof are not redone), then C whole.
+        1 + 1 + match_b + cost_c,
+        "resume skips completed work and finishes the rest"
     );
+    assert!(
+        engine.stamp_deferred.is_empty(),
+        "completion clears every sticky entry"
+    );
+    assert_eq!(engine.stamp_cursor, None, "a clean sweep clears the cursor");
     let mut session = ScriptedSession::default();
-    for view in [view_a, ProcessViewId(4), ProcessViewId(5)] {
+    for view in [view_a, view_b, view_c] {
         let outcome = engine.attach_refreshed_exports(view, &mut session, &mut true);
         assert!(
             !outcome.0 && !outcome.1 && outcome.2,
@@ -121536,18 +121590,19 @@ fn skipped_arm_budget_deferral_resumes_without_loss() {
 /// scanned exports, an empty registry and no exec binding is stamped.
 /// A prepared-but-unattached registry skips before its probe, a dead
 /// view skips after its probe, and an export-less view queues nothing;
-/// the control stamps with the known owner on its entry. Every
-/// candidate spends its whole cost through the shared ledger. Each
-/// guard below is killed by dropping it.
+/// the control stamps with the known owner on its entry. Every visit
+/// and native call spends through the shared ledger exactly once.
+/// Each guard below is killed by dropping it.
 #[test]
 fn skipped_arm_stamp_guards_matrix() {
     use p11scope_manifest::elf::SymbolFact;
 
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let me_pid = std::process::id();
-    // Control first: it stamps and marks the shared pid entry, so a
-    // dropped registry guard (stamping the prepared view after it)
-    // observably overwrites the mark.
+    // The control shares the fixture pid: with the registry guard
+    // dropped, the prepared view proceeds to a probe and a mark the
+    // control then overwrites, so the ledger and probe counts (not the
+    // final mark) kill the mutant.
     let control = ProcessViewId(4);
     engine
         .views
@@ -121604,35 +121659,67 @@ fn skipped_arm_stamp_guards_matrix() {
     bare_module.scanned.exports.clear();
     engine.modules.push(bare_module);
     engine.next_view_id = 7;
-    let candidates: Vec<(ProcessViewId, u32, bool)> = [control, view, dead, bare]
-        .iter()
-        .map(|id| {
-            let view = engine
-                .views
-                .iter()
-                .find(|candidate| candidate.id() == *id)
-                .expect("pushed view");
-            (view.id(), view.pid(), view.uses_pidfd_pin())
-        })
-        .collect();
-    let slots = crate::discovery::loader::MAX_LOADER_CONTEXTS as u64;
-    let shape = engine.views.len() as u64 + engine.modules.len() as u64;
-    let whole = |pinfd: bool| {
-        slots.saturating_add(shape).saturating_add(if pinfd {
+    // Exact expected spend, computed from live fixture shape: one visit
+    // per view; registry slots to first match (the prepared view hits
+    // slot 0, the rest walk all 256 empty slots); one metered probe per
+    // examined pin (1 native pidfd, 4 fallback); modules to the match
+    // (bare walks all four export-less).
+    let natives_of = |id: ProcessViewId| -> u64 {
+        if engine
+            .views
+            .iter()
+            .find(|candidate| candidate.id() == id)
+            .expect("pushed view")
+            .retained_pin_arc()
+            .has_pidfd()
+        {
             1u64
         } else {
-            crate::discovery::scan::CLOSING_GENERATION_UNITS
-        })
+            4u64
+        }
     };
-    let expected: u64 = candidates.iter().map(|(_, _, pinfd)| whole(*pinfd)).sum();
+    let modules_to_match = |id: ProcessViewId| -> u64 {
+        engine
+            .modules
+            .iter()
+            .position(|module| module.scanned.view == id && !module.scanned.exports.is_empty())
+            .map(|index| index as u64 + 1)
+            .unwrap_or(engine.modules.len() as u64)
+    };
+    let registry = crate::discovery::loader::MAX_LOADER_CONTEXTS as u64;
+    let prepared_hit = (0..registry)
+        .position(|slot| {
+            engine
+                .loader_registry
+                .slot_names_view(view, slot as usize)
+        })
+        .expect("premise: the prepared context sits in the registry") as u64
+        + 1;
+    let expected = 1
+        + prepared_hit
+        + (1 + registry + natives_of(control) + modules_to_match(control))
+        + (1 + registry + natives_of(dead))
+        + (1 + registry + natives_of(bare) + modules_to_match(bare));
+    let expected_natives = natives_of(control) + natives_of(dead) + natives_of(bare);
     let spent_before = engine.budget.work_units_count();
+    let natives_before = crate::process::metered_io::syscall_test::count();
     let probes_before = crate::process::generation_probe_test::count();
-    let deferred = engine.stamp_skipped_arm_marks(&candidates);
-    assert!(deferred.is_empty(), "nothing defers with a full allowance");
+    let outcome = engine.stamp_skipped_arm_marks(None);
+    assert!(outcome.completed, "nothing defers with a full allowance");
+    assert_eq!(
+        outcome.examined,
+        BTreeSet::from([view, control, dead, bare]),
+        "every view completes examination"
+    );
     assert_eq!(
         engine.budget.work_units_count() - spent_before,
         expected,
-        "every candidate spends its whole cost, guards notwithstanding"
+        "every visit and native call spends exactly once"
+    );
+    assert_eq!(
+        crate::process::metered_io::syscall_test::count() - natives_before,
+        expected_natives,
+        "metered probes issue exactly their native calls"
     );
     assert_eq!(
         crate::process::generation_probe_test::count() - probes_before,
@@ -121673,10 +121760,11 @@ fn skipped_arm_stamp_guards_matrix() {
     child.close();
 }
 
-/// Startup budget deferral mirrors H-1: with credit for the precompute
-/// plus one whole cost, the second never-armed view defers past initial
-/// export attach with its refresh queued and no mark, so nothing files
-/// for an arm that never ran. Dropping the export skip files for it.
+/// Startup cursor deferral mirrors H-1: with credit for one full
+/// examination plus a visit and ten slots, the second never-armed
+/// view defers mid-registry past initial export attach with no mark,
+/// no entry and no filing, while the first stamps and retries.
+/// Dropping the export skip files for the deferred view.
 #[test]
 fn initial_exports_budget_deferral_skips_attach_without_loss() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
@@ -121690,23 +121778,23 @@ fn initial_exports_budget_deferral_skips_attach_without_loss() {
     module_b.scanned.view = view_b;
     engine.modules.push(module_b);
     engine.next_view_id = 5;
-    for pid in [child.pid(), me_pid] {
-        assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
-    }
-    let pinfd_a = engine.views[0].uses_pidfd_pin();
-    let probe_a = if pinfd_a {
+    let natives_a = if engine.views[0].retained_pin_arc().has_pidfd() {
         1u64
     } else {
-        crate::discovery::scan::CLOSING_GENERATION_UNITS
+        4u64
     };
-    let whole_a = crate::discovery::loader::MAX_LOADER_CONTEXTS as u64
-        + engine.views.len() as u64
-        + engine.modules.len() as u64
-        + probe_a;
+    let match_a = engine
+        .modules
+        .iter()
+        .position(|module| module.scanned.view == view_a && !module.scanned.exports.is_empty())
+        .expect("premise: the fixture view owns exports") as u64
+        + 1;
+    let exam_a =
+        1 + crate::discovery::loader::MAX_LOADER_CONTEXTS as u64 + natives_a + match_a;
     let spent_before = engine.budget.work_units_count();
     engine
         .budget
-        .set_work_ceiling_for_test(spent_before + engine.views.len() as u64 + whole_a);
+        .set_work_ceiling_for_test(spent_before + exam_a + 11);
     let mut session = ScriptedSession::default();
     let mut pending = PendingViewRetirements::new();
     let mut closure = PauseClosure::new(true);
@@ -121718,18 +121806,24 @@ fn initial_exports_budget_deferral_skips_attach_without_loss() {
             .is_some_and(|request| request.deferred_rearm == Some(view_a)),
         "the first view stamps"
     );
-    let deferred_entry = engine
-        .refresh_queue
-        .get(&me_pid)
-        .expect("the deferred view is still re-driven");
     assert_eq!(
-        deferred_entry.deferred_rearm, None,
-        "deferral carries no mark"
+        engine.stamp_cursor,
+        Some((view_b, super::StampPhase::Registry)),
+        "the sweep stops mid-examination"
+    );
+    assert_eq!(
+        engine.stamp_deferred,
+        BTreeSet::from([view_b]),
+        "only the refused candidate defers"
+    );
+    assert!(
+        engine.refresh_queue.get(&me_pid).is_none(),
+        "deferral needs no queue entry and files nothing"
     );
     assert_eq!(
         engine.budget.work_units_count() - spent_before,
-        engine.views.len() as u64 + whole_a,
-        "precompute plus exactly the examined whole cost"
+        exam_a + 11,
+        "exactly the completed examination plus the admitted visits"
     );
     assert!(
         !engine
@@ -121743,10 +121837,10 @@ fn initial_exports_budget_deferral_skips_attach_without_loss() {
     child.close();
 }
 
-/// Fallback pins cost worst-case: one pidfd view plus one fallback
-/// view spend their two whole costs for two liveness probes and no
-/// resolution probe. Uniform probe pricing either way reds the
-/// ledger delta.
+/// Fallback pins cost actuals: one pidfd view plus one fallback view
+/// spend one visit, a full empty-registry walk and their metered
+/// native calls each (one poll versus open/read/end/close), with no
+/// resolution probe. Either pin kind mispriced reds the ledger.
 #[test]
 fn skipped_arm_whole_costs_fallback_pins_at_worst_case() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
@@ -121760,48 +121854,58 @@ fn skipped_arm_whole_costs_fallback_pins_at_worst_case() {
     module_b.scanned.view = view_b;
     engine.modules.push(module_b);
     engine.next_view_id = 5;
-    let candidates: Vec<(ProcessViewId, u32, bool)> = [view_a, view_b]
-        .iter()
-        .map(|id| {
-            let view = engine
-                .views
-                .iter()
-                .find(|candidate| candidate.id() == *id)
-                .expect("pushed view");
-            (view.id(), view.pid(), view.uses_pidfd_pin())
-        })
-        .collect();
-    assert_eq!(
-        candidates
+    let pin_of = |engine: &Engine, id: ProcessViewId| -> bool {
+        engine
+            .views
             .iter()
-            .map(|(_, _, pidfd)| *pidfd)
-            .collect::<Vec<_>>(),
-        vec![true, false],
+            .find(|candidate| candidate.id() == id)
+            .expect("pushed view")
+            .retained_pin_arc()
+            .has_pidfd()
+    };
+    assert_eq!(
+        [pin_of(&engine, view_a), pin_of(&engine, view_b)],
+        [true, false],
         "premise: mixed pin kinds"
     );
-    let slots = crate::discovery::loader::MAX_LOADER_CONTEXTS as u64;
-    let shape = engine.views.len() as u64 + engine.modules.len() as u64;
-    let whole = |pinfd: bool| {
-        slots.saturating_add(shape).saturating_add(if pinfd {
-            1u64
-        } else {
-            crate::discovery::scan::CLOSING_GENERATION_UNITS
-        })
+    let exam_cost = |engine: &Engine, id: ProcessViewId| -> (u64, u64) {
+        let natives = if pin_of(engine, id) { 1u64 } else { 4u64 };
+        let match_at = engine
+            .modules
+            .iter()
+            .position(|module| module.scanned.view == id && !module.scanned.exports.is_empty())
+            .expect("pushed module") as u64;
+        (
+            1 + crate::discovery::loader::MAX_LOADER_CONTEXTS as u64 + natives + (match_at + 1),
+            natives,
+        )
     };
-    let expected: u64 = candidates.iter().map(|(_, _, pinfd)| whole(*pinfd)).sum();
-    let spent_before = engine.budget.work_units_count();
-    let probes_before = crate::process::generation_probe_test::count();
-    let deferred = engine.stamp_skipped_arm_marks(&candidates);
-    assert!(deferred.is_empty(), "nothing defers with a full allowance");
+    let (cost_a, natives_a) = exam_cost(&engine, view_a);
+    let (cost_b, natives_b) = exam_cost(&engine, view_b);
     assert_eq!(
-        engine.budget.work_units_count() - spent_before,
-        expected,
-        "each pin kind spends its own whole cost"
+        natives_b - natives_a,
+        3,
+        "premise: fallback issues three more native calls than pidfd"
+    );
+    let spent_before = engine.budget.work_units_count();
+    let natives_before = crate::process::metered_io::syscall_test::count();
+    let probes_before = crate::process::generation_probe_test::count();
+    let outcome = engine.stamp_skipped_arm_marks(None);
+    assert!(outcome.completed, "nothing defers with a full allowance");
+    assert_eq!(
+        outcome.examined,
+        BTreeSet::from([view_a, view_b]),
+        "both views complete examination"
     );
     assert_eq!(
-        whole(false) - whole(true),
-        crate::discovery::scan::CLOSING_GENERATION_UNITS - 1,
-        "premise: fallback whole exceeds pidfd whole by the probe split"
+        engine.budget.work_units_count() - spent_before,
+        cost_a + cost_b,
+        "each pin kind spends its observed visits plus natives"
+    );
+    assert_eq!(
+        crate::process::metered_io::syscall_test::count() - natives_before,
+        natives_a + natives_b,
+        "metered probes issue exactly their native calls"
     );
     assert_eq!(
         crate::process::generation_probe_test::count() - probes_before,
@@ -121886,9 +121990,10 @@ fn startup_attempt_set_clears_on_release_for_reused_ids() {
 }
 
 /// Stamp re-drive never triggers queue relief I/O: with a full queue
-/// the relief gate refuses new requests, the allowance is untouched,
-/// and the unqueueable view keeps fail-closed filing instead of a
-/// silent deferral.
+/// the relief gate refuses the insert, the allowance is untouched,
+/// and the unmarkable view stays sticky-deferred with no gap filed
+/// instead of a silent loss; once the queue drains it completes and
+/// retries.
 #[test]
 fn skipped_arm_stamp_never_triggers_queue_relief() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
@@ -121902,18 +122007,20 @@ fn skipped_arm_stamp_never_triggers_queue_relief() {
     }
     assert_eq!(engine.refresh_queue.len(), 256);
     let allowance_before = engine.refresh_queue.relief_allowance_for_test();
-    let pinfd = engine.views[0].uses_pidfd_pin();
-    let probe = if pinfd {
-        1u64
-    } else {
-        crate::discovery::scan::CLOSING_GENERATION_UNITS
-    };
-    let whole = crate::discovery::loader::MAX_LOADER_CONTEXTS as u64
-        + engine.views.len() as u64
-        + engine.modules.len() as u64
-        + probe;
-    let spent_before = engine.budget.work_units_count();
-    let deferred = engine.stamp_skipped_arm_marks(&[(view, pid, pinfd)]);
+    let outcome = engine.stamp_skipped_arm_marks(None);
+    assert!(
+        outcome.completed,
+        "a refused re-drive is not a budget refusal"
+    );
+    assert!(
+        outcome.examined.is_empty(),
+        "nothing completes without its mark"
+    );
+    assert_eq!(
+        engine.stamp_deferred,
+        BTreeSet::from([view]),
+        "the unmarkable view stays sticky-deferred"
+    );
     assert_eq!(
         engine.refresh_queue.relief_allowance_for_test(),
         allowance_before,
@@ -121924,80 +122031,140 @@ fn skipped_arm_stamp_never_triggers_queue_relief() {
         "nothing queued into a full queue"
     );
     assert!(
-        deferred.is_empty(),
-        "unqueueable views are not deferred silently"
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"),
+        "deferral files nothing: {:?}",
+        engine.counters.object_skips
     );
+    // The queue drains: the next sweep completes the view, whose
+    // attach then retries instead of filing.
+    engine.refresh_queue.clear_for_test();
+    let outcome = engine.stamp_skipped_arm_marks(None);
+    assert!(outcome.completed, "the resumed sweep completes");
     assert_eq!(
-        engine.budget.work_units_count() - spent_before,
-        whole,
-        "examination spends whole even when the queue refuses the mark"
+        outcome.examined,
+        BTreeSet::from([view]),
+        "room in the queue completes the view"
+    );
+    assert!(
+        engine.stamp_deferred.is_empty(),
+        "completion clears the sticky entry"
     );
     let mut session = ScriptedSession::default();
     let outcome = engine.attach_refreshed_exports(view, &mut session, &mut true);
     assert!(
-        !outcome.0 && !outcome.1 && !outcome.2,
-        "unre-driveable attach files honestly: {outcome:?}"
+        !outcome.0 && !outcome.1 && outcome.2,
+        "marked attach retries: {outcome:?}"
     );
     assert!(
-        engine
+        !engine
             .counters
             .object_skips
             .iter()
-            .any(|skip| skip.subject == "live export hook"
-                && skip.reason == "a refreshed provider had no unique attached loader context"),
-        "the honest gap stands: {:?}",
+            .any(|skip| skip.subject == "live export hook"),
+        "the retry files nothing: {:?}",
         engine.counters.object_skips
     );
     child.close();
 }
 
+/// Entryless refusal files nothing and completes later: an entryless
+/// candidate refused mid-examination defers with no mark, no queue
+/// mutation and no gap; a fresh allowance resumes it at the cursor,
+/// queues its re-drive with the known owner, and its attach retries.
 #[test]
-fn stamp_pass_past_budget_without_queue_entry_files_instead_of_deferring() {
+fn stamp_entryless_refused_defers_without_gap_and_completes_later() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
     let pid = engine.views[0].pid();
-    let pinfd = engine.views[0].uses_pidfd_pin();
-    // A spent allowance drives the only candidate straight into the
-    // deferral branch with no queue entry to re-drive on.
-    engine.budget.set_work_ceiling_for_test(1);
-    engine.budget.set_work_units_for_test(1);
-    let spent_before = engine.budget.work_units_count();
-    let deferred = engine.stamp_skipped_arm_marks(&[(view, pid, pinfd)]);
     assert!(
-        deferred.is_empty(),
-        "no entry, no silent deferral: {deferred:?}"
+        engine.refresh_queue.get(&pid).is_none(),
+        "premise: entryless, as an unrequested newcomer"
+    );
+    // Refuse mid-registry: the visit plus ten slots admit.
+    let spent_before = engine.budget.work_units_count();
+    engine.budget.set_work_ceiling_for_test(spent_before + 11);
+    let outcome = engine.stamp_skipped_arm_marks(None);
+    assert!(!outcome.completed, "refusal stops the sweep");
+    assert_eq!(
+        engine.stamp_cursor,
+        Some((view, super::StampPhase::Registry)),
+        "the cursor persists mid-examination"
     );
     assert_eq!(
-        engine.budget.work_units_count(),
-        spent_before,
-        "nothing examined, nothing charged"
+        engine.stamp_deferred,
+        BTreeSet::from([view]),
+        "entryless refusal still defers"
     );
     assert!(
         engine.refresh_queue.get(&pid).is_none(),
-        "the deferral branch performs no queue insert of its own"
+        "deferral performs no queue insert of its own"
+    );
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"),
+        "deferral files nothing: {:?}",
+        engine.counters.object_skips
+    );
+    // A fresh allowance completes the view: the re-drive queues with
+    // the known owner, the mark lands, and the attach retries.
+    engine.budget.set_work_ceiling_for_test(u64::MAX);
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "the refusal tripped the shared stop"
+    );
+    let outcome = engine.stamp_skipped_arm_marks(None);
+    assert!(outcome.completed, "fresh allowance completes the sweep");
+    assert_eq!(
+        outcome.examined,
+        BTreeSet::from([view]),
+        "the refused candidate completes on resume"
+    );
+    let entry = engine
+        .refresh_queue
+        .get(&pid)
+        .expect("completion queues the re-drive");
+    assert_eq!(
+        entry.deferred_rearm,
+        Some(view),
+        "examination stamps the owed mark"
+    );
+    assert_eq!(
+        entry.owner,
+        Some(view),
+        "the known owner travels with the re-drive"
+    );
+    assert!(
+        engine.stamp_deferred.is_empty(),
+        "completion clears the sticky entry"
     );
     let mut session = ScriptedSession::default();
     let outcome = engine.attach_refreshed_exports(view, &mut session, &mut true);
     assert!(
-        !outcome.0 && !outcome.1 && !outcome.2,
-        "fail-closed attach files honestly: {outcome:?}"
+        !outcome.0 && !outcome.1 && outcome.2,
+        "marked attach retries: {outcome:?}"
     );
     assert!(
-        engine
+        !engine
             .counters
             .object_skips
             .iter()
-            .any(|skip| skip.subject == "live export hook"
-                && skip.reason == "a refreshed provider had no unique attached loader context"),
-        "the honest gap stands: {:?}",
+            .any(|skip| skip.subject == "live export hook"),
+        "the retry files nothing: {:?}",
         engine.counters.object_skips
     );
     child.close();
 }
 
 /// Deferred views keep owed getter debts until the re-arm lands: a
-/// view the startup pass deferred whole (persisted) with an owed
-/// manifest-getter debt pays nothing at the next tick-top payment —
+/// view the startup pass could not examine, with an owed
+/// manifest-getter debt, pays nothing at the next tick-top payment —
 /// with no context and no mark it would file the permanent
 /// no-context gap — and after the tick's arm lands, the post-export
 /// payment attaches under the fresh context. No permanent gap for
@@ -122020,18 +122187,22 @@ fn deferred_view_keeps_owed_getter_debt_until_rearm() {
         "premise: the provider view arms, so an unmarked payment would file"
     );
     assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
-    // Startup pass on a spent allowance: the view defers whole and the
-    // pass persists it; nothing files.
+    // Startup pass on a spent allowance: the sweep refuses before its
+    // first visit, so nothing is named sticky, but the incomplete
+    // flag routes the view past attach and payment; nothing files.
     engine.budget.set_work_ceiling_for_test(1);
     engine.budget.set_work_units_for_test(1);
     let mut session = ScriptedSession::default();
     let mut pending = PendingViewRetirements::new();
     let mut closure = PauseClosure::new(true);
     engine.attach_initial_exports(&mut session, &mut true, &mut pending, &mut closure);
-    assert_eq!(
-        engine.last_stamp_deferred,
-        BTreeSet::from([view]),
-        "startup persists its deferral for the first tick"
+    assert!(
+        !engine.stamp_sweep_completed,
+        "the refused sweep marks itself incomplete"
+    );
+    assert!(
+        engine.stamp_deferred.is_empty(),
+        "a pre-visit refusal names nothing sticky"
     );
     assert!(
         engine
@@ -122081,7 +122252,6 @@ fn stamp_marks_entry_holder_past_full_queue_without_relief() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
     let pid = engine.views[0].pid();
-    let pinfd = engine.views[0].uses_pidfd_pin();
     // The entry first, while the queue has room; then fill around it.
     assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
     for fake in 0..255u32 {
@@ -122092,10 +122262,12 @@ fn stamp_marks_entry_holder_past_full_queue_without_relief() {
     }
     assert_eq!(engine.refresh_queue.len(), 256);
     let allowance_before = engine.refresh_queue.relief_allowance_for_test();
-    let deferred = engine.stamp_skipped_arm_marks(&[(view, pid, pinfd)]);
-    assert!(
-        deferred.is_empty(),
-        "an examined candidate is not deferred: {deferred:?}"
+    let outcome = engine.stamp_skipped_arm_marks(None);
+    assert!(outcome.completed, "a full queue refuses no budget");
+    assert_eq!(
+        outcome.examined,
+        BTreeSet::from([view]),
+        "an examined candidate completes"
     );
     assert_eq!(
         engine.refresh_queue.relief_allowance_for_test(),
@@ -122129,7 +122301,7 @@ fn stamp_marks_entry_holder_past_full_queue_without_relief() {
     child.close();
 }
 
-/// Release clears the persisted deferral: a deferred view that exits
+/// Release clears the sticky deferral: a deferred view that exits
 /// and releases its ID must not pass its pending re-arm to the
 /// newcomer admitted under the reused ID; the newcomer's debts pay
 /// instead of waiting on the retired generation.
@@ -122137,23 +122309,29 @@ fn stamp_marks_entry_holder_past_full_queue_without_relief() {
 fn persisted_deferral_set_clears_on_release_for_reused_ids() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view = engine.views[0].id();
-    let pid = engine.views[0].pid();
-    let pinfd = engine.views[0].uses_pidfd_pin();
-    assert!(engine.request_refresh(pid, crate::attach::monotonic_ns()));
-    // Defer for real on a spent allowance: the pass persists it.
-    engine.budget.set_work_ceiling_for_test(1);
-    engine.budget.set_work_units_for_test(1);
-    let deferred = engine.stamp_skipped_arm_marks(&[(view, pid, pinfd)]);
-    assert_eq!(deferred, BTreeSet::from([view]));
-    assert_eq!(engine.last_stamp_deferred, BTreeSet::from([view]));
+    // Defer for real mid-examination: the visit plus ten slots admit.
+    let spent_before = engine.budget.work_units_count();
+    engine.budget.set_work_ceiling_for_test(spent_before + 11);
+    let outcome = engine.stamp_skipped_arm_marks(None);
+    assert!(!outcome.completed, "refusal stops the sweep");
+    assert_eq!(
+        engine.stamp_cursor,
+        Some((view, super::StampPhase::Registry)),
+        "the cursor persists mid-examination"
+    );
+    assert_eq!(
+        engine.stamp_deferred,
+        BTreeSet::from([view]),
+        "mid-exam refusal defers"
+    );
     // The generation exits with no committed rows naming it, then the
     // release frees the ID (models settled post-exit prune).
     child.close();
     engine.modules.retain(|module| module.scanned.view != view);
     engine.release_view_id(view);
     assert!(
-        !engine.last_stamp_deferred.contains(&view),
-        "release clears the persisted deferral for the recycled ID"
+        !engine.stamp_deferred.contains(&view),
+        "release clears the sticky deferral for the recycled ID"
     );
     // Newcomer under the reused ID pays its debts: nothing holds them
     // on the retired generation's pending re-arm.
@@ -122161,7 +122339,7 @@ fn persisted_deferral_set_clears_on_release_for_reused_ids() {
     engine.views.retain(|candidate| candidate.id() != view);
     engine.views.push(ProcessView::open(view, me_pid).unwrap());
     engine.getter_pass_owed.insert(view);
-    let skip = engine.last_stamp_deferred.clone();
+    let skip = engine.stamp_deferred.clone();
     let mut session = ScriptedSession::default();
     let mut pending = PendingViewRetirements::new();
     let mut closure = PauseClosure::new(true);
@@ -122180,13 +122358,361 @@ fn persisted_deferral_set_clears_on_release_for_reused_ids() {
     );
 }
 
-/// Refused precompute defers entry-holders whole: when even listing
-/// the candidates exceeds the allowance, every entry-holding view
-/// defers with no examination and no mark, while an entryless view
-/// attaches and files honestly rather than stranding where no later
-/// pass re-drives it.
+/// Refusal inside the liveness proof issues no further native call: a
+/// fallback view refused between its open's two admissions proves
+/// nothing further — the open never reaches the kernel — with the
+/// cursor at Liveness and no mark or gap; a fresh allowance completes
+/// the proof and stamps it. Native calls counted exactly.
 #[test]
-fn refused_precompute_defers_entry_holders_and_files_entryless() {
+fn stamp_refusal_inside_liveness_proof_issues_no_native_call() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view_a = engine.views[0].id();
+    let view_b = ProcessViewId(4);
+    let fallback =
+        crate::process::start_time_pinned_process_view_for_test(view_b, std::process::id())
+            .expect("a fallback-pinned view on a live pid");
+    engine.views.push(fallback);
+    let mut module_b = engine.modules[0].clone();
+    module_b.scanned.view = view_b;
+    engine.modules.push(module_b);
+    engine.next_view_id = 5;
+    assert!(
+        engine.views[0].retained_pin_arc().has_pidfd(),
+        "premise: the fixture pin is pidfd, so its proof costs one native call"
+    );
+    let match_len = |id: ProcessViewId| -> u64 {
+        engine
+            .modules
+            .iter()
+            .position(|module| module.scanned.view == id && !module.scanned.exports.is_empty())
+            .expect("pushed module") as u64
+            + 1
+    };
+    let registry = crate::discovery::loader::MAX_LOADER_CONTEXTS as u64;
+    let cost_a = 1 + registry + 1 + match_len(view_a);
+    // Refuse inside B's open: A's examination, B's visit, B's full
+    // registry and the open's first admission pass; the second refuses.
+    let spent_before = engine.budget.work_units_count();
+    engine
+        .budget
+        .set_work_ceiling_for_test(spent_before + cost_a + 1 + registry + 1);
+    let natives_before = crate::process::metered_io::syscall_test::count();
+    let probes_before = crate::process::generation_probe_test::count();
+    let outcome = engine.stamp_skipped_arm_marks(None);
+    assert!(!outcome.completed, "refusal stops the sweep");
+    assert_eq!(
+        engine.stamp_cursor,
+        Some((view_b, super::StampPhase::Liveness)),
+        "the cursor persists inside the proof"
+    );
+    assert_eq!(
+        engine.stamp_deferred,
+        BTreeSet::from([view_b]),
+        "the refused proof defers"
+    );
+    assert_eq!(
+        crate::process::metered_io::syscall_test::count() - natives_before,
+        1,
+        "only A's poll issued; B's open never reached the kernel"
+    );
+    assert_eq!(
+        crate::process::generation_probe_test::count() - probes_before,
+        2,
+        "both proofs started, neither finished past admission"
+    );
+    assert!(
+        engine
+            .refresh_queue
+            .get(&child.pid())
+            .is_some_and(|request| request.deferred_rearm == Some(view_a)),
+        "the completed view holds its mark"
+    );
+    assert!(
+        engine.refresh_queue.get(&std::process::id()).is_none(),
+        "no queue mutation without a completed proof"
+    );
+    // A fresh allowance completes B's proof and stamps it.
+    engine.budget.set_work_ceiling_for_test(u64::MAX);
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "the refusal tripped the shared stop"
+    );
+    let outcome = engine.stamp_skipped_arm_marks(None);
+    assert!(outcome.completed, "fresh allowance completes the sweep");
+    assert_eq!(
+        outcome.examined,
+        BTreeSet::from([view_b]),
+        "resume skips the completed view and finishes the refused one"
+    );
+    assert!(
+        engine.stamp_deferred.is_empty(),
+        "completion clears the sticky entry"
+    );
+    let mut session = ScriptedSession::default();
+    for view in [view_a, view_b] {
+        let outcome = engine.attach_refreshed_exports(view, &mut session, &mut true);
+        assert!(
+            !outcome.0 && !outcome.1 && outcome.2,
+            "marked attach retries: {outcome:?}"
+        );
+    }
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"),
+        "no view lost to a stale gap: {:?}",
+        engine.counters.object_skips
+    );
+    child.close();
+}
+
+/// Refusal after the proof's open closes exactly once, then stops: the
+/// pre-bought close runs during unwind with no further reads, probes
+/// or phases, and the cursor waits at Liveness for the next pass.
+#[test]
+fn stamp_refusal_after_proof_open_closes_once_and_stops() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    // The harness pin is pidfd (single native, nothing to refuse
+    // between), so the twin runs on a fallback view pushed beside it.
+    let view_b = ProcessViewId(4);
+    let fallback =
+        crate::process::start_time_pinned_process_view_for_test(view_b, std::process::id())
+            .expect("a fallback-pinned view on a live pid");
+    engine.views.push(fallback);
+    let mut module_b = engine.modules[0].clone();
+    module_b.scanned.view = view_b;
+    engine.modules.push(module_b);
+    engine.next_view_id = 5;
+    assert!(
+        engine.views[0].retained_pin_arc().has_pidfd(),
+        "premise: the fixture pin is pidfd"
+    );
+    let registry = crate::discovery::loader::MAX_LOADER_CONTEXTS as u64;
+    let match_a = engine
+        .modules
+        .iter()
+        .position(|module| module.scanned.view == view && !module.scanned.exports.is_empty())
+        .expect("pushed module") as u64
+        + 1;
+    let cost_a = 1 + registry + 1 + match_a;
+    // Refuse B's read admission: both open admissions pass, the file
+    // opens, then the read refuses and the drop closes it.
+    let spent_before = engine.budget.work_units_count();
+    engine
+        .budget
+        .set_work_ceiling_for_test(spent_before + cost_a + 1 + registry + 2);
+    let natives_before = crate::process::metered_io::syscall_test::count();
+    let outcome = engine.stamp_skipped_arm_marks(None);
+    assert!(!outcome.completed, "refusal stops the sweep");
+    assert_eq!(
+        engine.stamp_cursor,
+        Some((view_b, super::StampPhase::Liveness)),
+        "the cursor persists inside the proof"
+    );
+    assert_eq!(
+        engine.budget.work_units_count() - spent_before,
+        cost_a + 1 + registry + 2,
+        "exactly the admitted visits and admissions spend"
+    );
+    assert_eq!(
+        crate::process::metered_io::syscall_test::count() - natives_before,
+        3,
+        "A's poll plus B's open and its pre-bought close; no read issues"
+    );
+    assert_eq!(
+        crate::process::metered_io::syscall_test::since(natives_before)
+            .into_iter()
+            .filter(|op| matches!(
+                op,
+                crate::process::metered_io::NativeOp::Read
+            ))
+            .count(),
+        0,
+        "no read issues past the refusal"
+    );
+    child.close();
+}
+
+/// An interrupted liveness read never retries: with EINTR injected on
+/// the fallback read, the metered proof fails closed to Unknown after
+/// exactly open/read/probe/close, guard-skips without a mark, and the
+/// attach files the honest unproven-generation gap.
+#[test]
+fn stamp_liveness_read_eintr_fails_closed_without_retry() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    let pid = engine.views[0].pid();
+    let view_b = ProcessViewId(4);
+    let fallback =
+        crate::process::start_time_pinned_process_view_for_test(view_b, std::process::id())
+            .expect("a fallback-pinned view on a live pid");
+    engine.views.push(fallback);
+    let mut module_b = engine.modules[0].clone();
+    module_b.scanned.view = view_b;
+    engine.modules.push(module_b);
+    engine.next_view_id = 5;
+    let natives_before = crate::process::metered_io::syscall_test::count();
+    crate::process::metered_io::syscall_test::fail_nth(
+        crate::process::metered_io::NativeOp::Read,
+        0,
+        libc::EINTR,
+    );
+    let outcome = engine.stamp_skipped_arm_marks(None);
+    crate::process::metered_io::syscall_test::disarm();
+    assert!(outcome.completed, "the proof fails closed, not refused");
+    assert_eq!(
+        outcome.examined,
+        BTreeSet::from([view, view_b]),
+        "both views complete examination"
+    );
+    assert_eq!(
+        crate::process::metered_io::syscall_test::count() - natives_before,
+        5,
+        "A's poll plus B's open, failed read, pid probe and close: no re-read"
+    );
+    assert!(
+        engine
+            .refresh_queue
+            .get(&pid)
+            .is_some_and(|request| request.deferred_rearm == Some(view)),
+        "the healthy view stamps"
+    );
+    assert!(
+        engine
+            .refresh_queue
+            .get(&std::process::id())
+            .is_none_or(|request| request.deferred_rearm.is_none()),
+        "the unproven view takes no mark"
+    );
+    let mut session = ScriptedSession::default();
+    let outcome = engine.attach_refreshed_exports(view_b, &mut session, &mut true);
+    assert!(
+        !outcome.0 && !outcome.1 && !outcome.2,
+        "unproven attach files honestly: {outcome:?}"
+    );
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"
+        }),
+        "the honest gap stands: {:?}",
+        engine.counters.object_skips
+    );
+    child.close();
+}
+
+/// Run end discloses sticky deferral once, never as no-context: with a
+/// view still deferred, the terminal hook files the fixed typed gap
+/// and clears the set, so a second call files nothing more.
+#[test]
+fn run_end_files_typed_gap_for_still_deferred_views() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    let spent_before = engine.budget.work_units_count();
+    engine.budget.set_work_ceiling_for_test(spent_before + 11);
+    let outcome = engine.stamp_skipped_arm_marks(None);
+    assert!(!outcome.completed, "refusal stops the sweep");
+    assert_eq!(
+        engine.stamp_deferred,
+        BTreeSet::from([view]),
+        "premise: the view defers mid-examination"
+    );
+    engine.note_stamp_deferred_at_end();
+    assert!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject
+                == crate::discovery::engine::STAMP_DEFERRED_AT_END_SUBJECT
+                && skip.reason == crate::discovery::engine::STAMP_DEFERRED_AT_END_REASON),
+        "the typed deferred-at-end gap stands: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        !engine.counters.object_skips.iter().any(|skip| skip
+            .reason
+            .contains("no context")),
+        "never a no-context gap for an arm that never ran: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine.stamp_deferred.is_empty(),
+        "the hook clears the set"
+    );
+    engine.note_stamp_deferred_at_end();
+    assert_eq!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .filter(|skip| skip.subject
+                == crate::discovery::engine::STAMP_DEFERRED_AT_END_SUBJECT)
+            .count(),
+        1,
+        "a second call files nothing more"
+    );
+    child.close();
+}
+
+/// A deferred arm that runs clears its deferral: V defers mid-exam,
+/// then the arm phase presents and ordinarily fails it; sticky clears
+/// and the attach files the honest attempted-arm gap.
+#[test]
+fn deferred_arm_that_runs_and_fails_files_honestly() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    let spent_before = engine.budget.work_units_count();
+    engine.budget.set_work_ceiling_for_test(spent_before + 11);
+    let outcome = engine.stamp_skipped_arm_marks(None);
+    assert!(!outcome.completed, "refusal stops the sweep");
+    assert_eq!(
+        engine.stamp_deferred,
+        BTreeSet::from([view]),
+        "premise: the view defers mid-examination"
+    );
+    engine.budget.set_work_ceiling_for_test(u64::MAX);
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "the refusal tripped the shared stop"
+    );
+    engine.fail_next_loader_locate_for_test = true;
+    let mut session = ScriptedSession::default();
+    let mut pending = PendingViewRetirements::new();
+    let mut additions = true;
+    let (fatal, _) =
+        engine.arm_initial_views(&mut session, &mut additions, &mut pending, &|| false);
+    assert!(fatal.is_none());
+    assert!(
+        engine.startup_arms_attempted.contains(&view),
+        "the arm presented the view"
+    );
+    assert!(
+        !engine.stamp_deferred.contains(&view),
+        "the attempt clears the sticky deferral"
+    );
+    let mut closure = PauseClosure::new(true);
+    engine.attach_initial_exports(&mut session, &mut true, &mut pending, &mut closure);
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.subject == "live export hook"
+                && skip.reason == "a refreshed provider had no unique attached loader context"
+        }),
+        "the attempted arm files honestly: {:?}",
+        engine.counters.object_skips
+    );
+    child.close();
+}
+
+/// Empty attempt set stamps every unattempted view: with no arm phase
+/// run, all live export-bearing views are candidates and stamp, and
+/// their attaches retry with nothing filed. Direct attach calls never
+/// consult the set.
+#[test]
+fn startup_empty_attempt_set_stamps_every_unattempted_view() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
     let view_a = engine.views[0].id();
     let me_pid = std::process::id();
@@ -122198,35 +122724,122 @@ fn refused_precompute_defers_entry_holders_and_files_entryless() {
     module_b.scanned.view = view_b;
     engine.modules.push(module_b);
     engine.next_view_id = 5;
-    // Only the first pid holds a queued refresh.
     assert!(
-        engine.request_refresh(child.pid(), crate::attach::monotonic_ns()),
-        "the first pid queues"
+        engine.startup_arms_attempted.is_empty(),
+        "premise: no arm phase ran"
     );
-    engine.budget.set_work_ceiling_for_test(1);
-    engine.budget.set_work_units_for_test(1);
+    let mut session = ScriptedSession::default();
+    let mut pending = PendingViewRetirements::new();
+    let mut closure = PauseClosure::new(true);
+    engine.attach_initial_exports(&mut session, &mut true, &mut pending, &mut closure);
+    for (pid, id) in [(child.pid(), view_a), (me_pid, view_b)] {
+        assert!(
+            engine
+                .refresh_queue
+                .get(&pid)
+                .is_some_and(|request| request.deferred_rearm == Some(id)),
+            "every live view stamps"
+        );
+    }
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live export hook"),
+        "retries file nothing: {:?}",
+        engine.counters.object_skips
+    );
+    child.close();
+}
+
+/// Sticky debts wait across completed ticks for an absent view: V2
+/// defers mid-exam, then two open ticks keep its debt — caller-1 and
+/// caller-2 both skip via sticky — while V1 arms and attaches, and
+/// nothing files no-context.
+#[test]
+fn absent_sticky_view_keeps_debt_across_ticks() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view_a = engine.views[0].id();
+    let me_pid = std::process::id();
+    let view_b = ProcessViewId(4);
+    engine
+        .views
+        .push(ProcessView::open(view_b, me_pid).unwrap());
+    engine.next_view_id = 5;
+    assert!(engine.request_refresh(child.pid(), crate::attach::monotonic_ns()));
+    engine.getter_pass_owed.insert(view_b);
+    // Startup: A completes and marks; B refuses mid-registry.
+    let natives_a = if engine.views[0].retained_pin_arc().has_pidfd() {
+        1u64
+    } else {
+        4u64
+    };
+    let match_a = engine
+        .modules
+        .iter()
+        .position(|module| module.scanned.view == view_a && !module.scanned.exports.is_empty())
+        .expect("premise: the fixture view owns exports") as u64
+        + 1;
+    let exam_a =
+        1 + crate::discovery::loader::MAX_LOADER_CONTEXTS as u64 + natives_a + match_a;
+    let spent_before = engine.budget.work_units_count();
+    engine.budget.set_work_ceiling_for_test(spent_before + exam_a + 11);
     let mut session = ScriptedSession::default();
     let mut pending = PendingViewRetirements::new();
     let mut closure = PauseClosure::new(true);
     engine.attach_initial_exports(&mut session, &mut true, &mut pending, &mut closure);
     assert_eq!(
-        engine.last_stamp_deferred,
-        BTreeSet::from([view_a]),
-        "only the entry-holder defers"
+        engine.stamp_cursor,
+        Some((view_b, super::StampPhase::Registry)),
+        "startup refuses mid-examination"
+    );
+    assert_eq!(
+        engine.stamp_deferred,
+        BTreeSet::from([view_b]),
+        "only the refused candidate defers"
+    );
+    // First open tick: bulk-skipped top payment (prior sweep
+    // incomplete), V1 arms, vacuous completion keeps the cursor.
+    engine.budget.set_work_ceiling_for_test(u64::MAX);
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "startup tripped the shared stop"
+    );
+    refresh_inventory_once(&mut engine);
+    assert!(
+        !engine.loader_registry.ids_for_view(view_a).is_empty(),
+        "the tick armed the queued view"
     );
     assert!(
-        engine
-            .refresh_queue
-            .get(&child.pid())
-            .is_some_and(|request| request.deferred_rearm.is_none()),
-        "deferral carries no mark"
+        engine.getter_pass_owed.contains(&view_b),
+        "the absent debt survives the first tick"
     );
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
-            skip.subject == "live export hook"
-                && skip.reason == "a refreshed provider had no unique attached loader context"
-        }),
-        "the entryless view files honestly: {:?}",
+        engine.stamp_deferred.contains(&view_b),
+        "absence keeps the sticky entry"
+    );
+    assert!(
+        engine.stamp_sweep_completed,
+        "the open tick writes vacuous completion"
+    );
+    assert_eq!(
+        engine.stamp_cursor,
+        Some((view_b, super::StampPhase::Registry)),
+        "the open tick preserves the resume point"
+    );
+    // Second open tick: the completed flag runs the top payment,
+    // which still skips the sticky debt; nothing files.
+    refresh_inventory_once(&mut engine);
+    assert!(
+        engine.getter_pass_owed.contains(&view_b),
+        "the sticky debt waits across completed ticks"
+    );
+    assert!(
+        !engine.counters.object_skips.iter().any(|skip| skip
+            .reason
+            .contains("no unique attached loader context")),
+        "no permanent gap for the deferred view: {:?}",
         engine.counters.object_skips
     );
     child.close();

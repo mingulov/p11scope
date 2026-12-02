@@ -4238,6 +4238,9 @@ fn run_loop(
     // U-19: flush the live discovery-noise summary on every exit, a failed
     // or second-signal-abandoned capture included, before its error returns.
     engine.report_discovery_noise();
+    // Views still stamp-deferred at run end disclose one typed gap (never
+    // "no context"): their export and getter attach never ran.
+    engine.note_stamp_deferred_at_end();
     evidence
 }
 
@@ -24407,6 +24410,35 @@ int main(int argc, char **argv) {
                 .trim_start_matches("engine.report_discovery_noise();")
                 .contains("evidence"),
             "run_loop returns the capture result after the flush"
+        );
+    }
+
+    /// The run loop discloses stamp-deferred views once at run end,
+    /// beside the noise flush and before any error returns.
+    #[test]
+    fn run_loop_files_stamp_deferred_gap_before_returning() {
+        let source = include_str!("run.rs");
+        let body = source
+            .split_once("\nfn run_loop(")
+            .unwrap()
+            .1
+            .split_once("\n}\n")
+            .unwrap()
+            .0;
+        let flush = body
+            .find("engine.report_discovery_noise();")
+            .expect("run_loop flushes the discovery noise");
+        let tail = &body[flush..];
+        assert!(
+            tail.contains("engine.note_stamp_deferred_at_end();"),
+            "run_loop discloses still-deferred views at run end"
+        );
+        assert!(
+            !tail.split_once("engine.note_stamp_deferred_at_end();")
+                .unwrap()
+                .0
+                .contains(")?"),
+            "the disclosure runs before any error returns"
         );
     }
 

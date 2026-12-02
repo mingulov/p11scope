@@ -548,14 +548,14 @@ impl LoaderRegistry {
         self.context_failures = self.context_failures.saturating_add(1);
     }
 
-    /// Whether any context slot names `view`, short-circuiting without
-    /// allocating: the emptiness half of `ids_for_view` for budget-gated
-    /// callers that must not pay for a collected list.
-    pub(crate) fn has_context_for_view(&self, view: ProcessViewId) -> bool {
+    /// Whether context slot `slot` names `view`: one O(1) indexed test
+    /// for the metered stamp sweep, which charges the visit itself
+    /// before calling. Out-of-range slots never match.
+    pub(crate) fn slot_names_view(&self, view: ProcessViewId, slot: usize) -> bool {
         self.contexts
-            .iter()
-            .filter_map(|context| context.as_ref())
-            .any(|context| context.spec.view == view)
+            .get(slot)
+            .and_then(|context| context.as_ref())
+            .is_some_and(|context| context.spec.view == view)
     }
 
     pub(crate) fn ids_for_view(&self, view: ProcessViewId) -> Vec<LoaderContextId> {

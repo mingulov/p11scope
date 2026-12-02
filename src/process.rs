@@ -878,15 +878,6 @@ impl ProcessView {
         Self::open_with_budget(id, pid, &mut CaptureWorkBudget::default())
     }
 
-    /// Whether this view's generation pin holds an original pidfd (cheap
-    /// field read, no probe): callers use it to price a liveness probe
-    /// before issuing it — one unit for a pidfd poll, worst-case five
-    /// for a fallback `/proc` start-time proof (see
-    /// `metered_pid_generation`).
-    pub(crate) fn uses_pidfd_pin(&self) -> bool {
-        self.pin.has_pidfd()
-    }
-
     /// Original leader metadata only, for native-owner custody before an
     /// Inventory scan window exists. This never starts a cold task census or
     /// allocates a default discovery allowance. Cold discovery requires the

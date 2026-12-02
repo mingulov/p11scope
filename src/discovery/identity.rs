@@ -2367,6 +2367,11 @@ impl PinnedObjects {
         self.revision
     }
 
+    /// Entries retained: the whole-cost pin count for metered sweeps.
+    pub(crate) fn pin_count(&self) -> usize {
+        self.by_id.len()
+    }
+
     /// The current copy-generation fence: bumped by every mutation that
     /// must invalidate state derived from this set, including derived
     /// claim resets that do not change membership.

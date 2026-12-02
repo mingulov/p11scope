@@ -6257,6 +6257,7 @@ fn capacity_lowering_and_growth_omission_keep_separate_high_water_marks() {
                     &counters,
                     &crate::prearm_module::PrearmState::empty(),
                     &BTreeMap::new(),
+                    &mut CaptureWorkBudget::default(),
                 )
                 .unwrap();
         };
@@ -30129,6 +30130,7 @@ fn optional_export_absence_is_complete_independently_of_table_version() {
                 &engine.counters,
                 &crate::prearm_module::PrearmState::empty(),
                 &BTreeMap::new(),
+                &mut engine.budget,
             )
             .unwrap();
         let exports = engine.interface_selection().standard_exports;
@@ -30189,6 +30191,7 @@ fn capture_history_preserves_the_effective_short_manifest_walk() {
             &counters,
             &crate::prearm_module::PrearmState::empty(),
             &BTreeMap::new(),
+            &mut CaptureWorkBudget::default(),
         )
         .unwrap();
     let surfaces = facts.history.surfaces.values().collect::<Vec<_>>();
@@ -51559,6 +51562,7 @@ fn p2_refusal_occurrences_survive_history_and_sanitized_duplicates() {
             &counters,
             &crate::prearm_module::PrearmState::empty(),
             &BTreeMap::new(),
+            &mut CaptureWorkBudget::default(),
         )
         .unwrap();
     facts
@@ -51571,6 +51575,7 @@ fn p2_refusal_occurrences_survive_history_and_sanitized_duplicates() {
             &DiscoveryCounters::default(),
             &crate::prearm_module::PrearmState::empty(),
             &BTreeMap::new(),
+            &mut CaptureWorkBudget::default(),
         )
         .unwrap();
     facts.apply_to_plan(&mut plan);
@@ -58772,6 +58777,7 @@ fn merge_preflight_agrees_with_merge_on_failure_modes() {
             &counters,
             &crate::prearm_module::PrearmState::empty(),
             &BTreeMap::new(),
+            &mut CaptureWorkBudget::default(),
         ) {
             Ok(()) => panic!("{}: the merge must fail", mode.name),
             Err(error) => error.to_string(),
@@ -58792,6 +58798,7 @@ fn merge_preflight_agrees_with_merge_on_failure_modes() {
             &counters,
             &crate::prearm_module::PrearmState::empty(),
             &BTreeMap::new(),
+            &mut CaptureWorkBudget::default(),
         ) {
             panic!("{}: facts stay usable after failure: {error:#}", mode.name);
         }
@@ -58847,6 +58854,7 @@ fn merge_preflight_success_implies_identical_merge_results() {
             &inputs.5,
             &crate::prearm_module::PrearmState::empty(),
             &BTreeMap::new(),
+            &mut CaptureWorkBudget::default(),
         )
         .expect("the merge accepts real candidate inputs");
     let mut second = engine.capture_facts.clone();
@@ -58860,6 +58868,7 @@ fn merge_preflight_success_implies_identical_merge_results() {
             &inputs.5,
             &crate::prearm_module::PrearmState::empty(),
             &BTreeMap::new(),
+            &mut CaptureWorkBudget::default(),
         )
         .expect("the merge is repeatable");
     assert_eq!(
@@ -58934,6 +58943,7 @@ fn missing_replacement_merges_identically_with_its_gap() {
             &counters,
             &crate::prearm_module::PrearmState::empty(),
             &BTreeMap::new(),
+            &mut CaptureWorkBudget::default(),
         )
         .expect("the merge accepts the gap");
     let mut second = facts.clone();
@@ -58947,6 +58957,7 @@ fn missing_replacement_merges_identically_with_its_gap() {
             &counters,
             &crate::prearm_module::PrearmState::empty(),
             &BTreeMap::new(),
+            &mut CaptureWorkBudget::default(),
         )
         .expect("the merge is repeatable");
     assert_eq!(
@@ -90338,6 +90349,7 @@ fn stamped_legacy_publishers(
             &counters,
             &crate::prearm_module::PrearmState::empty(),
             &BTreeMap::new(),
+            &mut CaptureWorkBudget::default(),
         )
         .unwrap_or_else(|error| panic!("{tag}: merge failed: {error}"));
     let engine = facts
@@ -122008,6 +122020,59 @@ fn file_direct_omission_windows(
     keys
 }
 
+/// Expected whole sweep cost for the pacing twins, computed from visible
+/// state with the production formula (index visits plus one window whole
+/// per window): pins, skips and modules for the index; per window the
+/// module-row lookup, the entry snapshot, the skips compare against both
+/// maps' sizes, the refusal and lowering lookups, and every timing-key
+/// compare in its baseline groups. Replicates rather than calls the
+/// producer so a formula drift breaks the exact-spend assertions loudly.
+fn expected_pin_sweep_spend(engine: &Engine, start: usize, windows: usize) -> u64 {
+    let history = engine.capture_facts.visible_history();
+    let mut spend = engine.pinned.pin_count() as u64
+        + history.skips.len() as u64
+        + engine.plan.modules.len() as u64;
+    for window in engine
+        .capture_facts
+        .pin_omission_windows
+        .iter()
+        .skip(start)
+        .take(windows)
+    {
+        spend += 1;
+        if let Some(module) = engine
+            .plan
+            .modules
+            .iter()
+            .find(|module| module.id == window.provenance.module_id)
+        {
+            spend += module.skipped.len() as u64;
+        }
+        spend += history
+            .skips
+            .iter()
+            .filter(|(occurrence, _)| occurrence.module() == window.provenance.module_id)
+            .count() as u64;
+        spend += window.history_skips.len() as u64 + 2;
+        let timing_len = |baseline: &PinnedTimingKey| {
+            engine
+                .pinned
+                .pinned()
+                .filter_map(|summary| engine.pinned.owned_timing_key(summary.id))
+                .filter(|timing| timing.maps_key() == baseline.maps_key())
+                .count() as u64
+        };
+        match &window.baseline {
+            OmissionBaseline::Unprovable => {}
+            OmissionBaseline::Identity(identity) => spend += timing_len(identity),
+            OmissionBaseline::DroppedSlot { slot, module } => {
+                spend += timing_len(slot) + timing_len(module);
+            }
+        }
+    }
+    spend
+}
+
 /// Twin 1 (healed): a transient omission with no loss settles to a note.
 /// The re-pin lands under a fresh id, pinning the design decision that
 /// windows anchor on the file's full opened identity (timing key),
@@ -124141,8 +124206,8 @@ fn pin_omission_with_touched_file_keeps_skip() {
 
 /// Pacing twin: a window that proves unsettleable leaves the sweep queue
 /// for the blocked set, and later sweeps never observe it again (the
-/// ledger stays flat while its group still stands). Keeps re-sweeping
-/// the window turns the ledger assertion RED.
+/// shared spend stays flat while its group still stands). Keeps
+/// re-sweeping the window turns the spend assertion RED.
 #[test]
 fn pin_omission_blocked_window_is_never_swept_again() {
     let (mut engine, victim) = omitted_victim_engine();
@@ -124160,25 +124225,39 @@ fn pin_omission_blocked_window_is_never_swept_again() {
             subject: "test entry".into(),
             reason: "test entry loss during the window".into(),
         });
-    let spent_before = engine.capture_facts.pin_sweep_units_spent_for_test;
-    engine.publish_current_capture_facts().unwrap();
+    let spent_before = engine.budget.work_units_count();
+    let whole = expected_pin_sweep_spend(&engine, 0, 1);
+    let outcome = engine.capture_facts.observe_pin_rejoins(
+        &engine.plan,
+        &engine.pinned,
+        &mut engine.budget,
+    );
+    assert_eq!(outcome, PinSweepOutcome::Wrapped);
     assert!(
         engine.capture_facts.pin_omission_windows.is_empty(),
         "the latched window leaves the queue"
     );
     assert_eq!(
-        engine.capture_facts.pin_sweep_units_spent_for_test,
-        spent_before + 1,
-        "one window observed"
+        engine.budget.work_units_count() - spent_before,
+        whole,
+        "one charged window observed"
     );
-    // Later sweeps observe nothing: the blocked window is never revisited.
-    engine.publish_current_capture_facts().unwrap();
-    engine.publish_current_capture_facts().unwrap();
-    assert_eq!(
-        engine.capture_facts.pin_sweep_units_spent_for_test,
-        spent_before + 1,
-        "no re-sweep of the blocked window"
-    );
+    // Later sweeps observe nothing and charge nothing: the blocked
+    // window is never revisited.
+    for _ in 0..2 {
+        let spent = engine.budget.work_units_count();
+        let outcome = engine.capture_facts.observe_pin_rejoins(
+            &engine.plan,
+            &engine.pinned,
+            &mut engine.budget,
+        );
+        assert_eq!(outcome, PinSweepOutcome::Wrapped);
+        assert_eq!(
+            engine.budget.work_units_count(),
+            spent,
+            "no re-sweep of the blocked window"
+        );
+    }
     engine.settle_terminal_drain();
     assert_eq!(
         victim_history_gaps(&engine, &victim.path).len(),
@@ -124191,12 +124270,14 @@ fn pin_omission_blocked_window_is_never_swept_again() {
     );
 }
 
-/// Pacing twin: one sweep observes at most one stride past the cursor
-/// and the next pass resumes where the last stopped, so a churned queue
-/// costs one stride per commit however long it grows. An unbounded sweep
-/// observes all five at once and turns the ledger assertions RED.
+/// Pacing twin: a refused window charge stops the chunk with the rest
+/// unobserved, and the next pass resumes past the charged prefix once
+/// the renewed allowance admits it. Each pass spends exactly its index
+/// plus admitted window wholes through the shared budget; an uncharged
+/// sweep observes all five at once and turns the spend and cursor
+/// assertions RED.
 #[test]
-fn pin_omission_sweep_observes_one_stride_per_pass_and_resumes() {
+fn pin_omission_sweep_charges_the_shared_budget_and_resumes_past_refusal() {
     let (mut engine, _victim, healthy, _) = committed_two_provider_engine_with_pin_loss();
     let module = engine
         .plan
@@ -124209,45 +124290,103 @@ fn pin_omission_sweep_observes_one_stride_per_pass_and_resumes() {
         engine.capture_facts.pin_omission_windows.is_empty(),
         "no window before any omission files"
     );
+    // One entry loss and one history skip on the module, filed before
+    // the windows so their snapshots include them (no drift): the
+    // per-window wholes are nonzero in every term, so a dropped term
+    // breaks the exact-spend assertions below.
+    engine
+        .plan
+        .modules
+        .iter_mut()
+        .find(|row| row.id == module.id)
+        .expect("healthy row")
+        .skipped
+        .push(Skipped {
+            subject: "test entry".into(),
+            reason: "test entry loss".into(),
+        });
+    engine.capture_facts.visible_history_mut().skips.insert(
+        DecodedOccurrence::ScanSkip {
+            module: module.id,
+            subject: "test".into(),
+            reason: "test history skip".into(),
+            occurrence: 9999,
+        },
+        Skipped {
+            subject: "test".into(),
+            reason: "test history skip".into(),
+        },
+    );
     file_direct_omission_windows(&mut engine, &module, 5);
     assert_eq!(
         engine.capture_facts.pin_omission_windows.len(),
         5,
         "five windows recorded"
     );
-    engine.capture_facts.pin_sweep_stride_for_test = Some(2);
-    engine
-        .capture_facts
-        .observe_pin_rejoins(&engine.plan, &engine.pinned);
-    assert_eq!(
-        engine.capture_facts.pin_sweep_units_spent_for_test, 2,
-        "first pass observes one stride"
+    // First pass: the ceiling admits the index plus exactly two windows.
+    let spent_before = engine.budget.work_units_count();
+    let first = expected_pin_sweep_spend(&engine, 0, 2);
+    engine.budget.set_work_ceiling_for_test(spent_before + first);
+    let outcome = engine.capture_facts.observe_pin_rejoins(
+        &engine.plan,
+        &engine.pinned,
+        &mut engine.budget,
     );
+    assert_eq!(outcome, PinSweepOutcome::Advanced);
     assert_eq!(
         engine.capture_facts.pin_omission_cursor, 2,
-        "cursor resumes past the stride"
+        "cursor resumes past the charged prefix"
     );
-    engine
-        .capture_facts
-        .observe_pin_rejoins(&engine.plan, &engine.pinned);
     assert_eq!(
-        engine.capture_facts.pin_sweep_units_spent_for_test, 4,
-        "second pass resumes with the next stride"
+        engine.budget.work_units_count() - spent_before,
+        first,
+        "index plus two window wholes"
     );
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "the refusal trips the shared stop the interval discloses"
+    );
+    // Second pass: the renewed allowance admits the next two.
+    let second = expected_pin_sweep_spend(&engine, 2, 2);
+    engine.budget.set_work_ceiling_for_test(second);
+    let spent_before = engine.budget.work_units_count();
+    let outcome = engine.capture_facts.observe_pin_rejoins(
+        &engine.plan,
+        &engine.pinned,
+        &mut engine.budget,
+    );
+    assert_eq!(outcome, PinSweepOutcome::Advanced);
     assert_eq!(
         engine.capture_facts.pin_omission_cursor, 4,
         "cursor advances again"
     );
-    engine
-        .capture_facts
-        .observe_pin_rejoins(&engine.plan, &engine.pinned);
     assert_eq!(
-        engine.capture_facts.pin_sweep_units_spent_for_test, 5,
-        "third pass observes the tail only"
+        engine.budget.work_units_count() - spent_before,
+        second,
+        "index plus two window wholes"
     );
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "the refusal trips the shared stop the interval discloses"
+    );
+    // Third pass: the tail observes and the sweep wraps.
+    let third = expected_pin_sweep_spend(&engine, 4, 1);
+    engine.budget.set_work_ceiling_for_test(third);
+    let spent_before = engine.budget.work_units_count();
+    let outcome = engine.capture_facts.observe_pin_rejoins(
+        &engine.plan,
+        &engine.pinned,
+        &mut engine.budget,
+    );
+    assert_eq!(outcome, PinSweepOutcome::Wrapped);
     assert_eq!(
         engine.capture_facts.pin_omission_cursor, 0,
         "reaching the tail wraps the cursor"
+    );
+    assert_eq!(
+        engine.budget.work_units_count() - spent_before,
+        third,
+        "index plus the tail window whole"
     );
     assert!(
         engine
@@ -124259,10 +124398,10 @@ fn pin_omission_sweep_observes_one_stride_per_pass_and_resumes() {
     );
 }
 
-/// Stride twin: without an override one sweep observes exactly the
-/// shared graph stride and no more — the bound is reused, never raised.
-/// An unbounded sweep (or a raised constant) observes all 65 and turns
-/// the ledger assertion RED.
+/// Stride twin: one sweep observes exactly the shared graph stride
+/// and no more, even with budget to spare — the bound is reused,
+/// never raised. An unbounded sweep observes all 65 and turns the
+/// cursor and spend assertions RED.
 #[test]
 fn pin_omission_sweep_defaults_to_the_shared_stride() {
     let (mut engine, _victim, healthy, _) = committed_two_provider_engine_with_pin_loss();
@@ -124274,12 +124413,18 @@ fn pin_omission_sweep_defaults_to_the_shared_stride() {
         .cloned()
         .expect("healthy row planned");
     file_direct_omission_windows(&mut engine, &module, GRAPH_STRIDE + 1);
-    engine
-        .capture_facts
-        .observe_pin_rejoins(&engine.plan, &engine.pinned);
+    let spent_before = engine.budget.work_units_count();
+    let whole = expected_pin_sweep_spend(&engine, 0, GRAPH_STRIDE);
+    let outcome = engine.capture_facts.observe_pin_rejoins(
+        &engine.plan,
+        &engine.pinned,
+        &mut engine.budget,
+    );
+    assert_eq!(outcome, PinSweepOutcome::Advanced);
     assert_eq!(
-        engine.capture_facts.pin_sweep_units_spent_for_test, GRAPH_STRIDE as u64,
-        "one production stride per sweep"
+        engine.budget.work_units_count() - spent_before,
+        whole,
+        "index plus one stride of window wholes"
     );
     assert_eq!(
         engine.capture_facts.pin_omission_cursor, GRAPH_STRIDE,
@@ -124289,7 +124434,7 @@ fn pin_omission_sweep_defaults_to_the_shared_stride() {
 
 /// Settle twin: capture end sweeps past the first stride to completion,
 /// so every window is judged on the final committed state. A settle
-/// that swept once would strand three windows unobserved and turn the
+/// that swept once would strand six windows unobserved and turn the
 /// withdrawal assertions RED.
 #[test]
 fn pin_omission_settle_observes_past_the_first_stride_to_completion() {
@@ -124301,8 +124446,7 @@ fn pin_omission_settle_observes_past_the_first_stride_to_completion() {
         .find(|module| module.object == healthy)
         .cloned()
         .expect("healthy row planned");
-    engine.capture_facts.pin_sweep_stride_for_test = Some(2);
-    let keys = file_direct_omission_windows(&mut engine, &module, 5);
+    let keys = file_direct_omission_windows(&mut engine, &module, GRAPH_STRIDE + 6);
     engine.settle_terminal_drain();
     for key in &keys {
         assert!(
@@ -124312,12 +124456,165 @@ fn pin_omission_settle_observes_past_the_first_stride_to_completion() {
     }
     assert_eq!(
         engine.settled_pin_omission_notes().len(),
-        5,
+        GRAPH_STRIDE + 6,
         "every window proves out past the first stride"
     );
     assert!(
         engine.capture_facts.pin_omission_windows.is_empty(),
         "windows drained"
+    );
+}
+
+/// Ordering twin: a refused window is never observed not even
+/// partially — the charge precedes the work. The first pass admits one
+/// window; its pin is then swapped for changed bytes, so the remaining
+/// windows can only diverge, never rejoin. Observing before charging
+/// would record the second window's rejoin in the first pass and turn
+/// the rejoined assertion RED.
+#[test]
+fn pin_omission_sweep_observes_only_charged_windows() {
+    let (mut engine, _victim, healthy, _) = committed_two_provider_engine_with_pin_loss();
+    let module = engine
+        .plan
+        .modules
+        .iter()
+        .find(|module| module.object == healthy)
+        .cloned()
+        .expect("healthy row planned");
+    file_direct_omission_windows(&mut engine, &module, 3);
+    let spent_before = engine.budget.work_units_count();
+    let first = expected_pin_sweep_spend(&engine, 0, 1);
+    engine.budget.set_work_ceiling_for_test(spent_before + first);
+    let outcome = engine.capture_facts.observe_pin_rejoins(
+        &engine.plan,
+        &engine.pinned,
+        &mut engine.budget,
+    );
+    assert_eq!(outcome, PinSweepOutcome::Advanced);
+    assert_eq!(
+        engine.budget.work_units_count() - spent_before,
+        first,
+        "index plus one window whole"
+    );
+    assert!(
+        engine.capture_facts.pin_omission_windows[1]
+            .rejoined
+            .is_none(),
+        "the refused window is never observed, not even partially"
+    );
+    // Same device/inode, different bytes: no later window can rejoin.
+    let healed_object = engine
+        .pinned
+        .pinned()
+        .find(|summary| summary.key == module.key)
+        .map(|summary| summary.id)
+        .expect("healthy pin resolves");
+    engine.pinned.remove_pin_for_test(healed_object);
+    let changed = overlay_pins(&[(module.key, "changed1", 9)]);
+    assert!(engine.pinned.absorb(changed).is_empty());
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "the refusal trips the shared stop the interval discloses"
+    );
+    let rest = expected_pin_sweep_spend(&engine, 1, 2);
+    engine.budget.set_work_ceiling_for_test(rest);
+    let spent_before = engine.budget.work_units_count();
+    let outcome = engine.capture_facts.observe_pin_rejoins(
+        &engine.plan,
+        &engine.pinned,
+        &mut engine.budget,
+    );
+    assert_eq!(outcome, PinSweepOutcome::Wrapped);
+    assert_eq!(
+        engine.budget.work_units_count() - spent_before,
+        rest,
+        "index plus two window wholes"
+    );
+    assert_eq!(
+        engine.capture_facts.pin_omission_windows.len(),
+        1,
+        "the diverged windows leave the queue"
+    );
+    assert!(
+        engine.capture_facts.pin_omission_windows[0]
+            .rejoined
+            .is_some(),
+        "the charged window rejoined"
+    );
+}
+
+/// Refusal twin: when the shared budget refuses the index cost, the
+/// sweep defers whole — nothing observed, cursor untouched, nothing
+/// spent — and resumes once the renewed allowance admits it. Charging
+/// after the work (or skipping the charge) turns the spend and cursor
+/// assertions RED.
+#[test]
+fn pin_omission_sweep_defers_whole_when_the_index_cost_is_refused() {
+    let (mut engine, _victim, healthy, _) = committed_two_provider_engine_with_pin_loss();
+    let module = engine
+        .plan
+        .modules
+        .iter()
+        .find(|module| module.object == healthy)
+        .cloned()
+        .expect("healthy row planned");
+    file_direct_omission_windows(&mut engine, &module, 3);
+    let spent_before = engine.budget.work_units_count();
+    let index_whole = engine.pinned.pin_count() as u64
+        + engine.capture_facts.history.skips.len() as u64
+        + engine.plan.modules.len() as u64;
+    engine
+        .budget
+        .set_work_ceiling_for_test(spent_before + index_whole - 1);
+    let outcome = engine.capture_facts.observe_pin_rejoins(
+        &engine.plan,
+        &engine.pinned,
+        &mut engine.budget,
+    );
+    assert_eq!(outcome, PinSweepOutcome::Refused);
+    assert_eq!(
+        engine.capture_facts.pin_omission_cursor, 0,
+        "cursor untouched"
+    );
+    assert!(
+        engine
+            .capture_facts
+            .pin_omission_windows
+            .iter()
+            .all(|window| window.rejoined.is_none()),
+        "nothing observed"
+    );
+    assert_eq!(
+        engine.budget.work_units_count(),
+        spent_before,
+        "a refused charge spends nothing"
+    );
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "the refusal trips the shared stop the interval discloses"
+    );
+    // The renewed allowance runs the deferred sweep whole.
+    let whole = expected_pin_sweep_spend(&engine, 0, 3);
+    engine.budget.set_work_ceiling_for_test(whole);
+    let spent_before = engine.budget.work_units_count();
+    let outcome = engine.capture_facts.observe_pin_rejoins(
+        &engine.plan,
+        &engine.pinned,
+        &mut engine.budget,
+    );
+    assert_eq!(outcome, PinSweepOutcome::Wrapped);
+    assert_eq!(
+        engine.budget.work_units_count() - spent_before,
+        whole,
+        "index plus three window wholes"
+    );
+    assert!(
+        engine
+            .capture_facts
+            .pin_omission_windows
+            .iter()
+            .all(|window| window.rejoined.is_some()),
+        "every window observed after renewal"
     );
 }
 
@@ -124424,9 +124721,12 @@ fn pin_omission_proof_refuses_a_blocked_key() {
         .cloned()
         .expect("healthy row planned");
     file_direct_omission_windows(&mut engine, &module, 1);
-    engine
-        .capture_facts
-        .observe_pin_rejoins(&engine.plan, &engine.pinned);
+    let outcome = engine.capture_facts.observe_pin_rejoins(
+        &engine.plan,
+        &engine.pinned,
+        &mut engine.budget,
+    );
+    assert_eq!(outcome, PinSweepOutcome::Wrapped);
     let window = engine.capture_facts.pin_omission_windows[0].clone();
     assert!(
         window.rejoined.is_some(),

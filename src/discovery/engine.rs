@@ -1998,15 +1998,6 @@ struct CaptureFacts {
     /// their groups keep their skips at settle without re-sweeping the
     /// windows every commit.
     blocked_pin_omission_keys: BTreeSet<(String, String)>,
-    /// Test-only stride override for omission sweeps: `None` sweeps the
-    /// production `GRAPH_STRIDE` windows per pass. Lets the pacing twins
-    /// force multi-pass sweeps with few windows.
-    #[cfg(test)]
-    pin_sweep_stride_for_test: Option<usize>,
-    /// Test-only sweep ledger: windows `observe_pin_rejoins` observed.
-    /// Twins assert per-pass bounds and resume around `GRAPH_STRIDE`.
-    #[cfg(test)]
-    pin_sweep_units_spent_for_test: u64,
     /// Pre-stage omission snapshot for the capture-start transaction:
     /// a failed start attempt voids its windows, blocked keys, cursor
     /// and observations on rollback.
@@ -3647,6 +3638,19 @@ fn slot_binding_loss_skip(loss: &SlotBindingLoss) -> Skipped {
     }
 }
 
+/// Outcome of one bounded omission sweep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PinSweepOutcome {
+    /// The sweep reached the pre-sweep tail: every survivor observed.
+    Wrapped,
+    /// The sweep observed a chunk prefix; more windows remain past the
+    /// cursor for the next pass.
+    Advanced,
+    /// The shared budget refused a charge: nothing past the cursor was
+    /// observed this pass; the next pass resumes here.
+    Refused,
+}
+
 impl CaptureFacts {
     fn record_selection_loss(&mut self, reason: &str) {
         insert_selection_loss(self.visible_history_mut(), reason);
@@ -3669,35 +3673,60 @@ impl CaptureFacts {
     /// rollback (the restored state is previously-swept state, and
     /// failed-attempt windows are voided by the rollback itself).
     ///
-    /// Per-pass stride (INV-2): each sweep observes at most one stride
-    /// of windows past the resume cursor — one stride unit per observed
-    /// window, against the shared graph stride, never raised — and the
-    /// next pass resumes where this one stopped. One maps-key index, one
-    /// skips grouping and one module map serve the whole sweep, so pins
-    /// resolve once instead of per window. Windows that prove
-    /// unsettleable (no baseline, moved loss, diverged identity, re-keyed
-    /// module) move their history key to the blocked set and leave the
-    /// queue: they still block their group at settle but are never swept
-    /// again. Returns whether the sweep wrapped past the pre-sweep tail
-    /// (every survivor observed this cycle): callers that sweep to
-    /// completion loop on this, never on the cursor value.
+    /// Charging (INV-2): every unit of this sweep goes through the
+    /// shared capture budget — the same [`CaptureWorkBudget`] the
+    /// drain sink, harvest, loader scan and skipped-arm stamp charge —
+    /// never a private counter. The index costs its whole visit count
+    /// up front (one unit per pinned object, history skip and plan
+    /// module); each window then costs its whole worst-case visit
+    /// count before it is observed (the module-row lookup, the entry
+    /// snapshot, the skips compare against both maps' sizes, the
+    /// refusal and lowering lookups, and every timing-key compare in
+    /// its baseline groups). At most one graph stride of windows is
+    /// observed per pass either way, against the shared stride, never
+    /// raised. The only uncharged work is O(1) map bookkeeping per
+    /// visit, the stride-bounded eviction shuffle over already-charged
+    /// chunk windows, and one clock read per sweep.
+    ///
+    /// A refusal defers whole: the sweep stops with nothing past the
+    /// cursor observed, and the next pass resumes here when the
+    /// renewed allowance admits the charges (the refusal trips the
+    /// shared stop the interval discloses, like any other budget
+    /// refusal). Windows that prove unsettleable (no baseline, moved
+    /// loss, diverged identity, re-keyed module) move their history
+    /// key to the blocked set and leave the queue: they still block
+    /// their group at settle but are never swept again. Returns
+    /// whether the sweep wrapped past the pre-sweep tail, advanced to
+    /// a later cursor, or refused: callers that sweep to completion
+    /// loop on [`PinSweepOutcome::Advanced`] only, never on the cursor
+    /// value (a fully evicted chunk also parks the cursor at its
+    /// start, which reads 0 without having observed anything past
+    /// it).
     fn observe_pin_rejoins(
         &mut self,
         plan: &plan::AttachPlan,
         pinned: &PinnedObjects,
-    ) -> bool {
+        budget: &mut CaptureWorkBudget,
+    ) -> PinSweepOutcome {
+        use PinSweepOutcome::{Advanced, Refused, Wrapped};
         if self.pin_omission_windows.is_empty() {
             self.pin_omission_cursor = 0;
-            return true;
+            return Wrapped;
         }
-        #[cfg(not(test))]
         let stride = GRAPH_STRIDE.max(1);
-        #[cfg(test)]
-        let stride = self
-            .pin_sweep_stride_for_test
-            .unwrap_or(GRAPH_STRIDE)
-            .max(1);
         let now = crate::attach::monotonic_ns().unwrap_or(0);
+        // Direct field read (not `visible_history()`): disjoint from the
+        // windows below, so both borrows coexist.
+        let history = self.staged.as_ref().unwrap_or(&self.history);
+        // Whole index cost up front: one unit per visited pin, skip and
+        // module. A refusal defers the whole sweep with the cursor
+        // untouched, so the next pass retries from the same position.
+        let index_whole = (pinned.pin_count() as u64)
+            .saturating_add(history.skips.len() as u64)
+            .saturating_add(plan.modules.len() as u64);
+        if !budget.charge(index_whole) {
+            return Refused;
+        }
         // One maps-key -> timing-key index per sweep: every pin resolves
         // its timing key once, in pin order, and windows borrow from the
         // index instead of cloning every digest per window.
@@ -3719,9 +3748,6 @@ impl CaptureFacts {
             .iter()
             .map(|module| (module.id, module))
             .collect();
-        // Direct field read (not `visible_history()`): disjoint from the
-        // windows below, so both borrows coexist.
-        let history = self.staged.as_ref().unwrap_or(&self.history);
         let mut skips_by_module: BTreeMap<plan::ModuleId, BTreeMap<DecodedOccurrence, Skipped>> =
             BTreeMap::new();
         for (occurrence, skip) in history.skips.iter() {
@@ -3738,20 +3764,39 @@ impl CaptureFacts {
             // the tail) heals by wrapping: the next sweep restarts, and
             // a completion loop ends instead of spinning on no progress.
             self.pin_omission_cursor = 0;
-            return true;
+            return Wrapped;
         }
-        #[cfg(test)]
-        let mut swept = 0u64;
         let mut blocked_in_chunk = BTreeSet::new();
-        for window in &mut self.pin_omission_windows[start..end] {
+        let mut observed_end = start;
+        for index in start..end {
+            let (history_key, module_id) = {
+                let window = &self.pin_omission_windows[index];
+                (window.history_key.clone(), window.provenance.module_id)
+            };
             // A blocked group settles nothing: drop the window without
             // observing it (settle's extend-back is the only source of
-            // queued windows with blocked keys).
-            if self.blocked_pin_omission_keys.contains(&window.history_key) {
-                blocked_in_chunk.insert(window.history_key.clone());
+            // queued windows with blocked keys). An O(1) set probe,
+            // uncharged like any map bookkeeping.
+            if self.blocked_pin_omission_keys.contains(&history_key) {
+                blocked_in_chunk.insert(history_key);
+                observed_end = index + 1;
                 continue;
             }
-            if let Some(module) = modules_by_id.get(&window.provenance.module_id) {
+            // Whole window cost up front: a refusal stops the chunk
+            // with this window unobserved, and the next pass resumes
+            // here.
+            let whole = pin_omission_window_whole(
+                &self.pin_omission_windows[index],
+                module_id,
+                &modules_by_id,
+                &skips_by_module,
+                &timing_by_maps,
+            );
+            if !budget.charge(whole) {
+                break;
+            }
+            let window = &mut self.pin_omission_windows[index];
+            if let Some(module) = modules_by_id.get(&module_id) {
                 let entries_now: BTreeSet<(String, String)> = module
                     .skipped
                     .iter()
@@ -3767,17 +3812,17 @@ impl CaptureFacts {
             }
             // Sticky surfaces are always observable (retirement cannot
             // withdraw them): any drift from the filing snapshot latches.
-            let skips_moved = match skips_by_module.get(&window.provenance.module_id) {
+            let skips_moved = match skips_by_module.get(&module_id) {
                 Some(skips_now) => *skips_now != window.history_skips,
                 None => !window.history_skips.is_empty(),
             };
             if skips_moved {
                 window.loss_moved = true;
             }
-            if history.refusals.get(&window.provenance.module_id) != window.refusal.as_ref() {
+            if history.refusals.get(&module_id) != window.refusal.as_ref() {
                 window.loss_moved = true;
             }
-            if history.lowerings.get(&window.provenance.module_id) != window.lowering.as_ref() {
+            if history.lowerings.get(&module_id) != window.lowering.as_ref() {
                 window.loss_moved = true;
             }
             match &window.baseline {
@@ -3805,49 +3850,44 @@ impl CaptureFacts {
                     window.identity_diverged |= module_diverged;
                 }
             }
-            #[cfg(test)]
-            {
-                swept += 1;
-            }
+            observed_end = index + 1;
             if pin_omission_window_unsettleable(window) {
-                blocked_in_chunk.insert(window.history_key.clone());
+                blocked_in_chunk.insert(history_key);
             }
         }
-        #[cfg(test)]
-        {
-            self.pin_sweep_units_spent_for_test += swept;
-        }
-        // Evict the newly blocked chunk windows without walking the
-        // vector: partition the bounded chunk (kept first), drop the
-        // blocked tail of the chunk, and resume after the kept. Tail
-        // windows swapped in sit at or past the cursor, so none is
-        // skipped; reaching the pre-sweep tail wraps the cursor.
-        //
-        // The return reports a real wrap (the tail was reached, so every
-        // survivor was observed this cycle), never the cursor value: a
-        // fully evicted chunk also parks the cursor at its start, which
-        // reads 0 without having observed anything past it.
-        let wrapped = end == pre_len;
+        // Evict the blocked windows found among the observed prefix
+        // without walking the vector: partition the bounded observed
+        // range (kept first), drop the blocked tail, and resume after
+        // the kept. Tail windows swapped in sit at or past the cursor,
+        // so none is skipped.
         if !blocked_in_chunk.is_empty() {
             self.blocked_pin_omission_keys
                 .extend(blocked_in_chunk.iter().cloned());
-            let mut write = start;
-            for read in start..end {
-                if !blocked_in_chunk.contains(&self.pin_omission_windows[read].history_key) {
-                    self.pin_omission_windows.swap(write, read);
-                    write += 1;
-                }
-            }
-            for index in (write..end).rev() {
-                self.pin_omission_windows.swap_remove(index);
-            }
-            self.pin_omission_cursor = if wrapped { 0 } else { write };
-        } else if wrapped {
-            self.pin_omission_cursor = 0;
-        } else {
-            self.pin_omission_cursor = end;
         }
-        wrapped
+        let mut write = start;
+        for read in start..observed_end {
+            if !blocked_in_chunk.contains(&self.pin_omission_windows[read].history_key) {
+                self.pin_omission_windows.swap(write, read);
+                write += 1;
+            }
+        }
+        for index in (write..observed_end).rev() {
+            self.pin_omission_windows.swap_remove(index);
+        }
+        if observed_end == pre_len {
+            // The tail was reached with no refusal outstanding: every
+            // survivor was observed this cycle.
+            self.pin_omission_cursor = 0;
+            Wrapped
+        } else if observed_end > start {
+            self.pin_omission_cursor = write;
+            Advanced
+        } else {
+            // Nothing observed (an immediate refusal): the cursor is
+            // untouched so the next pass retries from the same
+            // position.
+            Refused
+        }
     }
 }
 
@@ -3891,11 +3931,61 @@ fn observe_baseline_identity_in(
 /// observable, a loss surface moved mid-window, a same-key pin diverged,
 /// or the module row re-keyed. Such windows move to the blocked set at
 /// the sweep that proves it; the settle proof refuses each shape too.
+///
+/// The `OmissionBaseline::Unprovable` arm is defensive-dead: record
+/// time blocks unprovable filings instead of pushing windows, so no
+/// sweep ever sees one (dropping the arm is an equivalent mutant).
+/// It stays so a future record path cannot silently sweep a window
+/// the proof refuses.
 fn pin_omission_window_unsettleable(window: &PinOmissionWindow) -> bool {
     matches!(window.baseline, OmissionBaseline::Unprovable)
         || window.loss_moved
         || window.identity_diverged
         || !window.key_stable
+}
+
+/// One window's whole worst-case sweep cost, in shared budget units:
+/// the module-row lookup, the entry snapshot, the skips compare
+/// against both maps' sizes, the refusal and lowering lookups, and
+/// every timing-key compare in its baseline groups. Charged before
+/// the window is observed; a refusal leaves it unobserved for the
+/// next pass.
+fn pin_omission_window_whole(
+    window: &PinOmissionWindow,
+    module_id: plan::ModuleId,
+    modules_by_id: &BTreeMap<plan::ModuleId, &plan::ModuleSummary>,
+    skips_by_module: &BTreeMap<plan::ModuleId, BTreeMap<DecodedOccurrence, Skipped>>,
+    timing_by_maps: &BTreeMap<ObjectKey, Vec<PinnedTimingKey>>,
+) -> u64 {
+    let mut whole = 1u64;
+    if let Some(module) = modules_by_id.get(&module_id) {
+        whole = whole.saturating_add(module.skipped.len() as u64);
+    }
+    whole = whole
+        .saturating_add(
+            skips_by_module
+                .get(&module_id)
+                .map_or(0, BTreeMap::len) as u64,
+        )
+        .saturating_add(window.history_skips.len() as u64)
+        .saturating_add(2);
+    let timing_len = |baseline: &PinnedTimingKey| {
+        timing_by_maps
+            .get(&baseline.maps_key())
+            .map_or(0, Vec::len) as u64
+    };
+    match &window.baseline {
+        OmissionBaseline::Unprovable => {}
+        OmissionBaseline::Identity(identity) => {
+            whole = whole.saturating_add(timing_len(identity));
+        }
+        OmissionBaseline::DroppedSlot { slot, module } => {
+            whole = whole
+                .saturating_add(timing_len(slot))
+                .saturating_add(timing_len(module));
+        }
+    }
+    whole
 }
 
 impl CaptureFacts {
@@ -4268,6 +4358,7 @@ impl CaptureFacts {
         counters: &DiscoveryCounters,
         prearm: &crate::prearm_module::PrearmState,
         learned: &BTreeMap<ObjectKey, render::FirstLoadedBy>,
+        budget: &mut CaptureWorkBudget,
     ) -> Result<()> {
         // Proves the fallible surface before cloning: same checks, same
         // order, same first failure as the interleaved checks below.
@@ -4291,7 +4382,7 @@ impl CaptureFacts {
                 .entry((gap.skip.subject.clone(), gap.skip.reason.clone()))
                 .or_insert(gap.skip);
         }
-        self.observe_pin_rejoins(plan, pinned);
+        let _ = self.observe_pin_rejoins(plan, pinned, budget);
 
         // §4.12 by capture end. Each fresh reading replaces the retained one;
         // a publication with nothing to read keeps what the capture already
@@ -20696,6 +20787,7 @@ impl Engine {
             &self.counters,
             &self.prearm,
             &self.learned_notes,
+            &mut self.budget,
         );
         self.stage_timings.span(
             crate::timing::StageKind::Projection,
@@ -24155,8 +24247,11 @@ impl Engine {
         // returns before `finalize_candidate`, and trial/isolation
         // candidates never reach it, so an uncommitted rejoin can never
         // be recorded.
-        self.capture_facts
-            .observe_pin_rejoins(&self.plan, &self.pinned);
+        let _ = self.capture_facts.observe_pin_rejoins(
+            &self.plan,
+            &self.pinned,
+            &mut self.budget,
+        );
         for binding in self.selection_bindings.values_mut() {
             if let Some(module) = self
                 .plan
@@ -32660,19 +32755,24 @@ impl Engine {
         // Bounded sweeps to completion: the cursor restarts so every
         // window is observed in final state; each pass observes at most
         // one stride, so the final observation costs no more per pass
-        // than any commit's. The loop ends on a real wrap (the full
-        // cycle observed every survivor) or when the queue drains —
+        // than any commit's. The loop runs while sweeps advance and
+        // ends on a real wrap, an empty queue, or a budget refusal —
         // never on the cursor value, which a fully evicted chunk also
-        // parks at its start.
+        // parks at its start. A refused tail keeps its skips: there is
+        // no next pass at capture end, so unobserved stays unknown.
         self.capture_facts.pin_omission_cursor = 0;
         loop {
             if self.capture_facts.pin_omission_windows.is_empty() {
                 break;
             }
-            if self
-                .capture_facts
-                .observe_pin_rejoins(&self.plan, &self.pinned)
-            {
+            if !matches!(
+                self.capture_facts.observe_pin_rejoins(
+                    &self.plan,
+                    &self.pinned,
+                    &mut self.budget
+                ),
+                PinSweepOutcome::Advanced
+            ) {
                 break;
             }
         }

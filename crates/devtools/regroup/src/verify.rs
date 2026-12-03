@@ -210,10 +210,12 @@ fn classify_file(
     let mut head_mask: BTreeSet<usize> = BTreeSet::new();
 
     // Base struct shape: every region recompute needs it.
+    let plain = spec.plain_names();
     let base_shape = match load_shape(
         &base.join(&spec.target.file),
         &spec.target.name,
         &spec.target.constructor,
+        &plain,
     )? {
         Ok(shape) => shape,
         Err(_) => {
@@ -571,11 +573,13 @@ fn check_ctor_region(
     // Literal spans from shapes (base) and a fresh head parse.
     let (base_first, base_last) = base_shape.literal_lines;
     let head_text = head_lines.join("\n");
+    // Empty declaration set: only spans are read from the head shape.
     let head_shape = load_shape_from_text(
         &head_text,
         "head",
         &spec.target.name,
         &spec.target.constructor,
+        &BTreeSet::new(),
     )?;
     let Some(head_shape) = head_shape else {
         report.refuse();
@@ -763,8 +767,9 @@ fn load_shape_from_text(
     display: &str,
     struct_name: &str,
     ctor_name: &str,
+    declared: &BTreeSet<&str>,
 ) -> Result<Option<StructShape>, RegroupError> {
-    match crate::shape::load_shape_text(text, display, struct_name, ctor_name)? {
+    match crate::shape::load_shape_text(text, display, struct_name, ctor_name, declared)? {
         Ok(shape) => Ok(Some(shape)),
         Err(_) => Ok(None),
     }

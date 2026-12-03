@@ -65,7 +65,13 @@ fn lift_forward(
 
     // Level 1 must hold for every selected component.
     let struct_path = tree.join(&spec.target.file);
-    let shape = match load_shape(&struct_path, &spec.target.name, &spec.target.constructor)? {
+    let plain = spec.plain_names();
+    let shape = match load_shape(
+        &struct_path,
+        &spec.target.name,
+        &spec.target.constructor,
+        &plain,
+    )? {
         Ok(shape) => shape,
         Err(_) => {
             report.refuse();
@@ -961,6 +967,13 @@ fn lift_guards(
     for rel in rust_files(session.tree)
         .map_err(|error| Record::plain("io_error", format!("cannot walk tree: {error}")))?
     {
+        if spec
+            .guard_exclude
+            .iter()
+            .any(|pattern| crate::files::matches_glob(pattern, &rel))
+        {
+            continue;
+        }
         let text = session
             .text(&rel)
             .map_err(|error| Record::plain("io_error", format!("cannot reread file: {error}")))?;

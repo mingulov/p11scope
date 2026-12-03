@@ -168,7 +168,13 @@ fn apply_forward(
 /// Reload the struct shape from the current tree.
 fn fresh_shape(tree: &Path, spec: &Spec) -> Result<StructShape, RegroupError> {
     let struct_path = tree.join(&spec.target.file);
-    match load_shape(&struct_path, &spec.target.name, &spec.target.constructor)? {
+    let plain = spec.plain_names();
+    match load_shape(
+        &struct_path,
+        &spec.target.name,
+        &spec.target.constructor,
+        &plain,
+    )? {
         Ok(shape) => Ok(shape),
         Err(_) => Err(RegroupError::Parse {
             file: spec.target.file.display().to_string(),
@@ -1228,10 +1234,12 @@ fn apply_inverse(
     }
     // Reference shapes for visibility restoration.
     let ref_struct_path = reference.join(&spec.target.file);
+    let ref_plain = spec.plain_names();
     let ref_shape = match load_shape(
         &ref_struct_path,
         &spec.target.name,
         &spec.target.constructor,
+        &ref_plain,
     )? {
         Ok(shape) => shape,
         Err(_) => {
@@ -1276,9 +1284,7 @@ fn contains_pattern(line: &[u8], segment: &[u8], name: &[u8]) -> bool {
         return false;
     }
     line.windows(segment.len() + name.len())
-        .any(|window| {
-            window.starts_with(segment) && window[segment.len()..] == *name
-        })
+        .any(|window| window.starts_with(segment) && window[segment.len()..] == *name)
 }
 
 /// (file, line) set of `update` guard rows.
@@ -1729,9 +1735,7 @@ impl<'a> Session<'a> {
                                     1,
                                     format!(
                                         "block comment line carries `.{}.{}`",
-                                        String::from_utf8_lossy(
-                                            &segment[1..segment.len() - 1]
-                                        ),
+                                        String::from_utf8_lossy(&segment[1..segment.len() - 1]),
                                         String::from_utf8_lossy(name)
                                     ),
                                 ));

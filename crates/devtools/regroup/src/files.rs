@@ -17,6 +17,114 @@ pub const SKIP_DIRS: &[&str] = &[
     ".svn",
 ];
 
+/// True when tree-relative `path` matches `pattern`: `*` matches
+/// within one segment, `**` across segments, anything else literally.
+/// Used for `guard_exclude`.
+pub fn matches_glob(pattern: &str, path: &Path) -> bool {
+    let segments: Vec<String> = path
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().to_string())
+        .collect();
+    let parts: Vec<&str> = pattern.split('/').collect();
+    glob_parts(&parts, &segments)
+}
+
+/// Recursive glob matcher over path segments.
+fn glob_parts(pattern: &[&str], segments: &[String]) -> bool {
+    if pattern.is_empty() {
+        return segments.is_empty();
+    }
+    if pattern[0] == "**" {
+        return (0..=segments.len()).any(|skip| glob_parts(&pattern[1..], &segments[skip..]));
+    }
+    if segments.is_empty() {
+        return false;
+    }
+    glob_segment(pattern[0], &segments[0]) && glob_parts(&pattern[1..], &segments[1..])
+}
+
+/// One segment with `*` wildcards (no `/` inside).
+fn glob_segment(pattern: &str, text: &str) -> bool {
+    let pattern = pattern.as_bytes();
+    let text = text.as_bytes();
+    let (mut prefix, mut middle, mut suffix) = (pattern, [].as_slice(), [].as_slice());
+    if let Some(star) = pattern.iter().position(|byte| *byte == b'*') {
+        prefix = &pattern[..star];
+        let rest = &pattern[star + 1..];
+        match rest.iter().position(|byte| *byte == b'*') {
+            Some(second) => {
+                middle = &rest[..second];
+                suffix = &rest[second + 1..];
+                if suffix.contains(&b'*') {
+                    // Three or more stars: fall back to full matching.
+                    return glob_segment_multi(pattern, text);
+                }
+            }
+            None => suffix = rest,
+        }
+    }
+    if text.len() < prefix.len() + middle.len() + suffix.len() {
+        return false;
+    }
+    if !text.starts_with(prefix) || !text.ends_with(suffix) {
+        return false;
+    }
+    if middle.is_empty() {
+        return true;
+    }
+    let body = &text[prefix.len()..text.len() - suffix.len()];
+    body.windows(middle.len()).any(|window| window == middle)
+}
+
+/// Full multi-star segment matching (rarely needed).
+fn glob_segment_multi(pattern: &[u8], text: &[u8]) -> bool {
+    fn rec(pattern: &[u8], text: &[u8]) -> bool {
+        if pattern.is_empty() {
+            return text.is_empty();
+        }
+        if pattern[0] == b'*' {
+            return (0..=text.len()).any(|skip| rec(&pattern[1..], &text[skip..]));
+        }
+        !text.is_empty() && pattern[0] == text[0] && rec(&pattern[1..], &text[1..])
+    }
+    rec(pattern, text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn globs() {
+        assert!(matches_glob(
+            "crates/devtools/**",
+            Path::new("crates/devtools/a/b.rs")
+        ));
+        assert!(matches_glob(
+            "crates/devtools/**",
+            Path::new("crates/devtools/x.rs")
+        ));
+        assert!(!matches_glob(
+            "crates/devtools/**",
+            Path::new("crates/other/x.rs")
+        ));
+        // Trailing `**` also matches the directory itself.
+        assert!(matches_glob(
+            "crates/devtools/**",
+            Path::new("crates/devtools")
+        ));
+        assert!(matches_glob("src/*.rs", Path::new("src/a.rs")));
+        assert!(!matches_glob("src/*.rs", Path::new("src/a/b.rs")));
+        assert!(matches_glob(
+            "**/engine.rs",
+            Path::new("src/discovery/engine.rs")
+        ));
+        assert!(matches_glob("src/engine.rs", Path::new("src/engine.rs")));
+        assert!(!matches_glob("src/engine.rs", Path::new("src/other.rs")));
+        assert!(matches_glob("a*b*c", Path::new("axbyc")));
+    }
+}
+
 /// Collect every `*.rs` file under `root`, sorted, as root-relative paths.
 pub fn rust_files(root: &Path) -> Result<Vec<PathBuf>, RegroupError> {
     let mut out = Vec::new();

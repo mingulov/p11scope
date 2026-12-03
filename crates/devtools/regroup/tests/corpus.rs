@@ -1,0 +1,59 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Corpus driver: every directory under `tests/fixtures/corpus/` holds
+//! `spec.toml`, `expect.txt` (`ok` or `deny <kind>...`), and `base/`
+//! plus `head/` trees. `verify` must produce exactly that verdict.
+
+use std::path::PathBuf;
+
+fn corpus_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus")
+}
+
+#[test]
+fn corpus() {
+    let mut cases: Vec<PathBuf> = std::fs::read_dir(corpus_dir())
+        .expect("corpus dir")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.is_dir())
+        .collect();
+    cases.sort();
+    assert!(!cases.is_empty(), "no corpus cases");
+    for case in &cases {
+        let name = case
+            .file_name()
+            .expect("name")
+            .to_string_lossy()
+            .to_string();
+        let expect = std::fs::read_to_string(case.join("expect.txt")).expect("expect.txt");
+        let expect = expect.trim();
+        let report = p11scope_regroup::verify::verify(
+            &case.join("spec.toml"),
+            &case.join("base"),
+            &case.join("head"),
+            &[],
+        )
+        .unwrap_or_else(|error| panic!("{name}: verify failed to run: {error}"));
+        if expect == "ok" {
+            assert!(
+                report.ok,
+                "{name}: want ok, got records: {}",
+                serde_json::to_string_pretty(&report.records).expect("json")
+            );
+        } else {
+            let kinds: Vec<&str> = expect
+                .strip_prefix("deny ")
+                .unwrap_or_else(|| panic!("{name}: bad expect.txt"))
+                .split_whitespace()
+                .collect();
+            assert!(!report.ok, "{name}: want deny, got ok");
+            for kind in kinds {
+                assert!(
+                    report.records.iter().any(|record| record.kind == kind),
+                    "{name}: want kind {kind:?}, got: {}",
+                    serde_json::to_string_pretty(&report.records).expect("json")
+                );
+            }
+        }
+    }
+}

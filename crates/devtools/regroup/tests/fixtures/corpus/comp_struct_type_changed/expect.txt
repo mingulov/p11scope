@@ -1,0 +1,1 @@
+deny component_struct

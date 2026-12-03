@@ -1,0 +1,113 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Round trip on a fixture: `apply` with a fake `cargo check`, then
+//! `apply --inverse` against a reference copy, gives back the base
+//! tree byte for byte (including a `pub(crate)` visibility that only
+//! the reference restores).
+
+#[path = "common/mod.rs"]
+mod common;
+
+use common::{
+    compiler_message, copy_tree, fake_cargo, fixture_tree, locate, one_config, primary_span,
+    spec_text, test_root,
+};
+
+const ENGINE: &str = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine {\n    keep: u32,\n    pub(crate) ta: u32,\n    tb: u32,\n}\nimpl Engine {\n    fn empty() -> Self {\n        Self {\n            keep: 0,\n            ta: 1,\n            tb: 2,\n        }\n    }\n}\n";
+const USER: &str = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\nuse crate::engine::Engine;\npub fn run(engine: &Engine) -> u32 {\n    engine.ta + engine.tb\n}\n";
+
+fn trees_equal(a: &std::path::Path, b: &std::path::Path) {
+    let mut stack = vec![a.to_path_buf()];
+    let mut count = 0;
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).expect("readdir") {
+            let entry = entry.expect("entry");
+            let path = entry.path();
+            let rel = path.strip_prefix(a).expect("prefix");
+            if entry.file_type().expect("ft").is_dir() {
+                stack.push(path);
+            } else {
+                count += 1;
+                let left = std::fs::read(&path).expect("read");
+                let right = std::fs::read(b.join(rel)).expect("read other");
+                assert_eq!(left, right, "{}", rel.display());
+            }
+        }
+    }
+    assert!(count > 0, "empty tree");
+}
+
+#[test]
+fn round_trip() {
+    let base = fixture_tree(
+        "roundtrip-base",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", ENGINE),
+            ("src/user.rs", USER),
+        ],
+    );
+    let reference = test_root().join("roundtrip-ref");
+    copy_tree(&base, &reference);
+    let (start, end, line, col) = locate(USER, "ta", 0);
+    let (start2, end2, line2, col2) = locate(USER, "tb", 0);
+    let call1 = format!(
+        "{}\n{}\n",
+        compiler_message(
+            Some("E0609"),
+            "error",
+            "no field `ta` on type `&Engine`",
+            vec![primary_span("src/user.rs", start, end, line, col)],
+        ),
+        compiler_message(
+            Some("E0609"),
+            "error",
+            "no field `tb` on type `&Engine`",
+            vec![primary_span("src/user.rs", start2, end2, line2, col2)],
+        ),
+    );
+    let cargo = fake_cargo("roundtrip-base", &[call1, String::new()]);
+    let forward = p11scope_regroup::apply::apply(
+        &base.join("spec.toml"),
+        &base,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(
+        forward.ok,
+        "forward: {}",
+        serde_json::to_string_pretty(&forward.records).expect("json")
+    );
+    // Forward proves regroup-only against the reference copy.
+    let proof = p11scope_regroup::verify::verify(&base.join("spec.toml"), &reference, &base, &[])
+        .expect("verify runs");
+    assert!(
+        proof.ok,
+        "forward proof: {}",
+        serde_json::to_string_pretty(&proof.records).expect("json")
+    );
+    // Inverse gives back the base tree byte for byte.
+    let backward = p11scope_regroup::apply::apply(
+        &base.join("spec.toml"),
+        &base,
+        &[],
+        &one_config(),
+        &[],
+        true,
+        Some(reference.as_path()),
+    )
+    .expect("inverse runs");
+    assert!(
+        backward.ok,
+        "inverse: {}",
+        serde_json::to_string_pretty(&backward.records).expect("json")
+    );
+    trees_equal(&base, &reference);
+}

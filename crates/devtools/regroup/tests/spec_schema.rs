@@ -1,0 +1,129 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Strict-schema tests: unknown keys are rejected everywhere, and the
+//! cross-field rules hold.
+
+use std::path::PathBuf;
+
+fn write_temp(name: &str, content: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("regroup-schema-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("tempdir");
+    let path = dir.join(name);
+    std::fs::write(&path, content).expect("write");
+    path
+}
+
+const GOOD_SPEC: &str = r#"
+schema_version = 1
+
+[struct]
+name = "Engine"
+file = "src/engine.rs"
+constructor = "empty"
+
+[[component]]
+field = "trace"
+struct_name = "TraceState"
+owner_file = "src/engine/trace.rs"
+fields = ["ta", "tb"]
+
+[[order_reason]]
+first = "ta"
+second = "keep"
+reason = "both plain scalars in practice"
+
+[[guard]]
+file = "src/user.rs"
+line = 10
+action = "update"
+"#;
+
+#[test]
+fn good_spec_loads() {
+    let path = write_temp("good.toml", GOOD_SPEC);
+    let spec = p11scope_regroup::spec::load(&path).expect("good spec");
+    assert_eq!(spec.component.len(), 1);
+    assert_eq!(spec.order_reason.len(), 1);
+    assert_eq!(spec.guard.len(), 1);
+}
+
+#[test]
+fn unknown_keys_rejected() {
+    for (name, text) in [
+        ("top", format!("{GOOD_SPEC}\nextra = 1\n")),
+        (
+            "struct",
+            GOOD_SPEC.replace(
+                "constructor = \"empty\"",
+                "constructor = \"empty\"\nlevel = 3",
+            ),
+        ),
+        (
+            "component",
+            GOOD_SPEC.replace(
+                "fields = [\"ta\", \"tb\"]",
+                "fields = [\"ta\", \"tb\"]\nlevel = 3",
+            ),
+        ),
+        (
+            "reason",
+            GOOD_SPEC.replace("reason = \"both", "note = 1\nreason = \"both"),
+        ),
+        (
+            "guard",
+            GOOD_SPEC.replace("action = \"update\"", "action = \"update\"\nwhy = 1"),
+        ),
+    ] {
+        let path = write_temp(&format!("unknown-{name}.toml"), &text);
+        assert!(
+            p11scope_regroup::spec::load(&path).is_err(),
+            "{name}: unknown key accepted"
+        );
+    }
+}
+
+#[test]
+fn cross_field_rules() {
+    // Bad version.
+    let path = write_temp(
+        "version.toml",
+        &GOOD_SPEC.replace("schema_version = 1", "schema_version = 2"),
+    );
+    assert!(p11scope_regroup::spec::load(&path).is_err());
+    // Empty components.
+    let text = "[struct]\nname = \"Engine\"\nfile = \"src/engine.rs\"\nconstructor = \"empty\"\n";
+    let path = write_temp("nocomp.toml", &format!("schema_version = 1\n\n{text}"));
+    assert!(p11scope_regroup::spec::load(&path).is_err());
+    // Field in two components.
+    let text = GOOD_SPEC.to_string()
+        + "\n[[component]]\nfield = \"loader\"\nstruct_name = \"LoaderState\"\nowner_file = \"src/engine/loader.rs\"\nfields = [\"ta\"]\n";
+    let path = write_temp("dupfield.toml", &text);
+    assert!(p11scope_regroup::spec::load(&path).is_err());
+    // Empty reason.
+    let path = write_temp(
+        "emptyreason.toml",
+        &GOOD_SPEC.replace("both plain scalars in practice", "  "),
+    );
+    assert!(p11scope_regroup::spec::load(&path).is_err());
+    // Guard line zero.
+    let path = write_temp("guard0.toml", &GOOD_SPEC.replace("line = 10", "line = 0"));
+    assert!(p11scope_regroup::spec::load(&path).is_err());
+    // Unknown component in select.
+    let path = write_temp("select.toml", GOOD_SPEC);
+    let spec = p11scope_regroup::spec::load(&path).expect("good");
+    assert!(spec.select(&path, &["nope".to_string()]).is_err());
+    assert_eq!(spec.select(&path, &[]).expect("all").len(), 1);
+}
+
+#[test]
+fn configs_schema() {
+    let good = "schema_version = 1\n\n[[config]]\nname = \"default\"\nargs = []\n\n[[config]]\nname = \"alt\"\nargs = [\"--features\", \"x\"]\n";
+    let path = write_temp("configs-good.toml", good);
+    let configs = p11scope_regroup::configs::load(&path).expect("good configs");
+    assert_eq!(configs.config.len(), 2);
+    let bad = good.replace("args = []", "args = []\nroot = \"/\"");
+    let path = write_temp("configs-bad.toml", &bad);
+    assert!(p11scope_regroup::configs::load(&path).is_err());
+    let path = write_temp("configs-empty.toml", "schema_version = 1\n");
+    assert!(p11scope_regroup::configs::load(&path).is_err());
+}

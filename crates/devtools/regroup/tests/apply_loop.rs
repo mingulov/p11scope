@@ -1,0 +1,369 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! `apply` diagnostic-loop tests against a fake `cargo check`: the
+//! fixpoint, knock-on tolerance, refusals with tree restore, literal
+//! sites, foreign types, the pass cap, and struct-import fixups.
+
+#[path = "common/mod.rs"]
+mod common;
+
+use common::{
+    compiler_message, fake_cargo, fixture_tree, locate, one_config, primary_span, spec_text,
+};
+
+const ENGINE_BASE: &str = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine {\n    keep: u32,\n    ta: u32,\n    tb: u32,\n}\nimpl Engine {\n    fn empty() -> Self {\n        Self {\n            keep: 0,\n            ta: 1,\n            tb: 2,\n        }\n    }\n}\n";
+const TRACE_BASE: &str = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub fn helper() -> u32 {\n    7\n}\n";
+const USER_BASE: &str = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\nuse crate::engine::Engine;\npub fn run(engine: &Engine) -> u32 {\n    engine.ta + engine.tb\n}\n";
+
+fn spec(owner: &str) -> String {
+    spec_text("trace", "TraceState", owner, &["ta", "tb"])
+}
+
+fn e0609(field: &str, ty: &str, file: &str, text: &str, nth: usize) -> String {
+    let (start, end, line, col) = locate(text, field, nth);
+    compiler_message(
+        Some("E0609"),
+        "error",
+        &format!("no field `{field}` on type `{ty}`"),
+        vec![primary_span(file, start, end, line, col)],
+    )
+}
+
+#[test]
+fn fixpoint_ok() {
+    let tree = fixture_tree(
+        "apply-fixpoint",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", USER_BASE),
+        ],
+    );
+    // Sites live in user.rs, which structural edits never shift.
+    let call1 = format!(
+        "{}\n{}\n",
+        e0609("ta", "&Engine", "src/user.rs", USER_BASE, 0),
+        e0609("tb", "&Engine", "src/user.rs", USER_BASE, 0)
+    );
+    let cargo = fake_cargo("apply-fixpoint", &[call1, String::new()]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert_eq!(report.summary.get("sites_rewritten"), Some(&2));
+    let user = std::fs::read_to_string(tree.join("src/user.rs")).expect("user");
+    assert!(user.contains("engine.trace.ta + engine.trace.tb"), "{user}");
+    let engine = std::fs::read_to_string(tree.join("src/engine.rs")).expect("engine");
+    assert!(engine.contains("trace: TraceState,"), "{engine}");
+    assert!(engine.contains("use self::trace::TraceState;"), "{engine}");
+}
+
+#[test]
+fn knockon_tolerated() {
+    let tree = fixture_tree(
+        "apply-knockon",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", USER_BASE),
+        ],
+    );
+    let knock = compiler_message(
+        Some("E0308"),
+        "error",
+        "mismatched types",
+        vec![primary_span("src/user.rs", 10, 20, 2, 3)],
+    );
+    let call1 = format!(
+        "{}\n{}\n",
+        e0609("ta", "&mut engine::Engine", "src/user.rs", USER_BASE, 0),
+        knock
+    );
+    let cargo = fake_cargo("apply-knockon", &[call1, String::new()]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(
+        report.ok,
+        "knock-ons vanish at fixpoint: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+}
+
+#[test]
+fn other_error_refuses_and_restores() {
+    let tree = fixture_tree(
+        "apply-other",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", USER_BASE),
+        ],
+    );
+    let before: Vec<(String, String)> = ["src/engine.rs", "src/engine/trace.rs", "src/user.rs"]
+        .iter()
+        .map(|rel| {
+            (
+                rel.to_string(),
+                std::fs::read_to_string(tree.join(rel)).expect("read"),
+            )
+        })
+        .collect();
+    let stuck = compiler_message(
+        Some("E0308"),
+        "error",
+        "mismatched types",
+        vec![primary_span("src/user.rs", 10, 20, 2, 3)],
+    );
+    let call1 = format!("{}\n", e0609("ta", "Engine", "src/user.rs", USER_BASE, 0));
+    let cargo = fake_cargo("apply-other", &[call1, format!("{stuck}\n")]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "other_errors"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    for (rel, content) in &before {
+        assert_eq!(
+            &std::fs::read_to_string(tree.join(rel)).expect("read"),
+            content,
+            "{rel}"
+        );
+    }
+}
+
+#[test]
+fn literal_site_refuses() {
+    let tree = fixture_tree(
+        "apply-literal",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", USER_BASE),
+        ],
+    );
+    let (start, end, line, col) = locate(USER_BASE, "ta", 0);
+    let lit = compiler_message(
+        Some("E0560"),
+        "error",
+        "struct `Engine` has no field named `ta`",
+        vec![primary_span("src/user.rs", start, end, line, col)],
+    );
+    let cargo = fake_cargo("apply-literal", &[format!("{lit}\n")]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "literal_site"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert_eq!(
+        std::fs::read_to_string(tree.join("src/engine.rs")).expect("read"),
+        ENGINE_BASE
+    );
+}
+
+#[test]
+fn foreign_type_is_not_a_site() {
+    let tree = fixture_tree(
+        "apply-foreign",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", USER_BASE),
+        ],
+    );
+    let call1 = format!(
+        "{}\n",
+        e0609("ta", "&Candidate", "src/user.rs", USER_BASE, 0)
+    );
+    let cargo = fake_cargo("apply-foreign", &[call1]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "other_errors"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+}
+
+#[test]
+fn use_fixup_copies_struct_import() {
+    let engine = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\nuse super::keys::SeedId;\npub struct Engine {\n    keep: u32,\n    ta: SeedId,\n}\nimpl Engine {\n    fn empty() -> Self {\n        Self {\n            keep: 0,\n            ta: SeedId(0),\n        }\n    }\n}\n";
+    let tree = fixture_tree(
+        "apply-use",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta"]),
+            ),
+            ("src/engine.rs", engine),
+            ("src/engine/trace.rs", TRACE_BASE),
+        ],
+    );
+    // Post-move chunk lines in trace.rs: the struct block starts at
+    // line 7 (`pub(super) struct TraceState {`), the field at line 8.
+    // E0433 names SeedId there.
+    let chunk_field = "    pub(super) ta: SeedId,";
+    let field_start = TRACE_BASE.len() + 1 + "pub(super) struct TraceState {\n".len();
+    let seed_at = field_start + chunk_field.find("SeedId").expect("seed");
+    let diag = compiler_message(
+        Some("E0433"),
+        "error",
+        "failed to resolve: use of undeclared type `SeedId`",
+        vec![primary_span(
+            "src/engine/trace.rs",
+            seed_at,
+            seed_at + 6,
+            8,
+            21,
+        )],
+    );
+    let cargo = fake_cargo("apply-use", &[format!("{diag}\n"), String::new()]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    let trace = std::fs::read_to_string(tree.join("src/engine/trace.rs")).expect("trace");
+    assert!(
+        trace.contains("use super::super::keys::SeedId;"),
+        "adapted import copied:\n{trace}"
+    );
+}
+
+#[test]
+fn pass_cap_refuses() {
+    // Eleven sites; every pass fixes exactly one and the next call
+    // reports the next. Pass 11 exceeds the cap.
+    let mut user = String::from(
+        "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\nuse crate::engine::Engine;\n",
+    );
+    for index in 0..11 {
+        user.push_str(&format!(
+            "pub fn run{index}(engine: &Engine) -> u32 {{\n    engine.ta\n}}\n"
+        ));
+    }
+    let tree = fixture_tree(
+        "apply-cap",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", &user),
+        ],
+    );
+    // Offsets shift by 6 bytes (`trace.`) per earlier fix.
+    let mut responses = Vec::new();
+    for nth in 0..11 {
+        let (start, end, line, col) = locate(&user, "engine.ta", nth);
+        let shift = 6 * nth;
+        let diag = compiler_message(
+            Some("E0609"),
+            "error",
+            "no field `ta` on type `&Engine`",
+            vec![primary_span(
+                "src/user.rs",
+                start + shift + "engine.".len(),
+                end + shift,
+                line,
+                col + shift + "engine.".len(),
+            )],
+        );
+        responses.push(format!("{diag}\n"));
+    }
+    let cargo = fake_cargo("apply-cap", &responses);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "no_fixpoint"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert_eq!(
+        std::fs::read_to_string(tree.join("src/user.rs")).expect("read"),
+        user
+    );
+}

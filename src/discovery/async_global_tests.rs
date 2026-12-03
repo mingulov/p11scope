@@ -3551,9 +3551,16 @@ fn b1_softhsm_path() -> std::path::PathBuf {
 
 /// A long-lived holder mapping the real SoftHSM provider (no calls,
 /// just the mapping): `python3 -c` loads it with ctypes, then sleeps.
-/// Returns the child once `libsofthsm2.so` is visible in its maps.
+/// Returns the child once it has parked in its sleep with the provider
+/// mapped. The park (`wchan == nanosleep`) proves the one-liner reached
+/// `time.sleep`, so startup — including the ctypes dlopen — is done and
+/// no mutator is left to trip the engine's bracketed acquisition.
+/// Appearance alone is not readiness: frozen maps can confirm a
+/// descheduled mid-startup child, and a refused initial scan admits an
+/// empty view that polling never rescans on a reused dirty view ID
+/// (the v0.7.2 CI flake).
 fn b1_softhsm_holder() -> ParkedSleep {
-    let mut child = ParkedSleep::spawn_unparked(
+    let child = ParkedSleep::spawn_parked(
         std::process::Command::new("python3")
             .args([
                 "-c",
@@ -3561,28 +3568,13 @@ fn b1_softhsm_holder() -> ParkedSleep {
             ])
             .arg(b1_softhsm_path()),
     );
-    let pid = child.pid();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    loop {
-        let maps =
-            std::fs::read_to_string(format!("/proc/{pid}/maps")).expect("read the holder maps");
-        if maps.contains("libsofthsm2.so") {
-            return child;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the holder never mapped SoftHSM"
-        );
-        assert!(
-            child
-                .inner_mut()
-                .try_wait()
-                .expect("poll the holder")
-                .is_none(),
-            "the holder exited before mapping SoftHSM"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    let maps = std::fs::read_to_string(format!("/proc/{}/maps", child.pid()))
+        .expect("read the holder maps");
+    assert!(
+        maps.contains("libsofthsm2.so"),
+        "a parked holder maps SoftHSM"
+    );
+    child
 }
 
 /// Tick 0 of the B1 refresh twins: admit the first SoftHSM holder
@@ -3702,6 +3694,28 @@ fn cgroup_refresh_until_cover_counted(
         }
     }
     engine.capture_candidates_for_test = false;
+    // Fail loudly with the typed evidence: per-tick apply counts plus the
+    // state that tells a refused scan (mapping-changed skips with an
+    // admitted-but-empty view) from a starved admission (no applies at
+    // all). A refused initial scan on a reused dirty view ID never
+    // recovers (polling skips dirty views), so the holders above prove
+    // park, not just appearance.
+    eprintln!(
+        "cover-timeout counts={counts:?} views={:?} modules={} active={} skips={:?}",
+        engine
+            .views
+            .iter()
+            .map(ProcessView::pid)
+            .collect::<Vec<_>>(),
+        engine.modules.len(),
+        engine
+            .plan
+            .slots
+            .iter()
+            .filter(|slot| engine.plan.is_active(slot.index))
+            .count(),
+        engine.counters.object_skips,
+    );
     panic!("cover never returned within 6 ticks");
 }
 

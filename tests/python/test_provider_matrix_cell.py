@@ -410,6 +410,28 @@ class RunObservedTests(unittest.TestCase):
             self.assertNotEqual(recall, 1.0)
             self.assertIn("undercount", detail)
 
+    def test_non_oracle_overcount_fails(self):
+        # The upper bound covers every captured cell: an untraced
+        # function double-counting returns fails the row even with
+        # recall 1.0 on the traced oracle.
+        rv = "0x0000000000000000"
+        with tempfile.TemporaryDirectory() as tmp:
+            module = make_module(tmp)
+            rows = [function_row(["C_Initialize"],
+                                 module_identity(module), 7, {rv: 7}),
+                    function_row(["C_Encrypt"],
+                                 module_identity(module), 5, {rv: 10})]
+            observed = observed_doc(rows)
+            capture, _ = _COMPARE.target_capture(observed, str(module))
+            oracle = {("C_Initialize", rv): 7}
+            ok, detail, recall = _COMPARE.judge_run_observed(
+                observed, str(module), oracle, capture,
+                oracle_required=True)
+            self.assertFalse(ok, detail)
+            self.assertEqual(recall, 1.0)
+            self.assertIn("overcount", detail)
+            self.assertIn("C_Encrypt", detail)
+
     def test_empty_suite_oracle_fails_vacuous(self):
         # A suite leg whose oracle logged nothing is a qualified
         # vacuous-oracle failure, never a pass: a silent oracle must
@@ -1124,6 +1146,31 @@ class MainTests(unittest.TestCase):
                 json.dumps(observed), encoding="utf-8")
             rc = _COMPARE.main(args)
             self.assertEqual(2, rc)
+
+    def test_run_observed_non_oracle_overcount_fails_end_to_end(self):
+        # The traced oracle (61 C_Initialize) matches exactly, but an
+        # untraced C_Encrypt row double-counts returns: the manifest
+        # row fails on the upper bound end to end.
+        with tempfile.TemporaryDirectory() as tmp:
+            base, args = self.write_cell(tmp, traced_calls=61)
+            module = Path(args[args.index("--module") + 1])
+            observed = json.loads((base / "observed-c.json").read_text(
+                encoding="utf-8"))
+            observed["functions"].append(
+                function_row(["C_Encrypt"], module_identity(module), 5,
+                             {"0x0000000000000000": 10}))
+            (base / "observed-c.json").write_text(
+                json.dumps(observed), encoding="utf-8")
+            rc = _COMPARE.main(args)
+            self.assertEqual(1, rc)
+            rows = [json.loads(line) for line in
+                    (base / "results.jsonl").read_text(
+                        encoding="utf-8").splitlines()]
+            observed = next(row for row in rows
+                            if row["cell"] == "kryoptic-run-observed")
+            self.assertFalse(observed["pass"])
+            self.assertIn("overcount", observed["detail"])
+            self.assertIn("C_Encrypt", observed["detail"])
 
     def test_suite_yes_empty_oracle_fails_vacuous(self):
         # A suite leg whose oracle logged nothing fails the

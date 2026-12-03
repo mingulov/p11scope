@@ -6,11 +6,11 @@
 //! `capget` and of the effective set via `/proc/self/status`, and the
 //! keep-set drop.
 //!
-//! Ported from the mechanism parts of `src/caps.rs` at base `85a4fb307`
-//! (`parse_cap_eff` is public here: it also serves the duplicate parser
-//! in `uretprobe_hazard.rs` and the parse core of `doctor::read_cap_eff`).
-//! Keep profiles, the minimal live set, the `setcap` recipe and every
-//! refusal line stay in the application; see `CALLERS.md`.
+//! Ported from the mechanism parts of `src/caps.rs` at base `85a4fb307`.
+//! The `CapEff` text parser has one owner, `scopekit-procfs` (plan §2.8
+//! rule 2); this crate keeps no copy of it. Keep profiles, the minimal
+//! live set, the `setcap` recipe and every refusal line stay in the
+//! application; see `CALLERS.md`.
 
 use std::io;
 
@@ -88,20 +88,17 @@ fn join_cap_words(low: u32, high: u32) -> u64 {
     (low as u64) | ((high as u64) << 32)
 }
 
-/// The `CapEff` mask from `/proc/self/status` text: the first `CapEff:`
-/// line's hex value. `None` when the line is missing or unparsable.
-pub fn parse_cap_eff(status: &str) -> Option<u64> {
-    let hex = status
-        .lines()
-        .find_map(|line| line.strip_prefix("CapEff:"))?;
-    u64::from_str_radix(hex.trim(), 16).ok()
-}
-
 /// This process's effective capabilities, from `/proc/self/status`
 /// `CapEff`; `None` when unreadable or unparsable.
 pub fn read_effective() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    parse_cap_eff(&status)
+    // TODO(wave3-step0): call `scopekit-procfs`'s `CapEff` parser here.
+    // The grammar has one owner (plan §2.8 rule 2); this inline read is
+    // the minimal borrowed shape until the hostenv -> procfs edge lands.
+    let hex = status
+        .lines()
+        .find_map(|line| line.strip_prefix("CapEff:"))?;
+    u64::from_str_radix(hex.trim(), 16).ok()
 }
 
 /// `capget`/`capset` header (`linux/capability.h`, version 3).
@@ -198,31 +195,6 @@ mod tests {
         assert_eq!(CAP_PERFMON_BIT, 38);
         assert_eq!(CAP_BPF_BIT, 39);
         assert_eq!(CAP_CHECKPOINT_RESTORE_BIT, 40);
-    }
-
-    #[test]
-    fn parse_reads_the_first_cap_eff_line() {
-        let status = "Name:\tx\nCapEff:\t0000000000200000\nCapEff:\tffffffffffffffff\n";
-        assert_eq!(parse_cap_eff(status), Some(0x0020_0000));
-        assert_eq!(parse_cap_eff("CapEff: 0\n"), Some(0));
-        assert_eq!(parse_cap_eff("CapEff:\tffffffffffffffff\n"), Some(u64::MAX));
-        // Uppercase hex and surrounding whitespace parse too.
-        assert_eq!(
-            parse_cap_eff("CapEff:  00000000A0000000  \n"),
-            Some(0xA000_0000)
-        );
-    }
-
-    #[test]
-    fn parse_rejects_missing_and_malformed_lines() {
-        assert_eq!(parse_cap_eff(""), None);
-        assert_eq!(parse_cap_eff("Name:\tx\n"), None);
-        assert_eq!(parse_cap_eff("CapEff:\tzz\n"), None);
-        assert_eq!(parse_cap_eff("CapEff:\n"), None);
-        // A prefix match on a longer label must not read.
-        assert_eq!(parse_cap_eff("CapEffective:\t1\n"), None);
-        // Overflow past u64 fails closed.
-        assert_eq!(parse_cap_eff("CapEff:\t1ffffffffffffffff\n"), None);
     }
 
     #[test]

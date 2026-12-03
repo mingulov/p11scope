@@ -2,12 +2,14 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //!
 //! Which user namespace the observer runs in: the initial-namespace inode
-//! constant, the `user:[<inode>]` link grammar, and the verdict type.
+//! constant and the verdict type.
 //!
 //! Ported from the mechanism parts of `src/userns.rs` at base `85a4fb307`.
-//! The evidence formatting (`classify`), the process singleton
-//! (`observer`, `in_init_user_ns`) and the cause text stay in the
-//! application beside `render::escape_controls`; see `CALLERS.md`.
+//! The `user:[<inode>]` link grammar has one owner, `scopekit-procfs`
+//! (plan §2.8 rule 2); this crate keeps no copy of it. The evidence
+//! formatting (`classify`), the process singleton (`observer`,
+//! `in_init_user_ns`) and the cause text stay in the application beside
+//! `render::escape_controls`; see `CALLERS.md`.
 
 /// `PROC_USER_INIT_INO`: the nsfs inode of the initial user namespace
 /// (`include/linux/proc_ns.h`).
@@ -53,15 +55,6 @@ impl ObserverUserNs {
     }
 }
 
-/// `user:[4026531837]` → `4026531837`; any other shape → `None`.
-pub fn parse_user_ns_link(link: &str) -> Option<u64> {
-    let digits = link.strip_prefix("user:[")?.strip_suffix(']')?;
-    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse().ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -70,39 +63,6 @@ mod tests {
     fn init_inode_is_the_proc_ns_constant() {
         assert_eq!(INIT_USER_NS_INODE, 0xEFFF_FFFD);
         assert_eq!(INIT_USER_NS_INODE, 4026531837);
-    }
-
-    #[test]
-    fn link_parses_only_the_user_shape() {
-        assert_eq!(
-            parse_user_ns_link("user:[4026531837]"),
-            Some(INIT_USER_NS_INODE)
-        );
-        assert_eq!(parse_user_ns_link("user:[4026532001]"), Some(4026532001));
-        assert_eq!(parse_user_ns_link("user:[0]"), Some(0));
-        for bad in [
-            "",
-            "user:",
-            "user:[",
-            "user:]",
-            "user:[]",
-            "user:[4026531837",
-            "user:4026531837]",
-            "user:[4026531837]x",
-            "xuser:[4026531837]",
-            "pid:[4026531837]",
-            "user:[ 4026531837]",
-            "user:[4026531837 ]",
-            "user:[+4026531837]",
-            "user:[-1]",
-            "user:[0x10]",
-            "user:[１２３]",
-        ] {
-            assert_eq!(parse_user_ns_link(bad), None, "{bad:?}");
-        }
-        // Past-u64 digits fail closed (the all-digits guard passes, the
-        // parse refuses).
-        assert_eq!(parse_user_ns_link("user:[99999999999999999999999]"), None);
     }
 
     #[test]
@@ -119,17 +79,16 @@ mod tests {
     }
 
     #[test]
-    fn live_namespace_link_parses() {
+    fn live_namespace_link_has_the_user_shape() {
+        // The grammar itself belongs to scopekit-procfs; this only pins
+        // that the live link still carries the `user:[<inode>]` shape the
+        // verdict compares against.
         let link = std::fs::read_link("/proc/self/ns/user")
             .map(|link| link.to_string_lossy().into_owned())
             .expect("/proc/self/ns/user reads");
-        let inode = parse_user_ns_link(&link).expect("the live link parses");
-        assert_ne!(inode, 0);
-        let verdict = if inode == INIT_USER_NS_INODE {
-            ObserverUserNs::Initial
-        } else {
-            ObserverUserNs::Nested
-        };
-        assert_eq!(verdict.as_bool(), Some(inode == INIT_USER_NS_INODE));
+        assert!(
+            link.starts_with("user:[") && link.ends_with(']'),
+            "unexpected live link shape: {link:?}"
+        );
     }
 }

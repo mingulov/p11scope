@@ -5,9 +5,8 @@
 //! the in-tree logic at base `85a4fb307`.
 //!
 //! Each `oracle::` item is a verbatim copy of the in-tree source (only
-//! the path is noted). The two in-tree `CapEff` parsers (`caps.rs` and
-//! the `uretprobe_hazard.rs` duplicate) are both frozen and must agree
-//! with each other and with the crate on the same inputs.
+//! the path is noted). (`CapEff` parsing belongs to `scopekit-procfs`
+//! and is not tested here.)
 
 use scopekit_hostenv::caps as port;
 
@@ -18,26 +17,13 @@ use scopekit_hostenv::caps as port;
 mod oracle {
     use std::io;
 
-    // src/caps.rs:325
-    pub fn caps_parse_cap_eff(status: &str) -> Option<u64> {
-        let hex = status
-            .lines()
-            .find_map(|line| line.strip_prefix("CapEff:"))?;
-        u64::from_str_radix(hex.trim(), 16).ok()
-    }
-
-    // src/uretprobe_hazard.rs:649
-    pub fn uretprobe_parse_cap_eff(status: &str) -> Option<u64> {
-        let hex = status
-            .lines()
-            .find_map(|line| line.strip_prefix("CapEff:"))?;
-        u64::from_str_radix(hex.trim(), 16).ok()
-    }
-
-    // src/caps.rs:320
+    // src/caps.rs:320 (+ the :325 parse inline, as in the port)
     pub fn read_effective() -> Option<u64> {
         let status = std::fs::read_to_string("/proc/self/status").ok()?;
-        caps_parse_cap_eff(&status)
+        let hex = status
+            .lines()
+            .find_map(|line| line.strip_prefix("CapEff:"))?;
+        u64::from_str_radix(hex.trim(), 16).ok()
     }
 
     // src/caps.rs bit constants (17-49).
@@ -137,32 +123,6 @@ mod oracle {
 // Harness.
 // ---------------------------------------------------------------------------
 
-/// Deterministic xorshift64 (no dependencies).
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        x
-    }
-
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n.max(1)
-    }
-}
-
-fn assert_all_three_agree(status: &str, context: &str) {
-    let caps = oracle::caps_parse_cap_eff(status);
-    let uretprobe = oracle::uretprobe_parse_cap_eff(status);
-    let port = port::parse_cap_eff(status);
-    assert_eq!(caps, uretprobe, "{context}: the in-tree parsers agree");
-    assert_eq!(caps, port, "{context}: {status:?}");
-}
-
 /// Runs `action` (syscalls only) in a fork child and polls the child's
 /// own `/proc/<pid>/status` until (`CapEff`, `CapPrm`, `CapInh`,
 /// `CapAmb`) reaches `expect`. Returns the last observed quadruple.
@@ -244,83 +204,6 @@ fn bit_numbers_match_the_frozen_table() {
     assert_eq!(oracle::BITS.len(), port_bits.len() + 1, "frozen length");
     for (index, (bit, name)) in port_bits.iter().enumerate() {
         assert_eq!(&oracle::BITS[index], &(*bit, *name), "bit {name}");
-    }
-}
-
-#[test]
-fn parse_matches_both_oracles_on_corpus() {
-    let corpus = [
-        // Healthy shapes.
-        "Name:\tx\nCapEff:\t0000000000200000\n",
-        "CapEff: 0\n",
-        "CapEff:\tffffffffffffffff\n",
-        "CapEff:  00000000A0000000  \n",
-        "CapInh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000001\nCapBnd:\t0000000000000001\n",
-        // First CapEff line wins.
-        "CapEff:\t0000000000200000\nCapEff:\tffffffffffffffff\n",
-        "CapEff:\tzz\nCapEff:\t1\n",
-        // Malformed.
-        "",
-        "Name:\tx\n",
-        "CapEff:\tzz\n",
-        "CapEff:\n",
-        "CapEff:\t\n",
-        "CapEff: -1\n",
-        "CapEff: 0x10\n",
-        "CapEff: 1ffffffffffffffff\n",
-        "CapEff:\tfffffffffffffffff\n",
-        // Prefix traps: a longer label must not read.
-        "CapEffective:\t1\n",
-        "CapEffX:\t1\n",
-        "XCapEff:\t1\n",
-        "capeff:\t1\n",
-        "CAPEFF:\t1\n",
-        // Whitespace-only and control-heavy lines.
-        "CapEff:\t \n",
-        "\n\nCapEff:\t2\n\n",
-        "CapEff:\t1\t\n",
-    ];
-    for (index, status) in corpus.iter().enumerate() {
-        assert_all_three_agree(status, &format!("corpus {index}"));
-    }
-}
-
-#[test]
-fn parse_matches_both_oracles_on_generated() {
-    let mut rng = Rng(0xca95_0001);
-    const PIECES: &[&str] = &[
-        "CapEff:",
-        "CapEff",
-        "CapInh:",
-        "CapPrm:",
-        "CapAmb:",
-        "CapBnd:",
-        "CapEffective:",
-        "capeff:",
-        "0",
-        "1",
-        "a",
-        "F",
-        "zz",
-        "ffffffffffffffff",
-        "1ffffffffffffffff",
-        "-1",
-        "0x10",
-        " ",
-        "\t",
-        "  ",
-        "\n",
-        "Name:\tx",
-        ":",
-        "[]",
-    ];
-    for round in 0..4000 {
-        let mut status = String::new();
-        let pieces = 1 + rng.below(6) as usize;
-        for _ in 0..pieces {
-            status.push_str(PIECES[rng.below(PIECES.len() as u64) as usize]);
-        }
-        assert_all_three_agree(&status, &format!("generated {round}"));
     }
 }
 

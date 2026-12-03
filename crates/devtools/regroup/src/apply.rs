@@ -1269,6 +1269,18 @@ fn apply_inverse(
     Ok(report)
 }
 
+/// True when `line` contains `segment` immediately followed by
+/// `name` (byte search, no allocation).
+fn contains_pattern(line: &[u8], segment: &[u8], name: &[u8]) -> bool {
+    if segment.len() + name.len() > line.len() {
+        return false;
+    }
+    line.windows(segment.len() + name.len())
+        .any(|window| {
+            window.starts_with(segment) && window[segment.len()..] == *name
+        })
+}
+
 /// (file, line) set of `update` guard rows.
 pub(crate) fn update_lines(spec: &Spec) -> BTreeSet<(PathBuf, usize)> {
     spec.guard
@@ -1681,6 +1693,17 @@ impl<'a> Session<'a> {
     ) -> Result<(), Record> {
         use crate::edits::classify_line;
         use crate::files::rust_files;
+        // Precomputed `.comp.` segments and member names: this loop
+        // runs over every line of the tree.
+        let segments: Vec<(Vec<u8>, Vec<&[u8]>)> = table
+            .iter()
+            .map(|(comp, names)| {
+                (
+                    format!(".{comp}.").into_bytes(),
+                    names.iter().map(|name| name.as_bytes()).collect(),
+                )
+            })
+            .collect();
         for rel in rust_files(self.tree)
             .map_err(|error| Record::plain("io_error", format!("cannot walk tree: {error}")))?
         {
@@ -1696,16 +1719,21 @@ impl<'a> Session<'a> {
                 let bytes = line.as_bytes();
                 if block {
                     // Opaque lines must not carry a pattern.
-                    for (comp, names) in table {
+                    for (segment, names) in &segments {
                         for name in names {
-                            let needle = format!(".{comp}.{name}");
-                            if line.contains(&needle) {
+                            if contains_pattern(bytes, segment, name) {
                                 return Err(Record::site(
                                     "inverse_opaque",
                                     &rel,
                                     line_no,
                                     1,
-                                    format!("block comment line carries `{needle}`"),
+                                    format!(
+                                        "block comment line carries `.{}.{}`",
+                                        String::from_utf8_lossy(
+                                            &segment[1..segment.len() - 1]
+                                        ),
+                                        String::from_utf8_lossy(name)
+                                    ),
                                 ));
                             }
                         }
@@ -1726,11 +1754,10 @@ impl<'a> Session<'a> {
                     let in_string = spans.iter().any(|(start, end)| i >= *start && i < *end);
                     let eligible = code || (in_update_row && in_string);
                     if eligible && bytes[i] == b'.' {
-                        for (comp, names) in table {
-                            let segment = format!(".{comp}.");
-                            if bytes[i..].starts_with(segment.as_bytes()) {
+                        for (segment, names) in &segments {
+                            if bytes[i..].starts_with(segment) {
                                 for name in names {
-                                    if bytes[i + segment.len()..].starts_with(name.as_bytes())
+                                    if bytes[i + segment.len()..].starts_with(name)
                                         && bytes
                                             .get(i + segment.len() + name.len())
                                             .is_none_or(|byte| !crate::edits::is_ident_char(*byte))
@@ -1756,10 +1783,10 @@ impl<'a> Session<'a> {
                 }
                 if in_update_row && stripped_here == 0 {
                     // The forward update must be visible here.
-                    let still_forward = table.iter().any(|(comp, names)| {
+                    let still_forward = segments.iter().any(|(segment, names)| {
                         names
                             .iter()
-                            .any(|name| line.contains(&format!(".{comp}.{name}")))
+                            .any(|name| contains_pattern(bytes, segment, name))
                     });
                     if still_forward {
                         return Err(Record::site(

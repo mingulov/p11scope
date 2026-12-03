@@ -9,7 +9,10 @@ allocator tuning) and cites only real sites:
 
 1. HYGIENE: no worktree changes outside `crates/shared/scopekit-hostenv/`
    (CALLERS.md line numbers are base-relative; the lane forbids touching
-   product source, so the worktree must match base there).
+   product source, so the worktree must match base there), and the
+   committed whole-tree delta outside the lane is exactly the approved
+   workspace member line plus its lockfile package block (validated by
+   content, not by name).
 2. MARKERS EXIST: every `` `path:line` `` marker in CALLERS.md §§1-11
    resolves (path exists, line in range). Catches wrong paths.
 3. EXACT (strict both ways, stable sort): for every hostenv symbol or
@@ -143,6 +146,29 @@ EXACT_PATTERNS = [
     ("fd-lease", r"\bFdLease\b"),
     ("fd-lease-class", r"\bLeaseClass\b"),
     ("fd-reservation", r"\bReservationOwner\b"),
+    ("fd-reservation-state", r"\bReservationState\b"),
+    ("fd-reserved-pin", r"\bReservedPin\b"),
+    # Lease API calls. Global where the name is unambiguous across the
+    # tree (verified); file-scoped where the bare verb is shared with
+    # other domains (child/custody pins, registry reconciliation), with
+    # the scope set to the audited lease-plumbing files.
+    ("fd-new", r"\bReservationOwner::new\("),
+    ("fd-for-examined", r"\bfor_examined\("),
+    ("fd-examined-call", r"\.examined\("),
+    ("fd-capacity-call", r"\.examined_capacity\("),
+    ("fd-same-owner-call", r"\.same_owner\("),
+    ("fd-pin-call", r"\.pin\(",
+     r"(sweep_attribution|confirm_shards|kernel_identity|retained_member|caller_registry|overlay_witness|identity|inspect_system)\.rs$"),
+    ("fd-transient-call", r"\.transient\(",
+     r"(sweep_attribution|confirm_shards|kernel_identity|retained_member|caller_registry|overlay_witness|identity|inspect_system)\.rs$"),
+    ("fd-batch-call", r"\.batch\(",
+     r"(sweep_attribution|confirm_shards|kernel_identity|retained_member|caller_registry|overlay_witness|identity|inspect_system)\.rs$"),
+    ("fd-immediate-call", r"\.immediate\(",
+     r"(sweep_attribution|confirm_shards|kernel_identity|retained_member|caller_registry|overlay_witness|identity|inspect_system)\.rs$"),
+    ("fd-reconcile-call", r"\.owner\.reconcile\(|custody\.reconcile\("),
+    # Refusal strings callers match or embed (typed at switch-over).
+    ("fd-resource-reason", r"\bFD_RESOURCE_REASON\b"),
+    ("fd-boundary-message", r"quiescent collection boundary"),
     ("fd-io-resources", r"\bIoResources\b"),
     ("fd-proof-pools", r"\bProofPools\b"),
     ("fd-proof-pool", r"\bProofStatPool\b"),
@@ -309,7 +335,11 @@ TEST_PATH = re.compile(r"test|/tests/|^tests/|d4_.*_cells\.rs$|test_subject\.rs$
 # Adapted from the scopekit-procfs lane's scripts/check-callers.py (same
 # repository family): brace tracking with string/comment awareness, depth-0
 # item + test-span detection, multi-line `use` spans, and enclosing-fn
-# index. Verbatim core; hostenv only changes the batteries above.
+# index. Hostenv diverges in three fixed places (each with a control in
+# tests/checker_controls.rs): fn spans end before the next depth-0 item
+# (a #[cfg(test)] helper no longer swallows following top-level items),
+# the test blanket applies the same scope attribution as the production
+# side, and hygiene validates the committed manifest delta by content.
 def tokenize(text):
     i, n, line = 0, len(text), 0
     while i < n:
@@ -437,7 +467,13 @@ class FileModel:
             if self.lines[lno].strip().startswith("//"):
                 continue
             self.fn_spans.append((m.group(1), lno + 1, None))
-        # resolve ends: next fn start with depth <= this fn's depth, else EOF region
+        # resolve ends: next fn start with depth <= this fn's depth, else EOF region.
+        # A span also ends before the next depth-0 item: top-level
+        # structs/enums/impls between functions belong to no function.
+        # Without the cap, a #[cfg(test)] helper's span swallows the
+        # following top-level items and misclassifies their hits as test
+        # (sweep_attribution.rs state_for_test hid `struct FdLease`).
+        depth0_starts = sorted(i for i, _, _, _ in items)
         ordered = sorted(self.fn_spans, key=lambda s: s[1])
         resolved = []
         for idx, (name, start, _) in enumerate(ordered):
@@ -447,6 +483,10 @@ class FileModel:
                 _, other_start, _ = ordered[j]
                 if self.depth_at[other_start - 1] <= start_depth:
                     end = other_start - 1
+                    break
+            for i0 in depth0_starts:
+                if i0 + 1 > start:
+                    end = min(end, i0)
                     break
             resolved.append((name, start, end))
         self.fn_spans = resolved
@@ -491,6 +531,61 @@ class FileModel:
         return f"<top>:{lno}"
 
 
+# The only committed Cargo.toml change the lane allows: the workspace
+# member line gains this crate, nothing else.
+MEMBER_INSERT = ', "crates/shared/scopekit-hostenv"'
+
+# The only committed Cargo.lock additions the lane allows: the new
+# package block (stripped lines). Any removed line fails.
+LOCK_ADDED = {
+    "[[package]]",
+    'name = "scopekit-hostenv"',
+    'version = "0.0.0"',
+    "dependencies = [",
+    '"libc",',
+    '"p11scope",',
+    "]",
+    "",
+}
+
+
+def check_manifest_delta(root, base, touched):
+    """Validate the committed Cargo.toml/Cargo.lock delta content.
+
+    Returns a failure message, or "" when the delta is exactly the
+    approved member line plus its lockfile package block. A product
+    edit hiding in the manifest (a dependency, a patch, a feature)
+    fails loudly; bump MEMBER_INSERT/LOCK_ADDED if the lane's own
+    approved delta legitimately grows.
+    """
+    for path in sorted(touched):
+        diff = subprocess.run(
+            ["git", "diff", "-U0", base, "HEAD", "--", path],
+            cwd=root, capture_output=True, text=True,
+        )
+        if diff.returncode != 0:
+            return f"git diff {base}..HEAD -- {path} failed; cannot prove manifest delta is approved"
+        added = [l[1:] for l in diff.stdout.splitlines()
+                 if l.startswith("+") and not l.startswith("+++")]
+        removed = [l[1:] for l in diff.stdout.splitlines()
+                   if l.startswith("-") and not l.startswith("---")]
+        if path == "Cargo.toml":
+            if len(removed) != 1 or len(added) != 1:
+                return (f"Cargo.toml delta is not the single member line "
+                        f"({len(removed)} removed, {len(added)} added)")
+            if MEMBER_INSERT not in added[0] or added[0].replace(MEMBER_INSERT, "", 1) != removed[0]:
+                return "Cargo.toml delta is not the approved member-line insert"
+        elif path == "Cargo.lock":
+            if removed:
+                return f"Cargo.lock delta removes lines: {removed[:4]}"
+            if 'name = "scopekit-hostenv"' not in added:
+                return "Cargo.lock delta lacks the scopekit-hostenv package block"
+            foreign = sorted({l.strip() for l in added} - LOCK_ADDED)
+            if foreign:
+                return f"Cargo.lock delta has non-lane lines: {foreign[:4]}"
+    return ""
+
+
 def main():
     root = sys.argv[1] if len(sys.argv) > 1 else subprocess.run(
         ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True
@@ -512,20 +607,57 @@ def main():
     print(f"base: {base or 'UNPARSED'}")
     if not base:
         fail("CALLERS.md header does not state Base: `<hex>`")
+    # Fail closed when git is unavailable: a tree without .git (or with
+    # a broken git) must never report OK on an empty status output.
     status = subprocess.run(
         ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True
     )
-    outside = [
-        line for line in status.stdout.splitlines()
-        if line and not line[3:].startswith(LANE_DIR + "/")
-    ]
-    # Cargo.toml/Cargo.lock deltas are the lane's committed member line;
-    # anything else outside the lane breaks base-pinning.
-    outside = [l for l in outside if l[3:] not in ("Cargo.toml", "Cargo.lock")]
-    if outside:
-        fail(f"worktree dirt outside {LANE_DIR}/ breaks base-pinning: {outside[:5]}")
+    if status.returncode != 0:
+        fail(f"git status failed ({status.returncode}); cannot prove a clean worktree")
     else:
-        print("hygiene: worktree matches base outside lane")
+        outside = [
+            line for line in status.stdout.splitlines()
+            if line and not line[3:].startswith(LANE_DIR + "/")
+        ]
+        # No manifest/lock exclusion: the lane's member line is a
+        # committed delta (validated by content below), so any worktree
+        # dirt outside the lane — manifests included — breaks the gate
+        # until committed.
+        if outside:
+            fail(f"worktree dirt outside {LANE_DIR}/ breaks base-pinning: {outside[:5]}")
+        else:
+            print("hygiene: worktree matches base outside lane")
+    # Committed product sources must still match the base: worktree-dirt
+    # alone would miss a committed edit outside the lane (line numbers
+    # are base-relative, and the lane contract is new-files-only).
+    # Whole tree: the only allowed committed delta outside the lane is
+    # the workspace member line plus its lockfile package block.
+    if base:
+        diff = subprocess.run(
+            ["git", "diff", "--name-status", base, "HEAD"],
+            cwd=root, capture_output=True, text=True,
+        )
+        if diff.returncode != 0:
+            fail(f"git diff {base}..HEAD failed; cannot prove committed sources match base")
+        else:
+            touched = []
+            for line in diff.stdout.splitlines():
+                parts = line.split("\t")
+                # name-status rows: <status> <path> [<path> for renames].
+                touched.extend(
+                    path for path in parts[1:] if path
+                    and not path.startswith(LANE_DIR + "/")
+                )
+            manifest = {"Cargo.toml", "Cargo.lock"}
+            other = sorted(set(touched) - manifest)
+            if other:
+                fail(f"committed product sources differ from base: {other[:8]}")
+            else:
+                bad_manifest = check_manifest_delta(root, base, set(touched) & manifest)
+                if bad_manifest:
+                    fail(bad_manifest)
+                else:
+                    print("hygiene: committed sources match base outside lane")
 
     # --- 1. parse CALLERS.md markers --------------------------------------
     markers = []  # (path, line|None, disposition, rowno)
@@ -730,7 +862,12 @@ def main():
     test_files: dict[str, int] = {}
     inline_spans = 0
     all_hits = run_grep(EXACT_PATTERNS) + run_grep(COVER_PATTERNS)
-    for path, lno, _text in all_hits:
+    for path, lno, text in all_hits:
+        # Same attribution as the production side: a raw ERE hit no
+        # in-scope pattern claims (e.g. a non-lease `.pin(` outside the
+        # lease-file scope) is not a battery hit at all.
+        if not attribute(EXACT_PATTERNS + COVER_PATTERNS, path, text):
+            continue
         if not model(path).is_test_line(lno):
             continue
         test_files[path] = test_files.get(path, 0) + 1

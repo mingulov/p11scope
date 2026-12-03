@@ -381,6 +381,22 @@ class StaticValidationTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stderr)
         self.assertIn("driver must be an object with exactly name and sha256", result.stderr)
 
+    def test_host_matrix_bad_driver_name_is_refused(self):
+        driver = dict(self.CELL2_DRIVER)
+        driver["name"] = "../evil"
+        f = self.host_matrix_fixture([self.host_matrix_row(driver=driver)])
+        result = f.run_checker()
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("driver name must be a clean external driver name", result.stderr)
+
+    def test_host_matrix_nonhex_driver_sha_is_refused(self):
+        driver = dict(self.CELL2_DRIVER)
+        driver["sha256"] = "not-a-digest"
+        f = self.host_matrix_fixture([self.host_matrix_row(driver=driver)])
+        result = f.run_checker()
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("driver sha256 must be a 64-hex digest of the driver bytes", result.stderr)
+
     def test_repo_row_driver_is_refused(self):
         self.assert_bad_row(row(driver=dict(self.CELL2_DRIVER)),
                             "only host-matrix rows may carry driver")
@@ -1896,6 +1912,42 @@ class ProductionHostMatrixLedgerTests(unittest.TestCase):
         self.assertIn("7 rows", result.stdout)
 
 
+def check_ledger_row_identity(row):
+    """Raise unless the row carries exactly its kind identity.
+
+    Host-matrix rows carry an external driver and no path; repo rows
+    carry a repo path and no driver. Anything else is malformed, never
+    a shape a consumer may silently skip.
+    """
+    if row.get("runner") == "host-matrix":
+        if "path" in row:
+            raise AssertionError(f"host-matrix row carries path: {row.get('test')}")
+        if "driver" not in row:
+            raise AssertionError(f"host-matrix row lacks driver: {row.get('test')}")
+        return
+    if "driver" in row:
+        raise AssertionError(f"non-host-matrix row carries driver: {row.get('test')}")
+    if "path" not in row:
+        raise AssertionError(f"repo row lacks path: {row.get('test')}")
+    candidate = ROOT / row["path"]
+    if not candidate.is_file():
+        raise AssertionError(f"{row['path']} does not exist in the repo")
+    try:
+        candidate.resolve().relative_to(ROOT.resolve())
+    except ValueError:
+        raise AssertionError(f"{row['path']} escapes the repository root")
+
+
+#: The ledger surface whose evidence strings must never name an absolute
+#: workspace path: row evidence uses bare report file names (FF-NOMOD
+#: precedent), so the public list stays clean on every checkout.
+LEDGER_SURFACE_FILES = (
+    "tests/known-failing.json",
+    "tests/fixtures/known-failing/gate12-rehearsal.json",
+    "docs/testing/known-failing.md",
+)
+
+
 class LiveLedgerHygieneTests(unittest.TestCase):
     """Ledger-wide identity hygiene, independent of the checker binary.
 
@@ -1909,23 +1961,39 @@ class LiveLedgerHygieneTests(unittest.TestCase):
     def test_no_row_references_a_path_outside_the_repo(self):
         ledger = json.loads((ROOT / "tests/known-failing.json").read_text())
         self.assertTrue(ledger["rows"], "the live ledger must not be empty")
-        root = ROOT.resolve()
         for row in ledger["rows"]:
             with self.subTest(row.get("test")):
-                if row.get("runner") == "host-matrix":
-                    self.assertNotIn("path", row)
-                    self.assertIn("driver", row)
-                elif "driver" in row:
-                    self.fail(f"non-host-matrix row carries driver: {row.get('test')}")
-                else:
-                    candidate = ROOT / row["path"]
-                    self.assertTrue(
-                        candidate.is_file(),
-                        f"{row['path']} does not exist in the repo")
-                    try:
-                        candidate.resolve().relative_to(root)
-                    except ValueError:
-                        self.fail(f"{row['path']} escapes the repository root")
+                check_ledger_row_identity(row)
+
+    def test_row_identity_helper_refuses_malformed_shapes(self):
+        driver = {"name": "basic-matrix/cell2", "sha256": "s" * 64}
+        bad = [
+            {"runner": "host-matrix", "driver": driver,
+             "path": "tests/python/test_sample.py", "test": "cell2"},
+            {"runner": "host-matrix", "test": "cell2"},
+            {"runner": "python-suite", "path": "tests/python/test_sample.py",
+             "driver": driver, "test": "Sample.test_x"},
+            {"runner": "python-suite", "test": "Sample.test_x"},
+            {"runner": "python-suite",
+             "path": "tests/python/test_no_such_file.py",
+             "test": "Sample.test_x"},
+        ]
+        for shape in bad:
+            with self.subTest(shape):
+                with self.assertRaises(AssertionError):
+                    check_ledger_row_identity(shape)
+        check_ledger_row_identity(
+            {"runner": "python-suite",
+             "path": "tests/python/test_known_failing.py",
+             "test": "Sample.test_x"})
+
+    def test_ledger_surface_has_no_absolute_workspace_paths(self):
+        for relative in LEDGER_SURFACE_FILES:
+            with self.subTest(relative):
+                text = (ROOT / relative).read_text(encoding="utf-8")
+                self.assertNotIn("/home/", text,
+                                 f"{relative} must use bare report names, "
+                                 "never absolute workspace paths")
 
 
 
@@ -5836,302 +5904,914 @@ class ShapeGuardMutationTests(unittest.TestCase):
                 self.assertNotIn(needle, mutated.stderr, name)
 
 
+#: Source mutations over scripts/check-known-failing.py. Each entry maps
+#: a mutant name to an (old, new) source replacement; the sweep kills a
+#: mutant when its malicious input flips the checker verdict. The row-
+#: identity site table below references these names, and the closure
+#: test fails when a referenced name is missing here.
+CHECKER_MUTATIONS = {
+    "complete-record": ('if data.get("complete") is not True:', 'if False:'),
+    "complete-nonbool": ('if data.get("complete") is not True:', 'if False:'),
+    "empty-selection": ('if not isinstance(raw_selection, list) or not raw_selection:', 'if not isinstance(raw_selection, list):'),
+    "missing-result": ('if missing_results:\n        problems.append', 'if False:\n        problems.append'),
+    "outside-selection": ('if missing_selection:\n        problems.append', 'if False:\n        problems.append'),
+    "exact-types": ('if type(left) is not type(right):', 'if False:'),
+    "stale-row": ('if result["state"] == "passed" and row["mode"] == "always":', 'if False:'),
+    "unlisted-failure": ('if key in listed_keys or result["state"] == "passed" or result["state"] in NEUTRAL_STATES:', 'if True:'),
+    "typed-string": ('return isinstance(value, str) and TYPED_STRING_RE.fullmatch(value) is not None', 'return isinstance(value, str)'),
+    "required-provenance": ('if not isinstance(raw["reason"], str) or not raw["reason"].strip() or any(\n            ord(character) < 32 or ord(character) == 127 for character in raw["reason"]):', 'if False:'),
+    "result-pass-null": ('if raw["signature"] is not None:', 'if False:'),
+    "workflow-runner": ('if invocation["runner"] is None or not valid_runner(invocation["runner"]):', 'if False:'),
+    "duplicate-result": ('            if key in results:\n                problems.append', '            if False:\n                problems.append'),
+    "signature-branch-required": ('if isinstance(raw["signature"], dict) and "branch" not in raw["signature"]:', 'if False:'),
+    "host-limited-refused": ("if limited and raw.get(\"runner\") != \"host-matrix\":\n            problems.append", "if False:\n            problems.append"),
+    "release-needs-registry": ('if (root / "docs/releases/v0.7.2.md").is_file() and not registry_present:', 'if False:'),
+    "cell-equality-runner": ('if isinstance(raw["runner"], str) and (raw["runner"].startswith("cell:") or raw["runner"] == "host-matrix") and raw["cell"] != raw["test"]:', 'if False:'),
+    "cell-equality-signature": ('if isinstance(raw["signature"], dict) and "cell" in raw["signature"] and raw["signature"]["cell"] != raw["cell"]:', 'if False:'),
+    "privileged-lib-refused": ('if raw["runner"] == "privileged-lib":', 'if False:'),
+    "runner-vocabulary": ('if not valid_runner(raw["runner"]):', 'if False:'),
+    "results-discovery-skip": ('discover_executables=args.results is None', 'discover_executables=True'),
+    "generic-branch-refused": ('if isinstance(raw.get("signature"), dict) and type(raw["signature"].get("branch")) is str \\\n            and raw["signature"].get("branch") in GENERIC_SIGNATURE_BRANCHES:', 'if False:'),
+    "target-release-expiry": ('if release_is_final(root, row["target"]):', 'if False:'),
+    "draft-marker-recognized": ('return all(line.strip() != RELEASE_DRAFT_MARKER',
+                                 'return any(line.strip() != RELEASE_DRAFT_MARKER'),
+    "strict-registration-required": ('PYTHON_SUITE_RUNNERS = {"python-suite", "python-suite-strict-browser"}',
+                                     'PYTHON_SUITE_RUNNERS = {"python-suite"}'),
+    "suite-runner-github-judge": ('if raw.get("runner") in PYTHON_SUITE_RUNNERS and "github" not in raw["hosts"]:',
+                                  'if False:'),
+    "bogus-host-refused": ('if not isinstance(host, str) or host not in HOSTS:', 'if False:'),
+    "cell-judge-runner": ('if invocation.get("runner") != row["runner"]:', 'if False:'),
+    "unparsable-checker-mention": ('if ("check-cell-results.py" in executable_script\n                            or "run-cell-script.sh" in executable_script):', 'if False:'),
+    "list-null-refused": ('data, problems = strict_json(text, str(path))\n    if data is PARSE_FAILED:\n        return [], problems',
+                          'data, problems = strict_json(text, str(path))\n    if data is None:\n        return [], problems'),
+    "registry-null-refused": ('data, problems = strict_json(section[start:end].strip(), "known-issue registry")\n    if data is PARSE_FAILED:',
+                              'data, problems = strict_json(section[start:end].strip(), "known-issue registry")\n    if data is None:'),
+    "ignored-null-refused": ('data, problems = strict_json(text, str(path))\n    if data is PARSE_FAILED:\n        return problems',
+                             'data, problems = strict_json(text, str(path))\n    if data is None:\n        return problems'),
+    "signature-branch-string": ('if isinstance(raw.get("signature"), dict) and "branch" in raw["signature"] \\\n            and type(raw["signature"].get("branch")) is not str:', 'if False:'),
+    "host-matrix-pinned-cell": ('        if raw.get("test") not in HOST_MATRIX_CELLS:',
+                                  '        if False:'),
+    "host-matrix-pinned-driver": ('        elif raw.get("test") in HOST_MATRIX_CELLS and isinstance(raw.get("driver"), dict) \\\n                and raw["driver"].get("name") != HOST_MATRIX_CELLS[raw["test"]]:',
+                                  '        elif False:'),
+    "host-matrix-pinned-sha": ('        elif raw.get("test") in HOST_MATRIX_CELLS and isinstance(raw.get("driver"), dict) \\\n                and raw["driver"].get("name") == HOST_MATRIX_CELLS[raw["test"]] \\\n                and raw["driver"].get("sha256") != HOST_MATRIX_DRIVERS[HOST_MATRIX_CELLS[raw["test"]]]:',
+                               '        elif False:'),
+    "host-matrix-hosts-subset": ('        elif any(host not in HOST_MATRIX_HOSTS for host in hosts if isinstance(host, str)):',
+                                 '        elif False:'),
+    "host-matrix-unknown-last-green": ('    if raw.get("runner") == "host-matrix" and raw.get("last_green_sha") == "unknown":',
+                                       '    if True:'),
+    "identity-kind-host-requires-driver": ('identity = "driver" if host_matrix else "path"',
+                                           'identity = "path"'),
+    "identity-message-guards-triple": ('    unknown = sorted(keys - allowed)\n'
+                                       '    if unknown:\n'
+                                       '        problems.append(f"{label}: unknown fields: {\', \'.join(unknown)}")\n'
+                                       '    if host_matrix:\n'
+                                       '        if "path" in raw:\n'
+                                       '            problems.append(f"{label}: host-matrix rows must not carry path: the driver is external")\n'
+                                       '        problems.extend(driver_problems(raw["driver"], label))\n'
+                                       '    else:\n'
+                                       '        if "driver" in raw:\n'
+                                       '            problems.append(f"{label}: only host-matrix rows may carry driver: repo rows are identified by path")',
+                                       '    unknown = []\n'
+                                       '    if unknown:\n'
+                                       '        problems.append(f"{label}: unknown fields: {\', \'.join(unknown)}")\n'
+                                       '    if host_matrix:\n'
+                                       '        if False:\n'
+                                       '            problems.append(f"{label}: host-matrix rows must not carry path: the driver is external")\n'
+                                       '        problems.extend(driver_problems(raw["driver"], label))\n'
+                                       '    else:\n'
+                                       '        if False:\n'
+                                       '            problems.append(f"{label}: only host-matrix rows may carry driver: repo rows are identified by path")'),
+    "driver-structure-refused": ('if not isinstance(value, dict) or set(value) != {"name", "sha256"}:',
+                                 'if False:'),
+    "row-location-kind-switch": ('    if row.get("runner") == "host-matrix":\n'
+                                 '        return (row.get("driver") or {}).get("name")',
+                                 '    if False:\n'
+                                 '        return (row.get("driver") or {}).get("name")'),
+    "static-host-skip": ('        if row["runner"] == "host-matrix":\n'
+                         '            # External driver identity, not a repo path: the pinned',
+                         '        if False:\n'
+                         '            # External driver identity, not a repo path: the pinned'),
+    "ignored-probe-get-guard": ('        if any((row.get("path") or "").endswith(".rs") for row in rows):',
+                                '        if any(row["path"].endswith(".rs") for row in rows):'),
+    "ignored-wanted-get-guard": ('    wanted = {(row["path"], row["test"]) for row in rows\n'
+                                 '              if (row.get("path") or "").endswith(".rs")}',
+                                 '    wanted = {(row["path"], row["test"]) for row in rows\n'
+                                 '              if row["path"].endswith(".rs")}'),
+    "result-selection-kind-switch": ('        if host_matrix:\n'
+                                     '            if not isinstance(raw, dict) or set(raw) != HOST_MATRIX_SELECTION_FIELDS:',
+                                     '        if False:\n'
+                                     '            if not isinstance(raw, dict) or set(raw) != HOST_MATRIX_SELECTION_FIELDS:'),
+    "result-results-kind-switch": ('        if host_matrix:\n'
+                                   '            if not isinstance(raw, dict) or set(raw) != HOST_MATRIX_RESULT_FIELDS:',
+                                   '        if False:\n'
+                                   '            if not isinstance(raw, dict) or set(raw) != HOST_MATRIX_RESULT_FIELDS:'),
+    "result-wrong-sha-refused": ('        elif value.get("sha256") != HOST_MATRIX_DRIVERS[value["name"]]:',
+                                 '        elif False:'),
+    "result-identity-kind-switch": ('    if host_matrix:\n        driver = entry.get("driver")',
+                                    '    if False:\n        driver = entry.get("driver")'),
+}
+
+
+CHECKER_GREEN_TO_RED = {
+    "results-discovery-skip", "draft-marker-recognized",
+    "identity-kind-host-requires-driver", "row-location-kind-switch",
+    "static-host-skip", "ignored-probe-get-guard",
+    "ignored-wanted-get-guard", "result-selection-kind-switch",
+    "result-results-kind-switch", "result-identity-kind-switch",
+}
+
+#: Verdict-equivalent identity mutants: (old, new, catcher needle). Each
+#: single message guard is redundant at the verdict level by design
+#: (defense in depth): disabling it must leave the malicious input red,
+#: refused by the named catching guard (or the typed-refusal gate for
+#: the KeyError shape), never green and never a traceback. The triple
+#: mutant above proves the host/repo message guards plus the
+#: unknown-fields check are jointly load-bearing.
+CHECKER_EQUIVALENT_MUTANTS = {
+    "equiv-host-path-message": ('        if "path" in raw:\n            problems.append',
+                                '        if False:\n            problems.append',
+                                "unknown fields"),
+    "equiv-repo-driver-message": ('        if "driver" in raw:\n            problems.append',
+                                  '        if False:\n            problems.append',
+                                  "unknown fields"),
+    "equiv-unknown-fields": ('    unknown = sorted(keys - allowed)',
+                              '    unknown = []',
+                              "must not carry path"),
+    "equiv-driver-name-format": ('    if not valid_relative_path(value["name"]):',
+                                 '    if False:',
+                                 "must name its pinned driver"),
+    "equiv-driver-sha-format": ('    if not isinstance(value["sha256"], str) or not SHA256_RE.fullmatch(value["sha256"]):',
+                                '    if False:',
+                                "must match the pinned rehearsal bytes"),
+    "equiv-result-unknown-driver": ('        if value["name"] not in HOST_MATRIX_DRIVERS:',
+                                    '        if False:',
+                                    "internal refusal"),
+}
+
+
+def mutant_pass_item(name="Sample.test_control"):
+    return {"path": "tests/python/test_sample.py", "test": name,
+            "state": "passed", "signature": None}
+
+
+MUTANT_CELL2_DRIVER = {
+    "name": "basic-matrix/cell2",
+    "sha256": "abd3fb5238442ffbf52fb7354b51facc733c66ffa7dd3dec5230af90a7cde04c",
+}
+MUTANT_CELL2_SIGNATURE = {"cell": "cell2", "branch": "MISMATCH", "spy_total": 4}
+
+
+def mutant_host_row(**changes):
+    """A valid host-matrix ledger row for mutation cases (cell2)."""
+    base = row(test="cell2", cell="cell2", runner="host-matrix",
+               driver=dict(MUTANT_CELL2_DRIVER),
+               signature=dict(MUTANT_CELL2_SIGNATURE),
+               hosts=["fedora"], last_green_sha="unknown")
+    del base["path"]
+    base.update(changes)
+    return base
+
+
+def mutant_host_doc(driver=None, signature=None):
+    """A host-matrix result document matching `mutant_host_row`."""
+    return result_doc([{
+        "driver": dict(driver or MUTANT_CELL2_DRIVER),
+        "test": "cell2",
+        "signature": dict(signature or MUTANT_CELL2_SIGNATURE),
+    }], runner="host-matrix", host="fedora")
+
+
+def checker_mutant_case(name, case):
+    """Build input that violates exactly the invariant named by the mutant."""
+    f = fixture(case)
+    if name == "complete-record":
+        doc = result_doc([mutant_pass_item()])
+        doc["complete"] = False
+        return f, doc
+    if name == "complete-nonbool":
+        doc = result_doc([mutant_pass_item()])
+        doc["complete"] = 1
+        return f, doc
+    if name == "empty-selection":
+        return f, result_doc([], selection=[])
+    if name == "missing-result":
+        doc = result_doc([mutant_pass_item()])
+        doc["results"] = []
+        return f, doc
+    if name == "outside-selection":
+        doc = result_doc([mutant_pass_item()])
+        doc["results"].append({**mutant_pass_item("Other.test"), "invocation": []})
+        return f, doc
+    if name == "exact-types":
+        f.registry()
+        f.python_suite()
+        f.rows([row(signature={"cell": "X", "branch": "B", "count": 1})])
+        return f, result_doc([{"path": "tests/python/test_sample.py", "test": "Sample.test_x",
+                            "signature": {"cell": "X", "branch": "B", "count": True}}])
+    if name == "stale-row":
+        f.registry()
+        f.python_suite()
+        f.rows([row()])
+        return f, result_doc([{"path": "tests/python/test_sample.py", "test": "Sample.test_x",
+                            "state": "passed", "signature": None}])
+    if name == "unlisted-failure":
+        return f, result_doc([{"path": "tests/python/test_sample.py", "test": "Sample.test_control"}])
+    if name in ("typed-string", "required-provenance"):
+        f.registry()
+        f.python_suite()
+        bad = row(signature={"cell": "X", "branch": "raw log prose"}) if name == "typed-string" else row()
+        if name == "required-provenance":
+            bad["reason"] = "bad\nlog text"
+        f.rows([bad])
+        return f, None
+    if name == "signature-branch-required":
+        f.registry()
+        f.python_suite()
+        generic = row(signature={"cell": "X", "oracle": "unittest"})
+        f.rows([generic])
+        return f, None
+    if name == "result-pass-null":
+        item = mutant_pass_item()
+        item["signature"] = {"branch": "B"}
+        return f, result_doc([item])
+    if name == "workflow-runner":
+        (f.root / ".github/workflows/main.yml").write_text(
+            "jobs:\n  test:\n    steps:\n      - run: |\n"
+            "          python3 -I scripts/ci/check-cell-results.py \"$out/results.jsonl\" --require x \\\n"
+            "            --known-failing-results \"$out/kf.json\" \\\n"
+            "            --known-failing-host github\n", encoding="utf-8")
+        return f, None
+    if name == "duplicate-result":
+        doc = result_doc([mutant_pass_item()])
+        doc["results"].append({**mutant_pass_item(), "invocation": []})
+        return f, doc
+    if name == "host-limited-refused":
+        f.registry()
+        f.python_suite()
+        f.rows([row(hosts=["github", "fedora-sm1"])])
+        return f, None
+    if name == "release-needs-registry":
+        f.release_doc()
+        return f, None
+    if name == "cell-equality-runner":
+        f.registry()
+        f.shell_cell()
+        f.rows([row(path="scripts/ci/cells.sh", test="mt-exact",
+                    runner="cell:scripts/ci/cells.sh")])
+        return f, None
+    if name == "cell-equality-signature":
+        f.registry()
+        f.python_suite()
+        f.rows([row(signature={"cell": "OTHER", "branch": "B"})])
+        return f, None
+    if name == "privileged-lib-refused":
+        f.registry()
+        f.python_suite()
+        (f.root / "scripts/run-privileged-lib-tests.sh").write_text(
+            "EXPECTED_FAILURE_TESTS=(\n"
+            "discovery::engine::tests::exit_loader_balanced_benign_transaction_needs_no_terminal_truncation\n"
+            "inventory::privileged_tests::privileged_identity_kernel_sweep_cell_lp64\n"
+            "inventory::privileged_tests::privileged_identity_kernel_multipass_reuse_lp64\n"
+            ")\n"
+            "KNOWN_FAILING_TYPED_TESTS=(\nSample.test_x\n)\n", encoding="utf-8")
+        f.rows([row(runner="privileged-lib")])
+        return f, None
+    if name == "runner-vocabulary":
+        f.registry()
+        f.python_suite()
+        f.rows([row(runner="bogus-runner")])
+        return f, None
+    if name == "results-discovery-skip":
+        f.registry()
+        f.python_suite()
+        f.rows([row(test="Sample.test_missing")])
+        return f, result_doc([{"path": "tests/python/test_sample.py", "test": "Sample.test_missing"}])
+    if name == "generic-branch-refused":
+        f.registry()
+        f.python_suite()
+        f.rows([row(signature={"branch": "failed", "exception": "AssertionError",
+                                "oracle": "unittest"})])
+        return f, None
+    if name == "target-release-expiry":
+        f.registry()
+        f.python_suite()
+        f.rows([row(target="0.7.3")])
+        target_doc = f.root / "docs/releases/v0.7.3.md"
+        target_doc.parent.mkdir(parents=True, exist_ok=True)
+        target_doc.write_text("# p11scope v0.7.3\n", encoding="utf-8")
+        return f, None
+    if name == "strict-registration-required":
+        f.registry()
+        f.python_suite()
+        other = f.root / "tests/python/test_other.py"
+        other.write_text(
+            "import unittest\n"
+            "class Other(unittest.TestCase):\n"
+            "    def test_y(self): pass\n"
+            "if __name__ == '__main__': unittest.main()\n", encoding="utf-8")
+        f.rows([row(runner="python-suite-strict-browser",
+                    path="tests/python/test_other.py", test="Other.test_y")])
+        return f, None
+    if name == "suite-runner-github-judge":
+        f.registry()
+        f.python_suite()
+        f.rows([row(runner="python-suite-strict-browser", hosts=["vng"])])
+        return f, None
+    if name == "draft-marker-recognized":
+        f.registry()
+        f.python_suite()
+        f.rows([row(target="0.8.0")])
+        target_doc = f.root / "docs/releases/v0.8.0.md"
+        target_doc.parent.mkdir(parents=True, exist_ok=True)
+        target_doc.write_text(
+            "# p11scope v0.8.0 (draft notes)\n\nStatus: draft (not released)\n\n## [Unreleased]\n",
+            encoding="utf-8")
+        return f, None
+    if name == "bogus-host-refused":
+        f.registry()
+        f.shell_cell(declarations=False)
+        (f.root / ".github/workflows/main.yml").write_text(
+            "jobs:\n  test:\n    steps:\n      - run: |\n"
+            "          python3 -I scripts/ci/check-cell-results.py \"$out/results.jsonl\" "
+            "--require mt-exact"
+            " --known-failing-results \"$out/kf.json\""
+            " --known-failing-runner cell:scripts/ci/cells.sh"
+            " --known-failing-host bogus-host\n",
+            encoding="utf-8")
+        f.rows([row(path="scripts/ci/cells.sh", test="mt-exact", cell="mt-exact",
+                    runner="cell:scripts/ci/cells.sh",
+                    signature={"cell": "mt-exact", "branch": "B"})])
+        return f, None
+    if name == "cell-judge-runner":
+        f.registry()
+        f.shell_cell(declarations=False)
+        (f.root / ".github/workflows/main.yml").write_text(
+            "jobs:\n  test:\n    steps:\n      - run: |\n"
+            "          python3 -I scripts/ci/check-cell-results.py \"$out/results.jsonl\" "
+            "--require mt-exact"
+            " --known-failing-results \"$out/kf.json\""
+            " --known-failing-runner cell:scripts/ci/cells.sh"
+            " --known-failing-host github\n",
+            encoding="utf-8")
+        other = f.root / "scripts/ci/other.sh"
+        other.write_text(
+            "#!/bin/sh\nif [ \"$1\" = --list-cells ]; then echo mt-exact; exit 0; fi\nexit 0\n",
+            encoding="utf-8")
+        other.chmod(0o755)
+        f.rows([row(path="scripts/ci/other.sh", test="mt-exact", cell="mt-exact",
+                    runner="cell:scripts/ci/other.sh",
+                    signature={"cell": "mt-exact", "branch": "B"})])
+        return f, None
+    if name == "unparsable-checker-mention":
+        (f.root / ".github/workflows/main.yml").write_text(
+            "jobs:\n  test:\n    steps:\n      - run: |\n"
+            "          python3 -I scripts/ci/check-cell-results.py \"$out/results.jsonl --require x\n",
+            encoding="utf-8")
+        return f, None
+    if name == "list-null-refused":
+        (f.root / "tests/known-failing.json").write_text("null\n", encoding="utf-8")
+        return f, None
+    if name == "registry-null-refused":
+        (f.root / "docs/known-limitations.md").write_text(
+            "# Known limitations\n\n## Known limitations in 0.7.2\n\n"
+            "<!-- p11scope-known-issues-v1\nnull\n-->\n",
+            encoding="utf-8")
+        return f, None
+    if name == "ignored-null-refused":
+        (f.root / "tests/ignored-tests.json").write_text("null\n", encoding="utf-8")
+        return f, None
+    if name == "signature-branch-string":
+        f.registry()
+        f.python_suite()
+        f.rows([row(signature={"cell": "X", "branch": []})])
+        return f, None
+    if name in ("host-matrix-pinned-cell", "host-matrix-pinned-driver",
+                "host-matrix-pinned-sha", "host-matrix-hosts-subset"):
+        f.registry()
+        base = row(test="cell2",
+                   cell="cell2", runner="host-matrix",
+                   driver={"name": "basic-matrix/cell2",
+                           "sha256": "abd3fb5238442ffbf52fb7354b51facc733c66ffa7dd3dec5230af90a7cde04c"},
+                   signature={"cell": "cell2", "branch": "MISMATCH",
+                              "spy_total": 4},
+                   hosts=["fedora"], last_green_sha="unknown")
+        del base["path"]
+        if name == "host-matrix-pinned-cell":
+            base["test"] = base["cell"] = "cell2-TYPO"
+            base["signature"] = {"cell": "cell2-TYPO",
+                                 "branch": "MISMATCH"}
+        elif name == "host-matrix-pinned-driver":
+            base["driver"] = {
+                "name": "basic-matrix/cell1",
+                "sha256": "611a01b703b5e7a35d474d08b611f22f45756983dcc50b618cfc2f238954539c"}
+        elif name == "host-matrix-pinned-sha":
+            base["driver"]["sha256"] = \
+                "611a01b703b5e7a35d474d08b611f22f45756983dcc50b618cfc2f238954539c"
+        elif name == "host-matrix-hosts-subset":
+            base["hosts"] = ["github"]
+        f.rows([base])
+        return f, None
+    if name == "host-matrix-unknown-last-green":
+        f.registry()
+        f.python_suite()
+        f.rows([row(last_green_sha="bogus")])
+        return f, None
+    if name in ("identity-kind-host-requires-driver", "static-host-skip",
+                "ignored-wanted-get-guard"):
+        f.registry()
+        f.rows([mutant_host_row()])
+        return f, None
+    if name == "ignored-probe-get-guard":
+        f.registry()
+        f.rows([mutant_host_row()])
+        (f.root / "tests/ignored-tests.json").unlink()
+        return f, None
+    if name == "identity-message-guards-triple":
+        f.registry()
+        f.python_suite()
+        host_bad = mutant_host_row(path="docs/qualification/release-matrix.md")
+        repo_bad = row(driver=dict(MUTANT_CELL2_DRIVER))
+        f.rows([host_bad, repo_bad])
+        return f, None
+    if name == "driver-structure-refused":
+        f.registry()
+        driver = dict(MUTANT_CELL2_DRIVER)
+        driver["extra"] = 1
+        f.rows([mutant_host_row(driver=driver)])
+        return f, None
+    if name in ("row-location-kind-switch", "result-selection-kind-switch",
+                "result-results-kind-switch", "result-identity-kind-switch"):
+        f.registry()
+        f.rows([mutant_host_row()])
+        return f, mutant_host_doc()
+    if name == "result-wrong-sha-refused":
+        f.registry()
+        f.rows([mutant_host_row()])
+        driver = dict(MUTANT_CELL2_DRIVER)
+        driver["sha256"] = "0" * 64
+        return f, mutant_host_doc(driver=driver)
+    if name in ("equiv-host-path-message", "equiv-unknown-fields"):
+        f.registry()
+        f.rows([mutant_host_row(path="docs/qualification/release-matrix.md")])
+        return f, None
+    if name == "equiv-repo-driver-message":
+        f.registry()
+        f.python_suite()
+        f.rows([row(driver=dict(MUTANT_CELL2_DRIVER))])
+        return f, None
+    if name == "equiv-driver-name-format":
+        f.registry()
+        driver = dict(MUTANT_CELL2_DRIVER)
+        driver["name"] = "../evil"
+        f.rows([mutant_host_row(driver=driver)])
+        return f, None
+    if name == "equiv-driver-sha-format":
+        f.registry()
+        driver = dict(MUTANT_CELL2_DRIVER)
+        driver["sha256"] = "not-a-digest"
+        f.rows([mutant_host_row(driver=driver)])
+        return f, None
+    if name == "equiv-result-unknown-driver":
+        f.registry()
+        f.rows([mutant_host_row()])
+        driver = dict(MUTANT_CELL2_DRIVER)
+        driver["name"] = "basic-matrix/cell9"
+        return f, mutant_host_doc(driver=driver)
+    raise AssertionError(name)
+
+
+class ResultIdentityHelperTests(unittest.TestCase):
+    def test_result_identity_rejects_mixed_and_missing_identity(self):
+        driver = {"name": "basic-matrix/cell2", "sha256": "s" * 64}
+        with self.assertRaises(AssertionError):
+            result_identity({"path": "x", "driver": driver})
+        with self.assertRaises(AssertionError):
+            result_identity({"test": "y"})
+        self.assertEqual(result_identity({"driver": driver}), {"driver": driver})
+        self.assertEqual(result_identity({"path": "x"}), {"path": "x"})
+
+
+class CellEmitterGateTests(unittest.TestCase):
+    def test_cell_emitter_refuses_host_matrix_runner(self):
+        module = load_script(ROOT / "scripts/ci/check-cell-results.py",
+                             "check_cell_results_identity_gate")
+        with tempfile.TemporaryDirectory() as temporary:
+            refusal = module.emit_known_failing_results(
+                [], Path(temporary) / "out.json",
+                "host-matrix", "github", ["cell2"])
+        self.assertEqual(refusal,
+                         "known-failing runner for cell results must be cell:<script>")
+
+
+#: Every tracked file that names tests/known-failing.json, with the site
+#: ids that classify its use. The closure test re-derives this set with
+#: a repo grep and fails on any drift: a new reader must be tabled with
+#: its guard and killing test before it can land.
+LEDGER_READER_FILES = {
+    "docs/testing/known-failing.md": ("doc-contract",),
+    "scripts/check-known-failing.py": ("ck-identity", "ck-host-path",
+                                       "ck-unknown-fields", "ck-repo-driver",
+                                       "ck-driver-structure", "ck-driver-name",
+                                       "ck-driver-sha", "ck-pinned-cell",
+                                       "ck-pinned-driver", "ck-pinned-sha",
+                                       "ck-row-location", "ck-static-skip",
+                                       "ck-ignored-probe", "ck-ignored-wanted",
+                                       "ck-result-selection", "ck-result-results",
+                                       "ck-result-unknown-driver",
+                                       "ck-result-wrong-sha",
+                                       "ck-result-identity-key",
+                                       "ck-downstream-path-readers",
+                                       "ck-key-algebra"),
+    "scripts/run-privileged-lib-tests.sh": ("run-privileged",),
+    "tests/python/test_browser_cells.py": ("browser-signature",),
+    "tests/python/test_known_failing.py": ("kf-result-identity", "kf-hygiene",
+                                           "kf-live-driver-assertions",
+                                           "kf-live-browser-row"),
+    "tests/python/test_privileged_tests_workflow.py": ("mirror-kind-host",
+                                                       "mirror-kind-repo",
+                                                       "mirror-runner-switch",
+                                                       "mirror-staging",
+                                                       "mirror-path-filter"),
+}
+
+#: Row-identity consumer sites: every code point that branches on the
+#: path/driver identity kind (or deliberately does not). Kinds:
+#: kind-switch (must fail closed; killed by a verdict-flip mutant),
+#: message-guard (defense-in-depth message; verdict-equivalent by a
+#: named catcher), producer-guard/test-switch (non-checker gates with
+#: unit killing tests), consumer/assertion (identity-aware but
+#: branchless), agnostic/scaffolding/delegation/doc (no identity
+#: branch; the reason says why none is needed). The closure test pins
+#: each guard string, each referenced mutant name and each killing
+#: test, and the reverse check fails when an identity mutant has no
+#: site. Workflows name no ledger file (pinned by the repo grep).
+ROW_IDENTITY_SITES = (
+    {"id": "ck-identity", "file": "scripts/check-known-failing.py",
+     "symbol": "validate_row", "kind": "kind-switch",
+     "guard": 'identity = "driver" if host_matrix else "path"',
+     "reason": "host-matrix rows require driver, repo rows require path",
+     "mutants": ("identity-kind-host-requires-driver",), "mirror_mutants": (),
+     "tests": ("StaticValidationTests.test_host_matrix_missing_driver_is_refused",)},
+    {"id": "ck-host-path", "file": "scripts/check-known-failing.py",
+     "symbol": "validate_row", "kind": "message-guard",
+     "guard": "host-matrix rows must not carry path",
+     "reason": "verdict level is the unknown-fields check (see triple mutant)",
+     "mutants": ("equiv-host-path-message", "identity-message-guards-triple"),
+     "mirror_mutants": (),
+     "tests": ("StaticValidationTests.test_host_matrix_path_is_refused",)},
+    {"id": "ck-unknown-fields", "file": "scripts/check-known-failing.py",
+     "symbol": "validate_row", "kind": "kind-switch",
+     "guard": "unknown = sorted(keys - allowed)",
+     "reason": "any second identity key is refused at the verdict level",
+     "mutants": ("equiv-unknown-fields", "identity-message-guards-triple"),
+     "mirror_mutants": (),
+     "tests": ("MutationSweepTests.test_source_mutation_sweep",)},
+    {"id": "ck-repo-driver", "file": "scripts/check-known-failing.py",
+     "symbol": "validate_row", "kind": "message-guard",
+     "guard": "only host-matrix rows may carry driver",
+     "reason": "verdict level is the unknown-fields check (see triple mutant)",
+     "mutants": ("equiv-repo-driver-message", "identity-message-guards-triple"),
+     "mirror_mutants": (),
+     "tests": ("StaticValidationTests.test_repo_row_driver_is_refused",)},
+    {"id": "ck-driver-structure", "file": "scripts/check-known-failing.py",
+     "symbol": "driver_problems", "kind": "kind-switch",
+     "guard": "driver must be an object with exactly name and sha256",
+     "reason": "a driver value is exactly {name, sha256}",
+     "mutants": ("driver-structure-refused",), "mirror_mutants": (),
+     "tests": ("StaticValidationTests.test_host_matrix_malformed_driver_is_refused",)},
+    {"id": "ck-driver-name", "file": "scripts/check-known-failing.py",
+     "symbol": "driver_problems", "kind": "message-guard",
+     "guard": "driver name must be a clean external driver name",
+     "reason": "verdict level is the pinned-driver check: only clean pinned names pass it",
+     "mutants": ("equiv-driver-name-format",), "mirror_mutants": (),
+     "tests": ("StaticValidationTests.test_host_matrix_bad_driver_name_is_refused",)},
+    {"id": "ck-driver-sha", "file": "scripts/check-known-failing.py",
+     "symbol": "driver_problems", "kind": "message-guard",
+     "guard": "driver sha256 must be a 64-hex digest",
+     "reason": "verdict level is the pinned-sha check: only a pinned 64-hex digest passes it",
+     "mutants": ("equiv-driver-sha-format",), "mirror_mutants": (),
+     "tests": ("StaticValidationTests.test_host_matrix_nonhex_driver_sha_is_refused",)},
+    {"id": "ck-pinned-cell", "file": "scripts/check-known-failing.py",
+     "symbol": "validate_row", "kind": "kind-switch",
+     "guard": "host-matrix cell id is not in the pinned rehearsal cell list",
+     "reason": "cells are pinned to the rehearsal list",
+     "mutants": ("host-matrix-pinned-cell",), "mirror_mutants": (),
+     "tests": ("StaticValidationTests.test_host_matrix_typo_cell_is_refused",)},
+    {"id": "ck-pinned-driver", "file": "scripts/check-known-failing.py",
+     "symbol": "validate_row", "kind": "kind-switch",
+     "guard": "host-matrix row driver must name its pinned driver",
+     "reason": "the driver name is pinned per cell",
+     "mutants": ("host-matrix-pinned-driver",), "mirror_mutants": (),
+     "tests": ("StaticValidationTests.test_host_matrix_wrong_driver_is_refused",)},
+    {"id": "ck-pinned-sha", "file": "scripts/check-known-failing.py",
+     "symbol": "validate_row", "kind": "kind-switch",
+     "guard": "host-matrix row driver sha256 must match the pinned rehearsal bytes",
+     "reason": "the driver digest is pinned to the rehearsed bytes",
+     "mutants": ("host-matrix-pinned-sha",), "mirror_mutants": (),
+     "tests": ("StaticValidationTests.test_host_matrix_wrong_sha_is_refused",)},
+    {"id": "ck-row-location", "file": "scripts/check-known-failing.py",
+     "symbol": "row_location", "kind": "kind-switch",
+     "guard": 'return (row.get("driver") or {}).get("name")',
+     "reason": "match identity is the driver name for host-matrix rows, else the path",
+     "mutants": ("row-location-kind-switch",), "mirror_mutants": (),
+     "tests": ("ProductionHostMatrixLedgerTests.test_matching_host_matrix_failures_are_covered",)},
+    {"id": "ck-static-skip", "file": "scripts/check-known-failing.py",
+     "symbol": "validate_static", "kind": "kind-switch",
+     "guard": "# External driver identity, not a repo path: the pinned",
+     "reason": "host-matrix rows skip every repo-path probe below the skip",
+     "mutants": ("static-host-skip",), "mirror_mutants": (),
+     "tests": ("StaticValidationTests.test_host_matrix_row_with_fedora_passes",)},
+    {"id": "ck-ignored-probe", "file": "scripts/check-known-failing.py",
+     "symbol": "validate_ignored_known_failing", "kind": "kind-switch",
+     "guard": 'if any((row.get("path") or "").endswith(".rs") for row in rows):',
+     "reason": ".get keeps pathless rows out of the missing-registry probe",
+     "mutants": ("ignored-probe-get-guard",), "mirror_mutants": (),
+     "tests": ("MutationSweepTests.test_source_mutation_sweep",)},
+    {"id": "ck-ignored-wanted", "file": "scripts/check-known-failing.py",
+     "symbol": "validate_ignored_known_failing", "kind": "kind-switch",
+     "guard": 'if (row.get("path") or "").endswith(".rs")}',
+     "reason": ".get keeps pathless rows out of the wanted Rust set",
+     "mutants": ("ignored-wanted-get-guard",), "mirror_mutants": (),
+     "tests": ("MutationSweepTests.test_source_mutation_sweep",)},
+    {"id": "ck-result-selection", "file": "scripts/check-known-failing.py",
+     "symbol": "validate_result_document", "kind": "kind-switch",
+     "guard": "set(raw) != HOST_MATRIX_SELECTION_FIELDS",
+     "reason": "host-matrix selection entries carry driver/test/invocation",
+     "mutants": ("result-selection-kind-switch",), "mirror_mutants": (),
+     "tests": ("StaticValidationTests.test_host_matrix_results_judgment_matches_signature",
+               "StaticValidationTests.test_host_matrix_results_path_entries_are_refused",)},
+    {"id": "ck-result-results", "file": "scripts/check-known-failing.py",
+     "symbol": "validate_result_document", "kind": "kind-switch",
+     "guard": "set(raw) != HOST_MATRIX_RESULT_FIELDS",
+     "reason": "host-matrix result entries carry driver/test/invocation/state/signature",
+     "mutants": ("result-results-kind-switch",), "mirror_mutants": (),
+     "tests": ("StaticValidationTests.test_host_matrix_results_judgment_matches_signature",)},
+    {"id": "ck-result-unknown-driver", "file": "scripts/check-known-failing.py",
+     "symbol": "result_driver_problems", "kind": "message-guard",
+     "guard": "unknown host-matrix driver",
+     "reason": "verdict level is the typed-refusal gate: the pin lookup KeyErrors first",
+     "mutants": ("equiv-result-unknown-driver",), "mirror_mutants": (),
+     "tests": ("StaticValidationTests.test_host_matrix_results_unknown_driver_is_refused",)},
+    {"id": "ck-result-wrong-sha", "file": "scripts/check-known-failing.py",
+     "symbol": "result_driver_problems", "kind": "kind-switch",
+     "guard": 'elif value.get("sha256") != HOST_MATRIX_DRIVERS[value["name"]]:',
+     "reason": "result digests are pinned exactly like row digests",
+     "mutants": ("result-wrong-sha-refused",), "mirror_mutants": (),
+     "tests": ("StaticValidationTests.test_host_matrix_results_wrong_sha_is_refused",)},
+    {"id": "ck-result-identity-key", "file": "scripts/check-known-failing.py",
+     "symbol": "result_identity_key", "kind": "kind-switch",
+     "guard": 'driver = entry.get("driver")',
+     "reason": "host-matrix entries key on the driver name, else on the path",
+     "mutants": ("result-identity-kind-switch",), "mirror_mutants": (),
+     "tests": ("StaticValidationTests.test_host_matrix_results_judgment_matches_signature",)},
+    {"id": "ck-downstream-path-readers", "file": "scripts/check-known-failing.py",
+     "symbol": "test_exists/python_suite_registered/candidate", "kind": "agnostic",
+     "guard": 'candidate = root / row["path"]',
+     "reason": "repo-only: host-matrix rows never reach these readers (ck-static-skip); "
+               "a row that did would KeyError into the typed-refusal gate",
+     "mutants": (), "mirror_mutants": (),
+     "tests": ("StaticValidationTests.test_host_matrix_row_with_fedora_passes",)},
+    {"id": "ck-key-algebra", "file": "scripts/check-known-failing.py",
+     "symbol": "evaluate_results/row_key/host_applies", "kind": "agnostic",
+     "guard": "listed_keys = {row_key(row) for row in applicable}",
+     "reason": "operates on abstract match keys and test ids; no path/driver branch, "
+               "so identity changes cannot alter its verdicts",
+     "mutants": (), "mirror_mutants": (),
+     "tests": ("ProductionHostMatrixLedgerTests.test_matching_host_matrix_failures_are_covered",)},
+    {"id": "mirror-kind-host", "file": "tests/python/test_privileged_tests_workflow.py",
+     "symbol": "ledger_row_kind", "kind": "kind-switch",
+     "guard": "mirror refuses malformed host-matrix row",
+     "reason": "a host-matrix row with a path (or without a driver) refuses, never skips",
+     "mutants": (), "mirror_mutants": ("host-guard-off",),
+     "tests": ("LedgerRowKindTests.test_host_matrix_row_with_path_is_refused",
+               "LedgerRowKindTests.test_host_matrix_row_without_driver_is_refused",
+               "LedgerRowKindTests.test_kind_switch_mutation_sweep")},
+    {"id": "mirror-kind-repo", "file": "tests/python/test_privileged_tests_workflow.py",
+     "symbol": "ledger_row_kind", "kind": "kind-switch",
+     "guard": "mirror refuses row with unknown identity kind",
+     "reason": "a repo row with both or neither identity refuses, never skips",
+     "mutants": (), "mirror_mutants": ("repo-guard-off",),
+     "tests": ("LedgerRowKindTests.test_repo_row_with_both_identities_is_refused",
+               "LedgerRowKindTests.test_repo_row_with_neither_identity_is_refused",
+               "LedgerRowKindTests.test_kind_switch_mutation_sweep")},
+    {"id": "mirror-runner-switch", "file": "tests/python/test_privileged_tests_workflow.py",
+     "symbol": "ledger_row_kind", "kind": "kind-switch",
+     "guard": 'if row.get("runner") == "host-matrix":',
+     "reason": "the runner selects the identity arm; labels select staging",
+     "mutants": (),
+     "mirror_mutants": ("runner-switch-false", "runner-switch-true",
+                        "external-label", "repo-label"),
+     "tests": ("LedgerRowKindTests.test_valid_external_row_is_external",
+               "LedgerRowKindTests.test_valid_repo_row_is_repo",
+               "LedgerRowKindTests.test_kind_switch_mutation_sweep")},
+    {"id": "mirror-staging", "file": "tests/python/test_privileged_tests_workflow.py",
+     "symbol": "privileged_runner_mirror", "kind": "consumer",
+     "guard": 'if ledger_row_kind(row) == "external":',
+     "reason": "consumes the kind switch: external rows stage nothing; a staging "
+               "mutant KeyErrors on row[path] across the six live external rows, "
+               "so every boundary test kills it (report control run)",
+     "mutants": (), "mirror_mutants": (),
+     "tests": ("PrivilegedLibTypedRunnerBoundaryTests.test_mirror_refuses_rows_with_unknown_identity_kind",)},
+    {"id": "mirror-path-filter", "file": "tests/python/test_privileged_tests_workflow.py",
+     "symbol": "test_pipeline_refuses_a_missing_row_target_path", "kind": "consumer",
+     "guard": 'if "path" in row',
+     "reason": "external rows never reach row[path]; a filter mutant KeyErrors on "
+               "the live external rows, so the twin kills it",
+     "mutants": (), "mirror_mutants": (),
+     "tests": ("PrivilegedLibTypedRunnerBoundaryTests.test_pipeline_refuses_a_missing_row_target_path",)},
+    {"id": "browser-signature", "file": "tests/python/test_browser_cells.py",
+     "symbol": "_ledger_row_signature", "kind": "agnostic",
+     "guard": 'matches = [row["signature"] for row in ledger["rows"]',
+     "reason": "matches on the test id and returns the signature; never reads "
+               "path or driver, so identity changes cannot alter its result",
+     "mutants": (), "mirror_mutants": (),
+     "tests": ("BrowserCells.test_ff_nomod_learned_first_use_raises_ledger_signature",
+               "BrowserCells.test_ff_nomod_mid_flight_skip_raises_ledger_signature",
+               "BrowserCells.test_ff_nomod_both_known_skips_raise_ledger_signature")},
+    {"id": "kf-result-identity", "file": "tests/python/test_known_failing.py",
+     "symbol": "result_identity", "kind": "scaffolding",
+     "guard": "if has_driver == has_path:",
+     "reason": "test-only result builder; a mixed or missing identity raises "
+               "instead of emitting an untyped entry",
+     "mutants": (), "mirror_mutants": (),
+     "tests": ("ResultIdentityHelperTests.test_result_identity_rejects_mixed_and_missing_identity",)},
+    {"id": "kf-hygiene", "file": "tests/python/test_known_failing.py",
+     "symbol": "check_ledger_row_identity", "kind": "test-switch",
+     "guard": 'if row.get("runner") == "host-matrix":',
+     "reason": "contract-test kind switch over the live ledger; unit-killed, "
+               "no product mutant applies",
+     "mutants": (), "mirror_mutants": (),
+     "tests": ("LiveLedgerHygieneTests.test_row_identity_helper_refuses_malformed_shapes",
+               "LiveLedgerHygieneTests.test_no_row_references_a_path_outside_the_repo")},
+    {"id": "kf-live-driver-assertions", "file": "tests/python/test_known_failing.py",
+     "symbol": "ProductionHostMatrixLedgerTests", "kind": "assertion",
+     "guard": 'self.assertEqual(row["driver"],',
+     "reason": "pins the live driver identities against the rehearsal fixture; "
+               "a drifted digest fails the assertion",
+     "mutants": (), "mirror_mutants": (),
+     "tests": ("ProductionHostMatrixLedgerTests.test_oracle_field_mutations_kill_per_site",
+               "ProductionHostMatrixLedgerTests.test_fixture_drivers_pin_names_shas_and_cells")},
+    {"id": "kf-live-browser-row", "file": "tests/python/test_known_failing.py",
+     "symbol": "ProductionBrowserLedgerTests.production_rows", "kind": "assertion",
+     "guard": 'self.assertEqual(row["path"], "tests/python/test_browser_cells.py")',
+     "reason": "pins the one live repo row to its suite path; a re-identified "
+               "row fails the assertion",
+     "mutants": (), "mirror_mutants": (),
+     "tests": ("ProductionBrowserLedgerTests.test_matching_browser_failure_is_covered",)},
+    {"id": "run-privileged", "file": "scripts/run-privileged-lib-tests.sh",
+     "symbol": "typed judgment invocation", "kind": "delegation",
+     "guard": 'python3 -I "$REPO_ROOT/scripts/check-known-failing.py" --results',
+     "reason": "the ledger mention is comment-only; judgment runs in the "
+               "checker subprocess, which owns every identity guard",
+     "mutants": (), "mirror_mutants": (),
+     "tests": ("PrivilegedLibTypedRunnerBoundaryTests.test_pipeline_refuses_a_missing_row_target_path",)},
+    {"id": "cell-emitter", "file": "scripts/ci/check-cell-results.py",
+     "symbol": "emit_known_failing_results", "kind": "producer-guard",
+     "guard": "known-failing runner for cell results must be cell:<script>",
+     "reason": "the path-only result emitter refuses non-cell runners, so it "
+               "can never produce a host-matrix identity",
+     "mutants": (), "mirror_mutants": (),
+     "tests": ("CellEmitterGateTests.test_cell_emitter_refuses_host_matrix_runner",)},
+    {"id": "workflows", "file": ".github/workflows", "symbol": "(no direct reads)",
+     "kind": "delegation",
+     "guard": "known-failing.json", "absent": True,
+     "reason": "no workflow reads the ledger file (pinned by the repo grep); "
+               "workflows consume it through the checker subprocess",
+     "mutants": (), "mirror_mutants": (),
+     "tests": ("StaticWiringTests.test_scripts_job_runs_static_checker_before_suites",)},
+    {"id": "doc-contract", "file": "docs/testing/known-failing.md",
+     "symbol": "(prose contract)", "kind": "doc",
+     "guard": "never both, never neither",
+     "reason": "normative prose; enforced by the ck-* checker sites, not executable",
+     "mutants": (), "mirror_mutants": (),
+     "tests": ()},
+)
+
+#: Mutant-name prefixes in the row-identity class. The reverse check
+#: fails when a class mutant has no site; host-scope mutants
+#: (hosts-subset, unknown-last-green) and null-admission mutants
+#: (result-pass-null, ignored-null-refused) are outside the identity
+#: class even though their names share a stem.
+IDENTITY_MUTANT_PREFIXES = ("identity-", "driver-", "row-location-",
+                             "static-host-", "ignored-probe-",
+                             "ignored-wanted-", "result-selection-",
+                             "result-results-", "result-wrong-",
+                             "result-identity-", "equiv-",
+                             "host-matrix-pinned-")
+
+
+class RowIdentityConsumerClosureTests(unittest.TestCase):
+    def test_ledger_reader_inventory_matches_repo_grep(self):
+        found = subprocess.run(
+            ["git", "-C", str(ROOT), "grep", "-l", "-F", "-e",
+             "known-failing.json", "--", "."],
+            capture_output=True, text=True)
+        self.assertIn(found.returncode, (0, 1),
+                      f"repo grep failed: {found.stderr}")
+        actual = {line for line in found.stdout.splitlines() if line}
+        self.assertEqual(actual, set(LEDGER_READER_FILES),
+                         "ledger reader inventory drifted: table a new reader "
+                         "with its guard and killing test, or remove the read")
+        self.assertFalse(any(path.startswith(".github/") for path in actual),
+                         "workflows must consume the ledger through the checker")
+
+    def test_site_table_is_well_formed(self):
+        ids = [site["id"] for site in ROW_IDENTITY_SITES]
+        self.assertEqual(len(ids), len(set(ids)), "duplicate site ids")
+        tabled = {site for sites in LEDGER_READER_FILES.values() for site in sites}
+        self.assertEqual(tabled - set(ids), set(),
+                         "reader inventory names unknown site ids")
+        self.assertEqual(set(ids) - tabled,
+                         {"cell-emitter", "workflows"},
+                         "every non-reader site needs an explicit reason to stay out of the grep table")
+        for site in ROW_IDENTITY_SITES:
+            with self.subTest(site["id"]):
+                for key in ("id", "file", "symbol", "kind", "guard", "reason",
+                            "mutants", "mirror_mutants", "tests"):
+                    self.assertIn(key, site)
+                if site["kind"] in ("kind-switch", "message-guard"):
+                    self.assertTrue(site["mutants"] or site["mirror_mutants"],
+                                    "a closing guard needs a mutant")
+                elif site["kind"] != "doc":
+                    self.assertTrue(site["tests"], "a non-doc site needs a killing test")
+
+    def test_site_guards_exist(self):
+        for site in ROW_IDENTITY_SITES:
+            with self.subTest(site["id"]):
+                if site["file"] == ".github/workflows":
+                    found = subprocess.run(
+                        ["git", "-C", str(ROOT), "grep", "-l", "-F", "-e",
+                         site["guard"], "--", ".github"],
+                        capture_output=True, text=True)
+                    self.assertIn(found.returncode, (0, 1), found.stderr)
+                    self.assertEqual(found.stdout.strip(), "",
+                                     "workflows must not read the ledger file")
+                    continue
+                text = (ROOT / site["file"]).read_text(encoding="utf-8")
+                self.assertIn(site["guard"], text,
+                              f"guard moved or vanished in {site['file']}")
+
+    def test_site_mutants_are_defined(self):
+        checker_names = set(CHECKER_MUTATIONS) | set(CHECKER_EQUIVALENT_MUTANTS)
+        workflow = load_script(ROOT / "tests/python/test_privileged_tests_workflow.py",
+                               "kf_closure_workflow_mirror")
+        mirror_names = set(workflow.MIRROR_KIND_MUTATIONS)
+        for site in ROW_IDENTITY_SITES:
+            with self.subTest(site["id"]):
+                for name in site["mutants"]:
+                    self.assertIn(name, checker_names, "undefined checker mutant")
+                for name in site["mirror_mutants"]:
+                    self.assertIn(name, mirror_names, "undefined mirror mutant")
+        referenced = {name for site in ROW_IDENTITY_SITES for name in site["mutants"]}
+        defined = {name for name in checker_names
+                   if name.startswith(IDENTITY_MUTANT_PREFIXES)}
+        self.assertEqual(defined - referenced, set(),
+                         "identity mutants without a site")
+        mirror_referenced = {name for site in ROW_IDENTITY_SITES
+                             for name in site["mirror_mutants"]}
+        self.assertEqual(mirror_names - mirror_referenced, set(),
+                         "mirror mutants without a site")
+
+    def test_site_killing_tests_exist(self):
+        workflow_text = (ROOT / "tests/python/test_privileged_tests_workflow.py").read_text(
+            encoding="utf-8")
+        browser_text = (ROOT / "tests/python/test_browser_cells.py").read_text(
+            encoding="utf-8")
+        for site in ROW_IDENTITY_SITES:
+            for dotted in site["tests"]:
+                with self.subTest(f"{site['id']}:{dotted}"):
+                    cls, _, method = dotted.partition(".")
+                    if site["file"] == "tests/python/test_known_failing.py":
+                        owner = globals().get(cls)
+                        self.assertTrue(callable(getattr(owner, method, None)),
+                                        f"missing killing test {dotted}")
+                    elif site["file"] == "tests/python/test_privileged_tests_workflow.py":
+                        self.assertIn(f"def {method}(", workflow_text,
+                                      f"missing killing test {dotted}")
+                    elif site["file"] == "tests/python/test_browser_cells.py":
+                        self.assertIn(f"def {method}(", browser_text,
+                                      f"missing killing test {dotted}")
+                    elif site["file"] in ("scripts/ci/check-cell-results.py",
+                                          "scripts/check-known-failing.py",
+                                          "scripts/run-privileged-lib-tests.sh",
+                                          ".github/workflows",
+                                          "docs/testing/known-failing.md"):
+                        owner = globals().get(cls)
+                        if owner is not None:
+                            self.assertTrue(callable(getattr(owner, method, None)),
+                                            f"missing killing test {dotted}")
+                        else:
+                            self.assertIn(f"def {method}(", workflow_text,
+                                          f"missing killing test {dotted}")
+                    else:
+                        self.fail(f"no resolver for {site['file']}")
+
+
 class MutationSweepTests(unittest.TestCase):
     def test_source_mutation_sweep(self):
         source = CHECKER.read_text(encoding="utf-8")
-        mutations = {
-            "complete-record": ('if data.get("complete") is not True:', 'if False:'),
-            "complete-nonbool": ('if data.get("complete") is not True:', 'if False:'),
-            "empty-selection": ('if not isinstance(raw_selection, list) or not raw_selection:', 'if not isinstance(raw_selection, list):'),
-            "missing-result": ('if missing_results:\n        problems.append', 'if False:\n        problems.append'),
-            "outside-selection": ('if missing_selection:\n        problems.append', 'if False:\n        problems.append'),
-            "exact-types": ('if type(left) is not type(right):', 'if False:'),
-            "stale-row": ('if result["state"] == "passed" and row["mode"] == "always":', 'if False:'),
-            "unlisted-failure": ('if key in listed_keys or result["state"] == "passed" or result["state"] in NEUTRAL_STATES:', 'if True:'),
-            "typed-string": ('return isinstance(value, str) and TYPED_STRING_RE.fullmatch(value) is not None', 'return isinstance(value, str)'),
-            "required-provenance": ('if not isinstance(raw["reason"], str) or not raw["reason"].strip() or any(\n            ord(character) < 32 or ord(character) == 127 for character in raw["reason"]):', 'if False:'),
-            "result-pass-null": ('if raw["signature"] is not None:', 'if False:'),
-            "workflow-runner": ('if invocation["runner"] is None or not valid_runner(invocation["runner"]):', 'if False:'),
-            "duplicate-result": ('            if key in results:\n                problems.append', '            if False:\n                problems.append'),
-            "signature-branch-required": ('if isinstance(raw["signature"], dict) and "branch" not in raw["signature"]:', 'if False:'),
-            "host-limited-refused": ("if limited and raw.get(\"runner\") != \"host-matrix\":\n            problems.append", "if False:\n            problems.append"),
-            "release-needs-registry": ('if (root / "docs/releases/v0.7.2.md").is_file() and not registry_present:', 'if False:'),
-            "cell-equality-runner": ('if isinstance(raw["runner"], str) and (raw["runner"].startswith("cell:") or raw["runner"] == "host-matrix") and raw["cell"] != raw["test"]:', 'if False:'),
-            "cell-equality-signature": ('if isinstance(raw["signature"], dict) and "cell" in raw["signature"] and raw["signature"]["cell"] != raw["cell"]:', 'if False:'),
-            "privileged-lib-refused": ('if raw["runner"] == "privileged-lib":', 'if False:'),
-            "runner-vocabulary": ('if not valid_runner(raw["runner"]):', 'if False:'),
-            "results-discovery-skip": ('discover_executables=args.results is None', 'discover_executables=True'),
-            "generic-branch-refused": ('if isinstance(raw.get("signature"), dict) and type(raw["signature"].get("branch")) is str \\\n            and raw["signature"].get("branch") in GENERIC_SIGNATURE_BRANCHES:', 'if False:'),
-            "target-release-expiry": ('if release_is_final(root, row["target"]):', 'if False:'),
-            "draft-marker-recognized": ('return all(line.strip() != RELEASE_DRAFT_MARKER',
-                                         'return any(line.strip() != RELEASE_DRAFT_MARKER'),
-            "strict-registration-required": ('PYTHON_SUITE_RUNNERS = {"python-suite", "python-suite-strict-browser"}',
-                                             'PYTHON_SUITE_RUNNERS = {"python-suite"}'),
-            "suite-runner-github-judge": ('if raw.get("runner") in PYTHON_SUITE_RUNNERS and "github" not in raw["hosts"]:',
-                                          'if False:'),
-            "bogus-host-refused": ('if not isinstance(host, str) or host not in HOSTS:', 'if False:'),
-            "cell-judge-runner": ('if invocation.get("runner") != row["runner"]:', 'if False:'),
-            "unparsable-checker-mention": ('if ("check-cell-results.py" in executable_script\n                            or "run-cell-script.sh" in executable_script):', 'if False:'),
-            "list-null-refused": ('data, problems = strict_json(text, str(path))\n    if data is PARSE_FAILED:\n        return [], problems',
-                                  'data, problems = strict_json(text, str(path))\n    if data is None:\n        return [], problems'),
-            "registry-null-refused": ('data, problems = strict_json(section[start:end].strip(), "known-issue registry")\n    if data is PARSE_FAILED:',
-                                      'data, problems = strict_json(section[start:end].strip(), "known-issue registry")\n    if data is None:'),
-            "ignored-null-refused": ('data, problems = strict_json(text, str(path))\n    if data is PARSE_FAILED:\n        return problems',
-                                     'data, problems = strict_json(text, str(path))\n    if data is None:\n        return problems'),
-            "signature-branch-string": ('if isinstance(raw.get("signature"), dict) and "branch" in raw["signature"] \\\n            and type(raw["signature"].get("branch")) is not str:', 'if False:'),
-            "host-matrix-pinned-cell": ('        if raw.get("test") not in HOST_MATRIX_CELLS:',
-                                          '        if False:'),
-            "host-matrix-pinned-driver": ('        elif raw.get("test") in HOST_MATRIX_CELLS and isinstance(raw.get("driver"), dict) \\\n                and raw["driver"].get("name") != HOST_MATRIX_CELLS[raw["test"]]:',
-                                          '        elif False:'),
-            "host-matrix-pinned-sha": ('        elif raw.get("test") in HOST_MATRIX_CELLS and isinstance(raw.get("driver"), dict) \\\n                and raw["driver"].get("name") == HOST_MATRIX_CELLS[raw["test"]] \\\n                and raw["driver"].get("sha256") != HOST_MATRIX_DRIVERS[HOST_MATRIX_CELLS[raw["test"]]]:',
-                                       '        elif False:'),
-            "host-matrix-hosts-subset": ('        elif any(host not in HOST_MATRIX_HOSTS for host in hosts if isinstance(host, str)):',
-                                         '        elif False:'),
-            "host-matrix-unknown-last-green": ('    if raw.get("runner") == "host-matrix" and raw.get("last_green_sha") == "unknown":',
-                                               '    if True:'),
-        }
-        green_to_red = {"results-discovery-skip", "draft-marker-recognized"}
-
-        def pass_item(name="Sample.test_control"):
-            return {"path": "tests/python/test_sample.py", "test": name,
-                    "state": "passed", "signature": None}
-
-        def malicious_case(name, f):
-            """Build input that violates exactly the invariant named by the mutant."""
-            if name == "complete-record":
-                doc = result_doc([pass_item()])
-                doc["complete"] = False
-                return doc
-            if name == "complete-nonbool":
-                doc = result_doc([pass_item()])
-                doc["complete"] = 1
-                return doc
-            if name == "empty-selection":
-                return result_doc([], selection=[])
-            if name == "missing-result":
-                doc = result_doc([pass_item()])
-                doc["results"] = []
-                return doc
-            if name == "outside-selection":
-                doc = result_doc([pass_item()])
-                doc["results"].append({**pass_item("Other.test"), "invocation": []})
-                return doc
-            if name == "exact-types":
-                f.registry()
-                f.python_suite()
-                f.rows([row(signature={"cell": "X", "branch": "B", "count": 1})])
-                return result_doc([{"path": "tests/python/test_sample.py", "test": "Sample.test_x",
-                                    "signature": {"cell": "X", "branch": "B", "count": True}}])
-            if name == "stale-row":
-                f.registry()
-                f.python_suite()
-                f.rows([row()])
-                return result_doc([{"path": "tests/python/test_sample.py", "test": "Sample.test_x",
-                                    "state": "passed", "signature": None}])
-            if name == "unlisted-failure":
-                return result_doc([{"path": "tests/python/test_sample.py", "test": "Sample.test_control"}])
-            if name in ("typed-string", "required-provenance"):
-                f.registry()
-                f.python_suite()
-                bad = row(signature={"cell": "X", "branch": "raw log prose"}) if name == "typed-string" else row()
-                if name == "required-provenance":
-                    bad["reason"] = "bad\nlog text"
-                f.rows([bad])
-                return None
-            if name == "signature-branch-required":
-                f.registry()
-                f.python_suite()
-                generic = row(signature={"cell": "X", "oracle": "unittest"})
-                f.rows([generic])
-                return None
-            if name == "result-pass-null":
-                item = pass_item()
-                item["signature"] = {"branch": "B"}
-                return result_doc([item])
-            if name == "workflow-runner":
-                (f.root / ".github/workflows/main.yml").write_text(
-                    "jobs:\n  test:\n    steps:\n      - run: |\n"
-                    "          python3 -I scripts/ci/check-cell-results.py \"$out/results.jsonl\" --require x \\\n"
-                    "            --known-failing-results \"$out/kf.json\" \\\n"
-                    "            --known-failing-host github\n", encoding="utf-8")
-                return None
-            if name == "duplicate-result":
-                doc = result_doc([pass_item()])
-                doc["results"].append({**pass_item(), "invocation": []})
-                return doc
-            if name == "host-limited-refused":
-                f.registry()
-                f.python_suite()
-                f.rows([row(hosts=["github", "fedora-sm1"])])
-                return None
-            if name == "release-needs-registry":
-                f.release_doc()
-                return None
-            if name == "cell-equality-runner":
-                f.registry()
-                f.shell_cell()
-                f.rows([row(path="scripts/ci/cells.sh", test="mt-exact",
-                            runner="cell:scripts/ci/cells.sh")])
-                return None
-            if name == "cell-equality-signature":
-                f.registry()
-                f.python_suite()
-                f.rows([row(signature={"cell": "OTHER", "branch": "B"})])
-                return None
-            if name == "privileged-lib-refused":
-                f.registry()
-                f.python_suite()
-                (f.root / "scripts/run-privileged-lib-tests.sh").write_text(
-                    "EXPECTED_FAILURE_TESTS=(\n"
-                    "discovery::engine::tests::exit_loader_balanced_benign_transaction_needs_no_terminal_truncation\n"
-                    "inventory::privileged_tests::privileged_identity_kernel_sweep_cell_lp64\n"
-                    "inventory::privileged_tests::privileged_identity_kernel_multipass_reuse_lp64\n"
-                    ")\n"
-                    "KNOWN_FAILING_TYPED_TESTS=(\nSample.test_x\n)\n", encoding="utf-8")
-                f.rows([row(runner="privileged-lib")])
-                return None
-            if name == "runner-vocabulary":
-                f.registry()
-                f.python_suite()
-                f.rows([row(runner="bogus-runner")])
-                return None
-            if name == "results-discovery-skip":
-                f.registry()
-                f.python_suite()
-                f.rows([row(test="Sample.test_missing")])
-                return result_doc([{"path": "tests/python/test_sample.py", "test": "Sample.test_missing"}])
-            if name == "generic-branch-refused":
-                f.registry()
-                f.python_suite()
-                f.rows([row(signature={"branch": "failed", "exception": "AssertionError",
-                                        "oracle": "unittest"})])
-                return None
-            if name == "target-release-expiry":
-                f.registry()
-                f.python_suite()
-                f.rows([row(target="0.7.3")])
-                target_doc = f.root / "docs/releases/v0.7.3.md"
-                target_doc.parent.mkdir(parents=True, exist_ok=True)
-                target_doc.write_text("# p11scope v0.7.3\n", encoding="utf-8")
-                return None
-            if name == "strict-registration-required":
-                f.registry()
-                f.python_suite()
-                other = f.root / "tests/python/test_other.py"
-                other.write_text(
-                    "import unittest\n"
-                    "class Other(unittest.TestCase):\n"
-                    "    def test_y(self): pass\n"
-                    "if __name__ == '__main__': unittest.main()\n", encoding="utf-8")
-                f.rows([row(runner="python-suite-strict-browser",
-                            path="tests/python/test_other.py", test="Other.test_y")])
-                return None
-            if name == "suite-runner-github-judge":
-                f.registry()
-                f.python_suite()
-                f.rows([row(runner="python-suite-strict-browser", hosts=["vng"])])
-                return None
-            if name == "draft-marker-recognized":
-                f.registry()
-                f.python_suite()
-                f.rows([row(target="0.8.0")])
-                target_doc = f.root / "docs/releases/v0.8.0.md"
-                target_doc.parent.mkdir(parents=True, exist_ok=True)
-                target_doc.write_text(
-                    "# p11scope v0.8.0 (draft notes)\n\nStatus: draft (not released)\n\n## [Unreleased]\n",
-                    encoding="utf-8")
-                return None
-            if name == "bogus-host-refused":
-                f.registry()
-                f.shell_cell(declarations=False)
-                (f.root / ".github/workflows/main.yml").write_text(
-                    "jobs:\n  test:\n    steps:\n      - run: |\n"
-                    "          python3 -I scripts/ci/check-cell-results.py \"$out/results.jsonl\" "
-                    "--require mt-exact"
-                    " --known-failing-results \"$out/kf.json\""
-                    " --known-failing-runner cell:scripts/ci/cells.sh"
-                    " --known-failing-host bogus-host\n",
-                    encoding="utf-8")
-                f.rows([row(path="scripts/ci/cells.sh", test="mt-exact", cell="mt-exact",
-                            runner="cell:scripts/ci/cells.sh",
-                            signature={"cell": "mt-exact", "branch": "B"})])
-                return None
-            if name == "cell-judge-runner":
-                f.registry()
-                f.shell_cell(declarations=False)
-                (f.root / ".github/workflows/main.yml").write_text(
-                    "jobs:\n  test:\n    steps:\n      - run: |\n"
-                    "          python3 -I scripts/ci/check-cell-results.py \"$out/results.jsonl\" "
-                    "--require mt-exact"
-                    " --known-failing-results \"$out/kf.json\""
-                    " --known-failing-runner cell:scripts/ci/cells.sh"
-                    " --known-failing-host github\n",
-                    encoding="utf-8")
-                other = f.root / "scripts/ci/other.sh"
-                other.write_text(
-                    "#!/bin/sh\nif [ \"$1\" = --list-cells ]; then echo mt-exact; exit 0; fi\nexit 0\n",
-                    encoding="utf-8")
-                other.chmod(0o755)
-                f.rows([row(path="scripts/ci/other.sh", test="mt-exact", cell="mt-exact",
-                            runner="cell:scripts/ci/other.sh",
-                            signature={"cell": "mt-exact", "branch": "B"})])
-                return None
-            if name == "unparsable-checker-mention":
-                (f.root / ".github/workflows/main.yml").write_text(
-                    "jobs:\n  test:\n    steps:\n      - run: |\n"
-                    "          python3 -I scripts/ci/check-cell-results.py \"$out/results.jsonl --require x\n",
-                    encoding="utf-8")
-                return None
-            if name == "list-null-refused":
-                (f.root / "tests/known-failing.json").write_text("null\n", encoding="utf-8")
-                return None
-            if name == "registry-null-refused":
-                (f.root / "docs/known-limitations.md").write_text(
-                    "# Known limitations\n\n## Known limitations in 0.7.2\n\n"
-                    "<!-- p11scope-known-issues-v1\nnull\n-->\n",
-                    encoding="utf-8")
-                return None
-            if name == "ignored-null-refused":
-                (f.root / "tests/ignored-tests.json").write_text("null\n", encoding="utf-8")
-                return None
-            if name == "signature-branch-string":
-                f.registry()
-                f.python_suite()
-                f.rows([row(signature={"cell": "X", "branch": []})])
-                return None
-            if name in ("host-matrix-pinned-cell", "host-matrix-pinned-driver",
-                        "host-matrix-pinned-sha", "host-matrix-hosts-subset"):
-                f.registry()
-                base = row(test="cell2",
-                           cell="cell2", runner="host-matrix",
-                           driver={"name": "basic-matrix/cell2",
-                                   "sha256": "abd3fb5238442ffbf52fb7354b51facc733c66ffa7dd3dec5230af90a7cde04c"},
-                           signature={"cell": "cell2", "branch": "MISMATCH",
-                                      "spy_total": 4},
-                           hosts=["fedora"], last_green_sha="unknown")
-                del base["path"]
-                if name == "host-matrix-pinned-cell":
-                    base["test"] = base["cell"] = "cell2-TYPO"
-                    base["signature"] = {"cell": "cell2-TYPO",
-                                         "branch": "MISMATCH"}
-                elif name == "host-matrix-pinned-driver":
-                    base["driver"] = {
-                        "name": "basic-matrix/cell1",
-                        "sha256": "611a01b703b5e7a35d474d08b611f22f45756983dcc50b618cfc2f238954539c"}
-                elif name == "host-matrix-pinned-sha":
-                    base["driver"]["sha256"] = \
-                        "611a01b703b5e7a35d474d08b611f22f45756983dcc50b618cfc2f238954539c"
-                elif name == "host-matrix-hosts-subset":
-                    base["hosts"] = ["github"]
-                f.rows([base])
-                return None
-            if name == "host-matrix-unknown-last-green":
-                f.registry()
-                f.python_suite()
-                f.rows([row(last_green_sha="bogus")])
-                return None
-            raise AssertionError(name)
-
+        mutations = CHECKER_MUTATIONS
+        green_to_red = CHECKER_GREEN_TO_RED
         killed = 0
         failures = []
         for name, (old, new) in mutations.items():
@@ -6140,8 +6820,7 @@ class MutationSweepTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as temporary:
                 mutant = Path(temporary) / "check-known-failing.py"
                 mutant.write_text(mutated)
-                f = fixture(self)
-                doc = malicious_case(name, f)
+                f, doc = checker_mutant_case(name, self)
                 command = [sys.executable, "-I", str(mutant), "--root", str(f.root)]
                 if doc is not None:
                     command += ["--results", str(f.results_file(doc))]
@@ -6166,6 +6845,33 @@ class MutationSweepTests(unittest.TestCase):
                     failures.append(f"{name}(ref={reference.returncode},mutant={result.returncode})")
         self.assertEqual(failures, [], f"surviving mutants: {failures}; killed {killed}/{len(mutations)}")
         print(f"known-failing mutation sweep: {killed}/{len(mutations)} killed")
+
+    def test_equivalent_identity_mutants_fail_closed(self):
+        source = CHECKER.read_text(encoding="utf-8")
+        failures = []
+        for name, (old, new, catcher) in CHECKER_EQUIVALENT_MUTANTS.items():
+            self.assertIn(old, source, name)
+            mutated = source.replace(old, new, 1)
+            with tempfile.TemporaryDirectory() as temporary:
+                mutant = Path(temporary) / "check-known-failing.py"
+                mutant.write_text(mutated)
+                f, doc = checker_mutant_case(name, self)
+                command = [sys.executable, "-I", str(mutant), "--root", str(f.root)]
+                if doc is not None:
+                    command += ["--results", str(f.results_file(doc))]
+                result = subprocess.run(command, capture_output=True, text=True)
+                reference = subprocess.run([sys.executable, "-I", str(CHECKER), "--root", str(f.root)] +
+                                           (["--results", str(f.results_file(doc))] if doc is not None else []),
+                                           capture_output=True, text=True)
+                closed = (reference.returncode != 0 and result.returncode != 0
+                          and catcher in result.stderr
+                          and "Traceback" not in result.stderr)
+                if not closed:
+                    failures.append(f"{name}(ref={reference.returncode},mutant={result.returncode})")
+        self.assertEqual(failures, [],
+                         f"equivalent mutants that opened a hole: {failures}")
+        print(f"known-failing equivalent mutants: "
+              f"{len(CHECKER_EQUIVALENT_MUTANTS) - len(failures)}/{len(CHECKER_EQUIVALENT_MUTANTS)} fail closed")
 
 
 if __name__ == "__main__":

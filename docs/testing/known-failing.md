@@ -46,7 +46,9 @@ rows (never both, never neither). Optional fields: `hosts`, `since`,
   fixture. Signatures pin the verdict token and distinguishing detail
   tokens observed on both
   rehearsal builds; judgment is exact type-sensitive equality, so any
-  differing candidate result is not covered.
+  differing candidate result is not covered. Host-matrix rows never
+  excuse a gate 1+2 WORSE result: that gate compares rehearsal builds
+  V-versus-C and consumes no ledger row.
 - `signature`: nonempty nested record of typed values only (snake-case
   field names, enum-like leaves, never log text), with a mandatory
   `branch` naming the typed failure branch. A bare producer state or

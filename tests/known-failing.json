@@ -56,7 +56,7 @@
         "fedora"
       ],
       "since": "v0.7.1",
-      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
+      "evidence": "spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
     },
     {
       "driver": {
@@ -94,7 +94,7 @@
         "fedora"
       ],
       "since": "v0.7.1",
-      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
+      "evidence": "spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
     },
     {
       "driver": {
@@ -134,7 +134,7 @@
         "fedora"
       ],
       "since": "v0.7.1",
-      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
+      "evidence": "spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
     },
     {
       "driver": {
@@ -170,7 +170,7 @@
         "fedora"
       ],
       "since": "v0.7.1",
-      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
+      "evidence": "spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
     },
     {
       "driver": {
@@ -200,7 +200,7 @@
         "fedora"
       ],
       "since": "v0.7.1",
-      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
+      "evidence": "spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
     },
     {
       "driver": {
@@ -230,7 +230,7 @@
         "fedora"
       ],
       "since": "v0.7.1",
-      "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
+      "evidence": "spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
     }
   ]
 }

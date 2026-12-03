@@ -138,6 +138,107 @@ fn lift_reverts_on_inner_error() {
 }
 
 #[test]
+fn lift_multiround_refuse_restores() {
+    // Two pure methods. Round 1 fixes both call sites, then maps a
+    // borrow error inside m1 and reverts it. Round 2 redoes m2 alone,
+    // then meets an unmapped error and refuses. The tree must come
+    // back byte-identical: moves, insertions and reverts all undone.
+    let engine = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine {\n    keep: u32,\n    trace: TraceState,\n}\nimpl Engine {\n    fn empty() -> Self {\n        Self {\n            keep: 0,\n            trace: TraceState {\n                ta: 1,\n            },\n        }\n    }\n    fn m1(&self) -> u32 {\n        self.trace.ta\n    }\n    fn m2(&self) -> u32 {\n        self.trace.ta + 1\n    }\n}\n\npub(super) struct TraceState {\n    pub(super) ta: u32,\n}\n";
+    let user = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\nuse crate::engine::Engine;\npub fn run(engine: &Engine) -> u32 {\n    engine.m1() + engine.m2()\n}\n";
+    let tree = fixture_tree(
+        "lift-multiround",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine.rs", &["ta"]),
+            ),
+            ("src/engine.rs", engine),
+            ("src/user.rs", user),
+        ],
+    );
+    let (s1, e1, l1, c1) = locate(user, "m1", 0);
+    let (s2, e2, l2, c2) = locate(user, "m2", 0);
+    let e0599 = |method: &str, span: (usize, usize, usize, usize)| {
+        compiler_message(
+            Some("E0599"),
+            "error",
+            &format!("no method named `{method}` found for struct `Engine` in the current scope"),
+            vec![primary_span("src/user.rs", span.0, span.1, span.2, span.3)],
+        )
+    };
+    let call1 = format!(
+        "{}\n{}\n",
+        e0599("m1", (s1, e1, l1, c1)),
+        e0599("m2", (s2, e2, l2, c2))
+    );
+    // m1's moved body line: base lines minus 6 removed plus the created
+    // block (blank, opener, m1 x3, blank, m2 x3, closer); m1 body sits
+    // at base - 2.
+    let base_lines = engine.lines().count();
+    let borrow_in_m1 = compiler_message(
+        Some("E0502"),
+        "error",
+        "cannot borrow as mutable",
+        vec![primary_span("src/engine.rs", 0, 1, base_lines - 2, 1)],
+    );
+    // Round 2 redoes m2 alone: its call site errors again (byte offsets
+    // shift right by round 1's `trace.` insertion before it on the same
+    // line), then an unmapped error refuses.
+    let shift = "trace.".len();
+    let call3 = format!(
+        "{}\n",
+        compiler_message(
+            Some("E0599"),
+            "error",
+            "no method named `m2` found for struct `Engine` in the current scope",
+            vec![primary_span("src/user.rs", s2 + shift, e2 + shift, l2, c2)],
+        )
+    );
+    let nowhere = compiler_message(
+        Some("E0502"),
+        "error",
+        "cannot borrow as mutable",
+        vec![primary_span("src/user.rs", 0, 1, 1, 1)],
+    );
+    let cargo = fake_cargo(
+        "lift-multiround",
+        &[
+            call1,
+            format!("{borrow_in_m1}\n"),
+            call3,
+            format!("{nowhere}\n"),
+        ],
+    );
+    let report = p11scope_regroup::lift::lift(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("lift runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "method_reverted"),
+        "m1 reverted first: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert_eq!(
+        std::fs::read_to_string(tree.join("src/engine.rs")).expect("engine"),
+        engine
+    );
+    assert_eq!(
+        std::fs::read_to_string(tree.join("src/user.rs")).expect("user"),
+        user
+    );
+}
+
+#[test]
 fn lift_disqualifies() {
     let engine = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine {\n    keep: u32,\n    trace: TraceState,\n}\nimpl Engine {\n    fn empty() -> Self {\n        Self {\n            keep: 0,\n            trace: TraceState {\n                ta: 1,\n            },\n        }\n    }\n    fn shared(&self) -> u32 {\n        self.trace.ta + self.keep\n    }\n    fn none(&self) -> u32 {\n        7\n    }\n    fn make() -> u32 {\n        8\n    }\n    fn typed() -> Self {\n        Self::empty()\n    }\n    fn logged(&self) -> u32 {\n        assert_eq!(self.trace.ta, 1);\n        self.trace.ta\n    }\n    pub fn exposed(&self) -> u32 {\n        self.trace.ta\n    }\n    fn ufcs_target(&self) -> u32 {\n        self.trace.ta\n    }\n}\n\npub fn via_ufcs(engine: &Engine) -> u32 {\n    Engine::ufcs_target(engine)\n}\n\npub(super) struct TraceState {\n    pub(super) ta: u32,\n}\n";
     let tree = fixture_tree(

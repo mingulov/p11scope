@@ -188,34 +188,66 @@ def oracle_counts(report_path):
 
 
 def capture_counts(observed_path):
-    """({(fn, rv_hex): count}, {fn: calls}, observed doc) from observed.json."""
+    """({(fn, rv_hex): count}, {fn: calls}, observed doc) from observed.json.
+
+    Counts must already be exact nonnegative JSON integers; anything
+    else raises a typed ValueError (harness error), never coerces.
+    """
     observed = load_json(observed_path, "observed profile")
     capture = {}
     by_name = {}
     for function in observed.get("functions", []):
-        for name in function.get("names", []):
-            by_name[name] = by_name.get(name, 0) + int(function.get("calls", 0))
-            for rv_hex, count in function.get("rv_counts", {}).items():
+        names = function.get("names", [])
+        calls = require_exact_count(
+            function.get("calls", 0), f"function row {names!r} calls")
+        rv_counts = function.get("rv_counts", {})
+        for rv_hex, count in rv_counts.items():
+            require_exact_count(
+                count,
+                f"function row {names!r} rv_counts[{rv_hex!r}]")
+        for name in names:
+            by_name[name] = by_name.get(name, 0) + calls
+            for rv_hex, count in rv_counts.items():
                 key = (name, rv_hex)
-                capture[key] = capture.get(key, 0) + int(count)
+                capture[key] = capture.get(key, 0) + count
     return capture, by_name, observed
 
 
 def row_rv_totals(functions):
-    """{rv_hex: total count} over observed rows, each row counted once."""
+    """{rv_hex: total count} over observed rows, each row counted once.
+
+    Counts must already be exact nonnegative JSON integers; anything
+    else raises a typed ValueError (harness error), never coerces.
+    """
     totals = {}
     for function in functions or []:
         if not isinstance(function, dict):
             continue
+        names = function.get("names", [])
         for rv_hex, count in (function.get("rv_counts") or {}).items():
-            totals[rv_hex] = totals.get(rv_hex, 0) + int(count)
+            require_exact_count(
+                count,
+                f"function row {names!r} rv_counts[{rv_hex!r}]")
+            totals[rv_hex] = totals.get(rv_hex, 0) + count
     return totals
 
 
-def _exact_count(value):
+def is_exact_count(value):
     """True for a genuine nonnegative JSON integer count (never bool)."""
     return (isinstance(value, int) and not isinstance(value, bool)
             and value >= 0)
+
+
+def require_exact_count(value, where):
+    """value if it is an exact count, else raise a typed ValueError.
+
+    Extraction boundaries call this before any addition or conversion
+    so malformed counts refuse loudly instead of coercing silently;
+    both cell mains turn the ValueError into a harness error.
+    """
+    if not is_exact_count(value):
+        raise ValueError(f"{where} is not an exact integer: {value!r}")
+    return value
 
 
 def overcount_check(capture, alias_totals):
@@ -237,7 +269,7 @@ def overcount_check(capture, alias_totals):
     for key in sorted(capture):
         fn, rv_hex = key
         got = capture[key]
-        if not _exact_count(got):
+        if not is_exact_count(got):
             violations.append({
                 "kind": "non-integer-count", "function": fn,
                 "rv": rv_hex, "upper": None, "got": got,
@@ -253,7 +285,7 @@ def overcount_check(capture, alias_totals):
             })
             continue
         upper = alias_totals[fn]
-        if not _exact_count(upper):
+        if not is_exact_count(upper):
             violations.append({
                 "kind": "non-integer-count", "function": fn,
                 "rv": None, "upper": None, "got": upper,

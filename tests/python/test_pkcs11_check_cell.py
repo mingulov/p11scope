@@ -393,6 +393,10 @@ class OvercountTests(unittest.TestCase):
              {("C_A", rv): 3}, {"C_A": -1},
              [{"kind": "non-integer-count", "function": "C_A",
                "rv": None, "upper": None, "got": -1}]),
+            ("non-integer alias float fails",
+             {("C_A", rv): 3}, {"C_A": 2.5},
+             [{"kind": "non-integer-count", "function": "C_A",
+               "rv": None, "upper": None, "got": 2.5}]),
             ("empty capture passes", {}, {"C_A": 5}, []),
             ("clean function untouched by dirty sibling",
              {("C_A", rv): 6, ("C_B", rv): 2}, {"C_A": 5, "C_B": 5},
@@ -651,7 +655,7 @@ class BothDirectionsEndToEndTests(unittest.TestCase):
                                              encoding="utf-8")
         return tmp
 
-    def run_cell(self, tmp, mode="smoke"):
+    def run_cell(self, tmp, mode="smoke", expect_rows=True):
         out_results = tmp / "results.jsonl"
         out_summary = tmp / "summary.txt"
         result = subprocess.run(
@@ -672,12 +676,47 @@ class BothDirectionsEndToEndTests(unittest.TestCase):
              "--out-summary", str(out_summary)],
             capture_output=True, text=True, timeout=60)
         rows = {}
-        for line in out_results.read_text(
-                encoding="utf-8").splitlines():
-            if line.strip():
-                row = json.loads(line)
-                rows[row["cell"]] = row
+        if expect_rows:
+            for line in out_results.read_text(
+                    encoding="utf-8").splitlines():
+                if line.strip():
+                    row = json.loads(line)
+                    rows[row["cell"]] = row
         return result, rows
+
+    def _malformed_count_cases(self, field, make_rows):
+        bad_values = [("string", "3"), ("bool", True),
+                      ("float", 3.5), ("negative", -1)]
+        for label, bad in bad_values:
+            with self.subTest(label=label):
+                with tempfile.TemporaryDirectory() as tmp:
+                    cell = self.write_cell(tmp, *make_rows(bad))
+                    result, _ = self.run_cell(cell, expect_rows=False)
+                self.assertEqual(result.returncode, 2,
+                                 result.stdout + result.stderr)
+                self.assertIn("not an exact integer", result.stderr)
+                if field == "calls":
+                    self.assertIn("calls is not", result.stderr)
+                else:
+                    self.assertIn("rv_counts", result.stderr)
+
+    def test_malformed_calls_refuse_typed_end_to_end(self):
+        # String, bool, float and negative calls each refuse as a
+        # typed harness error naming the field, never coerce or pass.
+        rv = "0x0000000000000000"
+        self._malformed_count_cases(
+            "calls",
+            lambda bad: ([function_row(["C_GetSlotList"], bad, {rv: 3})],
+                         [function_row(["C_GetSlotList"], bad, {rv: 3})]))
+
+    def test_malformed_rv_counts_refuse_typed_end_to_end(self):
+        # String, bool, float and negative rv counts each refuse as a
+        # typed harness error naming the field, never coerce or pass.
+        rv = "0x0000000000000000"
+        self._malformed_count_cases(
+            "rv",
+            lambda bad: ([function_row(["C_GetSlotList"], 3, {rv: bad})],
+                         [function_row(["C_GetSlotList"], 3, {rv: bad})]))
 
     def test_exact_cells_pass_all_rows(self):
         rv = "0x0000000000000000"

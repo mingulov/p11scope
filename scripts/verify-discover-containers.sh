@@ -168,6 +168,29 @@ MATRIX_FROM = (
     "FROM ubuntu:noble-20260810@sha256:"
     "1e0a86e57d247923571b75e0aaf48a1449cf8c543d51fb3e07a4a7d7bfa79316"
 )
+# Registry-pull retry blocks in whitespace-compacted form (one per pinned
+# platform image, in pull order): three bounded attempts with a backoff
+# around the exact pinned pull. The blocks overlap the recorded platform
+# uses below on purpose: the short pull fragments prove the identity,
+# these blocks prove the transport retry cannot silently regress to a
+# single attempt.
+EXPECTED_PULL_RETRY_BLOCKS = (
+    'discover_pull_attempt=0 while [ "$discover_pull_attempt" -lt 3 ]; do '
+    'discover_pull_attempt=$((discover_pull_attempt + 1)) '
+    'if timeout --signal=TERM --kill-after=5s 300s docker pull -q '
+    '"$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"; then break fi '
+    'if [ "$discover_pull_attempt" -ge 3 ]; then exit 1 fi sleep 30 done',
+    'discover_pull_attempt=0 while [ "$discover_pull_attempt" -lt 3 ]; do '
+    'discover_pull_attempt=$((discover_pull_attempt + 1)) '
+    'if timeout --signal=TERM --kill-after=5s 300s docker pull -q '
+    '"$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE"; then break fi '
+    'if [ "$discover_pull_attempt" -ge 3 ]; then exit 1 fi sleep 30 done',
+    'discover_pull_attempt=0 while [ "$discover_pull_attempt" -lt 3 ]; do '
+    'discover_pull_attempt=$((discover_pull_attempt + 1)) '
+    'if timeout --signal=TERM --kill-after=5s 300s docker pull -q '
+    '"$DISCOVER_MUSL_PLATFORM_IMAGE"; then break fi '
+    'if [ "$discover_pull_attempt" -ge 3 ]; then exit 1 fi sleep 30 done',
+)
 
 
 def check_container_pins(script, matrix):
@@ -285,6 +308,9 @@ def check_container_pins(script, matrix):
     for use in required_driver_uses:
         if compact_production.count(use) != 1:
             raise ValueError(f"missing or duplicated recorded platform use: {use}")
+    for block in EXPECTED_PULL_RETRY_BLOCKS:
+        if compact_production.count(block) != 1:
+            raise ValueError("missing or duplicated registry-pull retry block")
 
 
 script_source = script_path.read_text()
@@ -430,6 +456,33 @@ pin_mutations = (
             "6d199c50733bbd8f001c28042caeae57707725bc7843596a15ea476c300a0cbb",
             "4cd7a3f9ccccbdf1825d14a015a30ac19bf8b959ec3d18aa5da8e6a17ce7ec70",
             1,
+        ),
+        matrix_source,
+    ),
+    (
+        "unretried registry pull",
+        mutate_production(
+            script_source,
+            '    if timeout --signal=TERM --kill-after=5s 300s docker pull -q \\\n        "$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"; then\n        break\n    fi',
+            '    timeout --signal=TERM --kill-after=5s 300s docker pull -q \\\n        "$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"',
+        ),
+        matrix_source,
+    ),
+    (
+        "single-attempt pull bound",
+        mutate_production(
+            script_source,
+            'while [ "$discover_pull_attempt" -lt 3 ]; do',
+            'while [ "$discover_pull_attempt" -lt 1 ]; do',
+        ),
+        matrix_source,
+    ),
+    (
+        "pull retry without backoff",
+        mutate_production(
+            script_source,
+            '    fi\n    sleep 30\ndone',
+            '    fi\ndone',
         ),
         matrix_source,
     ),
@@ -781,13 +834,46 @@ create_discover_network() {
 
 # Keep the index pins above as the recorded supply-chain identities. Pull and
 # create use the statically recorded linux/amd64 manifests directly, so the
-# driver does not need a live manifest-resolution operation.
-timeout --signal=TERM --kill-after=5s 300s docker pull -q \
-    "$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"
-timeout --signal=TERM --kill-after=5s 300s docker pull -q \
-    "$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE"
-timeout --signal=TERM --kill-after=5s 300s docker pull -q \
-    "$DISCOVER_MUSL_PLATFORM_IMAGE"
+# driver does not need a live manifest-resolution operation. Registry reads
+# are the lane's only unpinned transport: a Hub 429/5xx or daemon hiccup
+# fails fast, so each pull gets three bounded attempts with a short backoff.
+# Only the transport is retried; the pulled identity never changes.
+discover_pull_attempt=0
+while [ "$discover_pull_attempt" -lt 3 ]; do
+    discover_pull_attempt=$((discover_pull_attempt + 1))
+    if timeout --signal=TERM --kill-after=5s 300s docker pull -q \
+        "$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"; then
+        break
+    fi
+    if [ "$discover_pull_attempt" -ge 3 ]; then
+        exit 1
+    fi
+    sleep 30
+done
+discover_pull_attempt=0
+while [ "$discover_pull_attempt" -lt 3 ]; do
+    discover_pull_attempt=$((discover_pull_attempt + 1))
+    if timeout --signal=TERM --kill-after=5s 300s docker pull -q \
+        "$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE"; then
+        break
+    fi
+    if [ "$discover_pull_attempt" -ge 3 ]; then
+        exit 1
+    fi
+    sleep 30
+done
+discover_pull_attempt=0
+while [ "$discover_pull_attempt" -lt 3 ]; do
+    discover_pull_attempt=$((discover_pull_attempt + 1))
+    if timeout --signal=TERM --kill-after=5s 300s docker pull -q \
+        "$DISCOVER_MUSL_PLATFORM_IMAGE"; then
+        break
+    fi
+    if [ "$discover_pull_attempt" -ge 3 ]; then
+        exit 1
+    fi
+    sleep 30
+done
 
 # Vendored so container builds need no network (sandbox git quirks).
 # The vendor config is rewritten with absolute /src paths because it is

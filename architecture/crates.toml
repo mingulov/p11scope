@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Workspace crate table for v0.7.3 (scaffolding; M0.5 adds dependency edges).
+# schema = "p11scope-crates/1"
+#
+# One [[crate]] per workspace member plus the root package: the licence and
+# publish flag must match the crate's Cargo.toml exactly. Allowed dependency
+# edges between shared crates are recorded here once scopekit-* crates join
+# the line (plan section 2.8: hostenv -> procfs; temporary dev-dependencies
+# on p11scope-manifest name the packet that removes them).
+schema = "p11scope-crates/1"
+
+[[crate]]
+name = "p11scope"
+path = "."
+license = "GPL-3.0-or-later"
+publish = false
+
+[[crate]]
+name = "p11scope-discover"
+path = "crates/discover"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[crate]]
+name = "p11scope-manifest"
+path = "crates/manifest"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[crate]]
+name = "p11scope-ebpf-common"
+path = "crates/ebpf-common"
+license = "GPL-2.0-or-later"
+publish = false
+
+[[crate]]
+name = "p11scope-bpf-multi"
+path = "crates/bpf-multi"
+license = "GPL-3.0-or-later"
+publish = false

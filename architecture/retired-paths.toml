@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Retired paths for v0.7.3 owner swaps (plan section 3.5).
+# schema = "p11scope-retired-paths/1"
+#
+# No swaps have landed, so no rows yet. Each owner swap appends one
+# [[retired]] row (old_path, new_path); the checker warns on uses of old
+# paths until wave 5 turns the rule to deny.
+schema = "p11scope-retired-paths/1"

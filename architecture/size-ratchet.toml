@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Size ratchet for v0.7.3 (scaffolding; M0.5 refines to production lines).
+# schema = "p11scope-size-ratchet/1"
+#
+# max_lines is a ceiling on total lines per file at B0 (wc -l, 810cadbdb).
+# Tests-out and production splits only shrink parents, so the ceiling holds
+# through waves 1 and 2; a count above it means the file grew. M0.5 replaces
+# these with production-only counts from archcheck and tightens them after
+# the splits (plan section 3.8).
+schema = "p11scope-size-ratchet/1"
+
+[[file]]
+path = "src/discovery/engine.rs"
+max_lines = 49799
+
+[[file]]
+path = "src/discovery/inventory_coordinator.rs"
+max_lines = 61829
+
+[[file]]
+path = "src/run.rs"
+max_lines = 39784
+
+[[file]]
+path = "src/semantics_objects/journal.rs"
+max_lines = 40766
+
+[[file]]
+path = "src/discovery/identity.rs"
+max_lines = 36221
+
+[[file]]
+path = "src/attach.rs"
+max_lines = 28311
+
+[[file]]
+path = "src/discovery/scan.rs"
+max_lines = 36839
+
+[[file]]
+path = "src/plan.rs"
+max_lines = 28170
+
+[[file]]
+path = "src/inventory/mod.rs"
+max_lines = 37938
+
+[[file]]
+path = "src/discovery/caller_registry.rs"
+max_lines = 16331
+
+[[file]]
+path = "src/render.rs"
+max_lines = 23790
+
+[[file]]
+path = "src/inventory/semantics/joint/machine.rs"
+max_lines = 7328
+
+[[file]]
+path = "src/semantic_capture.rs"
+max_lines = 6401
+
+[[file]]
+path = "src/inventory/present.rs"
+max_lines = 6187
+
+[[file]]
+path = "src/discovery/engine_tests.rs"
+max_lines = 127834

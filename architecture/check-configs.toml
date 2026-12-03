@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Cargo check configurations for v0.7.3 (field tool, lanes).
+# schema = "p11scope-check-configs/1"
+#
+# The first seven are the check/clippy invocations of
+# .github/workflows/ci.yml lines 284-296 (arguments after `cargo +TOOLCHAIN`,
+# verbatim). The next six are one `cargo check` per feature in the root
+# Cargo.toml [features] table (feature = "<name>"; the default config carries
+# no --features flag). A tool runs each as `cargo <command>` (appending its
+# own --message-format=json when it needs spans).
+schema = "p11scope-check-configs/1"
+
+[[config]]
+name = "ci-default-check"
+source = ".github/workflows/ci.yml:284"
+command = "check --locked --offline --workspace --all-targets"
+
+[[config]]
+name = "ci-default-clippy"
+source = ".github/workflows/ci.yml:285"
+command = "clippy --locked --offline --workspace --all-targets -- -D warnings"
+
+[[config]]
+name = "ci-wide-clippy"
+source = ".github/workflows/ci.yml:288"
+command = "clippy --locked --offline -p p11scope --all-targets --features wide-detailed-2112 -- -D warnings"
+
+[[config]]
+name = "ci-musl-check"
+source = ".github/workflows/ci.yml:293"
+command = "check --locked --offline --workspace --all-targets --target x86_64-unknown-linux-musl"
+
+[[config]]
+name = "ci-musl-clippy"
+source = ".github/workflows/ci.yml:294"
+command = "clippy --locked --offline --workspace --all-targets --target x86_64-unknown-linux-musl -- -D warnings"
+
+[[config]]
+name = "ci-p0-check"
+source = ".github/workflows/ci.yml:295"
+command = "check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes"
+
+[[config]]
+name = "ci-p0-musl-check"
+source = ".github/workflows/ci.yml:296"
+command = "check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes --target x86_64-unknown-linux-musl"
+
+[[config]]
+name = "feature-default"
+source = "Cargo.toml [features] default"
+feature = "default"
+command = "check --locked --offline --workspace --all-targets"
+
+[[config]]
+name = "feature-unsafe-unvalidated-metadata"
+source = "Cargo.toml [features] unsafe-unvalidated-metadata"
+feature = "unsafe-unvalidated-metadata"
+command = "check --locked --offline --workspace --all-targets --features unsafe-unvalidated-metadata"
+
+[[config]]
+name = "feature-wide-detailed-2112"
+source = "Cargo.toml [features] wide-detailed-2112"
+feature = "wide-detailed-2112"
+command = "check --locked --offline --workspace --all-targets --features wide-detailed-2112"
+
+[[config]]
+name = "feature-stub-object-attributes"
+source = "Cargo.toml [features] stub-object-attributes"
+feature = "stub-object-attributes"
+command = "check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes"
+
+[[config]]
+name = "feature-skip-attribution"
+source = "Cargo.toml [features] skip-attribution"
+feature = "skip-attribution"
+command = "check --locked --offline --workspace --all-targets --features skip-attribution"
+
+[[config]]
+name = "feature-h6-reexec-diagnostic"
+source = "Cargo.toml [features] h6-reexec-diagnostic"
+feature = "h6-reexec-diagnostic"
+command = "check --locked --offline --workspace --all-targets --features h6-reexec-diagnostic"

@@ -1,0 +1,5 @@
+35f9da60ef00871533f210c999495444632769b0f8f8ede00d2152c33eccc60f  tests/fixtures/key-operations/object-observations.json
+b57cdead4a3289627104486a429cec5f2aa35a218b187d3cdda03e992775138e  tests/fixtures/key-operations/object-observations-v5.json
+317394312b5ceee8a7924af08ff1da238c31492445ecb8a4947ac0b8a4a8ca67  tests/fixtures/key-operations/object-observations-v6.json
+0d7d9ccf1f4ba4c9751a745523fe5ea86d4ecdb130f416b7239b53e0386e23a0  tests/fixtures/key-operations/provider-observations-v8.json
+ae65df565957772a6f8af93a2b54d65b9ebec068c7cec1d68b80ec8b1fb50695  tests/fixtures/receipt/input-ledger-golden.tsv

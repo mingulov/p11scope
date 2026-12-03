@@ -668,8 +668,8 @@ class WrapperTests(unittest.TestCase):
                  'echo "build:discover" >"$RUN_PRIVATE_STAGE_FILE"; true'],
                 directory)
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, (FIXED_PASS + "\n").encode())
-        self.assertEqual(summary, (FIXED_PASS + "\n").encode())
+        self.assertEqual(result.stdout, (FIXED_STEP_PASS + "\n").encode())
+        self.assertEqual(summary, (FIXED_STEP_PASS + "\n").encode())
 
     def test_wrapper_creates_missing_summary_parent(self):
         # The summary path must not depend on a child-created
@@ -704,9 +704,9 @@ class WrapperTests(unittest.TestCase):
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 env=env, cwd=ROOT)
             self.assertEqual(result.returncode, 0)
-            self.assertEqual(result.stdout, (FIXED_PASS + "\n").encode())
+            self.assertEqual(result.stdout, (FIXED_STEP_PASS + "\n").encode())
             self.assertEqual(summary.read_bytes(),
-                             (FIXED_PASS + "\n").encode())
+                             (FIXED_STEP_PASS + "\n").encode())
 
     def test_wrapper_canary_wins_over_stage(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -995,8 +995,8 @@ class EmitterTests(unittest.TestCase):
                  "emit", "--stage-file", str(token), "0", str(passed)],
                 capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0)
-            self.assertEqual(result.stdout, FIXED_PASS + "\n")
-            self.assertEqual(passed.read_text(), FIXED_PASS + "\n")
+            self.assertEqual(result.stdout, FIXED_STEP_PASS + "\n")
+            self.assertEqual(passed.read_text(), FIXED_STEP_PASS + "\n")
             canary = directory / "canary.summary"
             result = subprocess.run(
                 [sys.executable, "-I", str(ROOT / "scripts/_canary_emit.py"),

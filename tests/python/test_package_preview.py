@@ -583,7 +583,7 @@ else:
         result, public = self.assemble("full")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.summary_of(public).read_text(),
-                         "privacy canary passed\n")
+                         "step passed; output withheld\n")
         for failure, status, token in (
                 ("builder", 37, "build:unknown"),
                 ("source", 39, "export-source"),

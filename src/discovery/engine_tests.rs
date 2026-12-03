@@ -101968,16 +101968,20 @@ fn no_context_row_landed_export_keeps_a_typed_late_attach_row() {
     engine.settle_terminal_drain();
     child.close();
     assert!(
-        engine.counters.object_skips.iter().any(|skip| {
-            skip.subject == "live export hook" && skip.reason == LATE_REASON
-        }),
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| { skip.subject == "live export hook" && skip.reason == LATE_REASON }),
         "the landed retry keeps its late-attach counter row: {:?}",
         engine.counters.object_skips
     );
     assert!(
-        engine.plan.skipped.iter().any(|skip| {
-            skip.subject == "live export hook" && skip.reason == LATE_REASON
-        }),
+        engine
+            .plan
+            .skipped
+            .iter()
+            .any(|skip| { skip.subject == "live export hook" && skip.reason == LATE_REASON }),
         "the plan row discloses the late attach: {:?}",
         engine.plan.skipped
     );
@@ -102041,14 +102045,10 @@ fn no_context_ledger_landed_getter_keeps_its_typed_late_attach_row() {
         engine.plan.skipped
     );
     assert!(
-        engine
-            .capture_facts
-            .history
-            .losses
-            .contains_key(&(
-                "live manifest getter hook".to_string(),
-                LATE_REASON.to_string()
-            )),
+        engine.capture_facts.history.losses.contains_key(&(
+            "live manifest getter hook".to_string(),
+            LATE_REASON.to_string()
+        )),
         "the history loss discloses the late getter attach: {:?}",
         engine.capture_facts.history.losses
     );

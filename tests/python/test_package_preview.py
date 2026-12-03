@@ -469,15 +469,23 @@ with open(os.environ["FAKE_EVENTS"], "a") as log:
 def value(option):
     return args[args.index(option) + 1]
 if name == "build-release.sh":
+    if os.environ.get("FAIL_CHILD") == "preseal":
+        # A seal/usage refusal before the receipt exists: no receipt
+        # at all, like the real driver before receipt_prepare_root.
+        sys.exit(77)
     mode = value("--capture-mode")
     if os.environ.get("FAIL_CHILD") == "builder" or mode == os.environ.get("FAIL_MODE"):
         # Like the real driver, the receipt root exists for every
-        # body failure; only the stdout log depends on progress.
+        # body failure; the typed stage record and the stdout log
+        # each depend on how far the body got.
         receipt = pathlib.Path(args[-1])
         receipt.mkdir()
         headers = os.environ.get("FAIL_HEADERS")
         if headers is not None:
             (receipt / "stdout.log").write_text(headers + "\\n")
+        record = os.environ.get("FAIL_STAGE_RECORD")
+        if record is not None:
+            (receipt / "stage").write_text(record)
         sys.exit(37)
     receipt = pathlib.Path(args[-1])
     receipt.mkdir()
@@ -514,7 +522,7 @@ else:
         (scripts / "_canary_emit.py").symlink_to(ROOT / "scripts/_canary_emit.py")
 
     def assemble(self, mode, *, jobs="2", failure="", fail_mode="",
-                   fail_headers=None, tag=""):
+                   fail_headers=None, fail_record=None, tag=""):
         self.assertTrue(WORKFLOW.is_file(), "the package-only workflow is missing")
         runner = self.base / (mode + "-" + (failure or fail_mode or "success") + tag)
         runner.mkdir()
@@ -524,6 +532,8 @@ else:
                "FAIL_CHILD": failure, "FAIL_MODE": fail_mode}
         if fail_headers is not None:
             env["FAIL_HEADERS"] = fail_headers
+        if fail_record is not None:
+            env["FAIL_STAGE_RECORD"] = fail_record
         result = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c",
                                  step("Build and assemble public package")["run"]],
                                 cwd=self.repo, env=env, text=True, capture_output=True, timeout=10)
@@ -566,16 +576,16 @@ else:
         # The real wrapper, step and emitter with stub children: each
         # failing stage exits with its own code and the summary names
         # the stage token plus that code. The builder stub writes no
-        # receipt log here, so the build failure is unattributed
-        # preflight; the receipt failure surfaces through the package
-        # stage, which is the stage that exited.
+        # stage record here, so the build failure is typed unknown;
+        # the receipt failure surfaces through the package stage,
+        # which is the stage that exited.
         self.prepare_package_children()
         result, public = self.assemble("full")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.summary_of(public).read_text(),
                          "privacy canary passed\n")
         for failure, status, token in (
-                ("builder", 37, "build:preflight"),
+                ("builder", 37, "build:unknown"),
                 ("source", 39, "export-source"),
                 ("notices", 41, "release-notices"),
                 ("package", 43, "package-release"),
@@ -589,45 +599,26 @@ else:
                     f"step failed at stage {token}; exit {status}; "
                     "output withheld\n")
 
-    def test_builder_failure_attributes_the_furthest_body_header(self):
-        # The build token refines to the furthest release-body header
-        # in the receipt stdout log; sub-script lane headers never
-        # match, and a log without a known header -- or log-shaped
-        # hostile text -- falls back to preflight, never to raw log
-        # bytes. Every (header, token) row runs the real step.
+    def test_builder_failure_reports_only_the_typed_stage_record(self):
+        # The build token comes only from the receipt stage record:
+        # every record value the writer can emit renders its staged
+        # line through the real wrapper, step and emitter.
         self.prepare_package_children()
-        rows = (
-            ("=== release privacy gate ===", "build:privacy-gate"),
-            ("=== p11scope: dynamic-build attach correctness ===",
-             "build:attach-e2e"),
-            ("=== p11scope: isolated safe-only official static build ===",
-             "build:static-build"),
-            ("=== p11scope-discover: dynamic glibc + dynamic musl builds ===",
-             "build:discover"),
-            ("=== packaged discovery helper smoke ===",
-             "build:helper-smoke"),
-            ("=== p11scope: smoke run of the packaged STATIC artifact itself ===",
-             "build:static-smoke"),
-            ("=== official static hostile-target smoke ===",
-             "build:hostile-smoke"),
-            ("=== dist/ ===", "build:dist"),
-            # A finished body that still exits nonzero failed in
-            # finalize, not in the body.
-            ("=== build-release: ALL OK ===", "build:finalize"),
-        )
-        for index, (header, token) in enumerate(rows):
-            with self.subTest(header=header):
-                # Earlier headers plus interleaved sub-script lane
-                # headers prove the furthest BODY header wins.
-                log = "\n".join([
-                    "=== release privacy gate ===",
-                    "=== owned-default-metrics (default owned metrics) ===",
-                    "=== build ===",
-                    header,
-                    "=== some-later-sub-script-lane (default trace) ===",
-                ])
+        for index, token in enumerate((
+                "build:preflight",
+                "build:privacy-gate",
+                "build:attach-e2e",
+                "build:static-build",
+                "build:discover",
+                "build:helper-smoke",
+                "build:static-smoke",
+                "build:hostile-smoke",
+                "build:dist",
+                "build:finalize",
+        )):
+            with self.subTest(token=token):
                 result, public = self.assemble(
-                    "full", failure="builder", fail_headers=log,
+                    "full", failure="builder", fail_record=token + "\n",
                     tag=f"-{index}")
                 self.assertEqual(result.returncode, 37,
                                  result.stdout + result.stderr)
@@ -635,41 +626,252 @@ else:
                     self.summary_of(public).read_text(),
                     f"step failed at stage {token}; exit 37; "
                     "output withheld\n")
-        # No known header anywhere: only sub-script lanes, hostile
-        # lookalikes, an empty log. All preflight, none echoed.
-        hostile = "=== release privacy gate ===\n".replace("gate", "gate ")
-        for index, log in enumerate((
-                "=== owned-default-metrics (default owned metrics) ===\n"
-                "=== build ===",
-                hostile + "===  ===\n=== x === y ===",
-                "",
-                "plain text without headers\n",
-        )):
-            with self.subTest(log=log):
+
+    def test_builder_failure_fails_closed_on_unusable_record(self):
+        # Anything but exact record bytes fails closed to typed
+        # unknown: missing, empty, garbage, partial, multi-line,
+        # framing variants, a planted unknown, padded. None echoed.
+        self.prepare_package_children()
+        twins = (
+            None,
+            "",
+            "not a stage\n",
+            "build:disc\n",
+            "build:discover\nevil\n",
+            "build:discover",
+            "build:discover\n\n",
+            "build:unknown\n",
+            "  build:discover  \n",
+            "BUILD:DISCOVER\n",
+        )
+        for index, record in enumerate(twins):
+            with self.subTest(record=record):
                 result, public = self.assemble(
-                    "full", failure="builder", fail_headers=log,
-                    tag=f"-fallback-{index}")
+                    "full", failure="builder", fail_record=record,
+                    tag=f"-twin-{index}")
                 self.assertEqual(result.returncode, 37,
                                  result.stdout + result.stderr)
                 summary = self.summary_of(public).read_text()
                 self.assertEqual(
                     summary,
-                    "step failed at stage build:preflight; exit 37; "
+                    "step failed at stage build:unknown; exit 37; "
                     "output withheld\n")
-                self.assertNotIn("owned-default-metrics", summary)
+        self.assertNotIn("evil", summary)
+        self.assertNotIn("BUILD", summary)
 
-    def test_build_headers_stay_in_sync_with_the_release_body(self):
-        # The step maps the release body's own === headers; if the
-        # body renames one, the mapping must follow in the same patch
-        # instead of silently degrading to preflight.
+    def test_misleading_log_headers_cannot_select_a_stage(self):
+        # Devin's review probe, verbatim scenario: the stdout log
+        # carries a later exact header (=== build-release: ALL OK ===)
+        # while the typed record says build:privacy-gate. The old
+        # log-grep design reported build:finalize; the record reader
+        # must report the record. Log bytes are never consulted.
+        self.prepare_package_children()
+        log = "\n".join([
+            "=== release privacy gate ===",
+            "unrelated output carrying a literal header:",
+            "=== build-release: ALL OK ===",
+        ])
+        result, public = self.assemble(
+            "full", failure="builder", fail_headers=log,
+            fail_record="build:privacy-gate\n", tag="-probe")
+        self.assertEqual(result.returncode, 37,
+                         result.stdout + result.stderr)
+        summary = self.summary_of(public).read_text()
+        self.assertEqual(
+            summary,
+            "step failed at stage build:privacy-gate; exit 37; "
+            "output withheld\n")
+        self.assertNotIn("ALL OK", summary)
+
+    def test_preseal_refusal_reports_unknown_with_writable_summary(self):
+        # A refusal before the receipt exists (no receipt directory
+        # at all) still lands a typed summary: the wrapper owns the
+        # summary parent, so emission never depends on the child.
+        self.prepare_package_children()
+        result, public = self.assemble("full", failure="preseal")
+        self.assertEqual(result.returncode, 77,
+                         result.stdout + result.stderr)
+        summary = self.summary_of(public)
+        self.assertTrue(summary.is_file())
+        self.assertEqual(
+            summary.read_text(),
+            "step failed at stage build:unknown; exit 77; "
+            "output withheld\n")
+
+    def test_stage_reader_consumes_only_the_record_file(self):
+        # Unit behavioral twin for the step's reader function: valid
+        # bytes accepted, filesystem-shaped abuse (symlink, directory,
+        # unreadable, binary) fails closed, and a misleading stdout
+        # log sitting next to the record is never opened.
+        step = (ROOT / "scripts/ci/release-build-step.sh").read_text()
+        start = step.index("build_stage_token() {")
+        end = step.index("\n}\n", start) + len("\n}\n")
+        harness = self.base / "read-stage.sh"
+        harness.write_text(
+            "set -eu\n" + step[start:end]
+            + 'build_stage_token "$1"\n')
+        cases = (
+            ("record", "build:discover\n", "build:discover"),
+            ("missing", None, "build:unknown"),
+            ("empty", "", "build:unknown"),
+            ("garbage", "EVIL\n", "build:unknown"),
+            ("partial", "build:disc\n", "build:unknown"),
+            ("multiline", "build:discover\nevil\n", "build:unknown"),
+            ("bare", "build:discover", "build:unknown"),
+            ("doublenl", "build:discover\n\n", "build:unknown"),
+        )
+        for name, body, want in cases:
+            with self.subTest(name=name):
+                root = self.base / f"reader-{name}"
+                (root / "receipt").mkdir(parents=True)
+                if body is not None:
+                    (root / "receipt" / "stage").write_text(body)
+                result = subprocess.run(
+                    ["sh", str(harness), str(root)],
+                    text=True, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, want)
+        abuse = self.base / "reader-abuse"
+        (abuse / "receipt").mkdir(parents=True)
+        genuine = abuse / "receipt" / "genuine"
+        genuine.write_text("build:discover\n")
+        (abuse / "receipt" / "stage").symlink_to(genuine)
+        result = subprocess.run(
+            ["sh", str(harness), str(abuse)],
+            text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "build:unknown")
+        directory = self.base / "reader-directory"
+        (directory / "receipt" / "stage").mkdir(parents=True)
+        result = subprocess.run(
+            ["sh", str(harness), str(directory)],
+            text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "build:unknown")
+        locked = self.base / "reader-locked"
+        (locked / "receipt").mkdir(parents=True)
+        stage = locked / "receipt" / "stage"
+        stage.write_text("build:discover\n")
+        stage.chmod(0o000)
+        try:
+            result = subprocess.run(
+                ["sh", str(harness), str(locked)],
+                text=True, capture_output=True, timeout=10)
+        finally:
+            stage.chmod(0o600)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "build:unknown")
+        binary = self.base / "reader-binary"
+        (binary / "receipt").mkdir(parents=True)
+        (binary / "receipt" / "stage").write_bytes(b"\xff\xfe\n")
+        result = subprocess.run(
+            ["sh", str(harness), str(binary)],
+            text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "build:unknown")
+        # The misleading log beside a true record: never consulted.
+        probe = self.base / "reader-probe"
+        (probe / "receipt").mkdir(parents=True)
+        (probe / "receipt" / "stage").write_text("build:privacy-gate\n")
+        (probe / "receipt" / "stdout.log").write_text(
+            "=== release privacy gate ===\n"
+            "=== build-release: ALL OK ===\n")
+        result = subprocess.run(
+            ["sh", str(harness), str(probe)],
+            text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "build:privacy-gate")
+
+    def test_stage_transitions_pair_tokens_with_headers(self):
+        # The writer's 10 call sites in file order (init and finalize
+        # live in the driver before the body function): headerless
+        # preflight, headerless finalize, then the 8 body transitions
+        # with their human headers. Any dropped, added, moved or
+        # re-tokened transition breaks this table.
         body = (ROOT / "scripts/build-release.sh").read_text()
-        headers = re.findall(r'^echo "(=== .* ===)"$', body, re.M)
-        self.assertEqual(len(headers), 9)
-        self.assertEqual(len(set(headers)), 9)
-        step_body = (ROOT / "scripts/ci/release-build-step.sh").read_text()
-        matched = re.findall(r"-e '(=== .* ===)'", step_body)
-        self.assertEqual(len(matched), 9)
-        self.assertEqual(set(matched), set(headers))
+        calls = re.findall(
+            r"^\s*receipt_stage (\S+)(?: '(.*)')?$", body, re.M)
+        self.assertEqual(calls, [
+            ("build:preflight", ""),
+            ("build:finalize", ""),
+            ("build:privacy-gate", "=== release privacy gate ==="),
+            ("build:attach-e2e",
+             "=== p11scope: dynamic-build attach correctness ==="),
+            ("build:static-build",
+             "=== p11scope: isolated safe-only official static build ==="),
+            ("build:discover",
+             "=== p11scope-discover: dynamic glibc + dynamic musl builds ==="),
+            ("build:helper-smoke",
+             "=== packaged discovery helper smoke ==="),
+            ("build:static-smoke",
+             "=== p11scope: smoke run of the packaged STATIC artifact itself ==="),
+            ("build:hostile-smoke",
+             "=== official static hostile-target smoke ==="),
+            ("build:dist", "=== dist/ ==="),
+        ])
+        # Semantic anchors: init runs after the receipt exists and
+        # finalize runs after the last body invocation.
+        self.assertLess(
+            body.index('receipt_prepare_root "$1"'),
+            body.index("receipt_stage build:preflight"))
+        self.assertLess(
+            body.rindex('release_body > "$RECEIPT_ROOT/stdout.log"'),
+            body.index("receipt_stage build:finalize"))
+
+    def test_step_never_consults_logs(self):
+        # Structural guard for the blocking review finding: the step
+        # decides only from the typed record, so no log-reading tool
+        # or log path may appear in it. A reintroduced grep fails
+        # here before it can misattribute a stage.
+        step = (ROOT / "scripts/ci/release-build-step.sh").read_text()
+        for marker in ("grep", "tail -n", "stdout.log", "stderr.log",
+                       "build_stage_suffix"):
+            self.assertNotIn(marker, step)
+
+    def test_only_completion_header_stays_a_bare_echo(self):
+        # Every stage transition goes through the typed helper; the
+        # completion marker is log-only by design. A future stage
+        # added with a bare echo fails here and must use the helper.
+        body = (ROOT / "scripts/build-release.sh").read_text()
+        self.assertEqual(
+            re.findall(r'^echo "(=== .* ===)"$', body, re.M),
+            ["=== build-release: ALL OK ==="])
+
+    def test_stage_helper_writes_record_then_header(self):
+        # Behavioral mechanics of the writer helper: record bytes
+        # exact, header echoed after, overwrite wins, headerless
+        # transition silent, unwritable root refuses without print.
+        script = (ROOT / "scripts/build-release.sh").read_text()
+        start = script.index("receipt_stage() {")
+        end = script.index("\n}\n", start) + len("\n}\n")
+        harness = self.base / "stage-helper.sh"
+        harness.write_text(
+            "set -eu\nRECEIPT_ROOT=$1; shift\n" + script[start:end]
+            + 'receipt_stage "$@" || echo "REFUSED:$?"\n')
+        root = self.base / "helper-root"
+        root.mkdir()
+        result = subprocess.run(
+            ["sh", str(harness), str(root),
+             "build:discover", "=== human header ==="],
+            text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((root / "stage").read_bytes(),
+                         b"build:discover\n")
+        self.assertEqual(result.stdout, "=== human header ===\n")
+        result = subprocess.run(
+            ["sh", str(harness), str(root), "build:finalize"],
+            text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((root / "stage").read_bytes(),
+                         b"build:finalize\n")
+        self.assertEqual(result.stdout, "")
+        missing = self.base / "helper-missing"
+        result = subprocess.run(
+            ["sh", str(harness), str(missing),
+             "build:discover", "=== human header ==="],
+            text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "REFUSED:1\n")
 
     def test_failed_body_logs_name_the_furthest_stage_and_dump_the_tails(self):
         # The release body redirects into the receipt logs, which no

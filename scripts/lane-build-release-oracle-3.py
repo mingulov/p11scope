@@ -11,7 +11,7 @@ if sys.argv[1:] in (["--help"], ["-h"]):
 
 import os, stat, sys
 root=sys.argv[1]
-if set(os.listdir(root)) != {"facts.log","stdout.log","stderr.log","artifacts","work"}: raise SystemExit("foreign root entry")
+if set(os.listdir(root)) != {"facts.log","stdout.log","stderr.log","stage","artifacts","work"}: raise SystemExit("foreign root entry")
 for directory, dirs, files in os.walk(root,followlinks=False):
     if stat.S_IMODE(os.lstat(directory).st_mode)!=0o700: raise SystemExit("directory mode")
     for name in dirs+files:

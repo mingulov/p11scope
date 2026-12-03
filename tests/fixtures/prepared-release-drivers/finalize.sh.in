@@ -29,6 +29,10 @@ HAMMER_SOURCE_HASH=$(sha256sum scripts/fixtures/hammer.c); HAMMER_SOURCE_HASH=${
 CHECKER_SOURCE_HASH=$(sha256sum scripts/check-capture-evidence.py); CHECKER_SOURCE_HASH=${CHECKER_SOURCE_HASH%% *}
 if [ "$LANE" = release ]; then
     RECEIPT_ROOT=$ROOT; RECEIPT_FACTS=$FACTS; RECEIPT_ROOT_ID=$ROOT_ID
+    # The real driver always maintains the typed stage record; the
+    # synthetic receipt carries it through the real helper so the
+    # finalizer oracle sees the exact production shape.
+    receipt_stage build:finalize
     RECEIPT_ARTIFACTS_ID=$ARTIFACTS_ID; RECEIPT_WORK_ID=$WORK_ID
     RECEIPT_HEAD=$HEAD_ID; RECEIPT_TREE=$TREE_ID
     RECEIPT_PREPARED_PREFIX=$ROOT/artifacts/release.prepared

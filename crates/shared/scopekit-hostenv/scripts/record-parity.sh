@@ -41,6 +41,23 @@ if [ -n "$(git status --porcelain -- src crates tests | grep -v " $LANE/" || tru
     git status --porcelain -- src crates tests | grep -v " $LANE/" | head -n 10 >&2
     exit 2
 fi
+# The recorded-from sources must be the exact base blobs (identical at
+# 85a4fb307 and 810cadbdb): a drifted source fails loudly instead of
+# silently recording the wrong implementation.
+for spec in \
+    "ea01958c4fef89acc432a6fa6cedb9f965af2e5b src/fd_budget.rs" \
+    "ef96710ff6a17d14ec20dd6986e48adcba7fffa7 src/caps.rs" \
+    "83abd444407a2a725561def92466e09e3abc8141 src/process_access.rs" \
+    "8532679cbc287617cdb77eea2d3e6aaebdd2d59d src/discovery/sweep_attribution.rs" \
+; do
+    want=${spec%% *}
+    file=${spec#* }
+    got=$(git hash-object "$file")
+    if [ "$got" != "$want" ]; then
+        echo "FATAL: $file is $got, want base blob $want" >&2
+        exit 2
+    fi
+done
 if [ -e "$HARNESS" ]; then
     echo "FATAL: leftover $HARNESS exists" >&2
     exit 2
@@ -502,6 +519,525 @@ fn record_hostenv_parity() {
         }
         out.flush().unwrap();
     }
+
+    // -- lease programs -----------------------------------------------------
+    {
+        use crate::discovery::sweep_attribution::{
+            FdLease, IoResources, ReservationOwner, SegmentPolicy,
+        };
+        let mut out = std::fs::File::create(dir.join("lease.txt")).unwrap();
+        header(&mut out, "ENVELOPE flip=<N> | LEASE ops=<op;...> => <step;...> (step=result|snap14; snap=u0,u1,u2,u3,p0,p1,p2,p3,pt,pa,e,pe,el,cc). No POISON lines: the ledger mutex is module-private, so poisoning is pinned by unit tests + the byte-diff instead.");
+
+        // Error mapping: NoHeadroom is the live FD_RESOURCE_REASON const;
+        // the boundary message is the one other refusal text (tripwired).
+        fn err_kind(error: &str) -> &'static str {
+            if error == crate::discovery::sweep_attribution::FD_RESOURCE_REASON {
+                "N"
+            } else {
+                assert_eq!(
+                    error, "identity FD census requires a quiescent collection boundary",
+                    "unexpected refusal text"
+                );
+                "B"
+            }
+        }
+
+        // Derive the immediate-envelope floor from behavior: the smallest
+        // headroom at which an immediate pin succeeds (not transcribed).
+        let mut flip = usize::MAX;
+        for headroom in 0..16usize {
+            let policy = SegmentPolicy {
+                headroom,
+                workers: 0,
+                retained: 0,
+                max_ranges: 0,
+            };
+            let owner = ReservationOwner::new(policy);
+            if owner.immediate().pin().is_ok() {
+                flip = headroom;
+                break;
+            }
+        }
+        writeln!(out, "ENVELOPE flip={flip}").unwrap();
+
+        // Snapshot a live owner through its test readers.
+        fn snap(owner: &ReservationOwner, limit: usize, complete: bool) -> String {
+            let (used, peak, total, allowance) = owner.state_for_test();
+            let (examined, peak_examined) = owner.examined_for_test();
+            format!(
+                "{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                used[0],
+                used[1],
+                used[2],
+                used[3],
+                peak[0],
+                peak[1],
+                peak[2],
+                peak[3],
+                total,
+                allowance,
+                examined,
+                peak_examined,
+                limit,
+                complete as u8,
+            )
+        }
+
+        // Scripted op programs. Each step records its result plus the
+        // full snapshot; drops reference lease ids minted by ok steps.
+        // NOTE: the immediate-io flag is module-private and unreadable
+        // from here, so ok-steps record no flag bit; `is_immediate_io`
+        // is pinned by construction-matrix unit tests plus the byte-diff.
+        #[derive(Clone, Debug)]
+        enum Op {
+            New { h: usize, w: usize, r: usize },
+            Forx { h: usize, w: usize, r: usize, cap: usize },
+            Ex,
+            Pin(bool),
+            Tr(bool),
+            Drop(usize),
+            Rec { h: usize, w: usize, r: usize },
+            Cap,
+            Same(u8, u8),
+        }
+
+        impl Op {
+            fn render(&self) -> String {
+                match *self {
+                    Op::New { h, w, r } => format!("new:{h},{w},{r}"),
+                    Op::Forx { h, w, r, cap } => format!("forx:{h},{w},{r},{cap}"),
+                    Op::Ex => "ex".to_string(),
+                    Op::Pin(i) => format!("pin:{}", i as u8),
+                    Op::Tr(i) => format!("tr:{}", i as u8),
+                    Op::Drop(id) => format!("drop:{id}"),
+                    Op::Rec { h, w, r } => format!("rec:{h},{w},{r}"),
+                    Op::Cap => "cap".to_string(),
+                    Op::Same(a, b) => format!("same:{a},{b}"),
+                }
+            }
+        }
+
+        struct Prog {
+            owner: ReservationOwner,
+            other: ReservationOwner,
+            leases: Vec<Option<FdLease>>,
+            limit: usize,
+            complete: bool,
+        }
+
+        impl Prog {
+            fn fresh() -> Self {
+                let blank = SegmentPolicy {
+                    headroom: 64,
+                    workers: 1,
+                    retained: 1,
+                    max_ranges: 0,
+                };
+                Self {
+                    owner: ReservationOwner::new(blank),
+                    other: ReservationOwner::new(blank),
+                    leases: Vec::new(),
+                    limit: 0,
+                    complete: false,
+                }
+            }
+
+            fn policy(h: usize, w: usize, r: usize) -> SegmentPolicy {
+                SegmentPolicy {
+                    headroom: h,
+                    workers: w,
+                    retained: r,
+                    max_ranges: 0,
+                }
+            }
+
+            fn resource(&self, which: u8) -> IoResources {
+                match which {
+                    0 => self.owner.batch(),
+                    1 => self.owner.immediate(),
+                    2 => self.other.batch(),
+                    _ => self.other.immediate(),
+                }
+            }
+
+            // Runs one op, returning its recorded result. Panics on
+            // generator bugs (unknown lease id), never on in-tree
+            // refusals (those are the recorded outcomes).
+            fn step(&mut self, op: &Op) -> String {
+                match *op {
+                    Op::New { h, w, r } => {
+                        self.owner = ReservationOwner::new(Self::policy(h, w, r));
+                        self.leases.clear();
+                        self.limit = 0;
+                        self.complete = false;
+                        "ok".to_string()
+                    }
+                    Op::Forx { h, w, r, cap } => {
+                        self.owner =
+                            ReservationOwner::for_examined(Self::policy(h, w, r), cap);
+                        self.leases.clear();
+                        self.limit = self.owner.examined_capacity();
+                        self.complete = false;
+                        "ok".to_string()
+                    }
+                    Op::Ex => match self.owner.examined() {
+                        Ok(lease) => {
+                            let id = self.leases.len();
+                            self.leases.push(Some(lease));
+                            format!("ok:{id}")
+                        }
+                        Err(error) => format!("err:{}", err_kind(&error)),
+                    },
+                    Op::Pin(i) => {
+                        let res = if i {
+                            self.owner.immediate()
+                        } else {
+                            self.owner.batch()
+                        };
+                        match res.pin() {
+                            Ok(lease) => {
+                                let id = self.leases.len();
+                                self.leases.push(Some(lease));
+                                format!("ok:{id}")
+                            }
+                            Err(error) => format!("err:{}", err_kind(&error)),
+                        }
+                    }
+                    Op::Tr(i) => {
+                        let res = if i {
+                            self.owner.immediate()
+                        } else {
+                            self.owner.batch()
+                        };
+                        match res.transient() {
+                            Ok(lease) => {
+                                let id = self.leases.len();
+                                self.leases.push(Some(lease));
+                                format!("ok:{id}")
+                            }
+                            Err(error) => format!("err:{}", err_kind(&error)),
+                        }
+                    }
+                    Op::Drop(id) => {
+                        let slot = self.leases.get_mut(id).expect("live lease id");
+                        assert!(slot.is_some(), "lease id is live");
+                        drop(slot.take());
+                        "ok".to_string()
+                    }
+                    Op::Rec { h, w, r } => match self.owner.reconcile(Self::policy(h, w, r)) {
+                        Ok(()) => {
+                            self.complete = true;
+                            "ok".to_string()
+                        }
+                        Err(error) => format!("err:{}", err_kind(&error)),
+                    },
+                    Op::Cap => format!("val:{}", self.owner.examined_capacity()),
+                    Op::Same(a, b) => {
+                        let left = self.resource(a);
+                        let owner = if b < 2 { &self.owner } else { &self.other };
+                        format!("val:{}", left.same_owner(owner) as u8)
+                    }
+                }
+            }
+
+            fn snap(&self) -> String {
+                snap(&self.owner, self.limit, self.complete)
+            }
+        }
+
+        fn run_program(out: &mut std::fs::File, ops: Vec<Op>) {
+            let mut prog = Prog::fresh();
+            let mut steps = Vec::new();
+            for op in &ops {
+                let result = prog.step(op);
+                steps.push(format!("{}|{}", result, prog.snap()));
+            }
+            let rendered: Vec<String> = ops.iter().map(Op::render).collect();
+            writeln!(out, "LEASE ops={} => {}", rendered.join(";"), steps.join(";")).unwrap();
+        }
+
+        // Fixed programs transcribed from the in-tree d3a/d3b ledger tests.
+        for (h, w, r) in [
+            (0usize, 0usize, 0usize),
+            (3, 0, 0),
+            (4, 0, 0),
+            (5, 0, 0),
+            (6, 1, 1),
+            (9, 2, 2),
+            (12, 3, 3),
+            (64, 4, 53),
+        ] {
+            let mut ops = vec![Op::New { h, w, r }];
+            for _ in 0..r {
+                ops.push(Op::Pin(false));
+            }
+            ops.push(Op::Pin(false));
+            for _ in 0..w {
+                ops.push(Op::Tr(false));
+            }
+            ops.push(Op::Tr(false));
+            ops.push(Op::Pin(true));
+            ops.push(Op::Tr(true));
+            ops.push(Op::Pin(true));
+            ops.push(Op::Tr(true));
+            run_program(&mut out, ops);
+        }
+        // MAX headroom allowance is exactly 9 (d3a tail).
+        run_program(&mut out, vec![Op::New {
+            h: usize::MAX,
+            w: 2,
+            r: 2,
+        }]);
+        // d3b lifecycle: examine, immediate pin, refused reconcile, drop,
+        // immediate transient, refused reconcile, drop, reconcile, closed
+        // examined budget, full class recharge, drain to zero.
+        run_program(
+            &mut out,
+            vec![
+                Op::Forx { h: 10, w: 0, r: 0, cap: 2 },
+                Op::Ex,
+                Op::Pin(true),
+                Op::Rec { h: 6, w: 1, r: 1 },
+                Op::Drop(1),
+                Op::Tr(true),
+                Op::Rec { h: 6, w: 1, r: 1 },
+                Op::Drop(2),
+                Op::Rec { h: 6, w: 1, r: 1 },
+                Op::Ex,
+                Op::Cap,
+                Op::Pin(false),
+                Op::Tr(false),
+                Op::Pin(true),
+                Op::Tr(true),
+                Op::Drop(3),
+                Op::Drop(4),
+                Op::Drop(5),
+                Op::Drop(6),
+                Op::Drop(0),
+            ],
+        );
+        // Reconcile overflow refuses without panic: reserved is MAX-safe,
+        // reserved+examined is not.
+        run_program(
+            &mut out,
+            vec![
+                Op::Forx { h: 64, w: 0, r: 0, cap: 4 },
+                Op::Ex,
+                Op::Rec {
+                    h: usize::MAX,
+                    w: 0,
+                    r: usize::MAX - 3,
+                },
+            ],
+        );
+        // Generated programs over sane ranges (overflow shapes stay in
+        // unit tests: the in-tree arithmetic would panic there too).
+        // Generation and execution interleave so drops always reference
+        // leases that actually minted (refusals mint nothing); the first
+        // op retries until it satisfies the constructor assertion.
+        let mut rng = Rng(0x1ea5e_0001);
+        for _ in 0..1200 {
+            let h = [0, 1, 2, 3, 4, 5, 8, 12, 32, 64, 1024][rng.below(11) as usize];
+            let w = rng.below(7) as usize;
+            let r = rng.below(13) as usize;
+            let mut first = if rng.below(2) == 0 {
+                Op::New { h, w, r }
+            } else {
+                Op::Forx {
+                    h,
+                    w: 0,
+                    r: 0,
+                    cap: rng.below(9) as usize,
+                }
+            };
+            // The ctor assertions (`reserved <= headroom`, `for_examined`
+            // zeros) reject some draws: retry with a safe headroom until
+            // the op runs. The safe fallback (h=64) always satisfies the
+            // assertion for these small w/r, so this terminates.
+            let (mut prog, first_result) = loop {
+                let mut prog = Prog::fresh();
+                let probe = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    prog.step(&first)
+                }));
+                match probe {
+                    Ok(result) => break (prog, result),
+                    Err(_) => {
+                        first = Op::New {
+                            h: 64,
+                            w: rng.below(7) as usize,
+                            r: rng.below(13) as usize,
+                        };
+                    }
+                }
+            };
+            let mut rendered = vec![first.render()];
+            let mut steps = vec![format!("{}|{}", first_result, prog.snap())];
+            let mut live: Vec<usize> = Vec::new();
+            let count = 3 + rng.below(6) as usize;
+            for _ in 0..count {
+                let op = loop {
+                    let candidate = match rng.below(12) {
+                        0 | 1 => Op::Pin(rng.below(2) == 1),
+                        2 | 3 => Op::Tr(rng.below(2) == 1),
+                        4 => Op::Ex,
+                        5 | 6 if !live.is_empty() => {
+                            let at = rng.below(live.len() as u64) as usize;
+                            Op::Drop(live[at])
+                        }
+                        7 => Op::Rec {
+                            h: [0, 3, 8, 32, 64][rng.below(5) as usize],
+                            w: rng.below(4) as usize,
+                            r: rng.below(6) as usize,
+                        },
+                        8 => Op::Cap,
+                        9 => Op::Same(rng.below(4) as u8, rng.below(4) as u8),
+                        _ => continue,
+                    };
+                    break candidate;
+                };
+                // Lease ids are `leases.len()` at mint time (dead slots
+                // keep their ids); mirror that exactly for later drops.
+                let id_before = prog.leases.len();
+                let result = prog.step(&op);
+                if prog.leases.len() > id_before {
+                    live.push(id_before);
+                }
+                if let Op::Drop(id) = op {
+                    live.retain(|live_id| *live_id != id);
+                }
+                rendered.push(op.render());
+                steps.push(format!("{}|{}", result, prog.snap()));
+            }
+            writeln!(out, "LEASE ops={} => {}", rendered.join(";"), steps.join(";")).unwrap();
+        }
+        out.flush().unwrap();
+        // NOTE: mutex-poison behavior is pinned by port unit tests plus
+        // the byte-identical lock expressions, not by recording: the
+        // harness cannot reach the module-private mutex for a
+        // deterministic barrier poisoning, and no public API holds the
+        // lock across user code.
+    }
+
+    // -- capability drop/read --------------------------------------------
+    {
+        let mut out = std::fs::File::create(dir.join("caps-live.txt")).unwrap();
+        header(&mut out, "DROP keep=<u64> start=<e,p,i,a> => end=<e,p,i,a> degraded=<0|1> | READ => eff=<e> prm=<p> inh=<i> proc=<pe>");
+
+        fn read_sets(pid: u32) -> Option<(u64, u64, u64, u64)> {
+            let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+            let at = |label: &str| {
+                status
+                    .lines()
+                    .find_map(|line| line.strip_prefix(label))
+                    .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok())
+            };
+            Some((
+                at("CapEff:")?,
+                at("CapPrm:")?,
+                at("CapInh:")?,
+                at("CapAmb:")?,
+            ))
+        }
+
+        fn own_sets() -> (u64, u64, u64, u64) {
+            read_sets(std::process::id()).expect("own status parses")
+        }
+
+        // Keep masks: zero, ones, each ported bit, pairs, extremes.
+        let mut keeps: Vec<u64> = vec![0, 1, 2, 3, 0xff, 0xffff];
+        for bit in [
+            crate::caps::CAP_CHOWN_BIT,
+            crate::caps::CAP_DAC_OVERRIDE_BIT,
+            crate::caps::CAP_DAC_READ_SEARCH_BIT,
+            crate::caps::CAP_FOWNER_BIT,
+            crate::caps::CAP_KILL_BIT,
+            crate::caps::CAP_SETGID_BIT,
+            crate::caps::CAP_SETUID_BIT,
+            crate::caps::CAP_SYS_PTRACE_BIT,
+            crate::caps::CAP_SYS_ADMIN_BIT,
+            crate::caps::CAP_PERFMON_BIT,
+            crate::caps::CAP_BPF_BIT,
+            crate::caps::CAP_CHECKPOINT_RESTORE_BIT,
+        ] {
+            keeps.push(1u64 << bit);
+        }
+        keeps.extend([
+            0x1f,
+            (1u64 << 38) | (1u64 << 39) | (1u64 << 40),
+            (1u64 << 19) | (1u64 << 21),
+            u64::MAX,
+            0x1234_5678_9abc_def0,
+            0x8000_0000_0000_0001,
+            0x0000_0000_ffff_ffff,
+        ]);
+        for keep in keeps {
+            let start = own_sets();
+            // SAFETY: the child runs only syscalls, signals completion
+            // through the pipe, then sleeps until killed.
+            let mut pipe = [0; 2];
+            assert_eq!(unsafe { libc::pipe(pipe.as_mut_ptr()) }, 0);
+            let child = unsafe { libc::fork() };
+            assert!(child >= 0, "fork failed");
+            if child == 0 {
+                unsafe {
+                    libc::close(pipe[0]);
+                    if crate::caps::drop_to_keep(keep).is_err() {
+                        libc::_exit(41);
+                    }
+                    let byte = [1u8];
+                    assert_eq!(libc::write(pipe[1], byte.as_ptr().cast(), 1), 1);
+                    loop {
+                        libc::pause();
+                    }
+                }
+            }
+            unsafe { libc::close(pipe[1]) };
+            // Bounded wait for the child's completion byte (5s): a missing
+            // byte is a loud environment failure, never silent data.
+            let mut pfd = libc::pollfd {
+                fd: pipe[0],
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let ready = unsafe { libc::poll(&mut pfd, 1, 5000) };
+            assert!(ready > 0, "drop child signals completion");
+            let mut byte = [0u8; 1];
+            let done = unsafe { libc::read(pipe[0], byte.as_mut_ptr().cast(), 1) };
+            unsafe { libc::close(pipe[0]) };
+            assert_eq!(done, 1, "drop child did not error (no EOF)");
+            let end = read_sets(child as u32).expect("child status reads after drop");
+            unsafe {
+                libc::kill(child, libc::SIGKILL);
+            }
+            let mut status = 0;
+            unsafe {
+                libc::waitpid(child, &mut status, 0);
+            }
+            let degraded =
+                ((start.0 | start.1 | start.2 | start.3) == 0) as u8;
+            writeln!(
+                out,
+                "DROP keep={keep} start={},{},{},{} => end={},{},{},{} degraded={degraded}",
+                start.0, start.1, start.2, start.3, end.0, end.1, end.2, end.3,
+            )
+            .unwrap();
+        }
+
+        // In-tree capget reads against the kernel file at the same instant.
+        for _ in 0..5 {
+            let sets = crate::caps::read_sets_via_capget().expect("capget succeeds");
+            let proc = read_sets(std::process::id())
+                .expect("own status parses")
+                .0;
+            writeln!(
+                out,
+                "READ => eff={} prm={} inh={} proc={}",
+                sets.effective, sets.permitted, sets.inheritable, proc,
+            )
+            .unwrap();
+        }
+        out.flush().unwrap();
+    }
 }
 HARNESS_EOF
 
@@ -543,8 +1079,8 @@ if [ -e "$HARNESS" ]; then
     exit 2
 fi
 echo "recorded:"
-sha256sum "$DATA"/fd-pure.txt "$DATA"/fd-raise.txt "$DATA"/fd-tick.txt "$DATA"/caps-bits.txt "$DATA"/label.txt
-wc -l "$DATA"/fd-pure.txt "$DATA"/fd-raise.txt "$DATA"/fd-tick.txt "$DATA"/caps-bits.txt "$DATA"/label.txt | tail -n 1
+sha256sum "$DATA"/fd-pure.txt "$DATA"/fd-raise.txt "$DATA"/fd-tick.txt "$DATA"/caps-bits.txt "$DATA"/label.txt "$DATA"/lease.txt "$DATA"/caps-live.txt
+wc -l "$DATA"/fd-pure.txt "$DATA"/fd-raise.txt "$DATA"/fd-tick.txt "$DATA"/caps-bits.txt "$DATA"/label.txt "$DATA"/lease.txt "$DATA"/caps-live.txt | tail -n 1
 
 if [ "${1:-}" = "--twice" ]; then
     echo "re-recording for determinism check..."
@@ -552,7 +1088,7 @@ if [ "${1:-}" = "--twice" ]; then
     cp "$DATA"/*.txt "$tmpdir"/
     # second pass (re-exec without --twice)
     sh "$SCRIPT"
-    for f in fd-pure.txt fd-raise.txt fd-tick.txt caps-bits.txt label.txt; do
+    for f in fd-pure.txt fd-raise.txt fd-tick.txt caps-bits.txt label.txt lease.txt caps-live.txt; do
         cmp -s "$tmpdir/$f" "$DATA/$f" || { echo "FATAL: non-deterministic $f" >&2; exit 2; }
     done
     rm -rf "$tmpdir"

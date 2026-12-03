@@ -6209,6 +6209,45 @@ class UpgradeSweepControlTests(unittest.TestCase):
         self.assertEqual(sweep.control_tests_ran("Ran 36 tests in 1s\nOK\n"), 36)
         self.assertEqual(sweep.control_tests_ran("nope"), 0)
 
+    def test_mutation_table_self_check_passes(self):
+        sweep = load_sweep()
+        checked = sweep.validate_mutations(sweep.MUTATIONS)
+        self.assertEqual(len(checked), len(sweep.MUTATIONS))
+
+    def test_mutation_table_self_check_lists_every_bad_row(self):
+        sweep = load_sweep()
+        good = sweep.MUTATIONS[0]
+        bad = [
+            {
+                "site": "absent needle",
+                "file": good["file"],
+                "old": "def no_such_guard_needs_killing()",
+                "new": "",
+                "killer": good["killer"],
+            },
+            {
+                "site": "ambiguous needle",
+                "file": good["file"],
+                "old": "\n",
+                "new": "",
+                "killer": good["killer"],
+            },
+            {
+                "site": "dangling killer",
+                "file": good["file"],
+                "old": good["old"],
+                "new": "",
+                "killer": "NoSuchClass.no_such_test",
+            },
+        ]
+        with self.assertRaises(sweep.MutationTableError) as ctx:
+            sweep.validate_mutations(bad)
+        self.assertEqual(len(ctx.exception.bad_rows), 3)
+        message = str(ctx.exception)
+        self.assertIn("absent needle", message)
+        self.assertIn("ambiguous needle", message)
+        self.assertIn("dangling killer", message)
+
 
 if __name__ == "__main__":
     unittest.main()

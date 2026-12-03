@@ -2273,7 +2273,7 @@ class PartialExactStrictSystemMetricsTests(unittest.TestCase):
 
 class MetricsCgroupForkPinTests(unittest.TestCase):
     """KI-38 pin: metrics-cgroup asserts the documented fork shape
-    with exact equality on typed records (site table C1..C11).
+    with exact equality on typed records (site table C1..C15).
 
     The engine counts one pid_descendant_gaps per mid-run admission,
     so the fork child of the cgroup workload always reads PARTIAL
@@ -2432,6 +2432,45 @@ class MetricsCgroupForkPinTests(unittest.TestCase):
             d["evidence"]["event_loss"] = 1
         result = self.run_case(mutate, cell="metrics-cgroup", want=1)
         self.assertIn("loss or unknown event_loss", result["detail"])
+
+    def test_metrics_cgroup_fork_partial_bool_gaps_fails(self):
+        # C12: the gaps counter is int-typed; a JSON true (True == 1
+        # in Python) fails at the gap gate, never qualifying.
+        def mutate(d, l, r):
+            self.disclose_fork(d, l)
+            d["evidence"]["pid_descendant_gaps"] = True
+        result = self.run_case(mutate, cell="metrics-cgroup", want=1)
+        self.assertIn(self.GAP, result["detail"])
+
+    def test_metrics_cgroup_fork_partial_bool_admitted_fails(self):
+        # C13: the admitted counter is int-typed too; a JSON true
+        # fails at the gap gate.
+        def mutate(d, l, r):
+            self.disclose_fork(d, l)
+            d["evidence"]["pid_descendant_gaps_admitted"] = True
+        result = self.run_case(mutate, cell="metrics-cgroup", want=1)
+        self.assertIn(self.GAP, result["detail"])
+
+    def test_metrics_cgroup_fork_partial_exact_status_fails(self):
+        # C14: the observation status must read lossy; an exact
+        # status beside the gap cause fails at the gap gate (the
+        # terminal verdict recompute is the backstop).
+        def mutate(d, l, r):
+            self.disclose_fork(d, l)
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "exact", "causes": ["pid_descendant_gaps"]}
+        result = self.run_case(mutate, cell="metrics-cgroup", want=1)
+        self.assertIn(self.GAP, result["detail"])
+
+    def test_metrics_cgroup_fork_partial_modules_skipped_fails(self):
+        # C15: modules_skipped must equal []. The causes stay exact
+        # so the shape isolates the modules check: dropping it would
+        # let the shape past the gap gate to the terminal backstop.
+        def mutate(d, l, r):
+            self.disclose_fork(d, l)
+            d["evidence"]["modules_skipped"] = [dict(self.NAMED_SKIP)]
+        result = self.run_case(mutate, cell="metrics-cgroup", want=1)
+        self.assertIn(self.GAP, result["detail"])
 
 
 if __name__ == "__main__":

@@ -362,6 +362,15 @@ class OvercountTests(unittest.TestCase):
             _COMPARE.overcount_check(oracle, capture, {}),
             [(("C_A", self.RV), 0, 5)])
 
+    def test_non_oracle_overcount_fails(self):
+        # The bound covers every captured cell, not just oracle keys:
+        # an untraced function double-counting returns fails alike.
+        oracle = {("C_A", self.RV): 1}
+        capture = {("C_A", self.RV): 1, ("C_Unrelated", self.RV): 4}
+        over = _COMPARE.overcount_check(
+            oracle, capture, {"C_A": 3, "C_Unrelated": 3})
+        self.assertEqual(over, [(("C_Unrelated", self.RV), 3, 4)])
+
 
 class TerminalVerdictTests(unittest.TestCase):
     maxDiff = 3000
@@ -622,6 +631,25 @@ class BothDirectionsEndToEndTests(unittest.TestCase):
         row = rows["pkcs11-check-manifest-exact"]
         self.assertFalse(row["pass"], row["detail"])
         self.assertIn("overcount=1", row["detail"])
+        self.assertIn("alias total 3 < captured 6", row["detail"])
+
+    def test_manifest_non_oracle_overcount_fails_end_to_end(self):
+        # The oracle traces only C_GetSlotList; the untraced C_Encrypt
+        # row double-counts returns (6 over a 3-call total) and must
+        # still fail the manifest row end to end.
+        rv = "0x0000000000000000"
+        rows_b = [function_row(["C_GetSlotList"], 3, {rv: 3})]
+        rows_c = [function_row(["C_GetSlotList"], 3, {rv: 3}),
+                  function_row(["C_Encrypt"], 3, {rv: 6})]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows_b, rows_c)
+            result, rows = self.run_cell(cell)
+        self.assertEqual(result.returncode, 1,
+                         result.stdout + result.stderr)
+        row = rows["pkcs11-check-manifest-exact"]
+        self.assertFalse(row["pass"], row["detail"])
+        self.assertIn("overcount=1", row["detail"])
+        self.assertIn("C_Encrypt", row["detail"])
         self.assertIn("alias total 3 < captured 6", row["detail"])
 
     def test_manifest_verdict_drift_fails_end_to_end(self):

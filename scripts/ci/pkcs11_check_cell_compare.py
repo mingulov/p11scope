@@ -219,11 +219,14 @@ def overcount_check(oracle, capture, alias_totals):
     per-name (fn, rv) cell can honestly reach, but never exceed, the
     row alias total for that name (the summed `calls` of the rows
     carrying it): every rv bucket is part of its row's calls. A cell
-    above its alias total double-counts returns. Only oracle pairs
-    are bounded (unobserved names contribute nothing on either side).
+    above its alias total double-counts returns. Every captured cell
+    is bounded, whether or not the oracle traced that function: an
+    internally impossible count is double-counted either way. A
+    captured pair with no alias total on record fails closed against
+    zero.
     """
     over = []
-    for key in sorted(oracle):
+    for key in sorted(set(capture) | set(oracle)):
         got = capture.get(key, 0)
         upper = alias_totals.get(key[0], 0)
         if got > upper:

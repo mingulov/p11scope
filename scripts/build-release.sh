@@ -81,6 +81,18 @@ receipt_snapshot() {
 }
 receipt_fact() { printf '%s\t%s\n' "$1" "$2" >> "$RECEIPT_FACTS"; }
 
+# Typed stage transition: overwrite the machine-readable stage record
+# with one allowlisted token, then print the human header when one is
+# given. The record -- never the log -- is what the release step
+# reads; both leave through this one helper so they cannot drift.
+# Fails the caller when the record is unwritable: proceeding blind
+# past an unrecorded transition would misattribute the stage.
+receipt_stage() {
+    printf '%s\n' "$1" >"$RECEIPT_ROOT/stage" || return 1
+    [ "$#" -ge 2 ] || return 0
+    printf '%s\n' "$2"
+}
+
 receipt_verify_artifacts() {
     [ -n "${RECEIPT_ARTIFACTS_SHA256-}" ] \
         || { echo "release artifact ledger was not recorded" >&2; return 1; }
@@ -671,6 +683,7 @@ receipt_receipt_run() {
     receipt_prepare_root "$1" \
         || { rm -rf "$P11SCOPE_RECEIPT_SEALED_BIN" || :
              echo "invalid Task 4 evidence root" >&2; exit 77; }
+    receipt_stage build:preflight
     RECEIPT_FACTS=$RECEIPT_ROOT/facts.log
     : > "$RECEIPT_FACTS"; : > "$RECEIPT_ROOT/stdout.log"; : > "$RECEIPT_ROOT/stderr.log"
     chmod 600 "$RECEIPT_FACTS" "$RECEIPT_ROOT/stdout.log" "$RECEIPT_ROOT/stderr.log"
@@ -767,6 +780,7 @@ receipt_receipt_run() {
         CARGO_BUILD_JOBS="$RELEASE_BUILD_JOBS" \
             release_body > "$RECEIPT_ROOT/stdout.log" 2> "$RECEIPT_ROOT/stderr.log"
     fi
+    receipt_stage build:finalize
     exec 8< "$RECEIPT_ROOT/artifacts/discover.facts"
     RECEIPT_CHILD_FACTS_ID=$(stat -Lc %d:%i /proc/$$/fd/8) || exit 1
     [ "$RECEIPT_CHILD_FACTS_ID" = "$(awk -F '\t' '$1=="facts_identity"{print $2; exit}' /proc/$$/fd/8)" ] || exit 1
@@ -798,7 +812,7 @@ require_non_root_caller
 rm -rf "$DIST"
 mkdir -p "$DIST"
 
-echo "=== release privacy gate ==="
+receipt_stage build:privacy-gate '=== release privacy gate ==='
 P11SCOPE_PRODUCT_BUILD_MODE=prepared \
 P11SCOPE_PREPARED_STABLE_CARGO="$T4_TOOLCHAIN_CARGO" \
 P11SCOPE_PREPARED_STABLE_RUSTC="$T4_TOOLCHAIN_RUSTC" \
@@ -806,7 +820,7 @@ P11SCOPE_PREPARED_BPF_CARGO="$t4_nightly_cargo" \
 P11SCOPE_PREPARED_BPF_RUSTC="$t4_nightly_rustc" \
 P11SCOPE_RECEIPT_WORK="$CANARY_WORK" sh scripts/verify-canaries.sh --capture-mode "${RELEASE_CAPTURE_MODE-full}"
 
-echo "=== p11scope: dynamic-build attach correctness ==="
+receipt_stage build:attach-e2e '=== p11scope: dynamic-build attach correctness ==='
 P11SCOPE_PRODUCT_BUILD_MODE=prepared \
 P11SCOPE_PREPARED_STABLE_CARGO="$T4_TOOLCHAIN_CARGO" \
 P11SCOPE_PREPARED_STABLE_RUSTC="$T4_TOOLCHAIN_RUSTC" \
@@ -814,7 +828,7 @@ P11SCOPE_PREPARED_BPF_CARGO="$t4_nightly_cargo" \
 P11SCOPE_PREPARED_BPF_RUSTC="$t4_nightly_rustc" \
 P11SCOPE_RECEIPT_WORK="$ATTACH_WORK" sh scripts/verify-attach-e2e.sh --capture-mode "${RELEASE_CAPTURE_MODE-full}"
 
-echo "=== p11scope: isolated safe-only official static build ==="
+receipt_stage build:static-build '=== p11scope: isolated safe-only official static build ==='
 rm -rf "$OFFICIAL_TARGET"
 # The rustup shim dispatches on argv[0], so its resolved non-symlink path is
 # not invocable as cargo and a `+toolchain` selector cannot survive path
@@ -888,7 +902,7 @@ echo "--- ldd: p11scope (static musl) ---"
 ldd "$P11SCOPE_STATIC" || true   # diagnostic only; file(1) above is the enforced static-link check
 cp "$P11SCOPE_STATIC" "$DIST/p11scope"
 
-echo "=== p11scope-discover: dynamic glibc + dynamic musl builds ==="
+receipt_stage build:discover '=== p11scope-discover: dynamic glibc + dynamic musl builds ==='
 set --
 if [ "$RELEASE_BUILD_JOBS" != cargo-default ]; then
     set -- --jobs "$RELEASE_BUILD_JOBS"
@@ -926,18 +940,18 @@ RECEIPT_ARTIFACTS_SHA256=$("$T4_TOOL_python3" -I scripts/release-artifacts.py re
     --dist "$DIST" --ledger "$RECEIPT_ROOT/artifacts/release-artifacts.sha256")
 receipt_fact release_artifacts_sha256 "$RECEIPT_ARTIFACTS_SHA256"
 
-echo "=== packaged discovery helper smoke ==="
+receipt_stage build:helper-smoke '=== packaged discovery helper smoke ==='
 "$DIST/p11scope-discover" --module /usr/lib/softhsm/libsofthsm2.so \
     -o "$DIST/.smoke-manifest-helper.json"
 n=$(grep -c '"name": "C_' "$DIST/.smoke-manifest-helper.json")
 test "$n" = 68 || { echo "expected 68 function records, got $n"; exit 1; }
 rm -f "$DIST/.smoke-manifest-helper.json"
 
-echo "=== p11scope: smoke run of the packaged STATIC artifact itself ==="
+receipt_stage build:static-smoke '=== p11scope: smoke run of the packaged STATIC artifact itself ==='
 "$DIST/p11scope" --help >/dev/null
 echo "--help OK"
 
-echo "=== official static hostile-target smoke ==="
+receipt_stage build:hostile-smoke '=== official static hostile-target smoke ==='
 wait_for_hardened_target() {
     wht_pid=$1
     wht_starttime=$2
@@ -1041,7 +1055,7 @@ echo "static p11scope smoke attach OK: $("$T4_TOOL_jq" -c .evidence "$WORK/obser
 
 receipt_verify_artifacts
 
-echo "=== dist/ ==="
+receipt_stage build:dist '=== dist/ ==='
 ls -la "$DIST"
 
 echo "=== build-release: ALL OK ==="

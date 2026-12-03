@@ -23,6 +23,12 @@
 # allowlisted failure-class token there, which the emitter validates
 # and names in the summary. Anything else in that file still renders
 # the plain withheld-output line.
+#
+# The wrapper owns the summary parent: it is created best-effort
+# after the command exits, so emission never depends on a
+# child-created directory (a pre-receipt refusal still lands its
+# typed line). Parent creation can neither fail the step nor change
+# the command's exit code.
 set -eu
 
 usage() {
@@ -51,6 +57,8 @@ stage_file="$log.stage"
 
 rc=0
 RUN_PRIVATE_ACTIVE=1 RUN_PRIVATE_STAGE_FILE="$stage_file" "$@" >"$log" 2>&1 || rc=$?
+summary_dir=$(dirname "$summary_path")
+mkdir -p "$summary_dir" 2>/dev/null || true
 if [ -n "$canary" ]; then
     python3 -I "$emit" emit --canary --stage-file "$stage_file" "$rc" "$summary_path" \
         || echo "run-private.sh: summary emitter failed" >&2

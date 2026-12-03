@@ -100,10 +100,13 @@ pub fn bytes_to_string(bytes: &[u8]) -> String {
 }
 
 /// Split a `TAG rest... => out...` line into (tag, input-part, output-part).
+/// Input-less lines (`TAG => out...`) yield an empty input part.
 pub fn split_case(line: &str) -> (&str, &str, &str) {
     let (left, out) = line.split_once(" => ").expect("case has => separator");
-    let (tag, input) = left.split_once(' ').expect("case has TAG input");
-    (tag, input, out)
+    match left.split_once(' ') {
+        Some((tag, input)) => (tag, input, out),
+        None => (left, "", out),
+    }
 }
 
 /// Split `k=v` whitespace-separated fields into (key, value) pairs.
@@ -148,5 +151,17 @@ mod tests {
         assert_eq!(parse_opt_bytes("none"), None);
         assert_eq!(parse_opt_bytes(""), Some(Vec::new()));
         assert_eq!(bytes_to_string(b"unconfined"), "unconfined");
+    }
+
+    #[test]
+    fn split_case_accepts_input_less_lines() {
+        assert_eq!(
+            split_case("READ => eff=1 prm=1"),
+            ("READ", "", "eff=1 prm=1")
+        );
+        assert_eq!(
+            split_case("DROP keep=1 => end=2"),
+            ("DROP", "keep=1", "end=2")
+        );
     }
 }

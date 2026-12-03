@@ -69,7 +69,7 @@ impl Drop for ScratchDir {
     }
 }
 
-/// Raw `getrlimit` read: the kernel-truth oracle for the live tests.
+/// Raw `getrlimit` read: the kernel-truth reference for the live tests.
 /// This is the syscall itself, not in-tree logic.
 fn raw_nofile_limits() -> (u64, u64) {
     let mut limit = libc::rlimit {

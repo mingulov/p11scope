@@ -232,9 +232,15 @@ pub fn classify(
     }
     match diagnostic.code.as_deref() {
         Some("E0609") => classify_e0609(diagnostic, struct_name, fields),
-        Some("E0599") => classify_e0599(diagnostic, struct_name, methods),
+        // E0615 (method value taken) with a moved name is a field
+        // access: methods are not values, so on a green base tree the
+        // site read the field. Same-name field/method pairs
+        // (`loader_arms`, `expected_target_exit`) surface here.
+        Some("E0615") => classify_e0615(diagnostic, struct_name, fields),
+        Some("E0599") => classify_e0599(diagnostic, struct_name, fields, methods),
         Some("E0560") => classify_member(diagnostic, struct_name, fields, methods, "literal_site"),
         Some("E0026") => classify_member(diagnostic, struct_name, fields, methods, "pattern_site"),
+        Some("E0616") => classify_member(diagnostic, struct_name, fields, methods, "field_private"),
         _ => Classified::OtherError {
             diagnostic: diagnostic.clone(),
         },
@@ -297,6 +303,33 @@ fn parse_no_field_on(message: &str) -> Option<(&str, &str)> {
     let (ty, rest) = rest.split_once('`')?;
     if rest.is_empty() {
         Some((field, ty))
+    } else {
+        None
+    }
+}
+
+/// Parse `` attempted to take value of method `m` on type `T` ``.
+fn parse_method_value(message: &str) -> Option<(&str, &str)> {
+    let rest = message.strip_prefix("attempted to take value of method `")?;
+    let (method, rest) = rest.split_once('`')?;
+    let rest = rest.strip_prefix(" on type `")?;
+    let (ty, rest) = rest.split_once('`')?;
+    if rest.is_empty() {
+        Some((method, ty))
+    } else {
+        None
+    }
+}
+
+/// Parse `` field `f` of struct `S` is private `` (returns type,
+/// then field, like [`parse_has_no_field`]).
+fn parse_field_private(message: &str) -> Option<(&str, &str)> {
+    let rest = message.strip_prefix("field `")?;
+    let (field, rest) = rest.split_once('`')?;
+    let rest = rest.strip_prefix(" of struct `")?;
+    let (ty, rest) = rest.split_once('`')?;
+    if rest == " is private" {
+        Some((ty, field))
     } else {
         None
     }
@@ -369,9 +402,37 @@ fn classify_e0609(
     }
 }
 
+fn classify_e0615(
+    diagnostic: &Diagnostic,
+    struct_name: &str,
+    fields: &BTreeMap<&str, &str>,
+) -> Classified {
+    let other = || Classified::OtherError {
+        diagnostic: diagnostic.clone(),
+    };
+    let Some((field, ty)) = parse_method_value(&diagnostic.message) else {
+        return other();
+    };
+    if !is_struct_type(ty, struct_name) {
+        return other();
+    }
+    let Some(comp) = fields.get(field) else {
+        return other();
+    };
+    let Some(span) = single_plain_span(diagnostic) else {
+        return other();
+    };
+    Classified::Field {
+        field: field.to_string(),
+        comp: comp.to_string(),
+        span,
+    }
+}
+
 fn classify_e0599(
     diagnostic: &Diagnostic,
     struct_name: &str,
+    fields: &BTreeMap<&str, &str>,
     methods: &BTreeMap<&str, &str>,
 ) -> Classified {
     let other = || Classified::OtherError {
@@ -383,14 +444,25 @@ fn classify_e0599(
     if !is_struct_type(ty, struct_name) {
         return other();
     }
-    let Some(comp) = methods.get(method) else {
-        return other();
-    };
     let Some(span) = single_plain_span(diagnostic) else {
         return other();
     };
-    Classified::Method {
-        method: method.to_string(),
+    // Methods first: call syntax resolves to the method when both a
+    // lifted method and a moved field share the name.
+    if let Some(comp) = methods.get(method) {
+        return Classified::Method {
+            method: method.to_string(),
+            comp: comp.to_string(),
+            span,
+        };
+    }
+    // Otherwise a moved field called as a value (fn-pointer field):
+    // only the regroup could have broken it on a green tree.
+    let Some(comp) = fields.get(method) else {
+        return other();
+    };
+    Classified::Field {
+        field: method.to_string(),
         comp: comp.to_string(),
         span,
     }
@@ -406,7 +478,12 @@ fn classify_member(
     let other = || Classified::OtherError {
         diagnostic: diagnostic.clone(),
     };
-    let Some((ty, name)) = parse_has_no_field(&diagnostic.message) else {
+    let parsed = if kind == "field_private" {
+        parse_field_private(&diagnostic.message)
+    } else {
+        parse_has_no_field(&diagnostic.message)
+    };
+    let Some((ty, name)) = parsed else {
         return other();
     };
     if !is_struct_type(ty, struct_name) {
@@ -537,6 +614,42 @@ mod tests {
         assert!(matches!(
             classify(&hit, "Engine", &fields, &BTreeMap::new()),
             Classified::OtherError { .. }
+        ));
+    }
+
+    #[test]
+    fn e0615_e0599_field_and_e0616() {
+        let fields: BTreeMap<&str, &str> = [("trace_seeds", "trace")].into_iter().collect();
+        let empty: BTreeMap<&str, &str> = BTreeMap::new();
+        // E0615 with a moved name is a field access (same-name pair).
+        let value = diag(
+            "E0615",
+            "attempted to take value of method `trace_seeds` on type `&mut engine::Engine`",
+        );
+        assert!(matches!(
+            classify(&value, "Engine", &fields, &empty),
+            Classified::Field { .. }
+        ));
+        // E0599 with a moved field (fn-pointer call) rewrites too.
+        let called = diag(
+            "E0599",
+            "no method named `trace_seeds` found for struct `engine::Engine` in the current scope",
+        );
+        assert!(matches!(
+            classify(&called, "Engine", &fields, &empty),
+            Classified::Field { .. }
+        ));
+        // E0616 refuses with its own kind.
+        let private = diag(
+            "E0616",
+            "field `trace_seeds` of struct `engine::Engine` is private",
+        );
+        assert!(matches!(
+            classify(&private, "Engine", &fields, &empty),
+            Classified::LiteralOrPattern {
+                kind: "field_private",
+                ..
+            }
         ));
     }
 }

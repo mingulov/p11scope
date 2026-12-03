@@ -1,0 +1,539 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Engine component spec for the v0.7.3 field regroup (crates/devtools/regroup).
+# Seed: Appendix C of docs/superpowers/plans/2026-12-03-v073-modularization-execution-plan.md
+# (Revision 1), checked against struct Engine at 810cadbdb: all 315 names resolve,
+# none missing, none new. Field lists are in struct declaration order. Owner paths
+# are relative to src/discovery/. `level` is the v0.7.3 target level of plan table 2.9.
+# `drop_notes` holds the one-line drop-order reason per sensitive field (plan 3.3).
+# `stay` lists the 52 shared fields that remain directly on Engine.
+
+stay = [
+  "return_probe_admission",
+  "plan",
+  "pinned",
+  "discovery",
+  "slot_sizing",
+  "capture_facts",
+  "views",
+  "modules",
+  "manifests",
+  "manifest_ordinals",
+  "counters",
+  "identity_mismatches",
+  "scan_inputs",
+  "manifest_inputs",
+  "prearm_input",
+  "merge_live_tables_dropped",
+  "member_stops",
+  "noise_totals",
+  "budget",
+  "inventory",
+  "loader_registry",
+  "owned_initial_exec",
+  "owned_run_pid",
+  "pending_discovery_records",
+  "mount_park_reserver",
+  "counter_pool",
+  "counter_cpus_override",
+  "disable_publish_deferral_for_test",
+  "candidate_reuse_for_test",
+  "pause_owned_batch",
+  "cancel_flag",
+  "teardown_deferral",
+  "scope",
+  "hooks",
+  "module_hints",
+  "malformed_discovery",
+  "refresh_queue",
+  "scheduler",
+  "timings",
+  "physical_gap",
+  "continuity_deferred",
+  "stage_timings",
+  "proc_root",
+  "discovery_truncated",
+  "exec_rearm_views",
+  "run_tree_handed_back",
+  "multi_rebuild_gaps",
+  "extensive",
+  "extensive_owned",
+  "view_log",
+  "arm_outcomes",
+  "initial_arming_window_ms_for_test",
+]
+
+[struct]
+file = "src/discovery/engine.rs"
+name = "Engine"
+
+[[component]]
+field = "trace"
+struct = "TraceState"
+owner = "engine/trace.rs"
+level = 3
+fields = [
+  "trace_seeds",
+  "trace_by_view",
+  "trace_owner",
+  "trace_active",
+  "trace_frame_deadline_ns",
+  "trace_terminal",
+  "trace_phase",
+  "trace_phase_visits",
+  "trace_arm_cursor",
+  "trace_settle_cursor",
+  "trace_view_cursor",
+  "trace_provider_views",
+  "trace_provider_cursor",
+  "trace_provider_turn",
+  "trace_needs_health",
+  "trace_health_seed",
+]
+
+[[component]]
+field = "learn"
+struct = "LearnState"
+owner = "engine/learn.rs"
+level = 3
+fields = [
+  "file_learner",
+  "learned_rx",
+  "learned_notes",
+  "learned_load_tally",
+  "learned_settled",
+  "learned_waited",
+  "learned_pin_retries",
+  "learned_finalize",
+  "pending_learned",
+  "run_learned_modules",
+  "run_learned_alias_refused",
+  "learned_staged_files",
+  "learned_event_loss",
+  "learned_cap_skipped",
+  "owned_learned_staged",
+  "owned_learn_file_probes_for_test",
+  "owned_learn_stage_attempts_for_test",
+  "owned_learn_cursor",
+  "owned_learn_deferred",
+  "owned_learn_naming_for_test",
+  "fail_learned_stage_clone_for_test",
+  "fail_learned_stage_stat_for_test",
+  "merge_tables_dropped",
+  "learned_frame_owed",
+  "learned_unapplied",
+  "learned_close_expected",
+  "learned_unlink_before_pin_for_test",
+]
+
+[component.drop_notes]
+file_learner = "FileLearner::drop signals shutdown through its own Arc<LearnShutdownState> and bounded-joins its own drain thread (src/fanotify.rs:1324-1328); it names no other Engine field."
+learned_rx = "std mpsc::Receiver has no Engine-visible drop effect beyond channel disconnect, which the drain already tolerates as its shutdown path (send_learn_in returns false on Disconnected, src/fanotify.rs:2363); relative order vs file_learner is preserved inside LearnState."
+
+[[component]]
+field = "owned_watch"
+struct = "OwnedWatchState"
+owner = "engine/owned_watch.rs"
+level = 3
+fields = [
+  "owned_learn_proofs_built_for_test",
+  "owned_watch_unproven",
+  "owned_incomplete_scans",
+  "owned_table_gap_scans",
+  "owned_watch_seen",
+  "owned_watch_last_ns",
+  "owned_watch_cursor",
+  "owned_watch_run_budget_ns",
+  "owned_watch_cheap_scan_bytes",
+]
+
+[[component]]
+field = "carried"
+struct = "CarriedState"
+owner = "engine/carried.rs"
+level = 3
+fields = [
+  "carried_drop_computations_for_test",
+  "carried_drop_cache_hits_for_test",
+  "carrier_pins_reclaimed_for_test",
+  "carrier_reclaim_pending",
+  "last_selection_deferred_any",
+  "last_scope_walk_complete",
+  "carried_drop_cache",
+]
+
+[[component]]
+field = "view_ids"
+struct = "ViewIdAllocator"
+owner = "engine/views.rs"
+level = 3
+fields = [
+  "next_view_id",
+  "retired_view_ids",
+  "held_view_ids",
+  "named_view_ids",
+]
+
+[[component]]
+field = "handles"
+struct = "HandleState"
+owner = "engine/views.rs"
+level = 2
+fields = [
+  "handle_table",
+  "handles_deferred",
+  "handles_last_retry_delay_ns",
+  "handles_freed_frame_owed",
+]
+
+[[component]]
+field = "turnover"
+struct = "TurnoverState"
+owner = "engine/views.rs"
+level = 2
+fields = [
+  "max_scan_pids",
+  "polling_rescans_queued",
+  "polled_pids",
+  "exploratory_dirty",
+  "deep_scans",
+  "deep_scan_selection",
+  "exploratory_evictions",
+  "probationary_completions",
+]
+
+[[component]]
+field = "prearm_watch"
+struct = "EnginePrearmState"
+owner = "engine/prearm.rs"
+level = 2
+fields = [
+  "prearm",
+  "prearm_witness",
+  "prearm_witness_live",
+]
+
+[[component]]
+field = "terminal"
+struct = "TerminalState"
+owner = "engine/terminal.rs"
+level = 2
+fields = [
+  "terminal_batch",
+  "terminal_journal",
+  "terminal_capacity_backlog",
+]
+
+[[component]]
+field = "graph"
+struct = "GraphState"
+owner = "engine/graph_machine.rs"
+level = 3
+fields = [
+  "collected_finish_actions",
+  "collected_finish_assessment_after",
+  "collected_assessment_lap",
+  "graph_inputs_epoch",
+  "collected_graph_requested",
+  "collected_graph",
+  "collected_graph_pool",
+  "graph_backing",
+  "retired_files",
+  "collected_graph_refusal",
+  "collected_graph_reclaim_forgotten",
+  "collected_graphs_created",
+  "collected_intake_intents",
+  "graph_authority_visits",
+  "collected_test_pool",
+  "collected_test_transport_pending",
+]
+
+[component.drop_notes]
+collected_graph_pool = "SemanticResourcePool has no Drop impl (src/semantics_edge/resources.rs:164: a bare Arc<Mutex<SharedPool>> holder); dropping it runs no user code."
+graph_backing = "GraphBacking and its Installed*Backing members have no Drop impls; the only drop behavior is ResourceLease::drop refunding through the lease's own Arc clone (src/semantics_edge/resources.rs:400-418), never touching the pool field or any other Engine field."
+
+[[component]]
+field = "pressure"
+struct = "PressureState"
+owner = "engine/pressure.rs"
+level = 2
+fields = [
+  "pressure_service_active",
+  "pressure_selected",
+  "pressure_protection",
+  "pressure_episode",
+  "pressure_rotation_pending",
+  "pressure_service_passes",
+  "pressure_attempts",
+]
+
+[[component]]
+field = "retire"
+struct = "RetireState"
+owner = "engine/retire.rs"
+level = 2
+fields = [
+  "pending_global_retirement",
+  "revival_observed_detached",
+  "revival_finalized",
+  "withheld_revivable",
+  "global_retirement_frame_owed",
+  "pending_rejected_keys",
+  "pending_superseded_keys",
+  "pending_retirements",
+  "retirement_intents",
+  "ready_expected_removals",
+  "ended_pid_retirement",
+  "ended_loader_origins",
+  "coverage_retire",
+  "exit_proven_views",
+  "final_exit_views_for_test",
+  "last_retirement_caller_line_for_test",
+  "names_inspected",
+]
+
+[[component]]
+field = "expected_exit"
+struct = "ExpectedExitState"
+owner = "engine/retire.rs"
+level = 3
+fields = [
+  "expected_target_exit_pending",
+  "expected_target_exit",
+  "expected_target_exit_since",
+  "expected_target_exit_blocked",
+  "expected_target_exit_tripped",
+]
+
+[[component]]
+field = "leader_exit"
+struct = "LeaderExitState"
+owner = "engine/leader_exit.rs"
+level = 3
+fields = [
+  "immediate_exec_recovery_frame",
+  "pending_leader_exit_views",
+  "pending_leader_exit_order",
+  "counted_leader_exit_views",
+  "leader_exit_hook_ns",
+  "group_last_record_ns",
+  "exited_removed_leader_exit_views",
+  "released_leader_exit_proofs",
+  "static_probes_process_wide",
+  "unmatched_leader_exit_events",
+  "consumed_leader_exit_events",
+  "cgroup_ingress_overflow",
+  "all_leader_exit_events",
+  "exit_order_overflow",
+  "exit_map",
+  "task_uprobe_link_losses",
+]
+
+[[component]]
+field = "cgroup"
+struct = "EngineCgroupState"
+owner = "engine/cgroup.rs"
+level = 2
+fields = [
+  "base_counters",
+  "pid_descendant_gaps",
+  "pid_descendant_gaps_admitted",
+  "admitted_cgroup_views",
+  "admitted_cgroup_pid_counts",
+]
+
+[[component]]
+field = "newcomer"
+struct = "NewcomerState"
+owner = "engine/newcomer.rs"
+level = 3
+fields = [
+  "newcomer_first_seen",
+  "newcomer_counted",
+  "newcomer_gap_pids",
+  "newcomer_gap_overflow",
+  "scope_listed_since",
+  "last_scope_walk",
+  "known_kernel_threads",
+  "departed_kernel_threads",
+  "newcomer_ages",
+  "inventory_passes",
+  "dropped_pass_gaps",
+  "dropped_pass_gap",
+  "held_back",
+  "held_back_total",
+  "force_full_candidate",
+  "consecutive_dropped_passes",
+  "isolation_trial_budget_for_test",
+]
+
+[[component]]
+field = "pid_class"
+struct = "PidClassCache"
+owner = "engine/pid_select.rs"
+level = 3
+fields = [
+  "pid_class_cache",
+  "pid_cache_hits",
+  "pid_cache_misses",
+]
+
+[[component]]
+field = "getter"
+struct = "GetterState"
+owner = "engine/exports.rs"
+level = 2
+fields = [
+  "loader_context_gap_views",
+  "loader_context_gap_unsettled",
+  "view_getter_contexts",
+  "next_view_getter_context",
+  "orphaned_getter_contexts",
+  "getter_sites_settled",
+  "getter_loader_views",
+  "startup_views",
+  "getter_unreturned",
+  "getter_pass_owed",
+  "loader_contexts",
+  "stamp_units_spent_for_test",
+  "stamp_stride_for_test",
+  "startup_arms_attempted",
+]
+
+[[component]]
+field = "loader"
+struct = "LoaderState"
+owner = "engine/loader_scan.rs"
+level = 2
+fields = [
+  "paused_loader_views",
+  "unpaused_loader_views",
+  "loader_records_accepted",
+  "loader_benign_hits",
+  "exit_ended_truncations",
+  "exit_ended_by_route",
+  "pending_loader_scans",
+  "pending_loader_arm_scans",
+  "loader_arms",
+  "initial_arming_pending",
+  "loader_memory_scan_attempts",
+  "fail_next_loader_memory_scan",
+  "loader_arm_scan_after_scan",
+  "loader_arm_scan_teardown_remaining_for_test",
+  "loader_record_scan_after_scan",
+  "kill_pid_before_loader_scan_for_test",
+  "inject_loader_scan_counters_for_test",
+  "fail_loader_scan_result_for_test",
+  "fail_loader_scan_result_reason_for_test",
+  "kill_pid_between_revalidate_and_repin_for_test",
+  "loader_record_scan_teardown_remaining_for_test",
+  "loader_force_record_scan_incomplete",
+  "fail_next_loader_arm_authority",
+  "fail_next_loader_arm_authority_reason_for_test",
+  "fail_authority_pins_for_test",
+  "fail_authority_snapshot_for_test",
+  "authority_entered_for_test",
+  "pin_probe_script",
+  "fail_next_loader_locate_for_test",
+  "fail_next_loader_locate_reason_for_test",
+  "inject_loader_pin_skip_for_test",
+  "lose_generation_after_arm_for_test",
+]
+
+[[component]]
+field = "selection"
+struct = "SelectionState"
+owner = "engine/selection.rs"
+level = 2
+fields = [
+  "next_selection_binding_id",
+  "selection_bindings",
+  "selection_claims",
+  "selection_tables",
+  "broad_admit",
+  "counter_hint",
+]
+
+[[component]]
+field = "frame"
+struct = "FrameState"
+owner = "engine/notes.rs"
+level = 3
+fields = [
+  "frame_fresh_blocked",
+  "discovery_held_high_water",
+  "held_records",
+  "frame_work_budget_ns",
+  "frame_deadline_ns",
+  "frame_deferred",
+  "frame_deferrals",
+  "deferred_live_frames",
+  "starvation_ticks",
+  "starvation_tick_active",
+  "produced",
+  "ring_consumed",
+  "ring_positions",
+]
+
+[[component]]
+field = "publish"
+struct = "PublishState"
+owner = "engine/publish.rs"
+level = 2
+fields = [
+  "held_refresh_skipped_for_test",
+  "plan_rebuild_stable",
+  "counter_snapshot",
+  "facts_revision",
+  "published_facts_revision",
+  "loader_plan_cache",
+  "tail_publishes",
+  "tail_skips",
+  "fail_next_live_candidate_for_test",
+  "fail_next_live_candidate_reason_for_test",
+]
+
+[[component]]
+field = "apply_knobs"
+struct = "ApplyTestKnobs"
+owner = "engine/apply.rs"
+level = 1
+fields = [
+  "fail_next_apply_for_test",
+  "fail_next_apply_reason_for_test",
+  "capture_candidates_for_test",
+  "captured_candidates_for_test",
+  "inventory_candidate_calls_for_test",
+  "fail_inventory_candidate_call_for_test",
+  "fail_candidate_with_pid_for_test",
+  "fail_candidate_with_pid_after_bind_for_test",
+  "fail_full_candidate_rebuild_for_test",
+]
+
+[[component]]
+field = "taps"
+struct = "ExitTapState"
+owner = "engine/lifecycle.rs"
+level = 3
+fields = [
+  "exit_taps",
+  "exit_tap_overflow",
+  "exit_taps_enabled",
+]
+
+[[component]]
+field = "tick"
+struct = "TickState"
+owner = "engine/inv_tick.rs"
+level = 3
+fields = [
+  "inventory_tick_serial",
+  "child_priority_spared",
+  "disable_empty_tick_fast_path_for_test",
+  "latch_pinned_changed_between_builds_for_test",
+  "in_refresh_tick",
+  "quantum_deferred_views",
+  "quantum_deferral_unsettled",
+  "quantum_deferral_records",
+  "skip_tick_arm_for_test",
+]

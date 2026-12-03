@@ -36,11 +36,13 @@ STEP_FAILURE = "step failed; output withheld"
 #: step reports which of its stages exited nonzero by writing one of
 #: these tokens to the stage file the wrapper exports; the emitter
 #: renders the token plus the exit code. Every token is a constant
-#: naming a script stage (`build:<inner>` selects the furthest
-#: release-body header, the rest name release-build-step.sh stages
-#: directly); no paths, no log text and no capture content cross the
-#: boundary in any form. Anything else in the stage file -- missing,
-#: empty, or a non-member -- renders the plain STEP_FAILURE line.
+#: naming a script stage (`build:<inner>` carries the receipt stage
+#: record the driver maintains, the rest name release-build-step.sh
+#: stages directly); no paths, no log text and no capture content
+#: cross the boundary in any form. Anything else in the stage file
+#: -- missing, empty, or a non-member -- renders the plain
+#: STEP_FAILURE line, while an unusable stage record renders the
+#: typed `build:unknown` member.
 RELEASE_STAGES = (
     "build:preflight",
     "build:privacy-gate",
@@ -52,6 +54,7 @@ RELEASE_STAGES = (
     "build:hostile-smoke",
     "build:dist",
     "build:finalize",
+    "build:unknown",
     "export-source",
     "release-notices",
     "package-release",

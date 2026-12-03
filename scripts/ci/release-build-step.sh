@@ -12,11 +12,11 @@
 # Each stage reports its failure class to the wrapper: on a nonzero
 # stage exit this script writes one RELEASE_STAGES token (see
 # scripts/_canary_emit.py) to RUN_PRIVATE_STAGE_FILE, then exits with
-# the stage's own code. The build stage refines its token from the
-# furthest release-body header in the receipt stdout log; every other
-# stage names itself. The mapping emits only fixed tokens -- the log
-# line itself is never echoed -- and every report path is best effort:
-# reporting can neither fail the step nor mask the stage exit code.
+# the stage's own code. The build stage carries the receipt stage
+# record the driver maintains; every other stage names itself. The
+# reader below consumes only that record -- never log text -- and
+# every report path is best effort: reporting can neither fail the
+# step nor mask the stage exit code.
 set -euo pipefail
 
 [ "${RUN_PRIVATE_ACTIVE:-}" = "1" ] || {
@@ -33,34 +33,26 @@ report_stage() {
     printf '%s\n' "$1" >"$RUN_PRIVATE_STAGE_FILE" 2>/dev/null || true
 }
 
-build_stage_suffix() {
-    build_log=$1/receipt/stdout.log
-    [ -s "$build_log" ] || {
-        printf ':preflight'
-        return 0
-    }
-    build_last=$(grep -F \
-        -e '=== release privacy gate ===' \
-        -e '=== p11scope: dynamic-build attach correctness ===' \
-        -e '=== p11scope: isolated safe-only official static build ===' \
-        -e '=== p11scope-discover: dynamic glibc + dynamic musl builds ===' \
-        -e '=== packaged discovery helper smoke ===' \
-        -e '=== p11scope: smoke run of the packaged STATIC artifact itself ===' \
-        -e '=== official static hostile-target smoke ===' \
-        -e '=== dist/ ===' \
-        -e '=== build-release: ALL OK ===' \
-        "$build_log" 2>/dev/null | tail -n 1) || build_last=
-    case "$build_last" in
-        '=== release privacy gate ===') printf ':privacy-gate' ;;
-        '=== p11scope: dynamic-build attach correctness ===') printf ':attach-e2e' ;;
-        '=== p11scope: isolated safe-only official static build ===') printf ':static-build' ;;
-        '=== p11scope-discover: dynamic glibc + dynamic musl builds ===') printf ':discover' ;;
-        '=== packaged discovery helper smoke ===') printf ':helper-smoke' ;;
-        '=== p11scope: smoke run of the packaged STATIC artifact itself ===') printf ':static-smoke' ;;
-        '=== official static hostile-target smoke ===') printf ':hostile-smoke' ;;
-        '=== dist/ ===') printf ':dist' ;;
-        '=== build-release: ALL OK ===') printf ':finalize' ;;
-        *) printf ':preflight' ;;
+# The typed stage record is valid iff its bytes are exactly one
+# allowlisted token plus a newline: membership selects the token and
+# a re-render byte-compare rejects framing variants (missing or
+# extra newlines). Anything else -- missing, unreadable, symlink,
+# directory, garbage, partial, multi-line -- fails closed to the
+# typed unknown. The receipt logs are never consulted.
+build_stage_token() {
+    build_record=$1/receipt/stage
+    build_token=
+    if [ -f "$build_record" ] && [ ! -L "$build_record" ]; then
+        build_token=$(cat "$build_record" 2>/dev/null) || build_token=
+    fi
+    case "$build_token" in
+        build:preflight|build:privacy-gate|build:attach-e2e|build:static-build|build:discover|build:helper-smoke|build:static-smoke|build:hostile-smoke|build:dist|build:finalize)
+            if printf '%s\n' "$build_token" | cmp -s - "$build_record" 2>/dev/null; then
+                printf '%s' "$build_token"
+            else
+                printf 'build:unknown'
+            fi ;;
+        *) printf 'build:unknown' ;;
     esac
 }
 
@@ -76,7 +68,7 @@ if TMPDIR="$evidence" scripts/build-release.sh \
     :
 else
     build_rc=$?
-    report_stage "build$(build_stage_suffix "$evidence")"
+    report_stage "$(build_stage_token "$evidence")"
     exit "$build_rc"
 fi
 if python3 -I scripts/export-source.py --output "$evidence/source.tar.gz"; then

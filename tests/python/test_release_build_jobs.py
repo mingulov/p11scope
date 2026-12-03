@@ -134,7 +134,8 @@ class ReleaseBuildJobsTests(unittest.TestCase):
         source = (ROOT / "scripts/build-release.sh").read_text()
         # Execute the actual dispatch block with only the helper process
         # stubbed. This catches losing --jobs between the two real drivers.
-        start = '\necho "=== p11scope-discover: dynamic glibc + dynamic musl builds ==="\n'
+        start = ('\nreceipt_stage build:discover '
+                 "'=== p11scope-discover: dynamic glibc + dynamic musl builds ==='\n")
         end = "\nGLIBC_DISCOVER="
         dispatch = source.split(start, 1)[1].split(end, 1)[0]
         scripts = self.base / "scripts"

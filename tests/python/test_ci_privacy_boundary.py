@@ -661,6 +661,43 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(result.stdout, (FIXED_PASS + "\n").encode())
         self.assertEqual(summary, (FIXED_PASS + "\n").encode())
 
+    def test_wrapper_creates_missing_summary_parent(self):
+        # The summary path must not depend on a child-created
+        # receipt: the wrapper owns the parent, so a pre-receipt
+        # refusal still lands its staged line. Exit code preserved.
+        staged = ("step failed at stage build:discover; exit 3; "
+                  "output withheld")
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            summary = directory / "absent" / "nested" / "step.summary"
+            env = dict(os.environ, RUNNER_TEMP=str(directory))
+            result = subprocess.run(
+                [str(ROOT / "scripts/ci/run-private.sh"), str(summary),
+                 "--", "bash", "-c",
+                 'echo "build:discover" >"$RUN_PRIVATE_STAGE_FILE"; '
+                 "exit 3"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                env=env, cwd=ROOT)
+            self.assertEqual(result.returncode, 3)
+            self.assertEqual(result.stdout, b"")
+            self.assertEqual(result.stderr, (staged + "\n").encode())
+            self.assertTrue(summary.is_file())
+            self.assertEqual(summary.read_bytes(),
+                             (staged + "\n").encode())
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            summary = directory / "absent" / "step.summary"
+            env = dict(os.environ, RUNNER_TEMP=str(directory))
+            result = subprocess.run(
+                [str(ROOT / "scripts/ci/run-private.sh"), str(summary),
+                 "--", "true"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                env=env, cwd=ROOT)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, (FIXED_PASS + "\n").encode())
+            self.assertEqual(summary.read_bytes(),
+                             (FIXED_PASS + "\n").encode())
+
     def test_wrapper_canary_wins_over_stage(self):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
@@ -818,6 +855,7 @@ class EmitterTests(unittest.TestCase):
             "build:hostile-smoke",
             "build:dist",
             "build:finalize",
+            "build:unknown",
             "export-source",
             "release-notices",
             "package-release",

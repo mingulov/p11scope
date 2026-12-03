@@ -12454,6 +12454,21 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 KI index",
     },
+    // CHANGELOG.md:572-572 [bullet]
+    KeyopsUnitRow {
+        id: "cl-index#u46",
+        class: "K",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Known limitations",
+        end: Some("### Qualification of this release"),
+        shape_is_table: false,
+        index: 38,
+        parts: &[
+            "- [KI-40](docs/known-limitations.md#ki-40): the pin-omission check after a gap does work that grows with the capture and is not charged to the work budget.",
+        ],
+        evidence: "0.7.2 KI index",
+    },
     // CHANGELOG.md:312-312 [para]
     KeyopsUnitRow {
         id: "cl-index#u34",
@@ -13628,6 +13643,21 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "release-notes KI index",
     },
+    // docs/releases/v0.7.2.md:79-79 [bullet]
+    KeyopsUnitRow {
+        id: "notes-index#u37",
+        class: "K",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        end: Some("Upgrade notes:"),
+        shape_is_table: false,
+        index: 37,
+        parts: &[
+            "- [KI-40](../known-limitations.md#ki-40): the pin-omission check after a gap does work that grows with the capture and is not charged to the work budget.",
+        ],
+        evidence: "release-notes KI index",
+    },
     // docs/releases/v0.7.2.md:84-84 [para]
     KeyopsUnitRow {
         id: "notes-upgrade#u00",
@@ -13978,7 +14008,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "<!-- p11scope-known-issues-v1 {\"schema\":\"p11scope/known-issues/v1\",\"issues\":[{\"id\":\"KI-01\",\"test\":true},{\"id\":\"KI-02\",\"test\":true},{\"id\":\"KI-03\",\"test\":true},{\"id\":\"KI-04\",\"test\":true},{\"id\":\"KI-05\",\"test\":false},{\"id\":\"KI-06\",\"test\":true},{\"id\":\"KI-07\",\"test\":false},{\"id\":\"KI-08\",\"test\":true},{\"id\":\"KI-09\",\"test\":false},{\"id\":\"KI-11\",\"test\":false},{\"id\":\"KI-12\",\"test\":false},{\"id\":\"KI-13\",\"test\":false},{\"id\":\"KI-14\",\"test\":false},{\"id\":\"KI-15\",\"test\":false},{\"id\":\"KI-16\",\"test\":false},{\"id\":\"KI-17\",\"test\":false},{\"id\":\"KI-18\",\"test\":false},{\"id\":\"KI-19\",\"test\":false},{\"id\":\"KI-20\",\"test\":false},{\"id\":\"KI-21\",\"test\":false},{\"id\":\"KI-22\",\"test\":false},{\"id\":\"KI-23\",\"test\":false},{\"id\":\"KI-24\",\"test\":false},{\"id\":\"KI-25\",\"test\":true},{\"id\":\"KI-26\",\"test\":false},{\"id\":\"KI-27\",\"test\":false},{\"id\":\"KI-28\",\"test\":true},{\"id\":\"KI-30\",\"test\":false},{\"id\":\"KI-31\",\"test\":false},{\"id\":\"KI-32\",\"test\":false},{\"id\":\"KI-33\",\"test\":false},{\"id\":\"KI-34\",\"test\":false},{\"id\":\"KI-35\",\"test\":false},{\"id\":\"KI-36\",\"test\":false},{\"id\":\"KI-37\",\"test\":false,{\"id\":\"KI-39\",\"test\":false}]} -->",
+            "<!-- p11scope-known-issues-v1 {\"schema\":\"p11scope/known-issues/v1\",\"issues\":[{\"id\":\"KI-01\",\"test\":true},{\"id\":\"KI-02\",\"test\":true},{\"id\":\"KI-03\",\"test\":true},{\"id\":\"KI-04\",\"test\":true},{\"id\":\"KI-05\",\"test\":false},{\"id\":\"KI-06\",\"test\":true},{\"id\":\"KI-07\",\"test\":false},{\"id\":\"KI-08\",\"test\":true},{\"id\":\"KI-09\",\"test\":false},{\"id\":\"KI-11\",\"test\":false},{\"id\":\"KI-12\",\"test\":false},{\"id\":\"KI-13\",\"test\":false},{\"id\":\"KI-14\",\"test\":false},{\"id\":\"KI-15\",\"test\":false},{\"id\":\"KI-16\",\"test\":false},{\"id\":\"KI-17\",\"test\":false},{\"id\":\"KI-18\",\"test\":false},{\"id\":\"KI-19\",\"test\":false},{\"id\":\"KI-20\",\"test\":false},{\"id\":\"KI-21\",\"test\":false},{\"id\":\"KI-22\",\"test\":false},{\"id\":\"KI-23\",\"test\":false},{\"id\":\"KI-24\",\"test\":false},{\"id\":\"KI-25\",\"test\":true},{\"id\":\"KI-26\",\"test\":false},{\"id\":\"KI-27\",\"test\":false},{\"id\":\"KI-28\",\"test\":true},{\"id\":\"KI-30\",\"test\":false},{\"id\":\"KI-31\",\"test\":false},{\"id\":\"KI-32\",\"test\":false},{\"id\":\"KI-33\",\"test\":false},{\"id\":\"KI-34\",\"test\":false},{\"id\":\"KI-35\",\"test\":false},{\"id\":\"KI-36\",\"test\":false},{\"id\":\"KI-37\",\"test\":false},{\"id\":\"KI-39\",\"test\":false},{\"id\":\"KI-40\",\"test\":false}]} -->",
         ],
         evidence: "KI registry block",
     },
@@ -14306,7 +14336,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-39\"></a>",
-        end: Some("## Known limitations in 0.7.0"),
+        end: Some("<a id=\"ki-40\"></a>"),
         shape_is_table: false,
         index: 0,
         parts: &["<a id=\"ki-39\"></a>"],
@@ -14319,7 +14349,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-39\"></a>",
-        end: Some("## Known limitations in 0.7.0"),
+        end: Some("<a id=\"ki-40\"></a>"),
         shape_is_table: false,
         index: 1,
         parts: &[
@@ -14334,7 +14364,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-39\"></a>",
-        end: Some("## Known limitations in 0.7.0"),
+        end: Some("<a id=\"ki-40\"></a>"),
         shape_is_table: false,
         index: 2,
         parts: &[
@@ -14349,11 +14379,65 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-39\"></a>",
-        end: Some("## Known limitations in 0.7.0"),
+        end: Some("<a id=\"ki-40\"></a>"),
         shape_is_table: false,
         index: 3,
         parts: &["Since: v0.7.1 behaves the same. Planned fix: 0.8.0."],
         evidence: "KI-39 early-exit PARTIAL",
+    },
+    // docs/known-limitations.md:452-452 [anchor]
+    KeyopsUnitRow {
+        id: "kl-ki40#u00",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-40\"></a>",
+        end: Some("## Known limitations in 0.7.0"),
+        shape_is_table: false,
+        index: 0,
+        parts: &["<a id=\"ki-40\"></a>"],
+        evidence: "KI-40 uncharged pin sweep",
+    },
+    // docs/known-limitations.md:453-453 [head]
+    KeyopsUnitRow {
+        id: "kl-ki40#u01",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-40\"></a>",
+        end: Some("## Known limitations in 0.7.0"),
+        shape_is_table: false,
+        index: 1,
+        parts: &["### KI-40: Pin-omission checks do uncharged work that grows with the capture"],
+        evidence: "KI-40 uncharged pin sweep",
+    },
+    // docs/known-limitations.md:455-455 [para]
+    KeyopsUnitRow {
+        id: "kl-ki40#u02",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-40\"></a>",
+        end: Some("## Known limitations in 0.7.0"),
+        shape_is_table: false,
+        index: 2,
+        parts: &[
+            "After a pin-omission gap, the check that re-proves healed windows walks every open window on each commit, and that work is not charged to the capture work budget. The work is in-memory only; on long churn captures it can delay the run without tripping the budget. Bound the duration or narrow the scope when it matters.",
+        ],
+        evidence: "KI-40 uncharged pin sweep",
+    },
+    // docs/known-limitations.md:457-457 [para]
+    KeyopsUnitRow {
+        id: "kl-ki40#u03",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-40\"></a>",
+        end: Some("## Known limitations in 0.7.0"),
+        shape_is_table: false,
+        index: 3,
+        parts: &["Since: new in v0.7.2. Planned fix: 0.7.3."],
+        evidence: "KI-40 uncharged pin sweep",
     },
     // docs/known-limitations.md:327-327 [anchor]
     KeyopsUnitRow {

@@ -569,6 +569,7 @@ Known issues in 0.7.2 (details in [Known limitations in 0.7.2](docs/known-limita
 - [KI-36](docs/known-limitations.md#ki-36): a stop can drop the last inventory calls without counting them.
 - [KI-37](docs/known-limitations.md#ki-37): `inventory diff` marks every user of a module changed when one caller folds.
 - [KI-39](docs/known-limitations.md#ki-39): an `inventory --system` run can end PARTIAL when processes exit before discovery finishes.
+- [KI-40](docs/known-limitations.md#ki-40): the pin-omission check after a gap does work that grows with the capture and is not charged to the work budget.
 
 Other limits retained from earlier releases include:
 

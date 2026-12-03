@@ -3287,6 +3287,21 @@
      "v071": "present"
     }
    ]
+  },
+  {
+   "id": "KI-40",
+   "site": "docs/known-limitations.md:453",
+   "claim": "pin-omission re-proof uncharged",
+   "commits": [],
+   "measurement": "first-report on candidate",
+   "guard": "kl-ki40#u02",
+   "unit": "KI-40",
+   "limits": [
+    {
+     "symbol": "observe_pin_rejoins",
+     "v071": "absent"
+    }
+   ]
   }
  ]
 }

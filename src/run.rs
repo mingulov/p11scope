@@ -4186,7 +4186,7 @@ fn run_loop(
     // and defers the rest, so the loop's end check comes sooner (H-1).
     engine.set_cancel_flag(interrupted.stop_token());
     let drain = resolve_drain_cadence(kind, drain_interval);
-    let mut evidence = match kind {
+    let evidence = match kind {
         Kind::Profile => {
             let out = match out {
                 OutputSink::Profile(file) => Some(*file),
@@ -4238,14 +4238,8 @@ fn run_loop(
     // U-19: flush the live discovery-noise summary on every exit, a failed
     // or second-signal-abandoned capture included, before its error returns.
     engine.report_discovery_noise();
-    // Views still stamp-pending at run end disclose one typed gap (never
-    // "no context"): their export and getter attach never ran. The row
-    // publishes onto the returned evidence like the terminal ring
-    // outcome — counters alone are built after the document seals.
-    let stamp_row = engine.note_stamp_deferred_at_end();
-    if let (Ok(published), Some(row)) = (evidence.as_mut(), stamp_row) {
-        published.skipped.push(render::capture_skipped_out(&row));
-    }
+    // The terminal seal owns stamp disclosure: it collects the row before
+    // evidence_for, so nothing files here after sealing.
     evidence
 }
 
@@ -4283,6 +4277,42 @@ pub(crate) fn run_profile_loop_for_test(
         None,
         resource_start,
         select_endpoint,
+        None,
+    )
+}
+
+/// Test-only trace loop over an already-started Engine/Session, the
+/// trace mirror of [`run_profile_loop_for_test`]: the real loop to a
+/// `-o` file whose finalized EVIDENCE record the terminal seal wrote.
+#[cfg(test)]
+pub(crate) fn run_trace_loop_for_test(
+    engine: &mut Engine,
+    session: &mut Session,
+    scope: &Scope,
+    policy: CapturePolicy,
+    duration: Duration,
+    max_events: Option<u64>,
+    out_path: &std::path::Path,
+) -> Result<render::Evidence> {
+    let stop = SignalState::new();
+    let out = OutputSink::open(Kind::Trace, Some(out_path), false)?;
+    let resource_start = crate::timing::read_resource_sample();
+    run_loop(
+        engine,
+        session,
+        scope,
+        Kind::Trace,
+        policy,
+        Some(duration),
+        max_events,
+        out,
+        &stop,
+        None,
+        None,
+        None,
+        None,
+        resource_start,
+        None,
         None,
     )
 }
@@ -5713,6 +5743,10 @@ fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> Result<()> 
         context.owned.still_running.then_some(context.owned.pid),
         None,
         context.session.unpublished_mechanisms(),
+        // Handoff seals do not collect the stamp row (profile/trace
+        // terminal seals own disclosure; the run's terminal seal still
+        // runs later and publishes there).
+        None,
     );
     // The failed step, named in the finite vocabulary; the stderr error
     // carries the step's details. Every drain and read failure above
@@ -6192,6 +6226,8 @@ fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Result<()> {
                 context.owned.still_running.then_some(context.owned.pid),
                 None,
                 context.session.unpublished_mechanisms(),
+                // Handoff seals do not collect the stamp row (see above).
+                None,
             );
             ev.stdout_data_sink = out_file.is_none();
             ev.trace_truncated = remaining == Some(0);
@@ -10446,6 +10482,9 @@ fn capture_profile(
                     .and_then(|owned| owned.still_running.then_some(owned.pid)),
                 None,
                 session.unpublished_mechanisms(),
+                // Live progress renders never collect the stamp row:
+                // only the terminal seal owns disclosure.
+                None,
             );
             render::apply_counter_snapshot(&mut ev, &snapshot);
             render::apply_legacy_gaps(&mut ev, &snapshot);
@@ -11286,6 +11325,14 @@ fn capture_profile(
                 &mut owned.still_running,
             );
         }
+        // Collect the terminal stamp row BEFORE evidence_for: pending
+        // stamp work at seal time joins the published evidence (one
+        // owner: the seal; nothing files after it).
+        let stamp_row = match context.0.take_stamp_deferred_row() {
+            crate::discovery::engine::StampTakeOutcome::Row(row) => Some(row),
+            crate::discovery::engine::StampTakeOutcome::Empty
+            | crate::discovery::engine::StampTakeOutcome::Sealed => None,
+        };
         let mut ev = evidence_for(
             context.0,
             context.0.capture_facts(),
@@ -11335,6 +11382,7 @@ fn capture_profile(
             }),
             None,
             context.1.unpublished_mechanisms(),
+            stamp_row,
         );
         // An unsettled child (settlement failed), a failed terminal
         // snapshot (sealed stale above, or events-only when no snapshot
@@ -13088,6 +13136,15 @@ fn capture_trace(
                             }
                             // The frozen consumer map pins the single-line coordinator
                             // projections below; keep them byte-stable for the marker.
+                            // Collect the terminal stamp row BEFORE evidence_for:
+                            // pending stamp work at seal time joins the
+                            // published evidence (one owner: the seal;
+                            // nothing files after it).
+                            let stamp_row = match context.0.take_stamp_deferred_row() {
+                                crate::discovery::engine::StampTakeOutcome::Row(row) => Some(row),
+                                crate::discovery::engine::StampTakeOutcome::Empty
+                                | crate::discovery::engine::StampTakeOutcome::Sealed => None,
+                            };
                             #[rustfmt::skip]
                     let mut evidence =
                         evidence_for(
@@ -13131,6 +13188,7 @@ fn capture_trace(
                             }),
                             None,
                             context.1.unpublished_mechanisms(),
+                            stamp_row,
                         );
                             // An unsettled child, failed terminal reads (sealed
                             // with unknown counts/evidence above), a failed loss
@@ -15029,6 +15087,7 @@ pub(crate) fn evidence_for(
     handoff_child_pid: Option<u32>,
     reload_ledger: Option<&InventoryCoordinator<OsProcessSource>>,
     unpublished_mechanisms: u64,
+    stamp_row: Option<crate::discovery::scan::Skipped>,
 ) -> render::Evidence {
     let semantic = state.semantic_evidence();
     // The frozen consumer map (plan Task 8 Step 2), in one place:
@@ -15090,6 +15149,9 @@ pub(crate) fn evidence_for(
                     .iter()
                     .map(render::capture_skipped_out),
             )
+            // The terminal seal's stamp row, collected before this call:
+            // the one owner, rendered through the same closed vocabulary.
+            .chain(stamp_row.iter().map(render::capture_skipped_out))
             .collect(),
         discovery_retry_classes: engine.discovery_retry_classes(),
         semantic_unverified_slots: plan.semantic_unverified_slot_count(),
@@ -15272,6 +15334,7 @@ pub(crate) fn physical_gap_public_evidence_for_test(engine: &Engine) -> [serde_j
         None,
         None,
         0,
+        None,
     );
     let mut capture = render::CaptureMeta {
         started: "t0",
@@ -16812,6 +16875,7 @@ mod tests {
             None,
             None,
             0,
+            None,
         );
         assert_eq!(
             evidence.attach_failures,
@@ -24418,12 +24482,12 @@ int main(int argc, char **argv) {
         );
     }
 
-    /// The run loop discloses stamp-pending views once at run end,
-    /// beside the noise flush and before any error returns — and
-    /// publishes the filed row onto the returned evidence, since
-    /// counters alone are built after the document seals.
+    /// The run loop files nothing after sealing: terminal stamp
+    /// disclosure is collected by the seal before `evidence_for`
+    /// (pinned end-to-end by the privileged terminal-seal cells, which
+    /// inspect the serialized profile document and trace EVIDENCE).
     #[test]
-    fn run_loop_files_stamp_deferred_gap_before_returning() {
+    fn run_loop_files_no_stamp_row_after_sealing() {
         let source = include_str!("run.rs");
         let body = source
             .split_once("\nfn run_loop(")
@@ -24432,30 +24496,13 @@ int main(int argc, char **argv) {
             .split_once("\n}\n")
             .unwrap()
             .0;
-        let flush = body
-            .find("engine.report_discovery_noise();")
-            .expect("run_loop flushes the discovery noise");
-        let tail = &body[flush..];
         assert!(
-            tail.contains("engine.note_stamp_deferred_at_end()"),
-            "run_loop discloses still-pending views at run end"
+            !body.contains("take_stamp_deferred_row"),
+            "run_loop never collects the stamp row itself"
         );
         assert!(
-            !tail
-                .split_once("engine.note_stamp_deferred_at_end()")
-                .unwrap()
-                .0
-                .contains(")?"),
-            "the disclosure runs before any error returns"
-        );
-        let filed = tail.find("engine.note_stamp_deferred_at_end()").unwrap();
-        let published = tail
-            .find("published.skipped.push(render::capture_skipped_out(&row));")
-            .expect("run_loop publishes the filed row onto the returned evidence");
-        assert!(filed < published, "the row publishes after it is filed");
-        assert!(
-            !tail[published..].contains(")?"),
-            "the publication runs before any error returns"
+            !body.contains("note_stamp_deferred_at_end"),
+            "no post-seal stamp filing hook remains"
         );
     }
 
@@ -31166,6 +31213,7 @@ int main(int argc, char **argv) {
             None,
             None,
             0,
+            None,
         );
         evidence.mark_terminal_drain_unproven();
         evidence
@@ -34495,6 +34543,7 @@ int main(int argc, char **argv) {
             None,
             None,
             0,
+            None,
         );
         assert_eq!(
             ev.skipped,
@@ -34538,6 +34587,7 @@ int main(int argc, char **argv) {
                 None,
                 None,
                 0,
+                None,
             )
         };
 
@@ -34647,6 +34697,7 @@ int main(int argc, char **argv) {
                     None,
                     None,
                     0,
+                    None,
                 );
                 assert_eq!(evidence.pause, status);
                 assert_eq!(evidence.unprotected_live_windows, unprotected);
@@ -34726,6 +34777,7 @@ int main(int argc, char **argv) {
                 None,
                 None,
                 0,
+                None,
             );
             assert_eq!(
                 evidence.unprotected_live_windows, unprotected,
@@ -34774,6 +34826,7 @@ int main(int argc, char **argv) {
                 None,
                 None,
                 0,
+                None,
             );
             windows.push(evidence.unprotected_live_windows);
         }
@@ -34816,6 +34869,7 @@ int main(int argc, char **argv) {
             None,
             None,
             0,
+            None,
         );
         let capture = render::CaptureMeta {
             started: "t0",
@@ -34916,6 +34970,7 @@ int main(int argc, char **argv) {
             None,
             None,
             0,
+            None,
         );
         let capture = render::CaptureMeta {
             started: "t0",
@@ -34983,6 +35038,7 @@ int main(int argc, char **argv) {
             None,
             None,
             0,
+            None,
         )
     }
 
@@ -35289,6 +35345,7 @@ int main(int argc, char **argv) {
             None,
             None,
             0,
+            None,
         );
 
         assert_eq!(evidence.pid_descendant_gaps, 0);

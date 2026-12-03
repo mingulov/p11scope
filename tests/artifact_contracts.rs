@@ -33975,3 +33975,53 @@ fn task7_info_reads_fault_outside_their_spans() {
         );
     }
 }
+
+/// The stamp deferred-at-end row's exact public shape (v0.7.2, schema
+/// frozen): the engine files a typed internal record naming the
+/// outstanding count, and the published projection is exactly the
+/// generic closed-vocabulary gap row — never a count-bearing public
+/// row. A typed per-cause count in the public schema is a v0.8.0 item.
+#[test]
+fn stamp_deferred_gap_public_row_is_exactly_the_generic_skip() {
+    let engine = read("src/discovery/engine.rs");
+    assert!(
+        engine.contains(
+            "pub(crate) const STAMP_DEFERRED_AT_END_SUBJECT: &str = \"live discovery work budget\";"
+        ),
+        "the stamp subject stays fixed"
+    );
+    assert!(
+        engine.contains("the stamp pass still deferred views when the run ended (outstanding: {outstanding}); their export and getter attach never ran"),
+        "the internal reason keeps its fixed counted shape"
+    );
+    let row = p11scope::discovery::scan::Skipped {
+        subject: "live discovery work budget".to_string(),
+        reason: "the stamp pass still deferred views when the run ended (outstanding: 7); their export and getter attach never ran"
+            .to_string(),
+    };
+    let projected = p11scope::render::capture_skipped_out(&row);
+    assert_eq!(
+        (&projected.name.as_str(), &projected.reason.as_str()),
+        (&"discovery subject", &"discovery unavailable"),
+        "the stamp row publishes as exactly the generic skip"
+    );
+    let schema: serde_json::Value =
+        serde_json::from_str(&read("docs/schema/observed-profile-v3.schema.json"))
+            .expect("the v3 schema parses");
+    let reasons: Vec<&str> =
+        schema["properties"]["evidence"]["properties"]["skipped"]["items"]["properties"]["reason"]
+            ["enum"]
+            .as_array()
+            .expect("the schema carries a skip-reason enum")
+            .iter()
+            .map(|reason| reason.as_str().expect("every enum entry is a string"))
+            .collect();
+    assert!(
+        reasons.contains(&"discovery unavailable"),
+        "the generic reason is schema-legal: {reasons:?}"
+    );
+    assert!(
+        !reasons.iter().any(|reason| reason.contains("outstanding:")),
+        "no count-bearing row in the frozen public schema: {reasons:?}"
+    );
+}

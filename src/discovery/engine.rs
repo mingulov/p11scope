@@ -1468,8 +1468,12 @@ pub struct Engine {
     /// seed it (startup, closed tick) and service it (every tick while
     /// non-empty, before arms); attach and getter payment skip
     /// outstanding views; arm and release prune it; whatever remains
-    /// at run end files the typed deferred-at-end gap with its count.
+    /// at run end is collected once by the terminal seal.
     pending_stamp: PendingStamp,
+    /// Whether the terminal seal already collected the stamp row. Set
+    /// by the first collection; later takes are a typed refusal, so no
+    /// row can be filed after sealing.
+    stamp_sealed: bool,
     /// Views presented to a loader arm, in presentation order of the
     /// last run: `arm_initial_views` clears and fills this (including
     /// arms that failed — presentation, not success), the owned
@@ -1709,7 +1713,8 @@ pub(crate) const WORK_INTERVAL_GAP_REASON: &str = "capture discovery work ceilin
 pub(crate) const STAMP_DEFERRED_AT_END_SUBJECT: &str = "live discovery work budget";
 /// The deferred-at-end reason, always naming the outstanding count:
 /// fixed shape, so the published fold stays in the closed vocabulary
-/// (the count rides this internal record and diagnostics).
+/// (the count rides this internal record and diagnostics, never the
+/// public row: v0.7.2 is schema-frozen).
 pub(crate) fn stamp_deferred_at_end_reason(outstanding: usize) -> String {
     format!(
         "the stamp pass still deferred views when the run ended (outstanding: {outstanding}); their export and getter attach never ran"
@@ -6712,6 +6717,17 @@ enum StampExamOutcome {
     BudgetRefused(StampPhase),
 }
 
+/// What one metered liveness proof decided: admitted and current,
+/// decided without a mark (dead, departed or unproven generation),
+/// or refused admission (restart the proof next pass; reads are
+/// idempotent).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StampLiveness {
+    Current,
+    Decided,
+    Refused,
+}
+
 /// Generation proof one stamp candidate carries: the pid plus the
 /// `/proc` start time retained when its view opened — the same basis
 /// the fallback-pin liveness proof compares. Exact equality resumes
@@ -6768,6 +6784,16 @@ impl PendingStamp {
         self.frontier = None;
         self.outstanding.clear();
     }
+}
+
+/// What the terminal seal's stamp collection decided: the counted row,
+/// nothing pending, or the typed post-seal refusal (no row may be
+/// filed after sealing).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StampTakeOutcome {
+    Row(Skipped),
+    Empty,
+    Sealed,
 }
 
 /// Typed loader-attach resolution for one view (fail-closed): the single
@@ -15737,6 +15763,7 @@ impl Engine {
             #[cfg(test)]
             stamp_drain_for_test: 0,
             pending_stamp: PendingStamp::default(),
+            stamp_sealed: false,
             startup_arms_attempted: BTreeSet::new(),
             #[cfg(test)]
             fail_inventory_candidate_call_for_test: None,
@@ -30317,8 +30344,26 @@ impl Engine {
     /// Examines one stamp candidate from `phase`, charging every visit
     /// and native call first. The outcome drives the sweep: completed
     /// examinations continue it, a refused re-drive stays outstanding
-    /// while it continues, and only a budget refusal stops it. All map
-    /// operations are O(1) bookkeeping.
+    /// while it continues, and only a budget refusal stops it. A resume
+    /// at Modules re-proves liveness first (the skipped guards may be
+    /// stale). All map operations are O(1) bookkeeping.
+    /// One metered liveness proof for a stamp candidate: single-issue
+    /// with no retries, one admitted unit per native call. Shared by
+    /// the Liveness phase and the Modules-resume re-proof so the two
+    /// cannot diverge.
+    fn stamp_prove_liveness(&mut self, id: ProcessViewId, position: usize) -> StampLiveness {
+        let Some(view) = self.views.get(position).filter(|view| view.id() == id) else {
+            // Departed mid-examination: guard-decided dead (exit
+            // accounting owns it).
+            return StampLiveness::Decided;
+        };
+        match view.metered_generation(&mut || self.budget.charge(1)) {
+            None => StampLiveness::Refused,
+            Some(GenerationProof::Current) => StampLiveness::Current,
+            Some(_) => StampLiveness::Decided,
+        }
+    }
+
     fn stamp_examine_candidate(
         &mut self,
         id: ProcessViewId,
@@ -30342,30 +30387,29 @@ impl Engine {
                     }
                     phase = StampPhase::Liveness;
                 }
-                StampPhase::Liveness => {
-                    // Metered proof: one admitted unit per native call,
-                    // single-issue with no retries. `None` is a refused
-                    // admission: restart the proof next pass (reads are
-                    // idempotent).
-                    let proof = {
-                        let Some(view) = self.views.get(position).filter(|view| view.id() == id)
-                        else {
-                            // Departed mid-examination: guard-decided
-                            // dead (exit accounting owns it).
-                            return StampExamOutcome::Completed;
-                        };
-                        view.metered_generation(&mut || self.budget.charge(1))
-                    };
-                    let Some(proof) = proof else {
+                StampPhase::Liveness => match self.stamp_prove_liveness(id, position) {
+                    StampLiveness::Current => phase = StampPhase::Modules,
+                    StampLiveness::Decided => return StampExamOutcome::Completed,
+                    StampLiveness::Refused => {
                         return StampExamOutcome::BudgetRefused(StampPhase::Liveness);
-                    };
-                    if proof != GenerationProof::Current {
-                        // Guard-decided dead-or-unproven.
-                        return StampExamOutcome::Completed;
                     }
-                    phase = StampPhase::Modules;
-                }
+                },
                 StampPhase::Modules => {
+                    // A resumed Modules phase re-proves liveness first:
+                    // the guards this frontier skipped may be stale (the
+                    // generation may have turned over with no release on
+                    // record), so a fresh charged proof gates the mark.
+                    // Refusal re-parks at Modules: the re-proof restarts
+                    // next pass.
+                    if from == StampPhase::Modules {
+                        match self.stamp_prove_liveness(id, position) {
+                            StampLiveness::Current => {}
+                            StampLiveness::Decided => return StampExamOutcome::Completed,
+                            StampLiveness::Refused => {
+                                return StampExamOutcome::BudgetRefused(StampPhase::Modules);
+                            }
+                        }
+                    }
                     let count = self.modules.len();
                     let mut bearing = false;
                     let mut slot = 0;
@@ -44424,17 +44468,22 @@ impl Engine {
         self.mark_live_loss(step, reason);
     }
 
-    /// Files the typed deferred-at-end gap when the run ends with
-    /// stamp work pending: one entry naming the outstanding count
-    /// (never "no context" — their arms never ran), then clears the
-    /// pending state so a second call is a no-op. Returns the filed
-    /// row so the run loop can publish it onto the returned evidence
-    /// (counters alone are built too late to reach the document).
-    /// Called once from the run loop's terminal sequence, beside the
-    /// noise flush.
-    pub(crate) fn note_stamp_deferred_at_end(&mut self) -> Option<Skipped> {
+    /// Collects the terminal stamp row for the seal: one entry naming
+    /// the outstanding count (never "no context" — their arms never
+    /// ran), then clears the pending state and seals disclosure. The
+    /// seal calls this once, before `evidence_for`, and threads the
+    /// row in — the one owner. A second call is a typed refusal, never
+    /// a second row: no row may be filed after sealing. This deliberately
+    /// does not push engine counters: the row travels to the seal
+    /// directly, so no facts revision bumps and no plan cache clears
+    /// between the seal's reads.
+    pub(crate) fn take_stamp_deferred_row(&mut self) -> StampTakeOutcome {
+        if self.stamp_sealed {
+            return StampTakeOutcome::Sealed;
+        }
+        self.stamp_sealed = true;
         if self.pending_stamp.is_empty() {
-            return None;
+            return StampTakeOutcome::Empty;
         }
         // Every pending trace counts: the outstanding candidates, plus
         // one for a frontier whose candidate left without pruning (a
@@ -44450,12 +44499,10 @@ impl Engine {
             outstanding += 1;
         }
         self.pending_stamp.clear();
-        let row = Skipped {
+        StampTakeOutcome::Row(Skipped {
             subject: STAMP_DEFERRED_AT_END_SUBJECT.into(),
             reason: stamp_deferred_at_end_reason(outstanding),
-        };
-        self.note_object_skips(vec![row.clone()]);
-        Some(row)
+        })
     }
 
     /// A terminal discovery drain that failed at any stop files

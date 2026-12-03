@@ -375,6 +375,15 @@ discovery::engine::tests::stamped_legacy_fixture_reports_no_surface_gap
 # children with a default kind-6 twin (cgroup scope, ~25 s). Known-fail on
 # 6.6.157 (pre-existing planner merge divergence, reproduced at lane base).
 discovery::engine::tests::exit_mappings_live_cgroup_split_and_default_twin
+# Stamp terminal-publication cells: a real zero-duration capture loop to
+# `-o` over a settled pid child, with pending stamp work injected (or
+# not for the twins). The seal must publish the counted internal row's
+# generic public projection into the serialized profile document and
+# the finalized trace EVIDENCE record; the twins pin its absence.
+discovery::engine::tests::terminal_seal_publishes_pending_stamp_row_in_profile_document
+discovery::engine::tests::terminal_seal_omits_stamp_row_when_nothing_pending_profile
+discovery::engine::tests::terminal_seal_publishes_pending_stamp_row_in_trace_evidence
+discovery::engine::tests::terminal_seal_omits_stamp_row_when_nothing_pending_trace
 # Flood-admission (v0.7.2 MUST-fix): a short --system profile floods
 # SIGKILL children (256 MiB mappers with a per-minute K signature,
 # SIGKILLed near scan time) plus a zero-call dlopen churn loop

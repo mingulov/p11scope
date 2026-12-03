@@ -4281,6 +4281,7 @@ fn settlement_unknown_maps_to_absent_child_with_gap_and_partial() {
             handoff,
             None,
             0,
+            None,
         )
     };
     // Healthy twin: a settled running child handed back, no settlement gap.
@@ -4384,6 +4385,7 @@ fn snapshot_fallback_seals_with_gap_and_partial() {
         None,
         None,
         0,
+        None,
     );
     ev.skipped.push(crate::render::SkippedOut {
         name: "discovery subject".into(),
@@ -4566,6 +4568,7 @@ fn terminal_snapshot_without_last_good_seals_events_only() {
         None,
         None,
         0,
+        None,
     );
     ev.skipped.push(crate::render::SkippedOut {
         name: "discovery subject".into(),

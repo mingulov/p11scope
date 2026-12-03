@@ -13196,6 +13196,7 @@ mod b17_wire_projection {
             None,
             ledger,
             0,
+            None,
         )
     }
 

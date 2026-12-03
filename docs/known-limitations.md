@@ -443,17 +443,19 @@ rows to see which callers actually folded.
 Since: new with the departed-caller fold in v0.7.2. Planned fix: 0.8.0.
 
 <a id="ki-38"></a>
-### KI-38: Views deferred past run end disclose one typed gap
+### KI-38: Views deferred past run end disclose one gap row
 
 When the shared capture budget refuses a skipped arm's examination,
 the view stays outstanding with no gap filed, and every later tick
 services the pending sweep before its arms. If the run ends while
-stamp work is still pending, the report carries one typed
-`live discovery work budget` row naming the outstanding count
-("the stamp pass still deferred views when the run ended
-(outstanding: N); ...") instead of per-view no-context gaps. This
+stamp work is still pending, the internal record files one typed
+`live discovery work budget` entry naming the outstanding count;
+the published report carries that entry projected to the generic
+closed-vocabulary gap row (name `discovery subject`, reason
+`discovery unavailable`) instead of per-view no-context gaps. This
 only triggers under genuine budget exhaustion in the final interval;
-ordinary runs complete every examination.
+ordinary runs complete every examination. A typed per-cause count in
+the public schema is planned for v0.8.0.
 
 Since: new with the cursor-charged stamp sweep in v0.7.2. Planned fix: none (by design).
 

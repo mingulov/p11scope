@@ -112663,6 +112663,7 @@ fn deferred_memory_scan_files_the_gap_only_after_attempting() {
         None,
         None,
         0,
+        None,
     );
     assert!(
         ev.skipped
@@ -121429,10 +121430,10 @@ fn stamp_cursor_stops_on_refusal_and_resumes() {
 /// completes the first candidate and refuses mid-modules on the
 /// second (frontier plus outstanding entry, no mark, no queue
 /// mutation, no gap); pass two resumes at the frontier's subphase
-/// without redoing its completed registry and liveness work,
-/// completes the rest, and every view's attach then retries instead
-/// of filing. Entryless throughout: deferral and resume need no
-/// queued refresh.
+/// with a fresh liveness proof (only the completed registry walk is
+/// not redone), completes the rest, and every view's attach then
+/// retries instead of filing. Entryless throughout: deferral and
+/// resume need no queued refresh.
 #[test]
 fn skipped_arm_budget_deferral_resumes_without_loss() {
     let (child_a, mut engine, _modules) = engine_with_one_accepted_provider();
@@ -121563,10 +121564,11 @@ fn skipped_arm_budget_deferral_resumes_without_loss() {
         + 1;
     assert_eq!(
         engine.budget.work_units_count() - spent_before,
-        // One visit past A, B's visit plus its restarted module scan
-        // (completed registry and proof are not redone), then C whole.
-        1 + 1 + match_b + cost_c,
-        "resume skips completed work and finishes the rest"
+        // One visit past A, B's visit plus a fresh liveness proof and
+        // its restarted module scan (only the completed registry walk
+        // is not redone), then C whole.
+        1 + 1 + natives_b + match_b + cost_c,
+        "resume re-proves and finishes the rest"
     );
     assert!(
         engine.pending_stamp.outstanding.is_empty(),
@@ -122637,10 +122639,10 @@ fn stamp_liveness_read_eintr_fails_closed_without_retry() {
     child.close();
 }
 
-/// Run end discloses pending deferral once, never as no-context:
-/// with a view still outstanding, the terminal hook files the typed
-/// gap naming the count, returns the row for publication, and clears
-/// the pending state, so a second call files nothing more.
+/// The seal collects pending deferral once, never as no-context:
+/// with a view still outstanding, the take returns the typed row
+/// naming the count and clears the pending state; a second take is
+/// the typed post-seal refusal, never a second row.
 #[test]
 fn run_end_files_typed_gap_for_still_deferred_views() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
@@ -122657,47 +122659,31 @@ fn run_end_files_typed_gap_for_still_deferred_views() {
         engine.pending_stamp.outstanding.contains_key(&view),
         "premise: the view defers mid-examination"
     );
-    let row = engine.note_stamp_deferred_at_end();
+    let outcome = engine.take_stamp_deferred_row();
     let expected = "the stamp pass still deferred views when the run ended (outstanding: 1); their export and getter attach never ran".to_string();
-    assert_eq!(
-        row.as_ref().map(|skip| skip.reason.clone()),
-        Some(expected.clone()),
-        "the hook returns the filed row, naming the count"
-    );
-    assert!(
-        engine.counters.object_skips.iter().any(|skip| skip.subject
-            == crate::discovery::engine::STAMP_DEFERRED_AT_END_SUBJECT
-            && skip.reason == expected),
-        "the typed deferred-at-end gap stands: {:?}",
-        engine.counters.object_skips
-    );
-    assert!(
-        !engine
-            .counters
-            .object_skips
-            .iter()
-            .any(|skip| skip.reason.contains("no context")),
-        "never a no-context gap for an arm that never ran: {:?}",
-        engine.counters.object_skips
-    );
+    match outcome {
+        super::StampTakeOutcome::Row(row) => {
+            assert_eq!(
+                row.subject,
+                crate::discovery::engine::STAMP_DEFERRED_AT_END_SUBJECT,
+                "the typed subject stands"
+            );
+            assert_eq!(row.reason, expected, "the row names the count");
+            assert!(
+                !row.reason.contains("no context"),
+                "never a no-context gap for an arm that never ran"
+            );
+        }
+        other => panic!("the take returns the row, got {other:?}"),
+    }
     assert!(
         engine.pending_stamp.is_empty(),
-        "the hook clears the pending state"
+        "the take clears the pending state"
     );
     assert_eq!(
-        engine.note_stamp_deferred_at_end(),
-        None,
-        "a second call files nothing more"
-    );
-    assert_eq!(
-        engine
-            .counters
-            .object_skips
-            .iter()
-            .filter(|skip| skip.subject == crate::discovery::engine::STAMP_DEFERRED_AT_END_SUBJECT)
-            .count(),
-        1,
-        "exactly one typed row stands"
+        engine.take_stamp_deferred_row(),
+        super::StampTakeOutcome::Sealed,
+        "a second take is the typed post-seal refusal"
     );
     child.close();
 }
@@ -123210,11 +123196,10 @@ fn frontier_generation_mismatch_restarts_at_registry() {
     child.close();
 }
 
-/// Run end after a pre-visit refusal discloses the full outstanding
-/// set once: a drained startup names every candidate with no
-/// frontier; the terminal hook files exactly one typed gap naming
-/// the count, returns the row for publication, and clears. Never a
-/// no-context row.
+/// The seal take after a pre-visit refusal discloses the full
+/// outstanding set once: a drained startup names every candidate with
+/// no frontier; the take yields exactly one typed row naming the
+/// count, then clears and seals. Never a no-context row.
 #[test]
 fn run_end_after_pre_visit_refusal_discloses_full_outstanding_count() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
@@ -123256,41 +123241,31 @@ fn run_end_after_pre_visit_refusal_discloses_full_outstanding_count() {
         engine.counters.object_skips
     );
     // Run end: exactly one typed gap naming the count of two.
-    let row = engine.note_stamp_deferred_at_end();
+    let outcome = engine.take_stamp_deferred_row();
     let expected = "the stamp pass still deferred views when the run ended (outstanding: 2); their export and getter attach never ran".to_string();
-    assert_eq!(
-        row.as_ref()
-            .map(|skip| (skip.subject.clone(), skip.reason.clone())),
-        Some((
-            crate::discovery::engine::STAMP_DEFERRED_AT_END_SUBJECT.to_string(),
-            expected.clone()
-        )),
-        "the hook returns the filed row, naming the count"
-    );
-    assert!(
-        engine.counters.object_skips.iter().any(|skip| skip.subject
-            == crate::discovery::engine::STAMP_DEFERRED_AT_END_SUBJECT
-            && skip.reason == expected),
-        "the typed deferred-at-end gap stands: {:?}",
-        engine.counters.object_skips
-    );
-    assert!(
-        !engine
-            .counters
-            .object_skips
-            .iter()
-            .any(|skip| skip.reason.contains("no context")),
-        "never a no-context gap for arms that never ran: {:?}",
-        engine.counters.object_skips
-    );
+    match outcome {
+        super::StampTakeOutcome::Row(row) => {
+            assert_eq!(
+                row.subject,
+                crate::discovery::engine::STAMP_DEFERRED_AT_END_SUBJECT,
+                "the typed subject stands"
+            );
+            assert_eq!(row.reason, expected, "the row names the count");
+            assert!(
+                !row.reason.contains("no context"),
+                "never a no-context gap for arms that never ran"
+            );
+        }
+        other => panic!("the take returns the row, got {other:?}"),
+    }
     assert!(
         engine.pending_stamp.is_empty(),
-        "the hook clears the pending state"
+        "the take clears the pending state"
     );
     assert_eq!(
-        engine.note_stamp_deferred_at_end(),
-        None,
-        "a second call files nothing more"
+        engine.take_stamp_deferred_row(),
+        super::StampTakeOutcome::Sealed,
+        "a second take is the typed post-seal refusal"
     );
     child.close();
 }
@@ -123357,8 +123332,8 @@ fn quiet_tick_top_payment_pays_non_outstanding_debts() {
     child.close();
 }
 
-/// Run end with nothing pending files nothing: the terminal hook
-/// returns no row and the skip ledger stays empty.
+/// The seal take on an empty pending state returns Empty and seals:
+/// a second take is the typed refusal even though nothing was filed.
 #[test]
 fn run_end_with_nothing_pending_files_nothing() {
     let (_child, mut engine, _modules) = engine_with_one_accepted_provider();
@@ -123367,20 +123342,20 @@ fn run_end_with_nothing_pending_files_nothing() {
         "premise: no stamp work is pending"
     );
     assert_eq!(
-        engine.note_stamp_deferred_at_end(),
-        None,
-        "an empty pending state files nothing"
+        engine.take_stamp_deferred_row(),
+        super::StampTakeOutcome::Empty,
+        "an empty pending state yields no row"
     );
-    assert!(
-        engine.counters.object_skips.is_empty(),
-        "no row stands: {:?}",
-        engine.counters.object_skips
+    assert_eq!(
+        engine.take_stamp_deferred_row(),
+        super::StampTakeOutcome::Sealed,
+        "the empty take still seals: no row may be filed after sealing"
     );
 }
 
-/// Run end with a lone frontier still discloses: a frontier whose
-/// candidate left without pruning (defense in depth) files the typed
-/// gap counting the stuck pointer, returns the row, and clears.
+/// The seal take with a lone frontier still discloses: a frontier whose
+/// candidate left without pruning (defense in depth) yields the typed
+/// row counting the stuck pointer, then clears and seals.
 #[test]
 fn run_end_files_with_frontier_only() {
     let (child, mut engine, _modules) = engine_with_one_accepted_provider();
@@ -123391,25 +123366,22 @@ fn run_end_files_with_frontier_only() {
         engine.pending_stamp.outstanding.is_empty(),
         "premise: the frontier stands alone"
     );
-    let row = engine.note_stamp_deferred_at_end();
+    let outcome = engine.take_stamp_deferred_row();
     let expected = "the stamp pass still deferred views when the run ended (outstanding: 1); their export and getter attach never ran".to_string();
-    assert_eq!(
-        row.map(|skip| skip.reason),
-        Some(expected.clone()),
-        "the hook counts the stuck pointer"
-    );
-    assert!(
-        engine
-            .counters
-            .object_skips
-            .iter()
-            .any(|skip| skip.reason == expected),
-        "the typed gap stands: {:?}",
-        engine.counters.object_skips
-    );
+    match outcome {
+        super::StampTakeOutcome::Row(row) => {
+            assert_eq!(row.reason, expected, "the take counts the stuck pointer");
+        }
+        other => panic!("the take returns the row, got {other:?}"),
+    }
     assert!(
         engine.pending_stamp.is_empty(),
-        "the hook clears the pending state"
+        "the take clears the pending state"
+    );
+    assert_eq!(
+        engine.take_stamp_deferred_row(),
+        super::StampTakeOutcome::Sealed,
+        "a second take is the typed post-seal refusal"
     );
     child.close();
 }
@@ -123490,12 +123462,12 @@ fn completed_frontier_clears_before_later_refusal() {
     let spent_before = engine.budget.work_units_count();
     engine
         .budget
-        .set_work_ceiling_for_test(spent_before + 1 + match_v);
+        .set_work_ceiling_for_test(spent_before + 1 + natives_v + match_v);
     engine.stamp_service_pending();
     assert_eq!(
         engine.budget.work_units_count() - spent_before,
-        1 + match_v,
-        "V resumes at Modules and completes; W's visit refuses uncharged"
+        1 + natives_v + match_v,
+        "V re-proves at Modules and completes; W's visit refuses uncharged"
     );
     assert_eq!(
         engine.pending_stamp.frontier, None,
@@ -123574,12 +123546,12 @@ fn redrive_refused_frontier_clears_before_later_refusal() {
     let spent_before = engine.budget.work_units_count();
     engine
         .budget
-        .set_work_ceiling_for_test(spent_before + 1 + match_v);
+        .set_work_ceiling_for_test(spent_before + 1 + natives_v + match_v);
     engine.stamp_service_pending();
     assert_eq!(
         engine.budget.work_units_count() - spent_before,
-        1 + match_v,
-        "V resumes at Modules and its tail refuses uncharged; W's visit refuses"
+        1 + natives_v + match_v,
+        "V re-proves at Modules and its tail refuses uncharged; W's visit refuses"
     );
     assert_eq!(
         engine.pending_stamp.frontier, None,
@@ -123595,4 +123567,376 @@ fn redrive_refused_frontier_clears_before_later_refusal() {
         "nothing queues into a full queue"
     );
     child.close();
+}
+
+/// Runs a real zero-duration profile loop to `-o` JSON over a settled
+/// cgroup child and returns the parsed document, the loop's returned
+/// evidence, and whether the run filed the internal stamp row. With
+/// `inject`, pending stamp work is seeded and the drain armed, so the
+/// service refuses every tick and pending survives to the seal;
+/// without, the capture runs clean. Privileged: the session start
+/// loads BPF. The zero-duration stop always files one baseline
+/// initial-arming row (generic); the seal alone decides whether the
+/// stamp row joins it.
+#[cfg(test)]
+fn profile_document_with_stamp_pending(
+    inject: bool,
+) -> (serde_json::Value, crate::render::Evidence) {
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    wait_sleep_child_settled(child.pid());
+    let dir = tempfile::tempdir().expect("a scope directory");
+    std::fs::write(
+        dir.path().join("cgroup.procs"),
+        format!("{}\n", child.pid()),
+    )
+    .expect("a cgroup.procs");
+    let mut engine = Engine::empty();
+    engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    engine.max_scan_pids = 1024;
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    engine.skip_tick_arm_for_test = true;
+    let mut session = ScriptedSession::with_records([], 0);
+    for _ in 0..6 {
+        engine.request_refresh(child.pid(), crate::attach::monotonic_ns());
+        refresh_inventory_with(&mut engine, &mut session);
+        if engine.views.iter().any(|view| view.pid() == child.pid()) {
+            break;
+        }
+    }
+    engine.skip_tick_arm_for_test = false;
+    assert!(
+        engine.views.iter().any(|view| view.pid() == child.pid()),
+        "premise: the child settled"
+    );
+    assert!(
+        engine.startup_arms_attempted.is_empty(),
+        "premise: skipped arms present nothing"
+    );
+    // The loop runs pid scope: the tempdir is not a real cgroupfs path,
+    // so a cgroup session start cannot publish its filter map.
+    engine.scope = Scope::Pid(child.pid());
+    let out_path = dir.path().join("report.json");
+    let pid_text = child.pid().to_string();
+    let out_text = out_path.to_string_lossy().into_owned();
+    let argv = vec![
+        "profile",
+        "--pid",
+        pid_text.as_str(),
+        "-o",
+        out_text.as_str(),
+    ];
+    let Ok(crate::cli::Command::Profile(capture_args)) = crate::cli::parse(argv) else {
+        panic!("e2e argv must parse as a profile capture");
+    };
+    let policy = crate::run::capture_policy(
+        capture_args.kind,
+        capture_args.metrics,
+        capture_args.unsafe_requested,
+        capture_args.counter_mode,
+        capture_args.track_short_lived,
+        capture_args.select_endpoint.as_deref(),
+    )
+    .expect("e2e argv builds its policy");
+    let mut session = engine
+        .start_session(policy, capture_args.ring_bytes, capture_args.attach_backend)
+        .expect("e2e session starts");
+    if inject {
+        engine.seed_pending_stamp_startup();
+        engine.stamp_drain_for_test = u64::MAX;
+        assert!(
+            !engine.pending_stamp.is_empty(),
+            "premise: pending stamp work injected"
+        );
+    } else {
+        assert!(engine.pending_stamp.is_empty(), "premise: nothing pending");
+    }
+    let passes_before = engine.inventory_passes;
+    let scope = Scope::Pid(child.pid());
+    let returned = crate::run::run_profile_loop_for_test(
+        &mut engine,
+        &mut session,
+        &scope,
+        policy,
+        std::time::Duration::ZERO,
+        &out_path,
+        None,
+    )
+    .expect("the loop completes");
+    assert!(
+        engine.inventory_passes > passes_before,
+        "the loop ran real ticks"
+    );
+    let text = std::fs::read_to_string(&out_path).expect("-o report exists");
+    let document: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
+    child.close();
+    (document, returned)
+}
+
+/// The terminal seal publishes pending stamp work into the profile
+/// `-o` document: with a candidate outstanding at seal time, the
+/// serialized evidence carries the generic gap row (the v0.7.2 public
+/// projection of the counted internal record) beside the one baseline
+/// initial-arming row the zero-duration stop always files, and the
+/// returned in-memory evidence agrees with the document.
+#[test]
+#[ignore = "privileged: loads BPF via the real capture loop; run as root via scripts/run-privileged-lib-tests.sh"]
+fn terminal_seal_publishes_pending_stamp_row_in_profile_document() {
+    let (document, returned) = profile_document_with_stamp_pending(true);
+    let skipped = document["evidence"]["skipped"]
+        .as_array()
+        .expect("the document carries evidence.skipped");
+    assert_eq!(
+        skipped
+            .iter()
+            .filter(|row| row["name"] == "discovery subject"
+                && row["reason"] == "discovery unavailable")
+            .count(),
+        2,
+        "the document carries the baseline row plus the stamp gap row: {skipped:?}",
+    );
+    assert_eq!(
+        returned
+            .skipped
+            .iter()
+            .filter(|row| row.name == "discovery subject" && row.reason == "discovery unavailable")
+            .count(),
+        2,
+        "the returned evidence agrees with the document"
+    );
+}
+
+/// Twin with nothing pending: the same capture without stamp work
+/// publishes only the baseline initial-arming row, in the document
+/// and the returned evidence alike.
+#[test]
+#[ignore = "privileged: loads BPF via the real capture loop; run as root via scripts/run-privileged-lib-tests.sh"]
+fn terminal_seal_omits_stamp_row_when_nothing_pending_profile() {
+    let (document, returned) = profile_document_with_stamp_pending(false);
+    let skipped = document["evidence"]["skipped"]
+        .as_array()
+        .expect("the document carries evidence.skipped");
+    assert_eq!(
+        skipped
+            .iter()
+            .filter(|row| row["name"] == "discovery subject"
+                && row["reason"] == "discovery unavailable")
+            .count(),
+        1,
+        "only the baseline row without pending work: {skipped:?}",
+    );
+    assert_eq!(
+        returned
+            .skipped
+            .iter()
+            .filter(|row| row.name == "discovery subject" && row.reason == "discovery unavailable")
+            .count(),
+        1,
+        "the returned evidence agrees with the document"
+    );
+}
+
+/// Runs a real zero-duration trace loop to `-o` over a settled cgroup
+/// child, with pending stamp work injected iff `inject`, and returns
+/// the finalized terminal EVIDENCE object plus the loop's returned
+/// evidence. Privileged: the session start loads BPF. The stamp drain
+/// is armed in both legs (refuses iff pending is injected); the seal
+/// alone decides publication.
+#[cfg(test)]
+fn trace_evidence_with_stamp_pending(inject: bool) -> (serde_json::Value, crate::render::Evidence) {
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    wait_sleep_child_settled(child.pid());
+    let dir = tempfile::tempdir().expect("a scope directory");
+    std::fs::write(
+        dir.path().join("cgroup.procs"),
+        format!("{}\n", child.pid()),
+    )
+    .expect("a cgroup.procs");
+    let mut engine = Engine::empty();
+    engine.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
+    engine.max_scan_pids = 1024;
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    engine.skip_tick_arm_for_test = true;
+    let mut session = ScriptedSession::with_records([], 0);
+    for _ in 0..6 {
+        engine.request_refresh(child.pid(), crate::attach::monotonic_ns());
+        refresh_inventory_with(&mut engine, &mut session);
+        if engine.views.iter().any(|view| view.pid() == child.pid()) {
+            break;
+        }
+    }
+    engine.skip_tick_arm_for_test = false;
+    assert!(
+        engine.views.iter().any(|view| view.pid() == child.pid()),
+        "premise: the child settled"
+    );
+    // The loop runs pid scope: the tempdir is not a real cgroupfs path,
+    // so a cgroup session start cannot publish its filter map.
+    engine.scope = Scope::Pid(child.pid());
+    let out_path = dir.path().join("trace.log");
+    let pid_text = child.pid().to_string();
+    let out_text = out_path.to_string_lossy().into_owned();
+    let argv = vec!["trace", "--pid", pid_text.as_str(), "-o", out_text.as_str()];
+    let Ok(crate::cli::Command::Trace(capture_args)) = crate::cli::parse(argv) else {
+        panic!("e2e argv must parse as a trace capture");
+    };
+    let policy = crate::run::capture_policy(
+        capture_args.kind,
+        capture_args.metrics,
+        capture_args.unsafe_requested,
+        capture_args.counter_mode,
+        capture_args.track_short_lived,
+        capture_args.select_endpoint.as_deref(),
+    )
+    .expect("e2e argv builds its policy");
+    let mut session = engine
+        .start_session(policy, capture_args.ring_bytes, capture_args.attach_backend)
+        .expect("e2e session starts");
+    if inject {
+        engine.seed_pending_stamp_startup();
+        engine.stamp_drain_for_test = u64::MAX;
+        assert!(
+            !engine.pending_stamp.is_empty(),
+            "premise: pending stamp work injected"
+        );
+    } else {
+        assert!(engine.pending_stamp.is_empty(), "premise: nothing pending");
+    }
+    let passes_before = engine.inventory_passes;
+    let scope = Scope::Pid(child.pid());
+    let returned = crate::run::run_trace_loop_for_test(
+        &mut engine,
+        &mut session,
+        &scope,
+        policy,
+        std::time::Duration::ZERO,
+        None,
+        &out_path,
+    )
+    .expect("the loop completes");
+    assert!(
+        engine.inventory_passes > passes_before,
+        "the loop ran real ticks"
+    );
+    let text = std::fs::read_to_string(&out_path).expect("-o trace exists");
+    let line = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("EVIDENCE "))
+        .next_back()
+        .expect("the file carries a finalized EVIDENCE record");
+    let evidence: serde_json::Value = serde_json::from_str(line).expect("valid EVIDENCE JSON");
+    child.close();
+    (evidence, returned)
+}
+
+/// The terminal seal publishes pending stamp work into the trace
+/// terminal EVIDENCE: with a candidate outstanding at seal time, the
+/// finalized record carries the generic gap row beside the one baseline
+/// initial-arming row, and the returned in-memory evidence agrees.
+#[test]
+#[ignore = "privileged: loads BPF via the real capture loop; run as root via scripts/run-privileged-lib-tests.sh"]
+fn terminal_seal_publishes_pending_stamp_row_in_trace_evidence() {
+    let (evidence, returned) = trace_evidence_with_stamp_pending(true);
+    let skipped = evidence["skipped"]
+        .as_array()
+        .expect("the EVIDENCE record carries skipped");
+    assert_eq!(
+        skipped
+            .iter()
+            .filter(|row| row["name"] == "discovery subject"
+                && row["reason"] == "discovery unavailable")
+            .count(),
+        2,
+        "the terminal EVIDENCE carries the baseline row plus the stamp gap row: {skipped:?}",
+    );
+    assert_eq!(
+        returned
+            .skipped
+            .iter()
+            .filter(|row| row.name == "discovery subject" && row.reason == "discovery unavailable")
+            .count(),
+        2,
+        "the returned evidence agrees with the record"
+    );
+}
+
+/// Twin with nothing pending: the same capture without stamp work
+/// publishes only the baseline initial-arming row in the terminal
+/// EVIDENCE and the returned evidence alike.
+#[test]
+#[ignore = "privileged: loads BPF via the real capture loop; run as root via scripts/run-privileged-lib-tests.sh"]
+fn terminal_seal_omits_stamp_row_when_nothing_pending_trace() {
+    let (evidence, returned) = trace_evidence_with_stamp_pending(false);
+    let skipped = evidence["skipped"]
+        .as_array()
+        .expect("the EVIDENCE record carries skipped");
+    assert_eq!(
+        skipped
+            .iter()
+            .filter(|row| row["name"] == "discovery subject"
+                && row["reason"] == "discovery unavailable")
+            .count(),
+        1,
+        "only the baseline row without pending work: {skipped:?}",
+    );
+    assert_eq!(
+        returned
+            .skipped
+            .iter()
+            .filter(|row| row.name == "discovery subject" && row.reason == "discovery unavailable")
+            .count(),
+        1,
+        "the returned evidence agrees with the record"
+    );
+}
+
+/// A Modules resume re-proves liveness before marking: with the
+/// frontier parked at Modules, the generation exits (production-shaped:
+/// the view stays retained with no release on record); the next
+/// service proves the generation dead and completes it guard-decided,
+/// queueing no re-drive and setting no mark for a dead view.
+#[test]
+fn stamp_modules_resume_reproves_liveness_before_marking() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    let natives = if engine.views[0].retained_pin_arc().has_pidfd() {
+        1u64
+    } else {
+        4u64
+    };
+    let registry = crate::discovery::loader::MAX_LOADER_CONTEXTS as u64;
+    // Park the frontier at Modules: visit, full registry and live proof
+    // admit, the first module visit refuses.
+    let spent_before = engine.budget.work_units_count();
+    engine
+        .budget
+        .set_work_ceiling_for_test(spent_before + 1 + registry + natives);
+    engine.seed_pending_stamp_startup();
+    engine.stamp_service_pending();
+    assert_eq!(
+        engine
+            .pending_stamp
+            .frontier
+            .map(|(id, _, phase)| (id, phase)),
+        Some((view, super::StampPhase::Modules)),
+        "premise: the frontier parks mid-examination"
+    );
+    // The generation exits with no release on record.
+    child.close();
+    // Fresh allowance: the resume re-proves, finds the generation dead,
+    // and completes guard-decided with no mark and no queue insert.
+    engine.budget.set_work_ceiling_for_test(u64::MAX);
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "the refusal tripped the shared stop"
+    );
+    engine.stamp_service_pending();
+    assert!(
+        engine.pending_stamp.is_empty(),
+        "the dead generation completes guard-decided"
+    );
+    assert_eq!(
+        engine.refresh_queue.len(),
+        0,
+        "no re-drive queues for a dead view"
+    );
 }

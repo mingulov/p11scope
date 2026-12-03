@@ -240,6 +240,10 @@ fn document(
         None,
         None,
         session.unpublished_mechanisms(),
+        // Root-fence documents do not collect the stamp row: this
+        // builder holds &Engine, and only the terminal seals own
+        // disclosure (this path is compile-only by default).
+        None,
     );
     evidence.mark_terminal_drain_unproven();
     let kernel_release = std::fs::read_to_string("/proc/sys/kernel/osrelease")?;

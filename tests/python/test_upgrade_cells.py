@@ -978,8 +978,9 @@ class UpgradeGate6Harness:
     def ten_ledgered_rows(doc, edge_count=48):
         """Grow the fixture's single caller row into ten measured rows.
 
-        Row pids 4242..4251 match the harness default ledger, so admission
-        passes by default and every scenario exercises its own check.
+        Row pids 4242..4251 match the harness default ledger, so rows
+        are ledger-measured by default and every scenario exercises
+        its own check.
         """
         template_caller = copy.deepcopy(doc["callers"][0])
         template_edge = copy.deepcopy(doc["edges"][0])

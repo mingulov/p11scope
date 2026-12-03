@@ -1018,8 +1018,10 @@ def admission_parity(old: dict, new: dict, old_ledger: dict,
                      new_ledger: dict, post_stop=False) -> tuple:
     """Ledger-grounded admission parity: regressions fail, blindness notes.
 
-    Per ledger child: old measured + new measured passes (counts
-    compare at the both-measured total, tolerant to per-child jitter);
+    Per ledger child: old measured + new measured passes (both-measured
+    entry totals compared shortfall-only, tolerant to per-child
+    jitter and overcount; no both-measured children passes with a
+    vacuous note);
     old measured + new unknown is a REGRESSION; old unknown is not
     comparable and records a typed baseline-unmeasured note with the
     new build's accounting, never a pass reason by itself. The new

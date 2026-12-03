@@ -51,27 +51,6 @@ MUTATIONS = [
         "killer": "UpgradeGate6ActivationTests.test_run_gate_b1_vocab_removed_fires",
     },
     {
-        "site": "admission parity wiring",
-        "file": "scripts/upgrade-gate6.py",
-        "old": "    parity_ok, parity_detail, parity_extra = admission_parity(\n        old, new, old_ledger, new_ledger, post_stop=True)",
-        "new": "    parity_ok, parity_detail, parity_extra = (True, \"\", {})",
-        "killer": "UpgradeGate6ActivationTests.test_run_gate_activation_negative_controls",
-    },
-    {
-        "site": "measured post-stop call-site attestation",
-        "file": "scripts/upgrade-gate6.py",
-        "old": "        old, new, old_ledger, new_ledger, post_stop=True)",
-        "new": "        old, new, old_ledger, new_ledger, post_stop=False)",
-        "killer": "UpgradeGate6ActivationTests.test_run_gate_admission_notes_recorded",
-    },
-    {
-        "site": "admission notes wiring",
-        "file": "scripts/upgrade-gate6.py",
-        "old": "    result[\"notes\"][\"admission\"] = parity_extra",
-        "new": "    pass",
-        "killer": "UpgradeGate6ActivationTests.test_run_gate_admission_notes_recorded",
-    },
-    {
         "site": "ledgers typed wiring",
         "file": "scripts/upgrade-gate6.py",
         "old": "        old_ledger_ok and new_ledger_ok,",

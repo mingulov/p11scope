@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+[package]
+name = "scopekit-hostenv"
+version = "0.0.0"
+authors = ["Denis Mingulov <denis@mingulov.com>"]
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/mingulov/p11scope"
+description = "Observer host environment: fd limits and counts, capability bits, user namespace, security label, allocator tuning (build-beside port; no callers yet)"
+publish = false
+
+[lib]
+name = "scopekit_hostenv"
+path = "src/lib.rs"
+
+[dependencies]
+libc = "0.2"

@@ -166,6 +166,42 @@ fn api_omits_orphan_files() {
 }
 
 #[test]
+fn api_hides_private_inline_subtree() {
+    // A `pub` declaration under a private inline ancestor is not
+    // externally reachable: the file's items stay out of the inventory.
+    let root = stage_fixture("api_inline_priv");
+    let items = api::public_items(&root).unwrap();
+    let paths: Vec<&str> = items.iter().map(|item| item.path.as_str()).collect();
+    assert_eq!(paths, vec!["visible"], "private subtree leaked: {items:?}");
+}
+
+#[test]
+fn api_refuses_path_on_inline() {
+    // `#[path]` on an inline module is outside the modeled rules: fail
+    // closed rather than orphan or mis-path the file.
+    let root = stage_fixture("api_pathinline");
+    let error = api::public_items(&root).unwrap_err();
+    assert!(
+        error.to_string().contains("#[path] on an inline module"),
+        "unexpected error: {error}"
+    );
+}
+
+#[test]
+fn api_resolves_path_file_children() {
+    // A `#[path]`-loaded file owns plain children as siblings
+    // (`mod.rs`-like), not under a stem directory.
+    let root = stage_fixture("api_pathchild");
+    let items = api::public_items(&root).unwrap();
+    let paths: Vec<&str> = items.iter().map(|item| item.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        vec!["foo", "foo::bar", "foo::bar::secret"],
+        "unexpected API inventory: {items:?}"
+    );
+}
+
+#[test]
 fn api_without_crate_root_is_a_usage_error() {
     // The `layers` fixture has no `lib.rs`/`main.rs`: without a root there
     // is no tree to be reachable in, so the exact inventory refuses.

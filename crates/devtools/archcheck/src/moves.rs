@@ -8,9 +8,19 @@
 //! stream (attributes, visibility, header, body, literals), every inline or
 //! declared module envelope, every container header (`impl`, `extern`), each
 //! item's logical module path and every file's inner attributes must match
-//! exactly, except for the enumerated [`AllowedDiff`] allowlist below. An
-//! item kind the collector does not explicitly handle is a typed
-//! [`ArchError::Unsupported`] refusal, never a silent skip.
+//! exactly, except for the enumerated [`AllowedDiff`] allowlist below.
+//!
+//! Supported constructs (exactly what the real tree uses for moves; surveyed
+//! at `810cadbdb`, see the fix3 survey evidence): all sixteen `syn::Item`
+//! variants compared or allowlisted; outer attributes anywhere; file inner
+//! attributes; bare or attributed `mod` declarations with plain or
+//! single-string `#[path]` targets at file or inline-module scope; inline
+//! modules with outer attributes; `impl` and `extern` blocks (empty or not).
+//! Anything else refuses with typed [`ArchError::Unsupported`] — inline
+//! modules carrying inner attributes, `#[path]` on an inline module,
+//! malformed `#[path]` values, macro-generated modules, module declarations
+//! outside module scope, and any item kind without an explicit arm — never
+//! a silent skip.
 //!
 //! Accepted differences (explicit allowlist):
 //!
@@ -380,9 +390,10 @@ impl Collector<'_> {
         name
     }
 
-    fn unsupported(&self, kind: &str) -> ArchError {
+    fn unsupported(&self, kind: &str, line: usize) -> ArchError {
         ArchError::Unsupported {
             file: self.file.clone(),
+            line,
             kind: kind.to_owned(),
         }
     }
@@ -428,6 +439,18 @@ impl Collector<'_> {
     /// ([`AllowedDiff::RecipeModules]).
     fn mod_item(&mut self, item: &syn::ItemMod) -> Result<(), ArchError> {
         let name = item.ident.to_string();
+        if item.content.is_some()
+            && item
+                .attrs
+                .iter()
+                .any(|attr| matches!(attr.style, syn::AttrStyle::Inner(_)))
+        {
+            // Inner attributes live inside the braces the envelope removes;
+            // refusing beats an invisible comparison context.
+            return Err(
+                self.unsupported("inline module inner attributes", item.span().start().line)
+            );
+        }
         let mut envelope_path = self.full_path();
         envelope_path.push(name.clone());
         let mut envelope = item.clone();
@@ -616,7 +639,8 @@ impl Collector<'_> {
                 _ => {
                     // `syn::Item` is `#[non_exhaustive]`: future variants
                     // refuse rather than compare blindly.
-                    return Err(self.unsupported("syn::Item (unhandled variant)"));
+                    let line = item.span().start().line;
+                    return Err(self.unsupported("syn::Item (unhandled variant)", line));
                 }
             }
         }
@@ -701,7 +725,8 @@ impl Collector<'_> {
                     self.push("assoc-verbatim", name, norm.clone(), norm, Vis::Private, 0);
                 }
                 _ => {
-                    return Err(self.unsupported("syn::ImplItem (unhandled variant)"));
+                    let line = associated.span().start().line;
+                    return Err(self.unsupported("syn::ImplItem (unhandled variant)", line));
                 }
             }
         }
@@ -797,7 +822,8 @@ impl Collector<'_> {
                 self.push("extern-verbatim", name, norm.clone(), norm, Vis::Private, 0);
             }
             _ => {
-                return Err(self.unsupported("syn::ForeignItem (unhandled variant)"));
+                let line = item.span().start().line;
+                return Err(self.unsupported("syn::ForeignItem (unhandled variant)", line));
             }
         }
         Ok(())

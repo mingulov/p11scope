@@ -17,8 +17,24 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use p11scope_archcheck::moves;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum EditKind {
+/// The edit-kind table: the single source of truth. Adding a kind means
+/// adding one row here; the enum and [`ALL_KINDS`] update atomically, the
+/// hand-written [`edit_kind_name`] match below fails to compile until its
+/// arm is added, and `corpus_covers_every_edit_kind` fails until a case
+/// covers it.
+macro_rules! edit_kinds {
+    ($( $variant:ident ),* $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        enum EditKind {
+            $( $variant ),*
+        }
+
+        /// Every [`EditKind`] variant, generated with the enum.
+        const ALL_KINDS: &[EditKind] = &[ $( EditKind::$variant ),* ];
+    };
+}
+
+edit_kinds! {
     // Allowed edits: `verify` must report move-only.
     MoveFn,
     MoveMethod,
@@ -57,48 +73,61 @@ enum EditKind {
     ModDeclAttr,
     ModVisChanged,
     MoveIntoExistingModule,
+    // Refused constructs: `verify` must return `Unsupported`.
+    InlineModInnerAttr,
+    PathOnInline,
+    MalformedPath,
+    MacroMod,
+    DeclInBlock,
 }
 
-/// Every [`EditKind`] variant. Update alongside the enum: the coverage test
-/// asserts this list is exhaustive by length.
-const ALL_KINDS: &[EditKind] = &[
-    EditKind::MoveFn,
-    EditKind::MoveMethod,
-    EditKind::VisToPubSuper,
-    EditKind::AddUse,
-    EditKind::ModDeclNewFile,
-    EditKind::AddReexport,
-    EditKind::Whitespace,
-    EditKind::Comment,
-    EditKind::StringLiteral,
-    EditKind::DocLiteral,
-    EditKind::ImplWhere,
-    EditKind::ImplAttr,
-    EditKind::ImplUnsafe,
-    EditKind::ImplTrait,
-    EditKind::ImplPolarity,
-    EditKind::ImplDefaultness,
-    EditKind::EmptyImplDropped,
-    EditKind::VisToPubCrate,
-    EditKind::VisToPubInPath,
-    EditKind::VisToPub,
-    EditKind::BodyChanged,
-    EditKind::ItemDropped,
-    EditKind::ItemDuplicated,
-    EditKind::MethodBodyChanged,
-    EditKind::ConstChanged,
-    EditKind::InlineModAttr,
-    EditKind::InlineModMove,
-    EditKind::FileInnerAttr,
-    EditKind::ExternAbi,
-    EditKind::ExternAttr,
-    EditKind::ExternUnsafe,
-    EditKind::EmptyExternDropped,
-    EditKind::LoneModDecl,
-    EditKind::ModDeclAttr,
-    EditKind::ModVisChanged,
-    EditKind::MoveIntoExistingModule,
-];
+/// Display name per kind. Deliberately exhaustive with no wildcard: adding
+/// an [`EditKind`] row breaks compilation here until the arm is added.
+fn edit_kind_name(kind: EditKind) -> &'static str {
+    match kind {
+        EditKind::MoveFn => "MoveFn",
+        EditKind::MoveMethod => "MoveMethod",
+        EditKind::VisToPubSuper => "VisToPubSuper",
+        EditKind::AddUse => "AddUse",
+        EditKind::ModDeclNewFile => "ModDeclNewFile",
+        EditKind::AddReexport => "AddReexport",
+        EditKind::Whitespace => "Whitespace",
+        EditKind::Comment => "Comment",
+        EditKind::StringLiteral => "StringLiteral",
+        EditKind::DocLiteral => "DocLiteral",
+        EditKind::ImplWhere => "ImplWhere",
+        EditKind::ImplAttr => "ImplAttr",
+        EditKind::ImplUnsafe => "ImplUnsafe",
+        EditKind::ImplTrait => "ImplTrait",
+        EditKind::ImplPolarity => "ImplPolarity",
+        EditKind::ImplDefaultness => "ImplDefaultness",
+        EditKind::EmptyImplDropped => "EmptyImplDropped",
+        EditKind::VisToPubCrate => "VisToPubCrate",
+        EditKind::VisToPubInPath => "VisToPubInPath",
+        EditKind::VisToPub => "VisToPub",
+        EditKind::BodyChanged => "BodyChanged",
+        EditKind::ItemDropped => "ItemDropped",
+        EditKind::ItemDuplicated => "ItemDuplicated",
+        EditKind::MethodBodyChanged => "MethodBodyChanged",
+        EditKind::ConstChanged => "ConstChanged",
+        EditKind::InlineModAttr => "InlineModAttr",
+        EditKind::InlineModMove => "InlineModMove",
+        EditKind::FileInnerAttr => "FileInnerAttr",
+        EditKind::ExternAbi => "ExternAbi",
+        EditKind::ExternAttr => "ExternAttr",
+        EditKind::ExternUnsafe => "ExternUnsafe",
+        EditKind::EmptyExternDropped => "EmptyExternDropped",
+        EditKind::LoneModDecl => "LoneModDecl",
+        EditKind::ModDeclAttr => "ModDeclAttr",
+        EditKind::ModVisChanged => "ModVisChanged",
+        EditKind::MoveIntoExistingModule => "MoveIntoExistingModule",
+        EditKind::InlineModInnerAttr => "InlineModInnerAttr",
+        EditKind::PathOnInline => "PathOnInline",
+        EditKind::MalformedPath => "MalformedPath",
+        EditKind::MacroMod => "MacroMod",
+        EditKind::DeclInBlock => "DeclInBlock",
+    }
+}
 
 struct Case {
     kind: EditKind,
@@ -109,6 +138,8 @@ struct Case {
     expect_move_only: bool,
     /// Substring that must appear in the joined diff for forbidden edits.
     must_mention: Option<&'static str>,
+    /// Substring that must appear in the refusal for refused constructs.
+    expect_unsupported: Option<&'static str>,
 }
 
 #[rustfmt::skip]
@@ -120,7 +151,7 @@ const CASES: &[Case] = &[
             ("parent.rs", "mod child;\n\npub fn top() -> u32 {\n    2\n}\n"),
             ("child.rs", "use super::*;\n\nfn helper() -> u32 {\n    1\n}\n"),
         ],
-        files: &["parent.rs", "child.rs"], expect_move_only: true, must_mention: None,
+        files: &["parent.rs", "child.rs"], expect_move_only: true, must_mention: None, expect_unsupported: None,
     },
     Case {
         kind: EditKind::MoveMethod, name: "move-method-to-child",
@@ -129,19 +160,19 @@ const CASES: &[Case] = &[
             ("parent.rs", "mod child;\n\npub struct Engine {\n    pub tick: u64,\n}\n\nimpl Engine {\n    pub fn new() -> Engine {\n        Engine { tick: 0 }\n    }\n}\n"),
             ("child.rs", "use super::*;\n\nimpl Engine {\n    fn rest(&self) -> u64 {\n        self.tick\n    }\n}\n"),
         ],
-        files: &["parent.rs", "child.rs"], expect_move_only: true, must_mention: None,
+        files: &["parent.rs", "child.rs"], expect_move_only: true, must_mention: None, expect_unsupported: None,
     },
     Case {
         kind: EditKind::VisToPubSuper, name: "vis-private-to-pub-super",
         base: &[("parent.rs", "fn secret() -> u32 {\n    7\n}\n")],
         head: &[("parent.rs", "pub(super) fn secret() -> u32 {\n    7\n}\n")],
-        files: &["parent.rs"], expect_move_only: true, must_mention: None,
+        files: &["parent.rs"], expect_move_only: true, must_mention: None, expect_unsupported: None,
     },
     Case {
         kind: EditKind::AddUse, name: "add-use-line",
         base: &[("parent.rs", "pub fn f() -> u32 {\n    1\n}\n")],
         head: &[("parent.rs", "use std::collections::HashMap;\n\npub fn f() -> u32 {\n    1\n}\n")],
-        files: &["parent.rs"], expect_move_only: true, must_mention: None,
+        files: &["parent.rs"], expect_move_only: true, must_mention: None, expect_unsupported: None,
     },
     Case {
         kind: EditKind::ModDeclNewFile, name: "bare-decl-with-new-file",
@@ -150,193 +181,235 @@ const CASES: &[Case] = &[
             ("parent.rs", "mod child;\n\npub fn f() -> u32 {\n    1\n}\n"),
             ("child.rs", ""),
         ],
-        files: &["parent.rs", "child.rs"], expect_move_only: true, must_mention: None,
+        files: &["parent.rs", "child.rs"], expect_move_only: true, must_mention: None, expect_unsupported: None,
     },
     Case {
         kind: EditKind::AddReexport, name: "add-pub-crate-reexport",
         base: &[("parent.rs", "pub fn c() -> u32 {\n    1\n}\n")],
         head: &[("parent.rs", "pub(crate) use somewhere::x;\n\npub fn c() -> u32 {\n    1\n}\n")],
-        files: &["parent.rs"], expect_move_only: true, must_mention: None,
+        files: &["parent.rs"], expect_move_only: true, must_mention: None, expect_unsupported: None,
     },
     Case {
         kind: EditKind::Whitespace, name: "whitespace-only",
         base: &[("parent.rs", "pub fn f() -> u32 {\n    40 + 2\n}\n")],
         head: &[("parent.rs", "pub fn f()->u32{40+2}")],
-        files: &["parent.rs"], expect_move_only: true, must_mention: None,
+        files: &["parent.rs"], expect_move_only: true, must_mention: None, expect_unsupported: None,
     },
     Case {
         kind: EditKind::Comment, name: "comment-only",
         base: &[("parent.rs", "pub fn f() -> u32 {\n    1\n}\n")],
         head: &[("parent.rs", "// The answer.\n/* block */\npub fn f() -> u32 {\n    /* inside */ 1 // trailing\n}\n")],
-        files: &["parent.rs"], expect_move_only: true, must_mention: None,
+        files: &["parent.rs"], expect_move_only: true, must_mention: None, expect_unsupported: None,
     },
     Case {
         kind: EditKind::StringLiteral, name: "string-literal-body-edit",
         base: &[("parent.rs", "fn message() -> &'static str {\n    \"a  b\"\n}\n")],
         head: &[("parent.rs", "fn message() -> &'static str {\n    \"a b\"\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("message"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("message"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::DocLiteral, name: "doc-literal-edit",
         base: &[("parent.rs", "/// The  cache.\npub struct Widget;\n")],
         head: &[("parent.rs", "/// The cache.\npub struct Widget;\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("Widget"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("Widget"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::ImplWhere, name: "impl-where-clause-dropped",
         base: &[("parent.rs", "pub struct Store<T>(pub T);\n\nimpl<T> Store<T> where T: Clone {\n    pub fn get(&self) -> T {\n        self.0.clone()\n    }\n}\n")],
         head: &[("parent.rs", "pub struct Store<T>(pub T);\n\nimpl<T> Store<T> {\n    pub fn get(&self) -> T {\n        self.0.clone()\n    }\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("Store::get"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("Store::get"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::ImplAttr, name: "impl-attribute-changed",
         base: &[("parent.rs", "pub struct S;\n\n#[cfg(feature = \"x\")]\nimpl S {\n    pub fn f(&self) {}\n}\n")],
         head: &[("parent.rs", "pub struct S;\n\n#[cfg(feature = \"y\")]\nimpl S {\n    pub fn f(&self) {}\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("S::f"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("S::f"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::ImplUnsafe, name: "impl-unsafe-dropped",
         base: &[("parent.rs", "pub struct S;\n\npub unsafe trait T {\n    fn f(&self);\n}\n\nunsafe impl T for S {\n    fn f(&self) {}\n}\n")],
         head: &[("parent.rs", "pub struct S;\n\npub unsafe trait T {\n    fn f(&self);\n}\n\nimpl T for S {\n    fn f(&self) {}\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("S::f"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("S::f"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::ImplTrait, name: "impl-trait-swapped",
         base: &[("parent.rs", "pub struct S;\n\npub trait A {\n    fn f(&self);\n}\n\npub trait B {\n    fn f(&self);\n}\n\nimpl A for S {\n    fn f(&self) {}\n}\n")],
         head: &[("parent.rs", "pub struct S;\n\npub trait A {\n    fn f(&self);\n}\n\npub trait B {\n    fn f(&self);\n}\n\nimpl B for S {\n    fn f(&self) {}\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("S::f"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("S::f"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::ImplPolarity, name: "impl-negative-polarity-added",
         base: &[("parent.rs", "pub struct S;\n\npub trait Marker {}\n\nimpl Marker for S {}\n")],
         head: &[("parent.rs", "pub struct S;\n\npub trait Marker {}\n\nimpl !Marker for S {}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("Marker"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("Marker"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::ImplDefaultness, name: "impl-default-dropped",
         base: &[("parent.rs", "pub struct S;\n\npub trait T {\n    fn f(&self);\n}\n\ndefault impl T for S {\n    fn f(&self) {}\n}\n")],
         head: &[("parent.rs", "pub struct S;\n\npub trait T {\n    fn f(&self);\n}\n\nimpl T for S {\n    fn f(&self) {}\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("S::f"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("S::f"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::EmptyImplDropped, name: "empty-marker-impl-dropped",
         base: &[("parent.rs", "pub struct S;\n\npub trait Marker {}\n\nimpl Marker for S {}\n")],
         head: &[("parent.rs", "pub struct S;\n\npub trait Marker {}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("Marker"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("Marker"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::VisToPubCrate, name: "vis-private-to-pub-crate",
         base: &[("parent.rs", "fn secret() -> u32 {\n    7\n}\n")],
         head: &[("parent.rs", "pub(crate) fn secret() -> u32 {\n    7\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("secret"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("secret"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::VisToPubInPath, name: "vis-private-to-pub-in-path",
         base: &[("parent.rs", "fn secret() -> u32 {\n    7\n}\n")],
         head: &[("parent.rs", "pub(in crate::engine) fn secret() -> u32 {\n    7\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("secret"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("secret"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::VisToPub, name: "vis-private-to-pub",
         base: &[("parent.rs", "fn secret() -> u32 {\n    7\n}\n")],
         head: &[("parent.rs", "pub fn secret() -> u32 {\n    7\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("secret"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("secret"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::BodyChanged, name: "body-token-changed",
         base: &[("parent.rs", "pub fn compute() -> u32 {\n    40 + 2\n}\n")],
         head: &[("parent.rs", "pub fn compute() -> u32 {\n    40 + 3\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("compute"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("compute"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::ItemDropped, name: "item-dropped",
         base: &[("parent.rs", "pub fn kept() -> u32 {\n    1\n}\n\npub fn dropped() -> u32 {\n    2\n}\n")],
         head: &[("parent.rs", "pub fn kept() -> u32 {\n    1\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("fn dropped"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("fn dropped"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::ItemDuplicated, name: "item-duplicated",
         base: &[("parent.rs", "pub fn once() -> u32 {\n    1\n}\n")],
         head: &[("parent.rs", "pub fn once() -> u32 {\n    1\n}\n\npub fn once() -> u32 {\n    1\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("once"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("once"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::MethodBodyChanged, name: "method-body-changed",
         base: &[("parent.rs", "pub struct S;\n\nimpl S {\n    pub fn m(&self) -> u32 {\n        1\n    }\n}\n")],
         head: &[("parent.rs", "pub struct S;\n\nimpl S {\n    pub fn m(&self) -> u32 {\n        2\n    }\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("S::m"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("S::m"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::ConstChanged, name: "const-value-changed",
         base: &[("parent.rs", "pub const LIMIT: u32 = 64;\n")],
         head: &[("parent.rs", "pub const LIMIT: u32 = 65;\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("LIMIT"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("LIMIT"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::InlineModAttr, name: "inline-mod-attr-changed",
         base: &[("parent.rs", "#[cfg(test)]\nmod tests {\n    #[test]\n    fn counts() {\n        assert!(true);\n    }\n}\n")],
         head: &[("parent.rs", "#[cfg(not(test))]\nmod tests {\n    #[test]\n    fn counts() {\n        assert!(true);\n    }\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("tests"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("tests"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::InlineModMove, name: "item-moved-between-inline-mods",
         base: &[("parent.rs", "mod one {\n    pub fn f() -> u32 {\n        1\n    }\n}\n\nmod two {}\n")],
         head: &[("parent.rs", "mod one {}\n\nmod two {\n    pub fn f() -> u32 {\n        1\n    }\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("fn f"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("fn f"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::FileInnerAttr, name: "file-inner-attr-changed",
         base: &[("parent.rs", "#![cfg(test)]\n\npub fn f() -> u32 {\n    1\n}\n")],
         head: &[("parent.rs", "#![cfg(not(test))]\n\npub fn f() -> u32 {\n    1\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("inner parent.rs"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("inner parent.rs"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::ExternAbi, name: "extern-abi-changed",
         base: &[("parent.rs", "unsafe extern \"C\" {\n    fn foreign(input: u32) -> u32;\n}\n")],
         head: &[("parent.rs", "unsafe extern \"system\" {\n    fn foreign(input: u32) -> u32;\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("foreign"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("foreign"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::ExternAttr, name: "extern-attr-changed",
         base: &[("parent.rs", "#[link(name = \"a\")]\nunsafe extern \"C\" {\n    fn foreign(input: u32) -> u32;\n}\n")],
         head: &[("parent.rs", "#[link(name = \"b\")]\nunsafe extern \"C\" {\n    fn foreign(input: u32) -> u32;\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("foreign"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("foreign"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::ExternUnsafe, name: "extern-unsafe-dropped",
         base: &[("parent.rs", "unsafe extern \"C\" {\n    fn foreign(input: u32) -> u32;\n}\n")],
         head: &[("parent.rs", "extern \"C\" {\n    fn foreign(input: u32) -> u32;\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("foreign"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("foreign"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::EmptyExternDropped, name: "empty-extern-block-dropped",
         base: &[("parent.rs", "unsafe extern \"C\" {}\n")],
         head: &[("parent.rs", "")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("extern extern"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("extern extern"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::LoneModDecl, name: "decl-without-compared-body",
         base: &[("parent.rs", "pub fn f() -> u32 {\n    1\n}\n")],
         head: &[("parent.rs", "mod child;\n\npub fn f() -> u32 {\n    1\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("child"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("child"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::ModDeclAttr, name: "mod-decl-attr-changed",
         base: &[("parent.rs", "mod m;\n"), ("m.rs", "pub fn f() -> u32 {\n    1\n}\n")],
         head: &[("parent.rs", "#[cfg(windows)]\nmod m;\n"), ("m.rs", "pub fn f() -> u32 {\n    1\n}\n")],
-        files: &["parent.rs", "m.rs"], expect_move_only: false, must_mention: Some("mod m @"),
+        files: &["parent.rs", "m.rs"], expect_move_only: false, must_mention: Some("mod m @"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::ModVisChanged, name: "mod-decl-vis-changed",
         base: &[("parent.rs", "mod m;\n"), ("m.rs", "pub fn f() -> u32 {\n    1\n}\n")],
         head: &[("parent.rs", "pub mod m;\n"), ("m.rs", "pub fn f() -> u32 {\n    1\n}\n")],
-        files: &["parent.rs", "m.rs"], expect_move_only: false, must_mention: Some("mod m @"),
+        files: &["parent.rs", "m.rs"], expect_move_only: false, must_mention: Some("mod m @"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::MoveIntoExistingModule, name: "move-into-existing-module",
         base: &[("parent.rs", "pub fn f() -> u32 {\n    1\n}\n"), ("child.rs", "pub fn g() -> u32 {\n    2\n}\n")],
         head: &[("parent.rs", "mod child;\n"), ("child.rs", "pub fn f() -> u32 {\n    1\n}\n\npub fn g() -> u32 {\n    2\n}\n")],
-        files: &["parent.rs", "child.rs"], expect_move_only: false, must_mention: Some("fn f"),
+        files: &["parent.rs", "child.rs"], expect_move_only: false, must_mention: Some("fn f"), expect_unsupported: None,
+    },
+    Case {
+        kind: EditKind::InlineModInnerAttr, name: "inline-mod-inner-attr-refused",
+        base: &[("parent.rs", "mod m {\n    #![allow(dead_code)]\n    pub fn f() -> u32 {\n        1\n    }\n}\n")],
+        head: &[("parent.rs", "mod m {\n    #![allow(dead_code)]\n    pub fn f() -> u32 {\n        1\n    }\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: None, expect_unsupported: Some("inline module inner attributes"),
+    },
+    Case {
+        kind: EditKind::PathOnInline, name: "path-on-inline-refused",
+        base: &[("parent.rs", "#[path = \"thread_files\"]\nmod thread {\n    #[path = \"tls.rs\"]\n    mod local_data;\n}\n")],
+        head: &[("parent.rs", "#[path = \"thread_files\"]\nmod thread {\n    #[path = \"tls.rs\"]\n    mod local_data;\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: None, expect_unsupported: Some("#[path] on an inline module"),
+    },
+    Case {
+        kind: EditKind::MalformedPath, name: "non-string-path-refused",
+        base: &[("parent.rs", "#[path = 123]\nmod foo;\n")],
+        head: &[("parent.rs", "#[path = 123]\nmod foo;\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: None, expect_unsupported: Some("non-string #[path] value"),
+    },
+    Case {
+        kind: EditKind::MalformedPath, name: "empty-path-refused",
+        base: &[("parent.rs", "#[path = \"\"]\nmod foo;\n")],
+        head: &[("parent.rs", "#[path = \"\"]\nmod foo;\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: None, expect_unsupported: Some("empty #[path] value"),
+    },
+    Case {
+        kind: EditKind::MalformedPath, name: "duplicate-path-refused",
+        base: &[("parent.rs", "#[path = \"a.rs\"]\n#[path = \"b.rs\"]\nmod foo;\n")],
+        head: &[("parent.rs", "#[path = \"a.rs\"]\n#[path = \"b.rs\"]\nmod foo;\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: None, expect_unsupported: Some("duplicated #[path] attribute"),
+    },
+    Case {
+        kind: EditKind::MacroMod, name: "macro-mod-refused",
+        base: &[("parent.rs", "macro_rules! m {\n    () => {\n        mod generated {}\n    };\n}\n")],
+        head: &[("parent.rs", "macro_rules! m {\n    () => {\n        mod generated {}\n    };\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: None, expect_unsupported: Some("macro-generated module"),
+    },
+    Case {
+        kind: EditKind::DeclInBlock, name: "decl-in-block-refused",
+        base: &[("parent.rs", "pub fn f() {\n    mod hidden;\n}\n")],
+        head: &[("parent.rs", "pub fn f() {\n    mod hidden;\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: None, expect_unsupported: Some("module declaration outside module scope"),
     },
 ];
 
@@ -362,16 +435,19 @@ fn stage(case: &Case) -> PathBuf {
 
 #[test]
 fn corpus_covers_every_edit_kind() {
-    // Pin the enum size so a new variant without an `ALL_KINDS` entry
-    // fails here rather than slipping through uncovered.
-    assert_eq!(ALL_KINDS.len(), 36, "update ALL_KINDS with the enum");
+    // The macro keeps the enum and the list in lockstep; the length pin
+    // documents the size and the per-kind loop below requires a case.
+    assert_eq!(ALL_KINDS.len(), 41, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
+    let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();
+    assert_eq!(names.len(), ALL_KINDS.len(), "duplicate kind name");
     let covered: HashSet<EditKind> = CASES.iter().map(|case| case.kind).collect();
     for kind in ALL_KINDS {
         assert!(
             covered.contains(kind),
-            "edit kind {kind:?} has no corpus case"
+            "edit kind {} has no corpus case",
+            edit_kind_name(*kind)
         );
     }
 }
@@ -381,14 +457,29 @@ fn corpus_verdicts_match() {
     for case in CASES {
         let root = stage(case);
         let files: Vec<PathBuf> = case.files.iter().map(PathBuf::from).collect();
+        if let Some(needle) = case.expect_unsupported {
+            match moves::verify(&root.join("base"), &root.join("head"), &files) {
+                Err(error) => assert!(
+                    error.to_string().contains(needle),
+                    "case {}: refusal never mentions {needle:?}: {error}",
+                    case.name
+                ),
+                Ok(report) => panic!(
+                    "case {} ({}): expected refusal, got verdict: {report:?}",
+                    case.name,
+                    edit_kind_name(case.kind)
+                ),
+            }
+            continue;
+        }
         let report = moves::verify(&root.join("base"), &root.join("head"), &files)
             .unwrap_or_else(|error| panic!("case {}: unexpected error: {error}", case.name));
         assert_eq!(
             report.is_move_only(),
             case.expect_move_only,
-            "case {} ({:?}): unexpected verdict: {report:?}",
+            "case {} ({}): unexpected verdict: {report:?}",
             case.name,
-            case.kind
+            edit_kind_name(case.kind)
         );
         if case.expect_move_only {
             assert!(

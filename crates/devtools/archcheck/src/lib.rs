@@ -64,12 +64,14 @@ pub enum ArchError {
     },
     /// A listed file exists on neither side, or CLI usage is wrong.
     Usage(String),
-    /// An item kind the tool does not explicitly handle. Deny by default:
-    /// never silently skipped.
+    /// A construct the tool does not fully model. Fail closed: the query
+    /// is refused, never answered approximately.
     Unsupported {
-        /// File holding the item (display form).
+        /// File holding the construct (display form).
         file: String,
-        /// What was not handled.
+        /// 1-based line of the construct (0 when the span is unavailable).
+        line: usize,
+        /// What was not modeled.
         kind: String,
     },
 }
@@ -84,8 +86,8 @@ impl fmt::Display for ArchError {
                 write!(f, "no layer for module(s): {}", modules.join(", "))
             }
             ArchError::Usage(message) => write!(f, "{message}"),
-            ArchError::Unsupported { file, kind } => {
-                write!(f, "{file}: unsupported item kind ({kind}); refusing")
+            ArchError::Unsupported { file, line, kind } => {
+                write!(f, "unsupported construct {kind} at {file}:{line}")
             }
         }
     }
@@ -206,20 +208,47 @@ fn canon_stream(tokens: &proc_macro2::TokenStream, out: &mut Vec<String>) {
     }
 }
 
-/// The string value of `#[path = "…"]`, if present.
-pub fn path_attr_value(attrs: &[syn::Attribute]) -> Option<String> {
-    for attr in attrs {
-        if !attr.path().is_ident("path") {
-            continue;
-        }
-        if let syn::Meta::NameValue(named) = &attr.meta
-            && let syn::Expr::Lit(literal) = &named.value
-            && let syn::Lit::Str(text) = &literal.lit
-        {
-            return Some(text.value());
+/// True when macro token stream `tokens` (recursing into groups) contains
+/// a module declaration or definition shape: `mod name;` or `mod name {`.
+/// Such a macro may generate modules the resolvers cannot see, so callers
+/// refuse rather than resolve around it.
+pub fn macro_mentions_mod(tokens: &proc_macro2::TokenStream) -> bool {
+    let flat: Vec<_> = tokens.clone().into_iter().collect();
+    let mut index = 0;
+    while index < flat.len() {
+        match &flat[index] {
+            proc_macro2::TokenTree::Group(group) => {
+                if macro_mentions_mod(&group.stream()) {
+                    return true;
+                }
+                index += 1;
+            }
+            proc_macro2::TokenTree::Ident(mod_token) if mod_token == "mod" => {
+                let is_decl = matches!(
+                    (flat.get(index + 1), flat.get(index + 2)),
+                    (
+                        Some(proc_macro2::TokenTree::Ident(_)),
+                        Some(proc_macro2::TokenTree::Punct(semi))
+                    ) if semi.as_char() == ';'
+                );
+                let is_def = matches!(
+                    (flat.get(index + 1), flat.get(index + 2)),
+                    (
+                        Some(proc_macro2::TokenTree::Ident(_)),
+                        Some(proc_macro2::TokenTree::Group(group))
+                    ) if matches!(group.delimiter(), proc_macro2::Delimiter::Brace)
+                );
+                if is_decl || is_def {
+                    return true;
+                }
+                index += 1;
+            }
+            _ => {
+                index += 1;
+            }
         }
     }
-    None
+    false
 }
 
 /// Lexically clean a joined path (`.` and `..` resolved, no filesystem

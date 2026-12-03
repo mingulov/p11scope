@@ -121,6 +121,34 @@ fn layers_resolves_nested_path_modules() {
 }
 
 #[test]
+fn layers_resolves_terminal_modules() {
+    // `use crate::inspect_system::helper;` names the module itself: with
+    // the child a layer above, that is one upward edge even though the
+    // parent module sits below.
+    let root = stage_fixture("layers_terminal");
+    let table = layers::load_table(&root.join("layers.toml")).unwrap();
+    let edges = layers::upward_edges(&root.join("src"), &table).unwrap();
+    assert_eq!(edges.len(), 1, "expected one edge group, got {edges:?}");
+    let edge = &edges[0];
+    assert_eq!(edge.from_module, "discovery", "{edge:?}");
+    assert_eq!(edge.to_module, "inspect_system", "{edge:?}");
+    assert_eq!(edge.from_layer, "observer", "{edge:?}");
+    assert_eq!(edge.to_layer, "commands", "{edge:?}");
+    assert_eq!(edge.count, 1, "{edge:?}");
+
+    // Negative twin: without the child row the helper inherits the model
+    // layer and the same reference points downward (no edge).
+    let table_path = root.join("layers.toml");
+    let text = std::fs::read_to_string(&table_path).unwrap();
+    let shortened = text.replace("\"inspect_system::helper\" = \"commands\"\n", "");
+    assert_ne!(text, shortened, "twin edit did not apply");
+    std::fs::write(&table_path, shortened).unwrap();
+    let table = layers::load_table(&table_path).unwrap();
+    let edges = layers::upward_edges(&root.join("src"), &table).unwrap();
+    assert!(edges.is_empty(), "downward reference edged: {edges:?}");
+}
+
+#[test]
 fn layers_unknown_module_is_an_error() {
     // A module without a table row must fail closed, not silently fall out
     // of the ratchet.

@@ -191,7 +191,7 @@ pub fn upward_edges(src: &Path, table: &LayerTable) -> Result<Vec<Edge>, ArchErr
         };
         visitor.visit_file(&parsed);
         for (segments, line) in visitor.edges {
-            let Some(target) = target_module(&segments, table) else {
+            let Some(target) = target_module(&segments, &tree, table) else {
                 continue;
             };
             let to_top = target.split("::").next().filter(|top| !top.is_empty());
@@ -261,12 +261,17 @@ fn resolve(module: &str, table: &LayerTable) -> Option<String> {
     }
 }
 
-/// Target module of a `crate::`-rooted reference: all but the last segment
-/// (the item), except a single segment, which is the module itself when it
-/// is a known module and a crate-root item (skipped) otherwise.
-fn target_module(segments: &[String], table: &LayerTable) -> Option<String> {
+/// Target module of a resolved reference: the full path when it names a
+/// known module (a terminal module reference such as
+/// `use crate::inspect_system::helper;`), else all but the last segment
+/// (the item). A single segment is the module itself when it is a known
+/// module and a crate-root item (skipped) otherwise.
+fn target_module(segments: &[String], tree: &ModuleTree, table: &LayerTable) -> Option<String> {
     if segments.is_empty() {
         return None;
+    }
+    if tree.contains_module(segments) {
+        return Some(segments.join("::"));
     }
     if segments.len() == 1 {
         return if table.modules.contains_key(&segments[0]) {

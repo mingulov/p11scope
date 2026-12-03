@@ -44,16 +44,27 @@ def row(**changes):
     return value
 
 
+def result_identity(item):
+    """The identity half of a result entry: exactly one of path or driver."""
+    has_driver = "driver" in item
+    has_path = "path" in item
+    if has_driver == has_path:
+        raise AssertionError("result entry must carry exactly one of path or driver")
+    if has_driver:
+        return {"driver": item["driver"]}
+    return {"path": item["path"]}
+
+
 def result_doc(entries=(), runner="python-suite", host="github", complete=True, selection=None):
     if selection is None:
         selection = [
-            {"path": item["path"], "test": item["test"], "invocation": item.get("invocation", [])}
+            {**result_identity(item), "test": item["test"], "invocation": item.get("invocation", [])}
             for item in entries
         ]
     results = []
     for item in entries:
         results.append({
-            "path": item["path"], "test": item["test"], "invocation": item.get("invocation", []),
+            **result_identity(item), "test": item["test"], "invocation": item.get("invocation", []),
             "state": item.get("state", "failed"), "signature": item.get("signature", {"cell": "X", "branch": "B"}),
         })
     return {
@@ -289,12 +300,22 @@ class StaticValidationTests(unittest.TestCase):
         f.rows(rows)
         return f
 
+    CELL2_DRIVER = {
+        "name": "basic-matrix/cell2",
+        "sha256": "abd3fb5238442ffbf52fb7354b51facc733c66ffa7dd3dec5230af90a7cde04c",
+    }
+    CELL1_DRIVER = {
+        "name": "basic-matrix/cell1",
+        "sha256": "611a01b703b5e7a35d474d08b611f22f45756983dcc50b618cfc2f238954539c",
+    }
+
     def host_matrix_row(self, **changes):
-        value = row(path="tmp/controller/basic-matrix/cell2.sh", test="cell2",
-                    cell="cell2", runner="host-matrix",
+        value = row(test="cell2", cell="cell2", runner="host-matrix",
+                    driver=dict(self.CELL2_DRIVER),
                     signature={"cell": "cell2", "branch": "MISMATCH",
                                "spy_total": 4},
                     hosts=["fedora"], last_green_sha="unknown")
+        del value["path"]
         value.update(changes)
         return value
 
@@ -325,21 +346,47 @@ class StaticValidationTests(unittest.TestCase):
 
     def test_host_matrix_wrong_driver_is_refused(self):
         f = self.host_matrix_fixture([self.host_matrix_row(
-            path="tmp/controller/basic-matrix/cell1.sh")])
+            driver=dict(self.CELL1_DRIVER))])
         result = f.run_checker()
         self.assertNotEqual(result.returncode, 0, result.stderr)
-        self.assertIn("host-matrix row path must name its pinned driver", result.stderr)
+        self.assertIn("host-matrix row driver must name its pinned driver", result.stderr)
 
-    def test_host_matrix_unrelated_path_is_refused(self):
+    def test_host_matrix_wrong_sha_is_refused(self):
+        wrong = dict(self.CELL2_DRIVER)
+        wrong["sha256"] = self.CELL1_DRIVER["sha256"]
+        f = self.host_matrix_fixture([self.host_matrix_row(driver=wrong)])
+        result = f.run_checker()
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("host-matrix row driver sha256 must match the pinned rehearsal bytes", result.stderr)
+
+    def test_host_matrix_path_is_refused(self):
         f = self.host_matrix_fixture([self.host_matrix_row(
             path="docs/qualification/release-matrix.md")])
         result = f.run_checker()
         self.assertNotEqual(result.returncode, 0, result.stderr)
-        self.assertIn("host-matrix row path must name its pinned driver", result.stderr)
+        self.assertIn("host-matrix rows must not carry path", result.stderr)
+
+    def test_host_matrix_missing_driver_is_refused(self):
+        bad = self.host_matrix_row()
+        del bad["driver"]
+        f = self.host_matrix_fixture([bad])
+        result = f.run_checker()
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("missing required fields: driver", result.stderr)
+
+    def test_host_matrix_malformed_driver_is_refused(self):
+        f = self.host_matrix_fixture([self.host_matrix_row(
+            driver={"name": "basic-matrix/cell2"})])
+        result = f.run_checker()
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("driver must be an object with exactly name and sha256", result.stderr)
+
+    def test_repo_row_driver_is_refused(self):
+        self.assert_bad_row(row(driver=dict(self.CELL2_DRIVER)),
+                            "only host-matrix rows may carry driver")
 
     def test_host_matrix_shortlived_cell_is_refused(self):
         f = self.host_matrix_fixture([self.host_matrix_row(
-            path="tmp/controller/basic-matrix/cell6.sh",
             test="cell6-shortlived", cell="cell6-shortlived",
             signature={"cell": "cell6-shortlived", "branch": "MISMATCH"})])
         result = f.run_checker()
@@ -379,7 +426,7 @@ class StaticValidationTests(unittest.TestCase):
         f = self.host_matrix_fixture([self.host_matrix_row()])
         result = f.run_checker()
         self.assertEqual(result.returncode, 0, result.stderr)
-        entries = [{"path": "tmp/controller/basic-matrix/cell2.sh", "test": "cell2",
+        entries = [{"driver": dict(self.CELL2_DRIVER), "test": "cell2",
                     "state": "failed",
                     "signature": {"cell": "cell2", "branch": "MISMATCH",
                                   "spy_total": 4}}]
@@ -387,6 +434,36 @@ class StaticValidationTests(unittest.TestCase):
         result = f.run_checker("--results", str(results_path))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("1 expected failures", result.stdout)
+
+    def test_host_matrix_results_path_entries_are_refused(self):
+        f = self.host_matrix_fixture([self.host_matrix_row()])
+        entries = [{"path": "tests/python/test_sample.py", "test": "cell2",
+                    "signature": {"cell": "cell2", "branch": "MISMATCH"}}]
+        results_path = f.results_file(result_doc(entries, runner="host-matrix", host="fedora"))
+        result = f.run_checker("--results", str(results_path))
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("must have exactly driver/test/invocation", result.stderr)
+
+    def test_host_matrix_results_unknown_driver_is_refused(self):
+        f = self.host_matrix_fixture([self.host_matrix_row()])
+        entries = [{"driver": {"name": "basic-matrix/cell9", "sha256": "0" * 64},
+                    "test": "cell2",
+                    "signature": {"cell": "cell2", "branch": "MISMATCH"}}]
+        results_path = f.results_file(result_doc(entries, runner="host-matrix", host="fedora"))
+        result = f.run_checker("--results", str(results_path))
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("unknown host-matrix driver: basic-matrix/cell9", result.stderr)
+
+    def test_host_matrix_results_wrong_sha_is_refused(self):
+        f = self.host_matrix_fixture([self.host_matrix_row()])
+        wrong = dict(self.CELL2_DRIVER)
+        wrong["sha256"] = self.CELL1_DRIVER["sha256"]
+        entries = [{"driver": wrong, "test": "cell2",
+                    "signature": {"cell": "cell2", "branch": "MISMATCH"}}]
+        results_path = f.results_file(result_doc(entries, runner="host-matrix", host="fedora"))
+        result = f.run_checker("--results", str(results_path))
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("host-matrix driver sha256 must match the pinned rehearsal bytes", result.stderr)
 
     def test_python_suite_judge_host_pins_ci_typed_host(self):
         # The checker hardcodes github as the only python-suite judge host;
@@ -1578,10 +1655,11 @@ class ProductionHostMatrixLedgerTests(unittest.TestCase):
     or weakening a branch fails them, and any other failure of the same
     cell stays red by exact equality. The pinned cell/driver list is
     transcribed lane-time from the gate 1+2 rehearsal report (table lines
-    19-32, gate-20 map lines 195-201, drivers under tmp/controller/
-    basic-matrix per Setup lines 56-57); CI cannot read the workspace
-    report, so the transcription below is the reviewable link and these
-    tests guard it against edits.
+    19-32, gate-20 map lines 195-201) and the committed rehearsal
+    fixture's `drivers` section (driver names plus the sha256 of the
+    workspace-private basic-matrix driver bytes); CI cannot read the
+    workspace report, so the transcription below is the reviewable link
+    and these tests guard it against edits.
     """
 
     CELLS = (
@@ -1592,13 +1670,19 @@ class ProductionHostMatrixLedgerTests(unittest.TestCase):
         "cell6-softcall",
         "cell6-browsers",
     )
-    PATHS = {
-        "cell1-proxy-list": "tmp/controller/basic-matrix/cell1.sh",
-        "cell1-proxy-sign": "tmp/controller/basic-matrix/cell1.sh",
-        "cell2": "tmp/controller/basic-matrix/cell2.sh",
-        "cell5-firefox": "tmp/controller/basic-matrix/cell5.py",
-        "cell6-softcall": "tmp/controller/basic-matrix/cell6.sh",
-        "cell6-browsers": "tmp/controller/basic-matrix/cell6.sh",
+    DRIVERS = {
+        "cell1-proxy-list": "basic-matrix/cell1",
+        "cell1-proxy-sign": "basic-matrix/cell1",
+        "cell2": "basic-matrix/cell2",
+        "cell5-firefox": "basic-matrix/cell5",
+        "cell6-softcall": "basic-matrix/cell6",
+        "cell6-browsers": "basic-matrix/cell6",
+    }
+    DRIVER_SHAS = {
+        "basic-matrix/cell1": "611a01b703b5e7a35d474d08b611f22f45756983dcc50b618cfc2f238954539c",
+        "basic-matrix/cell2": "abd3fb5238442ffbf52fb7354b51facc733c66ffa7dd3dec5230af90a7cde04c",
+        "basic-matrix/cell5": "fba49f3252f7e43732afa99ec2048fa37175795fde6a1660b4434b2b642fa614",
+        "basic-matrix/cell6": "a4deb5d9583a20124a3336cfb2fb12aa7b7144cd54091156968500c1fdd7995a",
     }
     #: Expected signature key set per cell. Every pinned field is
     #: load-bearing: dropping any key fails test_expected_signature_keys
@@ -1655,7 +1739,10 @@ class ProductionHostMatrixLedgerTests(unittest.TestCase):
         by_test = {row["test"]: row for row in rows}
         for cell in self.CELLS:
             row = by_test[cell]
-            self.assertEqual(row["path"], self.PATHS[cell])
+            self.assertNotIn("path", row)
+            self.assertEqual(row["driver"],
+                             {"name": self.DRIVERS[cell],
+                              "sha256": self.DRIVER_SHAS[self.DRIVERS[cell]]})
             self.assertEqual(row["cell"], cell)
             self.assertEqual(row["runner"], "host-matrix")
             self.assertEqual(row["mode"], "always")
@@ -1669,7 +1756,8 @@ class ProductionHostMatrixLedgerTests(unittest.TestCase):
         checker = load_script(CHECKER, "known_failing_checker_pinned_cells")
         self.assertEqual(set(checker.HOST_MATRIX_CELLS), set(self.CELLS))
         for cell in self.CELLS:
-            self.assertEqual(checker.HOST_MATRIX_CELLS[cell], self.PATHS[cell])
+            self.assertEqual(checker.HOST_MATRIX_CELLS[cell], self.DRIVERS[cell])
+        self.assertEqual(checker.HOST_MATRIX_DRIVERS, self.DRIVER_SHAS)
 
     def test_expected_signature_keys(self):
         by_test = self.production_rows()
@@ -1695,6 +1783,29 @@ class ProductionHostMatrixLedgerTests(unittest.TestCase):
                     self.assertRegex(item.get("sha256", ""), r"^[0-9a-f]{64}$",
                                      (cell, build))
         return oracle["cells"]
+
+    def oracle_drivers(self):
+        oracle = json.loads(self.ORACLE.read_text(encoding="utf-8"))
+        drivers = oracle.get("drivers")
+        self.assertIsInstance(drivers, dict)
+        self.assertEqual(set(drivers), set(self.DRIVER_SHAS))
+        for name, entry in drivers.items():
+            self.assertEqual(set(entry), {"cells", "sha256"}, name)
+            self.assertEqual(entry["sha256"], self.DRIVER_SHAS[name], name)
+            self.assertRegex(entry["sha256"], r"^[0-9a-f]{64}$", name)
+        return drivers
+
+    def test_fixture_drivers_pin_names_shas_and_cells(self):
+        drivers = self.oracle_drivers()
+        covered = set()
+        for name, entry in drivers.items():
+            self.assertIsInstance(entry["cells"], list, name)
+            self.assertTrue(entry["cells"], name)
+            for cell in entry["cells"]:
+                self.assertIn(cell, self.CELLS, name)
+                self.assertEqual(self.DRIVERS[cell], name, cell)
+                covered.add(cell)
+        self.assertEqual(covered, set(self.CELLS))
 
     def test_rows_equal_oracle_for_both_builds(self):
         by_test = self.production_rows()
@@ -1750,7 +1861,7 @@ class ProductionHostMatrixLedgerTests(unittest.TestCase):
 
     def host_doc(self, by_test, runner="host-matrix", host="fedora"):
         return result_doc([
-            {"path": row["path"], "test": cell,
+            {"driver": row["driver"], "test": cell,
              "signature": row["signature"]}
             for cell, row in sorted(by_test.items())
         ], runner=runner, host=host)
@@ -1769,7 +1880,7 @@ class ProductionHostMatrixLedgerTests(unittest.TestCase):
                           for other, row in by_test.items()}
                 varied[cell].update(perturb)
                 doc = result_doc([
-                    {"path": by_test[other]["path"], "test": other,
+                    {"driver": by_test[other]["driver"], "test": other,
                      "signature": signature}
                     for other, signature in sorted(varied.items())
                 ], runner="host-matrix", host="fedora")
@@ -1783,6 +1894,38 @@ class ProductionHostMatrixLedgerTests(unittest.TestCase):
             capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("7 rows", result.stdout)
+
+
+class LiveLedgerHygieneTests(unittest.TestCase):
+    """Ledger-wide identity hygiene, independent of the checker binary.
+
+    Every consumer stages or opens row paths (the privileged workflow
+    mirror copies each one); a row naming a workspace-private or
+    missing path breaks clean checkouts. Host-matrix rows therefore
+    carry no path at all, and every path row must name a file that
+    exists inside this repo.
+    """
+
+    def test_no_row_references_a_path_outside_the_repo(self):
+        ledger = json.loads((ROOT / "tests/known-failing.json").read_text())
+        self.assertTrue(ledger["rows"], "the live ledger must not be empty")
+        root = ROOT.resolve()
+        for row in ledger["rows"]:
+            with self.subTest(row.get("test")):
+                if row.get("runner") == "host-matrix":
+                    self.assertNotIn("path", row)
+                    self.assertIn("driver", row)
+                elif "driver" in row:
+                    self.fail(f"non-host-matrix row carries driver: {row.get('test')}")
+                else:
+                    candidate = ROOT / row["path"]
+                    self.assertTrue(
+                        candidate.is_file(),
+                        f"{row['path']} does not exist in the repo")
+                    try:
+                        candidate.resolve().relative_to(root)
+                    except ValueError:
+                        self.fail(f"{row['path']} escapes the repository root")
 
 
 
@@ -5738,8 +5881,10 @@ class MutationSweepTests(unittest.TestCase):
             "signature-branch-string": ('if isinstance(raw.get("signature"), dict) and "branch" in raw["signature"] \\\n            and type(raw["signature"].get("branch")) is not str:', 'if False:'),
             "host-matrix-pinned-cell": ('        if raw.get("test") not in HOST_MATRIX_CELLS:',
                                           '        if False:'),
-            "host-matrix-pinned-driver": ('        elif raw.get("test") in HOST_MATRIX_CELLS and raw.get("path") != HOST_MATRIX_CELLS[raw["test"]]:',
+            "host-matrix-pinned-driver": ('        elif raw.get("test") in HOST_MATRIX_CELLS and isinstance(raw.get("driver"), dict) \\\n                and raw["driver"].get("name") != HOST_MATRIX_CELLS[raw["test"]]:',
                                           '        elif False:'),
+            "host-matrix-pinned-sha": ('        elif raw.get("test") in HOST_MATRIX_CELLS and isinstance(raw.get("driver"), dict) \\\n                and raw["driver"].get("name") == HOST_MATRIX_CELLS[raw["test"]] \\\n                and raw["driver"].get("sha256") != HOST_MATRIX_DRIVERS[HOST_MATRIX_CELLS[raw["test"]]]:',
+                                       '        elif False:'),
             "host-matrix-hosts-subset": ('        elif any(host not in HOST_MATRIX_HOSTS for host in hosts if isinstance(host, str)):',
                                          '        elif False:'),
             "host-matrix-unknown-last-green": ('    if raw.get("runner") == "host-matrix" and raw.get("last_green_sha") == "unknown":',
@@ -5955,20 +6100,27 @@ class MutationSweepTests(unittest.TestCase):
                 f.rows([row(signature={"cell": "X", "branch": []})])
                 return None
             if name in ("host-matrix-pinned-cell", "host-matrix-pinned-driver",
-                        "host-matrix-hosts-subset"):
+                        "host-matrix-pinned-sha", "host-matrix-hosts-subset"):
                 f.registry()
-                base = row(path="tmp/controller/basic-matrix/cell2.sh",
-                           test="cell2",
+                base = row(test="cell2",
                            cell="cell2", runner="host-matrix",
+                           driver={"name": "basic-matrix/cell2",
+                                   "sha256": "abd3fb5238442ffbf52fb7354b51facc733c66ffa7dd3dec5230af90a7cde04c"},
                            signature={"cell": "cell2", "branch": "MISMATCH",
                                       "spy_total": 4},
                            hosts=["fedora"], last_green_sha="unknown")
+                del base["path"]
                 if name == "host-matrix-pinned-cell":
                     base["test"] = base["cell"] = "cell2-TYPO"
                     base["signature"] = {"cell": "cell2-TYPO",
                                          "branch": "MISMATCH"}
                 elif name == "host-matrix-pinned-driver":
-                    base["path"] = "tmp/controller/basic-matrix/cell1.sh"
+                    base["driver"] = {
+                        "name": "basic-matrix/cell1",
+                        "sha256": "611a01b703b5e7a35d474d08b611f22f45756983dcc50b618cfc2f238954539c"}
+                elif name == "host-matrix-pinned-sha":
+                    base["driver"]["sha256"] = \
+                        "611a01b703b5e7a35d474d08b611f22f45756983dcc50b618cfc2f238954539c"
                 elif name == "host-matrix-hosts-subset":
                     base["hosts"] = ["github"]
                 f.rows([base])

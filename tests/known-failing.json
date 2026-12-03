@@ -21,7 +21,10 @@
       "evidence": "spark-v072-hosts-fedora-browser-races.report.md"
     },
     {
-      "path": "tmp/controller/basic-matrix/cell1.sh",
+      "driver": {
+        "name": "basic-matrix/cell1",
+        "sha256": "611a01b703b5e7a35d474d08b611f22f45756983dcc50b618cfc2f238954539c"
+      },
       "test": "cell1-proxy-list",
       "cell": "cell1-proxy-list",
       "issues": [
@@ -56,7 +59,10 @@
       "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
     },
     {
-      "path": "tmp/controller/basic-matrix/cell1.sh",
+      "driver": {
+        "name": "basic-matrix/cell1",
+        "sha256": "611a01b703b5e7a35d474d08b611f22f45756983dcc50b618cfc2f238954539c"
+      },
       "test": "cell1-proxy-sign",
       "cell": "cell1-proxy-sign",
       "issues": [
@@ -91,7 +97,10 @@
       "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
     },
     {
-      "path": "tmp/controller/basic-matrix/cell2.sh",
+      "driver": {
+        "name": "basic-matrix/cell2",
+        "sha256": "abd3fb5238442ffbf52fb7354b51facc733c66ffa7dd3dec5230af90a7cde04c"
+      },
       "test": "cell2",
       "cell": "cell2",
       "issues": [
@@ -128,7 +137,10 @@
       "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
     },
     {
-      "path": "tmp/controller/basic-matrix/cell5.py",
+      "driver": {
+        "name": "basic-matrix/cell5",
+        "sha256": "fba49f3252f7e43732afa99ec2048fa37175795fde6a1660b4434b2b642fa614"
+      },
       "test": "cell5-firefox",
       "cell": "cell5-firefox",
       "issues": [
@@ -161,7 +173,10 @@
       "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
     },
     {
-      "path": "tmp/controller/basic-matrix/cell6.sh",
+      "driver": {
+        "name": "basic-matrix/cell6",
+        "sha256": "a4deb5d9583a20124a3336cfb2fb12aa7b7144cd54091156968500c1fdd7995a"
+      },
       "test": "cell6-softcall",
       "cell": "cell6-softcall",
       "issues": [
@@ -188,7 +203,10 @@
       "evidence": "/home/user/src/m/p11scope-ws/tmp/muse-jobs/spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
     },
     {
-      "path": "tmp/controller/basic-matrix/cell6.sh",
+      "driver": {
+        "name": "basic-matrix/cell6",
+        "sha256": "a4deb5d9583a20124a3336cfb2fb12aa7b7144cd54091156968500c1fdd7995a"
+      },
       "test": "cell6-browsers",
       "cell": "cell6-browsers",
       "issues": [

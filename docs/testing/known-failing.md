@@ -11,11 +11,19 @@ jobs that produce them.
 
 ## Row schema
 
-Required fields: `path`, `test`, `cell`, `issues`, `target`, `runner`,
-`signature`, `lane`, `mode`, `reason`, `last_green_sha`. Optional fields:
-`hosts`, `since`, `evidence`, `invocation`.
+Required fields: `test`, `cell`, `issues`, `target`, `runner`,
+`signature`, `lane`, `mode`, `reason`, `last_green_sha`, plus exactly
+one identity key: `path` for repo rows, `driver` for `host-matrix`
+rows (never both, never neither). Optional fields: `hosts`, `since`,
+`evidence`, `invocation`.
 
 - `path`: clean repository-relative POSIX path of the test file or cell script.
+- `driver`: external driver identity, `{"name", "sha256"}`. Only
+  `host-matrix` rows carry it: the workspace-private basic-matrix
+  driver name (e.g. `basic-matrix/cell1`) plus the sha256 of its
+  bytes as pinned in the committed rehearsal fixture
+  (`tests/fixtures/known-failing/gate12-rehearsal.json`, `drivers`).
+  It is never resolved against this repo.
 - `test`: exact test id: Rust `module::path::name`, Python
   `Class.test_name`, or a cell name.
 - `cell`: stable typed cell token. For `cell:` and `host-matrix`
@@ -33,9 +41,10 @@ Required fields: `path`, `test`, `cell`, `issues`, `target`, `runner`,
   `P11SCOPE_KNOWN_FAILING_RUNNER`; rows naming it are judged only
   there. The `host-matrix` runner records basic-matrix host-gate
   failures as plain data: the cell id must be in the pinned rehearsal
-  cell list with its pinned workspace driver path (the drivers live
-  outside this repo; existence is not checked). Signatures pin the
-  verdict token and distinguishing detail tokens observed on both
+  cell list, the row carries no `path`, and `driver` must name the
+  pinned external driver with the sha256 pinned in the rehearsal
+  fixture. Signatures pin the verdict token and distinguishing detail
+  tokens observed on both
   rehearsal builds; judgment is exact type-sensitive equality, so any
   differing candidate result is not covered.
 - `signature`: nonempty nested record of typed values only (snake-case
@@ -65,9 +74,10 @@ Required fields: `path`, `test`, `cell`, `issues`, `target`, `runner`,
   any host). A `cell:` row's `path` equals its runner script, except
   `.rs` rows whose typed path comes from `tests/ignored-tests.json`.
   A `host-matrix` row names its pinned rehearsal cell id in both
-  `test` and `cell` and its pinned workspace driver in `path`; the
-  static check refuses cells and drivers outside the pinned list
-  (copied from the gate 1+2 rehearsal report). The static check proves
+  `test` and `cell` and its pinned external driver (name plus
+  fixture sha256) in `driver`. The static check refuses cells,
+  drivers and digests outside the pinned list (copied from the gate
+  1+2 rehearsal report and fixture). The static check proves
   a typed stream exists for the runner and host; cell selection itself
   is enforced at judgment, where a row whose cell the stream never
   selects fails as a listed row with no terminal result.
@@ -78,10 +88,10 @@ does not count today, so the first such row would turn that job red.
 
 ## Static rules
 
-1. Every row names a test that exists at `path` (executable discovery:
-   unittest ids, `--list-cells`, or cargo libtest `--list`), except
-   `host-matrix` rows, whose workspace drivers live outside this repo
-   and whose cells are validated against the pinned rehearsal list.
+1. Every repo row names a test that exists at `path` (executable discovery:
+   unittest ids, `--list-cells`, or cargo libtest `--list`).
+   `host-matrix` rows carry no `path`: their cells, drivers and
+   digests are validated against the pinned rehearsal list and fixture.
 2. Every row issue is a named known issue with `test: true` in the
    typed registry, and every `test: true` issue has at least one row.
    Exact equality both ways. Until the 0.7.2 section lands, only an
@@ -171,14 +181,18 @@ rehearsal builds (tip and official v0.7.1, same session).
 Shipped host-matrix rows (evidence names both builds; each pin verified
 unanimous across all repetitions on V and C):
 
-| Cell | Driver | Issues | Pinned shape (both builds) |
+| Cell | Driver (name, sha256 prefix) | Issues | Pinned shape (both builds) |
 |---|---|---|---|
-| `cell1-proxy-list` | `tmp/controller/basic-matrix/cell1.sh` | KI-01, KI-28 | `MISSING-OBSERVED`, spy 110/cover 109, obs 0/0, no phantom |
-| `cell1-proxy-sign` | `tmp/controller/basic-matrix/cell1.sh` | KI-01, KI-28 | `MISSING-OBSERVED`, spy 19/cover 18, obs 0/0, no phantom |
-| `cell2` | `tmp/controller/basic-matrix/cell2.sh` | KI-02, KI-03 | `MISMATCH`, spy 4, backend 5, spy-layer 0, isel 2, inflight 1 (joint KI-02+KI-03 shape; pins do not separate them) |
-| `cell5-firefox` | `tmp/controller/basic-matrix/cell5.py` | KI-04 | `MISMATCH`, bundled 6/8/6 (total 20), no off-softokn (seeding sys 5 is C-only, not pinned) |
-| `cell6-softcall` | `tmp/controller/basic-matrix/cell6.sh` | KI-06 | `B6-MILD`, STOP 91, undercount, shortfall ≤ 6, complete coverage (live on V, departed on C — path not pinned) |
-| `cell6-browsers` | `tmp/controller/basic-matrix/cell6.sh` | KI-08 | `B8`, chromium 0 rows/strings, firefox evidence present, bare flows green (live on V, folded on C — path not pinned) |
+| `cell1-proxy-list` | `basic-matrix/cell1`, `611a01b7…` | KI-01, KI-28 | `MISSING-OBSERVED`, spy 110/cover 109, obs 0/0, no phantom |
+| `cell1-proxy-sign` | `basic-matrix/cell1`, `611a01b7…` | KI-01, KI-28 | `MISSING-OBSERVED`, spy 19/cover 18, obs 0/0, no phantom |
+| `cell2` | `basic-matrix/cell2`, `abd3fb52…` | KI-02, KI-03 | `MISMATCH`, spy 4, backend 5, spy-layer 0, isel 2, inflight 1 (joint KI-02+KI-03 shape; pins do not separate them) |
+| `cell5-firefox` | `basic-matrix/cell5`, `fba49f32…` | KI-04 | `MISMATCH`, bundled 6/8/6 (total 20), no off-softokn (seeding sys 5 is C-only, not pinned) |
+| `cell6-softcall` | `basic-matrix/cell6`, `a4deb5d9…` | KI-06 | `B6-MILD`, STOP 91, undercount, shortfall ≤ 6, complete coverage (live on V, departed on C — path not pinned) |
+| `cell6-browsers` | `basic-matrix/cell6`, `a4deb5d9…` | KI-08 | `B8`, chromium 0 rows/strings, firefox evidence present, bare flows green (live on V, folded on C — path not pinned) |
+
+Full driver digests live in the rehearsal fixture (`drivers`) and the
+checker (`HOST_MATRIX_DRIVERS`); the contract suite pins all three copies
+against each other.
 
 `cell6-shortlived` (26/28 on all 12 runs, both builds) has no row: the
 rehearsal classes it as the documented expected first-miss shape for

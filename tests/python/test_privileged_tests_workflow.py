@@ -235,6 +235,27 @@ def stage_mirror_bytes(root, relative, source_base=ROOT):
     return target
 
 
+def ledger_row_kind(row):
+    """The mirror identity kind of a known-failing ledger row.
+
+    `external` rows (runner `host-matrix`) carry an external driver
+    identity and no repo path; `repo` rows carry a repo path and no
+    driver. Anything else is a typed mirror failure, never a skip:
+    silently skipping an unknown kind would mask fixture drift.
+    """
+    has_path = "path" in row
+    has_driver = "driver" in row
+    if row.get("runner") == "host-matrix":
+        if has_path or not has_driver:
+            raise AssertionError(
+                f"mirror refuses malformed host-matrix row: {row.get('test')!r}")
+        return "external"
+    if has_driver or not has_path:
+        raise AssertionError(
+            f"mirror refuses row with unknown identity kind: {row.get('test')!r}")
+    return "repo"
+
+
 def privileged_runner_mirror(temp, runner_source, omit=(), ledger_rows=None, extra_files=None):
     """A faithful miniature checkout for the real pipeline.
 
@@ -275,9 +296,11 @@ def privileged_runner_mirror(temp, runner_source, omit=(), ledger_rows=None, ext
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(document.read_bytes())
-    # Every known-failing row's target path must exist in the mirror or
+    # Every repo row's target path must exist in the mirror or
     # the ledger judgment refuses the checkout for missing paths. Rows
     # change over time; stage exactly what the staged list names.
+    # External (host-matrix) rows name no repo path — their drivers
+    # live outside the checkout — so there is nothing to mirror.
     listed = json.loads((ROOT / "tests/known-failing.json").read_text(encoding="utf-8"))
     if ledger_rows is not None and staged_list:
         (root / "tests/known-failing.json").write_text(
@@ -285,6 +308,8 @@ def privileged_runner_mirror(temp, runner_source, omit=(), ledger_rows=None, ext
             encoding="utf-8")
         listed = {"rows": ledger_rows}
     for row in listed.get("rows", []):
+        if ledger_row_kind(row) == "external":
+            continue
         if row["path"] in omit:
             continue
         target = stage_mirror_bytes(root, row["path"])
@@ -3665,11 +3690,12 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
     def test_pipeline_refuses_a_missing_row_target_path(self):
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
         listed = json.loads((ROOT / "tests/known-failing.json").read_text(encoding="utf-8"))
-        self.assertTrue(listed["rows"], "the negative twin needs a real row path to drop")
+        path_rows = [row["path"] for row in listed["rows"] if "path" in row]
+        self.assertTrue(path_rows, "the negative twin needs a real row path to drop")
         with tempfile.TemporaryDirectory() as temporary:
             outcome = run_privileged_runner_with_fake_binary(
                 Path(temporary), self.source, selector, "pass",
-                omit=(listed["rows"][0]["path"],))
+                omit=(path_rows[0],))
             self.assertNotEqual(outcome["run"].returncode, 0)
             self.assertIn("path does not exist", outcome["run"].stderr)
     def test_pipeline_refuses_a_missing_typed_registry(self):

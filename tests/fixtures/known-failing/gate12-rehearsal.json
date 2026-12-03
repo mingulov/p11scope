@@ -359,6 +359,34 @@
       }
     }
   },
+  "drivers": {
+    "basic-matrix/cell1": {
+      "cells": [
+        "cell1-proxy-list",
+        "cell1-proxy-sign"
+      ],
+      "sha256": "611a01b703b5e7a35d474d08b611f22f45756983dcc50b618cfc2f238954539c"
+    },
+    "basic-matrix/cell2": {
+      "cells": [
+        "cell2"
+      ],
+      "sha256": "abd3fb5238442ffbf52fb7354b51facc733c66ffa7dd3dec5230af90a7cde04c"
+    },
+    "basic-matrix/cell5": {
+      "cells": [
+        "cell5-firefox"
+      ],
+      "sha256": "fba49f3252f7e43732afa99ec2048fa37175795fde6a1660b4434b2b642fa614"
+    },
+    "basic-matrix/cell6": {
+      "cells": [
+        "cell6-browsers",
+        "cell6-softcall"
+      ],
+      "sha256": "a4deb5d9583a20124a3336cfb2fb12aa7b7144cd54091156968500c1fdd7995a"
+    }
+  },
   "rehearsal": {
     "report": "spark-v072-hosts-gate12-r7.report.md",
     "report_sha256": "70ed46a2107873b596278c5d00e22945ebc70ae930697b32d4caf9af121e1770",

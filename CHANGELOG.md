@@ -522,7 +522,7 @@ versioned separately and are opaque, exact dispatch keys.
   permanent gap beside exact counts. Retries stay within the existing
   pass limits and apply only where the attach would hook; cases that
   cannot be retried still report a gap. Startup races no longer leave
-  a stale PARTIAL skip, except stride-overflow leftovers.
+  a stale PARTIAL skip, except when an overfull scan pass leaves one.
 - Pass markers and periodic totals in the event stream now carry the
   settled losses still awaiting disclosure (`pending_aggregates`),
   so a mid-run stream reads partial like the text coverage line
@@ -578,6 +578,7 @@ Known issues in 0.7.2 (details in [Known limitations in 0.7.2](docs/known-limita
 - [KI-40](docs/known-limitations.md#ki-40): the pin-omission check after a gap does work that grows with the capture and is not charged to the work budget.
 - [KI-41](docs/known-limitations.md#ki-41): on kernels without time namespaces, loader-arm slot reuse and native per-caller binding are refused.
 - [KI-42](docs/known-limitations.md#ki-42): a deferred loader re-arm that loses its generation files a permanent PARTIAL row.
+- [KI-43](docs/known-limitations.md#ki-43): a process whose first scan is refused for changed mappings is never rescanned.
 
 Other limits retained from earlier releases include:
 
@@ -1625,8 +1626,8 @@ SHA behind each check the release rounds re-measured):
   tracking stopped") while exact rows continue; read the rows and
   the `not attributed` counts.
 - `inventory --pid` misses a short-lived caller's use; its calls
-  fold to the module as unattributed use. Use `profile --pid` for
-  one-shot flows.
+  fold to the module as unattributed use. `profile --pid` binds
+  the same flow per caller.
 - `run` (and `profile --pid`) observe exactly the started command,
   never its descendants. Capture multi-process workloads with
   `inventory --system` (or `--cgroup`).

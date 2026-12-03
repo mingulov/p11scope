@@ -33,7 +33,7 @@ Readiness bounds are disclosed harness parameters, never a cold-start SLA.
 ## Known limitations in 0.7.2
 
 <!-- p11scope-known-issues-v1
-{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false}]}
+{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false},{"id":"KI-43","test":false}]}
 -->
 
 The following limits are current for v0.7.2. Each entry says what you
@@ -476,14 +476,21 @@ Since: new in v0.7.2. Planned fix: 0.7.3.
 
 On kernels built without time namespaces (`CONFIG_TIME_NS` off), every loader-arm slot reuse is refused and every first live native per-caller binding is refused as `clocks_incomparable`; v0.7.1 bound them. Every refusal is named in the report; nothing is lost silently.
 
-Since: new in v0.7.2; v0.7.1 bound these shapes. Planned fix: 0.7.3.
+Since: new in v0.7.2; v0.7.1 bound these shapes. Planned fix: 0.8.0.
 
 <a id="ki-42"></a>
 ### KI-42: A deferred loader re-arm that loses its generation files a permanent PARTIAL row
 
 When a deferred loader re-arm loses its process generation before the retry lands, the observer files the permanent `no unique attached loader context` PARTIAL row instead of retrying. The row is named; the run stays PARTIAL with exact counts for what was observed.
 
-Since: new in v0.7.2. Planned fix: 0.7.3.
+Since: new in v0.7.2. Planned fix: 0.8.0.
+
+<a id="ki-43"></a>
+### KI-43: A process whose first scan is refused for changed mappings is never rescanned
+
+Since v0.7.1, when the first scan of a newly seen process is refused because its mappings changed during acquisition and the process reuses a view slot previously marked, p11scope does not rescan it, so its PKCS#11 provider stays unattached and its calls are not counted for the rest of the run. The report shows a `mapping changed during acquisition` skip for that process.
+
+Since: v0.7.1 behaves the same. Planned fix: next release.
 
 
 ## Known limitations in 0.7.0
@@ -1094,14 +1101,14 @@ A short `inventory --system --key-operations` capture without
 `--manifest` can end before the scan seal seats (8 stable passes
 over one provider set) and shows no per-key rows, with a `key
 operations unavailable` gap naming the seal state and the remedies:
-a longer `--duration`, a narrower scope (`--pid` or `--module`), or
-`--manifest manifest.json`. Longer captures and narrowed scopes
-seal and show per-key rows with no flag since v0.7.0, and `--cgroup`
-captures attempt the seal since v0.7.0 (previously it never ran
-there). Broad inventory continues with mechanisms and API results
-either way. Workaround for short runs: build a manifest with the
-offline helper (`p11scope-discover --module <path> -o manifest.json`)
-and pass `--manifest manifest.json`. The gap names the seal state
+a longer `--duration`, `--module`, or `--manifest manifest.json`.
+Longer captures seal and show per-key rows with no flag since
+v0.7.0, and `--cgroup` captures attempt the seal since v0.7.0
+(previously it never ran there). Broad inventory continues with
+mechanisms and API results either way. Workaround for short runs:
+build a manifest with the offline helper (`p11scope-discover
+--module <path> -o manifest.json`) and pass `--manifest
+manifest.json`. The gap names the seal state
 when the run ends first.
 
 ### Key operations can still stop recording partway through a long system-wide capture
@@ -1690,7 +1697,7 @@ names the source SHA behind each check the release rounds re-measured.
 - `inventory --pid` leaves a one-shot caller's use unattributed: a
   caller that uses a provider and exits between two passes shows no
   edge entries while its calls fold to the module as unattributed
-  use. Use `profile --pid` for one-shot flows (full entry below).
+  use. `profile --pid` binds the same flow per caller (full entry below).
 
 Under a saturating multi-threaded flood (twelve threads spinning PKCS#11
 calls for 5 s, about 190,000 calls/s), the userspace drain can lose ring
@@ -3264,8 +3271,8 @@ The old bounds are measurements, not a product startup SLA.
 - Disclosure: the stderr stop line ends with `hook misses N, eras N,
   instances N`; the `semantic calls unrouted` gap counts `fault_era`
   calls; the Joint gap names `joint_seal_fault_changed_history_loss`.
-- Workaround: a quieter host, or fewer competing CPU-bound jobs during
-  the capture.
+- Workaround: none; the loss stays explicit with its
+  counted misses.
 - Planned: moving the mapping hooks off preemptible trampolines
   (v0.7.0 list).
 
@@ -3802,8 +3809,8 @@ The old bounds are measurements, not a product startup SLA.
   `observation.native_witnesses` (`rows`/`bound`/`unbound`), the edge's
   `use_before_admission` coverage, and the `used by an unidentified
   caller image` gap. No false join is made: the use stays module-level.
-- Workaround: `profile --pid` for one-shot flows; long-lived callers
-  (alive across at least two passes) for inventory edge counts.
+- Workaround: long-lived callers (alive across at least two passes)
+  for inventory edge counts; `profile --pid` binds the same flow.
 - Planned: bind PID-scope rows to the retained scope incarnation when the
   kernel pid filter proves the generation, or cache the ticket while the
   caller lives. Either needs a design that keeps pid-reuse safety

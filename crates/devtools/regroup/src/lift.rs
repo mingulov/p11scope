@@ -91,8 +91,8 @@ fn lift_forward(
     }
 
     // Candidate analysis over the whole tree.
-    let methods = collect_engine_methods(tree, spec)?;
-    let analysis = analyze(&selected, &methods);
+    let (methods, ufcs) = collect_engine_methods(tree, spec)?;
+    let analysis = analyze(&selected, &methods, &ufcs);
     for refused in &analysis.refused {
         report.push(Record::site(
             "method_not_liftable",
@@ -100,6 +100,15 @@ fn lift_forward(
             refused.line,
             1,
             format!("{}: {}", refused.name, refused.reason),
+        ));
+    }
+    for candidate in &analysis.candidates {
+        report.push(Record::site(
+            "method_candidate",
+            &candidate.file,
+            candidate.line,
+            1,
+            format!("{}: into impl {}", candidate.name, candidate.struct_name),
         ));
     }
     if analysis.candidates.is_empty() {
@@ -281,6 +290,10 @@ pub struct EngineMethod {
     pub text: Vec<String>,
     /// Receiver shape: `ref_self` (&self), `mut_self` (&mut self), other.
     pub receiver: Receiver,
+    /// True for inherited (private) visibility: only private methods
+    /// lift, because only engine-subtree callers can traverse the
+    /// private component field to the moved method.
+    pub private: bool,
     /// `self.<comp>` first segments used (post-level-1 paths).
     pub comp_uses: BTreeSet<String>,
     /// `self.<method>` calls.
@@ -304,14 +317,37 @@ pub enum Receiver {
     Other,
 }
 
-/// Collect every inherent `impl Engine` method in the tree. Trait impls
-/// are excluded (moving them would change trait resolution).
-fn collect_engine_methods(tree: &Path, spec: &Spec) -> Result<Vec<EngineMethod>, RegroupError> {
+/// Collect every inherent `impl Engine` method in the tree, plus
+/// every member named through an `Engine::` UFCS path. Trait impls
+/// are excluded (moving them would change trait resolution), as are
+/// files defining their own `Engine` (fixtures with a local struct;
+/// only the target file's struct counts).
+fn collect_engine_methods(
+    tree: &Path,
+    spec: &Spec,
+) -> Result<(Vec<EngineMethod>, BTreeSet<String>), RegroupError> {
     let mut out = Vec::new();
+    let mut ufcs = BTreeSet::new();
     for rel in rust_files(tree)? {
         let full = tree.join(&rel);
         let text = read_text(&full)?;
         let file = parse_rs(&full)?;
+        let mut ufcs_probe = UfcsProbe {
+            names: BTreeSet::new(),
+            struct_name: spec.target.name.clone(),
+        };
+        syn::visit::visit_file(&mut ufcs_probe, &file);
+        ufcs.extend(ufcs_probe.names);
+        if rel != spec.target.file
+            && file.items.iter().any(|item| match item {
+                syn::Item::Struct(item) => item.ident == spec.target.name.as_str(),
+                syn::Item::Enum(item) => item.ident == spec.target.name.as_str(),
+                syn::Item::Union(item) => item.ident == spec.target.name.as_str(),
+                _ => false,
+            })
+        {
+            continue;
+        }
         let lines: Vec<&str> = text.lines().collect();
         for item in &file.items {
             let syn::Item::Impl(block) = item else {
@@ -336,6 +372,7 @@ fn collect_engine_methods(tree: &Path, spec: &Spec) -> Result<Vec<EngineMethod>,
                 out.push(EngineMethod {
                     file: rel.clone(),
                     name: method.sig.ident.to_string(),
+                    private: matches!(method.vis, syn::Visibility::Inherited),
                     first_line: first,
                     last_line: end,
                     text: lines[first - 1..end.min(lines.len())]
@@ -353,7 +390,31 @@ fn collect_engine_methods(tree: &Path, spec: &Spec) -> Result<Vec<EngineMethod>,
         }
     }
     out.sort_by(|a, b| (&a.file, a.first_line).cmp(&(&b.file, b.first_line)));
-    Ok(out)
+    Ok((out, ufcs))
+}
+
+/// Member names appearing after an `Engine` path segment (`Engine::m`,
+/// `<Engine>::m`, qualified forms): UFCS call sites are not rewritten,
+/// so methods named here never lift.
+struct UfcsProbe {
+    names: BTreeSet<String>,
+    struct_name: String,
+}
+
+impl<'ast> syn::visit::Visit<'ast> for UfcsProbe {
+    fn visit_path(&mut self, node: &'ast syn::Path) {
+        let segments: Vec<String> = node
+            .segments
+            .iter()
+            .map(|segment| segment.ident.to_string())
+            .collect();
+        for window in segments.windows(2) {
+            if window[0] == self.struct_name {
+                self.names.insert(window[1].clone());
+            }
+        }
+        syn::visit::visit_path(self, node);
+    }
 }
 
 /// Probe of `self` uses inside one method body.
@@ -369,7 +430,9 @@ struct SelfProbe {
 impl SelfProbe {
     fn probe(method: &syn::ImplItemFn) -> Self {
         let receiver = match method.sig.receiver() {
-            Some(receiver) if receiver.colon_token.is_none() && receiver.reference.is_some() => {
+            Some(receiver)
+                if receiver.colon_token.is_none() && receiver.reference.is_some() =>
+            {
                 if receiver.mutability.is_some() {
                     Receiver::Mut
                 } else {
@@ -386,185 +449,89 @@ impl SelfProbe {
             macro_self: false,
             mentions_self_ty: false,
         };
-        probe.visit_block(&method.block);
+        syn::visit::visit_block(&mut probe, &method.block);
+        // The signature itself: `Self` in generics, arguments or
+        // return types changes meaning on move. The receiver is
+        // skipped: syn visits a synthesized `Self` type for it, and
+        // `&self` becoming `&Component` is the move itself.
+        syn::visit::visit_generics(&mut probe, &method.sig.generics);
+        for input in &method.sig.inputs {
+            if matches!(input, syn::FnArg::Receiver(_)) {
+                continue;
+            }
+            syn::visit::visit_fn_arg(&mut probe, input);
+        }
+        syn::visit::visit_return_type(&mut probe, &method.sig.output);
         probe
     }
 }
 
-impl SelfProbe {
-    fn visit_block(&mut self, block: &syn::Block) {
-        for stmt in &block.stmts {
-            self.visit_stmt(stmt);
-        }
-    }
-
-    fn visit_stmt(&mut self, stmt: &syn::Stmt) {
-        match stmt {
-            syn::Stmt::Local(local) => {
-                if let Some(init) = &local.init {
-                    self.visit_expr(&init.expr);
-                }
+/// Complete traversal via `syn::visit::Visit`: no expression variant
+/// can be missed (ranges, unsafe and async blocks, break values and
+/// the rest are all visited). Macros stay opaque and are scanned
+/// textually instead.
+impl<'ast> syn::visit::Visit<'ast> for SelfProbe {
+    fn visit_expr_field(&mut self, node: &'ast syn::ExprField) {
+        if is_self(&node.base) {
+            // Direct `self.<member>`: the member is the segment.
+            if let syn::Member::Named(ident) = &node.member {
+                self.comp_uses.insert(ident.to_string());
+            } else {
+                self.self_other = true;
             }
-            syn::Stmt::Expr(expr, _) => self.visit_expr(expr),
-            syn::Stmt::Macro(mac) => self.visit_macro_tokens(&mac.mac),
-            syn::Stmt::Item(_) => {}
+        } else if let Some(first) = self_root_first(&node.base) {
+            self.comp_uses.insert(first);
+        } else {
+            syn::visit::visit_expr_field(self, node);
         }
     }
 
-    fn visit_macro_tokens(&mut self, mac: &syn::Macro) {
-        if mac.tokens.to_string().contains("self") {
+    fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+        if is_self(&node.receiver) {
+            self.self_calls.insert(node.method.to_string());
+            for arg in &node.args {
+                syn::visit::visit_expr(self, arg);
+            }
+            if let Some(turbofish) = &node.turbofish {
+                syn::visit::visit_angle_bracketed_generic_arguments(self, turbofish);
+            }
+        } else if let Some(first) = self_root_first(&node.receiver) {
+            // A call through the component. Pre-lift trees have no
+            // component methods, so this shape cannot occur there;
+            // fail closed.
+            self.comp_uses.insert(first);
+            self.self_other = true;
+            syn::visit::visit_expr_method_call(self, node);
+        } else {
+            syn::visit::visit_expr_method_call(self, node);
+        }
+    }
+
+    fn visit_expr_path(&mut self, node: &'ast syn::ExprPath) {
+        if node.qself.is_none() && node.path.is_ident("self") {
+            self.self_other = true;
+            return;
+        }
+        syn::visit::visit_expr_path(self, node);
+    }
+
+    fn visit_path(&mut self, node: &'ast syn::Path) {
+        if node.segments.first().is_some_and(|segment| segment.ident == "Self") {
+            self.mentions_self_ty = true;
+            return;
+        }
+        syn::visit::visit_path(self, node);
+    }
+
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        // Word scan, so `itself` in a string does not count.
+        if node
+            .tokens
+            .to_string()
+            .split(|char: char| !char.is_alphanumeric() && char != '_')
+            .any(|word| word == "self")
+        {
             self.macro_self = true;
-        }
-    }
-
-    fn visit_expr(&mut self, expr: &syn::Expr) {
-        match expr {
-            syn::Expr::Field(field) => {
-                if is_self(&field.base) {
-                    // Direct `self.<member>`: the member is the segment.
-                    if let syn::Member::Named(ident) = &field.member {
-                        self.comp_uses.insert(ident.to_string());
-                    } else {
-                        self.self_other = true;
-                    }
-                } else if let Some(first) = self_root_first(&field.base) {
-                    self.comp_uses.insert(first);
-                } else {
-                    self.visit_expr(&field.base);
-                }
-            }
-            syn::Expr::MethodCall(call) => {
-                if is_self(&call.receiver) {
-                    self.self_calls.insert(call.method.to_string());
-                    for arg in &call.args {
-                        self.visit_expr(arg);
-                    }
-                } else if let Some(first) = self_root_first(&call.receiver) {
-                    // `self.comp.method()`: a call through the component.
-                    // Pre-lift trees have no component methods, so this
-                    // shape cannot occur; fail closed.
-                    self.comp_uses.insert(first);
-                    self.self_other = true;
-                    for arg in &call.args {
-                        self.visit_expr(arg);
-                    }
-                } else {
-                    self.visit_expr(&call.receiver);
-                    for arg in &call.args {
-                        self.visit_expr(arg);
-                    }
-                }
-            }
-            syn::Expr::Path(path) => {
-                if path.path.is_ident("self") {
-                    self.self_other = true;
-                } else if path.path.is_ident("Self") {
-                    self.mentions_self_ty = true;
-                }
-            }
-            syn::Expr::Macro(mac) => self.visit_macro_tokens(&mac.mac),
-            syn::Expr::Struct(strukt) => {
-                if strukt.path.is_ident("Self") {
-                    self.mentions_self_ty = true;
-                }
-                for field in &strukt.fields {
-                    self.visit_expr(&field.expr);
-                }
-            }
-            syn::Expr::Call(call) => {
-                self.visit_expr(&call.func);
-                for arg in &call.args {
-                    self.visit_expr(arg);
-                }
-            }
-            syn::Expr::Reference(reference) => self.visit_expr(&reference.expr),
-            syn::Expr::Unary(unary) => self.visit_expr(&unary.expr),
-            syn::Expr::Binary(binary) => {
-                self.visit_expr(&binary.left);
-                self.visit_expr(&binary.right);
-            }
-            syn::Expr::Paren(paren) => self.visit_expr(&paren.expr),
-            syn::Expr::Tuple(tuple) => {
-                for elem in &tuple.elems {
-                    self.visit_expr(elem);
-                }
-            }
-            syn::Expr::Array(array) => {
-                for elem in &array.elems {
-                    self.visit_expr(elem);
-                }
-            }
-            syn::Expr::Index(index) => {
-                self.visit_expr(&index.expr);
-                self.visit_expr(&index.index);
-            }
-            syn::Expr::Block(block) => self.visit_block(&block.block),
-            syn::Expr::If(expr) => {
-                self.visit_expr(&expr.cond);
-                self.visit_block(&expr.then_branch);
-                if let Some((_, otherwise)) = &expr.else_branch {
-                    self.visit_expr(otherwise);
-                }
-            }
-            syn::Expr::Match(expr) => {
-                self.visit_expr(&expr.expr);
-                for arm in &expr.arms {
-                    if let Some((_, guard)) = &arm.guard {
-                        self.visit_expr(guard);
-                    }
-                    self.visit_expr(&arm.body);
-                    // Patterns over `self` are not modelled; a pattern
-                    // mentioning `self` disqualifies textually below.
-                    if quote::ToTokens::to_token_stream(&arm.pat)
-                        .to_string()
-                        .contains("self")
-                    {
-                        self.self_other = true;
-                    }
-                }
-            }
-            syn::Expr::Loop(expr) => self.visit_block(&expr.body),
-            syn::Expr::While(expr) => {
-                self.visit_expr(&expr.cond);
-                self.visit_block(&expr.body);
-            }
-            syn::Expr::ForLoop(expr) => {
-                self.visit_expr(&expr.expr);
-                self.visit_block(&expr.body);
-            }
-            syn::Expr::Closure(closure) => {
-                self.visit_expr(&closure.body);
-            }
-            syn::Expr::Return(ret) => {
-                if let Some(value) = &ret.expr {
-                    self.visit_expr(value);
-                }
-            }
-            syn::Expr::Break(_) | syn::Expr::Continue(_) | syn::Expr::Lit(_) => {}
-            syn::Expr::Assign(assign) => {
-                self.visit_expr(&assign.left);
-                self.visit_expr(&assign.right);
-            }
-            syn::Expr::Await(awaited) => self.visit_expr(&awaited.base),
-            syn::Expr::Try(try_) => self.visit_expr(&try_.expr),
-            syn::Expr::Cast(cast) => {
-                self.visit_expr(&cast.expr);
-                if let syn::Type::Path(ty) = cast.ty.as_ref()
-                    && ty.path.is_ident("Self")
-                {
-                    self.mentions_self_ty = true;
-                }
-            }
-            _ => {
-                // Anything not modelled that mentions `self` fails
-                // closed; anything else is irrelevant.
-                if quote::ToTokens::to_token_stream(expr)
-                    .to_string()
-                    .contains("self")
-                {
-                    self.self_other = true;
-                }
-            }
         }
     }
 }
@@ -633,10 +600,16 @@ pub struct Analysis {
     pub refused: Vec<Refused>,
 }
 
-/// Greatest fixpoint: a method qualifies for a component when it uses
-/// only that component's first segments (at least one), calls only
-/// qualified methods, and has no unmodelled `self` use.
-fn analyze(selected: &[&ComponentSpec], methods: &[EngineMethod]) -> Analysis {
+/// Greatest fixpoint: a private method qualifies for a component
+/// when it uses only that component's first segments (at least one),
+/// calls only qualified methods, has no unmodelled `self` use, and is
+/// never named through a UFCS path (`Engine::method` sites are not
+/// rewritten).
+fn analyze(
+    selected: &[&ComponentSpec],
+    methods: &[EngineMethod],
+    ufcs: &BTreeSet<String>,
+) -> Analysis {
     let mut outcome = Analysis::default();
     let comp_of: BTreeMap<&str, &ComponentSpec> = selected
         .iter()
@@ -646,17 +619,27 @@ fn analyze(selected: &[&ComponentSpec], methods: &[EngineMethod]) -> Analysis {
     let mut pure: BTreeMap<(PathBuf, String), (&EngineMethod, &str)> = BTreeMap::new();
     for method in methods {
         let reason = if method.receiver == Receiver::Other {
-            Some("receiver is not &self or &mut self")
+            Some("receiver is not &self or &mut self".to_string())
+        } else if !method.private {
+            Some(
+                "visible outside its module (external callers cannot traverse the private field)"
+                    .to_string(),
+            )
+        } else if ufcs.contains(&method.name) {
+            Some(
+                "called through an `Engine::` path somewhere (UFCS sites are not rewritten)"
+                    .to_string(),
+            )
         } else if method.mentions_self_ty {
-            Some("mentions Self")
+            Some("mentions Self".to_string())
         } else if method.macro_self {
-            Some("a macro mentions self")
+            Some("a macro mentions self".to_string())
         } else if method.self_other {
-            Some("unmodelled self use")
+            Some("unmodelled self use".to_string())
         } else if method.comp_uses.is_empty() {
-            Some("uses no component field")
+            Some("uses no component field".to_string())
         } else if method.comp_uses.len() > 1 {
-            Some("uses several components")
+            Some("uses several components".to_string())
         } else {
             None
         };
@@ -665,7 +648,7 @@ fn analyze(selected: &[&ComponentSpec], methods: &[EngineMethod]) -> Analysis {
                 file: method.file.clone(),
                 name: method.name.clone(),
                 line: method.first_line,
-                reason: reason.to_string(),
+                reason,
             }),
             None => {
                 let comp = method.comp_uses.iter().next().expect("one use");

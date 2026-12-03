@@ -1,0 +1,32 @@
+# recorded from base 85a4fb307 in-tree code by scripts/record-parity.sh
+# fields: DROP keep=<u64> start=<e,p,i,a> => end=<e,p,i,a> degraded=<0|1> | READ => eff=<e> prm=<p> inh=<i> proc=<pe>
+DROP keep=0 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=1 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=2 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=3 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=255 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=65535 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=1 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=2 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=4 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=8 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=32 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=64 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=128 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=524288 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=2097152 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=274877906944 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=549755813888 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=1099511627776 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=31 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=1924145348608 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=2621440 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=18446744073709551615 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=1311768467463790320 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=9223372036854775809 start=0,0,0,0 => end=0,0,0,0 degraded=1
+DROP keep=4294967295 start=0,0,0,0 => end=0,0,0,0 degraded=1
+READ => eff=0 prm=0 inh=0 proc=0
+READ => eff=0 prm=0 inh=0 proc=0
+READ => eff=0 prm=0 inh=0 proc=0
+READ => eff=0 prm=0 inh=0 proc=0
+READ => eff=0 prm=0 inh=0 proc=0

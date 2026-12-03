@@ -12439,6 +12439,21 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 KI index",
     },
+    // CHANGELOG.md:571-571 [bullet]
+    KeyopsUnitRow {
+        id: "cl-index#u47",
+        class: "K",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Known limitations",
+        end: Some("### Qualification of this release"),
+        shape_is_table: false,
+        index: 37,
+        parts: &[
+            "- [KI-38](docs/known-limitations.md#ki-38): a cgroup capture reads PARTIAL when a process in the cgroup forks.",
+        ],
+        evidence: "0.7.2 KI index",
+    },
     // CHANGELOG.md:570-570 [bullet]
     KeyopsUnitRow {
         id: "cl-index#u45",
@@ -12448,7 +12463,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 37,
+        index: 38,
         parts: &[
             "- [KI-39](docs/known-limitations.md#ki-39): an `inventory --system` run can end PARTIAL when processes exit before discovery finishes.",
         ],
@@ -12463,7 +12478,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 38,
+        index: 39,
         parts: &[
             "- [KI-40](docs/known-limitations.md#ki-40): the pin-omission check after a gap does work that grows with the capture and is not charged to the work budget.",
         ],
@@ -12478,7 +12493,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 39,
+        index: 40,
         parts: &["Other limits retained from earlier releases include:"],
         evidence: "0.7.2 KI index",
     },
@@ -12491,7 +12506,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 40,
+        index: 41,
         parts: &["- `run` member stops can still surface one `EINTR`."],
         evidence: "0.7.2 KI index",
     },
@@ -12504,7 +12519,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 41,
+        index: 42,
         parts: &["- Unproven mid-scan exits still file skips while call counts stay exact."],
         evidence: "0.7.2 KI index",
     },
@@ -12517,7 +12532,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 42,
+        index: 43,
         parts: &[
             "- A mid-load plan rebuild can still lose first calls in its replace window; disclosing that window is planned for 0.8.0.",
         ],
@@ -12532,7 +12547,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 43,
+        index: 44,
         parts: &["- Stub-pool provider manifests still cover one getter-call order."],
         evidence: "0.7.2 KI index",
     },
@@ -12545,7 +12560,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 44,
+        index: 45,
         parts: &["- Silent stderr diagnostics in three cases remain planned for 0.9."],
         evidence: "0.7.2 KI index",
     },
@@ -12558,7 +12573,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 45,
+        index: 46,
         parts: &[
             "- Exact per-call rows above 6,250 key operations/s need the independent event reader, now planned for 0.9 (was 0.8.0).",
         ],
@@ -12573,7 +12588,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 46,
+        index: 47,
         parts: &[
             "- The live `--key-sizes` sentinel canary covers LP64 only; see the assurance limit in the [known limitations](docs/known-limitations.md#key-sizes-canary-lp64-only).",
         ],
@@ -13630,7 +13645,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
     },
     // docs/releases/v0.7.2.md:78-78 [bullet]
     KeyopsUnitRow {
-        id: "notes-index#u36",
+        id: "notes-index#u38",
         class: "K",
         file: "docs/releases/v0.7.2.md",
         after: None,
@@ -13638,6 +13653,21 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("Upgrade notes:"),
         shape_is_table: false,
         index: 36,
+        parts: &[
+            "- [KI-38](../known-limitations.md#ki-38): a cgroup capture reads PARTIAL when a process in the cgroup forks.",
+        ],
+        evidence: "release-notes KI index",
+    },
+    // docs/releases/v0.7.2.md:78-78 [bullet]
+    KeyopsUnitRow {
+        id: "notes-index#u36",
+        class: "K",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        end: Some("Upgrade notes:"),
+        shape_is_table: false,
+        index: 37,
         parts: &[
             "- [KI-39](../known-limitations.md#ki-39): an `inventory --system` run can end PARTIAL when processes exit before discovery finishes.",
         ],
@@ -13652,7 +13682,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
         end: Some("Upgrade notes:"),
         shape_is_table: false,
-        index: 37,
+        index: 38,
         parts: &[
             "- [KI-40](../known-limitations.md#ki-40): the pin-omission check after a gap does work that grows with the capture and is not charged to the work budget.",
         ],
@@ -14008,7 +14038,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "<!-- p11scope-known-issues-v1 {\"schema\":\"p11scope/known-issues/v1\",\"issues\":[{\"id\":\"KI-01\",\"test\":true},{\"id\":\"KI-02\",\"test\":true},{\"id\":\"KI-03\",\"test\":true},{\"id\":\"KI-04\",\"test\":true},{\"id\":\"KI-05\",\"test\":false},{\"id\":\"KI-06\",\"test\":true},{\"id\":\"KI-07\",\"test\":false},{\"id\":\"KI-08\",\"test\":true},{\"id\":\"KI-09\",\"test\":false},{\"id\":\"KI-11\",\"test\":false},{\"id\":\"KI-12\",\"test\":false},{\"id\":\"KI-13\",\"test\":false},{\"id\":\"KI-14\",\"test\":false},{\"id\":\"KI-15\",\"test\":false},{\"id\":\"KI-16\",\"test\":false},{\"id\":\"KI-17\",\"test\":false},{\"id\":\"KI-18\",\"test\":false},{\"id\":\"KI-19\",\"test\":false},{\"id\":\"KI-20\",\"test\":false},{\"id\":\"KI-21\",\"test\":false},{\"id\":\"KI-22\",\"test\":false},{\"id\":\"KI-23\",\"test\":false},{\"id\":\"KI-24\",\"test\":false},{\"id\":\"KI-25\",\"test\":true},{\"id\":\"KI-26\",\"test\":false},{\"id\":\"KI-27\",\"test\":false},{\"id\":\"KI-28\",\"test\":true},{\"id\":\"KI-30\",\"test\":false},{\"id\":\"KI-31\",\"test\":false},{\"id\":\"KI-32\",\"test\":false},{\"id\":\"KI-33\",\"test\":false},{\"id\":\"KI-34\",\"test\":false},{\"id\":\"KI-35\",\"test\":false},{\"id\":\"KI-36\",\"test\":false},{\"id\":\"KI-37\",\"test\":false},{\"id\":\"KI-39\",\"test\":false},{\"id\":\"KI-40\",\"test\":false}]} -->",
+            "<!-- p11scope-known-issues-v1 {\"schema\":\"p11scope/known-issues/v1\",\"issues\":[{\"id\":\"KI-01\",\"test\":true},{\"id\":\"KI-02\",\"test\":true},{\"id\":\"KI-03\",\"test\":true},{\"id\":\"KI-04\",\"test\":true},{\"id\":\"KI-05\",\"test\":false},{\"id\":\"KI-06\",\"test\":true},{\"id\":\"KI-07\",\"test\":false},{\"id\":\"KI-08\",\"test\":true},{\"id\":\"KI-09\",\"test\":false},{\"id\":\"KI-11\",\"test\":false},{\"id\":\"KI-12\",\"test\":false},{\"id\":\"KI-13\",\"test\":false},{\"id\":\"KI-14\",\"test\":false},{\"id\":\"KI-15\",\"test\":false},{\"id\":\"KI-16\",\"test\":false},{\"id\":\"KI-17\",\"test\":false},{\"id\":\"KI-18\",\"test\":false},{\"id\":\"KI-19\",\"test\":false},{\"id\":\"KI-20\",\"test\":false},{\"id\":\"KI-21\",\"test\":false},{\"id\":\"KI-22\",\"test\":false},{\"id\":\"KI-23\",\"test\":false},{\"id\":\"KI-24\",\"test\":false},{\"id\":\"KI-25\",\"test\":true},{\"id\":\"KI-26\",\"test\":false},{\"id\":\"KI-27\",\"test\":false},{\"id\":\"KI-28\",\"test\":true},{\"id\":\"KI-30\",\"test\":false},{\"id\":\"KI-31\",\"test\":false},{\"id\":\"KI-32\",\"test\":false},{\"id\":\"KI-33\",\"test\":false},{\"id\":\"KI-34\",\"test\":false},{\"id\":\"KI-35\",\"test\":false},{\"id\":\"KI-36\",\"test\":false},{\"id\":\"KI-37\",\"test\":false},{\"id\":\"KI-38\",\"test\":false},{\"id\":\"KI-39\",\"test\":false},{\"id\":\"KI-40\",\"test\":false}]} -->",
         ],
         evidence: "KI registry block",
     },
@@ -14280,7 +14310,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-37\"></a>",
-        end: Some("<a id=\"ki-39\"></a>"),
+        end: Some("<a id=\"ki-38\"></a>"),
         shape_is_table: false,
         index: 0,
         parts: &["<a id=\"ki-37\"></a>"],
@@ -14293,7 +14323,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-37\"></a>",
-        end: Some("<a id=\"ki-39\"></a>"),
+        end: Some("<a id=\"ki-38\"></a>"),
         shape_is_table: false,
         index: 1,
         parts: &[
@@ -14308,7 +14338,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-37\"></a>",
-        end: Some("<a id=\"ki-39\"></a>"),
+        end: Some("<a id=\"ki-38\"></a>"),
         shape_is_table: false,
         index: 2,
         parts: &[
@@ -14323,11 +14353,67 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-37\"></a>",
-        end: Some("<a id=\"ki-39\"></a>"),
+        end: Some("<a id=\"ki-38\"></a>"),
         shape_is_table: false,
         index: 3,
         parts: &["Since: new with the departed-caller fold in v0.7.2. Planned fix: 0.8.0."],
         evidence: "KI-37 diff fan-out",
+    },
+    // docs/known-limitations.md:445-445 [anchor]
+    KeyopsUnitRow {
+        id: "kl-ki38#u00",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-38\"></a>",
+        end: Some("<a id=\"ki-39\"></a>"),
+        shape_is_table: false,
+        index: 0,
+        parts: &["<a id=\"ki-38\"></a>"],
+        evidence: "KI-38 cgroup fork PARTIAL",
+    },
+    // docs/known-limitations.md:446-446 [head]
+    KeyopsUnitRow {
+        id: "kl-ki38#u01",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-38\"></a>",
+        end: Some("<a id=\"ki-39\"></a>"),
+        shape_is_table: false,
+        index: 1,
+        parts: &[
+            "### KI-38: A cgroup capture reads PARTIAL when a process in the cgroup forks",
+        ],
+        evidence: "KI-38 cgroup fork PARTIAL",
+    },
+    // docs/known-limitations.md:448-455 [para]
+    KeyopsUnitRow {
+        id: "kl-ki38#u02",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-38\"></a>",
+        end: Some("<a id=\"ki-39\"></a>"),
+        shape_is_table: false,
+        index: 2,
+        parts: &[
+            "When a process in a watched cgroup forks after the capture started, the report reads PARTIAL with `pid_descendant_gaps` counting one gap per new process (`pid_descendant_gaps_admitted` shows how many of them were then followed). Calls the new process makes through providers that were already attached are still counted, and the totals stay exact. The gap says only that the observer cannot prove the new process used no other provider before it was first examined. This applies to `profile` and to `profile --mode metrics`; metrics reports show the gap since 0.7.2.",
+        ],
+        evidence: "KI-38 cgroup fork PARTIAL",
+    },
+    // docs/known-limitations.md:457-457 [para]
+    KeyopsUnitRow {
+        id: "kl-ki38#u03",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-38\"></a>",
+        end: Some("<a id=\"ki-39\"></a>"),
+        shape_is_table: false,
+        index: 3,
+        parts: &["Since: profile behaves the same in v0.7.1; metrics did not show the gap there. Planned fix: 0.7.3."],
+        evidence: "KI-38 cgroup fork PARTIAL",
     },
     // docs/known-limitations.md:445-445 [anchor]
     KeyopsUnitRow {

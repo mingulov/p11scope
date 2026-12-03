@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+[package]
+name = "p11scope-regroup"
+version = "0.7.3"
+authors = ["Denis Mingulov <denis@mingulov.com>"]
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/mingulov/p11scope"
+description = "Development-only field regroup tool for the v0.7.3 modularization (move struct fields into components, rewrite paths, verify regroup-only)"
+publish = false
+
+# Detached workspace: this tool crate lands on its own branch and must
+# not touch the root Cargo.toml / Cargo.lock (new files only).
+# The integrator joins it to the main workspace at integration time.
+[workspace]
+
+[[bin]]
+name = "regroup"
+path = "src/main.rs"
+
+[dependencies]
+syn = { version = "2", features = ["full", "visit"] }
+quote = "1"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"

@@ -180,14 +180,18 @@ def function_owner_matches(function, sha256, dev, ino):
     return None
 
 
-def judge_run_observed(observed, module_path, oracle=None, capture=None):
+def judge_run_observed(observed, module_path, oracle=None, capture=None,
+                       oracle_required=False):
     """(pass, detail, recall-or-None) for the run-leg observed row.
 
-    The manifest leg must observe the provider (calls > 0) AND, when
-    an rv-trace oracle logged calls, reproduce it exactly: recall
-    1.0 in both directions (no undercount below the oracle, no
-    captured cell above its row alias total). Legs without an oracle
-    (tool probes) or with an empty oracle keep the calls gate only.
+    The manifest leg must observe the provider (calls > 0). Whenever
+    the cell ran a suite (oracle_required), the rv-trace oracle must
+    be populated and the leg must reproduce it exactly: recall 1.0
+    in both directions (no undercount below the oracle, no captured
+    cell above its row alias total). An empty or absent oracle on a
+    suite leg is a qualified vacuous-oracle failure, never a pass: a
+    silent oracle must not green the exact-recall row. The calls-only
+    path exists solely for oracle-less tool probes (suite "no").
     """
     sha256, dev, ino = file_identity(module_path)
     calls = 0
@@ -220,9 +224,16 @@ def judge_run_observed(observed, module_path, oracle=None, capture=None):
     detail = (f"{calls} calls on {rows} rows via {join_text} join "
               f"({total_rows} rows total, {null_rows} null-module)")
     recall = None
+    if calls <= 0:
+        return False, f"not observed: {detail}", recall
     undercount = False
     over = []
-    if oracle is not None and capture is not None:
+    vacuous_oracle = False
+    if oracle_required and (not oracle or capture is None):
+        vacuous_oracle = True
+        detail += ("; suite oracle empty or missing: vacuous oracle "
+                   "(exact recall unverifiable)")
+    elif oracle is not None and capture is not None:
         mismatches, call_recall, pair_recall, total = _BASE.subset_check(
             oracle, capture, target_totals)
         if mismatches is None:
@@ -237,8 +248,8 @@ def judge_run_observed(observed, module_path, oracle=None, capture=None):
             for (fn, rv_hex), upper, got in over[:5]:
                 detail += (f"; {fn} {rv_hex}: alias total {upper} "
                            f"< captured {got}")
-    if calls <= 0:
-        return False, f"not observed: {detail}", recall
+    if vacuous_oracle:
+        return False, f"vacuous-oracle: {detail}", recall
     if undercount:
         return False, f"undercount: {detail}", recall
     if over:
@@ -561,7 +572,8 @@ def main(argv):
         else:
             oracle_b, oracle_c = None, None
         run_ok, run_detail, recall = judge_run_observed(
-            observed_c, args.module, oracle_c, capture_c)
+            observed_c, args.module, oracle_c, capture_c,
+            oracle_required=(args.suite == "yes"))
         cov_detail, cov_recall = judge_default_coverage(
             observed_b, args.module, oracle_b)
         if args.suite == "no":

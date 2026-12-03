@@ -309,7 +309,8 @@ class RunObservedTests(unittest.TestCase):
             capture, _ = _COMPARE.target_capture(observed, str(module))
             oracle = {("C_Initialize", rv): 7}
             ok, detail, recall = _COMPARE.judge_run_observed(
-                observed, str(module), oracle, capture)
+                observed, str(module), oracle, capture,
+                oracle_required=True)
             self.assertTrue(ok, detail)
             self.assertEqual(recall, 1.0)
             self.assertIn("call_recall=1.0000", detail)
@@ -327,7 +328,8 @@ class RunObservedTests(unittest.TestCase):
             capture, _ = _COMPARE.target_capture(observed, str(module))
             oracle = {("C_Initialize", rv): 10}
             ok, detail, recall = _COMPARE.judge_run_observed(
-                observed, str(module), oracle, capture)
+                observed, str(module), oracle, capture,
+                oracle_required=True)
             self.assertFalse(ok, detail)
             self.assertIn("undercount", detail)
             self.assertEqual(recall, 0.6)
@@ -344,7 +346,8 @@ class RunObservedTests(unittest.TestCase):
             capture, _ = _COMPARE.target_capture(observed, str(module))
             oracle = {("C_Initialize", rv): 5}
             ok, detail, recall = _COMPARE.judge_run_observed(
-                observed, str(module), oracle, capture)
+                observed, str(module), oracle, capture,
+                oracle_required=True)
             self.assertFalse(ok, detail)
             self.assertEqual(recall, 1.0)
             self.assertIn("overcount", detail)
@@ -363,7 +366,8 @@ class RunObservedTests(unittest.TestCase):
             capture, _ = _COMPARE.target_capture(observed, str(module))
             oracle = {("C_A", rv): 5, ("C_B", rv): 5}
             ok, detail, recall = _COMPARE.judge_run_observed(
-                observed, str(module), oracle, capture)
+                observed, str(module), oracle, capture,
+                oracle_required=True)
             self.assertTrue(ok, detail)
             self.assertEqual(recall, 1.0)
             self.assertIn("overcount=0", detail)
@@ -381,15 +385,35 @@ class RunObservedTests(unittest.TestCase):
             capture, _ = _COMPARE.target_capture(observed, str(module))
             oracle = {("C_A", rv): 5, ("C_B", rv): 5}
             ok, detail, recall = _COMPARE.judge_run_observed(
-                observed, str(module), oracle, capture)
+                observed, str(module), oracle, capture,
+                oracle_required=True)
             self.assertFalse(ok, detail)
             self.assertEqual(recall, 0.5)
             self.assertIn("undercount", detail)
 
-    def test_empty_oracle_keeps_calls_gate(self):
-        # No traced calls means no recall denominator: the row keeps
-        # its historical calls gate (documented reading of "whenever
-        # an rv-trace oracle exists").
+    def test_recall_just_below_one_fails(self):
+        # The exact bound has no tolerance: 9999 of 10000 traced
+        # calls is an undercount, not a rounding wobble.
+        rv = "0x0000000000000000"
+        with tempfile.TemporaryDirectory() as tmp:
+            module = make_module(tmp)
+            rows = [function_row(["C_Initialize"],
+                                 module_identity(module), 10000,
+                                 {rv: 9999})]
+            observed = observed_doc(rows)
+            capture, _ = _COMPARE.target_capture(observed, str(module))
+            oracle = {("C_Initialize", rv): 10000}
+            ok, detail, recall = _COMPARE.judge_run_observed(
+                observed, str(module), oracle, capture,
+                oracle_required=True)
+            self.assertFalse(ok, detail)
+            self.assertNotEqual(recall, 1.0)
+            self.assertIn("undercount", detail)
+
+    def test_empty_suite_oracle_fails_vacuous(self):
+        # A suite leg whose oracle logged nothing is a qualified
+        # vacuous-oracle failure, never a pass: a silent oracle must
+        # not green the exact-recall row on calls alone.
         with tempfile.TemporaryDirectory() as tmp:
             module = make_module(tmp)
             rows = [function_row(["C_Initialize"],
@@ -398,10 +422,62 @@ class RunObservedTests(unittest.TestCase):
             observed = observed_doc(rows)
             capture, _ = _COMPARE.target_capture(observed, str(module))
             ok, detail, recall = _COMPARE.judge_run_observed(
-                observed, str(module), {}, capture)
+                observed, str(module), {}, capture,
+                oracle_required=True)
+            self.assertFalse(ok, detail)
+            self.assertIsNone(recall)
+            self.assertIn("vacuous-oracle", detail)
+
+    def test_absent_suite_oracle_fails_vacuous(self):
+        # oracle None on a suite leg (report missing/unreadable
+        # upstream) fails the same way as an empty oracle.
+        with tempfile.TemporaryDirectory() as tmp:
+            module = make_module(tmp)
+            rows = [function_row(["C_Initialize"],
+                                 module_identity(module), 7,
+                                 {"0x0000000000000000": 7})]
+            observed = observed_doc(rows)
+            capture, _ = _COMPARE.target_capture(observed, str(module))
+            ok, detail, recall = _COMPARE.judge_run_observed(
+                observed, str(module), None, capture,
+                oracle_required=True)
+            self.assertFalse(ok, detail)
+            self.assertIsNone(recall)
+            self.assertIn("vacuous-oracle", detail)
+
+    def test_missing_capture_with_required_oracle_fails_vacuous(self):
+        # A populated oracle without its capture cannot verify recall:
+        # the row fails instead of silently skipping the exact check.
+        rv = "0x0000000000000000"
+        with tempfile.TemporaryDirectory() as tmp:
+            module = make_module(tmp)
+            rows = [function_row(["C_Initialize"],
+                                 module_identity(module), 7, {rv: 7})]
+            observed = observed_doc(rows)
+            oracle = {("C_Initialize", rv): 7}
+            ok, detail, recall = _COMPARE.judge_run_observed(
+                observed, str(module), oracle, None,
+                oracle_required=True)
+            self.assertFalse(ok, detail)
+            self.assertIsNone(recall)
+            self.assertIn("vacuous-oracle", detail)
+
+    def test_tool_probe_without_oracle_keeps_calls_gate(self):
+        # The calls-only path exists solely for oracle-less tool
+        # probes (suite "no"): oracle None with no requirement keeps
+        # the historical calls gate.
+        with tempfile.TemporaryDirectory() as tmp:
+            module = make_module(tmp)
+            rows = [function_row(["C_Initialize"],
+                                 module_identity(module), 7,
+                                 {"0x0000000000000000": 7})]
+            observed = observed_doc(rows)
+            capture, _ = _COMPARE.target_capture(observed, str(module))
+            ok, detail, recall = _COMPARE.judge_run_observed(
+                observed, str(module), None, capture,
+                oracle_required=False)
             self.assertTrue(ok, detail)
             self.assertIsNone(recall)
-            self.assertIn("no recall denominator", detail)
 
 
 class DefaultCoverageTests(unittest.TestCase):
@@ -786,13 +862,22 @@ class MainTests(unittest.TestCase):
     maxDiff = 3000
 
     def write_cell(self, tmp, provider="kryoptic", version="1.5.2",
-                   edge_calls=656, run_calls=61, run_calls_b=0):
+                   edge_calls=656, run_calls=61, run_calls_b=0,
+                   traced_calls=None):
         base = Path(tmp)
         module = make_module(tmp)
         for leg in ("a", "b", "c"):
             (base / f"results-{leg}.json").write_text(
                 json.dumps(results_doc(base_units())), encoding="utf-8")
             (base / f"report-{leg}.jsonl").write_text("", encoding="utf-8")
+        if traced_calls is not None:
+            trace = [{"fn": "C_Initialize", "rv": 0}] * traced_calls
+            (base / "report-c.jsonl").write_text(
+                json.dumps({"when": "teardown",
+                            "nodeid": "test_mod.py::test_one",
+                            "user_properties": [["pkcs11_rv_trace",
+                                                 trace]]}) + "\n",
+                encoding="utf-8")
         rows_b = [function_row(["C_Initialize"], module_identity(module),
                                run_calls_b,
                                {"0x0000000000000000": run_calls_b})]
@@ -833,9 +918,11 @@ class MainTests(unittest.TestCase):
     def test_green_cell_exits_zero_with_six_rows(self):
         # The manifest leg carries the observed gate; a blind default leg
         # (short-lived workers, no manifest) records its coverage row
-        # without failing the cell.
+        # without failing the cell. The traced oracle (61 calls) matches
+        # the manifest capture exactly, so recall is 1.0 in both
+        # directions.
         with tempfile.TemporaryDirectory() as tmp:
-            base, args = self.write_cell(tmp)
+            base, args = self.write_cell(tmp, traced_calls=61)
             rc = _COMPARE.main(args)
             self.assertEqual(0, rc)
             rows = [json.loads(line) for line in
@@ -845,6 +932,10 @@ class MainTests(unittest.TestCase):
             by_cell = {row["cell"]: row for row in rows}
             self.assertIn("kryoptic-multi-table", by_cell)
             self.assertTrue(by_cell["kryoptic-run-observed"]["pass"])
+            self.assertIn("call_recall=1.0000",
+                          by_cell["kryoptic-run-observed"]["detail"])
+            self.assertIn("overcount=0",
+                          by_cell["kryoptic-run-observed"]["detail"])
             self.assertEqual(
                 "nonqualifying",
                 by_cell["kryoptic-default-run-coverage"]["qualification"])
@@ -854,6 +945,9 @@ class MainTests(unittest.TestCase):
                             json.dumps(rows, indent=1))
 
     def test_unobserved_manifest_leg_fails_the_cell(self):
+        # Zero attributed calls fails as not observed before any oracle
+        # reasoning runs (the empty oracle here must not rename the
+        # failure).
         with tempfile.TemporaryDirectory() as tmp:
             base, args = self.write_cell(tmp, run_calls=0)
             rc = _COMPARE.main(args)
@@ -868,7 +962,7 @@ class MainTests(unittest.TestCase):
 
     def test_manifest_leg_divergence_fails_identical(self):
         with tempfile.TemporaryDirectory() as tmp:
-            base, args = self.write_cell(tmp)
+            base, args = self.write_cell(tmp, traced_calls=61)
             mutated = base_units()
             mutated[0]["counts"]["passed"] = 1
             (base / "results-c.json").write_text(
@@ -928,8 +1022,10 @@ class MainTests(unittest.TestCase):
         # End-to-end shape of the PM-OBS1 conflation: the oracle pair is
         # supplied by a backend module row, not the target. The default
         # coverage row must print 0.0 and name the backend separately.
+        # The manifest leg carries a matching traced oracle so the cell
+        # stays green while the default leg records its 0.0.
         with tempfile.TemporaryDirectory() as tmp:
-            base, args = self.write_cell(tmp)
+            base, args = self.write_cell(tmp, traced_calls=61)
             module = Path(args[args.index("--module") + 1])
             backend = make_module(tmp, name="libbackend.so", content=b"backend")
             rows_b = [
@@ -968,10 +1064,13 @@ class MainTests(unittest.TestCase):
         seen = {}
         original = _COMPARE.judge_run_observed
 
-        def spy(observed, module_path, oracle=None, capture=None):
+        def spy(observed, module_path, oracle=None, capture=None,
+                oracle_required=False):
             seen["oracle"] = oracle
             seen["capture"] = capture
-            return original(observed, module_path, oracle, capture)
+            seen["required"] = oracle_required
+            return original(observed, module_path, oracle, capture,
+                            oracle_required=oracle_required)
 
         with tempfile.TemporaryDirectory() as tmp:
             base, args = write_tool_cell(tmp)
@@ -988,6 +1087,7 @@ class MainTests(unittest.TestCase):
             self.assertEqual(0, rc)
             self.assertIsNone(seen["oracle"])
             self.assertEqual(expected, seen["capture"])
+            self.assertIs(seen["required"], False)
             rows = [json.loads(line) for line in
                     (base / "results.jsonl").read_text(
                         encoding="utf-8").splitlines()]
@@ -1012,21 +1112,21 @@ class MainTests(unittest.TestCase):
             self.assertFalse(observed["pass"])
             self.assertIn("not observed", observed["detail"])
 
-    def test_suite_yes_empty_oracle_has_no_recall_denominator(self):
-        # The suite=yes side of the same path: empty oracle reports mean
-        # no recall denominator, while attributed calls still pass.
+    def test_suite_yes_empty_oracle_fails_vacuous(self):
+        # A suite leg whose oracle logged nothing fails the
+        # exact-recall row as vacuous-oracle, even with 61 attributed
+        # calls: a silent oracle never greens the gate.
         with tempfile.TemporaryDirectory() as tmp:
             base, args = self.write_cell(tmp)
             rc = _COMPARE.main(args)
-            self.assertEqual(0, rc)
+            self.assertEqual(1, rc)
             rows = [json.loads(line) for line in
                     (base / "results.jsonl").read_text(
                         encoding="utf-8").splitlines()]
             observed = next(row for row in rows
                             if row["cell"] == "kryoptic-run-observed")
-            self.assertTrue(observed["pass"])
-            self.assertIn("oracle logged 0 calls (no recall denominator)",
-                          observed["detail"])
+            self.assertFalse(observed["pass"])
+            self.assertIn("vacuous-oracle", observed["detail"])
 
 
 PROXY_CONFIG_SNIPPET = (ROOT / "scripts" / "provider-matrix"

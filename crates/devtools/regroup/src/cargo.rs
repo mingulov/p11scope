@@ -335,7 +335,10 @@ fn parse_field_private(message: &str) -> Option<(&str, &str)> {
     }
 }
 
-/// Parse `` no method named `m` found for ... `T` ... ``.
+/// Parse `` no method named `m` found for ... `T` ... ``. The
+/// receiver renders as `struct`, `enum`, `union`, `type`, a bare
+/// path, or (for references) `mutable reference` / `shared
+/// reference` / `reference`. Anything else fails closed.
 fn parse_no_method(message: &str) -> Option<(&str, &str)> {
     let rest = message.strip_prefix("no method named `")?;
     let (method, rest) = rest.split_once('`')?;
@@ -345,6 +348,9 @@ fn parse_no_method(message: &str) -> Option<(&str, &str)> {
         .or_else(|| rest.strip_prefix("enum `"))
         .or_else(|| rest.strip_prefix("union `"))
         .or_else(|| rest.strip_prefix("type `"))
+        .or_else(|| rest.strip_prefix("mutable reference `"))
+        .or_else(|| rest.strip_prefix("shared reference `"))
+        .or_else(|| rest.strip_prefix("reference `"))
         .or_else(|| rest.strip_prefix('`'))?;
     let (ty, _) = rest.split_once('`')?;
     Some((method, ty))
@@ -615,6 +621,25 @@ mod tests {
             classify(&hit, "Engine", &fields, &BTreeMap::new()),
             Classified::OtherError { .. }
         ));
+    }
+
+    #[test]
+    fn e0599_reference_phrasing() {
+        let methods: BTreeMap<&str, &str> = [("advance", "trace")].into_iter().collect();
+        let empty: BTreeMap<&str, &str> = BTreeMap::new();
+        for message in [
+            "no method named `advance` found for mutable reference `&mut engine::Engine` in the current scope",
+            "no method named `advance` found for shared reference `&engine::Engine` in the current scope",
+        ] {
+            let diag = diag("E0599", message);
+            assert!(
+                matches!(
+                    classify(&diag, "Engine", &empty, &methods),
+                    Classified::Method { .. }
+                ),
+                "{message}"
+            );
+        }
     }
 
     #[test]

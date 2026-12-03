@@ -139,7 +139,7 @@ fn lift_reverts_on_inner_error() {
 
 #[test]
 fn lift_disqualifies() {
-    let engine = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine {\n    keep: u32,\n    trace: TraceState,\n}\nimpl Engine {\n    fn empty() -> Self {\n        Self {\n            keep: 0,\n            trace: TraceState {\n                ta: 1,\n            },\n        }\n    }\n    fn shared(&self) -> u32 {\n        self.trace.ta + self.keep\n    }\n    fn none(&self) -> u32 {\n        7\n    }\n    fn make() -> u32 {\n        8\n    }\n    fn typed() -> Self {\n        Self::empty()\n    }\n    fn logged(&self) -> u32 {\n        assert_eq!(self.trace.ta, 1);\n        self.trace.ta\n    }\n}\n\npub(super) struct TraceState {\n    pub(super) ta: u32,\n}\n";
+    let engine = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine {\n    keep: u32,\n    trace: TraceState,\n}\nimpl Engine {\n    fn empty() -> Self {\n        Self {\n            keep: 0,\n            trace: TraceState {\n                ta: 1,\n            },\n        }\n    }\n    fn shared(&self) -> u32 {\n        self.trace.ta + self.keep\n    }\n    fn none(&self) -> u32 {\n        7\n    }\n    fn make() -> u32 {\n        8\n    }\n    fn typed() -> Self {\n        Self::empty()\n    }\n    fn logged(&self) -> u32 {\n        assert_eq!(self.trace.ta, 1);\n        self.trace.ta\n    }\n    pub fn exposed(&self) -> u32 {\n        self.trace.ta\n    }\n    fn ufcs_target(&self) -> u32 {\n        self.trace.ta\n    }\n}\n\npub fn via_ufcs(engine: &Engine) -> u32 {\n    Engine::ufcs_target(engine)\n}\n\npub(super) struct TraceState {\n    pub(super) ta: u32,\n}\n";
     let tree = fixture_tree(
         "lift-disqual",
         &[
@@ -169,7 +169,7 @@ fn lift_disqualifies() {
         .filter(|record| record.kind == "method_not_liftable")
         .map(|record| record.detail.split(':').next().unwrap_or(""))
         .collect();
-    for name in ["shared", "none", "make", "typed", "logged"] {
+    for name in ["shared", "none", "make", "typed", "logged", "exposed", "ufcs_target"] {
         assert!(refused.contains(&name), "{name} refused: {refused:?}");
     }
     assert_eq!(

@@ -48,6 +48,7 @@ self_test() {
         scripts/matrix/Dockerfile <<'PY'
 import copy
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -168,12 +169,26 @@ MATRIX_FROM = (
     "FROM ubuntu:noble-20260810@sha256:"
     "1e0a86e57d247923571b75e0aaf48a1449cf8c543d51fb3e07a4a7d7bfa79316"
 )
+# Exact production function-definition multiset. run_discover is
+# defined once per container script; every other helper once.
+EXPECTED_FUNCTION_DEFINITIONS = {
+    "discover_usage": 1,
+    "facts_identity_valid": 1,
+    "bind_prepared_ledger": 1,
+    "network_readback": 1,
+    "cleanup_network": 1,
+    "cleanup": 1,
+    "create_owned": 1,
+    "create_discover_network": 1,
+    "run_discover": 2,
+}
 # Registry-pull retry blocks in whitespace-compacted form (one per pinned
 # platform image, in pull order): three bounded attempts with a backoff
 # around the exact pinned pull. The blocks overlap the recorded platform
-# uses below on purpose: the short pull fragments prove the identity,
-# these blocks prove the transport retry cannot silently regress to a
-# single attempt.
+# uses below on purpose: the short pull fragments pin the identity, these
+# blocks pin the retry text in place. Text presence is not execution:
+# the behavioral harness below executes these spans and proves the retry
+# semantics; these pins only guard exact content and placement.
 EXPECTED_PULL_RETRY_BLOCKS = (
     'discover_pull_attempt=0 while [ "$discover_pull_attempt" -lt 3 ]; do '
     'discover_pull_attempt=$((discover_pull_attempt + 1)) '
@@ -204,7 +219,9 @@ EXPECTED_PULL_RETRY_BLOCKS = (
 # The tuple check below still parses the install word list (stopping
 # at the capture operator), so the block and the tuple pin each other:
 # a re-pin must move production, EXPECTED_APK_PACKAGES, the closure,
-# the heredoc and this block together, or the self-test fails.
+# the heredoc and this block together, or the self-test fails. Like
+# the pull blocks, this pins text only; the behavioral harness below
+# executes the span and proves the retry runs.
 EXPECTED_APK_RETRY_BLOCK = (
     'apk_attempt=0 while [ "$apk_attempt" -lt 3 ]; do '
     'apk_attempt=$((apk_attempt + 1)) apk_retry=0 '
@@ -235,6 +252,34 @@ def check_container_pins(script, matrix):
         raise ValueError("cannot isolate production shell after self-test heredoc") from error
     contract_source = declarations + production
     normalized_matrix = matrix.replace("\\\n", " ")
+
+    # No dead string literals: a line holding only a quote character
+    # opens or closes a multi-line string whose content is data, never
+    # executed shell. Every legitimate quote in this script opens and
+    # closes mid-line, so a lone quote line can only smuggle code-shaped
+    # text past the substring pins below (which cannot tell string data
+    # from live shell) and past the behavioral carve (whose anchors
+    # would still match inside the string).
+    for lineno, line in enumerate(production.splitlines(), 1):
+        if line.strip() in ("'", '"'):
+            raise ValueError(
+                f"lone quote line {lineno} smuggles string data as code")
+
+    # No unlisted function definitions: a retry loop buried in an
+    # uncalled function keeps every substring pin above green while
+    # never executing, so the definition set itself is pinned by
+    # exact multiset (run_discover is defined once per container).
+    # A new helper belongs in this list in the same patch.
+    found_definitions = {}
+    for line in production.splitlines():
+        match = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)\s*\{",
+                         line)
+        if match:
+            found_definitions[match.group(1)] = \
+                found_definitions.get(match.group(1), 0) + 1
+    if found_definitions != EXPECTED_FUNCTION_DEFINITIONS:
+        raise ValueError(
+            "function definition set differs from the pinned multiset")
 
     for pin in EXPECTED_PINS:
         if contract_source.count(pin) != 1:
@@ -603,6 +648,71 @@ pin_mutations = (
         ),
         matrix_source,
     ),
+    (
+        "pull section as string data (single quote)",
+        mutate_production(
+            mutate_production(
+                script_source,
+                "# Only the transport is retried; the pulled identity never changes.\n",
+                "# Only the transport is retried; the pulled identity never changes.\ndead_all_pull=\n'\n",
+            ),
+            "    sleep 30\ndone\n\n# Vendored so container builds need no network",
+            "    sleep 30\ndone\n'\n\n# Vendored so container builds need no network",
+        ),
+        matrix_source,
+    ),
+    (
+        "pull section as string data (double quote)",
+        mutate_production(
+            mutate_production(
+                script_source,
+                "# Only the transport is retried; the pulled identity never changes.\n",
+                '# Only the transport is retried; the pulled identity never changes.\ndead_all_pull=\n"\n',
+            ),
+            "    sleep 30\ndone\n\n# Vendored so container builds need no network",
+            '    sleep 30\ndone\n"\n\n# Vendored so container builds need no network',
+        ),
+        matrix_source,
+    ),
+    (
+        "apk loop as string data (single quote)",
+        mutate_production(
+            mutate_production(
+                script_source,
+                "  apk_attempt=0\n",
+                "  dead_all_apk=\n  '\n  apk_attempt=0\n",
+            ),
+            "  fi\n  sleep 30\n  done\n  apk info -v",
+            "  fi\n  sleep 30\n  done\n  '\n  apk info -v",
+        ),
+        matrix_source,
+    ),
+    (
+        "pull retry buried in an unlisted function",
+        mutate_production(
+            mutate_production(
+                script_source,
+                "# Only the transport is retried; the pulled identity never changes.\n",
+                "# Only the transport is retried; the pulled identity never changes.\ndead_retry_template() {\n",
+            ),
+            "    sleep 30\ndone\ndiscover_pull_attempt=0",
+            "    sleep 30\ndone\n}\n    timeout --signal=TERM --kill-after=5s 300s docker pull -q $DISCOVER_GLIBC_RUN_PLATFORM_IMAGE\ndiscover_pull_attempt=0",
+        ),
+        matrix_source,
+    ),
+    (
+        "apk retry buried in an unlisted function",
+        mutate_production(
+            mutate_production(
+                script_source,
+                "  apk_attempt=0\n",
+                "  dead_apk_retry_template() {\n  apk_attempt=0\n",
+            ),
+            "  apk info -v 2>/dev/null | sort > /receipt/musl-apk-info.txt\n",
+            "  apk info -v 2>/dev/null | sort > /receipt/musl-apk-info.txt\n  }\n",
+        ),
+        matrix_source,
+    ),
 )
 for label, mutated_script, mutated_matrix in pin_mutations:
     try:
@@ -612,6 +722,410 @@ for label, mutated_script, mutated_matrix in pin_mutations:
     else:
         raise SystemExit(f"container pin mutation accepted: {label}")
 print(f"container pin mutations rejected: OK ({len(pin_mutations)} lanes)")
+
+
+# Retry behavior: execute the production fetch spans with stubbed
+# transports and assert the retry semantics. The pins above prove the
+# retry text is present; they cannot tell live shell from a dead
+# function, a comment, or string data. This harness carves the shipped
+# pull section and apk span out of this script, runs each under
+# `sh -eu` with stub docker/timeout/apk/sleep commands, and asserts
+# per site the exact command bytes, 1 call and 0 sleeps on first
+# success, 3 calls and 2 sleeps after two failures, the typed refusal
+# after the third failure, and no fourth attempt. A mutant that keeps
+# the text but breaks execution dies here.
+BEHAVIOR_SHELL = "/bin/sh"
+BEHAVIOR_TIMEOUT = 60
+
+# Stub transport shared by the docker and apk stand-ins: log argv,
+# then fail per STUB_FAIL_SPEC ("all:N" fails the first N calls;
+# "match:SUB:N" fails the first N calls whose argv contains SUB).
+STUB_TRANSPORT = """#!/bin/sh
+set -eu
+printf '%s\\n' "$*" >> "$STUB_CALLS"
+spec=$STUB_FAIL_SPEC
+case $spec in
+    all:*) budget=${spec#all:} ;;
+    match:*:*)
+        rest=${spec#match:}
+        pat=${rest%:*}
+        budget=${spec##*:}
+        case "$*" in
+            *"$pat"*) ;;
+            *) exit 0 ;;
+        esac
+        ;;
+    *) echo "bad STUB_FAIL_SPEC" >&2; exit 2 ;;
+esac
+if [ "${spec#match:}" != "$spec" ]; then
+    n=$(grep -cF -- "$pat" "$STUB_CALLS" | tr -d ' ')
+else
+    n=$(wc -l < "$STUB_CALLS" | tr -d ' ')
+fi
+if [ "$n" -le "$budget" ]; then exit 1; fi
+exit 0
+"""
+
+# Stub timeout: drop its own flags plus the duration, exec the rest.
+STUB_TIMEOUT = """#!/bin/sh
+set -eu
+while [ "$#" -gt 0 ]; do
+    case $1 in --signal=*|--kill-after=*) shift ;; *) break ;; esac
+done
+shift
+exec "$@"
+"""
+
+# Stub sleep: record the requested backoff, return at once.
+STUB_SLEEP = """#!/bin/sh
+set -eu
+printf '%s\\n' "$1" >> "$STUB_SLEEPS"
+"""
+
+
+def write_behavior_stubs(stubdir):
+    stubdir.mkdir(parents=True, exist_ok=True)
+    for name, body in (("docker", STUB_TRANSPORT),
+                       ("apk", STUB_TRANSPORT),
+                       ("timeout", STUB_TIMEOUT),
+                       ("sleep", STUB_SLEEP)):
+        path = stubdir / name
+        path.write_text(body)
+        os.chmod(path, 0o755)
+
+
+def carve_production(source):
+    """The production shell: everything after the self-test heredoc."""
+    parts = source.split("\nPY\n", 1)
+    if len(parts) != 2:
+        raise SystemExit("behavior carve: cannot isolate production shell")
+    return parts[1]
+
+
+def carve_declaration(source, var):
+    """The one top-level `VAR=value` line (line-anchored, never a use).
+
+    Declarations live above the self-test heredoc; uses live below
+    it, so the head part holds exactly one assignment per variable.
+    """
+    head = source.split("    python3 -I -", 1)[0]
+    hits = [ln for ln in head.splitlines() if ln.startswith(var + "=")]
+    if len(hits) != 1:
+        raise SystemExit(f"behavior carve: {var} declaration not unique")
+    return hits[0]
+
+
+def carve_pull_span(source):
+    """Declarations plus the three-loop pull section, as run bytes."""
+    production = carve_production(source)
+    decls = [carve_declaration(source, var) for var in (
+        "DISCOVER_GLIBC_RUN_PLATFORM_IMAGE",
+        "DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE",
+        "DISCOVER_MUSL_PLATFORM_IMAGE")]
+    digests = {}
+    for line in decls:
+        var, _, value = line.partition("=")
+        # Tag plus pinned digest, with no glob or whitespace byte: the
+        # stub matches images with shell patterns, so anything wilder
+        # fails here loudly instead of matching wrongly there.
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.:-]*"
+                            r"@sha256:[0-9a-f]{64}", value):
+            raise SystemExit("behavior carve: unexpected digest shape")
+        digests[var] = value
+    resets = [match.start() for match in
+              re.finditer(r"^discover_pull_attempt=0$", production, re.M)]
+    if len(resets) != 3:
+        raise SystemExit("behavior carve: want exactly three pull loops")
+    end = production.index("\ndone\n", resets[2]) + len("\ndone\n")
+    span = production[resets[0]:end]
+    if span.count("\ndone\n") != 3:
+        raise SystemExit("behavior carve: pull span nests unexpectedly")
+    for var in digests:
+        if f'"${var}"' not in span:
+            raise SystemExit(f"behavior carve: {var} missing from span")
+    return "\n".join(decls) + "\n" + span, digests
+
+
+def carve_apk_span(source):
+    """The repo declaration plus the container apk span, as run bytes.
+
+    The span starts at the musl container body (the line after its
+    `sh -ec '`), so a dead wrapper smuggled between the body start
+    and the loop executes as dead code instead of being carved away.
+    """
+    production = carve_production(source)
+    repo_line = carve_declaration(source, "ALPINE_MAIN_REPOSITORY")
+    repo = repo_line.partition("=")[2]
+    opener = '"$DISCOVER_MUSL_PLATFORM_IMAGE" sh -ec \'\n'
+    if production.count(opener) != 1:
+        raise SystemExit("behavior carve: musl container open not unique")
+    head = production.index(opener) + len(opener)
+    loop_start = production.index("  apk_attempt=0\n", head)
+    loop_end = production.index("\n  done\n", loop_start) + len("\n  done\n")
+    span = production[head:loop_end]
+    if span.count("  apk_attempt=0\n") != 1:
+        raise SystemExit("behavior carve: apk loop not unique in span")
+    if "apk --no-cache" not in span:
+        raise SystemExit("behavior carve: apk install missing from span")
+    return repo_line + "\n" + span, repo
+
+
+def run_span(label, prelude, stubdir, fail_spec):
+    """Run carved shell under stub PATH; return (rc, calls, sleeps, stderr).
+
+    Calls are argv lists in order; every token must be whitespace-free
+    (the pinned commands take none, so a split is exact, and a future
+    spaced argument fails loudly here instead of mis-splitting).
+    """
+    casedir = work / ("behavior-" + label)
+    casedir.mkdir(parents=True, exist_ok=True)
+    script = casedir / "span.sh"
+    script.write_text(prelude)
+    calls_path = casedir / "calls.log"
+    sleeps_path = casedir / "sleeps.log"
+    calls_path.write_text("")
+    sleeps_path.write_text("")
+    env = {"PATH": f"{stubdir}:/usr/bin:/bin",
+           "STUB_CALLS": str(calls_path),
+           "STUB_SLEEPS": str(sleeps_path),
+           "STUB_FAIL_SPEC": fail_spec}
+    try:
+        proc = subprocess.run(
+            [BEHAVIOR_SHELL, "-eu", str(script)],
+            capture_output=True, text=True, env=env, cwd=casedir,
+            timeout=BEHAVIOR_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"behavioral hang: {label}")
+    calls = []
+    for line in calls_path.read_text().splitlines():
+        argv = line.split(" ")
+        if any(not tok or re.search(r"\s", tok) for tok in argv):
+            raise SystemExit(f"behavioral argv shape: {label}: {line!r}")
+        calls.append(argv)
+    sleeps = sleeps_path.read_text().split()
+    return proc.returncode, calls, sleeps, proc.stderr
+
+
+# Per-site facts the battery asserts: the image variable, the exact
+# typed refusal, and the other sites in run order (for sequencing).
+PULL_SITES = (
+    ("glibc-run", "DISCOVER_GLIBC_RUN_PLATFORM_IMAGE",
+     "discover lane: glibc-run image pull failed after 3 attempts"),
+    ("glibc-build", "DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE",
+     "discover lane: glibc-build image pull failed after 3 attempts"),
+    ("musl", "DISCOVER_MUSL_PLATFORM_IMAGE",
+     "discover lane: musl image pull failed after 3 attempts"),
+)
+APK_REFUSAL = "discover lane: musl apk fetch failed after 3 attempts"
+
+
+def pull_call(digest):
+    return ["pull", "-q", digest]
+
+
+def check_pull_battery(prelude, digests, stubdir, tag):
+    """Run the pull battery; return diffs (empty means matched)."""
+    order = [name for name, _, _ in PULL_SITES]
+    images = {name: digests[var] for name, var, _ in PULL_SITES}
+    diffs = []
+
+    def check(case, spec, want):
+        observed = run_span(f"{tag}-{case}", prelude, stubdir, spec)
+        if observed != want:
+            diffs.append((case, want, observed))
+
+    all_once = [pull_call(images[name]) for name in order]
+    check("all-pass", "all:0", (0, all_once, [], ""))
+    for pos, (name, _, refusal) in enumerate(PULL_SITES):
+        digest = images[name]
+        before = [pull_call(images[prior]) for prior in order[:pos]]
+        after = [pull_call(images[later]) for later in order[pos + 1:]]
+        check(f"transient-{name}", f"match:{digest}:2",
+              (0, before + [pull_call(digest)] * 3 + after,
+               ["30", "30"], ""))
+        check(f"persistent-{name}", f"match:{digest}:99",
+              (1, before + [pull_call(digest)] * 3,
+               ["30", "30"], refusal + "\n"))
+    return diffs
+
+
+def check_apk_battery(prelude, repo, stubdir, tag):
+    """Run the apk battery; return diffs (empty means matched)."""
+    install = (["--no-cache", "--repositories-file", "/dev/null",
+                "--repository", repo, "add", "-q"]
+               + list(EXPECTED_APK_PACKAGES))
+    diffs = []
+
+    def check(case, spec, want):
+        observed = run_span(f"{tag}-{case}", prelude, stubdir, spec)
+        if observed != want:
+            diffs.append((case, want, observed))
+
+    check("pass", "all:0", (0, [install], [], ""))
+    check("transient", "all:2", (0, [install] * 3, ["30", "30"], ""))
+    check("persistent", "all:99",
+          (1, [install] * 3, ["30", "30"], APK_REFUSAL + "\n"))
+    return diffs
+
+
+def pull_loop_spans(production):
+    """The three pull loop spans in site order, bounds asserted."""
+    resets = [match.start() for match in
+              re.finditer(r"^discover_pull_attempt=0$", production, re.M)]
+    if len(resets) != 3:
+        raise SystemExit("behavior mutant: want exactly three pull loops")
+    spans = []
+    for start in resets:
+        end = production.index("\ndone\n", start) + len("\ndone\n")
+        spans.append((start, end))
+    return spans
+
+
+def behavior_mutants(production):
+    """Sixteen control-flow mutants: 4 aspects × 4 sites.
+
+    inert makes the loop textually present but never executed: the
+    loop is wrapped in a never-true `if false` guard while a bare
+    unretried command does the real work (pulls; the bare form is
+    deliberately unquoted so the quoted-fragment text pin stays
+    green) or the work simply never runs (apk). Dead-function wraps
+    are pinned textually by the definition allowlist instead, so the
+    inert shape here uses no function and no quotes: nothing but the
+    executed behavior can catch it. single cuts the bound, backoff
+    drops the sleep, refusal rewords the typed line. Each must change
+    battery behavior (edge sites with a wrapper edge outside the
+    carved span fail closed at span parse instead; both are red).
+    """
+    out = []
+    spans = pull_loop_spans(production)
+    for pos, (name, var, _) in enumerate(PULL_SITES):
+        start, end = spans[pos]
+        loop = production[start:end]
+        if f'"${var}"' not in loop:
+            raise SystemExit(f"behavior mutant: {name} loop misaligned")
+        bare = (f"    timeout --signal=TERM --kill-after=5s 300s"
+                f" docker pull -q ${var}\n")
+        out.append((
+            f"inert pull ({name})", "pull",
+            production[:start] + "if false; then\n" + loop + "fi\n"
+            + bare + production[end:],
+        ))
+        scoped = ('while [ "$discover_pull_attempt" -lt 3 ]; do\n'
+                  '    discover_pull_attempt=$((discover_pull_attempt + 1))\n'
+                  '    if timeout --signal=TERM --kill-after=5s 300s docker pull -q \\\n'
+                  f'        "${var}"; then')
+        if loop.count(scoped) != 1:
+            raise SystemExit(f"behavior mutant: {name} bound not unique")
+        out.append((
+            f"single-attempt pull ({name})", "pull",
+            production[:start]
+            + loop.replace(scoped, scoped.replace("-lt 3", "-lt 1", 1), 1)
+            + production[end:],
+        ))
+        site_echo = f"discover lane: {name} image pull failed after 3 attempts"
+        old_sleep = (f'        echo "{site_echo}" >&2\n'
+                     "        exit 1\n    fi\n    sleep 30\ndone")
+        if loop.count(old_sleep) != 1:
+            raise SystemExit(f"behavior mutant: {name} backoff not unique")
+        out.append((
+            f"pull without backoff ({name})", "pull",
+            production[:start]
+            + loop.replace(old_sleep, old_sleep.replace(
+                "\n    sleep 30", "", 1), 1)
+            + production[end:],
+        ))
+        old_echo = f'echo "{site_echo}" >&2'
+        if loop.count(old_echo) != 1:
+            raise SystemExit(f"behavior mutant: {name} refusal not unique")
+        out.append((
+            f"pull with wrong refusal ({name})", "pull",
+            production[:start]
+            + loop.replace(old_echo,
+                           old_echo.replace(" failed after 3 attempts",
+                                            " failed", 1), 1)
+            + production[end:],
+        ))
+    loop_open = "  apk_attempt=0\n"
+    if production.count(loop_open) != 1:
+        raise SystemExit("behavior mutant: apk loop not unique")
+    info_line = "  apk info -v 2>/dev/null | sort > /receipt/musl-apk-info.txt\n"
+    if production.count(info_line) != 1:
+        raise SystemExit("behavior mutant: apk info line not unique")
+    out.append((
+        "inert apk fetch", "apk",
+        production.replace(
+            loop_open, "  if false; then\n" + loop_open, 1)
+        .replace(info_line, info_line + "  fi\n", 1),
+    ))
+    apk_while = 'while [ "$apk_attempt" -lt 3 ]; do'
+    if production.count(apk_while) != 1:
+        raise SystemExit("behavior mutant: apk bound not unique")
+    out.append((
+        "single-attempt apk fetch", "apk",
+        production.replace(apk_while,
+                           apk_while.replace("-lt 3", "-lt 1", 1), 1),
+    ))
+    apk_sleep = "  fi\n  sleep 30\n  done\n  apk info -v"
+    if production.count(apk_sleep) != 1:
+        raise SystemExit("behavior mutant: apk backoff not unique")
+    out.append((
+        "apk fetch without backoff", "apk",
+        production.replace(apk_sleep, "  fi\n  done\n  apk info -v", 1),
+    ))
+    apk_echo = f'echo "{APK_REFUSAL}" >&2'
+    if production.count(apk_echo) != 1:
+        raise SystemExit("behavior mutant: apk refusal not unique")
+    out.append((
+        "apk fetch with wrong refusal", "apk",
+        production.replace(apk_echo,
+                           apk_echo.replace(" failed after 3 attempts",
+                                            " failed", 1), 1),
+    ))
+    return out
+
+
+stub_root = work / "behavior-stubs"
+write_behavior_stubs(stub_root)
+pull_preamble, pull_digests = carve_pull_span(script_source)
+apk_preamble, apk_repo = carve_apk_span(script_source)
+diffs = check_pull_battery(pull_preamble, pull_digests, stub_root, "pull")
+diffs += check_apk_battery(apk_preamble, apk_repo, stub_root, "apk")
+if diffs:
+    first = diffs[0]
+    raise SystemExit(f"retry behavior mismatch: {first[0]}: "
+                     f"want {first[1]!r} observed {first[2]!r}")
+print("retry behavior batteries matched: OK (10 cases)")
+
+
+def run_behavior_mutant(label, kind, mutated_production, stubdir):
+    head = script_source.split("\nPY\n", 1)[0]
+    mutated = head + "\nPY\n" + mutated_production
+    if label.startswith("inert"):
+        # The point of the finding: text pins stay green on the
+        # dead code (prove it), the battery must still kill it.
+        try:
+            check_container_pins(mutated, matrix_source)
+        except ValueError as error:
+            raise SystemExit(f"behavioral mutant text-visible: {label}: {error}")
+    if kind == "pull":
+        prelude, _ = carve_pull_span(mutated)
+        pull_images = dict(pull_digests)
+        diffs = check_pull_battery(prelude, pull_images, stubdir,
+                                   "mut-" + re.sub(r"[^a-z0-9]+", "-", label))
+    else:
+        prelude, _ = carve_apk_span(mutated)
+        diffs = check_apk_battery(prelude, apk_repo, stubdir,
+                                  "mut-" + re.sub(r"[^a-z0-9]+", "-", label))
+    if not diffs:
+        raise SystemExit(f"behavioral mutant survived: {label}")
+    print(f"retry behavior mutant killed: {label}")
+
+
+behavior_cases = behavior_mutants(carve_production(script_source))
+for mutant_label, mutant_kind, mutant_production in behavior_cases:
+    run_behavior_mutant(mutant_label, mutant_kind, mutant_production,
+                        stub_root)
+print(f"retry behavior mutants killed: OK ({len(behavior_cases)} lanes)")
 
 
 def surface(major, minor, count, name=None, error=None):

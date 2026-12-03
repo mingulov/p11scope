@@ -117,3 +117,62 @@ fn api_respects_privacy_and_path_attr() {
     assert_eq!(shown.kind, "fn", "{shown:?}");
     assert!(shown.file.ends_with("file.rs"), "{shown:?}");
 }
+
+#[test]
+fn api_resolves_nested_path_modules() {
+    // `#[path = "inventory.rs"]` inside `discovery::engine` is relative to
+    // the containing file's directory: items land under
+    // `discovery::engine::inventory`, not `discovery::inventory`.
+    let root = stage_fixture("api_nested");
+    let items = api::public_items(&root).unwrap();
+    let paths: Vec<&str> = items.iter().map(|item| item.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        vec![
+            "discovery",
+            "discovery::engine",
+            "discovery::engine::inventory",
+            "discovery::engine::inventory::edge",
+            "discovery::engine::inventory::secret",
+            "inspect_system",
+            "inspect_system::count",
+        ],
+        "unexpected API inventory: {items:?}"
+    );
+
+    // A private link in the chain hides the whole subtree: nothing under
+    // `engine` may leak, under any path.
+    let engine_mod = root.join("src/discovery/mod.rs");
+    let text = std::fs::read_to_string(&engine_mod).unwrap();
+    let private = text.replace("pub mod engine;", "mod engine;");
+    assert_ne!(text, private, "twin edit did not apply");
+    std::fs::write(&engine_mod, private).unwrap();
+    let items = api::public_items(&root).unwrap();
+    let paths: Vec<&str> = items.iter().map(|item| item.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        vec!["discovery", "inspect_system", "inspect_system::count"],
+        "private subtree leaked: {items:?}"
+    );
+}
+
+#[test]
+fn api_omits_orphan_files() {
+    // `hidden.rs` is never declared: not crate code, not API.
+    let root = stage_fixture("api_orphan");
+    let items = api::public_items(&root).unwrap();
+    let paths: Vec<&str> = items.iter().map(|item| item.path.as_str()).collect();
+    assert_eq!(paths, vec!["visible"], "orphan leaked: {items:?}");
+}
+
+#[test]
+fn api_without_crate_root_is_a_usage_error() {
+    // The `layers` fixture has no `lib.rs`/`main.rs`: without a root there
+    // is no tree to be reachable in, so the exact inventory refuses.
+    let root = stage_fixture("layers");
+    let error = api::public_items(&root).unwrap_err();
+    assert!(
+        error.to_string().contains("no crate root"),
+        "unexpected error: {error}"
+    );
+}

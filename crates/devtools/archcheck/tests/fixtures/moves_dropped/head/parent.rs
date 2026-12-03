@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Fixture: one item lost (moves_rejects_dropped_item).
+//! Fixture: the parent (moves_rejects_dropped_item).
 
 pub fn kept() -> u32 {
     1

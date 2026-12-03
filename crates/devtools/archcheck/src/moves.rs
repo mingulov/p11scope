@@ -3,49 +3,91 @@
 //! Move-only verification for wave 1 splits.
 //!
 //! [`verify`] parses the listed files on both sides with `syn` and compares
-//! the multiset of items (functions, methods, types, constants, statics,
-//! trait impls, foreign items, macros) by canonical token sequence
-//! ([`crate::canon_tokens`]): attributes, header, body and literal bytes
-//! must match exactly.
+//! the multiset of items by canonical token sequence
+//! ([`crate::canon_tokens`]). Deny by default: every item's complete token
+//! stream (attributes, visibility, header, body, literals), every inline or
+//! declared module envelope, every container header (`impl`, `extern`), each
+//! item's logical module path and every file's inner attributes must match
+//! exactly, except for the enumerated [`AllowedDiff`] allowlist below. An
+//! item kind the collector does not explicitly handle is a typed
+//! [`ArchError::Unsupported`] refusal, never a silent skip.
 //!
-//! Ignored differences (the plan's comparison rules):
+//! Accepted differences (explicit allowlist):
 //!
-//! * `use` items (including the `use super::*;` a child gains and the
-//!   `pub(crate) use child::Item;` re-exports the old parent gains; the
-//!   latter are additionally counted in
+//! * [`AllowedDiff::UseLines`]: `use` items (including the `use super::*;`
+//!   a child gains and the `pub(crate) use child::Item;` re-exports the old
+//!   parent gains; the latter are additionally counted in
 //!   [`MoveReport::reexports_added`]);
-//! * `mod` declarations (`mod child;`, with any attributes); inline `mod`
-//!   blocks are flattened so their items are still compared;
-//! * a visibility widened from private to `pub(super)`, counted in
-//!   [`MoveReport::visibility_widened`]. The plan allows "at most `pub(in
-//!   <the split root module>)`", but this function is not told the split
-//!   root, so only the mover's safe form (`pub(super)` from a child) is
-//!   accepted; `pub(crate)`, `pub(in path)` and `pub` are rejected until
-//!   the interface carries the split root.
+//! * [`AllowedDiff::VisToPubSuper`]: a visibility widened from private to
+//!   `pub(super)`, counted in [`MoveReport::visibility_widened`]. The plan
+//!   allows "at most `pub(in <the split root module>)`", but this function
+//!   is not told the split root, so only the mover's safe form (`pub(super)`
+//!   from a child) is accepted; `pub(crate)`, `pub(in path)` and `pub` are
+//!   rejected until the interface carries the split root.
+//! * [`AllowedDiff::RecipeModules`]: bare `mod name;` declarations the recipe
+//!   creates (no attributes, private, resolving to a compared file that is
+//!   new on the head side), counted in [`MoveReport::mods_created`], and the
+//!   logical-path handoff of items from the declaring file into those new
+//!   modules. A lone declaration without its body file in the compared set,
+//!   a non-bare new declaration, or a move into a pre-existing module is
+//!   rejected.
+//!
+//! Module identity is explicit: items carry their logical module path (file
+//! position per [`crate::modtree`] plus the inline-module stack), and every
+//! `mod` item contributes an envelope record (attributes, visibility, name,
+//! `#[path]`, but not the inline-vs-declaration form). The approved test
+//! extraction proves out as an envelope match (`#[cfg(test)] mod tests` on
+//! both sides) with identical logical paths. Moving an item between modules
+//! it does not create, or editing a module header, is a diff.
+//!
+//! File inner attributes (`#![…]`, including `//!` module docs) compare per
+//! file for files present on both sides. A recipe-created file's inner doc
+//! attributes are part of its creation; any other inner attribute on a
+//! one-sided file is a diff.
 //!
 //! Everything else is reported as [`MoveReport::changed`] (same kind and
 //! name on both sides, different tokens), [`MoveReport::missing`] (only on
 //! the base side) or [`MoveReport::extra`] (only on the head side,
 //! including a duplicated item).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use quote::ToTokens;
 use serde::{Deserialize, Serialize};
 use syn::spanned::Spanned;
 
+use crate::modtree::ModuleTree;
 use crate::{ArchError, canon_item, canon_tokens, read_source};
 
 /// Schema id written by the `moves` CLI output.
-pub const SCHEMA: &str = "p11scope-archcheck-moves/1";
+pub const SCHEMA: &str = "p11scope-archcheck-moves/2";
+
+/// Accepted differences, explicitly enumerated. Everything else rejects.
+/// Each variant names one allowance site in the collector/comparer;
+/// `tests/corpus.rs` pins one passing case per variant family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AllowedDiff {
+    /// Ignored `use` lines (`Collector::items`, `Item::Use` arm).
+    UseLines,
+    /// Private → `pub(super)` visibility widening (`compare`, stage 2).
+    VisToPubSuper,
+    /// Bare recipe-created `mod` declarations, the item handoff into their
+    /// new files, and those files' inner doc attributes
+    /// (`Collector::mod_item`, `paths_correspond`, `collect_file`).
+    RecipeModules,
+}
 
 /// The result of comparing one split. Lists carry `"kind name @
-/// file:line"` descriptions (`changed` carries `"kind name @ base ->
-/// head"`), sorted, so two runs of the same comparison print identically.
+/// file:line"` descriptions with the logical module path in brackets when
+/// non-root (`changed` carries `"kind name @ base -> head"` plus both
+/// paths when they differ), sorted, so two runs of the same comparison
+/// print identically.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MoveReport {
-    /// Compared items collected on the base side (`use` items and `mod`
-    /// declarations excluded).
+    /// Compared items collected on the base side (allowlisted `use` lines,
+    /// recipe-created `mod` declarations and new-file doc attributes
+    /// excluded).
     pub items_base: usize,
     /// Compared items collected on the head side.
     pub items_head: usize,
@@ -57,18 +99,21 @@ pub struct MoveReport {
     pub missing: Vec<String>,
     /// Items found only on the head side (duplicates land here).
     pub extra: Vec<String>,
-    /// Items that matched only after allowing a private-to-restricted
+    /// Items that matched only after allowing a private-to-`pub(super)`
     /// visibility widening.
     pub visibility_widened: usize,
     /// `pub(crate) use` lines present on the head side but not on the base
     /// side.
     pub reexports_added: usize,
+    /// Bare recipe-created `mod` declarations on the head side.
+    pub mods_created: usize,
 }
 
 impl MoveReport {
     /// True when the comparison found no changed, missing or extra item.
-    /// Moved items, allowed visibility widening and added re-exports are
-    /// the expected shape of a split and do not fail this check.
+    /// Moved items, allowed visibility widening, recipe-created modules
+    /// and added re-exports are the expected shape of a split and do not
+    /// fail this check.
     pub fn is_move_only(&self) -> bool {
         self.changed.is_empty() && self.missing.is_empty() && self.extra.is_empty()
     }
@@ -81,18 +126,17 @@ impl MoveReport {
 /// only one side contributes its items to that side (a split child does not
 /// exist at base). A file that exists on neither side, or an empty file
 /// list, is an [`ArchError::Usage`] error, so a typo in the file list
-/// cannot silently verify an empty set.
+/// cannot silently verify an empty set. Each side's files form an excerpt
+/// module tree ([`ModuleTree::for_files`]) that assigns logical paths.
 pub fn verify(base: &Path, head: &Path, files: &[PathBuf]) -> Result<MoveReport, ArchError> {
     if files.is_empty() {
         return Err(ArchError::Usage("moves: no files listed".to_owned()));
     }
-    let mut base_side = Side::default();
-    let mut head_side = Side::default();
+    let mut base_rels = Vec::new();
+    let mut head_rels = Vec::new();
     for file in files {
-        let base_path = join(base, file);
-        let head_path = join(head, file);
-        let base_exists = base_path.is_file();
-        let head_exists = head_path.is_file();
+        let base_exists = join(base, file).is_file();
+        let head_exists = join(head, file).is_file();
         if !base_exists && !head_exists {
             return Err(ArchError::Usage(format!(
                 "moves: {} exists on neither side (base {}, head {})",
@@ -101,15 +145,51 @@ pub fn verify(base: &Path, head: &Path, files: &[PathBuf]) -> Result<MoveReport,
                 head.display()
             )));
         }
-        let rel = file.display().to_string();
         if base_exists {
-            collect_file(&base_path, &rel, &mut base_side)?;
+            base_rels.push(file.clone());
         }
         if head_exists {
-            collect_file(&head_path, &rel, &mut head_side)?;
+            head_rels.push(file.clone());
         }
     }
-    Ok(compare(base_side, head_side))
+    let base_tree = ModuleTree::for_files(base, &base_rels)?;
+    let head_tree = ModuleTree::for_files(head, &head_rels)?;
+    let base_set: HashSet<&PathBuf> = base_rels.iter().collect();
+    let head_only: HashSet<PathBuf> = head_rels
+        .iter()
+        .filter(|file| !base_set.contains(file))
+        .cloned()
+        .collect();
+    let mut base_side = Side::default();
+    let mut head_side = Side::default();
+    for file in files {
+        let in_base = base_rels.contains(file);
+        let in_head = head_rels.contains(file);
+        let rel = file.display().to_string();
+        if in_base {
+            collect_file(
+                &join(base, file),
+                file,
+                &rel,
+                &base_tree,
+                None,
+                in_head,
+                &mut base_side,
+            )?;
+        }
+        if in_head {
+            collect_file(
+                &join(head, file),
+                file,
+                &rel,
+                &head_tree,
+                Some(&head_only),
+                in_base,
+                &mut head_side,
+            )?;
+        }
+    }
+    Ok(compare(base_side, head_side, &head_tree, &head_only))
 }
 
 fn join(root: &Path, file: &Path) -> PathBuf {
@@ -169,12 +249,29 @@ struct NormItem {
     file: String,
     /// The listed path as given, for base/head file identity.
     rel: String,
+    /// Logical module path of the item (file position + inline stack).
+    path: Vec<String>,
+    /// Logical module path of the containing file.
+    file_path: Vec<String>,
     line: usize,
 }
 
 impl NormItem {
     fn describe(&self) -> String {
-        format!("{} {} @ {}:{}", self.kind, self.name, self.file, self.line)
+        let mut text = format!("{} {} @ {}:{}", self.kind, self.name, self.file, self.line);
+        if !self.path.is_empty() {
+            text.push_str(&format!(" [in {}]", self.path.join("::")));
+        }
+        text
+    }
+}
+
+/// `(root)`-aware display of a logical path for changed entries.
+fn show_path(path: &[String]) -> String {
+    if path.is_empty() {
+        "(root)".to_owned()
+    } else {
+        path.join("::")
     }
 }
 
@@ -185,33 +282,75 @@ struct Side {
     uses: HashMap<String, usize>,
     /// Canonical `pub(crate) use` texts with multiplicity.
     reexports: HashMap<String, usize>,
+    /// Bare recipe-created `mod` declarations (head side only).
+    mods_created: usize,
 }
 
-fn collect_file(path: &Path, rel: &str, side: &mut Side) -> Result<(), ArchError> {
+/// Collect one file into `side`.
+///
+/// `rel` is the listed path (tree key); `tree` is this side's excerpt tree;
+/// `recipe_new` is `Some` on the head side with the head-only rels (the
+/// [`AllowedDiff::RecipeModules`] allowlist) and `None` on the base side;
+/// `other_side` tells whether the file also exists on the other side (file
+/// inner attributes compare only then; a one-sided file contributes only
+/// its non-doc inner attributes, which always reject).
+fn collect_file(
+    path: &Path,
+    rel: &Path,
+    display_rel: &str,
+    tree: &ModuleTree,
+    recipe_new: Option<&HashSet<PathBuf>>,
+    other_side: bool,
+    side: &mut Side,
+) -> Result<(), ArchError> {
     let text = read_source(path)?;
     let file = syn::parse_file(&text).map_err(|error| ArchError::Parse {
         file: path.display().to_string(),
         message: error.to_string(),
     })?;
     let display = path.display().to_string();
+    let file_path = tree
+        .get(rel)
+        .map(|node| node.path.clone())
+        .unwrap_or_default();
     let mut collector = Collector {
         side,
+        tree,
+        recipe_new,
         file: display,
-        rel: rel.to_owned(),
+        rel: display_rel.to_owned(),
+        file_path,
+        mod_path: Vec::new(),
         verbatim: 0,
     };
-    collector.items(&file.items);
+    collector.inner_attrs(&file.attrs, other_side);
+    collector.items(&file.items)?;
     Ok(())
 }
 
 struct Collector<'a> {
     side: &'a mut Side,
+    tree: &'a ModuleTree,
+    /// Head-only rels when this is the head side (recipe allowlist on),
+    /// `None` on the base side (no allowlist).
+    recipe_new: Option<&'a HashSet<PathBuf>>,
     file: String,
     rel: String,
+    /// Logical module path of the containing file.
+    file_path: Vec<String>,
+    /// Enclosing inline modules within the file.
+    mod_path: Vec<String>,
     verbatim: usize,
 }
 
 impl Collector<'_> {
+    /// Full logical path of items at the current position.
+    fn full_path(&self) -> Vec<String> {
+        let mut path = self.file_path.clone();
+        path.extend(self.mod_path.iter().cloned());
+        path
+    }
+
     fn push(
         &mut self,
         kind: &str,
@@ -229,6 +368,8 @@ impl Collector<'_> {
             vis,
             file: self.file.clone(),
             rel: self.rel.clone(),
+            path: self.full_path(),
+            file_path: self.file_path.clone(),
             line,
         });
     }
@@ -239,23 +380,95 @@ impl Collector<'_> {
         name
     }
 
-    fn items(&mut self, items: &[syn::Item]) {
+    fn unsupported(&self, kind: &str) -> ArchError {
+        ArchError::Unsupported {
+            file: self.file.clone(),
+            kind: kind.to_owned(),
+        }
+    }
+
+    /// File inner attributes (`#![…]`) as one `inner` entry named for the
+    /// file. Both-sided files compare the complete attribute list (empty
+    /// matches empty); one-sided files contribute only non-doc attributes,
+    /// which always reject — a recipe-created file may carry module docs,
+    /// nothing else.
+    fn inner_attrs(&mut self, attrs: &[syn::Attribute], other_side: bool) {
+        let mut kept: Vec<&syn::Attribute> = Vec::new();
+        for attr in attrs {
+            if other_side || !attr.path().is_ident("doc") {
+                kept.push(attr);
+            }
+        }
+        if kept.is_empty() && !other_side {
+            return;
+        }
+        let mut tokens = proc_macro2::TokenStream::new();
+        for attr in kept {
+            attr.to_tokens(&mut tokens);
+        }
+        let norm = canon_tokens(&tokens);
+        // The entry sits at the file itself, not inside any inline module.
+        let saved = std::mem::take(&mut self.mod_path);
+        self.push(
+            "inner",
+            self.rel.clone(),
+            norm.clone(),
+            norm,
+            Vis::Private,
+            0,
+        );
+        self.mod_path = saved;
+    }
+
+    /// One `mod` envelope entry plus, for inline blocks, the body items
+    /// under the extended path. The envelope is the declaration shape with
+    /// the body removed (attributes, visibility, name, `#[path]`), so an
+    /// inline module and its extracted declaration prove each other. Only a
+    /// bare head-side declaration for a recipe-created file is allowlisted
+    /// ([`AllowedDiff::RecipeModules]).
+    fn mod_item(&mut self, item: &syn::ItemMod) -> Result<(), ArchError> {
+        let name = item.ident.to_string();
+        let mut envelope_path = self.full_path();
+        envelope_path.push(name.clone());
+        let mut envelope = item.clone();
+        envelope.content = None;
+        let norm = canon_item(&envelope);
+        let line = item.span().start().line;
+        let bare_decl = item.content.is_none()
+            && item.attrs.is_empty()
+            && matches!(item.vis, syn::Visibility::Inherited);
+        if bare_decl
+            && let Some(new) = self.recipe_new
+            && let Some(target) = self.tree.file_at(&envelope_path)
+            && new.contains(target)
+        {
+            self.side.mods_created += 1;
+        } else {
+            let saved = std::mem::take(&mut self.mod_path);
+            let display = envelope_path.join("::");
+            self.push("mod", display, norm.clone(), norm, Vis::Private, line);
+            self.mod_path = saved;
+        }
+        if let Some((_, content)) = &item.content {
+            self.mod_path.push(name);
+            self.items(content)?;
+            self.mod_path.pop();
+        }
+        Ok(())
+    }
+
+    fn items(&mut self, items: &[syn::Item]) -> Result<(), ArchError> {
         for item in items {
             match item {
                 syn::Item::Use(item_use) => {
+                    // Allowlist: `AllowedDiff::UseLines`.
                     let norm = canon_item(item_use);
                     *self.side.uses.entry(norm.clone()).or_insert(0) += 1;
                     if is_pub_crate_use(item_use) {
                         *self.side.reexports.entry(norm).or_insert(0) += 1;
                     }
                 }
-                syn::Item::Mod(item_mod) => {
-                    // A bare declaration is an ignored difference; an
-                    // inline block is flattened so its items compare.
-                    if let Some((_, content)) = &item_mod.content {
-                        self.items(content);
-                    }
-                }
+                syn::Item::Mod(item_mod) => self.mod_item(item_mod)?,
                 syn::Item::Fn(item_fn) => {
                     let mut bare = item_fn.clone();
                     bare.vis = syn::Visibility::Inherited;
@@ -364,12 +577,8 @@ impl Collector<'_> {
                         item.span().start().line,
                     );
                 }
-                syn::Item::Impl(item) => self.impl_block(item),
-                syn::Item::ForeignMod(item) => {
-                    for foreign in &item.items {
-                        self.foreign_item(foreign);
-                    }
-                }
+                syn::Item::Impl(item) => self.impl_block(item)?,
+                syn::Item::ForeignMod(item) => self.foreign_block(item)?,
                 syn::Item::Macro(item) => {
                     let name = item
                         .ident
@@ -405,13 +614,13 @@ impl Collector<'_> {
                     self.push("verbatim", name, norm.clone(), norm, Vis::Private, 0);
                 }
                 _ => {
-                    let norm = canon_item(item);
-                    let name = self.verbatim_name();
-                    let line = item.span().start().line;
-                    self.push("item", name, norm.clone(), norm, Vis::Private, line);
+                    // `syn::Item` is `#[non_exhaustive]`: future variants
+                    // refuse rather than compare blindly.
+                    return Err(self.unsupported("syn::Item (unhandled variant)"));
                 }
             }
         }
+        Ok(())
     }
 
     /// One entry per associated item, each prefixed with the full impl
@@ -424,7 +633,7 @@ impl Collector<'_> {
     /// sides; only the methods move. Empty blocks (notably marker trait
     /// impls) have no associated item to carry the header, so the block
     /// itself is the entry: deleting one is a missing item.
-    fn impl_block(&mut self, item: &syn::ItemImpl) {
+    fn impl_block(&mut self, item: &syn::ItemImpl) -> Result<(), ArchError> {
         let mut headless = item.clone();
         headless.items = Vec::new();
         let header = canon_item(&headless);
@@ -437,7 +646,7 @@ impl Collector<'_> {
                 Vis::Private,
                 item.span().start().line,
             );
-            return;
+            return Ok(());
         }
         let owner = ty_simple_name(&item.self_ty);
         for associated in &item.items {
@@ -486,23 +695,50 @@ impl Collector<'_> {
                     let line = associated.span().start().line;
                     self.push("assoc-macro", name, norm.clone(), norm, Vis::Private, line);
                 }
-                _ => {
-                    let norm = format!("{header} {}", canon_item(associated));
+                syn::ImplItem::Verbatim(tokens) => {
+                    let norm = format!("{header} {}", canon_tokens(tokens));
                     let name = format!("{owner}::{}", self.verbatim_name());
-                    let line = associated.span().start().line;
-                    self.push("assoc-item", name, norm.clone(), norm, Vis::Private, line);
+                    self.push("assoc-verbatim", name, norm.clone(), norm, Vis::Private, 0);
+                }
+                _ => {
+                    return Err(self.unsupported("syn::ImplItem (unhandled variant)"));
                 }
             }
         }
+        Ok(())
     }
 
-    fn foreign_item(&mut self, item: &syn::ForeignItem) {
+    /// One entry per foreign item, each prefixed with the full extern
+    /// block header (attributes, unsafety, ABI), plus one `extern` entry
+    /// for an empty block — the same shape as [`impl_block`](Self::impl_block).
+    fn foreign_block(&mut self, item: &syn::ItemForeignMod) -> Result<(), ArchError> {
+        let mut headless = item.clone();
+        headless.items = Vec::new();
+        let header = canon_item(&headless);
+        if item.items.is_empty() {
+            self.push(
+                "extern",
+                extern_block_name(item),
+                header.clone(),
+                header,
+                Vis::Private,
+                item.span().start().line,
+            );
+            return Ok(());
+        }
+        for foreign in &item.items {
+            self.foreign_item(&header, foreign)?;
+        }
+        Ok(())
+    }
+
+    fn foreign_item(&mut self, header: &str, item: &syn::ForeignItem) -> Result<(), ArchError> {
         match item {
             syn::ForeignItem::Fn(foreign) => {
                 let mut bare = foreign.clone();
                 bare.vis = syn::Visibility::Inherited;
-                let norm = canon_item(foreign);
-                let bare_text = canon_item(&bare);
+                let norm = format!("{header} {}", canon_item(foreign));
+                let bare_text = format!("{header} {}", canon_item(&bare));
                 let line = foreign.span().start().line;
                 self.push(
                     "extern-fn",
@@ -516,8 +752,8 @@ impl Collector<'_> {
             syn::ForeignItem::Static(foreign) => {
                 let mut bare = foreign.clone();
                 bare.vis = syn::Visibility::Inherited;
-                let norm = canon_item(foreign);
-                let bare_text = canon_item(&bare);
+                let norm = format!("{header} {}", canon_item(foreign));
+                let bare_text = format!("{header} {}", canon_item(&bare));
                 let line = foreign.span().start().line;
                 self.push(
                     "extern-static",
@@ -531,8 +767,8 @@ impl Collector<'_> {
             syn::ForeignItem::Type(foreign) => {
                 let mut bare = foreign.clone();
                 bare.vis = syn::Visibility::Inherited;
-                let norm = canon_item(foreign);
-                let bare_text = canon_item(&bare);
+                let norm = format!("{header} {}", canon_item(foreign));
+                let bare_text = format!("{header} {}", canon_item(&bare));
                 let line = foreign.span().start().line;
                 self.push(
                     "extern-type",
@@ -544,7 +780,7 @@ impl Collector<'_> {
                 );
             }
             syn::ForeignItem::Macro(foreign) => {
-                let norm = canon_item(foreign);
+                let norm = format!("{header} {}", canon_item(foreign));
                 let line = foreign.span().start().line;
                 self.push(
                     "extern-macro",
@@ -555,13 +791,26 @@ impl Collector<'_> {
                     line,
                 );
             }
-            _ => {
-                let norm = canon_item(item);
+            syn::ForeignItem::Verbatim(tokens) => {
+                let norm = format!("{header} {}", canon_tokens(tokens));
                 let name = self.verbatim_name();
-                let line = item.span().start().line;
-                self.push("extern-item", name, norm.clone(), norm, Vis::Private, line);
+                self.push("extern-verbatim", name, norm.clone(), norm, Vis::Private, 0);
+            }
+            _ => {
+                return Err(self.unsupported("syn::ForeignItem (unhandled variant)"));
             }
         }
+        Ok(())
+    }
+}
+
+/// Display name of an empty extern block: the ABI when written, else bare
+/// `extern`. Unsafety and attributes still prove out through the header
+/// tokens.
+fn extern_block_name(item: &syn::ItemForeignMod) -> String {
+    match item.abi.name.as_ref() {
+        Some(abi) => format!("extern {}", abi.value()),
+        None => "extern".to_owned(),
     }
 }
 
@@ -614,14 +863,57 @@ fn ty_simple_name(ty: &syn::Type) -> String {
     }
 }
 
-fn compare(base: Side, head: Side) -> MoveReport {
+/// True when the head item's logical path corresponds to the base
+/// item's: either identical, or the recipe handoff — the head file path
+/// extends the base file path only through modules whose files are new on
+/// the head side, with an identical inline stack. A move between
+/// pre-existing modules never corresponds.
+fn paths_correspond(
+    base_item: &NormItem,
+    head_item: &NormItem,
+    head_tree: &ModuleTree,
+    head_only: &HashSet<PathBuf>,
+) -> bool {
+    if base_item.path == head_item.path {
+        return true;
+    }
+    let base_stack = &base_item.path[base_item.file_path.len()..];
+    let head_stack = &head_item.path[head_item.file_path.len()..];
+    if base_stack != head_stack {
+        return false;
+    }
+    if head_item.file_path.len() <= base_item.file_path.len()
+        || !head_item.file_path.starts_with(&base_item.file_path)
+    {
+        return false;
+    }
+    // Every extra file segment must be a recipe-created module.
+    for end in base_item.file_path.len() + 1..=head_item.file_path.len() {
+        let prefix = &head_item.file_path[..end];
+        let Some(file) = head_tree.file_at(prefix) else {
+            return false;
+        };
+        if !head_only.contains(file) {
+            return false;
+        }
+    }
+    true
+}
+
+fn compare(
+    base: Side,
+    head: Side,
+    head_tree: &ModuleTree,
+    head_only: &HashSet<PathBuf>,
+) -> MoveReport {
     let mut base_matched = vec![false; base.items.len()];
     let mut head_matched = vec![false; head.items.len()];
     let mut moved = 0;
     let mut visibility_widened = 0;
 
-    // Stage 1: exact canonical-token matches, preferring same-file pairs
-    // so only genuine cross-file matches count as moved.
+    // Stage 1: exact canonical-token matches with corresponding paths,
+    // preferring same-file pairs so only genuine cross-file matches count
+    // as moved.
     let mut base_by_norm: HashMap<&str, Vec<usize>> = HashMap::new();
     for (index, item) in base.items.iter().enumerate() {
         base_by_norm
@@ -633,13 +925,23 @@ fn compare(base: Side, head: Side) -> MoveReport {
         let Some(candidates) = base_by_norm.get_mut(head_item.norm.as_str()) else {
             continue;
         };
-        if candidates.is_empty() {
-            continue;
-        }
+        // Same-file pairs first, but only among path-corresponding
+        // candidates; the list itself is never filtered, so later head
+        // items still see every base index.
         let position = candidates
             .iter()
-            .position(|base_index| base.items[*base_index].rel == head_item.rel)
-            .unwrap_or(candidates.len() - 1);
+            .position(|base_index| {
+                base.items[*base_index].rel == head_item.rel
+                    && paths_correspond(&base.items[*base_index], head_item, head_tree, head_only)
+            })
+            .or_else(|| {
+                candidates.iter().position(|base_index| {
+                    paths_correspond(&base.items[*base_index], head_item, head_tree, head_only)
+                })
+            });
+        let Some(position) = position else {
+            continue;
+        };
         let base_index = candidates.swap_remove(position);
         base_matched[base_index] = true;
         head_matched[head_index] = true;
@@ -649,7 +951,8 @@ fn compare(base: Side, head: Side) -> MoveReport {
     }
 
     // Stage 2: visibility-insensitive matches where the widening is
-    // private to `pub(super)`.
+    // private to `pub(super)` and the paths correspond. Allowlist:
+    // `AllowedDiff::VisToPubSuper`.
     let mut base_by_bare: HashMap<(&str, &str, &str), Vec<usize>> = HashMap::new();
     for (index, item) in base.items.iter().enumerate() {
         if !base_matched[index] {
@@ -672,7 +975,10 @@ fn compare(base: Side, head: Side) -> MoveReport {
             continue;
         };
         let Some(position) = candidates.iter().position(|base_index| {
-            base.items[*base_index].vis == Vis::Private && head_item.vis == Vis::Super
+            let before = &base.items[*base_index];
+            before.vis == Vis::Private
+                && head_item.vis == Vis::Super
+                && paths_correspond(before, head_item, head_tree, head_only)
         }) else {
             continue;
         };
@@ -708,7 +1014,7 @@ fn compare(base: Side, head: Side) -> MoveReport {
             base_matched[base_index] = true;
             head_matched[head_index] = true;
             let before = &base.items[base_index];
-            changed.push(format!(
+            let mut entry = format!(
                 "{} {} @ {}:{} -> {}:{}",
                 head_item.kind,
                 head_item.name,
@@ -716,7 +1022,15 @@ fn compare(base: Side, head: Side) -> MoveReport {
                 before.line,
                 head_item.file,
                 head_item.line
-            ));
+            );
+            if before.path != head_item.path {
+                entry.push_str(&format!(
+                    " [{}] -> [{}]",
+                    show_path(&before.path),
+                    show_path(&head_item.path)
+                ));
+            }
+            changed.push(entry);
         }
     }
     let mut missing: Vec<String> = base
@@ -752,5 +1066,73 @@ fn compare(base: Side, head: Side) -> MoveReport {
         extra,
         visibility_widened,
         reexports_added,
+        mods_created: head.mods_created,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn collect(items: Vec<syn::Item>) -> Side {
+        let tree = ModuleTree::default();
+        let mut side = Side::default();
+        let mut collector = Collector {
+            side: &mut side,
+            tree: &tree,
+            recipe_new: None,
+            file: "test.rs".to_owned(),
+            rel: "test.rs".to_owned(),
+            file_path: Vec::new(),
+            mod_path: Vec::new(),
+            verbatim: 0,
+        };
+        collector.items(&items).unwrap();
+        side
+    }
+
+    /// The three `Verbatim` arms never arise from `parse_file`, so the
+    /// integration corpus cannot reach them; they compare token streams
+    /// rather than refuse.
+    #[test]
+    fn verbatim_arms_compare_token_streams() {
+        let tokens_a: proc_macro2::TokenStream = "\"a  b\"".parse().unwrap();
+        let tokens_b: proc_macro2::TokenStream = "\"a b\"".parse().unwrap();
+        let same_a = collect(vec![syn::Item::Verbatim(tokens_a.clone())]);
+        let same_b = collect(vec![syn::Item::Verbatim(tokens_a.clone())]);
+        assert_eq!(same_a.items.len(), 1);
+        assert_eq!(same_a.items[0].kind, "verbatim");
+        assert_eq!(same_a.items[0].norm, same_b.items[0].norm);
+        let diff = collect(vec![syn::Item::Verbatim(tokens_b)]);
+        assert_ne!(same_a.items[0].norm, diff.items[0].norm);
+
+        let assoc = syn::Item::Impl(syn::ItemImpl {
+            attrs: Vec::new(),
+            defaultness: None,
+            unsafety: None,
+            impl_token: Default::default(),
+            generics: Default::default(),
+            trait_: None,
+            self_ty: Box::new(syn::parse_str("S").unwrap()),
+            brace_token: Default::default(),
+            items: vec![syn::ImplItem::Verbatim(tokens_a.clone())],
+        });
+        let side = collect(vec![assoc]);
+        assert_eq!(side.items.len(), 1);
+        assert_eq!(side.items[0].kind, "assoc-verbatim");
+
+        let foreign = syn::Item::ForeignMod(syn::ItemForeignMod {
+            attrs: Vec::new(),
+            unsafety: None,
+            abi: syn::Abi {
+                extern_token: Default::default(),
+                name: None,
+            },
+            brace_token: Default::default(),
+            items: vec![syn::ForeignItem::Verbatim(tokens_a)],
+        });
+        let side = collect(vec![foreign]);
+        assert_eq!(side.items.len(), 1);
+        assert_eq!(side.items[0].kind, "extern-verbatim");
     }
 }

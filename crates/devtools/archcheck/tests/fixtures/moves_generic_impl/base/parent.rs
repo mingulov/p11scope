@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Fixture: the generic impl before the split (moves_generic_impl).
+//! Fixture: the generic impl (moves_generic_impl).
 
 pub trait ProcessSource {
     fn load(&self) -> u64;

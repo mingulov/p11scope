@@ -25,6 +25,7 @@
 pub mod api;
 pub mod census;
 pub mod layers;
+pub mod modtree;
 pub mod moves;
 pub mod sites;
 
@@ -63,6 +64,14 @@ pub enum ArchError {
     },
     /// A listed file exists on neither side, or CLI usage is wrong.
     Usage(String),
+    /// An item kind the tool does not explicitly handle. Deny by default:
+    /// never silently skipped.
+    Unsupported {
+        /// File holding the item (display form).
+        file: String,
+        /// What was not handled.
+        kind: String,
+    },
 }
 
 impl fmt::Display for ArchError {
@@ -75,6 +84,9 @@ impl fmt::Display for ArchError {
                 write!(f, "no layer for module(s): {}", modules.join(", "))
             }
             ArchError::Usage(message) => write!(f, "{message}"),
+            ArchError::Unsupported { file, kind } => {
+                write!(f, "{file}: unsupported item kind ({kind}); refusing")
+            }
         }
     }
 }
@@ -86,7 +98,8 @@ impl std::error::Error for ArchError {
             ArchError::Parse { .. }
             | ArchError::Schema { .. }
             | ArchError::UnknownModule { .. }
-            | ArchError::Usage(_) => None,
+            | ArchError::Usage(_)
+            | ArchError::Unsupported { .. } => None,
         }
     }
 }

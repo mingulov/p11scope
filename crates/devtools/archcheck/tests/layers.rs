@@ -95,6 +95,32 @@ fn layers_resolves_super_and_self_edges() {
 }
 
 #[test]
+fn layers_resolves_nested_path_modules() {
+    // `discovery/engine.rs` declares `#[path = "inventory.rs"]`, so the
+    // file is `discovery::engine::inventory` (three deep) and its correct
+    // three-`super` paths are upward edges.
+    let root = stage_fixture("layers_nested");
+    let table = layers::load_table(&root.join("layers.toml")).unwrap();
+    let edges = layers::upward_edges(&root.join("src"), &table).unwrap();
+    assert_eq!(edges.len(), 1, "expected one edge group, got {edges:?}");
+    let edge = &edges[0];
+    assert_eq!(edge.from_module, "discovery", "{edge:?}");
+    assert_eq!(edge.to_module, "inspect_system", "{edge:?}");
+    assert_eq!(edge.count, 2, "{edge:?}");
+    assert!(edge.sample.contains("inventory.rs"), "{edge:?}");
+
+    // Negative control: the one-`super` form would not compile from that
+    // depth (it stays inside `discovery`) and must produce no edge.
+    let inventory = root.join("src/discovery/inventory.rs");
+    let text = std::fs::read_to_string(&inventory).unwrap();
+    let wrong = text.replace("super::super::super::", "super::");
+    assert_ne!(text, wrong, "twin edit did not apply");
+    std::fs::write(&inventory, wrong).unwrap();
+    let edges = layers::upward_edges(&root.join("src"), &table).unwrap();
+    assert!(edges.is_empty(), "one-super must stay home: {edges:?}");
+}
+
+#[test]
 fn layers_unknown_module_is_an_error() {
     // A module without a table row must fail closed, not silently fall out
     // of the ratchet.

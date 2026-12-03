@@ -17,13 +17,10 @@
 //! locals in edition 2018+: a cross-module reference without a `use` does
 //! not compile, and the matching `use` is counted instead.
 //!
-//! File layout decides the module, except for `#[path]` module
-//! declarations: every declaration-form `#[path = "…"] mod name;` is read
-//! (from the crate root first, then from every file), and the target file
-//! — or, for a `…/mod.rs` target, the whole target directory — is
-//! attributed to the declaring module's top level (a new top level for
-//! root declarations). Only declaration-form paths are followed; a module
-//! reached through three nested `#[path]` hops falls back to file layout.
+//! File modules come from the shared [`crate::modtree`] resolution tree
+//! (full declared paths at any nesting depth, including nested `#[path]`);
+//! files the tree never reaches, and trees without a crate root, fall back
+//! to file layout.
 //!
 //! A `crate::`/`super::`/`self::` path inside a macro invocation is still
 //! counted: macro token streams are scanned for those runs (a `quote!`
@@ -33,13 +30,14 @@
 //! be a crate-root item and skipped.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
-use crate::{ArchError, clean_path, module_path_for, path_attr_value, read_source, walk_rs_files};
+use crate::modtree::ModuleTree;
+use crate::{ArchError, module_path_for, read_source, walk_rs_files};
 
 /// Schema id written by the `layers` CLI output.
 pub const SCHEMA: &str = "p11scope-archcheck-layers/1";
@@ -153,7 +151,7 @@ pub fn upward_edges(src: &Path, table: &LayerTable) -> Result<Vec<Edge>, ArchErr
         .map(|(index, layer)| (layer.as_str(), index))
         .collect();
     let files = walk_rs_files(src)?;
-    let path_map = path_overrides(src, &files)?;
+    let tree = ModuleTree::for_crate(src)?;
     let mut groups: BTreeMap<(String, String, String, String), EdgeAccum> = BTreeMap::new();
     let mut unknown: BTreeSet<String> = BTreeSet::new();
     for file in &files {
@@ -162,9 +160,17 @@ pub fn upward_edges(src: &Path, table: &LayerTable) -> Result<Vec<Edge>, ArchErr
             file: file.display().to_string(),
             message: error.to_string(),
         })?;
-        let module = match path_map.top_for(file) {
-            Some(top) => top,
-            None => module_path_for(src, file),
+        let (module, stack) = match tree.get(file) {
+            Some(node) => (node.path.join("::"), node.path.clone()),
+            None => {
+                let layout = module_path_for(src, file);
+                let stack = if layout.is_empty() {
+                    Vec::new()
+                } else {
+                    layout.split("::").map(str::to_owned).collect()
+                };
+                (layout, stack)
+            }
         };
         let Some(from_top) = module.split("::").next().filter(|top| !top.is_empty()) else {
             // The crate root itself has no layer to climb from.
@@ -181,7 +187,7 @@ pub fn upward_edges(src: &Path, table: &LayerTable) -> Result<Vec<Edge>, ArchErr
         let mut visitor = EdgeVisitor {
             edges: Vec::new(),
             sample_base,
-            stack: path_map.full_segments(src, file),
+            stack,
         };
         visitor.visit_file(&parsed);
         for (segments, line) in visitor.edges {
@@ -466,180 +472,6 @@ fn collect_leaves(tree: &syn::UseTree, prefix: &mut Vec<String>, out: &mut Vec<V
             for tree in &group.items {
                 collect_leaves(tree, prefix, out);
             }
-        }
-    }
-}
-
-/// `#[path]` overrides: exact target files and target directories (for
-/// `…/mod.rs` targets), each mapped to the declaring module's top level.
-#[derive(Debug, Default)]
-struct PathMap {
-    files: HashMap<PathBuf, String>,
-    dirs: Vec<(PathBuf, String)>,
-}
-
-impl PathMap {
-    /// The override top for `file`, if any: exact file first, then the
-    /// longest matching target directory.
-    fn top_for(&self, file: &Path) -> Option<String> {
-        if let Some(top) = self.files.get(file) {
-            return Some(top.clone());
-        }
-        self.dir_for(file).map(|(_, top)| top.clone())
-    }
-
-    /// The longest matching target directory for `file`, if any.
-    fn dir_for(&self, file: &Path) -> Option<(&PathBuf, &String)> {
-        let mut best: Option<(&PathBuf, &String)> = None;
-        for entry in &self.dirs {
-            let inside = file.starts_with(&entry.0);
-            let longer = best.is_none_or(|current: (&PathBuf, &String)| {
-                entry.0.components().count() > current.0.components().count()
-            });
-            if inside && longer {
-                best = Some((&entry.0, &entry.1));
-            }
-        }
-        best
-    }
-
-    /// Full module segments of `file` for `super`/`self` resolution: an
-    /// exact `#[path]` target is its declared top; a file under a mapped
-    /// `…/mod.rs` directory is the top plus the relative path; every other
-    /// file uses file layout. The crate root is the empty stack.
-    fn full_segments(&self, src: &Path, file: &Path) -> Vec<String> {
-        if let Some(top) = self.files.get(file) {
-            return vec![top.clone()];
-        }
-        if let Some((dir, top)) = self.dir_for(file) {
-            let mut segments = vec![top.clone()];
-            if let Ok(relative) = file.strip_prefix(dir) {
-                let mut parts: Vec<String> = relative
-                    .components()
-                    .map(|component| component.as_os_str().to_string_lossy().into_owned())
-                    .collect();
-                if let Some(last) = parts.last_mut()
-                    && let Some(stem) = last.strip_suffix(".rs")
-                {
-                    *last = stem.to_owned();
-                }
-                if parts.last().is_some_and(|last| last == "mod") {
-                    parts.pop();
-                }
-                segments.extend(parts);
-            }
-            return segments;
-        }
-        let layout = module_path_for(src, file);
-        if layout.is_empty() {
-            Vec::new()
-        } else {
-            layout.split("::").map(str::to_owned).collect()
-        }
-    }
-}
-
-/// Read every declaration-form `#[path = "…"] mod name;` under `src`: the
-/// crate root (`lib.rs`, else `main.rs`) first, then every file whose text
-/// mentions `#[path`, with the declarer resolved through the root pass.
-fn path_overrides(src: &Path, files: &[PathBuf]) -> Result<PathMap, ArchError> {
-    let mut map = PathMap::default();
-    for root in ["lib.rs", "main.rs"] {
-        let path = src.join(root);
-        if path.is_file() {
-            collect_path_decls(src, &path, None, &mut map)?;
-            break;
-        }
-    }
-    for file in files {
-        let is_root = file.parent() == Some(src)
-            && file
-                .file_name()
-                .is_some_and(|name| name == "lib.rs" || name == "main.rs");
-        if is_root {
-            continue;
-        }
-        let text = read_source(file)?;
-        if !text.contains("#[path") {
-            continue;
-        }
-        let declarer = map
-            .top_for(file)
-            .or_else(|| top_of(&module_path_for(src, file)));
-        collect_path_decls(src, file, declarer.as_deref(), &mut map)?;
-    }
-    Ok(map)
-}
-
-fn top_of(module: &str) -> Option<String> {
-    module
-        .split("::")
-        .next()
-        .filter(|top| !top.is_empty())
-        .map(str::to_owned)
-}
-
-/// Record the `#[path]` declarations of one file. `file_top` is the
-/// resolved top of the declaring file, or `None` for the crate root file
-/// (whose declarations open new top levels).
-fn collect_path_decls(
-    src: &Path,
-    file: &Path,
-    file_top: Option<&str>,
-    map: &mut PathMap,
-) -> Result<(), ArchError> {
-    let text = read_source(file)?;
-    if !text.contains("#[path") {
-        return Ok(());
-    }
-    let parsed = syn::parse_file(&text).map_err(|error| ArchError::Parse {
-        file: file.display().to_string(),
-        message: error.to_string(),
-    })?;
-    let base = file.parent().unwrap_or(src).to_path_buf();
-    let mut visitor = PathDeclVisitor {
-        base,
-        file_top,
-        stack: Vec::new(),
-        map,
-    };
-    visitor.visit_file(&parsed);
-    Ok(())
-}
-
-struct PathDeclVisitor<'a> {
-    base: PathBuf,
-    file_top: Option<&'a str>,
-    stack: Vec<String>,
-    map: &'a mut PathMap,
-}
-
-impl<'ast> Visit<'ast> for PathDeclVisitor<'_> {
-    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
-        if let Some((_, content)) = &node.content {
-            self.stack.push(node.ident.to_string());
-            for item in content {
-                self.visit_item(item);
-            }
-            self.stack.pop();
-            return;
-        }
-        let Some(path) = path_attr_value(&node.attrs) else {
-            return;
-        };
-        let top = match self.file_top {
-            Some(top) => top.to_owned(),
-            None => match self.stack.first() {
-                Some(inline) => inline.clone(),
-                None => node.ident.to_string(),
-            },
-        };
-        let target = clean_path(&self.base.join(&path));
-        self.map.files.insert(target.clone(), top.clone());
-        if (path == "mod.rs" || path.ends_with("/mod.rs"))
-            && let Some(dir) = target.parent()
-        {
-            self.map.dirs.push((dir.to_path_buf(), top));
         }
     }
 }

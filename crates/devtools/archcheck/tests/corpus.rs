@@ -24,7 +24,7 @@ enum EditKind {
     MoveMethod,
     VisToPubSuper,
     AddUse,
-    AddModDecl,
+    ModDeclNewFile,
     AddReexport,
     Whitespace,
     Comment,
@@ -46,6 +46,17 @@ enum EditKind {
     ItemDuplicated,
     MethodBodyChanged,
     ConstChanged,
+    InlineModAttr,
+    InlineModMove,
+    FileInnerAttr,
+    ExternAbi,
+    ExternAttr,
+    ExternUnsafe,
+    EmptyExternDropped,
+    LoneModDecl,
+    ModDeclAttr,
+    ModVisChanged,
+    MoveIntoExistingModule,
 }
 
 /// Every [`EditKind`] variant. Update alongside the enum: the coverage test
@@ -55,7 +66,7 @@ const ALL_KINDS: &[EditKind] = &[
     EditKind::MoveMethod,
     EditKind::VisToPubSuper,
     EditKind::AddUse,
-    EditKind::AddModDecl,
+    EditKind::ModDeclNewFile,
     EditKind::AddReexport,
     EditKind::Whitespace,
     EditKind::Comment,
@@ -76,6 +87,17 @@ const ALL_KINDS: &[EditKind] = &[
     EditKind::ItemDuplicated,
     EditKind::MethodBodyChanged,
     EditKind::ConstChanged,
+    EditKind::InlineModAttr,
+    EditKind::InlineModMove,
+    EditKind::FileInnerAttr,
+    EditKind::ExternAbi,
+    EditKind::ExternAttr,
+    EditKind::ExternUnsafe,
+    EditKind::EmptyExternDropped,
+    EditKind::LoneModDecl,
+    EditKind::ModDeclAttr,
+    EditKind::ModVisChanged,
+    EditKind::MoveIntoExistingModule,
 ];
 
 struct Case {
@@ -122,10 +144,13 @@ const CASES: &[Case] = &[
         files: &["parent.rs"], expect_move_only: true, must_mention: None,
     },
     Case {
-        kind: EditKind::AddModDecl, name: "add-mod-decl",
+        kind: EditKind::ModDeclNewFile, name: "bare-decl-with-new-file",
         base: &[("parent.rs", "pub fn f() -> u32 {\n    1\n}\n")],
-        head: &[("parent.rs", "mod child;\n\npub fn f() -> u32 {\n    1\n}\n")],
-        files: &["parent.rs"], expect_move_only: true, must_mention: None,
+        head: &[
+            ("parent.rs", "mod child;\n\npub fn f() -> u32 {\n    1\n}\n"),
+            ("child.rs", ""),
+        ],
+        files: &["parent.rs", "child.rs"], expect_move_only: true, must_mention: None,
     },
     Case {
         kind: EditKind::AddReexport, name: "add-pub-crate-reexport",
@@ -227,7 +252,7 @@ const CASES: &[Case] = &[
         kind: EditKind::ItemDropped, name: "item-dropped",
         base: &[("parent.rs", "pub fn kept() -> u32 {\n    1\n}\n\npub fn dropped() -> u32 {\n    2\n}\n")],
         head: &[("parent.rs", "pub fn kept() -> u32 {\n    1\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("dropped"),
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("fn dropped"),
     },
     Case {
         kind: EditKind::ItemDuplicated, name: "item-duplicated",
@@ -246,6 +271,72 @@ const CASES: &[Case] = &[
         base: &[("parent.rs", "pub const LIMIT: u32 = 64;\n")],
         head: &[("parent.rs", "pub const LIMIT: u32 = 65;\n")],
         files: &["parent.rs"], expect_move_only: false, must_mention: Some("LIMIT"),
+    },
+    Case {
+        kind: EditKind::InlineModAttr, name: "inline-mod-attr-changed",
+        base: &[("parent.rs", "#[cfg(test)]\nmod tests {\n    #[test]\n    fn counts() {\n        assert!(true);\n    }\n}\n")],
+        head: &[("parent.rs", "#[cfg(not(test))]\nmod tests {\n    #[test]\n    fn counts() {\n        assert!(true);\n    }\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("tests"),
+    },
+    Case {
+        kind: EditKind::InlineModMove, name: "item-moved-between-inline-mods",
+        base: &[("parent.rs", "mod one {\n    pub fn f() -> u32 {\n        1\n    }\n}\n\nmod two {}\n")],
+        head: &[("parent.rs", "mod one {}\n\nmod two {\n    pub fn f() -> u32 {\n        1\n    }\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("fn f"),
+    },
+    Case {
+        kind: EditKind::FileInnerAttr, name: "file-inner-attr-changed",
+        base: &[("parent.rs", "#![cfg(test)]\n\npub fn f() -> u32 {\n    1\n}\n")],
+        head: &[("parent.rs", "#![cfg(not(test))]\n\npub fn f() -> u32 {\n    1\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("inner parent.rs"),
+    },
+    Case {
+        kind: EditKind::ExternAbi, name: "extern-abi-changed",
+        base: &[("parent.rs", "unsafe extern \"C\" {\n    fn foreign(input: u32) -> u32;\n}\n")],
+        head: &[("parent.rs", "unsafe extern \"system\" {\n    fn foreign(input: u32) -> u32;\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("foreign"),
+    },
+    Case {
+        kind: EditKind::ExternAttr, name: "extern-attr-changed",
+        base: &[("parent.rs", "#[link(name = \"a\")]\nunsafe extern \"C\" {\n    fn foreign(input: u32) -> u32;\n}\n")],
+        head: &[("parent.rs", "#[link(name = \"b\")]\nunsafe extern \"C\" {\n    fn foreign(input: u32) -> u32;\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("foreign"),
+    },
+    Case {
+        kind: EditKind::ExternUnsafe, name: "extern-unsafe-dropped",
+        base: &[("parent.rs", "unsafe extern \"C\" {\n    fn foreign(input: u32) -> u32;\n}\n")],
+        head: &[("parent.rs", "extern \"C\" {\n    fn foreign(input: u32) -> u32;\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("foreign"),
+    },
+    Case {
+        kind: EditKind::EmptyExternDropped, name: "empty-extern-block-dropped",
+        base: &[("parent.rs", "unsafe extern \"C\" {}\n")],
+        head: &[("parent.rs", "")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("extern extern"),
+    },
+    Case {
+        kind: EditKind::LoneModDecl, name: "decl-without-compared-body",
+        base: &[("parent.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        head: &[("parent.rs", "mod child;\n\npub fn f() -> u32 {\n    1\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("child"),
+    },
+    Case {
+        kind: EditKind::ModDeclAttr, name: "mod-decl-attr-changed",
+        base: &[("parent.rs", "mod m;\n"), ("m.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        head: &[("parent.rs", "#[cfg(windows)]\nmod m;\n"), ("m.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        files: &["parent.rs", "m.rs"], expect_move_only: false, must_mention: Some("mod m @"),
+    },
+    Case {
+        kind: EditKind::ModVisChanged, name: "mod-decl-vis-changed",
+        base: &[("parent.rs", "mod m;\n"), ("m.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        head: &[("parent.rs", "pub mod m;\n"), ("m.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        files: &["parent.rs", "m.rs"], expect_move_only: false, must_mention: Some("mod m @"),
+    },
+    Case {
+        kind: EditKind::MoveIntoExistingModule, name: "move-into-existing-module",
+        base: &[("parent.rs", "pub fn f() -> u32 {\n    1\n}\n"), ("child.rs", "pub fn g() -> u32 {\n    2\n}\n")],
+        head: &[("parent.rs", "mod child;\n"), ("child.rs", "pub fn f() -> u32 {\n    1\n}\n\npub fn g() -> u32 {\n    2\n}\n")],
+        files: &["parent.rs", "child.rs"], expect_move_only: false, must_mention: Some("fn f"),
     },
 ];
 
@@ -273,7 +364,7 @@ fn stage(case: &Case) -> PathBuf {
 fn corpus_covers_every_edit_kind() {
     // Pin the enum size so a new variant without an `ALL_KINDS` entry
     // fails here rather than slipping through uncovered.
-    assert_eq!(ALL_KINDS.len(), 25, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 36, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let covered: HashSet<EditKind> = CASES.iter().map(|case| case.kind).collect();
@@ -316,5 +407,207 @@ fn corpus_verdicts_match() {
                 case.name
             );
         }
+    }
+}
+
+/// Every `syn::Item` variant. `syn::Item` is `#[non_exhaustive]`, so future
+/// variants hit the collector's wildcard arm, which refuses with
+/// `Unsupported` (deny by default); that arm cannot be named here by
+/// construction.
+const ALL_VARIANTS: &[&str] = &[
+    "Const",
+    "Enum",
+    "ExternCrate",
+    "Fn",
+    "ForeignMod",
+    "Impl",
+    "Macro",
+    "Mod",
+    "Static",
+    "Struct",
+    "Trait",
+    "TraitAlias",
+    "Type",
+    "Union",
+    "Use",
+    "Verbatim",
+];
+
+struct VariantCase {
+    variant: &'static str,
+    name: &'static str,
+    base: &'static [(&'static str, &'static str)],
+    head: &'static [(&'static str, &'static str)],
+    files: &'static [&'static str],
+    expect_move_only: bool,
+    /// Proves the head primary source really parses to this variant.
+    check: fn(&str) -> bool,
+}
+
+fn first_item(src: &str) -> Option<syn::Item> {
+    syn::parse_file(src)
+        .ok()
+        .and_then(|file| file.items.into_iter().next())
+}
+
+fn any_item(src: &str, mut matches: impl FnMut(&syn::Item) -> bool) -> bool {
+    syn::parse_file(src)
+        .map(|file| file.items.iter().any(&mut matches))
+        .unwrap_or(false)
+}
+
+fn is_variant(name: &str) -> fn(&str) -> bool {
+    match name {
+        "Fn" => |src| matches!(first_item(src), Some(syn::Item::Fn(_))),
+        "Struct" => |src| matches!(first_item(src), Some(syn::Item::Struct(_))),
+        "Enum" => |src| matches!(first_item(src), Some(syn::Item::Enum(_))),
+        "Union" => |src| matches!(first_item(src), Some(syn::Item::Union(_))),
+        "Const" => |src| matches!(first_item(src), Some(syn::Item::Const(_))),
+        "Static" => |src| matches!(first_item(src), Some(syn::Item::Static(_))),
+        "Type" => |src| matches!(first_item(src), Some(syn::Item::Type(_))),
+        "Trait" => |src| matches!(first_item(src), Some(syn::Item::Trait(_))),
+        "TraitAlias" => |src| matches!(first_item(src), Some(syn::Item::TraitAlias(_))),
+        "Impl" => |src| any_item(src, |item| matches!(item, syn::Item::Impl(_))),
+        "ForeignMod" => |src| matches!(first_item(src), Some(syn::Item::ForeignMod(_))),
+        "Macro" => |src| matches!(first_item(src), Some(syn::Item::Macro(_))),
+        "ExternCrate" => |src| matches!(first_item(src), Some(syn::Item::ExternCrate(_))),
+        _ => |_| false,
+    }
+}
+
+fn is_mod_inline(src: &str) -> bool {
+    matches!(
+        first_item(src),
+        Some(syn::Item::Mod(item)) if item.content.is_some()
+    )
+}
+
+fn is_mod_decl(src: &str) -> bool {
+    matches!(
+        first_item(src),
+        Some(syn::Item::Mod(item)) if item.content.is_none()
+    )
+}
+
+fn is_use(src: &str) -> bool {
+    matches!(first_item(src), Some(syn::Item::Use(_)))
+}
+
+#[rustfmt::skip]
+fn variant_cases() -> Vec<VariantCase> {
+    vec![
+    VariantCase { variant: "Fn", name: "variant-fn",
+        base: &[("parent.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        head: &[("parent.rs", "pub fn f() -> u32 {\n    2\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, check: is_variant("Fn") },
+    VariantCase { variant: "Struct", name: "variant-struct",
+        base: &[("parent.rs", "pub struct S {\n    pub a: u32,\n}\n")],
+        head: &[("parent.rs", "pub struct S {\n    pub a: u64,\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, check: is_variant("Struct") },
+    VariantCase { variant: "Enum", name: "variant-enum",
+        base: &[("parent.rs", "pub enum E {\n    A,\n    B,\n}\n")],
+        head: &[("parent.rs", "pub enum E {\n    A,\n    C,\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, check: is_variant("Enum") },
+    VariantCase { variant: "Union", name: "variant-union",
+        base: &[("parent.rs", "pub union U {\n    pub a: u32,\n}\n")],
+        head: &[("parent.rs", "pub union U {\n    pub a: u64,\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, check: is_variant("Union") },
+    VariantCase { variant: "Const", name: "variant-const",
+        base: &[("parent.rs", "pub const C: u32 = 1;\n")],
+        head: &[("parent.rs", "pub const C: u32 = 2;\n")],
+        files: &["parent.rs"], expect_move_only: false, check: is_variant("Const") },
+    VariantCase { variant: "Static", name: "variant-static",
+        base: &[("parent.rs", "pub static S: u32 = 1;\n")],
+        head: &[("parent.rs", "pub static S: u32 = 2;\n")],
+        files: &["parent.rs"], expect_move_only: false, check: is_variant("Static") },
+    VariantCase { variant: "Type", name: "variant-type",
+        base: &[("parent.rs", "pub type T = u32;\n")],
+        head: &[("parent.rs", "pub type T = u64;\n")],
+        files: &["parent.rs"], expect_move_only: false, check: is_variant("Type") },
+    VariantCase { variant: "Trait", name: "variant-trait",
+        base: &[("parent.rs", "pub trait T {\n    fn f(&self);\n}\n")],
+        head: &[("parent.rs", "pub trait T {\n    fn g(&self);\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, check: is_variant("Trait") },
+    VariantCase { variant: "TraitAlias", name: "variant-trait-alias",
+        base: &[("parent.rs", "pub trait T = Clone;\n")],
+        head: &[("parent.rs", "pub trait T = Clone + Send;\n")],
+        files: &["parent.rs"], expect_move_only: false, check: is_variant("TraitAlias") },
+    VariantCase { variant: "Impl", name: "variant-impl",
+        base: &[("parent.rs", "pub struct S;\n\nimpl S {\n    pub fn m(&self) -> u32 {\n        1\n    }\n}\n")],
+        head: &[("parent.rs", "pub struct S;\n\nimpl S {\n    pub fn m(&self) -> u32 {\n        2\n    }\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, check: is_variant("Impl") },
+    VariantCase { variant: "ForeignMod", name: "variant-foreign-mod",
+        base: &[("parent.rs", "unsafe extern \"C\" {\n    fn f() -> u32;\n}\n")],
+        head: &[("parent.rs", "unsafe extern \"system\" {\n    fn f() -> u32;\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, check: is_variant("ForeignMod") },
+    VariantCase { variant: "Macro", name: "variant-macro",
+        base: &[("parent.rs", "macro_rules! m {\n    () => {\n        1\n    };\n}\n")],
+        head: &[("parent.rs", "macro_rules! m {\n    () => {\n        2\n    };\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, check: is_variant("Macro") },
+    VariantCase { variant: "ExternCrate", name: "variant-extern-crate",
+        base: &[("parent.rs", "extern crate foo;\n")],
+        head: &[("parent.rs", "extern crate bar;\n")],
+        files: &["parent.rs"], expect_move_only: false, check: is_variant("ExternCrate") },
+    VariantCase { variant: "Mod", name: "variant-mod-inline-compared",
+        base: &[("parent.rs", "mod m {\n    pub fn f() -> u32 {\n        1\n    }\n}\n")],
+        head: &[("parent.rs", "mod m {\n    pub fn f() -> u32 {\n        2\n    }\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, check: is_mod_inline },
+    VariantCase { variant: "Mod", name: "variant-mod-decl-allowlisted",
+        base: &[("parent.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        head: &[("parent.rs", "mod child;\n\npub fn f() -> u32 {\n    1\n}\n"), ("child.rs", "")],
+        files: &["parent.rs", "child.rs"], expect_move_only: true, check: is_mod_decl },
+    VariantCase { variant: "Use", name: "variant-use-allowlisted",
+        base: &[("parent.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        head: &[("parent.rs", "use std::vec::Vec;\n\npub fn f() -> u32 {\n    1\n}\n")],
+        files: &["parent.rs"], expect_move_only: true, check: is_use },
+    ]
+}
+
+#[test]
+fn item_variants_have_explicit_disposition() {
+    // `Verbatim` never arises from `parse_file`; its three collector arms
+    // are unit-tested inside `moves.rs`. Every other variant proves its
+    // disposition here: compared (a mutation rejects) or allowlisted.
+    assert_eq!(ALL_VARIANTS.len(), 16, "update ALL_VARIANTS with syn");
+    let mut covered: HashSet<&str> = variant_cases().iter().map(|row| row.variant).collect();
+    covered.insert("Verbatim");
+    for variant in ALL_VARIANTS {
+        assert!(
+            covered.contains(variant),
+            "syn::Item variant {variant} has no disposition proof"
+        );
+    }
+    for row in variant_cases() {
+        let primary = row.head[0].1;
+        assert!(
+            (row.check)(primary),
+            "row {} does not parse as {}",
+            row.name,
+            row.variant
+        );
+        let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let root = std::env::temp_dir().join(format!(
+            "archcheck-variant-{}-{}-{}",
+            row.name,
+            std::process::id(),
+            id
+        ));
+        for (side, files) in [("base", row.base), ("head", row.head)] {
+            let dir = root.join(side);
+            std::fs::create_dir_all(&dir).unwrap();
+            for (name, content) in files {
+                std::fs::write(dir.join(name), content).unwrap();
+            }
+        }
+        let files: Vec<PathBuf> = row.files.iter().map(PathBuf::from).collect();
+        let report = moves::verify(&root.join("base"), &root.join("head"), &files)
+            .unwrap_or_else(|error| panic!("row {}: unexpected error: {error}", row.name));
+        assert_eq!(
+            report.is_move_only(),
+            row.expect_move_only,
+            "row {} ({}): unexpected verdict: {report:?}",
+            row.name,
+            row.variant
+        );
     }
 }

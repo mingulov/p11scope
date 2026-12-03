@@ -155,6 +155,75 @@ fn census_reports_optional_collections() {
 }
 
 #[test]
+fn census_reports_tuple_and_enum_fields() {
+    // Tuple positions are named `0`, `1`, …; enum variant fields are
+    // `Variant.field` / `Variant.0`. All route through the same visitor.
+    let root = stage_fixture("census_tuple");
+    let owners = ["Engine".to_owned(), "Named".to_owned(), "Load".to_owned()];
+    let rows = census::collection_fields(&root.join("src"), &owners).unwrap();
+    let summary: Vec<(String, String, String, bool, bool)> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.owner.clone(),
+                row.field.clone(),
+                row.container.clone(),
+                row.metered,
+                row.optional,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (
+                "Engine".to_owned(),
+                "0".to_owned(),
+                "Vec".to_owned(),
+                false,
+                false
+            ),
+            (
+                "Engine".to_owned(),
+                "1".to_owned(),
+                "BTreeMap".to_owned(),
+                false,
+                true
+            ),
+            (
+                "Named".to_owned(),
+                "direct".to_owned(),
+                "Vec".to_owned(),
+                false,
+                false
+            ),
+            (
+                "Load".to_owned(),
+                "Table.0".to_owned(),
+                "HashMap".to_owned(),
+                false,
+                false
+            ),
+            (
+                "Load".to_owned(),
+                "Named.seen".to_owned(),
+                "HashSet".to_owned(),
+                false,
+                false
+            ),
+            (
+                "Load".to_owned(),
+                "Named.pending".to_owned(),
+                "VecDeque".to_owned(),
+                false,
+                false
+            ),
+        ],
+        "unexpected census rows: {rows:?}"
+    );
+}
+
+#[test]
 fn census_recognises_admit_metering_pattern() {
     // I2: the pre-charged I/O layer passes `admit: &mut dyn FnMut() ->
     // bool`; the census must list those sites so the credit lane can sort

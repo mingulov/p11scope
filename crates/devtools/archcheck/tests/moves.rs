@@ -51,11 +51,12 @@ fn moves_accepts_impl_split_across_child_modules() {
     )
     .unwrap();
     assert!(report.is_move_only(), "expected move-only, got {report:?}");
-    assert_eq!(report.items_base, 5, "{report:?}");
-    assert_eq!(report.items_head, 5, "{report:?}");
+    assert_eq!(report.items_base, 6, "{report:?}");
+    assert_eq!(report.items_head, 6, "{report:?}");
     assert_eq!(report.moved, 2, "{report:?}");
     assert_eq!(report.visibility_widened, 0, "{report:?}");
     assert_eq!(report.reexports_added, 0, "{report:?}");
+    assert_eq!(report.mods_created, 1, "{report:?}");
 }
 
 #[test]
@@ -68,11 +69,12 @@ fn moves_accepts_visibility_widened_to_split_root() {
     )
     .unwrap();
     assert!(report.is_move_only(), "expected move-only, got {report:?}");
-    assert_eq!(report.items_base, 2, "{report:?}");
-    assert_eq!(report.items_head, 2, "{report:?}");
+    assert_eq!(report.items_base, 3, "{report:?}");
+    assert_eq!(report.items_head, 3, "{report:?}");
     assert_eq!(report.moved, 1, "{report:?}");
     assert_eq!(report.visibility_widened, 1, "{report:?}");
     assert_eq!(report.reexports_added, 1, "{report:?}");
+    assert_eq!(report.mods_created, 1, "{report:?}");
 }
 
 #[test]
@@ -134,6 +136,9 @@ fn moves_keeps_cfg_test_items_and_attribute_stacks() {
     .unwrap();
     assert!(report.is_move_only(), "expected move-only, got {report:?}");
     assert_eq!(report.moved, 2, "{report:?}");
+    // The extracted declaration matches the inline envelope; it is proven,
+    // not allowlisted.
+    assert_eq!(report.mods_created, 0, "{report:?}");
 
     // Failure twin: dropping one attribute line is a changed body.
     let tests_rs = root.join("head/tests.rs");
@@ -163,6 +168,7 @@ fn moves_handles_generic_impl_headers() {
     .unwrap();
     assert!(report.is_move_only(), "expected move-only, got {report:?}");
     assert_eq!(report.moved, 1, "{report:?}");
+    assert_eq!(report.mods_created, 1, "{report:?}");
 
     // Failure twin: loosening the impl header is a changed method.
     let child_rs = root.join("head/child.rs");

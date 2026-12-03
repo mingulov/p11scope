@@ -9,17 +9,18 @@
 //! modules, `pub` methods and associated items of `impl` blocks, and the
 //! methods of `pub` traits.
 //!
-//! Module paths and effective publicity come from a resolution index built
-//! from `mod` declarations (including `#[path]`, first-wins for a file
-//! included twice): a `pub` item in a file reached through a private `mod`
-//! is not listed, and items in a `#[path]`-mapped file are reported under
-//! the declared module name. Files outside the index (no crate root, or
-//! orphan files no declaration reaches) fall back to file layout and are
-//! assumed public. `#[macro_export]` macros always escape to the crate
-//! root, whatever module defines them.
+//! Module paths and effective publicity come from the shared
+//! [`crate::modtree`] resolution tree (full declared paths at any nesting
+//! depth, including nested `#[path]`): a `pub` item in a file reached
+//! through a private `mod` is not listed, and items in a `#[path]`-mapped
+//! file are reported under the declared module name. Only files reachable
+//! in the tree are listed; orphan files no declaration reaches are not
+//! crate code and are omitted. A directory without a crate root
+//! (`src/lib.rs` or `src/main.rs`) is a usage error. `#[macro_export]`
+//! macros always escape to the crate root, whatever reachable module
+//! defines them.
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use proc_macro2::TokenStream;
 use quote::ToTokens;
@@ -27,10 +28,8 @@ use serde::{Deserialize, Serialize};
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
-use crate::{
-    ArchError, clean_path, module_path_for, normalize_ws, path_attr_value, read_source,
-    walk_rs_files,
-};
+use crate::modtree::ModuleTree;
+use crate::{ArchError, normalize_ws, read_source, walk_rs_files};
 
 /// Schema id written by the `api` CLI output.
 pub const SCHEMA: &str = "p11scope-archcheck-api/1";
@@ -68,10 +67,17 @@ pub fn public_items(crate_root: &Path) -> Result<Vec<ApiItem>, ArchError> {
         walk_rs_files(&src_dir.clone().unwrap_or_else(|| crate_root.to_path_buf()))?
     };
     let index = if single {
-        HashMap::new()
+        ModuleTree::default()
     } else {
         let root = src_dir.clone().unwrap_or_else(|| crate_root.to_path_buf());
-        index_modules(&root)?
+        let tree = ModuleTree::for_crate(&root)?;
+        if tree.root().is_none() {
+            return Err(ArchError::Usage(format!(
+                "api: no crate root (src/lib.rs or src/main.rs) under {}",
+                root.display()
+            )));
+        }
+        tree
     };
     let mut items = Vec::new();
     for file in &files {
@@ -83,13 +89,11 @@ pub fn public_items(crate_root: &Path) -> Result<Vec<ApiItem>, ArchError> {
         let (module, file_public) = if single {
             (String::new(), true)
         } else {
-            let root = src_dir.clone().unwrap_or_else(|| crate_root.to_path_buf());
-            match index.get(file) {
-                Some(info) => (info.path.join("::"), info.public),
-                // No crate root, or an orphan no declaration reaches:
-                // file layout, assumed public.
-                None => (module_path_for(&root, file), true),
-            }
+            // Orphans are not crate code: omitted, never assumed public.
+            let Some(info) = index.get(file) else {
+                continue;
+            };
+            (info.path.join("::"), info.public)
         };
         let mut stack = Vec::new();
         if !module.is_empty() {
@@ -111,109 +115,6 @@ pub fn public_items(crate_root: &Path) -> Result<Vec<ApiItem>, ArchError> {
             .then_with(|| left.kind.cmp(&right.kind))
     });
     Ok(items)
-}
-
-/// One indexed file: its declared module path and whether every `mod`
-/// on the chain from the crate root is unrestricted `pub`.
-#[derive(Debug, Clone)]
-struct FileModule {
-    path: Vec<String>,
-    public: bool,
-}
-
-/// Index every file reachable from the crate root (`src/lib.rs`, else
-/// `src/main.rs`) through `mod` declarations, following `#[path]`.
-/// First-wins for a file included twice. Empty when there is no root.
-fn index_modules(src: &Path) -> Result<HashMap<PathBuf, FileModule>, ArchError> {
-    let mut index = HashMap::new();
-    let root = if src.join("lib.rs").is_file() {
-        src.join("lib.rs")
-    } else if src.join("main.rs").is_file() {
-        src.join("main.rs")
-    } else {
-        return Ok(index);
-    };
-    index_file(&root, Vec::new(), true, &mut index)?;
-    Ok(index)
-}
-
-fn index_file(
-    file: &Path,
-    path: Vec<String>,
-    public: bool,
-    index: &mut HashMap<PathBuf, FileModule>,
-) -> Result<(), ArchError> {
-    if index.contains_key(file) {
-        return Ok(());
-    }
-    index.insert(
-        file.to_path_buf(),
-        FileModule {
-            path: path.clone(),
-            public,
-        },
-    );
-    let text = read_source(file)?;
-    let parsed = syn::parse_file(&text).map_err(|error| ArchError::Parse {
-        file: file.display().to_string(),
-        message: error.to_string(),
-    })?;
-    let dir = children_dir(file);
-    index_items(&parsed.items, &path, public, &dir, index)
-}
-
-fn index_items(
-    items: &[syn::Item],
-    path: &[String],
-    public: bool,
-    dir: &Path,
-    index: &mut HashMap<PathBuf, FileModule>,
-) -> Result<(), ArchError> {
-    for item in items {
-        let syn::Item::Mod(item_mod) = item else {
-            continue;
-        };
-        let name = item_mod.ident.to_string();
-        let item_public = public && is_public(&item_mod.vis);
-        if let Some((_, content)) = &item_mod.content {
-            let mut child_path = path.to_vec();
-            child_path.push(name.clone());
-            index_items(content, &child_path, item_public, &dir.join(&name), index)?;
-            continue;
-        }
-        let target = match path_attr_value(&item_mod.attrs) {
-            Some(mapped) => clean_path(&dir.join(&mapped)),
-            None => {
-                let sibling = dir.join(format!("{name}.rs"));
-                if sibling.is_file() {
-                    sibling
-                } else {
-                    dir.join(&name).join("mod.rs")
-                }
-            }
-        };
-        // A declaration without a file cannot compile; there is nothing
-        // to index for it.
-        if !target.is_file() {
-            continue;
-        }
-        let mut child_path = path.to_vec();
-        child_path.push(name);
-        index_file(&target, child_path, item_public, index)?;
-    }
-    Ok(())
-}
-
-/// Directory holding a file's out-of-line children: the parent directory
-/// for `mod.rs`/`lib.rs`/`main.rs`, else the sibling directory named for
-/// the file stem.
-fn children_dir(file: &Path) -> PathBuf {
-    let parent = file.parent().unwrap_or(file).to_path_buf();
-    match file.file_stem().and_then(|stem| stem.to_str()) {
-        Some("mod" | "lib" | "main") => parent,
-        Some(stem) => parent.join(stem),
-        None => parent,
-    }
 }
 
 struct ModFrame {

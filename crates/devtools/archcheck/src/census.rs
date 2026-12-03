@@ -2,12 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! The field census: every collection-typed field of the paced owners.
 //!
-//! [`collection_fields`] lists each named-field whose type is one of the
+//! [`collection_fields`] lists each field whose type is one of the
 //! six metered containers (`HashMap`, `BTreeMap`, `HashSet`, `BTreeSet`,
 //! `Vec`, `VecDeque`), or that container wrapped in `Metered<…>`, on any
-//! struct whose name is in `owners`. An `Option<…>` around the collection
-//! (or around the `Metered<…>`) is still owned when `Some`, so it is a
-//! census row with [`FieldRow::optional`] set; the full type text stays in
+//! struct or enum whose name is in `owners`. Named, tuple and enum-variant
+//! fields all route through the single [`classify`] type visitor; tuple
+//! positions are named `0`, `1`, … and variant fields `Variant.field` or
+//! `Variant.0`. An `Option<…>` around the collection (or around the
+//! `Metered<…>`) is still owned when `Some`, so it is a census row with
+//! [`FieldRow::optional`] set; the full type text stays in
 //! [`FieldRow::ty`]. Only owned path types (through parentheses) are
 //! recognised; a field behind a reference, an alias or a smart pointer
 //! other than `Option` is not a census row.
@@ -119,31 +122,89 @@ struct FieldVisitor<'a> {
     file: String,
 }
 
+impl FieldVisitor<'_> {
+    fn push_row(&mut self, owner: &str, field: String, ty: &syn::Type, line: usize) {
+        if let Some((container, metered, optional)) = classify(ty) {
+            self.rows.push(FieldRow {
+                owner: owner.to_owned(),
+                field,
+                ty: normalize_ws(&ty.to_token_stream().to_string()),
+                container,
+                metered,
+                optional,
+                file: self.file.clone(),
+                line,
+            });
+        }
+    }
+
+    fn struct_fields(&mut self, owner: &str, fields: &syn::Fields) {
+        match fields {
+            syn::Fields::Named(named) => {
+                for field in &named.named {
+                    let Some(name) = field.ident.as_ref().map(ToString::to_string) else {
+                        continue;
+                    };
+                    let line = field.span().start().line;
+                    self.push_row(owner, name, &field.ty, line);
+                }
+            }
+            syn::Fields::Unnamed(unnamed) => {
+                for (index, field) in unnamed.unnamed.iter().enumerate() {
+                    let line = field.span().start().line;
+                    self.push_row(owner, index.to_string(), &field.ty, line);
+                }
+            }
+            syn::Fields::Unit => {}
+        }
+    }
+}
+
 impl<'ast> Visit<'ast> for FieldVisitor<'_> {
     fn visit_item_struct(&mut self, node: &'ast syn::ItemStruct) {
         let owner = node.ident.to_string();
-        if self.owners.contains(owner.as_str())
-            && let syn::Fields::Named(fields) = &node.fields
-        {
-            for field in &fields.named {
-                let Some(name) = field.ident.as_ref().map(ToString::to_string) else {
-                    continue;
-                };
-                if let Some((container, metered, optional)) = classify(&field.ty) {
-                    self.rows.push(FieldRow {
-                        owner: owner.clone(),
-                        field: name,
-                        ty: normalize_ws(&field.ty.to_token_stream().to_string()),
-                        container,
-                        metered,
-                        optional,
-                        file: self.file.clone(),
-                        line: field.span().start().line,
-                    });
+        if self.owners.contains(owner.as_str()) {
+            self.struct_fields(&owner, &node.fields);
+        }
+        syn::visit::visit_item_struct(self, node);
+    }
+
+    fn visit_item_enum(&mut self, node: &'ast syn::ItemEnum) {
+        let owner = node.ident.to_string();
+        if self.owners.contains(owner.as_str()) {
+            for variant in &node.variants {
+                let variant_name = variant.ident.to_string();
+                match &variant.fields {
+                    syn::Fields::Named(named) => {
+                        for field in &named.named {
+                            let Some(name) = field.ident.as_ref().map(ToString::to_string) else {
+                                continue;
+                            };
+                            let line = field.span().start().line;
+                            self.push_row(
+                                &owner,
+                                format!("{variant_name}.{name}"),
+                                &field.ty,
+                                line,
+                            );
+                        }
+                    }
+                    syn::Fields::Unnamed(unnamed) => {
+                        for (index, field) in unnamed.unnamed.iter().enumerate() {
+                            let line = field.span().start().line;
+                            self.push_row(
+                                &owner,
+                                format!("{variant_name}.{index}"),
+                                &field.ty,
+                                line,
+                            );
+                        }
+                    }
+                    syn::Fields::Unit => {}
                 }
             }
         }
-        syn::visit::visit_item_struct(self, node);
+        syn::visit::visit_item_enum(self, node);
     }
 }
 

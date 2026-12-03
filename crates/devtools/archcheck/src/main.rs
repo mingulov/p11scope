@@ -123,6 +123,7 @@ fn cmd_moves(args: &[String]) -> i32 {
             "extra": report.extra,
             "visibility_widened": report.visibility_widened,
             "reexports_added": report.reexports_added,
+            "mods_created": report.mods_created,
             "move_only": report.is_move_only(),
         });
         println!(
@@ -139,8 +140,8 @@ fn cmd_moves(args: &[String]) -> i32 {
             report.items_base, report.items_head, report.moved
         );
         println!(
-            "visibility widened: {} re-exports added: {}",
-            report.visibility_widened, report.reexports_added
+            "visibility widened: {} re-exports added: {} mods created: {}",
+            report.visibility_widened, report.reexports_added, report.mods_created
         );
         for (title, list) in [
             ("changed", &report.changed),

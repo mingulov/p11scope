@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+schema_version = 1
+
+[struct]
+name = "Engine"
+file = "src/engine.rs"
+constructor = "empty"
+
+[[component]]
+field = "trace"
+struct_name = "TraceState"
+owner_file = "src/engine/trace.rs"
+fields = ["ta"]
+
+[[component]]
+field = "loader"
+struct_name = "LoaderState"
+owner_file = "src/engine/loader.rs"
+fields = ["tb"]

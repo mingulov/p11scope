@@ -273,14 +273,19 @@ def subset_check(oracle, capture, rv_totals):
 
 # Expected terminal verdict per (mode, leg): (completeness,
 # verdict_detail, {gap class: sorted causes}, skipped rows). Smoke is
-# pinned from the bccb71bba (run 46940050181) and 85a4fb307 (run
-# 46895171391) pkcs11-check-smoke artifacts, whose legs read identical
-# shapes at both commits; full from the 64658b4cc pkcs11-check-full
-# artifact (single sample). Both legs read PARTIAL/concrete_gap with
-# full recall: the discovery-unavailable skips predate the v0.7.2
-# window, so they are pinned, not excused. Smoke pins the skipped
-# multiset (stable across both samples); full pins the skipped pair
-# set (repeat counts look timing-driven on one sample).
+# pinned from the pkcs11-check-smoke artifacts of privileged-tests
+# runs 46940050181 (base bccb71bba) and 46895171391 (85a4fb307),
+# whose legs read identical shapes at both commits. Both legs read
+# PARTIAL/concrete_gap with full recall: the discovery-unavailable
+# skips predate the v0.7.2 window, so they are pinned, not excused.
+# The skipped multiset is pinned (stable across both samples).
+# Full mode has NO allowed calibration artifact (full cells run on
+# schedule only; none of the synthesis-named runs 46940050181,
+# 46895171391, 45702008127, 46115860733 carries one), so full-mode
+# values are UNVERIFIED and stay out of the gate: full legs are
+# shape-checked only. The single 64658b4cc sample is recorded in
+# EXPECTED_TERMINAL_UNVERIFIED for a future calibration, never
+# consulted by the gate.
 EXPECTED_TERMINAL = {
     ("smoke", "b"): (
         "PARTIAL", "concrete_gap",
@@ -300,6 +305,11 @@ EXPECTED_TERMINAL = {
         [("discovery subject", "discovery unavailable"),
          ("discovery subject", "discovery unavailable")],
     ),
+}
+# UNVERIFIED full-mode record (single pkcs11-check-full sample from
+# schedule run 46743861676 at 64658b4cc; out-of-window source, kept
+# for a future allowed calibration). The gate never reads this table.
+EXPECTED_TERMINAL_UNVERIFIED = {
     ("full", "b"): (
         "PARTIAL", "concrete_gap",
         {"observation": ["discovery_truncated", "in_flight_at_end",
@@ -330,47 +340,46 @@ EXPECTED_TERMINAL = {
           "its earlier calls were not observed")],
     ),
 }
-# Modes whose skipped pin is a set of pairs (multiplicity unchecked).
-SKIPPED_SET_MODES = frozenset({"full"})
+# Modes whose terminal values are UNVERIFIED (no allowed calibration
+# artifact): shape-checked only, values never compared.
+UNVERIFIED_MODES = frozenset({"full"})
+COMPLETENESS_VALUES = frozenset({"COMPLETE", "PARTIAL"})
+VERDICT_DETAIL_VALUES = frozenset({
+    "clean_proven", "clean_but_unproven", "attribution_only",
+    "concrete_gap",
+})
 
 
 def terminal_verdict_check(observed, mode, leg):
     """(ok, detail): the leg reads its pinned terminal verdict exactly.
 
-    completeness, verdict_detail and the per-class cause sets compare
-    by exact equality; skipped rows compare as a multiset in smoke
-    and as a pair set in full (see EXPECTED_TERMINAL). Malformed
-    evidence refuses. A drift in either direction (a new loss row or
-    a silently healed PARTIAL) fails naming the field.
+    Smoke legs compare completeness, verdict_detail, per-class cause
+    sets and the skipped multiset by exact equality. Full-mode values
+    are UNVERIFIED (see EXPECTED_TERMINAL_UNVERIFIED), so full legs
+    are shape-checked only and never fail on values; the detail says
+    UNVERIFIED. Malformed evidence refuses in every mode. A drift in
+    either direction (a new loss row or a silently healed PARTIAL)
+    fails naming the field.
     """
-    expected = EXPECTED_TERMINAL[(mode, leg)]
-    want_complete, want_detail, want_causes, want_skipped = expected
     evidence = observed.get("evidence")
     if not isinstance(evidence, dict):
         return False, "evidence is not an object"
     got_complete = evidence.get("completeness")
-    if got_complete != want_complete:
-        return False, (
-            f"completeness: want {want_complete!r}, "
-            f"got {got_complete!r}")
     got_detail = evidence.get("verdict_detail")
-    if got_detail != want_detail:
-        return False, (
-            f"verdict_detail: want {want_detail!r}, "
-            f"got {got_detail!r}")
     classes = evidence.get("gap_classes")
     if not isinstance(classes, dict):
         return False, "gap_classes is not an object"
+    got_causes = {}
     for name in ("observation", "attribution", "semantics"):
         entry = classes.get(name)
         if not isinstance(entry, dict) or not isinstance(
                 entry.get("causes"), list):
             return False, f"gap_classes.{name}.causes is not an array"
-        got = sorted(entry["causes"])
-        want = sorted(want_causes[name])
-        if got != want:
+        causes = entry["causes"]
+        if any(not isinstance(item, str) for item in causes):
             return False, (
-                f"gap_classes.{name}.causes: want {want}, got {got}")
+                f"gap_classes.{name}.causes has a non-string cause")
+        got_causes[name] = sorted(causes)
     skipped = evidence.get("skipped")
     if not isinstance(skipped, list):
         return False, "skipped is not an array"
@@ -383,12 +392,33 @@ def terminal_verdict_check(observed, mode, leg):
         if not isinstance(name, str) or not isinstance(reason, str):
             return False, "skipped row lacks string name/reason"
         pairs.append((name, reason))
-    if mode in SKIPPED_SET_MODES:
-        if set(pairs) != set(want_skipped):
+    if mode in UNVERIFIED_MODES:
+        if got_complete not in COMPLETENESS_VALUES:
             return False, (
-                f"skipped pairs: want {sorted(set(want_skipped))}, "
-                f"got {sorted(set(pairs))}")
-    elif sorted(pairs) != sorted(want_skipped):
+                f"completeness is not a verdict: {got_complete!r}")
+        if got_detail not in VERDICT_DETAIL_VALUES:
+            return False, (
+                f"verdict_detail is not a detail: {got_detail!r}")
+        return True, (
+            f"terminal {got_complete}/{got_detail} UNVERIFIED "
+            f"(shapes only, values not compared)")
+    expected = EXPECTED_TERMINAL[(mode, leg)]
+    want_complete, want_detail, want_causes, want_skipped = expected
+    if got_complete != want_complete:
+        return False, (
+            f"completeness: want {want_complete!r}, "
+            f"got {got_complete!r}")
+    if got_detail != want_detail:
+        return False, (
+            f"verdict_detail: want {want_detail!r}, "
+            f"got {got_detail!r}")
+    for name in ("observation", "attribution", "semantics"):
+        want = sorted(want_causes[name])
+        if got_causes[name] != want:
+            return False, (
+                f"gap_classes.{name}.causes: want {want}, "
+                f"got {got_causes[name]}")
+    if sorted(pairs) != sorted(want_skipped):
         return False, (
             f"skipped rows: want {sorted(want_skipped)}, "
             f"got {sorted(pairs)}")
@@ -521,13 +551,14 @@ def main(argv):
                 manifest_detail += (
                     f"; {fn} {rv}: alias total {upper} "
                     f"< captured {got}")
-            if not verdict_c:
+            if not verdict_c or args.mode in UNVERIFIED_MODES:
                 manifest_detail += f"; terminal: {verdict_detail_c}"
         print(f"manifest-exact: {'PASS' if manifest_ok else 'FAIL'} {manifest_detail}")
 
         # Leg (b) default coverage vs floor, plus the upper bound
         # and the pinned terminal verdict on the passing path. The
-        # named blind arms keep their own shape (no verdict pin).
+        # named blind arms keep their own shape (no verdict pin);
+        # full-mode verdicts are UNVERIFIED (shape-checked only).
         oracle_b, traced_b, excluded_b = oracle_counts(args.report_b)
         mismatches_b, recall_b, pair_b, total_b = subset_check(
             oracle_b, capture_b, row_rv_totals(observed_b.get("functions")))
@@ -555,7 +586,7 @@ def main(argv):
                     coverage_detail += (
                         f"; {fn} {rv}: alias total {upper} "
                         f"< captured {got}")
-                if not verdict_b:
+                if not verdict_b or args.mode in UNVERIFIED_MODES:
                     coverage_detail += (
                         f"; terminal: {verdict_detail_b}")
             elif recall_b < 0.05 and (exhausted or zero_probe):

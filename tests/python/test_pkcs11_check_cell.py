@@ -82,9 +82,15 @@ def observed_doc():
 
 
 def pinned_evidence(mode, leg):
-    """Evidence carrying exactly the pinned terminal shape for (mode, leg)."""
-    complete, detail, causes, skipped = _COMPARE.EXPECTED_TERMINAL[
-        (mode, leg)]
+    """Evidence carrying exactly the recorded terminal shape for (mode, leg).
+
+    Smoke shapes come from the enforced pin table; full shapes from the
+    UNVERIFIED record (single out-of-window sample, never consulted by
+    the gate).
+    """
+    table = dict(_COMPARE.EXPECTED_TERMINAL)
+    table.update(_COMPARE.EXPECTED_TERMINAL_UNVERIFIED)
+    complete, detail, causes, skipped = table[(mode, leg)]
     return {
         "completeness": complete,
         "verdict_detail": detail,
@@ -346,6 +352,16 @@ class OvercountTests(unittest.TestCase):
         self.assertEqual(
             _COMPARE.overcount_check(oracle, capture, {"C_A": 2}), [])
 
+    def test_missing_alias_total_fails_closed(self):
+        # Defensive default: a captured cell with no alias total on
+        # record (inconsistent inputs, no honest caller produces this)
+        # overcounts against 0 rather than passing silently.
+        oracle = {("C_A", self.RV): 5}
+        capture = {("C_A", self.RV): 5}
+        self.assertEqual(
+            _COMPARE.overcount_check(oracle, capture, {}),
+            [(("C_A", self.RV), 0, 5)])
+
 
 class TerminalVerdictTests(unittest.TestCase):
     maxDiff = 3000
@@ -365,6 +381,18 @@ class TerminalVerdictTests(unittest.TestCase):
                 ok, detail = _COMPARE.terminal_verdict_check(
                     observed, "full", leg)
                 self.assertTrue(ok, detail)
+                self.assertIn("UNVERIFIED", detail)
+
+    def test_unverified_record_covers_full_legs_only(self):
+        # The enforced table pins smoke only; the full-mode record
+        # exists solely as UNVERIFIED evidence for a future allowed
+        # calibration and must never gain an enforced entry silently.
+        self.assertEqual(set(_COMPARE.EXPECTED_TERMINAL),
+                         {("smoke", "b"), ("smoke", "c")})
+        self.assertEqual(
+            set(_COMPARE.EXPECTED_TERMINAL_UNVERIFIED),
+            {("full", "b"), ("full", "c")})
+        self.assertEqual(_COMPARE.UNVERIFIED_MODES, frozenset({"full"}))
 
     def test_healed_partial_fails(self):
         # A silently healed PARTIAL (COMPLETE with no causes) fails
@@ -427,22 +455,45 @@ class TerminalVerdictTests(unittest.TestCase):
         self.assertFalse(ok, detail)
         self.assertIn("skipped rows", detail)
 
-    def test_full_skipped_set_ignores_repeats(self):
+    def test_full_mode_values_are_not_compared(self):
+        # UNVERIFIED: drifted completeness, detail, causes and skip
+        # kinds all pass in full mode; the detail says so. (No allowed
+        # full-mode calibration artifact exists; see the record
+        # comment in the compare script.)
         observed = {"evidence": pinned_evidence("full", "c")}
-        observed["evidence"]["skipped"].extend(
-            list(observed["evidence"]["skipped"]))
+        evidence = observed["evidence"]
+        evidence["completeness"] = "COMPLETE"
+        evidence["verdict_detail"] = "clean_proven"
+        evidence["gap_classes"]["observation"]["causes"].append(
+            "zzz_new_cause")
+        evidence["skipped"].append(
+            {"name": "live discovery refresh", "reason": "zzz_exit_row"})
         ok, detail = _COMPARE.terminal_verdict_check(
             observed, "full", "c")
         self.assertTrue(ok, detail)
+        self.assertIn("UNVERIFIED", detail)
 
-    def test_full_new_skip_kind_fails(self):
+    def test_full_mode_malformed_shapes_still_refuse(self):
+        # Shape enforcement stays on in full mode: only value
+        # comparison is unverified.
         observed = {"evidence": pinned_evidence("full", "b")}
-        observed["evidence"]["skipped"].append(
-            {"name": "live discovery refresh", "reason": "zzz_exit_row"})
+        observed["evidence"]["gap_classes"] = []
         ok, detail = _COMPARE.terminal_verdict_check(
             observed, "full", "b")
         self.assertFalse(ok, detail)
-        self.assertIn("skipped pairs", detail)
+        self.assertIn("gap_classes is not an object", detail)
+        observed = {"evidence": pinned_evidence("full", "b")}
+        observed["evidence"]["completeness"] = "MAYBE"
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "full", "b")
+        self.assertFalse(ok, detail)
+        self.assertIn("completeness is not a verdict", detail)
+        observed = {"evidence": pinned_evidence("full", "b")}
+        observed["evidence"]["verdict_detail"] = "zzz_bogus"
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "full", "b")
+        self.assertFalse(ok, detail)
+        self.assertIn("verdict_detail is not a detail", detail)
 
     def test_malformed_evidence_refuses(self):
         cases = [
@@ -472,6 +523,15 @@ class TerminalVerdictTests(unittest.TestCase):
             broken, "smoke", "c")
         self.assertFalse(ok, detail)
         self.assertIn("skipped row lacks string name/reason", detail)
+        for mode, leg in (("smoke", "c"), ("full", "b")):
+            with self.subTest(mode=mode, leg=leg):
+                broken = {"evidence": pinned_evidence(mode, leg)}
+                broken["evidence"]["gap_classes"][
+                    "observation"]["causes"].append(7)
+                ok, detail = _COMPARE.terminal_verdict_check(
+                    broken, mode, leg)
+                self.assertFalse(ok, detail)
+                self.assertIn("has a non-string cause", detail)
 
 
 class BothDirectionsEndToEndTests(unittest.TestCase):
@@ -504,11 +564,11 @@ class BothDirectionsEndToEndTests(unittest.TestCase):
                                              encoding="utf-8")
         return tmp
 
-    def run_cell(self, tmp):
+    def run_cell(self, tmp, mode="smoke"):
         out_results = tmp / "results.jsonl"
         out_summary = tmp / "summary.txt"
         result = subprocess.run(
-            [sys.executable, "-I", str(HELPER), "--mode", "smoke",
+            [sys.executable, "-I", str(HELPER), "--mode", mode,
              "--results-a", str(tmp / "results-a.json"),
              "--report-a", str(tmp / "report-a.jsonl"),
              "--exit-a", "0", "--wall-a", "1.0",
@@ -580,6 +640,57 @@ class BothDirectionsEndToEndTests(unittest.TestCase):
         self.assertFalse(row["pass"], row["detail"])
         self.assertIn("verdict=False", row["detail"])
         self.assertIn("terminal:", row["detail"])
+
+    def test_default_overcount_fails_end_to_end(self):
+        rv = "0x0000000000000000"
+        rows_b = [function_row(["C_GetSlotList"], 3, {rv: 6})]
+        rows_c = [function_row(["C_GetSlotList"], 3, {rv: 3})]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows_b, rows_c)
+            result, rows = self.run_cell(cell)
+        self.assertEqual(result.returncode, 1,
+                         result.stdout + result.stderr)
+        row = rows["pkcs11-check-default-coverage"]
+        self.assertFalse(row["pass"], row["detail"])
+        self.assertIn("overcount=1", row["detail"])
+        self.assertIn("alias total 3 < captured 6", row["detail"])
+        manifest = rows["pkcs11-check-manifest-exact"]
+        self.assertTrue(manifest["pass"], manifest["detail"])
+
+    def test_default_verdict_drift_fails_end_to_end(self):
+        rv = "0x0000000000000000"
+        rows = [function_row(["C_GetSlotList"], 3, {rv: 3})]
+        evidence_b = pinned_evidence("smoke", "b")
+        evidence_b["gap_classes"]["observation"]["causes"].append(
+            "zzz_new_cause")
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_b=evidence_b)
+            result, rows = self.run_cell(cell)
+        self.assertEqual(result.returncode, 1,
+                         result.stdout + result.stderr)
+        row = rows["pkcs11-check-default-coverage"]
+        self.assertFalse(row["pass"], row["detail"])
+        self.assertIn("verdict=False", row["detail"])
+        self.assertIn("terminal:", row["detail"])
+
+    def test_full_mode_does_not_gate_the_verdict_end_to_end(self):
+        # UNVERIFIED: even a drifted full-mode verdict passes the
+        # gate end to end, with the marker in the row detail.
+        rv = "0x0000000000000000"
+        rows = [function_row(["C_GetSlotList"], 3, {rv: 3})]
+        evidence_c = pinned_evidence("full", "c")
+        evidence_c["gap_classes"]["observation"]["causes"].append(
+            "zzz_new_cause")
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_c=evidence_c)
+            result, rows = self.run_cell(cell, mode="full")
+        self.assertEqual(result.returncode, 0,
+                         result.stdout + result.stderr)
+        row = rows["pkcs11-check-manifest-exact"]
+        self.assertTrue(row["pass"], row["detail"])
+        self.assertIn("UNVERIFIED", row["detail"])
 
 
 class ExactCoverageTests(unittest.TestCase):

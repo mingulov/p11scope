@@ -430,9 +430,7 @@ struct SelfProbe {
 impl SelfProbe {
     fn probe(method: &syn::ImplItemFn) -> Self {
         let receiver = match method.sig.receiver() {
-            Some(receiver)
-                if receiver.colon_token.is_none() && receiver.reference.is_some() =>
-            {
+            Some(receiver) if receiver.colon_token.is_none() && receiver.reference.is_some() => {
                 if receiver.mutability.is_some() {
                     Receiver::Mut
                 } else {
@@ -516,7 +514,11 @@ impl<'ast> syn::visit::Visit<'ast> for SelfProbe {
     }
 
     fn visit_path(&mut self, node: &'ast syn::Path) {
-        if node.segments.first().is_some_and(|segment| segment.ident == "Self") {
+        if node
+            .segments
+            .first()
+            .is_some_and(|segment| segment.ident == "Self")
+        {
             self.mentions_self_ty = true;
             return;
         }

@@ -169,7 +169,15 @@ fn lift_disqualifies() {
         .filter(|record| record.kind == "method_not_liftable")
         .map(|record| record.detail.split(':').next().unwrap_or(""))
         .collect();
-    for name in ["shared", "none", "make", "typed", "logged", "exposed", "ufcs_target"] {
+    for name in [
+        "shared",
+        "none",
+        "make",
+        "typed",
+        "logged",
+        "exposed",
+        "ufcs_target",
+    ] {
         assert!(refused.contains(&name), "{name} refused: {refused:?}");
     }
     assert_eq!(

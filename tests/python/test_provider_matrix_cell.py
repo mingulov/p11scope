@@ -27,8 +27,10 @@ scripts/ci/provider_matrix_cell_compare.py. These tests pin the judge:
 Run: python3 -I tests/python/test_provider_matrix_cell.py -v
 """
 
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -485,9 +487,8 @@ class RunObservedTests(unittest.TestCase):
             self.assertIn("vacuous-oracle", detail)
 
     def test_tool_probe_without_oracle_keeps_calls_gate(self):
-        # The calls-only path exists solely for oracle-less tool
-        # probes (suite "no"): oracle None with no requirement keeps
-        # the historical calls gate.
+        # Consistent captures still pass on calls alone without an
+        # oracle; the upper bound below is what changed, not this.
         with tempfile.TemporaryDirectory() as tmp:
             module = make_module(tmp)
             rows = [function_row(["C_Initialize"],
@@ -500,6 +501,33 @@ class RunObservedTests(unittest.TestCase):
                 oracle_required=False)
             self.assertTrue(ok, detail)
             self.assertIsNone(recall)
+
+    def test_oracle_less_leg_applies_upper_bound(self):
+        # Tool probes carry no oracle, but impossible capture
+        # accounting still fails: single-bucket and split-bucket
+        # overcounts refuse without any traced demand.
+        rv0 = "0x0000000000000000"
+        rv1 = "0x0000000000000001"
+        cases = [
+            ("single-bucket", {rv0: 10}),
+            ("split-bucket", {rv0: 5, rv1: 5}),
+        ]
+        for name, rv_counts in cases:
+            with self.subTest(name=name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    module = make_module(tmp)
+                    rows = [function_row(
+                        ["C_Initialize"], module_identity(module), 5,
+                        rv_counts)]
+                    observed = observed_doc(rows)
+                    capture, _ = _COMPARE.target_capture(
+                        observed, str(module))
+                    ok, detail, recall = _COMPARE.judge_run_observed(
+                        observed, str(module), None, capture,
+                        oracle_required=False)
+                    self.assertFalse(ok, detail)
+                    self.assertIsNone(recall)
+                    self.assertIn("overcount", detail)
 
 
 class DefaultCoverageTests(unittest.TestCase):
@@ -1134,18 +1162,45 @@ class MainTests(unittest.TestCase):
             self.assertFalse(observed["pass"])
             self.assertIn("not observed", observed["detail"])
 
-    def test_malformed_calls_refuses_as_harness_error(self):
-        # A non-numeric calls value fails closed through the harness
-        # error path (rc 2), never as a judged row.
-        with tempfile.TemporaryDirectory() as tmp:
-            base, args = self.write_cell(tmp, traced_calls=61)
-            observed = json.loads((base / "observed-c.json").read_text(
-                encoding="utf-8"))
-            observed["functions"][0]["calls"] = "sixty-one"
-            (base / "observed-c.json").write_text(
-                json.dumps(observed), encoding="utf-8")
-            rc = _COMPARE.main(args)
-            self.assertEqual(2, rc)
+    def _malformed_count_cases(self, field, mutate):
+        bad_values = [("string", "3"), ("bool", True),
+                      ("float", 3.5), ("negative", -1)]
+        for label, bad in bad_values:
+            with self.subTest(label=label):
+                with tempfile.TemporaryDirectory() as tmp:
+                    base, args = self.write_cell(tmp, traced_calls=61)
+                    observed = json.loads(
+                        (base / "observed-c.json").read_text(
+                            encoding="utf-8"))
+                    mutate(observed, bad)
+                    (base / "observed-c.json").write_text(
+                        json.dumps(observed), encoding="utf-8")
+                    err = io.StringIO()
+                    with contextlib.redirect_stderr(err):
+                        rc = _COMPARE.main(args)
+                    self.assertEqual(2, rc)
+                    self.assertIn("not an exact integer", err.getvalue())
+                    if field == "calls":
+                        self.assertIn("calls is not", err.getvalue())
+                    else:
+                        self.assertIn("rv_counts", err.getvalue())
+
+    def _set_calls(self, observed, bad):
+        observed["functions"][0]["calls"] = bad
+
+    def _set_rv(self, observed, bad):
+        observed["functions"][0]["rv_counts"] = {
+            "0x0000000000000000": bad}
+
+    def test_malformed_calls_refuse_typed_end_to_end(self):
+        # String, bool, float and negative calls each refuse as a
+        # typed harness error naming the field, never coerce or pass.
+        self._malformed_count_cases("calls", self._set_calls)
+
+    def test_malformed_rv_counts_refuse_typed_end_to_end(self):
+        # String, bool, float and negative rv counts each refuse as a
+        # typed harness error naming the field, never coerce or pass.
+        self._malformed_count_cases("rv", self._set_rv)
 
     def test_run_observed_non_oracle_overcount_fails_end_to_end(self):
         # The traced oracle (61 C_Initialize) matches exactly, but an
@@ -1195,6 +1250,34 @@ class MainTests(unittest.TestCase):
             self.assertIn("overcount", observed["detail"])
             self.assertIn("C_Initialize (all rv)", observed["detail"])
             self.assertIn("captured total 122", observed["detail"])
+
+    def test_tool_probe_overcount_fails_end_to_end(self):
+        # Suite-no cells run the same bound through main: a row with
+        # five calls cannot hold ten returns in one bucket, nor five
+        # plus five across two buckets, oracle or not.
+        rv0 = "0x0000000000000000"
+        rv1 = "0x0000000000000001"
+        for name, rv_counts in (("single-bucket", {rv0: 10}),
+                               ("split-bucket", {rv0: 5, rv1: 5})):
+            with self.subTest(name=name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    base, args = write_tool_cell(tmp, run_calls=5)
+                    observed = json.loads(
+                        (base / "observed-c.json").read_text(
+                            encoding="utf-8"))
+                    observed["functions"][0]["rv_counts"] = rv_counts
+                    (base / "observed-c.json").write_text(
+                        json.dumps(observed), encoding="utf-8")
+                    rc = _COMPARE.main(args)
+                    self.assertEqual(1, rc)
+                    rows = [json.loads(line) for line in
+                            (base / "results.jsonl").read_text(
+                                encoding="utf-8").splitlines()]
+                    observed = next(
+                        row for row in rows
+                        if row["cell"] == "kryoptic-run-observed")
+                    self.assertFalse(observed["pass"])
+                    self.assertIn("overcount", observed["detail"])
 
     def test_suite_yes_empty_oracle_fails_vacuous(self):
         # A suite leg whose oracle logged nothing fails the

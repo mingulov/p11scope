@@ -20,7 +20,8 @@ versioned separately and are opaque, exact dispatch keys.
   failure they fall back to the stdout rescue instead. The recovery
   dir is per-user
   (`/var/tmp/p11scope-recovered-<euid>/`, created `0700`
-  owner-only), so one user's fallback never blocks another's; when
+  owner-only, with the same leaf under `$TMPDIR` and `/tmp` as
+  fallbacks), so one user's fallback never blocks another's; when
   the base name is occupied by a foreign object, the save falls
   back to a fresh unique sibling with one warning naming both.
   Files are `0600` `p11scope-<yyyymmddThhmmssZ>-<pid>.<ext>`,
@@ -261,7 +262,7 @@ versioned separately and are opaque, exact dispatch keys.
   (`p11scope <semver> (full)`, or what a limited build cannot do),
   so the operator can tell which build they have; scripts must parse
   only the `p11scope <semver>` prefix.
-- With `--key-operations`, a Joint overload finish now exits 0 with a
+- With `--key-operations`, an overloaded finish now exits 0 with a
   typed cause and counted gaps when calls were observed (v0.7.1
   exited nonzero).
 - When the return-value table exhausts, profile and metrics publish
@@ -328,10 +329,9 @@ versioned separately and are opaque, exact dispatch keys.
   longer also rescues the report to stdout; the stdout rescue now
   fires only as the last resort, after the recovery save failed. The
   saved-fallback line names the actual owner (`mode 0600, readable only by <user>`; `root-only` only for root-owned files).
-- `run`, `inventory --cgroup` and `inventory --system` captures no
-  longer drop an attached provider when processes turn over: the turnover
-  shape was not reproduced in 100 of 100 runs on 6.6 and 20 of 20 on 6.12
-  and 7.4-rc2 (7.3.1 was not re-run), and loss in that turnover case is
+- `run` captures no longer drop an attached provider when processes turn
+  over: the turnover shape did not occur in 100 runs on 6.6 and 20 of 20 on
+  6.12 and 7.4-rc2 (7.3.1 was not re-run), and loss in that turnover case is
   disclosed with a gap row.
 - A scoped native-owner activation that was deferred or refused for an
   unsettled expected image resolves to a typed `notes[]` row once the same
@@ -540,7 +540,7 @@ Known issues in 0.7.2 (details in [Known limitations in 0.7.2](docs/known-limita
 
 - [KI-01](docs/known-limitations.md#ki-01): calls into the p11-kit proxy may not be counted on some hosts.
 - [KI-02](docs/known-limitations.md#ki-02): a wrapper module loaded at run time can show zero calls.
-- [KI-03](docs/known-limitations.md#ki-03): a call can show as still running after a mid-call detach (test reports name this `KI-v072-proxy-phantom-inflight`).
+- [KI-03](docs/known-limitations.md#ki-03): a call can show as still running after a mid-call detach.
 - [KI-04](docs/known-limitations.md#ki-04): Firefox client-certificate calls can be missing or incomplete under `run`.
 - [KI-05](docs/known-limitations.md#ki-05): mechanism rows can be empty or incomplete.
 - [KI-06](docs/known-limitations.md#ki-06): `inventory --system` can undercount a slow, long-running caller.
@@ -579,6 +579,7 @@ Known issues in 0.7.2 (details in [Known limitations in 0.7.2](docs/known-limita
 - [KI-41](docs/known-limitations.md#ki-41): on kernels without time namespaces, loader-arm slot reuse and native per-caller binding are refused.
 - [KI-42](docs/known-limitations.md#ki-42): a deferred loader re-arm that loses its generation files a permanent PARTIAL row.
 - [KI-43](docs/known-limitations.md#ki-43): a process whose first scan is refused for changed mappings is never rescanned.
+- [KI-44](docs/known-limitations.md#ki-44): `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host.
 
 Other limits retained from earlier releases include:
 

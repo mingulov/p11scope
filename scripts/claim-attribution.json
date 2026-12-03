@@ -3379,6 +3379,106 @@
      "v071": "present"
     }
    ]
+  },
+  {
+   "id": "KI-44",
+   "unit": "KI-44",
+   "site": "docs/known-limitations.md:468",
+   "claim": "metrics short-lived PARTIAL on busy host",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "METRICS_SHORT_LIVED_SUBJECT",
+     "v071": "absent"
+    }
+   ],
+   "measurement": "first-report on candidate; v0.7.1 read COMPLETE",
+   "guard": "kl-ki44#u02"
+  },
+  {
+   "id": "UP-startup-stop",
+   "unit": "notes:upgrade:19",
+   "site": "docs/releases/v0.7.2.md:108",
+   "claim": "startup stop exits 1",
+   "commits": [
+    {
+     "sha": "9ac7611ab",
+     "symbols": [
+      "install_stop_flag"
+     ]
+    }
+   ],
+   "limits": [],
+   "measurement": null,
+   "guard": "notes-upgrade#u20"
+  },
+  {
+   "id": "UP-overload-exit",
+   "unit": "notes:upgrade:20",
+   "site": "docs/releases/v0.7.2.md:109",
+   "claim": "overloaded finish exits 0",
+   "commits": [
+    {
+     "sha": "3c595e333",
+     "symbols": [
+      "joint_first_overload"
+     ]
+    }
+   ],
+   "limits": [],
+   "measurement": null,
+   "guard": "notes-upgrade#u21"
+  },
+  {
+   "id": "UP-version-suffix",
+   "unit": "notes:upgrade:21",
+   "site": "docs/releases/v0.7.2.md:110",
+   "claim": "version build flavour suffix",
+   "commits": [
+    {
+     "sha": "661864c44",
+     "symbols": [
+      "src/main.rs:build_flavor"
+     ]
+    }
+   ],
+   "limits": [],
+   "measurement": null,
+   "guard": "notes-upgrade#u22"
+  },
+  {
+   "id": "UP-gap-subject",
+   "unit": "notes:upgrade:22",
+   "site": "docs/releases/v0.7.2.md:111",
+   "claim": "gap subject latest scan",
+   "commits": [
+    {
+     "sha": "a332edb29",
+     "symbols": [
+      "processes missed by the latest scan"
+     ]
+    }
+   ],
+   "limits": [],
+   "measurement": null,
+   "guard": "notes-upgrade#u23"
+  },
+  {
+   "id": "UP-metrics-partial",
+   "unit": "notes:upgrade:23",
+   "site": "docs/releases/v0.7.2.md:112",
+   "claim": "metrics PARTIAL on busy host",
+   "commits": [
+    {
+     "sha": "a95ad47d9",
+     "symbols": [
+      "METRICS_SHORT_LIVED_SUBJECT"
+     ]
+    }
+   ],
+   "limits": [],
+   "measurement": null,
+   "guard": "notes-upgrade#u24"
   }
  ]
 }

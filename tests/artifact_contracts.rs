@@ -10517,7 +10517,6 @@ fn current_known_issues_keep_proxy_and_start_stall_truth() {
                 .collect::<Vec<_>>()
                 .join(" ");
             for required in [
-                "ki-v072-proxy-phantom-inflight",
                 "`in_flight_at_end` may read 1",
                 "counted rows may show `in_flight`",
                 "although every call returned",
@@ -10613,7 +10612,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "- Finished `-o` reports survive destination I/O failures: for the buffered reports (inventory, diff, CBOM and diagnostics), a document-write failure (a full disk, a quota) saves the complete in-memory bytes straight to the recovery dir; for every report, a sync, handover or rename failure retries the commit once, then saves the finished capture there. Streamed profile and metrics reports save there only on that commit failure; on a write-time failure they fall back to the stdout rescue instead. The recovery dir is per-user (`/var/tmp/p11scope-recovered-<euid>/`, created `0700` owner-only), so one user's fallback never blocks another's; when the base name is occupied by a foreign object, the save falls back to a fresh unique sibling with one warning naming both. Files are `0600` `p11scope-<yyyymmddThhmmssZ>-<pid>.<ext>`, with one stderr line naming the `-o` error and the saved path; the command exits 1 because the requested `-o` does not exist. When the recovery save fails too, one stderr line carries both errors with `capture lost` and the command exits 1. Before the capture, one advisory stderr line warns when the destination filesystem holds less than 1 MiB (`may not fit`); the capture still starts. Final-name security refusals still keep the temp beside the destination without a fallback.",
+            "- Finished `-o` reports survive destination I/O failures: for the buffered reports (inventory, diff, CBOM and diagnostics), a document-write failure (a full disk, a quota) saves the complete in-memory bytes straight to the recovery dir; for every report, a sync, handover or rename failure retries the commit once, then saves the finished capture there. Streamed profile and metrics reports save there only on that commit failure; on a write-time failure they fall back to the stdout rescue instead. The recovery dir is per-user (`/var/tmp/p11scope-recovered-<euid>/`, created `0700` owner-only, with the same leaf under `$TMPDIR` and `/tmp` as fallbacks), so one user's fallback never blocks another's; when the base name is occupied by a foreign object, the save falls back to a fresh unique sibling with one warning naming both. Files are `0600` `p11scope-<yyyymmddThhmmssZ>-<pid>.<ext>`, with one stderr line naming the `-o` error and the saved path; the command exits 1 because the requested `-o` does not exist. When the recovery save fails too, one stderr line carries both errors with `capture lost` and the command exits 1. Before the capture, one advisory stderr line warns when the destination filesystem holds less than 1 MiB (`may not fit`); the capture still starts. Final-name security refusals still keep the temp beside the destination without a fallback.",
         ],
         evidence: "0.7.2 Added contract claims",
     },
@@ -11029,7 +11028,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 26,
         parts: &[
-            "- With `--key-operations`, a Joint overload finish now exits 0 with a typed cause and counted gaps when calls were observed (v0.7.1 exited nonzero).",
+            "- With `--key-operations`, an overloaded finish now exits 0 with a typed cause and counted gaps when calls were observed (v0.7.1 exited nonzero).",
         ],
         evidence: "3c595e333 Joint overload degrade",
     },
@@ -11282,7 +11281,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 8,
         parts: &[
-            "- `run`, `inventory --cgroup` and `inventory --system` captures no longer drop an attached provider when processes turn over: the turnover shape was not reproduced in 100 of 100 runs on 6.6 and 20 of 20 on 6.12 and 7.4-rc2 (7.3.1 was not re-run), and loss in that turnover case is disclosed with a gap row.",
+            "- `run` captures no longer drop an attached provider when processes turn over: the turnover shape did not occur in 100 runs on 6.6 and 20 of 20 on 6.12 and 7.4-rc2 (7.3.1 was not re-run), and loss in that turnover case is disclosed with a gap row.",
         ],
         evidence: "a6e83fe6c carry + c2053dd7f pause-never; counts per release plan e.1 (fix3 measured wording)",
     },
@@ -11970,7 +11969,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 4,
         parts: &[
-            "- [KI-03](docs/known-limitations.md#ki-03): a call can show as still running after a mid-call detach (test reports name this `KI-v072-proxy-phantom-inflight`).",
+            "- [KI-03](docs/known-limitations.md#ki-03): a call can show as still running after a mid-call detach.",
         ],
         evidence: "0.7.2 KI index",
     },
@@ -12544,6 +12543,21 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 KI index",
     },
+    // CHANGELOG.md:582-582 [bullet]
+    KeyopsUnitRow {
+        id: "cl-index#u51",
+        class: "K",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Known limitations",
+        end: Some("### Qualification of this release"),
+        shape_is_table: false,
+        index: 43,
+        parts: &[
+            "- [KI-44](docs/known-limitations.md#ki-44): `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host.",
+        ],
+        evidence: "0.7.2 KI index",
+    },
     // CHANGELOG.md:312-312 [para]
     KeyopsUnitRow {
         id: "cl-index#u34",
@@ -12553,7 +12567,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 43,
+        index: 44,
         parts: &["Other limits retained from earlier releases include:"],
         evidence: "0.7.2 KI index",
     },
@@ -12566,7 +12580,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 44,
+        index: 45,
         parts: &["- `run` member stops can still surface one `EINTR`."],
         evidence: "0.7.2 KI index",
     },
@@ -12579,7 +12593,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 45,
+        index: 46,
         parts: &["- Unproven mid-scan exits still file skips while call counts stay exact."],
         evidence: "0.7.2 KI index",
     },
@@ -12592,7 +12606,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 46,
+        index: 47,
         parts: &[
             "- A mid-load plan rebuild can still lose first calls in its replace window; disclosing that window is planned for 0.8.0.",
         ],
@@ -12607,7 +12621,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 47,
+        index: 48,
         parts: &["- Stub-pool provider manifests still cover one getter-call order."],
         evidence: "0.7.2 KI index",
     },
@@ -12620,7 +12634,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 48,
+        index: 49,
         parts: &["- Silent stderr diagnostics in three cases remain planned for 0.9."],
         evidence: "0.7.2 KI index",
     },
@@ -12633,7 +12647,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 49,
+        index: 50,
         parts: &[
             "- Exact per-call rows above 6,250 key operations/s need the independent event reader, now planned for 0.9 (was 0.8.0).",
         ],
@@ -12648,7 +12662,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 50,
+        index: 51,
         parts: &[
             "- The live `--key-sizes` sentinel canary covers LP64 only; see the assurance limit in the [known limitations](docs/known-limitations.md#key-sizes-canary-lp64-only).",
         ],
@@ -13057,7 +13071,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 22,
         parts: &[
-            "- The kernel probes keep entry and return paired across mode changes, count each refused call once per probe firing, and return a replaced probe to full detail.",
+            "- The kernel probes keep each call's entry matched to its return when they switch detail modes, count each refused call once per probe firing, and return a replaced probe to full detail.",
         ],
         evidence: "3a8c31f60/aedc60410/0345c55c6 probe pairing and counts",
     },
@@ -13125,7 +13139,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 19,
         parts: &[
-            "- Per-key tracking resumes after an audit void on fresh proof, with one `joint_reentry_completed` row per recovered feed; the voided window stays counted.",
+            "- Per-key tracking resumes after a tracking interruption on fresh proof, with one `joint_reentry_completed` row per recovered feed; the interrupted window stays counted.",
         ],
         evidence: "cc91597b9 Joint re-entry after a void",
     },
@@ -13159,7 +13173,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 15,
         parts: &[
-            "- The run-tree turnover shape (a `run` capture with many short-lived children missing seconds of calls without a gap row) was not reproduced in 100 of 100 runs on 6.6 and 20 of 20 on 6.12 and 7.4-rc2 (7.3.1 was not re-run); loss in that turnover case is disclosed with a gap row.",
+            "- The run-tree turnover shape (a `run` capture with many short-lived children missing seconds of calls without a gap row) did not occur in 100 runs on 6.6 and 20 of 20 on 6.12 and 7.4-rc2 (7.3.1 was not re-run); loss in that turnover case is disclosed with a gap row.",
         ],
         evidence: "a6e83fe6c carry + c2053dd7f pause-never; counts per release plan e.1 (fix3 measured wording)",
     },
@@ -13219,7 +13233,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 3,
         parts: &[
-            "- [KI-03](../known-limitations.md#ki-03): a call can show as still running after a mid-call detach (test reports name this `KI-v072-proxy-phantom-inflight`).",
+            "- [KI-03](../known-limitations.md#ki-03): a call can show as still running after a mid-call detach.",
         ],
         evidence: "release-notes KI index",
     },
@@ -13793,6 +13807,21 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "release-notes KI index",
     },
+    // docs/releases/v0.7.2.md:84-84 [bullet]
+    KeyopsUnitRow {
+        id: "notes-index#u42",
+        class: "K",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        end: Some("Upgrade notes:"),
+        shape_is_table: false,
+        index: 42,
+        parts: &[
+            "- [KI-44](../known-limitations.md#ki-44): `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host.",
+        ],
+        evidence: "release-notes KI index",
+    },
     // docs/releases/v0.7.2.md:84-84 [para]
     KeyopsUnitRow {
         id: "notes-upgrade#u00",
@@ -14027,9 +14056,84 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 19,
         parts: &[
-            "- Exit codes: after a `--duration` end, the first Ctrl-C during the detach wait no longer exits 128+signal; the report's code stands.",
+            "- Exit codes (`inventory` only): after a `--duration` end, the first Ctrl-C during the detach wait no longer exits 128+signal; the report's code stands.",
         ],
         evidence: "66f732dc2 first detach signal keeps report code",
+    },
+    // docs/releases/v0.7.2.md:108-108 [bullet]
+    KeyopsUnitRow {
+        id: "notes-upgrade#u20",
+        class: "S",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Upgrade notes:",
+        end: Some("Install:"),
+        shape_is_table: false,
+        index: 20,
+        parts: &[
+            "- Exit codes: a stop during startup exits 1 with the startup-interrupt message, not 130 or a silently lost stop.",
+        ],
+        evidence: "9ac7611ab startup stop exits 1",
+    },
+    // docs/releases/v0.7.2.md:109-109 [bullet]
+    KeyopsUnitRow {
+        id: "notes-upgrade#u21",
+        class: "S",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Upgrade notes:",
+        end: Some("Install:"),
+        shape_is_table: false,
+        index: 21,
+        parts: &[
+            "- Exit codes: with `--key-operations`, an overloaded finish now exits 0 with a typed cause and counted gaps when calls were observed (v0.7.1 exited nonzero).",
+        ],
+        evidence: "3c595e333 overloaded finish exits 0",
+    },
+    // docs/releases/v0.7.2.md:110-110 [bullet]
+    KeyopsUnitRow {
+        id: "notes-upgrade#u22",
+        class: "S",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Upgrade notes:",
+        end: Some("Install:"),
+        shape_is_table: false,
+        index: 22,
+        parts: &[
+            "- `--version` now ends with a build-flavour suffix (`p11scope <semver> (full)`); scripts must parse only the `p11scope <semver>` prefix.",
+        ],
+        evidence: "661864c44 version build flavour",
+    },
+    // docs/releases/v0.7.2.md:111-111 [bullet]
+    KeyopsUnitRow {
+        id: "notes-upgrade#u23",
+        class: "S",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Upgrade notes:",
+        end: Some("Install:"),
+        shape_is_table: false,
+        index: 23,
+        parts: &[
+            "- Inventory gap subjects: the stop-time gap subject changed from `processes missed by every scan` to `processes missed by the latest scan`; scripts matching the old text must update.",
+        ],
+        evidence: "a332edb29 latest-pass gap subject",
+    },
+    // docs/releases/v0.7.2.md:112-112 [bullet]
+    KeyopsUnitRow {
+        id: "notes-upgrade#u24",
+        class: "S",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Upgrade notes:",
+        end: Some("Install:"),
+        shape_is_table: false,
+        index: 24,
+        parts: &[
+            "- `profile --mode metrics --system`/`--cgroup` now read PARTIAL, with a `metrics short-lived scope` gap, when short-lived processes are missed on a busy host; v0.7.1 read COMPLETE. Counts stay exact.",
+        ],
+        evidence: "a95ad47d9 metrics short-lived PARTIAL",
     },
     // docs/releases/v0.7.2.md:93-93 [bullet]
     KeyopsUnitRow {
@@ -14143,7 +14247,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "<!-- p11scope-known-issues-v1 {\"schema\":\"p11scope/known-issues/v1\",\"issues\":[{\"id\":\"KI-01\",\"test\":true},{\"id\":\"KI-02\",\"test\":true},{\"id\":\"KI-03\",\"test\":true},{\"id\":\"KI-04\",\"test\":true},{\"id\":\"KI-05\",\"test\":false},{\"id\":\"KI-06\",\"test\":true},{\"id\":\"KI-07\",\"test\":false},{\"id\":\"KI-08\",\"test\":true},{\"id\":\"KI-09\",\"test\":false},{\"id\":\"KI-11\",\"test\":false},{\"id\":\"KI-12\",\"test\":false},{\"id\":\"KI-13\",\"test\":false},{\"id\":\"KI-14\",\"test\":false},{\"id\":\"KI-15\",\"test\":false},{\"id\":\"KI-16\",\"test\":false},{\"id\":\"KI-17\",\"test\":false},{\"id\":\"KI-18\",\"test\":false},{\"id\":\"KI-19\",\"test\":false},{\"id\":\"KI-20\",\"test\":false},{\"id\":\"KI-21\",\"test\":false},{\"id\":\"KI-22\",\"test\":false},{\"id\":\"KI-23\",\"test\":false},{\"id\":\"KI-24\",\"test\":false},{\"id\":\"KI-25\",\"test\":true},{\"id\":\"KI-26\",\"test\":false},{\"id\":\"KI-27\",\"test\":false},{\"id\":\"KI-28\",\"test\":true},{\"id\":\"KI-30\",\"test\":false},{\"id\":\"KI-31\",\"test\":false},{\"id\":\"KI-32\",\"test\":false},{\"id\":\"KI-33\",\"test\":false},{\"id\":\"KI-34\",\"test\":false},{\"id\":\"KI-35\",\"test\":false},{\"id\":\"KI-36\",\"test\":false},{\"id\":\"KI-37\",\"test\":false},{\"id\":\"KI-38\",\"test\":false},{\"id\":\"KI-39\",\"test\":false},{\"id\":\"KI-40\",\"test\":false},{\"id\":\"KI-41\",\"test\":false},{\"id\":\"KI-42\",\"test\":false},{\"id\":\"KI-43\",\"test\":false}]} -->",
+            "<!-- p11scope-known-issues-v1 {\"schema\":\"p11scope/known-issues/v1\",\"issues\":[{\"id\":\"KI-01\",\"test\":true},{\"id\":\"KI-02\",\"test\":true},{\"id\":\"KI-03\",\"test\":true},{\"id\":\"KI-04\",\"test\":true},{\"id\":\"KI-05\",\"test\":false},{\"id\":\"KI-06\",\"test\":true},{\"id\":\"KI-07\",\"test\":false},{\"id\":\"KI-08\",\"test\":true},{\"id\":\"KI-09\",\"test\":false},{\"id\":\"KI-11\",\"test\":false},{\"id\":\"KI-12\",\"test\":false},{\"id\":\"KI-13\",\"test\":false},{\"id\":\"KI-14\",\"test\":false},{\"id\":\"KI-15\",\"test\":false},{\"id\":\"KI-16\",\"test\":false},{\"id\":\"KI-17\",\"test\":false},{\"id\":\"KI-18\",\"test\":false},{\"id\":\"KI-19\",\"test\":false},{\"id\":\"KI-20\",\"test\":false},{\"id\":\"KI-21\",\"test\":false},{\"id\":\"KI-22\",\"test\":false},{\"id\":\"KI-23\",\"test\":false},{\"id\":\"KI-24\",\"test\":false},{\"id\":\"KI-25\",\"test\":true},{\"id\":\"KI-26\",\"test\":false},{\"id\":\"KI-27\",\"test\":false},{\"id\":\"KI-28\",\"test\":true},{\"id\":\"KI-30\",\"test\":false},{\"id\":\"KI-31\",\"test\":false},{\"id\":\"KI-32\",\"test\":false},{\"id\":\"KI-33\",\"test\":false},{\"id\":\"KI-34\",\"test\":false},{\"id\":\"KI-35\",\"test\":false},{\"id\":\"KI-36\",\"test\":false},{\"id\":\"KI-37\",\"test\":false},{\"id\":\"KI-38\",\"test\":false},{\"id\":\"KI-39\",\"test\":false},{\"id\":\"KI-40\",\"test\":false},{\"id\":\"KI-41\",\"test\":false},{\"id\":\"KI-42\",\"test\":false},{\"id\":\"KI-43\",\"test\":false},{\"id\":\"KI-44\",\"test\":false}]} -->",
         ],
         evidence: "KI registry block",
     },
@@ -14160,7 +14264,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["<a id=\"ki-03\"></a>"],
         evidence: "KI-03 phantom-in-flight",
     },
-    // docs/known-limitations.md:72-72 [anchor]
+    // docs/known-limitations.md:72-72 [head]
     KeyopsUnitRow {
         id: "kl-ki03#u01",
         class: "K",
@@ -14170,10 +14274,10 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-04\"></a>"),
         shape_is_table: false,
         index: 1,
-        parts: &["<a id=\"ki-v072-proxy-phantom-inflight\"></a>"],
+        parts: &["### KI-03: A call can show as still running after a mid-call detach"],
         evidence: "KI-03 phantom-in-flight",
     },
-    // docs/known-limitations.md:73-73 [head]
+    // docs/known-limitations.md:74-78 [para]
     KeyopsUnitRow {
         id: "kl-ki03#u02",
         class: "K",
@@ -14183,10 +14287,12 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-04\"></a>"),
         shape_is_table: false,
         index: 2,
-        parts: &["### KI-03: A call can show as still running after a mid-call detach"],
+        parts: &[
+            "`in_flight_at_end` may read 1, and counted rows may show `in_flight`, although every call returned. This can happen when p11scope detaches a module during that call; no gap is filed. It has been seen with OpenSC without a reader and with the p11-kit proxy.",
+        ],
         evidence: "KI-03 phantom-in-flight",
     },
-    // docs/known-limitations.md:75-79 [para]
+    // docs/known-limitations.md:80-80 [para]
     KeyopsUnitRow {
         id: "kl-ki03#u03",
         class: "K",
@@ -14196,21 +14302,6 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-04\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &[
-            "Test reports name this shape `KI-v072-proxy-phantom-inflight`. `in_flight_at_end` may read 1, and counted rows may show `in_flight`, although every call returned. This can happen when p11scope detaches a module during that call; no gap is filed. It has been seen with OpenSC without a reader and with the p11-kit proxy.",
-        ],
-        evidence: "KI-03 phantom-in-flight",
-    },
-    // docs/known-limitations.md:81-81 [para]
-    KeyopsUnitRow {
-        id: "kl-ki03#u04",
-        class: "K",
-        file: "docs/known-limitations.md",
-        after: None,
-        start: "<a id=\"ki-03\"></a>",
-        end: Some("<a id=\"ki-04\"></a>"),
-        shape_is_table: false,
-        index: 4,
         parts: &["Since: v0.7.1 behaves the same. Planned fix: a later release."],
         evidence: "KI-03 phantom-in-flight",
     },
@@ -14251,7 +14342,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 2,
         parts: &[
-            "On slow virtual machines, admission can fail to keep up when `run` starts many overlapping short-lived children. Children not admitted in time are not counted; the report names the gap. A miss the report ties to a counter-slot replace — a second slot row for the endpoint, or a failed replacement — inside the calls before the last re-attach has that replace as its cause; timing the window exactly is follow-up work (see the [mid-load plan rebuild](#a-mid-load-plan-rebuild-can-lose-first-calls-in-its-replace-window) entry below). The never-pause short-lived cells passed strictly once descendants kept their first-map stop under `--pause never`. Reduce the overlap.",
+            "On slow virtual machines, admission can fail to keep up when `run` starts many overlapping short-lived children. Children not admitted in time are not counted; the report names the gap. A miss the report ties to a counter-slot replace — a second slot row for the endpoint, or a failed replacement — inside the calls before the last re-attach has that replace as its cause; timing the window exactly is follow-up work (see the [mid-load plan rebuild](#a-mid-load-plan-rebuild-can-lose-first-calls-in-its-replace-window) entry below). The never-pause short-lived cells passed strictly once descendants kept their first-map stop under `--pause never`. Workaround: none; the loss is counted and named.",
         ],
         evidence: "KI-13 slow-VM admission",
     },
@@ -14559,7 +14650,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 2,
         parts: &[
-            "A short `inventory --system` capture can read PARTIAL when processes exit before the observer's first examination reaches them: the observer files a named short-lived-process gap counting the missed processes and the capture continues. Counts for examined processes stay exact. The run continues and counts every examined process exactly; the gap names how many processes were missed.",
+            "A short `inventory --system` capture can read PARTIAL when processes exit before the observer's first examination reaches them: the observer files a named short-lived-process gap counting the missed processes and the capture continues. Counts for examined processes stay exact.",
         ],
         evidence: "KI-39 early-exit PARTIAL",
     },
@@ -14669,7 +14760,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 2,
         parts: &[
-            "On kernels built without time namespaces (`CONFIG_TIME_NS` off), every loader-arm slot reuse is refused and every first live native per-caller binding is refused as `clocks_incomparable`; v0.7.1 bound them. Every refusal is named in the report; nothing is lost silently.",
+            "On kernels built without time namespaces (`CONFIG_TIME_NS` off), freed loader-arm slots are not reused, so v0.7.1's limit of 256 arms per capture still applies there. Every first live per-caller binding is refused as `clocks_incomparable`; v0.7.1 bound those callers.",
         ],
         evidence: "KI-41 time-namespace refusals",
     },
@@ -14683,7 +14774,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-42\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: new in v0.7.2; v0.7.1 bound these shapes. Planned fix: 0.8.0."],
+        parts: &["Since: the binding refusal is new in v0.7.2. Planned fix: 0.8.0."],
         evidence: "KI-41 time-namespace refusals",
     },
     // docs/known-limitations.md:481-481 [anchor]
@@ -14749,7 +14840,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-43\"></a>",
-        end: Some("## Known limitations in 0.7.0"),
+        end: Some("<a id=\"ki-44\"></a>"),
         shape_is_table: false,
         index: 0,
         parts: &["<a id=\"ki-43\"></a>"],
@@ -14762,7 +14853,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-43\"></a>",
-        end: Some("## Known limitations in 0.7.0"),
+        end: Some("<a id=\"ki-44\"></a>"),
         shape_is_table: false,
         index: 1,
         parts: &[
@@ -14777,11 +14868,11 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-43\"></a>",
-        end: Some("## Known limitations in 0.7.0"),
+        end: Some("<a id=\"ki-44\"></a>"),
         shape_is_table: false,
         index: 2,
         parts: &[
-            "Since v0.7.1, when the first scan of a newly seen process is refused because its mappings changed during acquisition and the process reuses a view slot previously marked, p11scope does not rescan it, so its PKCS#11 provider stays unattached and its calls are not counted for the rest of the run. The report shows a `mapping changed during acquisition` skip for that process.",
+            "Since v0.7.1, when the first scan of a newly seen process is refused because its mappings changed during acquisition and the process is assigned an internal slot number previously used for a process whose scan found provider modules, p11scope does not rescan it, so its PKCS#11 provider stays unattached and its calls are not counted for the rest of the run. The report shows a `mapping changed during acquisition` skip for that process.",
         ],
         evidence: "KI-43 refused first scan never rescanned",
     },
@@ -14792,11 +14883,67 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-43\"></a>",
-        end: Some("## Known limitations in 0.7.0"),
+        end: Some("<a id=\"ki-44\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: v0.7.1 behaves the same. Planned fix: next release."],
+        parts: &["Since: v0.7.1 behaves the same. Planned fix: 0.7.3."],
         evidence: "KI-43 refused first scan never rescanned",
+    },
+    // docs/known-limitations.md:468-468 [anchor]
+    KeyopsUnitRow {
+        id: "kl-ki44#u00",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-44\"></a>",
+        end: Some("### Retired-owner omission gap in multi-view runs"),
+        shape_is_table: false,
+        index: 0,
+        parts: &["<a id=\"ki-44\"></a>"],
+        evidence: "KI-44 metrics short-lived PARTIAL",
+    },
+    // docs/known-limitations.md:469-469 [head]
+    KeyopsUnitRow {
+        id: "kl-ki44#u01",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-44\"></a>",
+        end: Some("### Retired-owner omission gap in multi-view runs"),
+        shape_is_table: false,
+        index: 1,
+        parts: &[
+            "### KI-44: `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host",
+        ],
+        evidence: "KI-44 metrics short-lived PARTIAL",
+    },
+    // docs/known-limitations.md:471-471 [para]
+    KeyopsUnitRow {
+        id: "kl-ki44#u02",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-44\"></a>",
+        end: Some("### Retired-owner omission gap in multi-view runs"),
+        shape_is_table: false,
+        index: 2,
+        parts: &[
+            "On a busy host, a `profile --mode metrics --system` or `--cgroup` capture that misses short-lived processes reads PARTIAL with the `metrics short-lived scope` gap. Providers loaded only by those missed processes are never attached in metrics mode, because metrics never runs file learning. Counts for examined processes stay exact.",
+        ],
+        evidence: "KI-44 metrics short-lived PARTIAL",
+    },
+    // docs/known-limitations.md:473-473 [para]
+    KeyopsUnitRow {
+        id: "kl-ki44#u03",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-44\"></a>",
+        end: Some("### Retired-owner omission gap in multi-view runs"),
+        shape_is_table: false,
+        index: 3,
+        parts: &["Since: new in v0.7.2; v0.7.1 read COMPLETE. Planned fix: 0.8.0."],
+        evidence: "KI-44 metrics short-lived PARTIAL",
     },
     // docs/known-limitations.md:327-327 [anchor]
     KeyopsUnitRow {
@@ -14945,7 +15092,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 2,
         parts: &[
-            "A `run` capture can show zero calls when its provider file is replaced or touched while the observer attaches: the file-changed retry stages an identity the next scan has already moved past, so the file is rejected as changed and the provider never attaches. (Measured shape: continuous replacement during attach.) Zero-call outcomes occurred on v0.7.1 as well: 16 of 60 attached there against 31 of 60 on the measured v0.7.2 tip (same session, N=60 per arm), with longer stop holds at the tip.",
+            "A `run` capture can show zero calls when its provider file is replaced or touched while the observer attaches: the file-changed retry stages an identity the next scan has already moved past, so the file is rejected as changed and the provider never attaches. (Measured shape: continuous replacement during attach.) v0.7.2 attached in 31 of 60 runs against 16 of 60 for v0.7.1, but pauses the program longer.",
         ],
         evidence: "KI-31 churn-attach zero calls",
     },
@@ -15013,7 +15160,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-33\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: seen since 11-18. Planned fix: 0.8.0."],
+        parts: &["Since: new with the departed-caller fold in v0.7.2. Planned fix: 0.8.0."],
         evidence: "KI-32 caller overcount",
     },
     // docs/known-limitations.md:369-369 [anchor]
@@ -15067,7 +15214,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-34\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: reported against the 0.7.2 candidate. Planned fix: 0.8.0."],
+        parts: &["Since: found in v0.7.2 testing. Planned fix: 0.8.0."],
         evidence: "KI-33 cgroup observation gaps",
     },
     // docs/known-limitations.md:379-379 [anchor]
@@ -15121,7 +15268,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-35\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: reported against the 0.7.2 candidate. Planned fix: 0.8.0."],
+        parts: &["Since: found in v0.7.2 testing. Planned fix: 0.8.0."],
         evidence: "KI-34 exit settlement truncation",
     },
     // docs/known-limitations.md:1371-1371 [head]
@@ -15148,7 +15295,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "Fixed in 0.7.2: `run`, `inventory --cgroup` and `inventory --system` captures no longer drop attached providers when processes turn over; the turnover shape was not reproduced in 100 of 100 runs on 6.6 and 20 of 20 on 6.12 and 7.4-rc2 (7.3.1 was not re-run), and loss in that turnover case is disclosed with a gap row. Other loss shapes keep their own entries: a mid-load plan rebuild still loses first calls in its replace window without disclosure (see above), and KI-21, KI-22 and KI-36 name further uncounted shapes. Before 0.7.2, on several kernels, a `p11scope run` capture with many short-lived child processes could rarely miss a few seconds of calls without recording a gap row for the interval.",
+            "Fixed in 0.7.2: `run` captures no longer drop attached providers when processes turn over; the turnover shape did not occur in 100 runs on 6.6 and 20 of 20 on 6.12 and 7.4-rc2 (7.3.1 was not re-run), and loss in that turnover case is disclosed with a gap row. Other loss shapes keep their own entries: a mid-load plan rebuild still loses first calls in its replace window without disclosure (see above), and KI-21, KI-22 and KI-36 name further uncounted shapes. Before 0.7.2, on several kernels, a `p11scope run` capture with many short-lived child processes could rarely miss a few seconds of calls without recording a gap row for the interval.",
         ],
         evidence: "a6e83fe6c carry + c2053dd7f pause-never; counts per release plan e.1 (fix3 measured wording)",
     },
@@ -25367,6 +25514,44 @@ fn pin_omission_proof_prose_carries_no_bare_merge_observer_claims() {
         hits.len(),
         if hits.len() == 1 { "" } else { "s" },
         hits.join("\n")
+    );
+}
+
+/// The 0.7.2 KI section must not advise narrowing scope via `run` or a
+/// larger host (owner rule, round 17): KI-06/08/11/17 dropped their
+/// "or use `run`" advice and KI-12/13 their host/overlap advice for
+/// "Workaround: none" plus what the report shows. This guard refuses
+/// those exact advice phrases if they return to the 0.7.2 section.
+/// Historical sections below keep their context and are out of scope.
+#[test]
+fn ki_072_section_carries_no_narrowing_run_or_host_advice() {
+    let text = read("docs/known-limitations.md");
+    let start = text
+        .find("## Known limitations in 0.7.2")
+        .expect("0.7.2 section must exist");
+    let end = text[start..]
+        .find("## Known limitations in 0.7.0")
+        .map(|offset| start + offset)
+        .expect("0.7.0 section must follow 0.7.2");
+    let section = &text[start..end];
+    let forbidden = [
+        "or use `run`",
+        "or `run` with",
+        "or `run` when",
+        "use a larger host",
+        "Reduce the overlap",
+        "Reduce the concurrency",
+    ];
+    let mut hits: Vec<&str> = Vec::new();
+    for needle in forbidden {
+        if section.contains(needle) {
+            hits.push(needle);
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "narrowing advice returned to the 0.7.2 KI section: {:?}",
+        hits
     );
 }
 

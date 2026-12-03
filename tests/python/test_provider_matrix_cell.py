@@ -1112,6 +1112,19 @@ class MainTests(unittest.TestCase):
             self.assertFalse(observed["pass"])
             self.assertIn("not observed", observed["detail"])
 
+    def test_malformed_calls_refuses_as_harness_error(self):
+        # A non-numeric calls value fails closed through the harness
+        # error path (rc 2), never as a judged row.
+        with tempfile.TemporaryDirectory() as tmp:
+            base, args = self.write_cell(tmp, traced_calls=61)
+            observed = json.loads((base / "observed-c.json").read_text(
+                encoding="utf-8"))
+            observed["functions"][0]["calls"] = "sixty-one"
+            (base / "observed-c.json").write_text(
+                json.dumps(observed), encoding="utf-8")
+            rc = _COMPARE.main(args)
+            self.assertEqual(2, rc)
+
     def test_suite_yes_empty_oracle_fails_vacuous(self):
         # A suite leg whose oracle logged nothing fails the
         # exact-recall row as vacuous-oracle, even with 61 attributed

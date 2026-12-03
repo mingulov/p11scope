@@ -103,7 +103,10 @@ pub fn string_spans(line: &str) -> Option<Vec<(usize, usize)>> {
                 out.push((start, i));
             }
             b'\'' => {
-                i = skip_char_raw(bytes, i);
+                // A lifetime returns its own offset: step over the
+                // quote then (else this loop never terminates).
+                let end = skip_char_raw(bytes, i);
+                i = if end > i { end } else { i + 1 };
             }
             b'r' if is_raw_open(bytes, i) => {
                 let start = i;
@@ -116,7 +119,8 @@ pub fn string_spans(line: &str) -> Option<Vec<(usize, usize)>> {
                 out.push((start, i));
             }
             b'b' if i + 1 < bytes.len() && bytes[i + 1] == b'\'' => {
-                i = skip_char_raw(bytes, i + 1);
+                let end = skip_char_raw(bytes, i + 1);
+                i = if end > i + 1 { end } else { i + 2 };
             }
             b'b' if i + 1 < bytes.len() && bytes[i + 1] == b'r' && is_raw_open(bytes, i + 1) => {
                 let start = i;
@@ -468,31 +472,37 @@ pub fn rewrite_guards_in_strings(line: &str, table: &InsertTable) -> Option<(Str
 /// Find string literals (single-line) on `line` that contain `.name`
 /// for any name in `names` (word boundary after). Returns the byte
 /// ranges of the matching literals, or `None` when the line is opaque.
+/// Linear in the line with no allocation: this runs over every line
+/// of the tree.
 pub fn guard_candidates(line: &str, names: &BTreeSet<&str>) -> Option<Vec<(usize, usize)>> {
-    let spans = string_spans(line)?;
     let bytes = line.as_bytes();
+    if !bytes.contains(&b'"') {
+        return Some(Vec::new());
+    }
+    let spans = string_spans(line)?;
     let mut out = Vec::new();
-    for (start, end) in spans {
-        let literal = &bytes[start..end];
-        for name in names {
-            let dotted = format!(".{name}");
-            let mut from = 0;
-            let mut hit = false;
-            while let Some(at) = literal[from..]
-                .windows(dotted.len())
-                .position(|window| window == dotted.as_bytes())
-            {
-                let absolute = from + at;
-                let after = absolute + dotted.len();
-                if after >= literal.len() || !is_ident_char(literal[after]) {
-                    hit = true;
-                    break;
-                }
-                from = absolute + 1;
+    for (start, stop) in spans {
+        let literal = &bytes[start..stop];
+        let mut i = 0;
+        while i < literal.len() {
+            if literal[i] != b'.' {
+                i += 1;
+                continue;
             }
-            if hit {
-                out.push((start, end));
-                break;
+            let mut end = i + 1;
+            while end < literal.len() && is_ident_char(literal[end]) {
+                end += 1;
+            }
+            if end > i + 1 {
+                if let Ok(word) = std::str::from_utf8(&literal[i + 1..end]) {
+                    if names.iter().any(|candidate| *candidate == word) {
+                        out.push((start, stop));
+                        break;
+                    }
+                }
+                i = end;
+            } else {
+                i += 1;
             }
         }
     }
@@ -902,6 +912,22 @@ mod tests {
         assert!(!multi);
         assert_eq!(count, 2);
         assert_eq!(again, lifted);
+    }
+
+    #[test]
+    fn lifetimes_terminate() {
+        // Regression: the lexer once looped forever on lifetime quotes.
+        let line = "fn f<'a>(x: &'a str, y: &'b u32) -> &'a str {";
+        assert!(string_spans(line).unwrap().is_empty());
+        let (mask, block) = classify_line(line);
+        assert!(!block);
+        assert!(mask.iter().all(|bit| *bit));
+        let mixed = "let c = 'a'; let s = \"x.y\"; f::<'b>();";
+        assert_eq!(string_spans(mixed).unwrap().len(), 1);
+        let names: BTreeSet<&str> = ["y"].into_iter().collect();
+        assert_eq!(guard_candidates(mixed, &names).unwrap().len(), 1);
+        let lifetimes_only = "impl<'a> Foo<'a> { fn b(&'a self, x: b'a') {} }";
+        assert!(string_spans(lifetimes_only).unwrap().is_empty());
     }
 
     #[test]

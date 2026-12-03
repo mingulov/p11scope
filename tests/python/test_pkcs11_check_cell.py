@@ -310,66 +310,144 @@ class StaleOutputTests(unittest.TestCase):
 
 
 class OvercountTests(unittest.TestCase):
-    maxDiff = 2000
+    maxDiff = 4000
     RV = "0x0000000000000000"
+    RV1 = "0x0000000000000001"
 
-    def test_captured_at_alias_total_passes(self):
-        oracle = {("C_A", self.RV): 5}
-        capture = {("C_A", self.RV): 5}
-        self.assertEqual(
-            _COMPARE.overcount_check(oracle, capture, {"C_A": 5}), [])
+    def test_upper_bound_table(self):
+        # (name, capture, alias_totals, expected violations). Every
+        # captured cell and every per-function total across all rv
+        # buckets must stay at or under the matching alias total;
+        # missing totals and non-integer counts fail closed.
+        rv, rv1 = self.RV, self.RV1
+        cases = [
+            ("exact cell and total pass",
+             {("C_A", rv): 5}, {"C_A": 5}, []),
+            ("one over cell reports cell and total",
+             {("C_A", rv): 6}, {"C_A": 5},
+             [{"kind": "cell", "function": "C_A", "rv": rv,
+               "upper": 5, "got": 6},
+              {"kind": "function-total", "function": "C_A", "rv": None,
+               "upper": 5, "got": 6}]),
+            ("doubled single bucket reports both levels",
+             {("C_A", rv): 10}, {"C_A": 5},
+             [{"kind": "cell", "function": "C_A", "rv": rv,
+               "upper": 5, "got": 10},
+              {"kind": "function-total", "function": "C_A", "rv": None,
+               "upper": 5, "got": 10}]),
+            ("split buckets over total only",
+             {("C_A", rv): 3, ("C_A", rv1): 3}, {"C_A": 5},
+             [{"kind": "function-total", "function": "C_A", "rv": None,
+               "upper": 5, "got": 6}]),
+            ("split buckets exact total passes",
+             {("C_A", rv): 2, ("C_A", rv1): 3}, {"C_A": 5}, []),
+            ("split buckets cell and total",
+             {("C_A", rv): 6, ("C_A", rv1): 1}, {"C_A": 5},
+             [{"kind": "cell", "function": "C_A", "rv": rv,
+               "upper": 5, "got": 6},
+              {"kind": "function-total", "function": "C_A", "rv": None,
+               "upper": 5, "got": 7}]),
+            ("shared aliases at total pass",
+             {("C_A", rv): 5, ("C_B", rv): 5}, {"C_A": 5, "C_B": 5},
+             []),
+            ("untraced function overcounts alike",
+             {("C_A", rv): 1, ("C_Unrelated", rv): 4},
+             {"C_A": 3, "C_Unrelated": 3},
+             [{"kind": "cell", "function": "C_Unrelated", "rv": rv,
+               "upper": 3, "got": 4},
+              {"kind": "function-total", "function": "C_Unrelated",
+               "rv": None, "upper": 3, "got": 4}]),
+            ("missing alias fails closed",
+             {("C_A", rv): 5}, {},
+             [{"kind": "missing-alias", "function": "C_A", "rv": None,
+               "upper": None, "got": 5}]),
+            ("missing alias with zero count fails",
+             {("C_A", rv): 0}, {},
+             [{"kind": "missing-alias", "function": "C_A", "rv": None,
+               "upper": None, "got": 0}]),
+            ("non-integer capture string fails",
+             {("C_A", rv): "3"}, {"C_A": 5},
+             [{"kind": "non-integer-count", "function": "C_A",
+               "rv": rv, "upper": None, "got": "3"}]),
+            ("non-integer capture bool fails",
+             {("C_A", rv): True}, {"C_A": 5},
+             [{"kind": "non-integer-count", "function": "C_A",
+               "rv": rv, "upper": None, "got": True}]),
+            ("non-integer capture negative fails",
+             {("C_A", rv): -1}, {"C_A": 5},
+             [{"kind": "non-integer-count", "function": "C_A",
+               "rv": rv, "upper": None, "got": -1}]),
+            ("non-integer capture float fails",
+             {("C_A", rv): 2.5}, {"C_A": 5},
+             [{"kind": "non-integer-count", "function": "C_A",
+               "rv": rv, "upper": None, "got": 2.5}]),
+            ("non-integer alias string fails",
+             {("C_A", rv): 3}, {"C_A": "5"},
+             [{"kind": "non-integer-count", "function": "C_A",
+               "rv": None, "upper": None, "got": "5"}]),
+            ("non-integer alias bool fails",
+             {("C_A", rv): 3}, {"C_A": True},
+             [{"kind": "non-integer-count", "function": "C_A",
+               "rv": None, "upper": None, "got": True}]),
+            ("non-integer alias negative fails",
+             {("C_A", rv): 3}, {"C_A": -1},
+             [{"kind": "non-integer-count", "function": "C_A",
+               "rv": None, "upper": None, "got": -1}]),
+            ("empty capture passes", {}, {"C_A": 5}, []),
+            ("clean function untouched by dirty sibling",
+             {("C_A", rv): 6, ("C_B", rv): 2}, {"C_A": 5, "C_B": 5},
+             [{"kind": "cell", "function": "C_A", "rv": rv,
+               "upper": 5, "got": 6},
+              {"kind": "function-total", "function": "C_A", "rv": None,
+               "upper": 5, "got": 6}]),
+        ]
+        for name, capture, alias_totals, want in cases:
+            with self.subTest(name=name):
+                self.assertEqual(
+                    _COMPARE.overcount_check(capture, alias_totals),
+                    want)
 
-    def test_captured_one_over_alias_total_fails(self):
-        oracle = {("C_A", self.RV): 5}
-        capture = {("C_A", self.RV): 6}
-        over = _COMPARE.overcount_check(oracle, capture, {"C_A": 5})
-        self.assertEqual(over, [(("C_A", self.RV), 5, 6)])
-
-    def test_doubled_returns_fail(self):
-        # The G7 miss: a 2x double-count passes subset_check (got >=
-        # want) but exceeds the row alias total.
+    def test_doubled_returns_pass_subset_but_fail_upper(self):
+        # The original miss, both directions on one input: subset sees
+        # full recall while the upper bound refuses the impossible
+        # accounting at both cell and total level.
         oracle = {("C_A", self.RV): 5}
         capture = {("C_A", self.RV): 10}
         mismatches, recall, _, _ = _COMPARE.subset_check(
             oracle, capture, {self.RV: 10})
         self.assertEqual(mismatches, [])
         self.assertEqual(recall, 1.0)
-        over = _COMPARE.overcount_check(oracle, capture, {"C_A": 5})
-        self.assertEqual(over, [(("C_A", self.RV), 5, 10)])
-
-    def test_shared_row_at_total_passes(self):
-        # One row [C_A, C_B] with 5 calls fans 5 under each alias:
-        # aliasing reaches the total, never exceeds it.
-        oracle = {("C_A", self.RV): 5, ("C_B", self.RV): 5}
-        capture = {("C_A", self.RV): 5, ("C_B", self.RV): 5}
+        over = _COMPARE.overcount_check(capture, {"C_A": 5})
         self.assertEqual(
-            _COMPARE.overcount_check(
-                oracle, capture, {"C_A": 5, "C_B": 5}), [])
+            [item["kind"] for item in over],
+            ["cell", "function-total"])
 
-    def test_unobserved_names_contribute_nothing(self):
-        oracle = {("C_A", self.RV): 2, ("C_MISSING", self.RV): 1}
-        capture = {("C_A", self.RV): 2}
+    def test_format_overcount_renders_every_kind(self):
+        violations = [
+            {"kind": "cell", "function": "C_A", "rv": self.RV,
+             "upper": 5, "got": 6},
+            {"kind": "function-total", "function": "C_A", "rv": None,
+             "upper": 5, "got": 6},
+            {"kind": "missing-alias", "function": "C_B", "rv": None,
+             "upper": None, "got": 4},
+            {"kind": "non-integer-count", "function": "C_C",
+             "rv": self.RV, "upper": None, "got": "3"},
+            {"kind": "non-integer-count", "function": "C_D", "rv": None,
+             "upper": None, "got": True},
+            {"kind": "zzz-bogus", "function": "C_E", "rv": None,
+             "upper": None, "got": 1},
+        ]
+        parts = _COMPARE.format_overcount(violations, limit=10)
+        self.assertEqual(parts, [
+            f"C_A {self.RV}: alias total 5 < captured 6",
+            "C_A (all rv): alias total 5 < captured total 6",
+            "C_B: no alias total on record (captured 4)",
+            f"C_C {self.RV}: non-integer count '3'",
+            "C_D: non-integer count True",
+            f"unknown overcount violation {violations[5]!r}",
+        ])
         self.assertEqual(
-            _COMPARE.overcount_check(oracle, capture, {"C_A": 2}), [])
-
-    def test_missing_alias_total_fails_closed(self):
-        # Defensive default: a captured cell with no alias total on
-        # record (inconsistent inputs, no honest caller produces this)
-        # overcounts against 0 rather than passing silently.
-        oracle = {("C_A", self.RV): 5}
-        capture = {("C_A", self.RV): 5}
-        self.assertEqual(
-            _COMPARE.overcount_check(oracle, capture, {}),
-            [(("C_A", self.RV), 0, 5)])
-
-    def test_non_oracle_overcount_fails(self):
-        # The bound covers every captured cell, not just oracle keys:
-        # an untraced function double-counting returns fails alike.
-        oracle = {("C_A", self.RV): 1}
-        capture = {("C_A", self.RV): 1, ("C_Unrelated", self.RV): 4}
-        over = _COMPARE.overcount_check(
-            oracle, capture, {"C_A": 3, "C_Unrelated": 3})
-        self.assertEqual(over, [(("C_Unrelated", self.RV), 3, 4)])
+            _COMPARE.format_overcount(violations, limit=2), parts[:2])
 
 
 class TerminalVerdictTests(unittest.TestCase):
@@ -630,8 +708,9 @@ class BothDirectionsEndToEndTests(unittest.TestCase):
                          result.stdout + result.stderr)
         row = rows["pkcs11-check-manifest-exact"]
         self.assertFalse(row["pass"], row["detail"])
-        self.assertIn("overcount=1", row["detail"])
+        self.assertIn("overcount=2", row["detail"])
         self.assertIn("alias total 3 < captured 6", row["detail"])
+        self.assertIn("captured total 6", row["detail"])
 
     def test_manifest_non_oracle_overcount_fails_end_to_end(self):
         # The oracle traces only C_GetSlotList; the untraced C_Encrypt
@@ -648,9 +727,28 @@ class BothDirectionsEndToEndTests(unittest.TestCase):
                          result.stdout + result.stderr)
         row = rows["pkcs11-check-manifest-exact"]
         self.assertFalse(row["pass"], row["detail"])
-        self.assertIn("overcount=1", row["detail"])
+        self.assertIn("overcount=2", row["detail"])
         self.assertIn("C_Encrypt", row["detail"])
         self.assertIn("alias total 3 < captured 6", row["detail"])
+
+    def test_manifest_split_bucket_overcount_fails_end_to_end(self):
+        # Each rv bucket sits exactly at the alias total, but the
+        # function total across buckets exceeds it: the manifest row
+        # fails on the aggregate alone.
+        rv0 = "0x0000000000000000"
+        rv1 = "0x0000000000000001"
+        rows_b = [function_row(["C_GetSlotList"], 3, {rv0: 3})]
+        rows_c = [function_row(["C_GetSlotList"], 3, {rv0: 3, rv1: 3})]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows_b, rows_c)
+            result, rows = self.run_cell(cell)
+        self.assertEqual(result.returncode, 1,
+                         result.stdout + result.stderr)
+        row = rows["pkcs11-check-manifest-exact"]
+        self.assertFalse(row["pass"], row["detail"])
+        self.assertIn("overcount=1", row["detail"])
+        self.assertIn("C_GetSlotList (all rv)", row["detail"])
+        self.assertIn("captured total 6", row["detail"])
 
     def test_manifest_verdict_drift_fails_end_to_end(self):
         rv = "0x0000000000000000"
@@ -680,8 +778,28 @@ class BothDirectionsEndToEndTests(unittest.TestCase):
                          result.stdout + result.stderr)
         row = rows["pkcs11-check-default-coverage"]
         self.assertFalse(row["pass"], row["detail"])
-        self.assertIn("overcount=1", row["detail"])
+        self.assertIn("overcount=2", row["detail"])
         self.assertIn("alias total 3 < captured 6", row["detail"])
+        manifest = rows["pkcs11-check-manifest-exact"]
+        self.assertTrue(manifest["pass"], manifest["detail"])
+
+    def test_default_split_bucket_overcount_fails_end_to_end(self):
+        # Same split-bucket aggregate on the default leg: buckets at
+        # the alias total, function total above it.
+        rv0 = "0x0000000000000000"
+        rv1 = "0x0000000000000001"
+        rows_b = [function_row(["C_GetSlotList"], 3, {rv0: 3, rv1: 3})]
+        rows_c = [function_row(["C_GetSlotList"], 3, {rv0: 3})]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows_b, rows_c)
+            result, rows = self.run_cell(cell)
+        self.assertEqual(result.returncode, 1,
+                         result.stdout + result.stderr)
+        row = rows["pkcs11-check-default-coverage"]
+        self.assertFalse(row["pass"], row["detail"])
+        self.assertIn("overcount=1", row["detail"])
+        self.assertIn("C_GetSlotList (all rv)", row["detail"])
+        self.assertIn("captured total 6", row["detail"])
         manifest = rows["pkcs11-check-manifest-exact"]
         self.assertTrue(manifest["pass"], manifest["detail"])
 

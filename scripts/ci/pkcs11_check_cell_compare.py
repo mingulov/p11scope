@@ -212,26 +212,99 @@ def row_rv_totals(functions):
     return totals
 
 
-def overcount_check(oracle, capture, alias_totals):
-    """[((fn, rv_hex), upper, got)] where capture exceeds its alias total.
+def _exact_count(value):
+    """True for a genuine nonnegative JSON integer count (never bool)."""
+    return (isinstance(value, int) and not isinstance(value, bool)
+            and value >= 0)
 
-    capture fans each row's rv_counts under every alias name, so a
-    per-name (fn, rv) cell can honestly reach, but never exceed, the
-    row alias total for that name (the summed `calls` of the rows
-    carrying it): every rv bucket is part of its row's calls. A cell
-    above its alias total double-counts returns. Every captured cell
-    is bounded, whether or not the oracle traced that function: an
-    internally impossible count is double-counted either way. A
-    captured pair with no alias total on record fails closed against
-    zero.
+
+def overcount_check(capture, alias_totals):
+    """[violation]: every captured count bounded by its alias total.
+
+    For each captured function name, both the per-(function, rv)
+    cells and the function total summed over every rv bucket must
+    stay at or under the row alias total for that name: a return has
+    one CKR_RV, so the breakdown can sit below `calls` when
+    incomplete but never above it, in any single bucket or in total.
+    Each violation is a typed dict with kind, function, rv (None for
+    function-level findings), upper (None when absent or unusable)
+    and got. A captured name with no alias entry, or a count that is
+    not a nonnegative integer, fails closed with its own kind instead
+    of defaulting or crashing.
     """
-    over = []
-    for key in sorted(set(capture) | set(oracle)):
-        got = capture.get(key, 0)
-        upper = alias_totals.get(key[0], 0)
-        if got > upper:
-            over.append((key, upper, got))
-    return over
+    violations = []
+    cells = {}
+    for key in sorted(capture):
+        fn, rv_hex = key
+        got = capture[key]
+        if not _exact_count(got):
+            violations.append({
+                "kind": "non-integer-count", "function": fn,
+                "rv": rv_hex, "upper": None, "got": got,
+            })
+            continue
+        cells.setdefault(fn, {})[rv_hex] = got
+    for fn in sorted({key[0] for key in capture}):
+        if fn not in alias_totals:
+            total = sum(cells.get(fn, {}).values())
+            violations.append({
+                "kind": "missing-alias", "function": fn, "rv": None,
+                "upper": None, "got": total,
+            })
+            continue
+        upper = alias_totals[fn]
+        if not _exact_count(upper):
+            violations.append({
+                "kind": "non-integer-count", "function": fn,
+                "rv": None, "upper": None, "got": upper,
+            })
+            continue
+        for rv_hex in sorted(cells.get(fn, {})):
+            got = cells[fn][rv_hex]
+            if got > upper:
+                violations.append({
+                    "kind": "cell", "function": fn, "rv": rv_hex,
+                    "upper": upper, "got": got,
+                })
+        total = sum(cells.get(fn, {}).values())
+        if total > upper:
+            violations.append({
+                "kind": "function-total", "function": fn, "rv": None,
+                "upper": upper, "got": total,
+            })
+    return violations
+
+
+def format_overcount(violations, limit=5):
+    """Detail fragments for the first violations, in order.
+
+    Every kind renders explicitly; an unknown kind renders verbatim
+    so a producer/consumer skew fails loud in the row detail instead
+    of crashing the cell.
+    """
+    parts = []
+    for item in violations[:limit]:
+        kind = item.get("kind")
+        fn = item.get("function")
+        if kind == "cell":
+            parts.append(
+                f"{fn} {item['rv']}: alias total {item['upper']} "
+                f"< captured {item['got']}")
+        elif kind == "function-total":
+            parts.append(
+                f"{fn} (all rv): alias total {item['upper']} "
+                f"< captured total {item['got']}")
+        elif kind == "missing-alias":
+            parts.append(
+                f"{fn}: no alias total on record "
+                f"(captured {item['got']})")
+        elif kind == "non-integer-count":
+            where = fn if item["rv"] is None else (
+                f"{fn} {item['rv']}")
+            parts.append(f"{where}: non-integer count {item['got']!r}")
+        else:
+            parts.append(f"unknown overcount violation {item!r}")
+    return parts
 
 
 def subset_check(oracle, capture, rv_totals):
@@ -532,7 +605,7 @@ def main(argv):
         oracle_c, traced_c, excluded_c = oracle_counts(args.report_c)
         mismatches_c, recall_c, pair_c, total_c = subset_check(
             oracle_c, capture_c, row_rv_totals(observed_c.get("functions")))
-        over_c = overcount_check(oracle_c, capture_c, by_name_c)
+        over_c = overcount_check(capture_c, by_name_c)
         verdict_c, verdict_detail_c = terminal_verdict_check(
             observed_c, args.mode, "c")
         if mismatches_c is None:
@@ -550,10 +623,8 @@ def main(argv):
             )
             for (fn, rv), want, got in mismatches_c[:5]:
                 manifest_detail += f"; {fn} {rv}: want {want} got {got}"
-            for (fn, rv), upper, got in over_c[:5]:
-                manifest_detail += (
-                    f"; {fn} {rv}: alias total {upper} "
-                    f"< captured {got}")
+            for part in format_overcount(over_c):
+                manifest_detail += f"; {part}"
             if not verdict_c or args.mode in UNVERIFIED_MODES:
                 manifest_detail += f"; terminal: {verdict_detail_c}"
         print(f"manifest-exact: {'PASS' if manifest_ok else 'FAIL'} {manifest_detail}")
@@ -565,7 +636,7 @@ def main(argv):
         oracle_b, traced_b, excluded_b = oracle_counts(args.report_b)
         mismatches_b, recall_b, pair_b, total_b = subset_check(
             oracle_b, capture_b, row_rv_totals(observed_b.get("functions")))
-        over_b = overcount_check(oracle_b, capture_b, by_name_b)
+        over_b = overcount_check(capture_b, by_name_b)
         verdict_b, verdict_detail_b = terminal_verdict_check(
             observed_b, args.mode, "b")
         if mismatches_b is None:
@@ -585,10 +656,8 @@ def main(argv):
             if recall_b >= args.floor:
                 coverage_ok = (not over_b and verdict_b)
                 coverage_expected = False
-                for (fn, rv), upper, got in over_b[:5]:
-                    coverage_detail += (
-                        f"; {fn} {rv}: alias total {upper} "
-                        f"< captured {got}")
+                for part in format_overcount(over_b):
+                    coverage_detail += f"; {part}"
                 if not verdict_b or args.mode in UNVERIFIED_MODES:
                     coverage_detail += (
                         f"; terminal: {verdict_detail_b}")

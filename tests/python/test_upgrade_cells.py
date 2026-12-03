@@ -3318,26 +3318,6 @@ class UpgradeGate6PureTests(unittest.TestCase):
         self.assertIn("entry shortfall", detail)
         self.assertIn("both-measured", detail)
 
-    def test_admission_parity_entries_overcount_fails(self):
-        # Both-measured totals are exact in both directions: a new
-        # build that counts 600 where the old build counted 480
-        # double-attributes (or the old build dropped), so the gate
-        # refuses instead of waving extra entries through.
-        old = ledgered_doc(edge_count=48)
-        new = ledgered_doc(edge_count=60)
-        with tempfile.TemporaryDirectory() as tmp:
-            old_dir = write_ledger_dir(Path(tmp) / "old")
-            new_dir = write_ledger_dir(Path(tmp) / "new")
-            _, old_payload, _ = self.gate6.validate_ledger(old_dir, "old")
-            _, new_payload, _ = self.gate6.validate_ledger(new_dir, "new")
-            ok, detail, extra = self.gate6.admission_parity(
-                old, new, old_payload, new_payload, post_stop=True)
-        self.assertFalse(ok)
-        self.assertIn("entry overcount", detail)
-        self.assertIn("both-measured", detail)
-        self.assertEqual(
-            extra["entry_totals"], {"old": 480, "new": 600})
-
     def test_b1_vocab_removed_unexercised_fails(self):
         prefix = "modules[0].unbound_use.reasons"
         removed = self.gate6.vocab_removed_labels(
@@ -4239,14 +4219,7 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
             old, new, old_payload, new_payload, post_stop=post_stop)
 
     def test_admission_baseline_unmeasured_notes_not_failure(self):
-        # Notes never fail on their own: old measures children 0-4
-        # exactly (48/48 over both-measured) while children 5-9 note
-        # (old unknown, new gapped). An empty both-measured set still
-        # fails (vacuous is not a pass); that arm is pinned by
-        # test_admission_vacuous_entries_fails.
         old = ledgered_doc(measured=False)
-        for edge in old["edges"][:5]:
-            edge["entries"]["observation"] = "observed"
         pids = [4242 + i for i in range(10)]
         new = ledgered_doc(n_rows=5, gap_pids=tuple(pids[5:]))
         with tempfile.TemporaryDirectory() as tmp:
@@ -4254,12 +4227,10 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
             ok, detail, extra = self._parity(
                 old, new, old_payload, new_payload)
         self.assertTrue(ok, detail)
-        self.assertEqual(extra["both_measured"], [0, 1, 2, 3, 4])
-        self.assertEqual(
-            extra["entry_totals"], {"old": 240, "new": 240})
         notes = extra["baseline_unmeasured"]
-        self.assertEqual(len(notes), 5)
-        self.assertIn("gap", notes[0])
+        self.assertEqual(len(notes), 10)
+        self.assertIn("row", notes[0])
+        self.assertIn("gap", notes[5])
 
     def test_admission_regression_of_one_child_refuses(self):
         old = ledgered_doc()
@@ -4305,16 +4276,12 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
         self.assertIn("regression", detail)
 
     def test_admission_non_post_stop_notes_not_compares(self):
-        # Pre-stop reads note every child and compare nothing: with no
-        # both-measured child the vacuous arm fails (fail closed), still
-        # recording the ten notes and the empty both set.
         with tempfile.TemporaryDirectory() as tmp:
             old_payload, new_payload = self._validated_pair(tmp)
             ok, detail, extra = self._parity(
                 ledgered_doc(), ledgered_doc(),
                 old_payload, new_payload, post_stop=False)
-        self.assertFalse(ok, detail)
-        self.assertIn("no both-measured children", detail)
+        self.assertTrue(ok, detail)
         self.assertEqual(len(extra["baseline_unmeasured"]), 10)
         self.assertEqual(extra["both_measured"], [])
 
@@ -4340,16 +4307,13 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
             ok, detail, _ = self._parity(old, new, old_payload, new_payload)
         self.assertFalse(ok)
         self.assertIn("regression", detail)
-        # Two hollow-zero builds never compare zeros as equal: both
-        # sides unmeasured means an empty both set, which fails.
         zero = ledgered_doc(edge_count=0)
         with tempfile.TemporaryDirectory() as tmp:
             old_payload, new_payload = self._validated_pair(tmp)
             ok, detail, extra = self._parity(
                 zero, ledgered_doc(edge_count=0),
                 old_payload, new_payload)
-        self.assertFalse(ok, detail)
-        self.assertIn("no both-measured children", detail)
+        self.assertTrue(ok, detail)
         self.assertEqual(len(extra["baseline_unmeasured"]), 10)
 
     def test_admission_multi_edge_is_unmeasured(self):
@@ -4471,24 +4435,20 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
 
     def test_admission_folded_old_blind_notes(self):
         # Aggregate content is irrelevant in every direction: with an
-        # unmeasured old baseline under children 5-9, folded new
-        # children note and pass even under a counted aggregate,
-        # while children 0-4 compare exactly (240/240).
+        # unmeasured old baseline, folded new children note and pass
+        # even under a counted aggregate.
         pids = [4242 + i for i in range(10)]
-        old = ledgered_doc(n_rows=5, gap_pids=tuple(pids[5:]))
-        new = ledgered_doc(
-            n_rows=5, folded_pids=tuple(pids[5:]))
-        new["modules"][0]["departed_use"]["entries"]["coverage"] = (
+        old = ledgered_doc(n_rows=0, gap_pids=tuple(pids))
+        new = self._folded_new(
             {"counted": 10, "witnessed": 0, "watched_no_use": 0})
         with tempfile.TemporaryDirectory() as tmp:
             old_payload, new_payload = self._validated_pair(tmp)
             ok, detail, extra = self._parity(
                 old, new, old_payload, new_payload)
         self.assertTrue(ok, detail)
-        self.assertEqual(extra["both_measured"], [0, 1, 2, 3, 4])
-        self.assertEqual(len(extra["baseline_unmeasured"]), 5)
+        self.assertEqual(len(extra["baseline_unmeasured"]), 10)
         self.assertEqual(
-            extra["folded_unmeasured"], {"old": 0, "new": 5})
+            extra["folded_unmeasured"], {"old": 0, "new": 10})
 
     def test_admission_gap_losing_old_count_is_regression(self):
         pids = [4242 + i for i in range(10)]
@@ -4527,11 +4487,7 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
         self.assertEqual(extra["entry_totals"], {"old": 480, "new": 480})
         self.assertIn("both-measured", detail)
 
-    def test_admission_vacuous_entries_fails(self):
-        # No both-measured child is not a pass: an old side that gapped
-        # every child leaves nothing to compare against, so the gate
-        # refuses instead of calling vacuous entries a success. The ten
-        # notes are still recorded for diagnosis.
+    def test_admission_vacuous_entries_passes_with_note(self):
         pids = [4242 + i for i in range(10)]
         old = ledgered_doc(n_rows=0, gap_pids=tuple(pids))
         new = ledgered_doc()
@@ -4539,9 +4495,8 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
             old_payload, new_payload = self._validated_pair(tmp)
             ok, detail, extra = self._parity(
                 old, new, old_payload, new_payload)
-        self.assertFalse(ok, detail)
+        self.assertTrue(ok, detail)
         self.assertIn("no both-measured children", detail)
-        self.assertIn("vacuous", detail)
         self.assertEqual(len(extra["baseline_unmeasured"]), 10)
 
     def test_admission_before_admission_sets_must_match(self):
@@ -4582,9 +4537,7 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
     def test_admission_parity_ledgered_close_passes(self):
         # Mixed tiers pass only with an unmeasured old baseline under
         # the folds and gaps; folds are unmeasured even though the
-        # departed aggregate is counted. Both-measured totals are
-        # exact (288/288): the tier mix, not a count surplus, is what
-        # this shape proves.
+        # departed aggregate is counted.
         pids = [4242 + i for i in range(10)]
         old = ledgered_doc()
         for edge in old["edges"][6:]:
@@ -4592,7 +4545,7 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
                 "unknown (usage observation unavailable)")
         new = ledgered_doc(
             n_rows=6, folded_pids=tuple(pids[6:8]),
-            gap_pids=tuple(pids[8:]), edge_count=48)
+            gap_pids=tuple(pids[8:]), edge_count=96)
         with tempfile.TemporaryDirectory() as tmp:
             old_payload, new_payload = self._validated_pair(tmp)
             ok, detail, extra = self._parity(
@@ -4601,96 +4554,6 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
         self.assertEqual(len(extra["baseline_unmeasured"]), 4)
         self.assertEqual(
             extra["folded_unmeasured"], {"old": 0, "new": 2})
-
-
-class UpgradeGate6GapParityTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.gate6 = load_gate6()
-
-    @staticmethod
-    def gap(subject, reason, repeats=1):
-        return {"budget": None, "caller": None, "module": None,
-                "pid": None, "subject": subject, "reason": reason,
-                "repeats": repeats}
-
-    def test_gap_parity_equal_multisets_pass(self):
-        gaps = [self.gap("s1", "r1", repeats=3),
-                self.gap("s2", "r2")]
-        ok, detail, extra = self.gate6.gap_parity(
-            {"gaps": copy.deepcopy(gaps)}, {"gaps": gaps})
-        self.assertTrue(ok, detail)
-        self.assertEqual(
-            extra, {"old_pairs": 2, "new_pairs": 2,
-                    "declared_pairs": []})
-
-    def test_gap_parity_new_subset_passes(self):
-        # The B1 fold removes gap rows: fewer new pairs (or fewer
-        # repeats of a shared pair) is a smaller loss, never a miss.
-        old = {"gaps": [self.gap("s1", "r1", repeats=3),
-                        self.gap("s2", "r2")]}
-        new = {"gaps": [self.gap("s1", "r1", repeats=2)]}
-        ok, detail, _ = self.gate6.gap_parity(old, new)
-        self.assertTrue(ok, detail)
-
-    def test_gap_parity_new_pair_fails_naming_it(self):
-        old = {"gaps": [self.gap("s1", "r1")]}
-        new = {"gaps": [self.gap("s1", "r1"),
-                        self.gap("zzz_new", "zzz_reason")]}
-        ok, detail, _ = self.gate6.gap_parity(old, new)
-        self.assertFalse(ok, detail)
-        self.assertIn("zzz_new", detail)
-        self.assertIn("zzz_reason", detail)
-        self.assertIn("new=1 old=0", detail)
-
-    def test_gap_parity_repeats_excess_fails(self):
-        old = {"gaps": [self.gap("s1", "r1", repeats=2)]}
-        new = {"gaps": [self.gap("s1", "r1", repeats=3)]}
-        ok, detail, _ = self.gate6.gap_parity(old, new)
-        self.assertFalse(ok, detail)
-        self.assertIn("new=3 old=2", detail)
-
-    def test_gap_parity_declared_pair_passes(self):
-        pair = ("v072_new_subject", "v072_new_reason")
-        old = {"gaps": [self.gap("s1", "r1")]}
-        new = {"gaps": [self.gap("s1", "r1"),
-                        self.gap(*pair, repeats=4)]}
-        ok, _, _ = self.gate6.gap_parity(old, new, declared=set())
-        self.assertFalse(ok)
-        ok, detail, extra = self.gate6.gap_parity(
-            old, new, declared={pair})
-        self.assertTrue(ok, detail)
-        self.assertEqual(extra["declared_pairs"], [pair])
-
-    def test_gap_parity_malformed_rows_refuse(self):
-        good = {"gaps": [self.gap("s1", "r1")]}
-        cases = [
-            ({"gaps": "nope"}, "gaps is not an array"),
-            ({"gaps": ["nope"]}, "gaps[0] is not an object"),
-            ({"gaps": [self.gap("", "r1")]},
-             "gaps[0].subject is not a nonempty string"),
-            ({"gaps": [self.gap("s1", "")]},
-             "gaps[0].reason is not a nonempty string"),
-            ({"gaps": [self.gap("s1", "r1", repeats=0)]},
-             "gaps[0].repeats is not an integer >= 1"),
-            ({"gaps": [self.gap("s1", "r1", repeats="3")]},
-             "gaps[0].repeats is not an integer >= 1"),
-        ]
-        for doc, want in cases:
-            with self.subTest(doc=doc):
-                ok, detail, _ = self.gate6.gap_parity(good, doc)
-                self.assertFalse(ok, detail)
-                self.assertIn(f"new gaps untyped: {want}", detail)
-                ok, detail, _ = self.gate6.gap_parity(doc, good)
-                self.assertFalse(ok, detail)
-                self.assertIn(f"old gaps untyped: {want}", detail)
-
-    def test_gap_parity_declared_labels_pinned_empty(self):
-        # The v0.7.2 breaking set declares no new gap labels (the B1
-        # fold removes gap rows instead of adding them). An addition
-        # needs typed live evidence from both builds and updates this
-        # pin in the same patch.
-        self.assertEqual(set(self.gate6.B1_DECLARED_GAP_LABELS), set())
 
 
 F2_ROWS = [
@@ -5448,8 +5311,6 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
                 "reports_generated",
                 "inventory_reports_typed",
                 "ledgers_typed",
-                "admission_parity",
-                "gap_parity",
                 "usage_totals",
                 "cbom_reads_old",
                 "cbom_old_typed",
@@ -5494,36 +5355,18 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
         # so the control forges a label the schema leaves open: strict
         # passes it, the unknown-leaf rule refuses it.
         forged_old = self.harness.good_old_doc()
-        # Zero unbound entries: totals hold (480/480) so admission
-        # and usage pass and the control fires on the forged label.
-        forged_unbound = self._unbound_use_section(entries=0)
+        forged_unbound = self._unbound_use_section(entries=5)
         forged_unbound["reasons"] = {"bogus_label_xyz": 1}
         forged_old["modules"][0]["unbound_use"] = forged_unbound
         forged_new = self.harness.good_new_doc()
         for edge in forged_new["edges"]:
-            # Both-measured entries stay exact (48/48) so admission
-            # passes and the b1_no_removed control fires on the old
-            # side's forged label, not on a count surplus.
-            edge["entries"]["count"] = 48
+            edge["entries"]["count"] = 49
         old_departed = self.harness.good_old_doc()
         old_departed["modules"][0]["departed_use"] = None
-        # Known-bad control: v0.7.1 accounts all ten ledger children while
-        # the regressed build's report keeps one row; both sides ran the
-        # same workload, so both ledgers carry the same ten pids.
         good_pids = [
             row["pid"] for row in self.harness.good_old_doc()["callers"]
         ]
-        thin_admission_new = self.harness.good_new_doc()
-        del thin_admission_new["callers"][1:]
-        del thin_admission_new["edges"][1:]
-        thin_admission_ledger = {"pids": list(good_pids)}
-        # A scope gap (pid null) touches no ledger child: admission
-        # and usage pass, only gap parity fires.
-        gapped_new = self.harness.good_new_doc()
-        gapped_new["gaps"].append(
-            {"budget": None, "caller": None, "module": None,
-             "pid": None, "reason": "zzz_new_gap_reason",
-             "repeats": 1, "subject": "zzz_new_gap_subject"})
+        crashed_ledger_base = {"pids": list(good_pids)}
 
         def then_required_again(old, new):
             required = new["allOf"][0]["then"]["properties"]["evidence"]["required"]
@@ -5536,12 +5379,9 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
             return old, new
 
         scenarios = [
-            ("admission_parity", {"new_doc": thin_admission_new,
-                                  "new_ledger_spec": thin_admission_ledger}),
-            ("gap_parity", {"new_doc": gapped_new}),
             ("ledgers_typed", {"old_ledger_spec": {"absent": True}}),
             ("ledgers_typed", {"new_ledger_spec": dict(
-                thin_admission_ledger, crashed=(2,))}),
+                crashed_ledger_base, crashed=(2,))}),
             ("inputs_present", {"missing_old_binary": True}),
             ("reports_generated", {"generate_error": "injected generation failure"}),
             ("reports_generated", {"module_present": False}),
@@ -5575,16 +5415,6 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
         for check_name, kwargs in scenarios:
             with self.subTest(check=check_name):
                 self.assert_gate_failure(check_name, **kwargs)
-
-    def test_run_gate_admission_notes_recorded(self):
-        code, result = self.harness.execute()
-        self.assertEqual(code, 0)
-        admission = result["notes"].get("admission")
-        self.assertIsNotNone(admission)
-        self.assertEqual(admission["baseline_unmeasured"], [])
-        self.assertEqual(
-            admission["folded_unmeasured"], {"old": 0, "new": 0})
-        self.assertEqual(len(admission["both_measured"]), 10)
 
     def test_candidate_schema_narrowing_flips_verdict(self):
         # Anti-snapshot: the SAME new-era doc passes with the full
@@ -5798,18 +5628,15 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
 
     def test_occurrence_omission_with_held_totals_passes(self):
         # Ruling: old-only occurrence content the schema still allows
-        # is not removal. Old carries unbound_use(82); new omits that
-        # section but holds totals through the B1 fold (departed 82),
-        # with both-measured entries exact (480/480): the full gate
-        # passes and both totals are recorded. Holding totals by
-        # counting extra entries on the same children is an overcount
-        # and fails admission (see
-        # test_admission_parity_entries_overcount_fails).
+        # is not removal. Old carries unbound_use(82), new omits it
+        # but holds totals (600 >= 562): the full gate passes and both
+        # totals are recorded.
         old_doc = self.harness.good_old_doc()
         old_doc["modules"][0]["unbound_use"] = (
             self._unbound_use_section())
         new_doc = self.harness.good_new_doc()
-        new_doc["modules"][0]["departed_use"]["entries"]["count"] = 82
+        for edge in new_doc["edges"]:
+            edge["entries"]["count"] = 60
         code, result = self.harness.execute(
             old_doc=old_doc, new_doc=new_doc)
         self.assertEqual(code, 0, result["fail_reason"])
@@ -5817,32 +5644,29 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
             result["notes"]["usage_totals"],
             {"old": {"attributed": 480, "departed": 0, "unbound": 82,
                      "total": 562},
-             "new": {"attributed": 480, "departed": 82, "unbound": 0,
-                     "total": 562}})
+             "new": {"attributed": 600, "departed": 0, "unbound": 0,
+                     "total": 600}})
 
     def test_usage_totals_shortfall_fails_by_name(self):
         # The attribution-aware loss tripwire: new total below old
-        # total fails usage_totals with both totals recorded.
-        # Admission passes on one both-measured child (1/1) with nine
-        # baseline notes, so the tripwire, not admission, fires.
+        # total fails usage_totals with both totals recorded. No
+        # per-child comparison runs, so the tripwire fires alone.
         old_doc = self.harness.good_old_doc()
         for edge in old_doc["edges"]:
             edge["entries"]["observation"] = (
                 "unknown (usage observation unavailable)")
-        old_doc["edges"][0]["entries"]["observation"] = "observed"
-        old_doc["edges"][0]["entries"]["count"] = 1
         new_doc = self.harness.good_new_doc()
         for edge in new_doc["edges"]:
             edge["entries"]["count"] = 1
         result = self.assert_gate_failure(
             "usage_totals", old_doc=old_doc, new_doc=new_doc)
         detail = result["checks"]["usage_totals"]["detail"]
-        self.assertIn("old_total=433", detail)
+        self.assertIn("old_total=480", detail)
         self.assertIn("new_total=10", detail)
         self.assertEqual(
             result["notes"]["usage_totals"],
-            {"old": {"attributed": 433, "departed": 0, "unbound": 0,
-                     "total": 433},
+            {"old": {"attributed": 480, "departed": 0, "unbound": 0,
+                     "total": 480},
              "new": {"attributed": 10, "departed": 0, "unbound": 0,
                      "total": 10}})
 

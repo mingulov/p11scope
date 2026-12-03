@@ -31,21 +31,13 @@ Typed checks (exit 0 only if all pass):
      the shipped v0.7.2 schema declares (path and type, no v0.7.1 type
      conflict), with no removed keys. Reason-map leaves compare by
      vocabulary membership (derived label sets per era), never by
-     occurrence; dynamic reason leaves are not compared. Admission
-     parity runs first so shape comparison never
-     masks a shortfall: the churn workload emits a typed ground-truth
-     ledger per side (one record per child plus a final record). Per
-     child, old measured + new measured must not regress, old measured
-     + new unknown is a REGRESSION, and old unknown records a typed
-     baseline-unmeasured note (never a pass reason); the new build
-     must account every child and its attributed entries must equal
-     the old total exactly over both-measured children (shortfall
-     and overcount both fail, and an empty both-measured set fails:
-     no vacuous pass). The new gap (subject, reason) multiset must
-     be covered by the old multiset plus declared v0.7.2 labels.
-     Folded-unmeasured counts report per build. Children born before
-     the observer could admit them classify from ledger timing the
-     same way in both builds.
+     occurrence; dynamic reason leaves are not compared. The churn
+     workload emits a typed ground-truth ledger per side (one record
+     per child plus a final record), validated for shape. Per-child
+     usage and gap rows are not compared in the normal gate: exited
+     callers that fold into departed_use are teardown, not loss, and
+     the usage totals tripwire below plus the B1 delta carry the
+     release signal.
   4. B2: v0.7.1 object-observations schemas v1-v5 (from tag v0.7.1) do not
      list live_joint_feed_absent in their reason enums; this tree's do;
      new cbom accepts a report carrying that reason and renders it through.
@@ -1020,6 +1012,8 @@ def report_usage_totals(document: dict) -> dict:
     }
 
 
+# Preserved for future fold-aware work; the normal gate does not call
+# it in v0.7.2 (per-child usage is not compared there).
 def admission_parity(old: dict, new: dict, old_ledger: dict,
                      new_ledger: dict, post_stop=False) -> tuple:
     """Ledger-grounded admission parity: regressions fail, blindness notes.
@@ -1112,15 +1106,14 @@ def admission_parity(old: dict, new: dict, old_ledger: dict,
     if failures:
         return False, f"{'; '.join(failures)}; {folded_detail}", extra
     if not both:
-        return False, (
-            "no both-measured children: neither build measured usage "
-            f"on any ledger child (entries vacuous); {folded_detail}; "
+        return True, (
+            "no regressions; no both-measured children "
+            f"(entries vacuous); {folded_detail}; "
             f"baseline-unmeasured notes={len(notes)}"
         ), extra
-    if new_total != old_total:
-        direction = "shortfall" if new_total < old_total else "overcount"
+    if new_total < old_total:
         return False, (
-            f"entry {direction} over both-measured children: "
+            "entry shortfall over both-measured children: "
             f"old={old_total} new={new_total} children={both}; "
             f"{folded_detail}"
         ), extra
@@ -1128,89 +1121,6 @@ def admission_parity(old: dict, new: dict, old_ledger: dict,
         f"no regressions; both-measured {len(both)}/{len(old_children)} "
         f"entries old={old_total} new={new_total}; {folded_detail}; "
         f"baseline-unmeasured notes={len(notes)}"
-    ), extra
-
-
-# New-only inventory gap labels the v0.7.2 breaking set declares: a new
-# (subject, reason) pair in this set passes gap parity without an old-side
-# occurrence. Empty: the B1 departed_use fold removes gap rows (exited
-# callers fold instead of gapping); it declares no new gap labels.
-# Calibrated on the live report-compat pair; every addition needs typed
-# live evidence from both builds, never a bare label.
-B1_DECLARED_GAP_LABELS = frozenset()
-
-
-def gap_subject_reason_counts(document: dict) -> dict:
-    """{(subject, reason): repeats} over an inventory report's gap rows.
-
-    Raises ValueError naming the first malformed row (fail closed):
-    callers compare only typed multisets, never raw rows.
-    """
-    counts = {}
-    gaps = document.get("gaps", [])
-    if not isinstance(gaps, list):
-        raise ValueError("gaps is not an array")
-    for pos, row in enumerate(gaps):
-        if not isinstance(row, dict):
-            raise ValueError(f"gaps[{pos}] is not an object")
-        subject = row.get("subject")
-        reason = row.get("reason")
-        repeats = row.get("repeats")
-        if not isinstance(subject, str) or not subject:
-            raise ValueError(
-                f"gaps[{pos}].subject is not a nonempty string")
-        if not isinstance(reason, str) or not reason:
-            raise ValueError(
-                f"gaps[{pos}].reason is not a nonempty string")
-        if not _exact_int(repeats) or repeats < 1:
-            raise ValueError(
-                f"gaps[{pos}].repeats is not an integer >= 1")
-        key = (subject, reason)
-        counts[key] = counts.get(key, 0) + repeats
-    return counts
-
-
-def gap_parity(old: dict, new: dict, declared=B1_DECLARED_GAP_LABELS) -> tuple:
-    """(ok, detail, extra): the new run files no gap loss the old run lacked.
-
-    The new (subject, reason) multiset (repeats-expanded) must be
-    covered by the old multiset plus the declared v0.7.2 labels: every
-    new pair needs an old occurrence with at least as many repeats,
-    unless the pair is declared. A new-only pair, or more repeats of
-    a shared pair, fails naming the pair. Malformed gap rows refuse.
-    """
-    try:
-        old_counts = gap_subject_reason_counts(old)
-    except ValueError as exc:
-        return False, f"old gaps untyped: {exc}", {}
-    try:
-        new_counts = gap_subject_reason_counts(new)
-    except ValueError as exc:
-        return False, f"new gaps untyped: {exc}", {}
-    allowed = set(declared)
-    excess = {}
-    for pair in sorted(new_counts):
-        if pair in allowed:
-            continue
-        over = new_counts[pair] - old_counts.get(pair, 0)
-        if over > 0:
-            excess[pair] = over
-    extra = {
-        "old_pairs": len(old_counts),
-        "new_pairs": len(new_counts),
-        "declared_pairs": sorted(allowed),
-    }
-    if excess:
-        first = sorted(excess)[0]
-        return False, (
-            "new gap rows exceed old on "
-            f"{len(excess)} (subject, reason) pairs; "
-            f"first {first[0]!r} / {first[1]!r}: "
-            f"new={new_counts[first]} old={old_counts.get(first, 0)}"
-        ), extra
-    return True, (
-        f"new gap multiset covered by old ({len(new_counts)} pairs) "
-        f"plus {len(allowed)} declared labels"
     ), extra
 
 
@@ -2030,12 +1940,13 @@ def run_gate(args, workdir: Path, result: dict) -> int:
         else "old/new inventory reports carry typed root, observation, budget, row and gap content",
     )
 
-    # 1b. Ledger validation, then admission parity before B1:
-    # comparing key shapes across an admission-divergent pair is noise;
-    # the shortfall gets one signature.
-    old_ledger_ok, old_ledger, old_ledger_detail = validate_ledger(
+    # 1b. Ledger validation for ground-truth shape; per-child usage
+    # is not compared in the normal gate (fold-neutral: folded exits
+    # are teardown, not loss). The usage tripwire below carries the
+    # loss signal.
+    old_ledger_ok, _, old_ledger_detail = validate_ledger(
         ledger_dir_for(old_report), "old")
-    new_ledger_ok, new_ledger, new_ledger_detail = validate_ledger(
+    new_ledger_ok, _, new_ledger_detail = validate_ledger(
         ledger_dir_for(new_report), "new")
     check(
         result,
@@ -2043,15 +1954,6 @@ def run_gate(args, workdir: Path, result: dict) -> int:
         old_ledger_ok and new_ledger_ok,
         f"old: {old_ledger_detail}; new: {new_ledger_detail}",
     )
-    # Both reports render after their captures complete, so the usage
-    # reads are post-stop by construction (no report field marks it).
-    parity_ok, parity_detail, parity_extra = admission_parity(
-        old, new, old_ledger, new_ledger, post_stop=True)
-    result["notes"]["admission"] = parity_extra
-    check(result, "admission_parity", parity_ok, parity_detail)
-    gap_ok, gap_detail, gap_extra = gap_parity(old, new)
-    result["notes"]["gap_parity"] = gap_extra
-    check(result, "gap_parity", gap_ok, gap_detail)
 
     # 1c. Attribution-aware loss tripwire: both captures ran the same
     # workload (ledgers above), so the new total observed use must

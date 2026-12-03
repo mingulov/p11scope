@@ -105255,7 +105255,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     // instead of passing green-to-green. Update deliberately with each
     // conversion (bare→guarded moves one unit from the exemption list
     // to the guarded count).
-    assert_eq!(guarded_total, 217, "guarded constructor occurrences");
+    assert_eq!(guarded_total, 219, "guarded constructor occurrences");
     assert_eq!(other, 53, "Other (allowlisted literal) occurrences");
     assert_eq!(waited, 4, "inline-waited occurrences");
     assert_eq!(
@@ -123939,4 +123939,60 @@ fn stamp_modules_resume_reproves_liveness_before_marking() {
         0,
         "no re-drive queues for a dead view"
     );
+}
+
+/// A refused Modules re-proof re-parks at Modules: with the frontier
+/// parked mid-examination, a pass whose allowance covers the visit but
+/// refuses the re-proof's first admission keeps the candidate
+/// outstanding with the frontier intact, so the re-proof restarts next
+/// pass instead of completing unproven.
+#[test]
+fn stamp_modules_reproof_refusal_reparks_at_modules() {
+    let (child, mut engine, _modules) = engine_with_one_accepted_provider();
+    let view = engine.views[0].id();
+    let generation = super::StampGeneration::of(&engine.views[0]);
+    let natives = if engine.views[0].retained_pin_arc().has_pidfd() {
+        1u64
+    } else {
+        4u64
+    };
+    let registry = crate::discovery::loader::MAX_LOADER_CONTEXTS as u64;
+    // Park the frontier at Modules.
+    let spent_before = engine.budget.work_units_count();
+    engine
+        .budget
+        .set_work_ceiling_for_test(spent_before + 1 + registry + natives);
+    engine.seed_pending_stamp_startup();
+    engine.stamp_service_pending();
+    assert_eq!(
+        engine.pending_stamp.frontier,
+        Some((view, generation, super::StampPhase::Modules)),
+        "premise: the frontier parks mid-examination"
+    );
+    // The visit admits but the re-proof's first admission refuses: the
+    // frontier re-parks at Modules with the candidate outstanding.
+    engine.budget.set_work_ceiling_for_test(u64::MAX);
+    assert!(
+        engine.budget.pass_owner().end_pass().is_some(),
+        "the refusal tripped the shared stop"
+    );
+    let spent_before = engine.budget.work_units_count();
+    engine.budget.set_work_ceiling_for_test(spent_before + 1);
+    engine.stamp_service_pending();
+    assert_eq!(
+        engine.budget.work_units_count() - spent_before,
+        1,
+        "the visit admits and the re-proof refuses uncharged"
+    );
+    assert_eq!(
+        engine.pending_stamp.frontier,
+        Some((view, generation, super::StampPhase::Modules)),
+        "a refused re-proof re-parks at Modules"
+    );
+    assert_eq!(
+        engine.pending_stamp.outstanding.get(&view),
+        Some(&generation),
+        "the unproven candidate stays outstanding"
+    );
+    child.close();
 }

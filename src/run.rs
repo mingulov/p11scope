@@ -11317,6 +11317,16 @@ fn capture_profile(
         // A staged child that already exited is reaped before the seal,
         // so the sealed disposition and the process exit agree on its
         // natural status; a live child stays staged for the outer commit.
+        // Collect the terminal stamp row before the seal reads: pending
+        // stamp work joins the published evidence (one owner: the seal;
+        // nothing files after it). Ahead of the reap so the reap keeps
+        // sitting immediately before evidence_for (the reap touches
+        // owned state only, never pending stamp work).
+        let stamp_row = match context.0.take_stamp_deferred_row() {
+            crate::discovery::engine::StampTakeOutcome::Row(row) => Some(row),
+            crate::discovery::engine::StampTakeOutcome::Empty
+            | crate::discovery::engine::StampTakeOutcome::Sealed => None,
+        };
         if let Some(owned) = context.2.as_deref_mut() {
             reap_exited_staged_handoff_before_seal(
                 &mut owned.pending_handoff,
@@ -11325,14 +11335,6 @@ fn capture_profile(
                 &mut owned.still_running,
             );
         }
-        // Collect the terminal stamp row BEFORE evidence_for: pending
-        // stamp work at seal time joins the published evidence (one
-        // owner: the seal; nothing files after it).
-        let stamp_row = match context.0.take_stamp_deferred_row() {
-            crate::discovery::engine::StampTakeOutcome::Row(row) => Some(row),
-            crate::discovery::engine::StampTakeOutcome::Empty
-            | crate::discovery::engine::StampTakeOutcome::Sealed => None,
-        };
         let mut ev = evidence_for(
             context.0,
             context.0.capture_facts(),
@@ -13123,6 +13125,14 @@ fn capture_trace(
                             // reading stays contemporaneous ahead of it, and the reap keeps
                             // sitting immediately before the seal.
                             let ring_outcome = note_terminal_ring_reading(context.0, &*context.1);
+                            // Collect the terminal stamp row before the seal
+                            // reads (ahead of the reap, which touches owned
+                            // state only): one owner, nothing files after it.
+                            let stamp_row = match context.0.take_stamp_deferred_row() {
+                                crate::discovery::engine::StampTakeOutcome::Row(row) => Some(row),
+                                crate::discovery::engine::StampTakeOutcome::Empty
+                                | crate::discovery::engine::StampTakeOutcome::Sealed => None,
+                            };
                             // A staged child that already exited is reaped before the seal,
                             // so the sealed disposition and the process exit agree on its
                             // natural status; a live child stays staged for the outer commit.
@@ -13136,15 +13146,6 @@ fn capture_trace(
                             }
                             // The frozen consumer map pins the single-line coordinator
                             // projections below; keep them byte-stable for the marker.
-                            // Collect the terminal stamp row BEFORE evidence_for:
-                            // pending stamp work at seal time joins the
-                            // published evidence (one owner: the seal;
-                            // nothing files after it).
-                            let stamp_row = match context.0.take_stamp_deferred_row() {
-                                crate::discovery::engine::StampTakeOutcome::Row(row) => Some(row),
-                                crate::discovery::engine::StampTakeOutcome::Empty
-                                | crate::discovery::engine::StampTakeOutcome::Sealed => None,
-                            };
                             #[rustfmt::skip]
                     let mut evidence =
                         evidence_for(
@@ -33098,10 +33099,10 @@ int main(int argc, char **argv) {
         // private field at all.
         assert_eq!(count("StopToken("), 2, "token mint sites");
         // Exactly one production stop state exists (the install in
-        // `install_stop_flag_for`); the other three constructions are
-        // the cfg(test) loop helper and the two cfg(test) token
-        // minters, which a production decoy state would push to five.
-        assert_eq!(count("SignalState::new()"), 4, "stop-state constructions");
+        // `install_stop_flag_for`); the other four constructions are
+        // the two cfg(test) loop helpers and the two cfg(test) token
+        // minters, which a production decoy state would push to six.
+        assert_eq!(count("SignalState::new()"), 5, "stop-state constructions");
     }
 
     /// The engine takes the shared stop flag before the capture
@@ -34552,6 +34553,58 @@ int main(int argc, char **argv) {
                 reason: "function table unavailable in file-backed data".into(),
             }],
             "the silent empty decode renders its named gap"
+        );
+    }
+
+    #[test]
+    fn evidence_for_appends_terminal_stamp_row() {
+        let (_dir, engine) = crate::discovery::engine::tests::table_gap_backstop_engine(
+            false,
+            false,
+            false,
+            false,
+            vec![],
+        );
+        let state = semantics::State::new(engine.plan());
+        let row = crate::discovery::scan::Skipped {
+            subject: crate::discovery::engine::STAMP_DEFERRED_AT_END_SUBJECT.into(),
+            reason: crate::discovery::engine::stamp_deferred_at_end_reason(3),
+        };
+        let ev = evidence_for(
+            &engine,
+            engine.capture_facts(),
+            0,
+            false,
+            false,
+            Default::default(),
+            render::ObjectCaptureEvidence::for_build(cfg!(feature = "stub-object-attributes")),
+            &[],
+            &[],
+            metrics::KernelEvidence::default(),
+            process::TrackingEvidence::default(),
+            0,
+            &state,
+            false,
+            true,
+            Default::default(),
+            0,
+            None,
+            None,
+            false,
+            render::SchedulingEvidence::default(),
+            None,
+            None,
+            None,
+            0,
+            Some(row),
+        );
+        assert_eq!(
+            ev.skipped,
+            vec![render::SkippedOut {
+                name: "discovery subject".into(),
+                reason: "discovery unavailable".into(),
+            }],
+            "the threaded stamp row renders through the closed vocabulary"
         );
     }
 

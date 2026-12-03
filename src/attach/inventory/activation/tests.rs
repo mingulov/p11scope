@@ -70,7 +70,7 @@ impl Fixture {
             },
             path: path.display().to_string(),
             tables_scan_finished: false,
-            tables_decode_finished: false,
+            tables_decode_stopped: false,
             decoder_abi: None,
             exports: vec![],
             tables: vec![],

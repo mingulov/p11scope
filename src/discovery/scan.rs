@@ -4051,16 +4051,18 @@ pub struct ScannedModule {
     /// synthesized module (heap-lowered records, loader prearm, projections,
     /// manifests); merges AND it and clear it when the union grows.
     pub tables_scan_finished: bool,
-    /// Scan evidence: the pre-withhold decode gate (`decode_finished` at
-    /// the scan site) — the scan finished this module's acquisition,
-    /// decoding and validation with no I/O exhaustion, stop, short read
-    /// or refusal on this module. Unlike [`Self::tables_scan_finished`],
-    /// an unproven (held, re-prove-debt) decode keeps this set: the
-    /// table-gap backstop requires it, so a stopped or refused module
+    /// Scan evidence: the pre-withhold decode stop verdict (`!decode_finished`
+    /// at the scan site) — the scan hit I/O exhaustion, a stop, a short
+    /// read or a refusal on this module. Unlike [`Self::tables_scan_finished`],
+    /// an unproven (held, re-prove-debt) decode leaves this clear: the
+    /// table-gap backstop requires it clear, so a stopped or refused module
     /// keeps its stop row only, while an unproven-but-unstopped module
     /// is still owed the backstop row. Default `false` for every
-    /// synthesized module; merges mirror `tables_scan_finished`.
-    pub tables_decode_finished: bool,
+    /// synthesized module (no stop verdict); merges OR it — a stop on
+    /// either side withholds — and the copy and the metadata
+    /// restoration carry it, so no synthesized or metadata shell can
+    /// clear a retained verdict or invent one.
+    pub tables_decode_stopped: bool,
     /// Scan evidence: a table decode was attempted for this module at
     /// the scan site, whether or not it finished or found tables.
     /// `false` for modules synthesized without a decode attempt
@@ -10794,7 +10796,7 @@ fn scan_view_examined_mode(
             // `-v`/JSON name the running copy this scan examined.
             path: deleted_published.unwrap_or(path),
             tables_scan_finished: false,
-            tables_decode_finished: false,
+            tables_decode_stopped: false,
             decoder_abi: Some(abi),
             exports: hook_exports,
             tables: Vec::new(),
@@ -11094,9 +11096,9 @@ fn scan_view_examined_mode(
             // re-emit is complete even when the pass stopped elsewhere.
             // An unproven witness still withholds finished-ness.
             module.tables_scan_finished = !witness_unproven;
-            // A completed decode proved its gate on an earlier pass: the
-            // replay carries it set, witness or not.
-            module.tables_decode_finished = true;
+            // A completed decode proved unstopped on an earlier pass: the
+            // replay carries it clear, witness or not.
+            module.tables_decode_stopped = false;
             modules.push(module);
             continue;
         }
@@ -11467,9 +11469,9 @@ fn scan_view_examined_mode(
                     row_suppressed,
                 ));
             }
-            // A stopped module clears the decode gate: the stop proves
+            // A stopped module sets the decode stop verdict: the stop proves
             // no absence, so the backstop owes it no row.
-            module.tables_decode_finished = false;
+            module.tables_decode_stopped = true;
             modules.push(module);
             break;
         }
@@ -11652,13 +11654,13 @@ fn scan_view_examined_mode(
             && budget.stopped_reason().is_none();
         module.tables_scan_finished = decode_finished && !witness_unproven && !withhold_complete;
         // The table-gap backstop's exclusion verdict: the pre-withhold
-        // gate above. An unproven (held, re-prove-debt) decode keeps it
-        // set — only a stop, exhaustion, short read or refusal clears
+        // stop above. An unproven (held, re-prove-debt) decode leaves it
+        // clear — only a stop, exhaustion, short read or refusal sets
         // it, matching the no-table row's own exclusions.
-        module.tables_decode_finished = decode_finished;
+        module.tables_decode_stopped = !decode_finished;
         // Stage this object's decode cursor: the next pass resumes from
         // these frontiers instead of restarting. Completeness is the
-        // decode gate just proved — full acquisition, decoding and
+        // unstopped verdict just proved — full acquisition, decoding and
         // validation — never bare frontier arithmetic. An unavailable
         // witness is not unfinished decoding: no later pass decodes
         // more, the replay re-derives the witness gap on every pass and
@@ -17933,7 +17935,7 @@ int main(int argc, char **argv) {
                     pre_copy_up: None,
                     path,
                     tables_scan_finished: false,
-                    tables_decode_finished: false,
+                    tables_decode_stopped: false,
                     decoder_abi: Some(ElfAbi::Lp64),
                     exports: Vec::new(),
                     tables,
@@ -31599,11 +31601,11 @@ int main(int argc, char **argv) {
         );
     }
 
-    /// A clean scan sets the decode gate: the roomy fixture decode is
-    /// unstopped, unexhausted and unrefused, so the backstop exclusion
-    /// verdict stays set.
+    /// A clean scan leaves the decode unstopped: the roomy fixture decode is
+    /// unstopped, unexhausted and unrefused, so the backstop stop
+    /// verdict stays clear.
     #[test]
-    fn clean_scan_sets_the_decode_gate() {
+    fn clean_scan_leaves_the_decode_unstopped() {
         let mut fixture = BracketFixture::new(8, false);
         let _mounts = pin_compact_mountinfo(&[&fixture.path]);
         let mut budget = CaptureWorkBudget::new(ScanLimits {
@@ -31617,16 +31619,16 @@ int main(int argc, char **argv) {
             "the roomy scan finishes"
         );
         assert!(
-            outcome.modules()[0].tables_decode_finished,
-            "a clean decode sets the backstop exclusion verdict"
+            !outcome.modules()[0].tables_decode_stopped,
+            "a clean decode leaves the backstop stop verdict clear"
         );
     }
 
-    /// An I/O-exhausted scan clears the decode gate: the tight
+    /// An I/O-exhausted scan marks the decode stopped: the tight
     /// per-object leg stops the mapping read short, so the module
     /// keeps its short row and the backstop owes it no row.
     #[test]
-    fn io_exhausted_scan_clears_the_decode_gate() {
+    fn io_exhausted_scan_marks_the_decode_stopped() {
         let mut fixture = BracketFixture::new(8, true);
         let _mounts = pin_compact_mountinfo(&[&fixture.path]);
         let limits = ScanLimits {
@@ -31641,16 +31643,16 @@ int main(int argc, char **argv) {
             "the tight scan stays unfinished"
         );
         assert!(
-            !outcome.modules()[0].tables_decode_finished,
-            "an exhausted decode clears the backstop exclusion verdict"
+            outcome.modules()[0].tables_decode_stopped,
+            "an exhausted decode sets the backstop stop verdict"
         );
     }
 
-    /// A short-read scan clears the decode gate through truncation
+    /// A short-read scan marks the decode stopped through truncation
     /// alone: the hole fails the data read with no exhaustion, stop
     /// or refusal, and the partial snapshot is bounded evidence.
     #[test]
-    fn short_read_scan_clears_the_decode_gate() {
+    fn short_read_scan_marks_the_decode_stopped() {
         let mut fixture = BracketFixture::new(8, false);
         fixture.hole = Some((0x4000, 0x5000));
         let _mounts = pin_compact_mountinfo(&[&fixture.path]);
@@ -31678,16 +31680,16 @@ int main(int argc, char **argv) {
             outcome.skipped()
         );
         assert!(
-            !outcome.modules()[0].tables_decode_finished,
-            "a short-read decode clears the backstop exclusion verdict"
+            outcome.modules()[0].tables_decode_stopped,
+            "a short-read decode sets the backstop stop verdict"
         );
     }
 
-    /// A refused scan clears the decode gate through the refusal
+    /// A refused scan marks the decode stopped through the refusal
     /// alone: saturated table candidates refuse the populated
     /// module's decode with no exhaustion, short read or stop.
     #[test]
-    fn refused_scan_clears_the_decode_gate() {
+    fn refused_scan_marks_the_decode_stopped() {
         let mut fixture = BracketFixture::new(8, true);
         let _mounts = pin_compact_mountinfo(&[&fixture.path]);
         let mut budget = CaptureWorkBudget::new(ScanLimits {
@@ -31716,16 +31718,16 @@ int main(int argc, char **argv) {
             outcome.skipped()
         );
         assert!(
-            !outcome.modules()[0].tables_decode_finished,
-            "a refused decode clears the backstop exclusion verdict"
+            outcome.modules()[0].tables_decode_stopped,
+            "a refused decode sets the backstop stop verdict"
         );
     }
 
-    /// A window-stopped scan clears the decode gate: the tiny
+    /// A window-stopped scan marks the decode stopped: the tiny
     /// Inventory I/O window trips mid-mapping, the scan stops, and
     /// the kept module carries the stop verdict.
     #[test]
-    fn window_stopped_scan_clears_the_decode_gate() {
+    fn window_stopped_scan_marks_the_decode_stopped() {
         let mut fixture = BracketFixture::new(8, false);
         let _mounts = pin_compact_mountinfo(&[&fixture.path]);
         let window = InventoryWindowLimits::new(6144, 1 << 20, 64, 4096, 64).unwrap();
@@ -31741,16 +31743,16 @@ int main(int argc, char **argv) {
         assert_eq!(outcome.modules().len(), 1);
         assert!(stopped.is_some(), "the window trips the scan stop");
         assert!(
-            !outcome.modules()[0].tables_decode_finished,
-            "a stopped decode clears the backstop exclusion verdict"
+            outcome.modules()[0].tables_decode_stopped,
+            "a stopped decode sets the backstop stop verdict"
         );
     }
 
-    /// A completed-cursor replay carries the decode gate set: the
+    /// A completed-cursor replay carries the decode unstopped: the
     /// re-emit proved its decode on an earlier pass, so the backstop
-    /// exclusion verdict rides the replay.
+    /// stop verdict stays clear on the replay.
     #[test]
-    fn complete_cursor_replay_sets_the_decode_gate() {
+    fn complete_cursor_replay_leaves_the_decode_unstopped() {
         let mut fixture = BracketFixture::new(8, false);
         let _mounts = pin_compact_mountinfo(&[&fixture.path]);
         let limits = ScanLimits {
@@ -31766,8 +31768,8 @@ int main(int argc, char **argv) {
             "the third pass replays the completed cursor"
         );
         assert!(
-            third.modules()[0].tables_decode_finished,
-            "the replay carries the gate its completed decode proved"
+            !third.modules()[0].tables_decode_stopped,
+            "the replay carries the unstopped verdict its completed decode proved"
         );
     }
 

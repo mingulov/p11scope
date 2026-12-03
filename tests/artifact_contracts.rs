@@ -11074,7 +11074,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 7,
         parts: &[
-            "- In inventory documents, recovered scoped activations report as typed top-level `notes[]` rows (`activation_deferred`, `activation_unsettled`, `member_demoted`, `fold_deferred_oversized`) instead of gaps; `notes_suppressed` counts notes dropped past the shared `--max-gaps` bound. Notes never count toward PARTIAL.",
+            "- In inventory documents, recovered scoped activations report as typed top-level `notes[]` rows (`activation_deferred`, `activation_unsettled`, `member_demoted`, `fold_deferred_oversized`, `coverage_superseded`, `refresh_interests_shed`) instead of gaps; `notes_suppressed` counts notes dropped past the shared `--max-gaps` bound. Notes never count toward PARTIAL.",
         ],
         evidence: "5700130bb typed notes[] rows (kind named fix1)",
     },
@@ -13867,7 +13867,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 4,
         parts: &[
-            "- JSON consumers: in inventory documents, recovered scoped activations report as typed top-level `notes[]` rows (`activation_deferred`, `activation_unsettled`, `member_demoted`, `fold_deferred_oversized`) instead of gaps; `notes_suppressed` counts notes dropped past the shared `--max-gaps` bound. Notes never count toward PARTIAL.",
+            "- JSON consumers: in inventory documents, recovered scoped activations report as typed top-level `notes[]` rows (`activation_deferred`, `activation_unsettled`, `member_demoted`, `fold_deferred_oversized`, `coverage_superseded`, `refresh_interests_shed`) instead of gaps; `notes_suppressed` counts notes dropped past the shared `--max-gaps` bound. Notes never count toward PARTIAL.",
         ],
         evidence: "5700130bb typed notes[] rows (kind named fix1)",
     },

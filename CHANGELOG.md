@@ -170,7 +170,8 @@ versioned separately and are opaque, exact dispatch keys.
   one past the cap and counts in the record's `coverage_retired_folded`.
 - In inventory documents, recovered scoped activations report as typed
   top-level `notes[]` rows (`activation_deferred`, `activation_unsettled`,
-  `member_demoted`, `fold_deferred_oversized`)
+  `member_demoted`, `fold_deferred_oversized`, `coverage_superseded`,
+  `refresh_interests_shed`)
   instead of gaps; `notes_suppressed` counts notes dropped past the shared
   `--max-gaps` bound. Notes never count toward PARTIAL.
 - In inventory documents, departed native retention is accounted under

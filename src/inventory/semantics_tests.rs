@@ -143,7 +143,7 @@ impl ProviderFixture {
                 pre_copy_up: None,
                 path: self.manifest.module_path.clone(),
                 tables_scan_finished: false,
-                tables_decode_finished: false,
+                tables_decode_stopped: false,
                 decoder_abi: None,
                 exports: Vec::new(),
                 interfaces: Vec::new(),
@@ -992,7 +992,7 @@ fn sole_complete_source(fixture: &ProviderFixture) -> ReconciledModule {
             pre_copy_up: None,
             path: fixture.manifest.module_path.clone(),
             tables_scan_finished: true,
-            tables_decode_finished: true,
+            tables_decode_stopped: false,
             decoder_abi: Some(p11scope_manifest::elf::ElfAbi::Lp64),
             exports: vec!["C_GetFunctionList".into()],
             tables: vec![ScannedTable {

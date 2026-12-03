@@ -6433,10 +6433,10 @@ impl ScannedModuleCopy {
                     pre_copy_up: source.pre_copy_up,
                     path: exact_owned_string(&source.path),
                     tables_scan_finished: false,
-                    // The decode gate travels: it is the source
+                    // The decode stop verdict travels: it is the source
                     // observation's own stop/exhaustion/refusal verdict,
                     // not a claim about this copy's completeness.
-                    tables_decode_finished: source.tables_decode_finished,
+                    tables_decode_stopped: source.tables_decode_stopped,
                     decoder_abi: source.decoder_abi,
                     exports: Vec::with_capacity(source.exports.len()),
                     tables: Vec::with_capacity(source.tables.len()),
@@ -13881,7 +13881,7 @@ fn publication_module(
         key,
         path,
         tables_scan_finished: false,
-        tables_decode_finished: false,
+        tables_decode_stopped: false,
         decoder_abi: None,
         exports: vec![hook_name.to_string()],
         tables: vec![table],
@@ -14212,10 +14212,11 @@ fn merge_scanned_module(
     // never a union.
     let finished_before = existing.tables_scan_finished;
     let incoming_finished = incoming.tables_scan_finished;
-    // The decode gate unions like finished-ness: both scans must have
-    // cleared it, modulo live-only observations and union growth.
-    let decode_before = existing.tables_decode_finished;
-    let incoming_decode = incoming.tables_decode_finished;
+    // The decode stop verdict ORs: a stop on either side withholds, and
+    // an unattempted shell (no verdict) stays neutral. Live-only growth
+    // never sets it: observations are not scan findings.
+    let stopped_before = existing.tables_decode_stopped;
+    let incoming_stopped = incoming.tables_decode_stopped;
     let incoming_has_tables = !incoming.tables.is_empty();
     let incoming_has_static = incoming.tables.iter().any(|table| !table.live_return);
     // A purely live incoming (observations, no scan findings) never
@@ -14376,8 +14377,7 @@ fn merge_scanned_module(
     }
     existing.tables_scan_finished =
         finished_before && (incoming_finished || incoming_pure_live) && !appended_static;
-    existing.tables_decode_finished =
-        decode_before && (incoming_decode || incoming_pure_live) && !appended_static;
+    existing.tables_decode_stopped = stopped_before || incoming_stopped;
     for mut interface in incoming.interfaces.drain(..) {
         // A dropped table has no merged index: the interface keeps its
         // row with no table link, like an out-of-range incoming index. A
@@ -15921,7 +15921,7 @@ fn mapped_object(view: &ProcessView, mapping: &MapEntry, path: &Path) -> Scanned
         key: ObjectKey::of(mapping),
         path: path.display().to_string(),
         tables_scan_finished: false,
-        tables_decode_finished: false,
+        tables_decode_stopped: false,
         decoder_abi: None,
         exports: Vec::new(),
         tables: Vec::new(),
@@ -17484,7 +17484,7 @@ impl Engine {
                 module.scanned.table_decode_attempted
                     && module.scanned.tables.is_empty()
                     && !module.scanned.exports.is_empty()
-                    && module.scanned.tables_decode_finished
+                    && !module.scanned.tables_decode_stopped
             })
             .filter(|module| {
                 !self.plan.skipped.iter().any(|skip| {
@@ -24381,7 +24381,7 @@ impl Engine {
                 key,
                 path,
                 tables_scan_finished: false,
-                tables_decode_finished: false,
+                tables_decode_stopped: false,
                 decoder_abi: None,
                 exports: Vec::new(),
                 tables: vec![observed],
@@ -25426,11 +25426,12 @@ impl Engine {
     }
 
     /// Metadata-only scans inventory without reading memory: carry each
-    /// matched retained module's decoded state (tables, interfaces, and
-    /// decode-attempt provenance) into its fresh shell, so replacement by
-    /// a metadata-only snapshot neither invents tables nor loses a genuine
-    /// attempt. Newly observed modules keep their unattempted shells: no
-    /// decode happened for them.
+    /// matched retained module's decoded state (tables, interfaces,
+    /// decode-attempt provenance and the decode stop verdict) into its
+    /// fresh shell, so replacement by a metadata-only snapshot neither
+    /// invents tables nor loses a genuine attempt or its unstopped
+    /// verdict. Newly observed modules keep their unattempted shells:
+    /// no decode happened for them.
     fn restore_retained_decode_state(found: &mut [ScannedModule], retained: &[ReconciledModule]) {
         for module in found.iter_mut() {
             let Some(current) = retained.iter().find(|current| {
@@ -25445,6 +25446,7 @@ impl Engine {
             module.tables = current.scanned.tables.clone();
             module.interfaces = current.scanned.interfaces.clone();
             module.table_decode_attempted = current.scanned.table_decode_attempted;
+            module.tables_decode_stopped = current.scanned.tables_decode_stopped;
         }
     }
 
@@ -27105,6 +27107,13 @@ impl Engine {
         found_modules: bool,
         table_gap: bool,
     ) -> bool {
+        // The two grounds exclude each other in production: `found_modules`
+        // is `!modules.is_empty()` and `table_gap_rescan_owed` needs a
+        // non-empty module list, so a gap always found its modules.
+        debug_assert!(
+            !(table_gap && !found_modules),
+            "a table gap without found modules is impossible"
+        );
         let incomplete_retryable = !complete && !found_modules;
         if (!incomplete_retryable && !table_gap)
             || self.owned_run_pid.is_none()
@@ -31879,7 +31888,7 @@ impl Engine {
             key: loader_identity,
             path: prepared_executable.interpreter().display().to_string(),
             tables_scan_finished: false,
-            tables_decode_finished: false,
+            tables_decode_stopped: false,
             decoder_abi: None,
             exports: Vec::new(),
             tables: Vec::new(),

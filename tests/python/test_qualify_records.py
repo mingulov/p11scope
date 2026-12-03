@@ -1292,6 +1292,25 @@ class CoverageTests(unittest.TestCase):
             Q.NOTE.check(dict(note, kind="activation_maybe"))
         self.assertEqual(raised.exception.rule, "record.note")
 
+    def test_note_kinds_match_the_producer_vocabulary(self):
+        # Mechanical pin: NOTE_KINDS equals the NoteKind::label() set, so
+        # a real record carrying any producer kind qualifies and no
+        # qualifier-only kind is accepted. Removing coverage_superseded
+        # from NOTE_KINDS (or adding a new Rust variant without updating
+        # the qualifier) turns this red.
+        registry = (ROOT / "src" / "discovery" / "caller_registry.rs").read_text()
+        body = re.search(r"pub\(crate\) fn label\(self\) -> &'static str \{(.*?)\n    \}", registry, re.S)
+        self.assertIsNotNone(body, "NoteKind::label not found")
+        labels = tuple(re.findall(r'Self::\w+ => "([^"]+)"', body.group(1)))
+        self.assertEqual(len(labels), len(set(labels)), "producer labels repeat")
+        self.assertEqual(len(Q.NOTE_KINDS), len(set(Q.NOTE_KINDS)), "NOTE_KINDS repeats")
+        self.assertEqual(set(Q.NOTE_KINDS), set(labels))
+        # Each producer kind passes the NOTE check exactly like its siblings.
+        for kind in labels:
+            note = {"kind": kind, "caller": None, "pid": None, "module": None,
+                    "subject": "s", "reason": "r", "repeats": 1}
+            self.assertEqual(Q.NOTE.check(copy.deepcopy(note)), note, kind)
+
     def test_each_input_flips_the_pin_on_its_own(self):
         report = base("cgroup-inventory")["report"]
         self.assertEqual(Q.cgroup_coverage(report), "complete")

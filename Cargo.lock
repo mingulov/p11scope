@@ -859,6 +859,7 @@ name = "scopekit-hostenv"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "p11scope",
 ]
 
 [[package]]

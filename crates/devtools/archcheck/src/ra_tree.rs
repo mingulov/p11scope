@@ -1,0 +1,1039 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! rust-analyzer-backed module inventory.
+//!
+//! [`RaInventory`] is the compiler-exact replacement for the retired
+//! hand-written module tree (kept as the differential oracle in
+//! `tests/oracle/`): modules, `#[path]`, `include!`, `cfg`/`cfg_attr`,
+//! raw identifiers, glob and nested re-exports and macro-generated
+//! items resolve through rust-analyzer's name resolution, the same
+//! rules `rustc` applies.
+//!
+//! Two loaders feed one inventory:
+//!
+//! * [`load_memory`] builds a single in-memory crate from explicit
+//!   `(path, text)` pairs: fixture crates for tests and staged move
+//!   excerpts (see `crate::excerpt`). No cargo run, no filesystem reads,
+//!   hermetic.
+//! * [`load_cargo`] loads a real workspace through `cargo metadata`
+//!   ([`ra_ap_project_model`]) with default features, no dependencies,
+//!   an empty sysroot and the default-build build-script cfgs (see
+//!   [`crate::ra_cfg`]). Build scripts and proc-macro expansion never
+//!   run; external names stay unresolved by design (named re-exports of
+//!   them are listed in declared form, external globs are a typed
+//!   refusal).
+//!
+//! [`RaInventory`] owns the salsa database and answers module walks,
+//! module paths, file attribution (including `include!` fragments and
+//! duplicate file inclusion) and original file/line mapping through
+//! macro expansions.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use ra_ap_base_db::{
+    CrateBuilderId, CrateDisplayName, CrateGraphBuilder, CrateName, CrateOrigin,
+    CrateWorkspaceData, DependencyBuilder, Env, FileChange, FileId, FileSet, SourceRoot,
+    TargetKind, VfsPath,
+};
+use ra_ap_cfg::CfgOptions;
+use ra_ap_hir::{Crate, HasSource, HasVisibility, Module, ModuleDef, Name, db::HirDatabase};
+use ra_ap_ide_db::RootDatabase;
+use ra_ap_paths::{AbsPath, AbsPathBuf, Utf8PathBuf};
+use ra_ap_project_model::{
+    CargoConfig, CfgOverrides, ManifestPath, ProjectManifest, ProjectWorkspace,
+};
+use ra_ap_span::Edition;
+use ra_ap_syntax::{AstNode, SyntaxKind, SyntaxNode, ast::MacroCall};
+use syn::visit::Visit;
+
+use crate::ArchError;
+use crate::ra_cfg::build_script_diff;
+
+/// One in-memory source file for [`load_memory`].
+#[derive(Debug, Clone)]
+pub struct MemoryFile {
+    /// Virtual relative path (`src/lib.rs`, `outside.rs`, `parent.rs`).
+    /// Module/`include!` joining is lexical over these, mirroring the
+    /// real layout; the same string is the display path in records.
+    pub path: String,
+    /// The file text.
+    pub text: String,
+}
+
+/// One analyzed crate: its root file plus the crate handle.
+#[derive(Debug, Clone, Copy)]
+pub struct CrateRoot {
+    /// The loaded root file.
+    pub root_file: FileId,
+    /// The crate handle.
+    pub krate: Crate,
+}
+
+/// Virtual path of the stub core root (outside the `/ra-mem/` tree, so
+/// no listed file can collide with it).
+const STUB_CORE_VPATH: &str = "/archcheck-synth/core.rs";
+
+/// Display path of the stub core root. Excerpt entries with this
+/// relative path are refused (see `crate::excerpt`): sharing it would
+/// collide the reverse file map.
+pub(crate) const STUB_CORE_DISPLAY: &str = "__archcheck_core.rs";
+
+/// Stub `core` crate: declares the eager builtin macros rust-analyzer
+/// resolves through the prelude (`include!` and friends) and
+/// re-exports them through every edition prelude. Without a sysroot
+/// there is no `core` to inject a prelude from, so `include!` would
+/// stay unresolved and its content invisible; the stub restores
+/// exactly the names name resolution needs, and nothing else (no
+/// types, no derives, no configuration). Mirrors the corresponding
+/// rust-analyzer minicore regions.
+const STUB_CORE_SOURCE: &str = r#"//! Minimal stub core: eager builtin macros plus preludes.
+
+#[rustc_builtin_macro]
+#[macro_export]
+macro_rules! include {
+    ($file:expr $(,)?) => {{ /* compiler built-in */ }};
+}
+
+#[rustc_builtin_macro]
+#[macro_export]
+macro_rules! include_str {
+    ($file:expr $(,)?) => {{ /* compiler built-in */ }};
+}
+
+#[rustc_builtin_macro]
+#[macro_export]
+macro_rules! include_bytes {
+    ($file:expr $(,)?) => {{ /* compiler built-in */ }};
+}
+
+#[rustc_builtin_macro]
+#[macro_export]
+macro_rules! concat {
+    ($($e:expr),* $(,)?) => {{ /* compiler built-in */ }};
+}
+
+#[rustc_builtin_macro]
+#[macro_export]
+macro_rules! env {
+    ($($t:tt)*) => {{ /* compiler built-in */ }};
+}
+
+#[rustc_builtin_macro]
+#[macro_export]
+macro_rules! option_env {
+    ($($t:tt)*) => {{ /* compiler built-in */ }};
+}
+
+#[rustc_builtin_macro]
+#[macro_export]
+macro_rules! cfg {
+    ($($t:tt)*) => {{ /* compiler built-in */ }};
+}
+
+pub mod prelude {
+    pub mod v1 {
+        pub use crate::{
+            cfg, concat, env, include, include_bytes, include_str, option_env,
+        };
+    }
+
+    pub mod rust_2015 {
+        pub use super::v1::*;
+    }
+
+    pub mod rust_2018 {
+        pub use super::v1::*;
+    }
+
+    pub mod rust_2021 {
+        pub use super::v1::*;
+    }
+
+    pub mod rust_2024 {
+        pub use super::v1::*;
+    }
+}
+"#;
+
+/// One module in the resolved tree.
+#[derive(Debug, Clone)]
+pub struct ModuleInfo {
+    /// The module handle.
+    pub module: Module,
+    /// Escaped path segments from the crate root (`type` renders as
+    /// `r#type`, matching the source spelling; the crate root is `[]`).
+    pub path: Vec<String>,
+    /// Display path of the file holding the module definition (the
+    /// including file for `include!` content, the macro call-site file
+    /// for macro-generated modules).
+    pub file: Option<PathBuf>,
+    /// 1-based line of the module definition (`0` when unavailable).
+    pub line: usize,
+    /// True when the module is a whole file (out-of-line module or
+    /// crate root), as opposed to an inline or block module.
+    pub is_file_module: bool,
+    /// True for modules declared inside a block (`fn` body).
+    pub is_block: bool,
+    /// True when the module and every ancestor carry unrestricted `pub`.
+    pub public_chain: bool,
+}
+
+/// The resolved inventory: the database plus the file map.
+///
+/// Cheap to query (salsa memoizes); build once per analyzed crate or
+/// excerpt side.
+pub struct RaInventory {
+    db: RootDatabase,
+    /// Display path per loaded file.
+    display: HashMap<FileId, PathBuf>,
+    /// Loaded file per display path (for `include!` literal resolution).
+    reverse: HashMap<PathBuf, FileId>,
+    crates: Vec<CrateRoot>,
+}
+
+impl RaInventory {
+    /// The analyzed crates (one for [`load_memory`], the workspace
+    /// members for [`load_cargo`]).
+    pub fn crates(&self) -> &[CrateRoot] {
+        &self.crates
+    }
+
+    /// Display path of a loaded file.
+    pub fn display_path(&self, file: FileId) -> Option<&PathBuf> {
+        self.display.get(&file)
+    }
+
+    /// The loaded crate whose root file is `root_file`.
+    pub fn find_crate(&self, root_file: FileId) -> Option<CrateRoot> {
+        self.crates
+            .iter()
+            .find(|c| c.root_file == root_file)
+            .copied()
+    }
+
+    /// Every module of `krate`, parents before children, siblings sorted
+    /// by escaped name (deterministic across runs and hash seeds).
+    pub fn modules_of(&self, krate: Crate) -> Vec<ModuleInfo> {
+        let db: &dyn HirDatabase = &self.db;
+        let root = krate.root_module(db);
+        let edition = krate.edition(db);
+        let mut out = Vec::new();
+        let mut stack = vec![root];
+        let mut seen = HashSet::new();
+        while let Some(module) = stack.pop() {
+            if !seen.insert(module) {
+                continue;
+            }
+            out.push(self.module_info(module, edition));
+            let mut children: Vec<Module> = module.children(db).collect();
+            children.sort_by_key(|child| self.module_sort_key(*child, edition));
+            for child in children.into_iter().rev() {
+                stack.push(child);
+            }
+        }
+        out
+    }
+
+    /// Map each display path to its file-level module paths (sorted,
+    /// deduplicated): the module a file is, not the modules it contains.
+    /// Inline and block modules never home their containing file (their
+    /// paths extend the file's home through the `syn` inline stack in
+    /// consumers).
+    ///
+    /// Ordinary files map to their own module. An `include!` fragment
+    /// maps to the including module(s); a file included as two modules
+    /// maps to both. Macro-expansion files never appear (expansions have
+    /// no loaded file identity); their items attribute to the call site
+    /// through [`RaInventory::origin_of`].
+    pub fn file_item_homes(&self, krate: Crate) -> BTreeMap<PathBuf, Vec<Vec<String>>> {
+        let db: &dyn HirDatabase = &self.db;
+        let mut homes: BTreeMap<PathBuf, Vec<Vec<String>>> = BTreeMap::new();
+        for info in self.modules_of(krate) {
+            // File modules home their own file even when empty.
+            if info.is_file_module
+                && let Some(file) = &info.file
+            {
+                push_unique(homes.entry(file.clone()).or_default(), &info.path);
+            }
+            for def in info.module.declarations(db) {
+                // Child modules home through their own file-module arm,
+                // never here: their file always differs from this
+                // module's by construction.
+                if matches!(def, ModuleDef::Module(_)) {
+                    continue;
+                }
+                // Only items declared in this module home here: imports
+                // and `#[macro_export]` macros visible here resolve to
+                // definitions owned elsewhere.
+                if def.module(db) != Some(info.module) {
+                    continue;
+                }
+                let Some(home) = self.item_home_file(def) else {
+                    continue;
+                };
+                if Some(&home) != info.file.as_ref() {
+                    push_unique(homes.entry(home).or_default(), &info.path);
+                }
+            }
+        }
+        for paths in homes.values_mut() {
+            paths.sort();
+        }
+        homes
+    }
+
+    /// Original `(display path, 1-based line)` of a hir file plus a byte
+    /// offset inside it, mapping out through macro expansions to the
+    /// outermost call site. `include!` expansions map to the fragment
+    /// file with line `0` (consumers resolve the fragment line from the
+    /// item identity). Returns `None` when the file is not loaded.
+    pub fn origin_of(
+        &self,
+        hir_file: ra_ap_hir::HirFileId,
+        offset: u32,
+    ) -> Option<(PathBuf, usize)> {
+        self.origin_mapped(hir_file, offset, true)
+    }
+
+    /// [`RaInventory::origin_of`] without `include!` awareness: every
+    /// expansion maps to its call site. Fallback when a fragment line
+    /// cannot be resolved.
+    pub fn origin_of_call_site(
+        &self,
+        hir_file: ra_ap_hir::HirFileId,
+        offset: u32,
+    ) -> Option<(PathBuf, usize)> {
+        self.origin_mapped(hir_file, offset, false)
+    }
+
+    fn origin_mapped(
+        &self,
+        hir_file: ra_ap_hir::HirFileId,
+        offset: u32,
+        include_aware: bool,
+    ) -> Option<(PathBuf, usize)> {
+        let mut file = hir_file;
+        let mut offset = offset;
+        loop {
+            if let Some(call) = file.macro_file() {
+                if include_aware && let Some(fragment) = self.include_fragment(call) {
+                    let display = self.display.get(&fragment)?.clone();
+                    return Some((display, 0));
+                }
+                let (call_file, call_offset) = self.macro_call_site(call)?;
+                file = call_file;
+                offset = call_offset;
+                continue;
+            }
+            let editioned = file.file_id()?;
+            let (real, _) = editioned.unpack(&self.db);
+            let path = self.display.get(&real)?.clone();
+            return Some((path, self.line_of(real, offset)));
+        }
+    }
+
+    /// The loaded fragment file of an `include!` expansion, resolved
+    /// from the call's string literal against the call file's
+    /// directory. `None` for other macros, computed paths (`concat!`),
+    /// unloaded targets, and calls nested inside other expansions
+    /// (all fall back to call-site attribution).
+    fn include_fragment(&self, call: ra_ap_hir::MacroCallId) -> Option<FileId> {
+        let source_db = self.source_db();
+        let loc = call.loc(&self.db);
+        if !loc.def.is_include() {
+            return None;
+        }
+        let site = loc.to_node(source_db);
+        let call_file = self.real_file_id(site.file_id)?;
+        let literal = include_literal(&site.value)?;
+        let dir = self.display.get(&call_file)?;
+        let joined = crate::clean_path(&dir.parent().unwrap_or(dir).join(&literal));
+        self.reverse.get(&joined).copied()
+    }
+
+    /// The loaded file behind a hir file id, if it is real (not an
+    /// expansion).
+    fn real_file_id(&self, file: ra_ap_hir::HirFileId) -> Option<FileId> {
+        if file.macro_file().is_some() {
+            return None;
+        }
+        let editioned = file.file_id()?;
+        let (real, _) = editioned.unpack(&self.db);
+        self.display.contains_key(&real).then_some(real)
+    }
+
+    /// 1-based line of byte `offset` in a loaded `file`.
+    pub fn line_of(&self, file: FileId, offset: u32) -> usize {
+        let source_db: &dyn ra_ap_base_db::SourceDatabase = &self.db;
+        let index = ra_ap_ide_db::line_index(source_db, file);
+        index.line_col(offset.into()).line as usize + 1
+    }
+
+    /// Borrow the database as the hir query interface.
+    pub fn hir_db(&self) -> &dyn HirDatabase {
+        &self.db
+    }
+
+    /// Borrow the database as the source query interface.
+    pub fn source_db(&self) -> &dyn ra_ap_base_db::SourceDatabase {
+        &self.db
+    }
+
+    fn module_info(&self, module: Module, edition: Edition) -> ModuleInfo {
+        let db = self.hir_db();
+        let path: Vec<String> = module
+            .path_segments(db)
+            .map(|name| escaped_name(&name, self.source_db(), edition))
+            .collect();
+        let range = module.definition_source_range(db);
+        let start: u32 = range.value.start().into();
+        let (file, line) = self
+            .origin_of(range.file_id, start)
+            .map(|(file, line)| (Some(file), line))
+            .unwrap_or((None, 0));
+        let is_file_module = matches!(
+            module.definition_source(db).value,
+            ra_ap_hir::ModuleSource::SourceFile(_)
+        );
+        ModuleInfo {
+            module,
+            path,
+            file,
+            line,
+            is_file_module,
+            is_block: module.nearest_non_block_module(db) != module,
+            public_chain: self.public_chain(module),
+        }
+    }
+
+    /// True when `module` and every ancestor up to (excluding) the crate
+    /// root carry unrestricted `pub`.
+    pub fn public_chain(&self, module: Module) -> bool {
+        let db = self.hir_db();
+        let mut current = module;
+        loop {
+            if current.is_crate_root(db) {
+                return true;
+            }
+            if current.visibility(db) != ra_ap_hir::Visibility::Public {
+                return false;
+            }
+            let Some(parent) = current.parent(db) else {
+                return true;
+            };
+            current = parent;
+        }
+    }
+
+    fn module_sort_key(&self, module: Module, edition: Edition) -> String {
+        let db = self.hir_db();
+        module
+            .name(db)
+            .map(|name| escaped_name(&name, self.source_db(), edition))
+            .unwrap_or_default()
+    }
+
+    /// The loaded file holding (the source of) `def`: the real file for
+    /// ordinary items, the fragment for `include!` content, the
+    /// outermost macro call-site file for macro-generated items.
+    fn item_home_file(&self, def: ModuleDef) -> Option<PathBuf> {
+        let db = self.hir_db();
+        let mut file = module_def_file(db, def)?;
+        loop {
+            if let Some(call) = file.macro_file() {
+                if let Some(fragment) = self.include_fragment(call) {
+                    return self.display.get(&fragment).cloned();
+                }
+                let (call_file, _) = self.macro_call_site(call)?;
+                file = call_file;
+                continue;
+            }
+            let editioned = file.file_id()?;
+            let (real, _) = editioned.unpack(&self.db);
+            return self.display.get(&real).cloned();
+        }
+    }
+
+    /// `(call HirFileId, call-site byte offset)` of a macro expansion:
+    /// the outermost position a user can open in an editor.
+    fn macro_call_site(&self, call: ra_ap_hir::MacroCallId) -> Option<(ra_ap_hir::HirFileId, u32)> {
+        let source_db = self.source_db();
+        let loc = call.loc(&self.db);
+        let site = loc.to_node(source_db);
+        let start: u32 = site.value.text_range().start().into();
+        Some((site.file_id, start))
+    }
+
+    /// Every loaded crate, ordered by root display path.
+    fn all_crates(&self) -> Vec<CrateRoot> {
+        let db = self.hir_db();
+        let mut crates: Vec<CrateRoot> = Crate::all(db)
+            .into_iter()
+            .filter_map(|krate| {
+                let source = krate.root_module(db).definition_source_file_id(db);
+                let editioned = source.file_id()?;
+                let (root_file, _) = editioned.unpack(&self.db);
+                self.display
+                    .contains_key(&root_file)
+                    .then_some(CrateRoot { root_file, krate })
+            })
+            .collect();
+        crates.sort_by_key(|c| self.display.get(&c.root_file).cloned());
+        crates
+    }
+}
+
+/// Build a single in-memory crate from `files` with `root` as its crate
+/// root, under `cfg` and edition 2024.
+///
+/// `display_name` names the crate in diagnostics and duplicate-module
+/// descriptions. A missing root is an [`ArchError::Usage`] error (the
+/// api "no crate root" case).
+pub fn load_memory(
+    files: &[MemoryFile],
+    root: &str,
+    display_name: &str,
+    cfg: CfgOptions,
+) -> Result<RaInventory, ArchError> {
+    let root_index = files
+        .iter()
+        .position(|file| file.path == root)
+        .ok_or_else(|| ArchError::Usage(format!("ra: no crate root {root:?} in memory crate")))?;
+    let mut file_set = FileSet::default();
+    let mut display = HashMap::new();
+    let mut ids = Vec::with_capacity(files.len());
+    for (index, file) in files.iter().enumerate() {
+        let id = FileId::from_raw(index as u32);
+        let virtual_path = format!("/ra-mem/{}", file.path.trim_start_matches('/'));
+        file_set.insert(id, VfsPath::new_virtual_path(virtual_path));
+        display.insert(id, PathBuf::from(&file.path));
+        ids.push(id);
+    }
+    let root_id = ids[root_index];
+    let core_id = FileId::from_raw(ids.len() as u32);
+    file_set.insert(
+        core_id,
+        VfsPath::new_virtual_path(STUB_CORE_VPATH.to_owned()),
+    );
+    display.insert(core_id, PathBuf::from(STUB_CORE_DISPLAY));
+    let mut graph = CrateGraphBuilder::default();
+    let ws_data = triomphe::Arc::new(CrateWorkspaceData {
+        target: Err("archcheck memory crate: no layout data".into()),
+        toolchain: None,
+    });
+    let cwd = triomphe::Arc::new(AbsPathBuf::assert(Utf8PathBuf::from("/")));
+    let main = graph.add_crate_root(
+        root_id,
+        Edition::Edition2024,
+        Some(CrateDisplayName::from_canonical_name(display_name)),
+        None,
+        cfg,
+        None,
+        Env::default(),
+        CrateOrigin::Local {
+            repo: None,
+            name: None,
+        },
+        Vec::new(),
+        TargetKind::Lib {
+            is_proc_macro: false,
+        },
+        cwd.clone(),
+        ws_data.clone(),
+    );
+    let stub = add_stub_core(&mut graph, core_id, cwd, ws_data);
+    graph
+        .add_dep(
+            main,
+            DependencyBuilder::new(CrateName::normalize_dashes("core"), stub),
+        )
+        .map_err(|error| ArchError::Usage(format!("ra: stub core edge failed: {error:?}")))?;
+    let mut change = FileChange::default();
+    change.set_roots(vec![SourceRoot::new_local(file_set)]);
+    change.set_crate_graph(graph);
+    for (id, file) in ids.iter().zip(files.iter()) {
+        change.change_file(*id, Some(file.text.clone()));
+    }
+    change.change_file(core_id, Some(STUB_CORE_SOURCE.to_owned()));
+    let mut db = RootDatabase::new(None);
+    change.apply(&mut db);
+    let reverse: HashMap<PathBuf, FileId> = display
+        .iter()
+        .map(|(id, path)| (path.clone(), *id))
+        .collect();
+    let mut inventory = RaInventory {
+        db,
+        display,
+        reverse,
+        crates: Vec::new(),
+    };
+    let found = inventory
+        .all_crates()
+        .into_iter()
+        .find(|c| c.root_file == root_id)
+        .ok_or_else(|| {
+            ArchError::Usage(format!(
+                "ra: crate root {root:?} did not resolve to a crate"
+            ))
+        })?;
+    inventory.crates = vec![found];
+    Ok(inventory)
+}
+
+/// Lexically absolutize `path` against the current directory.
+pub fn absolutize(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    std::env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("/"))
+        .join(path)
+}
+
+/// True when two paths name the same file: fast lexical equality
+/// first, then canonicalization (cargo metadata may spell paths
+/// differently than the caller).
+pub fn same_file(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
+
+/// Load a cargo workspace: default features, no dependencies, an empty
+/// sysroot, production (non-test) configuration, and the default-build
+/// build-script cfgs on the `p11scope` package.
+///
+/// `manifest` is the workspace `Cargo.toml`. Every workspace member
+/// becomes a loaded crate; consumers select theirs by root file.
+pub fn load_cargo(manifest: &Path) -> Result<RaInventory, ArchError> {
+    let manifest = absolutize(manifest);
+    let Some(manifest_str) = manifest.to_str() else {
+        return Err(ArchError::Usage(format!(
+            "ra: manifest path is not UTF-8: {}",
+            manifest.display()
+        )));
+    };
+    let abs = AbsPathBuf::assert(Utf8PathBuf::from(manifest_str));
+    let manifest_path =
+        ManifestPath::try_from(abs).map_err(|error| ArchError::Usage(format!("ra: {error}")))?;
+    let mut selective = CfgOverrides {
+        global: ra_ap_cfg::CfgDiff::new(Vec::new(), Vec::new()),
+        selective: Default::default(),
+    }
+    .selective;
+    selective.insert("p11scope".to_owned(), build_script_diff());
+    let config = CargoConfig {
+        features: Default::default(),
+        sysroot: None,
+        set_test: false,
+        no_deps: true,
+        cfg_overrides: CfgOverrides {
+            global: ra_ap_cfg::CfgDiff::new(Vec::new(), Vec::new()),
+            selective,
+        },
+        ..Default::default()
+    };
+    let workspace =
+        ProjectWorkspace::load(ProjectManifest::CargoToml(manifest_path), &config, &|_| {})
+            .map_err(|error| ArchError::Usage(format!("ra: project load failed: {error:#}")))?;
+    // Walk every package root into one local file set. Reached files
+    // join their crate's module tree; the rest stay inert.
+    let mut walked: BTreeMap<AbsPathBuf, (FileId, String)> = BTreeMap::new();
+    for package_root in workspace.to_roots() {
+        walk_package_root(&package_root, &mut walked)?;
+    }
+    let mut file_set = FileSet::default();
+    for (path, (id, _)) in &walked {
+        file_set.insert(*id, VfsPath::new_real_path(path.to_string()));
+    }
+    let core_id = FileId::from_raw(walked.len() as u32);
+    file_set.insert(
+        core_id,
+        VfsPath::new_virtual_path(STUB_CORE_VPATH.to_owned()),
+    );
+    let mut loader = |path: &AbsPath| walked.get(path).map(|(id, _)| *id);
+    let (mut graph, _proc_macros) = workspace.to_crate_graph(&mut loader, &Default::default());
+    let members: Vec<CrateBuilderId> = graph.iter().collect();
+    let ws_data = triomphe::Arc::new(CrateWorkspaceData {
+        target: Err("archcheck cargo crate: no layout data".into()),
+        toolchain: None,
+    });
+    let cwd = triomphe::Arc::new(AbsPathBuf::assert(Utf8PathBuf::from("/")));
+    let stub = add_stub_core(&mut graph, core_id, cwd, ws_data);
+    for member in members {
+        graph
+            .add_dep(
+                member,
+                DependencyBuilder::new(CrateName::normalize_dashes("core"), stub),
+            )
+            .map_err(|error| ArchError::Usage(format!("ra: stub core edge failed: {error:?}")))?;
+    }
+    let mut change = FileChange::default();
+    change.set_roots(vec![SourceRoot::new_local(file_set)]);
+    change.set_crate_graph(graph);
+    for (_, (id, text)) in &walked {
+        change.change_file(*id, Some(text.clone()));
+    }
+    change.change_file(core_id, Some(STUB_CORE_SOURCE.to_owned()));
+    let mut db = RootDatabase::new(None);
+    change.apply(&mut db);
+    let mut display: HashMap<FileId, PathBuf> = walked
+        .iter()
+        .map(|(path, (id, _))| (*id, PathBuf::from(path.to_string())))
+        .collect();
+    display.insert(core_id, PathBuf::from(STUB_CORE_DISPLAY));
+    let reverse: HashMap<PathBuf, FileId> = display
+        .iter()
+        .map(|(id, path)| (path.clone(), *id))
+        .collect();
+    let mut inventory = RaInventory {
+        db,
+        display,
+        reverse,
+        crates: Vec::new(),
+    };
+    inventory.crates = inventory.all_crates();
+    Ok(inventory)
+}
+
+// --- small helpers (one decision each, named for the mutation sweep) ---
+
+/// Escaped display of a module/item name in `edition` (`type` renders as
+/// `r#type`, matching the source spelling).
+fn escaped_name(name: &Name, db: &dyn ra_ap_base_db::SourceDatabase, edition: Edition) -> String {
+    name.display(db, edition).to_string()
+}
+
+/// Add the stub `core` crate rooted at `core_id`, returning its
+/// builder id. Callers add dependency edges from their own crates.
+fn add_stub_core(
+    graph: &mut CrateGraphBuilder,
+    core_id: FileId,
+    cwd: triomphe::Arc<AbsPathBuf>,
+    ws_data: triomphe::Arc<CrateWorkspaceData>,
+) -> CrateBuilderId {
+    graph.add_crate_root(
+        core_id,
+        Edition::Edition2024,
+        Some(CrateDisplayName::from_canonical_name("core")),
+        None,
+        CfgOptions::default(),
+        None,
+        Env::default(),
+        CrateOrigin::Local {
+            repo: None,
+            name: None,
+        },
+        Vec::new(),
+        TargetKind::Lib {
+            is_proc_macro: false,
+        },
+        cwd,
+        ws_data,
+    )
+}
+
+/// Push `path` unless already present (duplicate file inclusion yields
+/// one entry per distinct module path).
+fn push_unique(paths: &mut Vec<Vec<String>>, path: &[String]) {
+    if !paths.iter().any(|known| known == path) {
+        paths.push(path.to_owned());
+    }
+}
+
+/// The string literal of an `include!` call site, if the argument is
+/// exactly one string (computed paths fall back to call-site
+/// attribution). Quotes are stripped without escape processing: file
+/// paths with escapes are pathological, and a miss only costs the
+/// fragment home.
+fn include_literal(call: &SyntaxNode) -> Option<String> {
+    let call = MacroCall::cast(call.clone())?;
+    let tree = call.token_tree()?;
+    let mut strings = tree.syntax().children_with_tokens().filter_map(|element| {
+        let token = element.into_token()?;
+        if token.kind() == SyntaxKind::STRING {
+            Some(token.text().to_string())
+        } else {
+            None
+        }
+    });
+    let literal = strings.next()?;
+    if strings.next().is_some() {
+        return None;
+    }
+    literal
+        .strip_prefix('"')
+        .and_then(|text| text.strip_suffix('"'))
+        .map(str::to_owned)
+}
+
+/// The hir file holding (the source of) a module-level definition.
+/// `None` for builtin types, which have no source.
+fn module_def_file(db: &dyn HirDatabase, def: ModuleDef) -> Option<ra_ap_hir::HirFileId> {
+    match def {
+        ModuleDef::Module(module) => Some(module.definition_source_file_id(db)),
+        ModuleDef::Function(function) => function.source(db).map(|in_file| in_file.file_id),
+        ModuleDef::Adt(adt) => adt.source(db).map(|in_file| in_file.file_id),
+        ModuleDef::EnumVariant(variant) => variant.source(db).map(|in_file| in_file.file_id),
+        ModuleDef::Const(constant) => constant.source(db).map(|in_file| in_file.file_id),
+        ModuleDef::Static(statik) => statik.source(db).map(|in_file| in_file.file_id),
+        ModuleDef::Trait(trait_) => trait_.source(db).map(|in_file| in_file.file_id),
+        ModuleDef::TypeAlias(alias) => alias.source(db).map(|in_file| in_file.file_id),
+        ModuleDef::Macro(macros) => macros.source(db).map(|in_file| in_file.file_id),
+        ModuleDef::BuiltinType(_) => None,
+    }
+}
+
+/// A manifest-less directory loaded as one fixture crate.
+pub struct DirLoad {
+    /// The inventory.
+    pub inventory: RaInventory,
+    /// The selected crate.
+    pub krate: Crate,
+    /// The loaded directory (display paths join onto it).
+    pub base: PathBuf,
+}
+
+/// Load a manifest-less directory as one fixture crate: every `*.rs`
+/// under it plus `#[path]`/`include!` targets reached outside the walk,
+/// under the production-like configuration (real target, no `test`,
+/// union of mentioned features).
+///
+/// `roots` are the crate-root candidates in probe order
+/// (`src/lib.rs`, `src/main.rs`, ...). A directory without a root is
+/// `Ok(None)` (callers decide: usage error for `api`, layout fallback
+/// for `layers`).
+pub fn load_source_dir(dir: &Path, roots: &[&str]) -> Result<Option<DirLoad>, ArchError> {
+    let mut rels: BTreeSet<PathBuf> = crate::walk_rs_files(dir)?
+        .into_iter()
+        .map(|file| file.strip_prefix(dir).unwrap_or(&file).to_path_buf())
+        .collect();
+    // Escape fixpoint: `#[path]` may name files anywhere, and the walk
+    // alone would miss them.
+    for _ in 0..16 {
+        let mut extra = Vec::new();
+        for rel in &rels {
+            let text = crate::read_source(&dir.join(rel))?;
+            for target in escape_targets(&text, &dir.join(rel)) {
+                let Ok(rel) = target.strip_prefix(dir).map(Path::to_path_buf) else {
+                    continue;
+                };
+                if !rels.contains(&rel) && target.is_file() {
+                    extra.push(rel);
+                }
+            }
+        }
+        if extra.is_empty() {
+            break;
+        }
+        for rel in extra {
+            rels.insert(rel);
+        }
+    }
+    let root = roots
+        .iter()
+        .map(PathBuf::from)
+        .find(|candidate| rels.contains(candidate));
+    let Some(root) = root else {
+        return Ok(None);
+    };
+    let mut files = Vec::new();
+    let mut features = BTreeSet::new();
+    let mut rels: Vec<PathBuf> = rels.into_iter().collect();
+    rels.sort();
+    for rel in &rels {
+        let text = crate::read_source(&dir.join(rel))?;
+        features.extend(crate::ra_cfg::features_in_source(&text));
+        files.push(MemoryFile {
+            path: display_key(rel),
+            text,
+        });
+    }
+    let inventory = load_memory(
+        &files,
+        &display_key(&root),
+        "fixture",
+        crate::ra_cfg::memory_cfg(false, &features),
+    )?;
+    let krate = inventory.crates()[0].krate;
+    Ok(Some(DirLoad {
+        inventory,
+        krate,
+        base: dir.to_path_buf(),
+    }))
+}
+
+/// Display key of a path: `/`-joined normal components. Anchors
+/// (root directory, Windows prefix) and `.` segments drop out, so an
+/// absolute excerpt entry keys the same staged file its fixup names;
+/// `..` segments stay, keeping the key injective over listed paths.
+pub fn display_key(rel: &Path) -> String {
+    rel.components()
+        .filter_map(|component| match component {
+            std::path::Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+            std::path::Component::ParentDir => Some("..".to_owned()),
+            std::path::Component::CurDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_) => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Absolute `#[path]` and `include!` targets named in `text`
+/// (`origin` is the containing file), for the escape fixpoint.
+fn escape_targets(text: &str, origin: &Path) -> Vec<PathBuf> {
+    struct Visitor<'a> {
+        origin: &'a Path,
+        out: Vec<PathBuf>,
+    }
+    impl<'ast> syn::visit::Visit<'ast> for Visitor<'_> {
+        fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+            for attr in &node.attrs {
+                if attr.path().is_ident("path")
+                    && let syn::Meta::NameValue(named) = &attr.meta
+                    && let syn::Expr::Lit(literal) = &named.value
+                    && let syn::Lit::Str(value) = &literal.lit
+                {
+                    self.out.push(crate::clean_path(
+                        &self
+                            .origin
+                            .parent()
+                            .unwrap_or(self.origin)
+                            .join(value.value()),
+                    ));
+                }
+                if attr.path().is_ident("cfg_attr") {
+                    for literal in attr_strings(&attr.meta) {
+                        self.out.push(crate::clean_path(
+                            &self.origin.parent().unwrap_or(self.origin).join(literal),
+                        ));
+                    }
+                }
+            }
+            syn::visit::visit_item_mod(self, node);
+        }
+
+        fn visit_macro(&mut self, node: &'ast syn::Macro) {
+            if node.path.is_ident("include")
+                && let Ok(literal) = node.parse_body::<syn::LitStr>()
+            {
+                self.out.push(crate::clean_path(
+                    &self
+                        .origin
+                        .parent()
+                        .unwrap_or(self.origin)
+                        .join(literal.value()),
+                ));
+            }
+            syn::visit::visit_macro(self, node);
+        }
+    }
+    let Ok(parsed) = syn::parse_file(text) else {
+        return Vec::new();
+    };
+    let mut visitor = Visitor {
+        origin,
+        out: Vec::new(),
+    };
+    visitor.visit_file(&parsed);
+    visitor.out
+}
+
+/// Every string literal under a `cfg_attr` meta item (conservative:
+/// any of them may be a conditional `path` value).
+fn attr_strings(meta: &syn::Meta) -> Vec<String> {
+    let mut out = Vec::new();
+    match meta {
+        syn::Meta::Path(_) => {}
+        syn::Meta::List(list) => {
+            if let Ok(items) = list.parse_args_with(
+                syn::punctuated::Punctuated::<syn::Meta, syn::token::Comma>::parse_terminated,
+            ) {
+                for item in &items {
+                    out.extend(attr_strings(item));
+                }
+            }
+        }
+        syn::Meta::NameValue(named) => {
+            if let syn::Expr::Lit(literal) = &named.value
+                && let syn::Lit::Str(text) = &literal.lit
+            {
+                out.push(text.value());
+            }
+        }
+    }
+    out
+}
+
+/// Recursively collect every `*.rs` file under a package root's include
+/// dirs, skipping excluded prefixes, assigning file ids in sorted-path
+/// order. Symlinks are not followed. An unreadable file is an
+/// [`ArchError::Io`]: the old walker failed closed the same way, and a
+/// missing target root would otherwise vanish from the crate graph.
+fn walk_package_root(
+    root: &ra_ap_project_model::PackageRoot,
+    walked: &mut BTreeMap<AbsPathBuf, (FileId, String)>,
+) -> Result<(), ArchError> {
+    let mut stack: Vec<AbsPathBuf> = root.include.clone();
+    while let Some(dir) = stack.pop() {
+        if root.exclude.iter().any(|prefix| dir.starts_with(prefix)) {
+            continue;
+        }
+        let fs_dir = PathBuf::from(dir.to_string());
+        let entries = std::fs::read_dir(&fs_dir).map_err(|error| ArchError::Io {
+            file: dir.to_string(),
+            error,
+        })?;
+        let mut entries: Vec<_> =
+            entries
+                .collect::<Result<_, _>>()
+                .map_err(|error| ArchError::Io {
+                    file: dir.to_string(),
+                    error,
+                })?;
+        entries.sort_by_key(|entry| entry.path());
+        for entry in entries {
+            let path = entry.path();
+            let kind = entry.file_type().map_err(|error| ArchError::Io {
+                file: path.display().to_string(),
+                error,
+            })?;
+            if kind.is_dir() {
+                let Some(text) = path.to_str() else {
+                    return Err(ArchError::Usage(format!(
+                        "ra: path is not UTF-8: {}",
+                        path.display()
+                    )));
+                };
+                stack.push(AbsPathBuf::assert(Utf8PathBuf::from(text)));
+            } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "rs") {
+                let Some(text) = path.to_str() else {
+                    return Err(ArchError::Usage(format!(
+                        "ra: path is not UTF-8: {}",
+                        path.display()
+                    )));
+                };
+                let abs = AbsPathBuf::assert(Utf8PathBuf::from(text));
+                if root.exclude.iter().any(|prefix| abs.starts_with(prefix)) {
+                    continue;
+                }
+                if walked.contains_key(&abs) {
+                    continue;
+                }
+                let content = std::fs::read_to_string(&path).map_err(|error| ArchError::Io {
+                    file: path.display().to_string(),
+                    error,
+                })?;
+                let id = FileId::from_raw(walked.len() as u32);
+                walked.insert(abs, (id, content));
+            }
+        }
+    }
+    Ok(())
+}

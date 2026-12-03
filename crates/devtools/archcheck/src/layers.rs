@@ -17,10 +17,12 @@
 //! locals in edition 2018+: a cross-module reference without a `use` does
 //! not compile, and the matching `use` is counted instead.
 //!
-//! File modules come from the shared [`crate::modtree`] resolution tree
-//! (full declared paths at any nesting depth, including nested `#[path]`);
-//! files the tree never reaches, and trees without a crate root, fall back
-//! to file layout.
+//! File modules come from the rust-analyzer inventory
+//! ([`crate::ra_tree`]): full declared paths at any nesting depth,
+//! `#[path]`, `include!`, `cfg` and raw identifiers resolved as the
+//! compiler resolves them. Files the inventory never reaches (including
+//! `cfg`-inactive files), and source trees without a crate root, fall
+//! back to file layout, exactly as before.
 //!
 //! A `crate::`/`super::`/`self::` path inside a macro invocation is still
 //! counted: macro token streams are scanned for those runs (a `quote!`
@@ -29,14 +31,16 @@
 //! counted only when `name` is a known module, otherwise it is assumed to
 //! be a crate-root item and skipped.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
-use crate::modtree::ModuleTree;
+use crate::ra_tree::{
+    RaInventory, absolutize, display_key, load_cargo, load_source_dir, same_file,
+};
 use crate::{ArchError, module_path_for, read_source, walk_rs_files};
 
 /// Schema id written by the `layers` CLI output.
@@ -151,7 +155,7 @@ pub fn upward_edges(src: &Path, table: &LayerTable) -> Result<Vec<Edge>, ArchErr
         .map(|(index, layer)| (layer.as_str(), index))
         .collect();
     let files = walk_rs_files(src)?;
-    let tree = ModuleTree::for_crate(src)?;
+    let attribution = load_attribution(src)?;
     let mut groups: BTreeMap<(String, String, String, String), EdgeAccum> = BTreeMap::new();
     let mut unknown: BTreeSet<String> = BTreeSet::new();
     for file in &files {
@@ -160,8 +164,8 @@ pub fn upward_edges(src: &Path, table: &LayerTable) -> Result<Vec<Edge>, ArchErr
             file: file.display().to_string(),
             message: error.to_string(),
         })?;
-        let (module, stack) = match tree.get(file) {
-            Some(node) => (node.path.join("::"), node.path.clone()),
+        let (module, stack) = match attribution.as_ref().and_then(|tree| tree.attribute(file)) {
+            Some(path) => (path.join("::"), path),
             None => {
                 let layout = module_path_for(src, file);
                 let stack = if layout.is_empty() {
@@ -190,8 +194,9 @@ pub fn upward_edges(src: &Path, table: &LayerTable) -> Result<Vec<Edge>, ArchErr
             stack,
         };
         visitor.visit_file(&parsed);
+        let modules = attribution.as_ref().map(|tree| &tree.modules);
         for (segments, line) in visitor.edges {
-            let Some(target) = target_module(&segments, &tree, table) else {
+            let Some(target) = target_module(&segments, modules, table) else {
                 continue;
             };
             let to_top = target.split("::").next().filter(|top| !top.is_empty());
@@ -247,6 +252,106 @@ struct EdgeAccum {
     sample: String,
 }
 
+/// Module attribution for one source tree: display key to first sorted
+/// module path, plus the known-module set for terminal resolution.
+struct LayersTree {
+    /// First sorted home per display key.
+    homes: HashMap<String, Vec<String>>,
+    /// Every known module path.
+    modules: HashSet<Vec<String>>,
+    /// The loaded directory (`None` display keys are absolute).
+    base: Option<PathBuf>,
+}
+
+impl LayersTree {
+    /// The module path of `file`, if the inventory reaches it.
+    /// Cargo displays are absolute; fixture displays join onto the
+    /// loaded directory exactly as the walk produced them.
+    fn attribute(&self, file: &Path) -> Option<Vec<String>> {
+        let key = match &self.base {
+            Some(base) => display_key(file.strip_prefix(base).unwrap_or(file)),
+            None => absolutize(file).display().to_string(),
+        };
+        self.homes.get(&key).cloned()
+    }
+}
+
+/// Load attribution for `src`: cargo metadata when a manifest is
+/// beside or above `src`, else a fixture crate. A tree without a crate
+/// root is `Ok(None)`: the caller falls back to file layout.
+fn load_attribution(src: &Path) -> Result<Option<LayersTree>, ArchError> {
+    for manifest in [src.join("Cargo.toml"), src.join("../Cargo.toml")] {
+        if manifest.is_file() {
+            return load_cargo_attribution(src, &manifest);
+        }
+    }
+    let Some(loaded) = load_source_dir(src, &["lib.rs", "main.rs"])? else {
+        return Ok(None);
+    };
+    let homes = loaded.inventory.file_item_homes(loaded.krate);
+    Ok(Some(LayersTree {
+        homes: homes
+            .into_iter()
+            .map(|(file, mut paths)| {
+                paths.sort();
+                (file.display().to_string(), paths.remove(0))
+            })
+            .collect(),
+        modules: loaded
+            .inventory
+            .modules_of(loaded.krate)
+            .into_iter()
+            .map(|info| info.path)
+            .collect(),
+        base: Some(loaded.base),
+    }))
+}
+
+/// Attribution through cargo metadata, selecting the crate rooted at
+/// `src/lib.rs` or `src/main.rs`. No match is `Ok(None)` (layout
+/// fallback), exactly like a fixture tree without a root.
+fn load_cargo_attribution(src: &Path, manifest: &Path) -> Result<Option<LayersTree>, ArchError> {
+    let inventory = load_cargo(manifest)?;
+    let abs_src = absolutize(src);
+    for candidate in ["lib.rs", "main.rs"] {
+        let joined = abs_src.join(candidate);
+        for found in inventory.crates() {
+            if same_file(&found_root_display(&inventory, found), &joined) {
+                return Ok(Some(cargo_tree(&inventory, found.krate)));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Attribute every walked file through one cargo crate.
+fn cargo_tree(inventory: &RaInventory, krate: ra_ap_hir::Crate) -> LayersTree {
+    let homes = inventory.file_item_homes(krate);
+    LayersTree {
+        homes: homes
+            .into_iter()
+            .map(|(file, mut paths)| {
+                paths.sort();
+                (file.display().to_string(), paths.remove(0))
+            })
+            .collect(),
+        modules: inventory
+            .modules_of(krate)
+            .into_iter()
+            .map(|info| info.path)
+            .collect(),
+        base: None,
+    }
+}
+
+/// Root display path of a loaded crate.
+fn found_root_display(inventory: &RaInventory, found: &crate::ra_tree::CrateRoot) -> PathBuf {
+    inventory
+        .display_path(found.root_file)
+        .cloned()
+        .unwrap_or_default()
+}
+
 /// Longest-prefix layer lookup on a full `::` module path.
 fn resolve(module: &str, table: &LayerTable) -> Option<String> {
     let mut path = module;
@@ -266,11 +371,15 @@ fn resolve(module: &str, table: &LayerTable) -> Option<String> {
 /// `use crate::inspect_system::helper;`), else all but the last segment
 /// (the item). A single segment is the module itself when it is a known
 /// module and a crate-root item (skipped) otherwise.
-fn target_module(segments: &[String], tree: &ModuleTree, table: &LayerTable) -> Option<String> {
+fn target_module(
+    segments: &[String],
+    modules: Option<&HashSet<Vec<String>>>,
+    table: &LayerTable,
+) -> Option<String> {
     if segments.is_empty() {
         return None;
     }
-    if tree.contains_module(segments) {
+    if modules.is_some_and(|known| known.contains(segments)) {
         return Some(segments.join("::"));
     }
     if segments.len() == 1 {

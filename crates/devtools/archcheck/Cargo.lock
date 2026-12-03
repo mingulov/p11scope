@@ -456,10 +456,13 @@ dependencies = [
  "ra_ap_intern",
  "ra_ap_paths",
  "ra_ap_project_model",
+ "ra_ap_span",
+ "ra_ap_syntax",
  "serde",
  "serde_json",
  "syn 2.0.119",
  "toml",
+ "triomphe",
 ]
 
 [[package]]

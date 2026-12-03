@@ -10,17 +10,16 @@
 //! item's logical module path and every file's inner attributes must match
 //! exactly, except for the enumerated [`AllowedDiff`] allowlist below.
 //!
-//! Supported constructs (exactly what the real tree uses for moves; surveyed
-//! at `810cadbdb`, see the fix3 survey evidence): all sixteen `syn::Item`
-//! variants compared or allowlisted; outer attributes anywhere; file inner
-//! attributes; bare or attributed `mod` declarations with plain or
-//! single-string `#[path]` targets at file or inline-module scope; inline
-//! modules with outer attributes; `impl` and `extern` blocks (empty or not).
-//! Anything else refuses with typed [`ArchError::Unsupported`] — inline
-//! modules carrying inner attributes, `#[path]` on an inline module,
-//! malformed `#[path]` values, macro-generated modules, module declarations
-//! outside module scope, and any item kind without an explicit arm — never
-//! a silent skip.
+//! Supported constructs: all sixteen `syn::Item` variants compared or
+//! allowlisted; outer attributes anywhere; file inner attributes; inline
+//! modules with outer and inner attributes; `impl` and `extern` blocks
+//! (empty or not). Module structure — `mod` declarations, `#[path]` in
+//! any position, `include!`, `cfg`/`cfg_attr`, raw identifiers,
+//! block-scope modules and macro-generated modules — resolves through
+//! rust-analyzer on the staged excerpt crate
+//! ([`crate::excerpt`]), exactly as the compiler resolves it. Only an
+//! item kind without an explicit arm refuses with typed
+//! [`ArchError::Unsupported`], never a silent skip.
 //!
 //! Accepted differences (explicit allowlist):
 //!
@@ -67,7 +66,7 @@ use quote::ToTokens;
 use serde::{Deserialize, Serialize};
 use syn::spanned::Spanned;
 
-use crate::modtree::ModuleTree;
+use crate::excerpt::{ExcerptTree, stage_excerpt};
 use crate::{ArchError, canon_item, canon_tokens, read_source};
 
 /// Schema id written by the `moves` CLI output.
@@ -136,8 +135,10 @@ impl MoveReport {
 /// only one side contributes its items to that side (a split child does not
 /// exist at base). A file that exists on neither side, or an empty file
 /// list, is an [`ArchError::Usage`] error, so a typo in the file list
-/// cannot silently verify an empty set. Each side's files form an excerpt
-/// module tree ([`ModuleTree::for_files`]) that assigns logical paths.
+/// cannot silently verify an empty set. Each side's files are staged as
+/// an excerpt crate ([`crate::excerpt`]) whose resolved module paths
+/// assign logical paths; files unreachable after `cfg` evaluation
+/// contribute no items.
 pub fn verify(base: &Path, head: &Path, files: &[PathBuf]) -> Result<MoveReport, ArchError> {
     if files.is_empty() {
         return Err(ArchError::Usage("moves: no files listed".to_owned()));
@@ -162,8 +163,8 @@ pub fn verify(base: &Path, head: &Path, files: &[PathBuf]) -> Result<MoveReport,
             head_rels.push(file.clone());
         }
     }
-    let base_tree = ModuleTree::for_files(base, &base_rels)?;
-    let head_tree = ModuleTree::for_files(head, &head_rels)?;
+    let base_tree = stage_excerpt(base, &base_rels, "excerpt-base")?;
+    let head_tree = stage_excerpt(head, &head_rels, "excerpt-head")?;
     let base_set: HashSet<&PathBuf> = base_rels.iter().collect();
     let head_only: HashSet<PathBuf> = head_rels
         .iter()
@@ -296,19 +297,21 @@ struct Side {
     mods_created: usize,
 }
 
-/// Collect one file into `side`.
+/// Collect one file into `side`, once per resolved home module path.
 ///
-/// `rel` is the listed path (tree key); `tree` is this side's excerpt tree;
-/// `recipe_new` is `Some` on the head side with the head-only rels (the
-/// [`AllowedDiff::RecipeModules`] allowlist) and `None` on the base side;
-/// `other_side` tells whether the file also exists on the other side (file
-/// inner attributes compare only then; a one-sided file contributes only
-/// its non-doc inner attributes, which always reject).
+/// `rel` is the listed path (tree key); `tree` is this side's staged
+/// excerpt tree; `recipe_new` is `Some` on the head side with the
+/// head-only rels (the [`AllowedDiff::RecipeModules`] allowlist) and
+/// `None` on the base side; `other_side` tells whether the file also
+/// exists on the other side (file inner attributes compare only then; a
+/// one-sided file contributes only its non-doc inner attributes, which
+/// always reject). A file with no home (unreachable after `cfg`
+/// evaluation) contributes nothing: it is not compiled.
 fn collect_file(
     path: &Path,
     rel: &Path,
     display_rel: &str,
-    tree: &ModuleTree,
+    tree: &ExcerptTree,
     recipe_new: Option<&HashSet<PathBuf>>,
     other_side: bool,
     side: &mut Side,
@@ -319,28 +322,29 @@ fn collect_file(
         message: error.to_string(),
     })?;
     let display = path.display().to_string();
-    let file_path = tree
-        .get(rel)
-        .map(|node| node.path.clone())
-        .unwrap_or_default();
-    let mut collector = Collector {
-        side,
-        tree,
-        recipe_new,
-        file: display,
-        rel: display_rel.to_owned(),
-        file_path,
-        mod_path: Vec::new(),
-        verbatim: 0,
+    let Some(homes) = tree.homes.get(rel) else {
+        return Ok(());
     };
-    collector.inner_attrs(&file.attrs, other_side);
-    collector.items(&file.items)?;
+    for file_path in homes.clone() {
+        let mut collector = Collector {
+            side: &mut *side,
+            tree,
+            recipe_new,
+            file: display.clone(),
+            rel: display_rel.to_owned(),
+            file_path,
+            mod_path: Vec::new(),
+            verbatim: 0,
+        };
+        collector.inner_attrs(&file.attrs, other_side);
+        collector.items(&file.items)?;
+    }
     Ok(())
 }
 
 struct Collector<'a> {
     side: &'a mut Side,
-    tree: &'a ModuleTree,
+    tree: &'a ExcerptTree,
     /// Head-only rels when this is the head side (recipe allowlist on),
     /// `None` on the base side (no allowlist).
     recipe_new: Option<&'a HashSet<PathBuf>>,
@@ -432,37 +436,37 @@ impl Collector<'_> {
     }
 
     /// One `mod` envelope entry plus, for inline blocks, the body items
-    /// under the extended path. The envelope is the declaration shape with
-    /// the body removed (attributes, visibility, name, `#[path]`), so an
-    /// inline module and its extracted declaration prove each other. Only a
-    /// bare head-side declaration for a recipe-created file is allowlisted
+    /// under the extended path. The envelope is the declaration shape
+    /// with the body removed (outer and inner attributes, visibility,
+    /// name, `#[path]`), so an inline module and its extracted
+    /// declaration prove each other. Only a bare head-side declaration
+    /// for a recipe-created file is allowlisted
     /// ([`AllowedDiff::RecipeModules]).
     fn mod_item(&mut self, item: &syn::ItemMod) -> Result<(), ArchError> {
         let name = item.ident.to_string();
-        if item.content.is_some()
-            && item
-                .attrs
-                .iter()
-                .any(|attr| matches!(attr.style, syn::AttrStyle::Inner(_)))
-        {
-            // Inner attributes live inside the braces the envelope removes;
-            // refusing beats an invisible comparison context.
-            return Err(
-                self.unsupported("inline module inner attributes", item.span().start().line)
-            );
-        }
         let mut envelope_path = self.full_path();
         envelope_path.push(name.clone());
-        let mut envelope = item.clone();
-        envelope.content = None;
-        let norm = canon_item(&envelope);
+        // Explicit token construction (formless by design): outer and
+        // inner attributes in order, then visibility, `mod` and the
+        // name. Inner attributes compare here rather than refusing;
+        // moving them between the inline braces and an extracted
+        // file top is a difference (the recipe allowlist question for
+        // extracted inner attributes stays open; see the crate README).
+        let mut tokens = proc_macro2::TokenStream::new();
+        for attr in &item.attrs {
+            attr.to_tokens(&mut tokens);
+        }
+        item.vis.to_tokens(&mut tokens);
+        item.mod_token.to_tokens(&mut tokens);
+        item.ident.to_tokens(&mut tokens);
+        let norm = canon_tokens(&tokens);
         let line = item.span().start().line;
         let bare_decl = item.content.is_none()
             && item.attrs.is_empty()
             && matches!(item.vis, syn::Visibility::Inherited);
         if bare_decl
             && let Some(new) = self.recipe_new
-            && let Some(target) = self.tree.file_at(&envelope_path)
+            && let Some(target) = self.tree.file_at.get(&envelope_path)
             && new.contains(target)
         {
             self.side.mods_created += 1;
@@ -897,7 +901,7 @@ fn ty_simple_name(ty: &syn::Type) -> String {
 fn paths_correspond(
     base_item: &NormItem,
     head_item: &NormItem,
-    head_tree: &ModuleTree,
+    head_tree: &ExcerptTree,
     head_only: &HashSet<PathBuf>,
 ) -> bool {
     if base_item.path == head_item.path {
@@ -916,7 +920,7 @@ fn paths_correspond(
     // Every extra file segment must be a recipe-created module.
     for end in base_item.file_path.len() + 1..=head_item.file_path.len() {
         let prefix = &head_item.file_path[..end];
-        let Some(file) = head_tree.file_at(prefix) else {
+        let Some(file) = head_tree.file_at.get(prefix) else {
             return false;
         };
         if !head_only.contains(file) {
@@ -929,7 +933,7 @@ fn paths_correspond(
 fn compare(
     base: Side,
     head: Side,
-    head_tree: &ModuleTree,
+    head_tree: &ExcerptTree,
     head_only: &HashSet<PathBuf>,
 ) -> MoveReport {
     let mut base_matched = vec![false; base.items.len()];
@@ -1101,7 +1105,7 @@ mod tests {
     use super::*;
 
     fn collect(items: Vec<syn::Item>) -> Side {
-        let tree = ModuleTree::default();
+        let tree = ExcerptTree::default();
         let mut side = Side::default();
         let mut collector = Collector {
             side: &mut side,

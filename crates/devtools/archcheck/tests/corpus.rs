@@ -9,7 +9,11 @@
 //!
 //! Sources are inline (not fixture files) so whitespace inside string and
 //! doc literals is exact and reviewable: that precision is the point of the
-//! literal cases.
+//! literal cases. The formerly refused constructs (inline inner
+//! attributes, `#[path]` on inline modules, malformed `#[path]` values,
+//! macro-shaped modules, block declarations) resolve through
+//! rust-analyzer now: identical sides verify move-only, changed sides
+//! report a difference.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -73,7 +77,9 @@ edit_kinds! {
     ModDeclAttr,
     ModVisChanged,
     MoveIntoExistingModule,
-    // Refused constructs: `verify` must return `Unsupported`.
+    // Formerly refused constructs: rust-analyzer resolves them exactly,
+    // so identical sides verify move-only and changed sides report a
+    // difference (`verify` never returns `Unsupported` for them).
     InlineModInnerAttr,
     PathOnInline,
     MalformedPath,
@@ -355,13 +361,13 @@ const CASES: &[Case] = &[
         kind: EditKind::ModDeclAttr, name: "mod-decl-attr-changed",
         base: &[("parent.rs", "mod m;\n"), ("m.rs", "pub fn f() -> u32 {\n    1\n}\n")],
         head: &[("parent.rs", "#[cfg(windows)]\nmod m;\n"), ("m.rs", "pub fn f() -> u32 {\n    1\n}\n")],
-        files: &["parent.rs", "m.rs"], expect_move_only: false, must_mention: Some("mod m @"), expect_unsupported: None,
+        files: &["parent.rs", "m.rs"], expect_move_only: false, must_mention: Some("mod parent_0::m @"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::ModVisChanged, name: "mod-decl-vis-changed",
         base: &[("parent.rs", "mod m;\n"), ("m.rs", "pub fn f() -> u32 {\n    1\n}\n")],
         head: &[("parent.rs", "pub mod m;\n"), ("m.rs", "pub fn f() -> u32 {\n    1\n}\n")],
-        files: &["parent.rs", "m.rs"], expect_move_only: false, must_mention: Some("mod m @"), expect_unsupported: None,
+        files: &["parent.rs", "m.rs"], expect_move_only: false, must_mention: Some("mod parent_0::m @"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::MoveIntoExistingModule, name: "move-into-existing-module",
@@ -370,46 +376,70 @@ const CASES: &[Case] = &[
         files: &["parent.rs", "child.rs"], expect_move_only: false, must_mention: Some("fn f"), expect_unsupported: None,
     },
     Case {
-        kind: EditKind::InlineModInnerAttr, name: "inline-mod-inner-attr-refused",
+        kind: EditKind::InlineModInnerAttr, name: "inline-mod-inner-attr-same",
         base: &[("parent.rs", "mod m {\n    #![allow(dead_code)]\n    pub fn f() -> u32 {\n        1\n    }\n}\n")],
         head: &[("parent.rs", "mod m {\n    #![allow(dead_code)]\n    pub fn f() -> u32 {\n        1\n    }\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: None, expect_unsupported: Some("inline module inner attributes"),
+        files: &["parent.rs"], expect_move_only: true, must_mention: None, expect_unsupported: None,
     },
     Case {
-        kind: EditKind::PathOnInline, name: "path-on-inline-refused",
+        kind: EditKind::InlineModInnerAttr, name: "inline-mod-inner-attr-changed",
+        base: &[("parent.rs", "mod m {\n    #![allow(dead_code)]\n    pub fn f() -> u32 {\n        1\n    }\n}\n")],
+        head: &[("parent.rs", "mod m {\n    #![allow(unused)]\n    pub fn f() -> u32 {\n        1\n    }\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("mod parent_0::m @"), expect_unsupported: None,
+    },
+    Case {
+        kind: EditKind::PathOnInline, name: "path-on-inline-same",
         base: &[("parent.rs", "#[path = \"thread_files\"]\nmod thread {\n    #[path = \"tls.rs\"]\n    mod local_data;\n}\n")],
         head: &[("parent.rs", "#[path = \"thread_files\"]\nmod thread {\n    #[path = \"tls.rs\"]\n    mod local_data;\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: None, expect_unsupported: Some("#[path] on an inline module"),
+        files: &["parent.rs"], expect_move_only: true, must_mention: None, expect_unsupported: None,
     },
     Case {
-        kind: EditKind::MalformedPath, name: "non-string-path-refused",
+        kind: EditKind::MalformedPath, name: "non-string-path-same",
         base: &[("parent.rs", "#[path = 123]\nmod foo;\n")],
         head: &[("parent.rs", "#[path = 123]\nmod foo;\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: None, expect_unsupported: Some("non-string #[path] value"),
+        files: &["parent.rs"], expect_move_only: true, must_mention: None, expect_unsupported: None,
     },
     Case {
-        kind: EditKind::MalformedPath, name: "empty-path-refused",
+        kind: EditKind::MalformedPath, name: "empty-path-same",
         base: &[("parent.rs", "#[path = \"\"]\nmod foo;\n")],
         head: &[("parent.rs", "#[path = \"\"]\nmod foo;\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: None, expect_unsupported: Some("empty #[path] value"),
+        files: &["parent.rs"], expect_move_only: true, must_mention: None, expect_unsupported: None,
     },
     Case {
-        kind: EditKind::MalformedPath, name: "duplicate-path-refused",
+        kind: EditKind::MalformedPath, name: "duplicate-path-same",
         base: &[("parent.rs", "#[path = \"a.rs\"]\n#[path = \"b.rs\"]\nmod foo;\n")],
         head: &[("parent.rs", "#[path = \"a.rs\"]\n#[path = \"b.rs\"]\nmod foo;\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: None, expect_unsupported: Some("duplicated #[path] attribute"),
+        files: &["parent.rs"], expect_move_only: true, must_mention: None, expect_unsupported: None,
     },
     Case {
-        kind: EditKind::MacroMod, name: "macro-mod-refused",
+        kind: EditKind::MalformedPath, name: "malformed-path-changed",
+        base: &[("parent.rs", "#[path = \"a.rs\"]\n#[path = \"b.rs\"]\nmod foo;\n")],
+        head: &[("parent.rs", "#[path = \"a.rs\"]\n#[path = \"c.rs\"]\nmod foo;\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("mod parent_0::foo @"), expect_unsupported: None,
+    },
+    Case {
+        kind: EditKind::MacroMod, name: "macro-mod-same",
         base: &[("parent.rs", "macro_rules! m {\n    () => {\n        mod generated {}\n    };\n}\n")],
         head: &[("parent.rs", "macro_rules! m {\n    () => {\n        mod generated {}\n    };\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: None, expect_unsupported: Some("macro-generated module"),
+        files: &["parent.rs"], expect_move_only: true, must_mention: None, expect_unsupported: None,
     },
     Case {
-        kind: EditKind::DeclInBlock, name: "decl-in-block-refused",
+        kind: EditKind::MacroMod, name: "macro-call-changed",
+        base: &[("parent.rs", "macro_rules! m {\n    ($body:expr) => {\n        pub fn f() -> u32 {\n            $body\n        }\n    };\n}\n\nm!(1);\n")],
+        head: &[("parent.rs", "macro_rules! m {\n    ($body:expr) => {\n        pub fn f() -> u32 {\n            $body\n        }\n    };\n}\n\nm!(2);\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("m!"), expect_unsupported: None,
+    },
+    Case {
+        kind: EditKind::DeclInBlock, name: "decl-in-block-same",
         base: &[("parent.rs", "pub fn f() {\n    mod hidden;\n}\n")],
         head: &[("parent.rs", "pub fn f() {\n    mod hidden;\n}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: None, expect_unsupported: Some("module declaration outside module scope"),
+        files: &["parent.rs"], expect_move_only: true, must_mention: None, expect_unsupported: None,
+    },
+    Case {
+        kind: EditKind::DeclInBlock, name: "decl-in-block-changed",
+        base: &[("parent.rs", "pub fn f() {\n    mod hidden;\n}\n")],
+        head: &[("parent.rs", "pub fn f() {\n    mod shown;\n}\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("fn f"), expect_unsupported: None,
     },
 ];
 

@@ -2,34 +2,41 @@
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Public API listing with signatures, for seam tables.
 //!
-//! [`public_items`] walks the crate's `src` directory (or `crate_root`
-//! itself when it holds no `src` subdirectory, or the single file when
-//! `crate_root` is a file) and lists every unrestricted-`pub` item: top
-//! level functions, types, constants, statics, traits, re-exports and
-//! modules, `pub` methods and associated items of `impl` blocks, and the
-//! methods of `pub` traits.
+//! [`public_items`] lists every unrestricted-`pub` item of a crate:
+//! top-level functions, types, constants, statics, traits, re-exports
+//! and modules, `pub` methods and associated items of `impl` blocks,
+//! and the methods of `pub` traits.
 //!
-//! Module paths and effective publicity come from the shared
-//! [`crate::modtree`] resolution tree (full declared paths at any nesting
-//! depth, including nested `#[path]`): a `pub` item in a file reached
-//! through a private `mod` is not listed, and items in a `#[path]`-mapped
-//! file are reported under the declared module name. Only files reachable
-//! in the tree are listed; orphan files no declaration reaches are not
-//! crate code and are omitted. A directory without a crate root
-//! (`src/lib.rs` or `src/main.rs`) is a usage error. `#[macro_export]`
-//! macros always escape to the crate root, whatever reachable module
-//! defines them.
+//! Module paths, publicity, `#[path]`, `include!`, `cfg` and glob
+//! re-exports resolve through rust-analyzer (`crate::ra_tree`); item
+//! signatures render from source text. Glob re-exports expand to the
+//! actual exported names (never a `path::*` pseudo-item); a glob whose
+//! target does not resolve is a typed refusal. Named re-exports,
+//! `extern crate` declarations, trait aliases and `#[macro_export]`
+//! macros are textual side passes over the attributed files, exactly as
+//! before; macro-generated `use` items alias their target.
 
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
-use proc_macro2::TokenStream;
 use quote::ToTokens;
+use ra_ap_hir::{
+    Adt, AssocItem, Crate, Enum, HasSource, HasVisibility, Module, ModuleDef, Visibility,
+    db::HirDatabase,
+};
+use ra_ap_syntax::{
+    AstNode, SyntaxNode,
+    ast::{HasGenericParams, HasName},
+};
 use serde::{Deserialize, Serialize};
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
-use crate::modtree::ModuleTree;
-use crate::{ArchError, normalize_ws, read_source, walk_rs_files};
+use crate::ra_cfg::memory_cfg;
+use crate::ra_tree::{
+    MemoryFile, RaInventory, absolutize, load_cargo, load_memory, load_source_dir, same_file,
+};
+use crate::{ArchError, normalize_ws, read_source};
 
 /// Schema id written by the `api` CLI output.
 pub const SCHEMA: &str = "p11scope-archcheck-api/1";
@@ -53,62 +60,20 @@ pub struct ApiItem {
 
 /// List the public items of the crate rooted at `crate_root`, sorted by
 /// path.
+///
+/// `crate_root` is a crate directory (with or without a `src`
+/// subdirectory, with or without a `Cargo.toml`) or a single file.
+/// Directories with a `Cargo.toml` load through cargo metadata with
+/// default features; the rest load as fixture crates with the
+/// production-like configuration (real target, no `test`, union of
+/// mentioned features). A directory without a crate root
+/// (`src/lib.rs` or `src/main.rs`) is a usage error.
 pub fn public_items(crate_root: &Path) -> Result<Vec<ApiItem>, ArchError> {
-    let (src_dir, single) = if crate_root.is_file() {
-        (None, true)
-    } else if crate_root.join("src").is_dir() {
-        (Some(crate_root.join("src")), false)
-    } else {
-        (Some(crate_root.to_path_buf()), false)
-    };
-    let files = if single {
-        vec![crate_root.to_path_buf()]
-    } else {
-        walk_rs_files(&src_dir.clone().unwrap_or_else(|| crate_root.to_path_buf()))?
-    };
-    let index = if single {
-        ModuleTree::default()
-    } else {
-        let root = src_dir.clone().unwrap_or_else(|| crate_root.to_path_buf());
-        let tree = ModuleTree::for_crate(&root)?;
-        if tree.root().is_none() {
-            return Err(ArchError::Usage(format!(
-                "api: no crate root (src/lib.rs or src/main.rs) under {}",
-                root.display()
-            )));
-        }
-        tree
-    };
+    let loaded = load_crate(crate_root)?;
     let mut items = Vec::new();
-    for file in &files {
-        let text = read_source(file)?;
-        let parsed = syn::parse_file(&text).map_err(|error| ArchError::Parse {
-            file: file.display().to_string(),
-            message: error.to_string(),
-        })?;
-        let (module, file_public) = if single {
-            (String::new(), true)
-        } else {
-            // Orphans are not crate code: omitted, never assumed public.
-            let Some(info) = index.get(file) else {
-                continue;
-            };
-            (info.path.join("::"), info.public)
-        };
-        let mut stack = Vec::new();
-        if !module.is_empty() {
-            stack.push(ModFrame {
-                name: module,
-                public: file_public,
-            });
-        }
-        let mut visitor = ApiVisitor {
-            items: &mut items,
-            file: file.display().to_string(),
-            stack,
-        };
-        visitor.visit_file(&parsed);
-    }
+    let lister = Lister::new(&loaded);
+    lister.list_modules(&mut items);
+    lister.list_side_passes(&mut items)?;
     items.sort_by(|left, right| {
         left.path
             .cmp(&right.path)
@@ -117,212 +82,1068 @@ pub fn public_items(crate_root: &Path) -> Result<Vec<ApiItem>, ArchError> {
     Ok(items)
 }
 
-struct ModFrame {
-    name: String,
-    /// Effective publicity: every enclosing module is `pub`.
-    public: bool,
+/// A loaded crate plus its display base.
+struct Loaded {
+    inventory: RaInventory,
+    krate: Crate,
+    /// Directory display paths join onto (memory loads), or the manifest
+    /// directory they relativize against (cargo loads).
+    base: PathBuf,
+    /// Absolute base for cargo relativization (`None` for memory loads).
+    abs_base: Option<PathBuf>,
+    /// Single-file loads display the passed path for every item.
+    single: Option<PathBuf>,
 }
 
-struct ApiVisitor<'a> {
-    items: &'a mut Vec<ApiItem>,
-    file: String,
-    stack: Vec<ModFrame>,
-}
-
-impl ApiVisitor<'_> {
-    fn prefix(&self) -> String {
-        self.stack
-            .iter()
-            .map(|frame| frame.name.as_str())
-            .collect::<Vec<_>>()
-            .join("::")
-    }
-
-    fn effective_public(&self) -> bool {
-        self.stack.iter().all(|frame| frame.public)
-    }
-
-    fn path(&self, name: &str) -> String {
-        let prefix = self.prefix();
-        if prefix.is_empty() {
-            name.to_owned()
-        } else {
-            format!("{prefix}::{name}")
+impl Loaded {
+    /// Display path of an inventory display path.
+    fn display(&self, display: &Path) -> PathBuf {
+        if let Some(single) = &self.single {
+            return single.clone();
+        }
+        match &self.abs_base {
+            Some(abs) => match display.strip_prefix(abs) {
+                Ok(rel) => self.base.join(rel),
+                // Outside the manifest tree (`#[path]` escape): absolute.
+                Err(_) => display.to_path_buf(),
+            },
+            None => self.base.join(display),
         }
     }
+}
 
-    fn record(&mut self, name: &str, kind: &str, signature: String, line: usize) {
-        self.items.push(ApiItem {
-            path: self.path(name),
-            kind: kind.to_owned(),
-            signature,
-            file: self.file.clone(),
-            line,
+/// Load `crate_root` as single-file, cargo or fixture crate.
+fn load_crate(crate_root: &Path) -> Result<Loaded, ArchError> {
+    if crate_root.is_file() {
+        let text = read_source(crate_root)?;
+        let name = crate_root
+            .file_name()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "root.rs".to_owned());
+        let inventory = load_memory(
+            &[MemoryFile {
+                path: name.clone(),
+                text,
+            }],
+            &name,
+            "single",
+            memory_cfg(false, &BTreeSet::new()),
+        )?;
+        let krate = inventory.crates()[0].krate;
+        return Ok(Loaded {
+            inventory,
+            krate,
+            base: crate_root
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from(".")),
+            abs_base: None,
+            single: Some(crate_root.to_path_buf()),
         });
     }
-
-    /// Record an item at the crate root, whatever module defines it (for
-    /// `#[macro_export]`, which always escapes its module).
-    fn record_root(&mut self, name: &str, kind: &str, signature: String, line: usize) {
-        self.items.push(ApiItem {
-            path: name.to_owned(),
-            kind: kind.to_owned(),
-            signature,
-            file: self.file.clone(),
-            line,
+    if crate_root.join("Cargo.toml").is_file() {
+        let manifest = crate_root.join("Cargo.toml");
+        let inventory = load_cargo(&manifest)?;
+        let abs_base = absolutize(crate_root);
+        let mut selected = None;
+        for candidate in ["src/lib.rs", "src/main.rs"] {
+            let joined = abs_base.join(candidate);
+            for found in inventory.crates() {
+                if same_file(&found_root_display(&inventory, found), &joined) {
+                    selected = Some(found.krate);
+                    break;
+                }
+            }
+            if selected.is_some() {
+                break;
+            }
+        }
+        let Some(krate) = selected else {
+            return Err(ArchError::Usage(format!(
+                "api: no crate root (src/lib.rs or src/main.rs) under {}",
+                crate_root.display()
+            )));
+        };
+        return Ok(Loaded {
+            inventory,
+            krate,
+            base: crate_root.to_path_buf(),
+            abs_base: Some(abs_base),
+            single: None,
         });
     }
-
-    fn signature_of(tokens: &TokenStream) -> String {
-        normalize_ws(&tokens.to_string())
-    }
+    let Some(loaded) = load_source_dir(
+        crate_root,
+        &["src/lib.rs", "src/main.rs", "lib.rs", "main.rs"],
+    )?
+    else {
+        return Err(ArchError::Usage(format!(
+            "api: no crate root (src/lib.rs or src/main.rs) under {}",
+            crate_root.display()
+        )));
+    };
+    Ok(Loaded {
+        krate: loaded.krate,
+        base: loaded.base,
+        inventory: loaded.inventory,
+        abs_base: None,
+        single: None,
+    })
 }
 
-fn is_public(vis: &syn::Visibility) -> bool {
-    matches!(vis, syn::Visibility::Public(_))
+/// Root display path of a loaded crate.
+fn found_root_display(inventory: &RaInventory, found: &crate::ra_tree::CrateRoot) -> PathBuf {
+    inventory
+        .display_path(found.root_file)
+        .cloned()
+        .unwrap_or_default()
 }
 
-impl<'ast> Visit<'ast> for ApiVisitor<'_> {
-    fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
-        // No recursion into the body: nested items are not API.
-        if is_public(&node.vis) && self.effective_public() {
-            let signature = Self::signature_of(&node.sig.to_token_stream());
-            let line = node.span().start().line;
-            self.record(&node.sig.ident.to_string(), "fn", signature, line);
+/// The hir listing pass over one loaded crate.
+struct Lister<'a> {
+    loaded: &'a Loaded,
+    edition: ra_ap_span::Edition,
+    /// Module paths with an unrestricted-`pub` chain (root `[]` first).
+    public_paths: HashSet<Vec<String>>,
+    /// Module handle per path.
+    modules: HashMap<Vec<String>, Module>,
+    /// Home module paths per display path.
+    homes: BTreeMap<PathBuf, Vec<Vec<String>>>,
+}
+
+impl<'a> Lister<'a> {
+    fn new(loaded: &'a Loaded) -> Self {
+        let db = loaded.inventory.hir_db();
+        let edition = loaded.krate.edition(db);
+        let mut public_paths = HashSet::new();
+        let mut modules = HashMap::new();
+        for info in loaded.inventory.modules_of(loaded.krate) {
+            modules.insert(info.path.clone(), info.module);
+            if info.public_chain {
+                public_paths.insert(info.path.clone());
+            }
+        }
+        public_paths.insert(Vec::new());
+        let homes = loaded.inventory.file_item_homes(loaded.krate);
+        Self {
+            loaded,
+            edition,
+            public_paths,
+            modules,
+            homes,
         }
     }
 
-    fn visit_item_struct(&mut self, node: &'ast syn::ItemStruct) {
-        if is_public(&node.vis) && self.effective_public() {
-            let signature = Self::signature_of(&node.to_token_stream());
-            let line = node.span().start().line;
-            self.record(&node.ident.to_string(), "struct", signature, line);
+    fn db(&self) -> &dyn HirDatabase {
+        self.loaded.inventory.hir_db()
+    }
+
+    fn source_db(&self) -> &dyn ra_ap_base_db::SourceDatabase {
+        self.loaded.inventory.source_db()
+    }
+
+    /// Escaped display of a name.
+    fn name(&self, name: &ra_ap_hir::Name) -> String {
+        name.display(self.source_db(), self.edition).to_string()
+    }
+
+    /// Module entries plus declared, impl and trait items.
+    fn list_modules(&self, items: &mut Vec<ApiItem>) {
+        let db = self.db();
+        let mut infos = self.loaded.inventory.modules_of(self.loaded.krate);
+        infos.sort_by(|a, b| a.path.cmp(&b.path));
+        for info in infos {
+            if !self.public_paths.contains(&info.path) {
+                continue;
+            }
+            if !info.path.is_empty() {
+                let Some(last) = info.path.last() else {
+                    continue;
+                };
+                let (file, line) = self.module_position(&info);
+                items.push(ApiItem {
+                    path: info.path.join("::"),
+                    kind: "mod".to_owned(),
+                    signature: format!("pub mod {last}"),
+                    file,
+                    line,
+                });
+            }
+            for def in info.module.declarations(db) {
+                self.list_declaration(&info.path, def, items);
+            }
+            for imp in info.module.impl_defs(db) {
+                self.list_impl(&info.path, imp, items);
+            }
         }
     }
 
-    fn visit_item_enum(&mut self, node: &'ast syn::ItemEnum) {
-        if is_public(&node.vis) && self.effective_public() {
-            let signature = Self::signature_of(&node.to_token_stream());
-            let line = node.span().start().line;
-            self.record(&node.ident.to_string(), "enum", signature, line);
+    /// One declared definition, if publicly visible. Child modules come
+    /// from the module walk, variants are never API, and macros come
+    /// from the `#[macro_export]` side pass.
+    fn list_declaration(&self, module: &[String], def: ModuleDef, items: &mut Vec<ApiItem>) {
+        let db = self.db();
+        let Some((kind, name)) = self.def_kind_name(def) else {
+            return;
+        };
+        if def.visibility(db) != Visibility::Public {
+            return;
+        }
+        let Some((signature, file, line)) = self.item_text(def, kind, &name, None) else {
+            return;
+        };
+        items.push(ApiItem {
+            path: join_path(module, &name),
+            kind: kind.to_owned(),
+            signature,
+            file,
+            line,
+        });
+        if let ModuleDef::Trait(trait_) = def {
+            for item in trait_.items(db) {
+                // Only functions: associated consts and types of traits
+                // are not listed, matching the previous inventory.
+                let AssocItem::Function(function) = item else {
+                    continue;
+                };
+                let method = self.name(&function.name(db));
+                let Some((signature, file, line)) = self.function_text(
+                    ModuleDef::Function(function),
+                    "trait-method",
+                    &method,
+                    Some(&name),
+                ) else {
+                    continue;
+                };
+                let mut path = module.to_vec();
+                path.push(name.clone());
+                items.push(ApiItem {
+                    path: join_path(&path, &method),
+                    kind: "trait-method".to_owned(),
+                    signature,
+                    file,
+                    line,
+                });
+            }
         }
     }
 
-    fn visit_item_union(&mut self, node: &'ast syn::ItemUnion) {
-        if is_public(&node.vis) && self.effective_public() {
-            let signature = Self::signature_of(&node.to_token_stream());
-            let line = node.span().start().line;
-            self.record(&node.ident.to_string(), "union", signature, line);
+    /// Kind and escaped name of a listed definition; `None` for module
+    /// entries (from the walk), variants (never API), macros (side
+    /// pass) and builtins (no source).
+    fn def_kind_name(&self, def: ModuleDef) -> Option<(&'static str, String)> {
+        let db = self.db();
+        match def {
+            ModuleDef::Module(_)
+            | ModuleDef::EnumVariant(_)
+            | ModuleDef::Macro(_)
+            | ModuleDef::BuiltinType(_) => None,
+            ModuleDef::Function(function) => Some(("fn", self.name(&function.name(db)))),
+            ModuleDef::Adt(Adt::Struct(item)) => Some(("struct", self.name(&item.name(db)))),
+            ModuleDef::Adt(Adt::Enum(item)) => Some(("enum", self.name(&item.name(db)))),
+            ModuleDef::Adt(Adt::Union(item)) => Some(("union", self.name(&item.name(db)))),
+            ModuleDef::Const(item) => Some((
+                "const",
+                item.name(db)
+                    .map(|name| self.name(&name))
+                    .unwrap_or_else(|| "_".to_owned()),
+            )),
+            ModuleDef::Static(item) => Some(("static", self.name(&item.name(db)))),
+            ModuleDef::Trait(item) => Some(("trait", self.name(&item.name(db)))),
+            ModuleDef::TypeAlias(item) => Some(("type", self.name(&item.name(db)))),
         }
     }
 
-    fn visit_item_const(&mut self, node: &'ast syn::ItemConst) {
-        if is_public(&node.vis) && self.effective_public() {
-            let signature = Self::signature_of(&node.to_token_stream());
-            let line = node.span().start().line;
-            self.record(&node.ident.to_string(), "const", signature, line);
-        }
-    }
-
-    fn visit_item_static(&mut self, node: &'ast syn::ItemStatic) {
-        if is_public(&node.vis) && self.effective_public() {
-            let signature = Self::signature_of(&node.to_token_stream());
-            let line = node.span().start().line;
-            self.record(&node.ident.to_string(), "static", signature, line);
-        }
-    }
-
-    fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
-        if is_public(&node.vis) && self.effective_public() {
-            let signature = Self::signature_of(&node.to_token_stream());
-            let line = node.span().start().line;
-            self.record(&node.ident.to_string(), "type", signature, line);
-        }
-    }
-
-    fn visit_item_trait(&mut self, node: &'ast syn::ItemTrait) {
-        if is_public(&node.vis) && self.effective_public() {
-            let signature = Self::signature_of(&node.to_token_stream());
-            let line = node.span().start().line;
-            let name = node.ident.to_string();
-            self.record(&name, "trait", signature, line);
-            for item in &node.items {
-                if let syn::TraitItem::Fn(method) = item {
-                    let signature = Self::signature_of(&method.sig.to_token_stream());
-                    let line = method.span().start().line;
-                    self.record(
-                        &format!("{name}::{}", method.sig.ident),
-                        "trait-method",
+    /// Associated items of one `impl` block.
+    fn list_impl(&self, module: &[String], imp: ra_ap_hir::Impl, items: &mut Vec<ApiItem>) {
+        let db = self.db();
+        let owner = impl_owner(db, imp);
+        for item in imp.items(db) {
+            match item {
+                AssocItem::Function(function) => {
+                    if function.visibility(db) != Visibility::Public {
+                        continue;
+                    }
+                    let name = self.name(&function.name(db));
+                    let Some((signature, file, line)) = self.function_text(
+                        ModuleDef::Function(function),
+                        "method",
+                        &name,
+                        Some(&owner),
+                    ) else {
+                        continue;
+                    };
+                    items.push(ApiItem {
+                        path: join_path(module, &format!("{owner}::{name}")),
+                        kind: "method".to_owned(),
                         signature,
+                        file,
                         line,
-                    );
+                    });
+                }
+                AssocItem::Const(item) => {
+                    if item.visibility(db) != Visibility::Public {
+                        continue;
+                    }
+                    let name = item
+                        .name(db)
+                        .map(|name| self.name(&name))
+                        .unwrap_or_else(|| "_".to_owned());
+                    let Some((signature, file, line)) =
+                        self.item_text(ModuleDef::Const(item), "assoc-const", &name, Some(&owner))
+                    else {
+                        continue;
+                    };
+                    items.push(ApiItem {
+                        path: join_path(module, &format!("{owner}::{name}")),
+                        kind: "assoc-const".to_owned(),
+                        signature,
+                        file,
+                        line,
+                    });
+                }
+                AssocItem::TypeAlias(item) => {
+                    // No visibility check: associated types carry none,
+                    // matching the previous inventory.
+                    let name = self.name(&item.name(db));
+                    let Some((signature, file, line)) = self.item_text(
+                        ModuleDef::TypeAlias(item),
+                        "assoc-type",
+                        &name,
+                        Some(&owner),
+                    ) else {
+                        continue;
+                    };
+                    items.push(ApiItem {
+                        path: join_path(module, &format!("{owner}::{name}")),
+                        kind: "assoc-type".to_owned(),
+                        signature,
+                        file,
+                        line,
+                    });
                 }
             }
         }
     }
 
-    fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
-        // No recursion into method bodies.
-        if !self.effective_public() {
+    /// File/line of a module definition.
+    fn module_position(&self, info: &crate::ra_tree::ModuleInfo) -> (String, usize) {
+        match &info.file {
+            Some(file) => (self.loaded.display(file).display().to_string(), info.line),
+            None => (String::new(), 0),
+        }
+    }
+
+    /// Signature text plus position of a declared definition: function
+    /// signatures for functions, whole-item text otherwise. `kind`,
+    /// `name` and the optional owner (impl self type or trait) locate
+    /// the item inside `include!` fragments, whose lines rust-analyzer
+    /// does not map.
+    fn item_text(
+        &self,
+        def: ModuleDef,
+        kind: &str,
+        name: &str,
+        owner: Option<&str>,
+    ) -> Option<(String, String, usize)> {
+        if matches!(def, ModuleDef::Function(_)) {
+            return self.function_text(def, kind, name, owner);
+        }
+        let db = self.db();
+        let node = def_syntax(db, def)?;
+        let file_id = module_def_file_id(db, def)?;
+        let start = node.text_range().start();
+        let start: u32 = start.into();
+        let (file, line) = self.position(file_id, start, kind, name, owner)?;
+        Some((
+            node_text(&node),
+            self.loaded.display(&file).display().to_string(),
+            line,
+        ))
+    }
+
+    /// Signature plus position of a function: qualifiers, name,
+    /// generics, parameters, return type and where clause, without the
+    /// body and without attributes.
+    fn function_text(
+        &self,
+        def: ModuleDef,
+        kind: &str,
+        name: &str,
+        owner: Option<&str>,
+    ) -> Option<(String, String, usize)> {
+        let ModuleDef::Function(function) = def else {
+            return None;
+        };
+        let db = self.db();
+        let source = function.source(db)?;
+        let signature = fn_signature(&source.value);
+        let start: u32 = source.value.syntax().text_range().start().into();
+        let (file, line) = self.position(source.file_id, start, kind, name, owner)?;
+        Some((
+            signature,
+            self.loaded.display(&file).display().to_string(),
+            line,
+        ))
+    }
+
+    /// Position of a definition source: the mapped origin, except that
+    /// `include!` content (line `0` with the fragment file) resolves
+    /// its real line from the fragment text, falling back to the
+    /// call site when the fragment cannot be searched.
+    fn position(
+        &self,
+        file_id: ra_ap_hir::HirFileId,
+        start: u32,
+        kind: &str,
+        name: &str,
+        owner: Option<&str>,
+    ) -> Option<(PathBuf, usize)> {
+        let (file, line) = self.loaded.inventory.origin_of(file_id, start)?;
+        if line != 0 {
+            return Some((file, line));
+        }
+        if let Some(found) = self.fragment_line(&file, kind, name, owner) {
+            return Some((file, found));
+        }
+        self.loaded.inventory.origin_of_call_site(file_id, start)
+    }
+
+    /// 1-based line of the `(kind, name, owner)` item inside the
+    /// fragment display file, searched recursively (inline modules,
+    /// `impl` and trait bodies included). First match wins:
+    /// duplicates only arise in code that would not compile.
+    fn fragment_line(
+        &self,
+        display: &Path,
+        kind: &str,
+        name: &str,
+        owner: Option<&str>,
+    ) -> Option<usize> {
+        let disk = self.side_pass_disk(display);
+        let text = read_source(&disk).ok()?;
+        let parsed = syn::parse_file(&text).ok()?;
+        find_item_line(&parsed.items, kind, name, owner)
+    }
+
+    /// Signature plus position of a re-export target, for
+    /// macro-generated `use` items (which have no textual site).
+    fn target_text(&self, target: ModuleDef) -> Option<(String, String, usize)> {
+        let (kind, name) = self.def_kind_name(target)?;
+        match target {
+            ModuleDef::Function(_) => self.function_text(target, kind, &name, None),
+            ModuleDef::Adt(_)
+            | ModuleDef::Const(_)
+            | ModuleDef::Static(_)
+            | ModuleDef::Trait(_)
+            | ModuleDef::TypeAlias(_) => self.item_text(target, kind, &name, None),
+            ModuleDef::Module(_)
+            | ModuleDef::EnumVariant(_)
+            | ModuleDef::Macro(_)
+            | ModuleDef::BuiltinType(_) => None,
+        }
+    }
+}
+
+/// 1-based line of the `(kind, name, owner)` item under `items`,
+/// recursing into inline modules; `owner` selects the `impl` or trait
+/// for associated items, and is ignored for the rest.
+fn find_item_line(
+    items: &[syn::Item],
+    kind: &str,
+    name: &str,
+    owner: Option<&str>,
+) -> Option<usize> {
+    for item in items {
+        match item {
+            syn::Item::Fn(candidate) if kind == "fn" && candidate.sig.ident == name => {
+                return Some(candidate.span().start().line);
+            }
+            syn::Item::Struct(candidate) if kind == "struct" && candidate.ident == name => {
+                return Some(candidate.span().start().line);
+            }
+            syn::Item::Enum(candidate) if kind == "enum" && candidate.ident == name => {
+                return Some(candidate.span().start().line);
+            }
+            syn::Item::Union(candidate) if kind == "union" && candidate.ident == name => {
+                return Some(candidate.span().start().line);
+            }
+            syn::Item::Const(candidate) if kind == "const" && candidate.ident == name => {
+                return Some(candidate.span().start().line);
+            }
+            syn::Item::Static(candidate) if kind == "static" && candidate.ident == name => {
+                return Some(candidate.span().start().line);
+            }
+            syn::Item::Type(candidate) if kind == "type" && candidate.ident == name => {
+                return Some(candidate.span().start().line);
+            }
+            syn::Item::Trait(candidate) if kind == "trait" && candidate.ident == name => {
+                return Some(candidate.span().start().line);
+            }
+            syn::Item::Mod(candidate) => {
+                if let Some((_, content)) = &candidate.content
+                    && let Some(line) = find_item_line(content, kind, name, owner)
+                {
+                    return Some(line);
+                }
+            }
+            syn::Item::Impl(candidate) => {
+                if matches!(kind, "method" | "assoc-const" | "assoc-type")
+                    && owner.is_some_and(|want| syn_simple_name(&candidate.self_ty) == want)
+                    && let Some(line) = find_assoc_line(&candidate.items, kind, name)
+                {
+                    return Some(line);
+                }
+            }
+            syn::Item::Trait(candidate) => {
+                if kind == "trait-method"
+                    && owner.is_some_and(|want| candidate.ident == want)
+                    && let Some(line) = find_trait_method_line(&candidate.items, name)
+                {
+                    return Some(line);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// 1-based line of the associated item `name` of `kind`.
+fn find_assoc_line(items: &[syn::ImplItem], kind: &str, name: &str) -> Option<usize> {
+    for item in items {
+        match item {
+            syn::ImplItem::Fn(candidate) if kind == "method" && candidate.sig.ident == name => {
+                return Some(candidate.span().start().line);
+            }
+            syn::ImplItem::Const(candidate) if kind == "assoc-const" && candidate.ident == name => {
+                return Some(candidate.span().start().line);
+            }
+            syn::ImplItem::Type(candidate) if kind == "assoc-type" && candidate.ident == name => {
+                return Some(candidate.span().start().line);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// 1-based line of the trait method `name`.
+fn find_trait_method_line(items: &[syn::TraitItem], name: &str) -> Option<usize> {
+    for item in items {
+        if let syn::TraitItem::Fn(candidate) = item
+            && candidate.sig.ident == name
+        {
+            return Some(candidate.span().start().line);
+        }
+    }
+    None
+}
+
+/// Shortest readable name of a self type: the last path segment, or
+/// the normalized text when it is not a plain path.
+fn syn_simple_name(ty: &syn::Type) -> String {
+    match ty {
+        syn::Type::Path(typed) if typed.qself.is_none() => typed
+            .path
+            .segments
+            .last()
+            .map(|segment| segment.ident.to_string())
+            .unwrap_or_else(|| normalize_ws(&ty.to_token_stream().to_string())),
+        syn::Type::Reference(reference) => syn_simple_name(&reference.elem),
+        _ => normalize_ws(&ty.to_token_stream().to_string()),
+    }
+}
+
+/// Join a module path and an item name.
+fn join_path(module: &[String], name: &str) -> String {
+    if module.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{}::{name}", module.join("::"))
+    }
+}
+
+/// Owner name of an `impl` block from its source self type: the last
+/// path segment, through references, else the whole type text.
+fn impl_owner(db: &dyn HirDatabase, imp: ra_ap_hir::Impl) -> String {
+    let Some(source) = imp.source(db) else {
+        return String::from("{unknown}");
+    };
+    let Some(self_ty) = source.value.self_ty() else {
+        return String::from("{unknown}");
+    };
+    simple_type_name(&self_ty)
+}
+
+/// Last-segment name of a self type.
+fn simple_type_name(ty: &ra_ap_syntax::ast::Type) -> String {
+    match ty {
+        ra_ap_syntax::ast::Type::PathType(path) => path
+            .path()
+            .and_then(|path| path.segment())
+            .and_then(|segment| segment.name_ref())
+            .map(|name| node_text(name.syntax()))
+            .unwrap_or_else(|| node_text(ty.syntax())),
+        ra_ap_syntax::ast::Type::RefType(reference) => match reference.ty() {
+            Some(inner) => simple_type_name(&inner),
+            None => node_text(ty.syntax()),
+        },
+        _ => node_text(ty.syntax()),
+    }
+}
+
+/// Signature of a function from its syntax: qualifiers, name,
+/// generics, parameters, return type and where clause.
+fn fn_signature(func: &ra_ap_syntax::ast::Fn) -> String {
+    let mut parts = Vec::new();
+    if func.const_token().is_some() {
+        parts.push("const".to_owned());
+    }
+    if func.async_token().is_some() {
+        parts.push("async".to_owned());
+    }
+    if func.unsafe_token().is_some() {
+        parts.push("unsafe".to_owned());
+    }
+    if let Some(abi) = func.abi() {
+        parts.push(node_text(abi.syntax()));
+    }
+    parts.push("fn".to_owned());
+    if let Some(name) = func.name() {
+        parts.push(node_text(name.syntax()));
+    }
+    if let Some(generics) = func.generic_param_list() {
+        parts.push(node_text(generics.syntax()));
+    }
+    if let Some(params) = func.param_list() {
+        parts.push(node_text(params.syntax()));
+    }
+    if let Some(ret) = func.ret_type() {
+        parts.push(node_text(ret.syntax()));
+    }
+    if let Some(where_clause) = func.where_clause() {
+        parts.push(node_text(where_clause.syntax()));
+    }
+    parts.join(" ")
+}
+
+/// Normalized text of a syntax node: non-trivia tokens joined with
+/// single spaces, keeping outer doc comments (which `syn` keeps as
+/// attributes) and dropping the rest.
+fn node_text(node: &SyntaxNode) -> String {
+    node.descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+        .filter(|token| {
+            let kind = token.kind();
+            if !kind.is_trivia() {
+                return true;
+            }
+            if kind == ra_ap_syntax::SyntaxKind::COMMENT {
+                let text = token.text();
+                return (text.starts_with("///") && !text.starts_with("////"))
+                    || (text.starts_with("/**") && !text.starts_with("/***"));
+            }
+            false
+        })
+        .map(|token| token.text().to_string())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Syntax node of a definition with item text.
+fn def_syntax(db: &dyn HirDatabase, def: ModuleDef) -> Option<SyntaxNode> {
+    match def {
+        ModuleDef::Adt(Adt::Struct(item)) => item
+            .source(db)
+            .map(|in_file| in_file.value.syntax().clone()),
+        ModuleDef::Adt(Adt::Enum(item)) => item
+            .source(db)
+            .map(|in_file| in_file.value.syntax().clone()),
+        ModuleDef::Adt(Adt::Union(item)) => item
+            .source(db)
+            .map(|in_file| in_file.value.syntax().clone()),
+        ModuleDef::Const(item) => item
+            .source(db)
+            .map(|in_file| in_file.value.syntax().clone()),
+        ModuleDef::Static(item) => item
+            .source(db)
+            .map(|in_file| in_file.value.syntax().clone()),
+        ModuleDef::Trait(item) => item
+            .source(db)
+            .map(|in_file| in_file.value.syntax().clone()),
+        ModuleDef::TypeAlias(item) => item
+            .source(db)
+            .map(|in_file| in_file.value.syntax().clone()),
+        _ => None,
+    }
+}
+
+/// Hir file of a definition's source, if it has one.
+fn module_def_file_id(db: &dyn HirDatabase, def: ModuleDef) -> Option<ra_ap_hir::HirFileId> {
+    match def {
+        ModuleDef::Adt(Adt::Struct(item)) => item.source(db).map(|in_file| in_file.file_id),
+        ModuleDef::Adt(Adt::Enum(item)) => item.source(db).map(|in_file| in_file.file_id),
+        ModuleDef::Adt(Adt::Union(item)) => item.source(db).map(|in_file| in_file.file_id),
+        ModuleDef::Const(item) => item.source(db).map(|in_file| in_file.file_id),
+        ModuleDef::Static(item) => item.source(db).map(|in_file| in_file.file_id),
+        ModuleDef::Trait(item) => item.source(db).map(|in_file| in_file.file_id),
+        ModuleDef::TypeAlias(item) => item.source(db).map(|in_file| in_file.file_id),
+        _ => None,
+    }
+}
+
+/// One glob leaf found by the side pass.
+struct GlobLeaf {
+    /// Full path segments before the `*` (leading `crate`/`self`/
+    /// `super` runs kept for the resolver).
+    segments: Vec<String>,
+    /// Normalized `use` text (the signature).
+    signature: String,
+    /// 1-based line of the `use` item.
+    line: usize,
+    /// Inline-module stack of the `use` item.
+    stack: Vec<String>,
+    /// True for `pub` globs (emitted, or a typed refusal when the
+    /// target does not resolve); private globs only extend the shadow
+    /// set, never the inventory.
+    public: bool,
+}
+
+/// A resolved glob target: a module or an enum (variants). Trait
+/// globs are unstable (`use` of trait associated items, E0658) and
+/// refuse as unresolvable, like anything else that is not globbable.
+enum GlobTarget {
+    Module(Module),
+    Enum(Enum),
+}
+
+/// The textual side pass over one attributed file: re-export leaves,
+/// `extern crate` declarations, trait aliases and `#[macro_export]`
+/// macros.
+struct SidePass<'a, 'b> {
+    lister: &'a Lister<'a>,
+    /// Home module path of the file for this pass.
+    home: &'a [String],
+    /// Display file of the pass.
+    file: String,
+    items: &'b mut Vec<ApiItem>,
+    /// Leaf paths already emitted (named leaves shadow glob names).
+    covered: HashSet<String>,
+    /// Privately imported paths (explicit imports shadow glob names
+    /// regardless of visibility, and the supplement must not leak
+    /// them as public API).
+    hidden: HashSet<String>,
+    /// Collected glob leaves (expanded after the visit).
+    globs: Vec<GlobLeaf>,
+    /// Inline-module stack during the visit.
+    stack: Vec<String>,
+}
+
+impl Lister<'_> {
+    /// Run the side passes over every distinct display file.
+    fn list_side_passes(&self, items: &mut Vec<ApiItem>) -> Result<(), ArchError> {
+        let mut files: BTreeSet<&PathBuf> = BTreeSet::new();
+        for file in self.homes.keys() {
+            files.insert(file);
+        }
+        for file in files {
+            let Some(paths) = self.homes.get(file) else {
+                continue;
+            };
+            let disk = self.side_pass_disk(file);
+            let text = read_source(&disk)?;
+            let parsed = syn::parse_file(&text).map_err(|error| ArchError::Parse {
+                file: disk.display().to_string(),
+                message: error.to_string(),
+            })?;
+            let file_display = self.loaded.display(file).display().to_string();
+            for home in paths {
+                let mut pass = SidePass {
+                    lister: self,
+                    home,
+                    file: file_display.clone(),
+                    items,
+                    covered: HashSet::new(),
+                    hidden: HashSet::new(),
+                    globs: Vec::new(),
+                    stack: Vec::new(),
+                };
+                pass.visit_file(&parsed);
+                pass.expand_globs()?;
+                pass.emit_supplement();
+            }
+        }
+        Ok(())
+    }
+
+    /// The on-disk file behind a display path.
+    fn side_pass_disk(&self, display: &Path) -> PathBuf {
+        if let Some(single) = &self.loaded.single {
+            return single.clone();
+        }
+        if display.is_absolute() {
+            return display.to_path_buf();
+        }
+        self.loaded.base.join(display)
+    }
+}
+
+impl SidePass<'_, '_> {
+    /// Module path of the current inline stack under this home.
+    fn stack_path(&self) -> Vec<String> {
+        let mut path = self.home.to_vec();
+        path.extend(self.stack.iter().cloned());
+        path
+    }
+
+    /// Expand the collected glob leaves after the visit.
+    fn expand_globs(&mut self) -> Result<(), ArchError> {
+        let globs = std::mem::take(&mut self.globs);
+        for leaf in globs {
+            self.expand_glob(&leaf)?;
+        }
+        Ok(())
+    }
+
+    /// Expand one glob leaf into the names it imports. Explicit
+    /// entries (named leaves, private imports, declarations) shadow
+    /// glob names, matching name resolution. Public globs with an
+    /// unresolvable target refuse; private ones only extend the
+    /// shadow set.
+    fn expand_glob(&mut self, leaf: &GlobLeaf) -> Result<(), ArchError> {
+        let mut path = self.home.to_vec();
+        path.extend(leaf.stack.iter().cloned());
+        let Some(module) = self.lister.modules.get(&path).copied() else {
+            return Ok(());
+        };
+        let Some(target) = self.resolve_target(module, &leaf.segments) else {
+            if !leaf.public {
+                return Ok(());
+            }
+            return Err(ArchError::Unsupported {
+                file: self.file.clone(),
+                line: leaf.line,
+                kind: "unresolved glob re-export".to_owned(),
+            });
+        };
+        let db = self.lister.db();
+        let declared: HashSet<ModuleDef> = module.declarations(db).into_iter().collect();
+        let importing: HashMap<String, Vec<ModuleDef>> = {
+            let mut map: HashMap<String, Vec<ModuleDef>> = HashMap::new();
+            for (name, def) in module.scope(db, None) {
+                let ra_ap_hir::ScopeDef::ModuleDef(target) = def else {
+                    continue;
+                };
+                map.entry(self.lister.name(&name)).or_default().push(target);
+            }
+            map
+        };
+        let mut names = self.target_names(target, module);
+        names.sort();
+        names.dedup();
+        for name in names {
+            let mut full = path.clone();
+            full.push(name.clone());
+            let joined = full.join("::");
+            if self.covered.contains(&joined) || self.hidden.contains(&joined) {
+                continue;
+            }
+            // A declaration of the same name in the importing module
+            // shadows the glob.
+            if importing
+                .get(&name)
+                .is_some_and(|defs| defs.iter().any(|def| declared.contains(def)))
+            {
+                continue;
+            }
+            if leaf.public {
+                self.covered.insert(joined.clone());
+                self.items.push(ApiItem {
+                    path: joined,
+                    kind: "use".to_owned(),
+                    signature: leaf.signature.clone(),
+                    file: self.file.clone(),
+                    line: leaf.line,
+                });
+            } else {
+                self.hidden.insert(joined);
+            }
+        }
+        Ok(())
+    }
+
+    /// Names a glob target exports: scope names visible from the
+    /// importing module, or enum variants.
+    fn target_names(&self, target: GlobTarget, from: Module) -> Vec<String> {
+        let db = self.lister.db();
+        match target {
+            GlobTarget::Module(module) => module
+                .scope(db, Some(from))
+                .into_iter()
+                .filter_map(|(name, def)| match def {
+                    ra_ap_hir::ScopeDef::ModuleDef(_) => Some(self.lister.name(&name)),
+                    _ => None,
+                })
+                .collect(),
+            GlobTarget::Enum(enumeration) => enumeration
+                .variants(db)
+                .into_iter()
+                .map(|variant| self.lister.name(&variant.name(db)))
+                .collect(),
+        }
+    }
+
+    /// Resolve a glob target path: leading `crate`/`self`/`super` runs
+    /// select the base, intermediate segments descend through child
+    /// modules by unescaped name, and the final segment may name a
+    /// module or an enum. Anything else (including an empty path)
+    /// resolves nowhere.
+    fn resolve_target(&self, module: Module, segments: &[String]) -> Option<GlobTarget> {
+        if segments.is_empty() {
+            return None;
+        }
+        let db = self.lister.db();
+        let (base, rest) = match segments.first().map(String::as_str) {
+            Some("crate") => (module.crate_root(db), &segments[1..]),
+            Some("self") => (module, &segments[1..]),
+            Some("super") => {
+                let mut current = module;
+                let mut rest = &segments[..];
+                while rest.first().is_some_and(|first| first == "super") {
+                    current = current.parent(db)?;
+                    rest = &rest[1..];
+                }
+                (current, rest)
+            }
+            _ => (module, &segments[..]),
+        };
+        if rest.is_empty() {
+            // `use crate::*`, `use self::*`, `use super::*`: the base
+            // module itself.
+            return Some(GlobTarget::Module(base));
+        }
+        let mut current = base;
+        for segment in &rest[..rest.len() - 1] {
+            current = child_module(db, current, segment)?;
+        }
+        let last = &rest[rest.len() - 1];
+        current.scope(db, None).into_iter().find_map(|(name, def)| {
+            if name.as_str() != last {
+                return None;
+            }
+            match def {
+                ra_ap_hir::ScopeDef::ModuleDef(ModuleDef::Module(child)) => {
+                    Some(GlobTarget::Module(child))
+                }
+                ra_ap_hir::ScopeDef::ModuleDef(ModuleDef::Adt(Adt::Enum(enumeration))) => {
+                    Some(GlobTarget::Enum(enumeration))
+                }
+                _ => None,
+            }
+        })
+    }
+
+    /// Emit macro-generated re-exports: scope imports with no textual
+    /// leaf (public or private) and no glob expansion, aliasing their
+    /// target. Private homes never supplement: their imports are not
+    /// public API under any path.
+    fn emit_supplement(&mut self) {
+        if !self.lister.public_paths.contains(&self.home.to_vec()) {
             return;
         }
-        let owner = simple_name(&node.self_ty);
-        for item in &node.items {
-            match item {
-                syn::ImplItem::Fn(method) => {
-                    if is_public(&method.vis) {
-                        let signature = Self::signature_of(&method.sig.to_token_stream());
-                        let line = method.span().start().line;
-                        self.record(
-                            &format!("{owner}::{}", method.sig.ident),
-                            "method",
-                            signature,
-                            line,
-                        );
-                    }
-                }
-                syn::ImplItem::Const(associated) => {
-                    if is_public(&associated.vis) {
-                        let signature = Self::signature_of(&associated.to_token_stream());
-                        let line = associated.span().start().line;
-                        self.record(
-                            &format!("{owner}::{}", associated.ident),
-                            "assoc-const",
-                            signature,
-                            line,
-                        );
-                    }
-                }
-                syn::ImplItem::Type(associated) => {
-                    let signature = Self::signature_of(&associated.to_token_stream());
-                    let line = associated.span().start().line;
-                    self.record(
-                        &format!("{owner}::{}", associated.ident),
-                        "assoc-type",
-                        signature,
-                        line,
-                    );
-                }
-                _ => {}
+        let db = self.lister.db();
+        let Some(module) = self.lister.modules.get(&self.home.to_vec()).copied() else {
+            return;
+        };
+        let declared: HashSet<ModuleDef> = module.declarations(db).into_iter().collect();
+        for (name, def) in module.scope(db, None) {
+            let ra_ap_hir::ScopeDef::ModuleDef(target) = def else {
+                continue;
+            };
+            if matches!(target, ModuleDef::Module(_)) {
+                continue;
+            }
+            if declared.contains(&target) {
+                continue;
+            }
+            let leaf = self.lister.name(&name);
+            let path = join_path(self.home, &leaf);
+            if self.covered.contains(&path) || self.hidden.contains(&path) {
+                continue;
+            }
+            self.covered.insert(path.clone());
+            let Some((signature, file, line)) = self.lister.target_text(target) else {
+                continue;
+            };
+            self.items.push(ApiItem {
+                path,
+                kind: "use".to_owned(),
+                signature,
+                file,
+                line,
+            });
+        }
+    }
+}
+
+/// One child module step of glob resolution, by unescaped name.
+fn child_module(db: &dyn HirDatabase, module: Module, segment: &str) -> Option<Module> {
+    module.scope(db, None).into_iter().find_map(|(name, def)| {
+        if name.as_str() != segment {
+            return None;
+        }
+        match def {
+            ra_ap_hir::ScopeDef::ModuleDef(ModuleDef::Module(child)) => Some(child),
+            _ => None,
+        }
+    })
+}
+
+impl<'ast> Visit<'ast> for SidePass<'_, '_> {
+    fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
+        // Uses in private modules are invisible under every path and
+        // need no record: their supplement never runs.
+        if !self.lister.public_paths.contains(&self.stack_path()) {
+            return;
+        }
+        let public = is_public(&node.vis);
+        let signature = normalize_ws(&node.to_token_stream().to_string());
+        let line = node.span().start().line;
+        let mut leaves = Vec::new();
+        collect_use_leaves(&node.tree, &mut Vec::new(), &mut leaves);
+        for (name, glob, segments) in leaves {
+            if glob {
+                self.globs.push(GlobLeaf {
+                    segments,
+                    signature: signature.clone(),
+                    line,
+                    stack: self.stack.clone(),
+                    public,
+                });
+                continue;
+            }
+            let mut path = self.stack_path();
+            path.push(name);
+            let joined = path.join("::");
+            if public {
+                self.covered.insert(joined.clone());
+                self.items.push(ApiItem {
+                    path: joined,
+                    kind: "use".to_owned(),
+                    signature: signature.clone(),
+                    file: self.file.clone(),
+                    line,
+                });
+            } else {
+                self.hidden.insert(joined);
             }
         }
     }
 
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
-        if is_public(&node.vis) && self.effective_public() {
-            let line = node.span().start().line;
-            self.record(
-                &node.ident.to_string(),
-                "mod",
-                format!("pub mod {}", node.ident),
-                line,
-            );
-        }
         if let Some((_, content)) = &node.content {
-            self.stack.push(ModFrame {
-                name: node.ident.to_string(),
-                public: is_public(&node.vis),
-            });
+            self.stack.push(node.ident.to_string());
             for item in content {
                 self.visit_item(item);
             }
@@ -331,20 +1152,18 @@ impl<'ast> Visit<'ast> for ApiVisitor<'_> {
     }
 
     fn visit_item_trait_alias(&mut self, node: &'ast syn::ItemTraitAlias) {
-        if is_public(&node.vis) && self.effective_public() {
-            let signature = Self::signature_of(&node.to_token_stream());
+        if is_public(&node.vis) && self.lister.public_paths.contains(&self.stack_path()) {
+            let signature = normalize_ws(&node.to_token_stream().to_string());
             let line = node.span().start().line;
-            self.record(&node.ident.to_string(), "trait-alias", signature, line);
-        }
-    }
-
-    fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
-        if is_public(&node.vis) && self.effective_public() {
-            let signature = Self::signature_of(&node.to_token_stream());
-            let line = node.span().start().line;
-            for name in use_leaf_names(&node.tree) {
-                self.record(&name, "use", signature.clone(), line);
-            }
+            let mut path = self.stack_path();
+            path.push(node.ident.to_string());
+            self.items.push(ApiItem {
+                path: path.join("::"),
+                kind: "trait-alias".to_owned(),
+                signature,
+                file: self.file.clone(),
+                line,
+            });
         }
     }
 
@@ -361,44 +1180,55 @@ impl<'ast> Visit<'ast> for ApiVisitor<'_> {
                 .as_ref()
                 .map(ToString::to_string)
                 .unwrap_or_else(|| "macro".to_owned());
-            let signature = Self::signature_of(&node.to_token_stream());
+            let signature = normalize_ws(&node.to_token_stream().to_string());
             let line = node.span().start().line;
-            self.record_root(&name, "macro", signature, line);
+            self.items.push(ApiItem {
+                path: name,
+                kind: "macro".to_owned(),
+                signature,
+                file: self.file.clone(),
+                line,
+            });
         }
     }
 
     fn visit_item_extern_crate(&mut self, node: &'ast syn::ItemExternCrate) {
-        if is_public(&node.vis) && self.effective_public() {
+        if is_public(&node.vis) && self.lister.public_paths.contains(&self.stack_path()) {
             let name = node
                 .rename
                 .as_ref()
                 .map(|(_, renamed)| renamed.to_string())
                 .unwrap_or_else(|| node.ident.to_string());
-            let signature = Self::signature_of(&node.to_token_stream());
+            let signature = normalize_ws(&node.to_token_stream().to_string());
             let line = node.span().start().line;
-            self.record(&name, "extern-crate", signature, line);
+            let mut path = self.stack_path();
+            path.push(name);
+            self.items.push(ApiItem {
+                path: path.join("::"),
+                kind: "extern-crate".to_owned(),
+                signature,
+                file: self.file.clone(),
+                line,
+            });
         }
     }
 }
 
-/// One display name per `pub use` leaf: the imported (or renamed)
-/// ident, or the glob target. Every leaf is listed so a grouped
-/// re-export never hides a name.
-fn use_leaf_names(tree: &syn::UseTree) -> Vec<String> {
-    let mut out = Vec::new();
-    collect_use_leaves(tree, &mut Vec::new(), &mut out);
-    out
+fn is_public(vis: &syn::Visibility) -> bool {
+    matches!(vis, syn::Visibility::Public(_))
 }
 
-fn collect_use_leaves(tree: &syn::UseTree, prefix: &mut Vec<String>, out: &mut Vec<String>) {
+/// One collected leaf per `pub use` entry: the display name, whether it
+/// is a glob, and the glob target segments (empty unless glob).
+fn collect_use_leaves(
+    tree: &syn::UseTree,
+    prefix: &mut Vec<String>,
+    out: &mut Vec<(String, bool, Vec<String>)>,
+) {
     match tree {
-        syn::UseTree::Name(name) => out.push(name.ident.to_string()),
-        syn::UseTree::Rename(rename) => out.push(rename.rename.to_string()),
-        syn::UseTree::Glob(_) => {
-            prefix.push("*".to_owned());
-            out.push(prefix.join("::"));
-            prefix.pop();
-        }
+        syn::UseTree::Name(name) => out.push((name.ident.to_string(), false, Vec::new())),
+        syn::UseTree::Rename(rename) => out.push((rename.rename.to_string(), false, Vec::new())),
+        syn::UseTree::Glob(_) => out.push((String::new(), true, prefix.clone())),
         syn::UseTree::Path(path) => {
             prefix.push(path.ident.to_string());
             collect_use_leaves(&path.tree, prefix, out);
@@ -409,18 +1239,5 @@ fn collect_use_leaves(tree: &syn::UseTree, prefix: &mut Vec<String>, out: &mut V
                 collect_use_leaves(tree, prefix, out);
             }
         }
-    }
-}
-
-fn simple_name(ty: &syn::Type) -> String {
-    match ty {
-        syn::Type::Path(typed) if typed.qself.is_none() => typed
-            .path
-            .segments
-            .last()
-            .map(|segment| segment.ident.to_string())
-            .unwrap_or_else(|| normalize_ws(&ty.to_token_stream().to_string())),
-        syn::Type::Reference(reference) => simple_name(&reference.elem),
-        _ => normalize_ws(&ty.to_token_stream().to_string()),
     }
 }

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Shared Rust module-tree resolution for [`moves`](crate::moves),
-//! [`layers`](crate::layers) and [`api`](crate::api).
+//! Shared Rust module-tree resolution for [`moves`](p11scope_archcheck::moves),
+//! retired to the differential oracle. Unused parts stay for fidelity;
+//! only `for_crate`, `for_files`, `get` and `root` are exercised.
+#![allow(dead_code)]
+//! [`layers`](p11scope_archcheck::layers) and [`api`](p11scope_archcheck::api).
 //!
 //! One resolver, three consumers. Declaration-to-file rules (Rust Reference,
 //! modules and the `path` attribute):
@@ -42,7 +45,7 @@ use std::path::{Path, PathBuf};
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
-use crate::{ArchError, clean_path, macro_mentions_mod, read_source};
+use p11scope_archcheck::{ArchError, clean_path, macro_mentions_mod, read_source};
 
 /// One tree node's logical module path, effective publicity and directory
 /// ownership.

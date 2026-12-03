@@ -176,15 +176,24 @@ fn api_hides_private_inline_subtree() {
 }
 
 #[test]
-fn api_refuses_path_on_inline() {
-    // `#[path]` on an inline module is outside the modeled rules: fail
-    // closed rather than orphan or mis-path the file.
+fn api_resolves_path_on_inline() {
+    // `#[path]` on an inline module sets the directory base for nested
+    // declarations (the Rust Reference combining example): the items
+    // land under `thread::local_data`, exactly as the compiler sees it.
     let root = stage_fixture("api_pathinline");
-    let error = api::public_items(&root).unwrap_err();
-    assert!(
-        error.to_string().contains("#[path] on an inline module"),
-        "unexpected error: {error}"
+    let items = api::public_items(&root).unwrap();
+    let paths: Vec<&str> = items.iter().map(|item| item.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        vec!["thread", "thread::local_data", "thread::local_data::secret"],
+        "unexpected API inventory: {items:?}"
     );
+    let secret = items
+        .iter()
+        .find(|item| item.path == "thread::local_data::secret")
+        .unwrap();
+    assert_eq!(secret.kind, "fn", "{secret:?}");
+    assert!(secret.file.ends_with("tls.rs"), "{secret:?}");
 }
 
 #[test]

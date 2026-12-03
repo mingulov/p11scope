@@ -37,9 +37,10 @@ MT_SYSTEM_CELLS = {"mt-system", "mt-system-metrics", "mt-system-trace"}
 # carries the product-emitted typed row, and no gap is admitted (an
 # admitted member could be the workload itself). No 'ambient' label:
 # on --system every process is in scope, so an unidentified exit is
-# possible real loss, honestly PARTIAL. metrics-cgroup stays out:
-# its gap IS an admitted workload member, owned by the cgroup lane
-# with its own proof.
+# possible real loss, honestly PARTIAL. metrics-cgroup has its own
+# exact arm (KI-38 pin): its gap IS the admitted fork child of the
+# workload, asserted with exact equality on typed records (see
+# ok_cgroup_fork in judge).
 PARTIAL_EXACT_SYSTEM_METRICS_CELLS = {"counter-counts-system",
                                       "counter-timestamps-system",
                                       "counter-latency-system",
@@ -445,7 +446,7 @@ def fixture(text, receipt, cell):
         physical[name] = key
         seen.add(key)
     require(set(physical) == names, "missing fixture target")
-    return expected, physical, errinfo
+    return expected, physical, errinfo, children
 
 
 def common(receipt, cell):
@@ -1010,7 +1011,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     # blanket skip.
     gap66 = cell == "select-endpoint-system" and allow_66_discovery_gap is True
     common(receipt, cell)
-    expected, physical, errinfo = fixture(ledger_text, receipt, cell)
+    expected, physical, errinfo, workload_children = fixture(ledger_text, receipt, cell)
     if cell in SMOKE_CELLS:
         trace_judge(report_text, expected)
         raise Nonqualifying("trace delivery/count checked with loss identity; text lacks attributable physical targets")
@@ -1160,6 +1161,31 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
             "PARTIAL", "concrete_gap")
         and type(evidence.get("pid_descendant_gaps_admitted", 0)) is int
         and evidence.get("pid_descendant_gaps_admitted", 0) == 0)
+    # KI-38 pin (v0.7.2): metrics-cgroup asserts the documented fork
+    # shape with exact equality on typed records. The engine counts
+    # one pid_descendant_gaps per mid-run admission, so the fork child
+    # of the cgroup workload always reads PARTIAL with exact owned
+    # counts (docs/known-limitations.md KI-38, docs/usage.md). The
+    # ledger reads 500 attempts per function (parent 250 + child
+    # 250), and the count check below then proves the child's calls
+    # were observed. All loss counters stay zero (checked above).
+    # Reachable only through the metrics-cgroup gate below: any
+    # other shape on this cell -- including the old exact shape --
+    # fails.
+    ok_cgroup_fork = (
+        observation.get("status") == "lossy"
+        and observation.get("causes") == ["pid_descendant_gaps"]
+        and evidence.get("skipped") == []
+        and evidence.get("modules_skipped") == []
+        and (evidence.get("completeness"), evidence.get("verdict_detail")) == (
+            "PARTIAL", "concrete_gap")
+        and type(evidence.get("pid_descendant_gaps")) is int
+        and evidence.get("pid_descendant_gaps") == 1
+        and type(evidence.get("pid_descendant_gaps_admitted")) is int
+        and evidence.get("pid_descendant_gaps_admitted") == 1
+        and len(workload_children) == 1
+        and all(type(attempts) is int and attempts == 500
+                for attempts in expected.values()))
     # Loader-quiet lane 2026-11-17 (K1, v0.8.0 integration): system-scope
     # captures of short-lived workloads (mt-system's forked children) race
     # loader arming against exit: a view alive at arm time but gone before
@@ -1289,10 +1315,15 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         gap_detail = "lossy or unknown observation gap class"
         if burst_note is not None:
             gap_detail += "; " + burst_note
-        require(ok_exact or ok_ambient or ok_quiet or ok_lone_gap
-                or ok_loader_quiet or ok_learned_first_use or ok_multi_skip
-                or ok_partial_exact,
-                gap_detail)
+        if cell == "metrics-cgroup":
+            # KI-38 pin: this cell accepts ONLY the fork arm above;
+            # ok_exact and the ambient arms no longer pass it.
+            require(ok_cgroup_fork, gap_detail)
+        else:
+            require(ok_exact or ok_ambient or ok_quiet or ok_lone_gap
+                    or ok_loader_quiet or ok_learned_first_use or ok_multi_skip
+                    or ok_partial_exact,
+                    gap_detail)
     else:
         require(ok_exact, "lossy or unknown observation gap class")
     if cell in MT_SYSTEM_CELLS:
@@ -1322,15 +1353,17 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     terminal(evidence, profile=mode == "profile")
     # Past the gap gate above, an accepted ambient shape is exactly
     # ok_ambient, ok_quiet, ok_lone_gap, ok_loader_quiet,
-    # ok_learned_first_use or ok_multi_skip, and an accepted
+    # ok_learned_first_use or ok_multi_skip, an accepted
     # partial-exact shape is exactly ok_partial_exact (never
-    # ambient): any other cause set failed already, so the flags
-    # (not re-spelled causes) decide the qualification. Both lanes
-    # carry the gap keys (v0.7.2 metrics disclosure);
-    # profile-cgroup/run cells must read 0.
+    # ambient), and an accepted cgroup-fork shape is exactly
+    # ok_cgroup_fork on metrics-cgroup: any other cause set failed
+    # already, so the flags (not re-spelled causes) decide the
+    # qualification. Both lanes carry the gap keys (v0.7.2 metrics
+    # disclosure); profile-cgroup/run cells must read 0.
     ambient = (not relaxed and (ok_ambient or ok_quiet or ok_lone_gap or ok_loader_quiet
                                or ok_learned_first_use or ok_multi_skip))
     partial_exact = (not relaxed and ok_partial_exact)
+    cgroup_fork_partial = (cell == "metrics-cgroup" and ok_cgroup_fork)
     if (relaxed or ambient or partial_exact) and evidence.get("pid_descendant_gaps", 0) > 0:
         # The pre-terminal observation pin plus terminal consistency already
         # prove the single observation class: any nonzero multi_rebuild_gaps
@@ -1474,6 +1507,15 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
             f"disclosed PARTIAL gap: pid_descendant_gaps={gaps}; "
             f"pid_descendant_gaps_admitted={admitted}; "
             "skipped=[metrics short-lived scope]; "
+            "per-caller attribution is not established")
+    if cgroup_fork_partial:
+        gaps = evidence.get("pid_descendant_gaps", 0)
+        admitted = evidence.get("pid_descendant_gaps_admitted", 0)
+        return "owned-provider-counts-with-partial-verdict", (
+            "owned physical-provider counts match independent successful ledger; "
+            f"disclosed PARTIAL fork gap: pid_descendant_gaps={gaps}; "
+            f"pid_descendant_gaps_admitted={admitted}; "
+            "skipped=[]; "
             "per-caller attribution is not established")
     if ambient:
         gaps = evidence.get("pid_descendant_gaps", 0)

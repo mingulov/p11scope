@@ -3883,6 +3883,12 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
         # profile counts either.
         profile_reader = "compare_observed_profiles"
         profile_words = {"calls", "errors"}
+        # profile_report_shape_error names the loss-class keys to
+        # require their objects on each side. Narrow to exactly the
+        # class-name word that collides with the inventory closure;
+        # any other usage word there still fails.
+        shape_reader = "profile_report_shape_error"
+        shape_words = {"observation"}
         offenders = []
 
         def is_allowlist_assign(node):
@@ -3913,6 +3919,10 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
                     and not (
                         func == profile_reader
                         and child.value in profile_words
+                    )
+                    and not (
+                        func == shape_reader
+                        and child.value in shape_words
                     )
                 ):
                     offenders.append(
@@ -4937,6 +4947,17 @@ class UpgradeGate6ProfileCompareTests(unittest.TestCase):
         ok, detail, _ = self.gate6.compare_observed_profiles(
             good, broken)
         self.assertFalse(ok, detail)
+        self.assertIn(
+            "new report untyped: gap_classes.observation is not an "
+            "object", detail)
+        extra_old = profile_doc(F2_ROWS)
+        extra_old["evidence"]["gap_classes"]["zzz_extra"] = {
+            "status": "x", "causes": []}
+        extra_new = profile_doc(F2_ROWS)
+        extra_new["evidence"]["gap_classes"]["zzz_extra"] = 7
+        ok, detail, _ = self.gate6.compare_observed_profiles(
+            extra_old, extra_new)
+        self.assertFalse(ok, detail)
         self.assertIn("changes shape across builds", detail)
         broken = profile_doc(F2_ROWS)
         broken["evidence"]["gap_classes"]["observation"] = {}
@@ -4986,6 +5007,51 @@ class UpgradeGate6ProfileCompareTests(unittest.TestCase):
             broken, good)
         self.assertFalse(ok, detail)
         self.assertIn("old skipped[0] is not an object", detail)
+
+    def test_symmetric_malformed_loss_classes_refuse(self):
+        # Each side must carry the three loss-class objects: a class
+        # that is scalar or missing on BOTH sides refuses instead of
+        # silently skipping its causes (one-sided twins cannot catch
+        # the symmetric hole).
+        for cls in ("observation", "attribution", "semantics"):
+            for shape in ("scalar", "missing"):
+                with self.subTest(cls=cls, shape=shape):
+                    old = profile_doc(F2_ROWS)
+                    new = profile_doc(F2_ROWS)
+                    for doc in (old, new):
+                        classes = doc["evidence"]["gap_classes"]
+                        if shape == "scalar":
+                            classes[cls] = 7
+                        else:
+                            del classes[cls]
+                    ok, detail, _ = self.gate6.compare_observed_profiles(
+                        old, new)
+                    self.assertFalse(ok, detail)
+                    self.assertIn(
+                        f"gap_classes.{cls} is not an object", detail)
+
+    def test_symmetric_malformed_loss_causes_refuse(self):
+        # Causes validation is symmetric too: a causes array that is
+        # missing or non-string on both sides refuses with the typed
+        # message rather than comparing nothing.
+        for shape in ("missing", "non-string"):
+            with self.subTest(shape=shape):
+                old = profile_doc(F2_ROWS)
+                new = profile_doc(F2_ROWS)
+                for doc in (old, new):
+                    entry = doc["evidence"]["gap_classes"][
+                        "observation"]
+                    if shape == "missing":
+                        del entry["causes"]
+                    else:
+                        entry["causes"] = ["skipped", 7]
+                ok, detail, _ = self.gate6.compare_observed_profiles(
+                    old, new)
+                self.assertFalse(ok, detail)
+                if shape == "missing":
+                    self.assertIn("lacks a causes array", detail)
+                else:
+                    self.assertIn("has a non-string cause", detail)
 
 
 class UpgradeGate6ProfileHarness:

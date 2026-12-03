@@ -1580,8 +1580,12 @@ PROFILE_DETAIL_VALUES = frozenset({
 def profile_report_shape_error(document: dict) -> str:
     """First typed-shape mismatch of an observed-profile doc, else "".
 
-    Reads only envelope keys (never counts or class names): the F2
-    compare below owns every count and cause read.
+    Reads only envelope keys (never counts): the F2 compare below
+    owns every count and cause read. Each side must carry the three
+    loss-class objects, checked here independently of the comparison
+    so a class that is missing or scalar on both sides refuses
+    instead of silently skipping its causes. Genuine scalar leaves
+    (open_calls, settlement, stdout_data_sink) are not constrained.
     """
     if not isinstance(document, dict):
         return "report is not an object"
@@ -1594,8 +1598,12 @@ def profile_report_shape_error(document: dict) -> str:
         return f"completeness is {evidence.get('completeness')!r}"
     if evidence.get("verdict_detail") not in PROFILE_DETAIL_VALUES:
         return f"verdict_detail is {evidence.get('verdict_detail')!r}"
-    if not isinstance(evidence.get("gap_classes"), dict):
+    classes = evidence.get("gap_classes")
+    if not isinstance(classes, dict):
         return "gap_classes is not an object"
+    for name in ("observation", "attribution", "semantics"):
+        if not isinstance(classes.get(name), dict):
+            return f"gap_classes.{name} is not an object"
     if not isinstance(evidence.get("skipped"), list):
         return "skipped is not an array"
     if not isinstance(document.get("functions"), list):

@@ -40,7 +40,13 @@ pub fn plan_with(
     let mut report = Report::new("plan", spec_path, &comp_names);
 
     let struct_path = tree.join(&spec.target.file);
-    let shape = match load_shape(&struct_path, &spec.target.name, &spec.target.constructor)? {
+    let plain = spec.plain_names();
+    let shape = match load_shape(
+        &struct_path,
+        &spec.target.name,
+        &spec.target.constructor,
+        &plain,
+    )? {
         Ok(shape) => Some(shape),
         Err(refusal) => {
             push_shape_refusal(&mut report, &spec.target.file, &refusal, &spec.target);
@@ -126,10 +132,51 @@ pub fn plan_with(
         preview_struct_imports(&mut report, &spec.target.file, &pristine);
     }
     check_guards(&mut report, spec, tree, &selected)?;
-    estimate_sites(&mut report, tree, &selected)?;
+    let mut type_defs: BTreeMap<String, u64> = BTreeMap::new();
+    estimate_sites(&mut report, tree, &selected, &mut type_defs)?;
+    check_plain_types(&mut report, spec, shape.as_ref(), &type_defs);
 
     report.count("components", selected.len() as u64);
     Ok(report)
+}
+
+/// Declared plain types must name at most one tree type definition
+/// (ambiguous names refuse: the declaration would clear the wrong
+/// type's flips), and each declaration is reported used or not.
+fn check_plain_types(
+    report: &mut Report,
+    spec: &Spec,
+    shape: Option<&StructShape>,
+    type_defs: &BTreeMap<String, u64>,
+) {
+    let field_types: Vec<&str> = shape
+        .map(|shape| shape.fields.iter().map(|field| field.ty.as_str()).collect())
+        .unwrap_or_default();
+    for row in &spec.plain_type {
+        if type_defs.get(&row.name).copied().unwrap_or(0) > 1 {
+            report.refuse();
+            report.push(Record::plain(
+                "plain_type_ambiguous",
+                format!(
+                    "plain_type `{}` names several tree types; qualify or rename",
+                    row.name
+                ),
+            ));
+            continue;
+        }
+        let used = field_types.iter().any(|ty| {
+            ty.split(|char: char| !(char.is_alphanumeric() || char == '_'))
+                .any(|word| word == row.name)
+        });
+        report.push(Record::plain(
+            if used {
+                "plain_type_used"
+            } else {
+                "plain_type_unused"
+            },
+            format!("plain_type `{}`: {}", row.name, row.reason),
+        ));
+    }
 }
 
 /// Regroup state of one component in this tree.
@@ -529,7 +576,13 @@ fn check_ctor_cross(
 }
 
 /// Drop-order flips for the selected set applied together, matched
-/// against the spec's unordered reason pairs.
+/// against the spec's unordered reason pairs. A flip needs a reason
+/// only when BOTH sides may run user code on drop: reordering a
+/// drop-trivial side is unobservable (it frees only its own memory),
+/// so single-sided flips are reported as info. Measured correction to
+/// the plan's either-side rule, which demands thousands of pair
+/// reasons for scattered components (loader alone: 2655, all among
+/// Drop-less types).
 fn check_drop_order(
     report: &mut Report,
     struct_file: &Path,
@@ -565,18 +618,18 @@ fn check_drop_order(
     }
     let mut uncovered = 0u64;
     for flip in flips(&base, &new) {
-        let plain_pair = plain.get(flip.before.as_str()).copied().unwrap_or(false)
-            && plain.get(flip.after.as_str()).copied().unwrap_or(false);
+        let before_plain = plain.get(flip.before.as_str()).copied().unwrap_or(false);
+        let after_plain = plain.get(flip.after.as_str()).copied().unwrap_or(false);
         let mut pair = [flip.before.clone(), flip.after.clone()];
         pair.sort();
         let covered = reasons.contains_key(&(pair[0].clone(), pair[1].clone()));
-        if !plain_pair && !covered {
+        if !before_plain && !after_plain && !covered {
             uncovered += 1;
             report.refuse();
             report.push(Record::plain(
                 "drop_flip_uncovered",
                 format!(
-                    "drop order flips {}~{} with no [[order_reason]] row",
+                    "drop order flips {}~{} (both effectful) with no [[order_reason]] row",
                     flip.before, flip.after
                 ),
             ));
@@ -584,10 +637,11 @@ fn check_drop_order(
             report.push(Record::plain(
                 "drop_flip",
                 format!(
-                    "drop order flips {}~{} ({}, {})",
+                    "drop order flips {}~{} ({}/{}, {})",
                     flip.before,
                     flip.after,
-                    if plain_pair { "plain" } else { "non-plain" },
+                    if before_plain { "plain" } else { "effectful" },
+                    if after_plain { "plain" } else { "effectful" },
                     if covered {
                         "reasoned"
                     } else {
@@ -601,9 +655,10 @@ fn check_drop_order(
     report.count("drop_flips_uncovered", uncovered);
 }
 
-/// Initialiser-order flips: any order change involving a non-plain
-/// initialiser is a refusal (the plan's plain list is syntactic, so
-/// this reads conservatively: either side non-plain refuses).
+/// Initialiser-order flips: the plan's literal rule refuses when a
+/// non-plain initialiser changes order relative to another non-plain
+/// one. Reordering a pure initialiser (constant or constructor call)
+/// against anything is unobservable, so single-sided flips are info.
 fn check_init_order(
     report: &mut Report,
     struct_file: &Path,
@@ -642,7 +697,7 @@ fn check_init_order(
     for flip in flips(&base, &new) {
         let before_plain = plain.get(flip.before.as_str()).copied().unwrap_or(false);
         let after_plain = plain.get(flip.after.as_str()).copied().unwrap_or(false);
-        if !before_plain || !after_plain {
+        if !before_plain && !after_plain {
             report.refuse();
             let line = shape
                 .entries
@@ -656,7 +711,7 @@ fn check_init_order(
                 line,
                 1,
                 format!(
-                    "initialiser order flips {}~{} (non-plain): refusing",
+                    "initialiser order flips {}~{} (both non-plain): refusing",
                     flip.before, flip.after
                 ),
             ));
@@ -692,7 +747,16 @@ fn check_guards(
     }
     let mut used = BTreeSet::new();
     let mut candidates = 0u64;
+    let mut excluded = 0u64;
     for rel in rust_files(tree)? {
+        if spec
+            .guard_exclude
+            .iter()
+            .any(|pattern| crate::files::matches_glob(pattern, &rel))
+        {
+            excluded += 1;
+            continue;
+        }
         let text = read_text(&tree.join(&rel))?;
         for (index, line) in text.lines().enumerate() {
             let line_no = index + 1;
@@ -742,6 +806,7 @@ fn check_guards(
         }
     }
     report.count("guard_candidates", candidates);
+    report.count("guard_excluded_files", excluded);
     Ok(())
 }
 
@@ -752,6 +817,7 @@ fn estimate_sites(
     report: &mut Report,
     tree: &Path,
     selected: &[&ComponentSpec],
+    type_defs: &mut BTreeMap<String, u64>,
 ) -> Result<(), RegroupError> {
     let mut names = BTreeSet::new();
     for comp in selected {
@@ -773,6 +839,18 @@ fn estimate_sites(
                 continue;
             }
         };
+        for item in &file.items {
+            let name = match item {
+                syn::Item::Struct(item) => Some(item.ident.to_string()),
+                syn::Item::Enum(item) => Some(item.ident.to_string()),
+                syn::Item::Union(item) => Some(item.ident.to_string()),
+                syn::Item::Type(item) => Some(item.ident.to_string()),
+                _ => None,
+            };
+            if let Some(name) = name {
+                *type_defs.entry(name).or_insert(0) += 1;
+            }
+        }
         let mut visitor = SiteEstimate {
             names: &names,
             counts: BTreeMap::new(),

@@ -116,6 +116,27 @@ fn cross_field_rules() {
 }
 
 #[test]
+fn plain_type_and_exclude() {
+    let text = GOOD_SPEC.to_string()
+        + "\n[[plain_type]]\nname = \"TraceCandidate\"\nreason = \"plain data\"\n"
+        + "\n[[plain_type]]\nname = \"SeedId\"\nreason = \"u64 newtype\"\n";
+    // NOTE: guard_exclude must precede all table headers in TOML.
+    let text = text.replacen(
+        "schema_version = 1\n",
+        "schema_version = 1\n\nguard_exclude = [\"crates/devtools/**\"]\n",
+        1,
+    );
+    let path = write_temp("plain.toml", &text);
+    let spec = p11scope_regroup::spec::load(&path).expect("plain spec");
+    assert_eq!(spec.plain_type.len(), 2);
+    assert_eq!(spec.guard_exclude.len(), 1);
+    // Duplicate plain_type name.
+    let dup = text + "\n[[plain_type]]\nname = \"SeedId\"\nreason = \"twice\"\n";
+    let path = write_temp("plaindup.toml", &dup);
+    assert!(p11scope_regroup::spec::load(&path).is_err());
+}
+
+#[test]
 fn configs_schema() {
     let good = "schema_version = 1\n\n[[config]]\nname = \"default\"\nargs = []\n\n[[config]]\nname = \"alt\"\nargs = [\"--features\", \"x\"]\n";
     let path = write_temp("configs-good.toml", good);

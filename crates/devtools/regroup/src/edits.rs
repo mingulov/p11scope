@@ -493,17 +493,14 @@ pub fn guard_candidates(line: &str, names: &BTreeSet<&str>) -> Option<Vec<(usize
             while end < literal.len() && is_ident_char(literal[end]) {
                 end += 1;
             }
-            if end > i + 1 {
-                if let Ok(word) = std::str::from_utf8(&literal[i + 1..end]) {
-                    if names.iter().any(|candidate| *candidate == word) {
-                        out.push((start, stop));
-                        break;
-                    }
-                }
-                i = end;
-            } else {
-                i += 1;
+            if end > i + 1
+                && let Ok(word) = std::str::from_utf8(&literal[i + 1..end])
+                && names.iter().any(|candidate| *candidate == word)
+            {
+                out.push((start, stop));
+                break;
             }
+            i = if end > i + 1 { end } else { i + 1 };
         }
     }
     Some(out)

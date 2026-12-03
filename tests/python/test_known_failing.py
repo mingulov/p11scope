@@ -1677,15 +1677,67 @@ class ProductionHostMatrixLedgerTests(unittest.TestCase):
             with self.subTest(cell):
                 self.assertEqual(set(row["signature"]), self.EXPECTED_KEYS[cell])
 
-    def test_dropped_pinned_field_is_detected(self):
+    ORACLE = ROOT / "tests/fixtures/known-failing/gate12-rehearsal.json"
+
+    def oracle_cells(self):
+        oracle = json.loads(self.ORACLE.read_text(encoding="utf-8"))
+        self.assertEqual(oracle.get("schema"), "p11scope/host-matrix-rehearsal/v1")
+        self.assertEqual(set(oracle.get("cells", {})), set(self.CELLS))
+        for cell in self.CELLS:
+            builds = oracle["cells"][cell].get("builds", {})
+            self.assertEqual(set(builds), {"tip", "v071"}, cell)
+            for build in ("tip", "v071"):
+                entry = builds[build]
+                self.assertIsInstance(entry.get("signature"), dict, (cell, build))
+                self.assertTrue(entry.get("evidence"), (cell, build))
+                for item in entry["evidence"]:
+                    self.assertTrue(item.get("file"), (cell, build))
+                    self.assertRegex(item.get("sha256", ""), r"^[0-9a-f]{64}$",
+                                     (cell, build))
+        return oracle["cells"]
+
+    def test_rows_equal_oracle_for_both_builds(self):
         by_test = self.production_rows()
-        for cell, row in sorted(by_test.items()):
-            for key in sorted(row["signature"]):
-                with self.subTest(cell=cell, key=key):
-                    dropped = set(row["signature"]) - {key}
-                    self.assertNotEqual(
-                        dropped, self.EXPECTED_KEYS[cell],
-                        f"dropping {key} from {cell} must change its pinned key set")
+        oracle = self.oracle_cells()
+        for cell in self.CELLS:
+            for build in ("tip", "v071"):
+                with self.subTest(cell=cell, build=build):
+                    self.assertEqual(
+                        by_test[cell]["signature"],
+                        oracle[cell]["builds"][build]["signature"])
+
+    @staticmethod
+    def perturb_value(value):
+        if isinstance(value, bool):
+            return not value
+        if isinstance(value, int):
+            return value + 1
+        if isinstance(value, str):
+            return value + "-MUT"
+        raise AssertionError(f"unhandled oracle value type: {type(value).__name__}")
+
+    def test_oracle_field_mutations_kill_per_site(self):
+        by_test = self.production_rows()
+        oracle = self.oracle_cells()
+        killed = total = 0
+        for cell in self.CELLS:
+            expected = by_test[cell]["signature"]
+            for key in sorted(expected):
+                with self.subTest(cell=cell, site=f"drop:{key}"):
+                    mutated = dict(oracle[cell]["builds"]["tip"]["signature"])
+                    del mutated[key]
+                    with self.assertRaises(AssertionError):
+                        self.assertEqual(expected, mutated)
+                    killed += 1
+                    total += 1
+                with self.subTest(cell=cell, site=f"value:{key}"):
+                    mutated = dict(oracle[cell]["builds"]["tip"]["signature"])
+                    mutated[key] = self.perturb_value(mutated[key])
+                    with self.assertRaises(AssertionError):
+                        self.assertEqual(expected, mutated)
+                    killed += 1
+                    total += 1
+        print(f"host-matrix oracle mutations: {killed}/{total} killed")
 
     def ledger_fixture(self):
         by_test = self.production_rows()

@@ -5103,6 +5103,37 @@ class UpgradeGate6ProfileCompareTests(unittest.TestCase):
                         old, new)
                     self.assertTrue(ok, detail)
 
+    def test_loss_class_schemas_match_shipped_fragment(self):
+        # The strict entry schema is pinned mechanically against the
+        # shipped observed-profile-v3 gap_classes fragment in both
+        # directions: same loss-class keys, same required keys, no
+        # additional properties, same status enums, unique string
+        # causes arrays. Any table edit (or product schema drift)
+        # fails loudly here.
+        schema = json.loads(
+            (ROOT / "docs/schema/observed-profile-v3.schema.json"
+             ).read_text())
+        fragment = (schema["properties"]["evidence"]["properties"]
+                    ["gap_classes"])
+        table = self.gate6.LOSS_CLASS_SCHEMAS
+        object_keys = {key for key, entry
+                       in fragment["properties"].items()
+                       if entry.get("type") == "object"}
+        self.assertEqual(set(table), object_keys)
+        for name, statuses in table.items():
+            with self.subTest(cls=name):
+                entry = fragment["properties"][name]
+                self.assertEqual(set(entry.get("required", [])),
+                                 set(self.gate6.LOSS_CLASS_KEYS))
+                self.assertIs(entry.get("additionalProperties"), False)
+                self.assertEqual(
+                    set(entry["properties"]["status"]["enum"]),
+                    set(statuses))
+                causes = entry["properties"]["causes"]
+                self.assertEqual(causes.get("type"), "array")
+                self.assertEqual(causes.get("items"), {"type": "string"})
+                self.assertIs(causes.get("uniqueItems"), True)
+
     def test_extra_gap_classes_keys_are_ignored(self):
         # Non-schema gap_classes keys (scalar leaves and anything
         # else) stay out of the cause comparison, even asymmetric

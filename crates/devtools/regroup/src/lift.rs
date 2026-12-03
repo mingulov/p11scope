@@ -188,7 +188,20 @@ fn lift_forward(
                     // Map the round's remaining errors to lifted
                     // methods (no re-run: the fixpoint already
                     // consumed this configuration's diagnostics).
-                    let ranges = lifted_ranges(&session, spec, &keep_list)?;
+                    // Internal errors here still restore the tree.
+                    let ranges = match lifted_ranges(&session, spec, &keep_list) {
+                        Ok(ranges) => ranges,
+                        Err(error) => {
+                            merge_round(&mut report, round);
+                            return session.refuse(
+                                report,
+                                Record::plain(
+                                    "lift_internal",
+                                    format!("cannot map errors to methods: {error}"),
+                                ),
+                            );
+                        }
+                    };
                     for other in round
                         .records
                         .iter()

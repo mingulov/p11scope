@@ -1352,9 +1352,11 @@ jobs:
           problems = sorted("missing cell " + name for name in need - set(cells))
           # trace-pid and mt-trace stay nonqualifying smoke; the gap cells below are
           # declared expected-failures with named product reasons.
-          # run-short, run-cover, metrics-cgroup and inventory-cgroup are
-          # qualified now that their observation gaps closed. The harness
-          # emits expected only on the known signatures, qualified on pass.
+          # run-short, run-cover and inventory-cgroup are qualified now
+          # that their observation gaps closed; metrics-cgroup stays
+          # required with its documented PARTIAL fork gap (KI-38),
+          # which the oracle pins exactly. The harness emits expected
+          # only on the known signatures, qualified on pass.
           smoke_cells = {"trace-pid", "mt-trace"}
           # The wide default build carries counter objects, so the 9
           # counter/select-endpoint cells run positive (a SMALL-build

@@ -1,0 +1,542 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Running `cargo check` and classifying its JSON diagnostics.
+//!
+//! Sites come only from compiler diagnostics, never from field names.
+//! A diagnostic selects a rewrite only when its type text unwraps to the
+//! target struct (references and `Box` are transparent; module-qualified
+//! paths such as `engine::Engine` are accepted because that is what rustc
+//! prints) and its member name is in the moved set. Everything else is a
+//! refusal or an unclassified error, never a silent skip.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::Deserialize;
+
+use crate::RegroupError;
+use crate::configs::Config;
+
+/// Environment variable overriding the cargo command line prefix
+/// (whitespace-separated; default `cargo`). The acceptance run sets it
+/// to the `p11-lock` routing so every build holds a build slot.
+pub const CARGO_ENV: &str = "REGROUP_CARGO";
+
+/// Read the cargo command prefix.
+pub fn cargo_prefix() -> Vec<String> {
+    match std::env::var(CARGO_ENV) {
+        Ok(value) if !value.trim().is_empty() => {
+            value.split_whitespace().map(str::to_string).collect()
+        }
+        _ => vec!["cargo".to_string()],
+    }
+}
+
+/// One compiler diagnostic of interest.
+#[derive(Debug, Clone)]
+pub struct Diagnostic {
+    /// Error code (`E0609`, ...), if any.
+    pub code: Option<String>,
+    /// `error`, `warning`, ...
+    pub level: String,
+    /// The message text.
+    pub message: String,
+    /// Primary spans only.
+    pub spans: Vec<DiagSpan>,
+}
+
+/// One primary span.
+#[derive(Debug, Clone)]
+pub struct DiagSpan {
+    /// File name as reported by rustc.
+    pub file: String,
+    /// Byte offset of the span start.
+    pub byte_start: usize,
+    /// Byte offset of the span end.
+    pub byte_end: usize,
+    /// 1-based start line.
+    pub line_start: usize,
+    /// 1-based start column (Unicode scalar values).
+    pub column_start: usize,
+    /// True when the span went through a macro expansion.
+    pub expanded: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct MessageFormat {
+    reason: Option<String>,
+    message: Option<CompilerMessage>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CompilerMessage {
+    code: Option<Code>,
+    level: Option<String>,
+    message: Option<String>,
+    spans: Option<Vec<SpanJson>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Code {
+    code: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SpanJson {
+    file_name: Option<String>,
+    byte_start: Option<usize>,
+    byte_end: Option<usize>,
+    line_start: Option<usize>,
+    column_start: Option<usize>,
+    is_primary: Option<bool>,
+    expansion: Option<serde_json::Value>,
+}
+
+/// Run `<prefix> check --locked --all-targets --message-format=json`
+/// plus the config args with `tree` as the working directory. Returns
+/// every `compiler-message` diagnostic. A failing check is not an
+/// error here: diagnostics are the product.
+pub fn run_check(
+    tree: &Path,
+    config: &Config,
+    prefix: &[String],
+) -> Result<Vec<Diagnostic>, RegroupError> {
+    let (program, rest) = prefix.split_first().expect("cargo prefix is never empty");
+    let mut command = Command::new(program);
+    command
+        .args(rest)
+        .arg("check")
+        .arg("--locked")
+        .arg("--all-targets")
+        .arg("--message-format=json")
+        .args(&config.args)
+        .current_dir(tree);
+    let output = command.output().map_err(|error| RegroupError::Cargo {
+        config: config.name.clone(),
+        message: format!("cannot run {}: {error}", prefix.join(" ")),
+    })?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut out = Vec::new();
+    for (index, line) in stdout.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let parsed: MessageFormat =
+            serde_json::from_str(line).map_err(|error| RegroupError::Cargo {
+                config: config.name.clone(),
+                message: format!("line {} is not JSON: {error}", index + 1),
+            })?;
+        if parsed.reason.as_deref() != Some("compiler-message") {
+            continue;
+        }
+        let Some(message) = parsed.message else {
+            continue;
+        };
+        let mut spans = Vec::new();
+        for span in message.spans.unwrap_or_default() {
+            if span.is_primary != Some(true) {
+                continue;
+            }
+            let (
+                Some(file),
+                Some(byte_start),
+                Some(byte_end),
+                Some(line_start),
+                Some(column_start),
+            ) = (
+                span.file_name,
+                span.byte_start,
+                span.byte_end,
+                span.line_start,
+                span.column_start,
+            )
+            else {
+                continue;
+            };
+            spans.push(DiagSpan {
+                file,
+                byte_start,
+                byte_end,
+                line_start,
+                column_start,
+                expanded: span.expansion.is_some(),
+            });
+        }
+        out.push(Diagnostic {
+            code: message.code.and_then(|code| code.code),
+            level: message.level.unwrap_or_default(),
+            message: message.message.unwrap_or_default(),
+            spans,
+        });
+    }
+    Ok(out)
+}
+
+/// How a diagnostic classifies for the rewrite loop.
+#[derive(Debug, Clone)]
+pub enum Classified {
+    /// An E0609 site: insert `.component` at the span.
+    Field {
+        /// Moved field name.
+        field: String,
+        /// Owning component field name.
+        comp: String,
+        /// The single primary span.
+        span: DiagSpan,
+    },
+    /// An E0599 site (lift only): insert `.component` at the span.
+    Method {
+        /// Lifted method name.
+        method: String,
+        /// Owning component field name.
+        comp: String,
+        /// The single primary span.
+        span: DiagSpan,
+    },
+    /// A struct-literal or pattern site naming a moved member: the tool
+    /// cannot restructure literals or patterns, so this is a refusal.
+    LiteralOrPattern {
+        /// Refusal kind: `literal_site` or `pattern_site`.
+        kind: &'static str,
+        /// Member name.
+        name: String,
+        /// The single primary span, when usable.
+        span: Option<DiagSpan>,
+    },
+    /// An error that is not a rewrite: named in the fixpoint refusal.
+    OtherError {
+        /// The diagnostic, verbatim.
+        diagnostic: Diagnostic,
+    },
+    /// Warnings and notes: ignored by the loop.
+    NonError {
+        /// The diagnostic, verbatim.
+        diagnostic: Diagnostic,
+    },
+}
+
+/// Classify one diagnostic. `fields` maps moved field -> component,
+/// `methods` maps lifted method -> component (empty outside `lift`).
+pub fn classify(
+    diagnostic: &Diagnostic,
+    struct_name: &str,
+    fields: &BTreeMap<&str, &str>,
+    methods: &BTreeMap<&str, &str>,
+) -> Classified {
+    if diagnostic.level != "error" {
+        return Classified::NonError {
+            diagnostic: diagnostic.clone(),
+        };
+    }
+    match diagnostic.code.as_deref() {
+        Some("E0609") => classify_e0609(diagnostic, struct_name, fields),
+        Some("E0599") => classify_e0599(diagnostic, struct_name, methods),
+        Some("E0560") => classify_member(diagnostic, struct_name, fields, methods, "literal_site"),
+        Some("E0026") => classify_member(diagnostic, struct_name, fields, methods, "pattern_site"),
+        _ => Classified::OtherError {
+            diagnostic: diagnostic.clone(),
+        },
+    }
+}
+
+/// True when `text` names exactly `struct_name` behind references or a
+/// `Box`: `&Engine`, `&mut engine::Engine`, `Box<Engine>`, `*mut Engine`.
+/// Anything else (generics, tuples, trait objects, closures) fails closed.
+pub fn is_struct_type(text: &str, struct_name: &str) -> bool {
+    let mut rest = text.trim();
+    loop {
+        if let Some(inner) = rest.strip_prefix("&mut ") {
+            rest = inner.trim_start();
+        } else if let Some(inner) = rest.strip_prefix('&') {
+            rest = inner.trim_start();
+        } else if let Some(inner) = rest.strip_prefix("*mut ") {
+            rest = inner.trim_start();
+        } else if let Some(inner) = rest.strip_prefix("*const ") {
+            rest = inner.trim_start();
+        } else if rest.starts_with("Box<") && rest.ends_with('>') {
+            rest = rest[4..rest.len() - 1].trim();
+        } else {
+            break;
+        }
+    }
+    if rest.is_empty()
+        || rest.bytes().any(|byte| {
+            matches!(
+                byte,
+                b'<' | b'>'
+                    | b'('
+                    | b')'
+                    | b'['
+                    | b']'
+                    | b'{'
+                    | b'}'
+                    | b','
+                    | b';'
+                    | b'!'
+                    | b'?'
+                    | b' '
+                    | b'"'
+            )
+        })
+    {
+        return false;
+    }
+    match rest.rsplit_once("::") {
+        Some((_, last)) => last == struct_name,
+        None => rest == struct_name,
+    }
+}
+
+/// Parse `` no field `f` on type `T` ``.
+fn parse_no_field_on(message: &str) -> Option<(&str, &str)> {
+    let rest = message.strip_prefix("no field `")?;
+    let (field, rest) = rest.split_once('`')?;
+    let rest = rest.strip_prefix(" on type `")?;
+    let (ty, rest) = rest.split_once('`')?;
+    if rest.is_empty() {
+        Some((field, ty))
+    } else {
+        None
+    }
+}
+
+/// Parse `` no method named `m` found for ... `T` ... ``.
+fn parse_no_method(message: &str) -> Option<(&str, &str)> {
+    let rest = message.strip_prefix("no method named `")?;
+    let (method, rest) = rest.split_once('`')?;
+    let rest = rest.strip_prefix(" found for ")?;
+    let rest = rest
+        .strip_prefix("struct `")
+        .or_else(|| rest.strip_prefix("enum `"))
+        .or_else(|| rest.strip_prefix("union `"))
+        .or_else(|| rest.strip_prefix("type `"))
+        .or_else(|| rest.strip_prefix('`'))?;
+    let (ty, _) = rest.split_once('`')?;
+    Some((method, ty))
+}
+
+/// Parse `` struct `S` has no field named `f` `` (E0560/E0026 shape).
+fn parse_has_no_field(message: &str) -> Option<(&str, &str)> {
+    for prefix in ["struct `", "variant `"] {
+        if let Some(rest) = message.strip_prefix(prefix) {
+            let (ty, rest) = rest.split_once('`')?;
+            let rest = rest.strip_prefix(" has no field named `")?;
+            let (field, rest) = rest.split_once('`')?;
+            if rest.is_empty() {
+                return Some((ty, field));
+            }
+        }
+    }
+    None
+}
+
+/// The single usable primary span, if there is exactly one and it went
+/// through no macro expansion.
+fn single_plain_span(diagnostic: &Diagnostic) -> Option<DiagSpan> {
+    if diagnostic.spans.len() != 1 {
+        return None;
+    }
+    let span = diagnostic.spans[0].clone();
+    if span.expanded { None } else { Some(span) }
+}
+
+fn classify_e0609(
+    diagnostic: &Diagnostic,
+    struct_name: &str,
+    fields: &BTreeMap<&str, &str>,
+) -> Classified {
+    let other = || Classified::OtherError {
+        diagnostic: diagnostic.clone(),
+    };
+    let Some((field, ty)) = parse_no_field_on(&diagnostic.message) else {
+        return other();
+    };
+    if !is_struct_type(ty, struct_name) {
+        return other();
+    }
+    let Some(comp) = fields.get(field) else {
+        return other();
+    };
+    let Some(span) = single_plain_span(diagnostic) else {
+        return other();
+    };
+    Classified::Field {
+        field: field.to_string(),
+        comp: comp.to_string(),
+        span,
+    }
+}
+
+fn classify_e0599(
+    diagnostic: &Diagnostic,
+    struct_name: &str,
+    methods: &BTreeMap<&str, &str>,
+) -> Classified {
+    let other = || Classified::OtherError {
+        diagnostic: diagnostic.clone(),
+    };
+    let Some((method, ty)) = parse_no_method(&diagnostic.message) else {
+        return other();
+    };
+    if !is_struct_type(ty, struct_name) {
+        return other();
+    }
+    let Some(comp) = methods.get(method) else {
+        return other();
+    };
+    let Some(span) = single_plain_span(diagnostic) else {
+        return other();
+    };
+    Classified::Method {
+        method: method.to_string(),
+        comp: comp.to_string(),
+        span,
+    }
+}
+
+fn classify_member(
+    diagnostic: &Diagnostic,
+    struct_name: &str,
+    fields: &BTreeMap<&str, &str>,
+    methods: &BTreeMap<&str, &str>,
+    kind: &'static str,
+) -> Classified {
+    let other = || Classified::OtherError {
+        diagnostic: diagnostic.clone(),
+    };
+    let Some((ty, name)) = parse_has_no_field(&diagnostic.message) else {
+        return other();
+    };
+    if !is_struct_type(ty, struct_name) {
+        return other();
+    }
+    if !fields.contains_key(name) && !methods.contains_key(name) {
+        return other();
+    }
+    Classified::LiteralOrPattern {
+        kind,
+        name: name.to_string(),
+        span: single_plain_span(diagnostic),
+    }
+}
+
+/// Resolve a rustc-reported file name against `tree`: relative paths join
+/// directly; absolute paths must sit under `tree`. Anything else fails.
+pub fn resolve_span_file(tree: &Path, reported: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(reported);
+    if path.is_absolute() {
+        let stripped = path.strip_prefix(tree).ok()?;
+        return Some(stripped.to_path_buf());
+    }
+    if reported.starts_with("..") {
+        return None;
+    }
+    Some(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn diag(code: &str, message: &str) -> Diagnostic {
+        Diagnostic {
+            code: Some(code.to_string()),
+            level: "error".to_string(),
+            message: message.to_string(),
+            spans: vec![DiagSpan {
+                file: "src/discovery/engine.rs".to_string(),
+                byte_start: 10,
+                byte_end: 21,
+                line_start: 1,
+                column_start: 11,
+                expanded: false,
+            }],
+        }
+    }
+
+    #[test]
+    fn struct_types() {
+        for yes in [
+            "Engine",
+            "&Engine",
+            "&mut Engine",
+            "engine::Engine",
+            "&mut engine::Engine",
+            "crate::discovery::engine::Engine",
+            "Box<Engine>",
+            "Box<&mut engine::Engine>",
+            "*mut Engine",
+        ] {
+            assert!(is_struct_type(yes, "Engine"), "{yes}");
+        }
+        for no in [
+            "Engines",
+            "MyEngine",
+            "Engine2",
+            "Option<Engine>",
+            "&Option<Engine>",
+            "Vec<Engine>",
+            "dyn Engine",
+            "(Engine, Engine)",
+            "Engine<String>",
+            "",
+        ] {
+            assert!(!is_struct_type(no, "Engine"), "{no:?}");
+        }
+    }
+
+    #[test]
+    fn e0609_shapes() {
+        let fields: BTreeMap<&str, &str> = [("trace_seeds", "trace")].into_iter().collect();
+        let empty: BTreeMap<&str, &str> = BTreeMap::new();
+        let hit = diag(
+            "E0609",
+            "no field `trace_seeds` on type `&mut engine::Engine`",
+        );
+        assert!(matches!(
+            classify(&hit, "Engine", &fields, &empty),
+            Classified::Field { .. }
+        ));
+        // Another type's field is not a rewrite.
+        let other = diag("E0609", "no field `trace_seeds` on type `&Candidate`");
+        assert!(matches!(
+            classify(&other, "Engine", &fields, &empty),
+            Classified::OtherError { .. }
+        ));
+        // An unmoved field on Engine is not a rewrite.
+        let unmoved = diag("E0609", "no field `views` on type `Engine`");
+        assert!(matches!(
+            classify(&unmoved, "Engine", &fields, &empty),
+            Classified::OtherError { .. }
+        ));
+    }
+
+    #[test]
+    fn e0599_and_literals() {
+        let fields: BTreeMap<&str, &str> = [("trace_seeds", "trace")].into_iter().collect();
+        let methods: BTreeMap<&str, &str> = [("service", "trace")].into_iter().collect();
+        let hit = diag(
+            "E0599",
+            "no method named `service` found for struct `engine::Engine` in the current scope",
+        );
+        assert!(matches!(
+            classify(&hit, "Engine", &fields, &methods),
+            Classified::Method { .. }
+        ));
+        let lit = diag("E0560", "struct `Engine` has no field named `trace_seeds`");
+        assert!(matches!(
+            classify(&lit, "Engine", &fields, &methods),
+            Classified::LiteralOrPattern {
+                kind: "literal_site",
+                ..
+            }
+        ));
+        // E0599 is inert without a lifted set.
+        assert!(matches!(
+            classify(&hit, "Engine", &fields, &BTreeMap::new()),
+            Classified::OtherError { .. }
+        ));
+    }
+}

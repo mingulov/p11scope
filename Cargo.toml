@@ -61,7 +61,7 @@ toml = { version = "1", default-features = false, features = ["parse", "std"] }
 sha2 = "=0.11.0"
 
 [workspace]
-members = ["crates/discover", "crates/manifest", "crates/ebpf-common", "crates/bpf-multi"]
+members = ["crates/discover", "crates/manifest", "crates/ebpf-common", "crates/bpf-multi", "crates/shared/scopekit-hostenv"]
 exclude = ["third-party/src/aya-0.14.0-p2", "third-party/src/aya-obj-0.3.0-p2"]
 
 [patch.crates-io]

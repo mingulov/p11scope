@@ -75,12 +75,17 @@ pub fn read_sets_via_capget() -> io::Result<CapSets> {
     if unsafe { libc::syscall(libc::SYS_capget, &mut header, data.as_mut_ptr()) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    let join = |low: u32, high: u32| (low as u64) | ((high as u64) << 32);
     Ok(CapSets {
-        effective: join(data[0].effective, data[1].effective),
-        permitted: join(data[0].permitted, data[1].permitted),
-        inheritable: join(data[0].inheritable, data[1].inheritable),
+        effective: join_cap_words(data[0].effective, data[1].effective),
+        permitted: join_cap_words(data[0].permitted, data[1].permitted),
+        inheritable: join_cap_words(data[0].inheritable, data[1].inheritable),
     })
+}
+
+/// Join one set's low/high `capget` words: word 0 covers capabilities
+/// 0-31, word 1 covers 32-63.
+fn join_cap_words(low: u32, high: u32) -> u64 {
+    (low as u64) | ((high as u64) << 32)
 }
 
 /// The `CapEff` mask from `/proc/self/status` text: the first `CapEff:`
@@ -108,11 +113,23 @@ struct CapHeader {
 
 /// One `capget`/`capset` data word pair (`linux/capability.h`).
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CapData {
     effective: u32,
     permitted: u32,
     inheritable: u32,
+}
+
+/// Intersect one word's sets with the kept half at `shift` (0 or 32),
+/// keeping effective inside permitted. Only ever removes.
+fn mask_cap_half(word: CapData, keep: u64, shift: u32) -> CapData {
+    let keep_half = (keep >> shift) as u32;
+    let permitted = word.permitted & keep_half;
+    CapData {
+        effective: word.effective & permitted,
+        permitted,
+        inheritable: word.inheritable & keep_half,
+    }
 }
 
 /// Drop every capability outside `keep` from this process (effective,
@@ -138,16 +155,10 @@ pub fn drop_to_keep(keep: u64) -> io::Result<()> {
     }
     // The two words cover capabilities 0-31 and 32-63; intersect each
     // set with the kept half, keeping effective inside permitted.
-    let half = |word: CapData, shift: u32| {
-        let keep_half = (keep >> shift) as u32;
-        let permitted = word.permitted & keep_half;
-        CapData {
-            effective: word.effective & permitted,
-            permitted,
-            inheritable: word.inheritable & keep_half,
-        }
-    };
-    let masked = [half(current[0], 0), half(current[1], 32)];
+    let masked = [
+        mask_cap_half(current[0], keep, 0),
+        mask_cap_half(current[1], keep, 32),
+    ];
     // SAFETY: same header and caller-owned words as the `capget` above.
     if unsafe { libc::syscall(libc::SYS_capset, &mut header, masked.as_ptr()) } != 0 {
         return Err(io::Error::last_os_error());
@@ -222,6 +233,84 @@ mod tests {
             .find_map(|line| line.strip_prefix("CapEff:"))
             .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok());
         assert_eq!(read_effective(), expected);
+    }
+
+    #[test]
+    fn join_places_low_and_high_words() {
+        assert_eq!(join_cap_words(0, 0), 0);
+        assert_eq!(join_cap_words(u32::MAX, 0), u64::from(u32::MAX));
+        assert_eq!(join_cap_words(0, 1), 1u64 << 32);
+        assert_eq!(
+            join_cap_words(0x1122_3344, 0x5566_7788),
+            0x5566_7788_1122_3344
+        );
+        assert_eq!(join_cap_words(u32::MAX, u32::MAX), u64::MAX);
+        // The words are not interchangeable: bit 39 (CAP_BPF) lives in
+        // the high word, bit 21 (CAP_SYS_ADMIN) in the low word.
+        assert_eq!(join_cap_words(1u32 << 21, 0), 1u64 << 21);
+        assert_eq!(join_cap_words(0, 1u32 << (39 - 32)), 1u64 << 39);
+    }
+
+    #[test]
+    fn mask_half_intersects_every_set_with_the_keep() {
+        let word = CapData {
+            effective: 0b1111,
+            permitted: 0b1111,
+            inheritable: 0b1111,
+        };
+        // Keep the low two bits of the low half.
+        assert_eq!(
+            mask_cap_half(word, 0b0011, 0),
+            CapData {
+                effective: 0b0011,
+                permitted: 0b0011,
+                inheritable: 0b0011,
+            }
+        );
+        // The high half reads bits 32-63 of the keep.
+        assert_eq!(
+            mask_cap_half(word, 0b0011 << 32, 32),
+            CapData {
+                effective: 0b0011,
+                permitted: 0b0011,
+                inheritable: 0b0011,
+            }
+        );
+        // The halves do not leak into each other.
+        assert_eq!(
+            mask_cap_half(word, 0b0011, 32),
+            CapData {
+                effective: 0,
+                permitted: 0,
+                inheritable: 0,
+            }
+        );
+        // Effective stays inside permitted even when the current
+        // effective is not.
+        let outside = CapData {
+            effective: 0b1111,
+            permitted: 0b0011,
+            inheritable: 0b1111,
+        };
+        assert_eq!(
+            mask_cap_half(outside, u64::MAX, 0),
+            CapData {
+                effective: 0b0011,
+                permitted: 0b0011,
+                inheritable: 0b1111,
+            }
+        );
+        // Bits outside the current sets are ignored, never added.
+        let empty = CapData {
+            effective: 0,
+            permitted: 0,
+            inheritable: 0,
+        };
+        assert_eq!(
+            mask_cap_half(empty, u64::MAX, 0),
+            empty,
+            "a drop never grants"
+        );
     }
 
     #[test]

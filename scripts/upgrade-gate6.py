@@ -31,13 +31,18 @@ Typed checks (exit 0 only if all pass):
      the shipped v0.7.2 schema declares (path and type, no v0.7.1 type
      conflict), with no removed keys. Reason-map leaves compare by
      vocabulary membership (derived label sets per era), never by
-     occurrence; dynamic reason leaves are not compared. The churn
-     workload emits a typed ground-truth ledger per side (one record
-     per child plus a final record), validated for shape. Per-child
-     usage and gap rows are not compared in the normal gate: exited
-     callers that fold into departed_use are teardown, not loss, and
-     the usage totals tripwire below plus the B1 delta carry the
-     release signal.
+     occurrence; dynamic reason leaves are not compared. Admission
+     parity runs first so shape comparison never
+     masks a shortfall: the churn workload emits a typed ground-truth
+     ledger per side (one record per child plus a final record). Per
+     child, old measured + new measured must not regress, old measured
+     + new unknown is a REGRESSION, and old unknown records a typed
+     baseline-unmeasured note (never a pass reason); the new build
+     must account every child and its attributed entries must reach
+     the old total over both-measured children. Folded-unmeasured
+     counts report per build. Children born before the observer could
+     admit them classify from ledger timing the same way in both
+     builds.
   4. B2: v0.7.1 object-observations schemas v1-v5 (from tag v0.7.1) do not
      list live_joint_feed_absent in their reason enums; this tree's do;
      new cbom accepts a report carrying that reason and renders it through.
@@ -1012,8 +1017,6 @@ def report_usage_totals(document: dict) -> dict:
     }
 
 
-# Preserved for future fold-aware work; the normal gate does not call
-# it in v0.7.2 (per-child usage is not compared there).
 def admission_parity(old: dict, new: dict, old_ledger: dict,
                      new_ledger: dict, post_stop=False) -> tuple:
     """Ledger-grounded admission parity: regressions fail, blindness notes.
@@ -1942,13 +1945,12 @@ def run_gate(args, workdir: Path, result: dict) -> int:
         else "old/new inventory reports carry typed root, observation, budget, row and gap content",
     )
 
-    # 1b. Ledger validation for ground-truth shape; per-child usage
-    # is not compared in the normal gate (fold-neutral: folded exits
-    # are teardown, not loss). The usage tripwire below carries the
-    # loss signal.
-    old_ledger_ok, _, old_ledger_detail = validate_ledger(
+    # 1b. Ledger validation, then admission parity before B1:
+    # comparing key shapes across an admission-divergent pair is noise;
+    # the shortfall gets one signature.
+    old_ledger_ok, old_ledger, old_ledger_detail = validate_ledger(
         ledger_dir_for(old_report), "old")
-    new_ledger_ok, _, new_ledger_detail = validate_ledger(
+    new_ledger_ok, new_ledger, new_ledger_detail = validate_ledger(
         ledger_dir_for(new_report), "new")
     check(
         result,
@@ -1956,6 +1958,12 @@ def run_gate(args, workdir: Path, result: dict) -> int:
         old_ledger_ok and new_ledger_ok,
         f"old: {old_ledger_detail}; new: {new_ledger_detail}",
     )
+    # Both reports render after their captures complete, so the usage
+    # reads are post-stop by construction (no report field marks it).
+    parity_ok, parity_detail, parity_extra = admission_parity(
+        old, new, old_ledger, new_ledger, post_stop=True)
+    result["notes"]["admission"] = parity_extra
+    check(result, "admission_parity", parity_ok, parity_detail)
 
     # 1c. Attribution-aware loss tripwire: both captures ran the same
     # workload (ledgers above), so the new total observed use must

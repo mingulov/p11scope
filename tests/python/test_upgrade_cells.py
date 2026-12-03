@@ -978,9 +978,8 @@ class UpgradeGate6Harness:
     def ten_ledgered_rows(doc, edge_count=48):
         """Grow the fixture's single caller row into ten measured rows.
 
-        Row pids 4242..4251 match the harness default ledger, so rows
-        are ledger-measured by default and every scenario exercises
-        its own check.
+        Row pids 4242..4251 match the harness default ledger, so admission
+        passes by default and every scenario exercises its own check.
         """
         template_caller = copy.deepcopy(doc["callers"][0])
         template_edge = copy.deepcopy(doc["edges"][0])
@@ -5312,6 +5311,7 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
                 "reports_generated",
                 "inventory_reports_typed",
                 "ledgers_typed",
+                "admission_parity",
                 "usage_totals",
                 "cbom_reads_old",
                 "cbom_old_typed",
@@ -5364,10 +5364,16 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
             edge["entries"]["count"] = 49
         old_departed = self.harness.good_old_doc()
         old_departed["modules"][0]["departed_use"] = None
+        # Known-bad control: v0.7.1 accounts all ten ledger children while
+        # the regressed build's report keeps one row; both sides ran the
+        # same workload, so both ledgers carry the same ten pids.
         good_pids = [
             row["pid"] for row in self.harness.good_old_doc()["callers"]
         ]
-        crashed_ledger_base = {"pids": list(good_pids)}
+        thin_admission_new = self.harness.good_new_doc()
+        del thin_admission_new["callers"][1:]
+        del thin_admission_new["edges"][1:]
+        thin_admission_ledger = {"pids": list(good_pids)}
 
         def then_required_again(old, new):
             required = new["allOf"][0]["then"]["properties"]["evidence"]["required"]
@@ -5380,9 +5386,11 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
             return old, new
 
         scenarios = [
+            ("admission_parity", {"new_doc": thin_admission_new,
+                                  "new_ledger_spec": thin_admission_ledger}),
             ("ledgers_typed", {"old_ledger_spec": {"absent": True}}),
             ("ledgers_typed", {"new_ledger_spec": dict(
-                crashed_ledger_base, crashed=(2,))}),
+                thin_admission_ledger, crashed=(2,))}),
             ("inputs_present", {"missing_old_binary": True}),
             ("reports_generated", {"generate_error": "injected generation failure"}),
             ("reports_generated", {"module_present": False}),
@@ -5416,6 +5424,41 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
         for check_name, kwargs in scenarios:
             with self.subTest(check=check_name):
                 self.assert_gate_failure(check_name, **kwargs)
+
+    def test_run_gate_admission_notes_recorded(self):
+        code, result = self.harness.execute()
+        self.assertEqual(code, 0)
+        admission = result["notes"].get("admission")
+        self.assertIsNotNone(admission)
+        self.assertEqual(admission["baseline_unmeasured"], [])
+        self.assertEqual(
+            admission["folded_unmeasured"], {"old": 0, "new": 0})
+        self.assertEqual(len(admission["both_measured"]), 10)
+
+    def test_run_gate_vanished_children_with_held_totals_fail_admission(self):
+        # Round-10 probe B1, kept as the vanished-children regression
+        # control: nine vanished ledger children plus one folded
+        # identity must fail admission_parity even though the usage
+        # totals hold exactly (480/480), so the totals tripwire alone
+        # can never mask vanished children.
+        old_doc = self.harness.good_old_doc()
+        good_pids = [row["pid"] for row in old_doc["callers"]]
+        new_doc = self.harness.good_new_doc()
+        del new_doc["callers"][1:]
+        del new_doc["edges"][1:]
+        new_doc["edges"][0]["entries"]["count"] = 480
+        old_totals = self.gate6.report_usage_totals(old_doc)
+        new_totals = self.gate6.report_usage_totals(new_doc)
+        self.assertEqual(old_totals["total"], 480)
+        self.assertEqual(new_totals["total"], 480)
+        result = self.assert_gate_failure(
+            "admission_parity", old_doc=old_doc, new_doc=new_doc,
+            new_ledger_spec={"pids": list(good_pids)})
+        detail = result["checks"]["admission_parity"]["detail"]
+        self.assertIn("regression #1", detail)
+        self.assertIn("folded", detail)
+        self.assertIn("absent", detail)
+        self.assertIn("usage lost", detail)
 
     def test_candidate_schema_narrowing_flips_verdict(self):
         # Anti-snapshot: the SAME new-era doc passes with the full
@@ -5650,8 +5693,9 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
 
     def test_usage_totals_shortfall_fails_by_name(self):
         # The attribution-aware loss tripwire: new total below old
-        # total fails usage_totals with both totals recorded. No
-        # per-child comparison runs, so the tripwire fires alone.
+        # total fails usage_totals with both totals recorded.
+        # Admission stays blind-pass (old rows unknown) so the
+        # tripwire, not admission, fires.
         old_doc = self.harness.good_old_doc()
         for edge in old_doc["edges"]:
             edge["entries"]["observation"] = (

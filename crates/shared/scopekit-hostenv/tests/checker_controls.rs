@@ -1,0 +1,234 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//!
+//! Negative controls for `scripts/check-callers.py`: the provenance
+//! guards must fail closed. Each test builds a scratch tree under the
+//! system temp dir (unique per process), runs the committed script
+//! against it, and removes the tree. Bounded to seconds; hermetic
+//! (`git -c` identity, no network, no user config).
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn script_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("scripts")
+        .join("check-callers.py")
+}
+
+fn scratch_root(tag: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!(
+        "scopekit-hostenv-controls-{tag}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock runs forward")
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(path.join("src")).expect("scratch src creates");
+    std::fs::create_dir_all(path.join("crates/shared/scopekit-hostenv"))
+        .expect("scratch lane creates");
+    path
+}
+
+fn write_callers(root: &Path, base: &str) {
+    // Minimal inventory: parses, carries no rows. Battery hits in the
+    // scratch sources (if any) would fail as missing rows, which is
+    // fine: these controls assert on the hygiene diagnostics.
+    std::fs::write(
+        root.join("crates/shared/scopekit-hostenv/CALLERS.md"),
+        format!("# scratch inventory\n\nBase: `{base}`.\n"),
+    )
+    .expect("scratch CALLERS.md writes");
+}
+
+fn git(root: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .args(["-c", "user.email=controls@test", "-c", "user.name=controls"])
+        .args(args)
+        .current_dir(root)
+        .status()
+        .expect("git runs in tests");
+    assert!(status.success(), "git {args:?} succeeds");
+}
+
+fn run_checker(root: &Path) -> (bool, String) {
+    let output = Command::new("python3")
+        .arg(script_path())
+        .arg(root)
+        .env("LC_ALL", "C")
+        .output()
+        .expect("python3 runs the inventory script");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (output.status.success(), text)
+}
+
+#[test]
+fn checker_rejects_committed_product_change() {
+    let root = scratch_root("committed");
+    let _cleanup = Cleanup { root: root.clone() };
+    std::fs::write(root.join("src/output.rs"), "fn main() {}\n").expect("base file writes");
+    write_callers(&root, "0000000");
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "base"]);
+    let base = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(&root)
+        .output()
+        .expect("rev-parse runs");
+    assert!(base.status.success());
+    let base = String::from_utf8_lossy(&base.stdout).trim().to_string();
+    write_callers(&root, &base);
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "inventory"]);
+    // A committed product-source edit outside the lane (worktree clean).
+    std::fs::write(
+        root.join("src/output.rs"),
+        "fn main() {}\nfn late() { unsafe { libc::getrlimit(0, std::ptr::null_mut()); } }\n",
+    )
+    .expect("planted edit writes");
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "product change"]);
+    let (ok, text) = run_checker(&root);
+    assert!(
+        !ok && text.contains("committed product sources differ from base"),
+        "committed change must fail the provenance guard, got:\n{text}"
+    );
+}
+
+fn commit_all(root: &Path, msg: &str) {
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", msg]);
+}
+
+fn head_sha(root: &Path) -> String {
+    let out = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(root)
+        .output()
+        .expect("rev-parse runs");
+    assert!(out.status.success());
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Two-commit fixture: `base_files` land in the base commit, then
+/// `head_files` plus an inventory pinned to the base SHA land in HEAD.
+/// The committed-manifest/product guards then judge exactly `head_files`.
+fn two_commit_fixture(root: &Path, base_files: &[(&str, &str)], head_files: &[(&str, &str)]) {
+    for (rel, body) in base_files {
+        let full = root.join(rel);
+        std::fs::create_dir_all(full.parent().expect("parent exists"))
+            .expect("scratch parent creates");
+        std::fs::write(&full, body).expect("base file writes");
+    }
+    git(root, &["init", "-q", "-b", "main"]);
+    commit_all(root, "base");
+    let base = head_sha(root);
+    for (rel, body) in head_files {
+        let full = root.join(rel);
+        std::fs::create_dir_all(full.parent().expect("parent exists"))
+            .expect("scratch parent creates");
+        std::fs::write(&full, body).expect("head file writes");
+    }
+    write_callers(root, &base);
+    commit_all(root, "inventory");
+}
+
+#[test]
+fn checker_rejects_manifest_escape_in_toml() {
+    let root = scratch_root("toml");
+    let _cleanup = Cleanup { root: root.clone() };
+    let base_toml = "[workspace]\nmembers = [\"a\"]\n";
+    // Approved member insert plus one smuggled dependency line.
+    let head_toml =
+        "[workspace]\nmembers = [\"a\", \"crates/shared/scopekit-hostenv\"]\nserde = \"1\"\n";
+    two_commit_fixture(
+        &root,
+        &[("src/x.rs", "fn main() {}\n"), ("Cargo.toml", base_toml)],
+        &[("Cargo.toml", head_toml)],
+    );
+    let (ok, text) = run_checker(&root);
+    assert!(
+        !ok && text.contains("Cargo.toml delta"),
+        "smuggled manifest line must fail the provenance guard, got:\n{text}"
+    );
+}
+
+#[test]
+fn checker_rejects_manifest_escape_in_lock() {
+    let root = scratch_root("lock");
+    let _cleanup = Cleanup { root: root.clone() };
+    let base_lock = "# base lock\n";
+    let head_lock = "# base lock\n[[package]]\nname = \"scopekit-hostenv\"\nversion = \"0.0.0\"\ndependencies = [\n \"libc\",\n \"p11scope\",\n]\n\nforeign = true\n";
+    two_commit_fixture(
+        &root,
+        &[("src/x.rs", "fn main() {}\n"), ("Cargo.lock", base_lock)],
+        &[("Cargo.lock", head_lock)],
+    );
+    let (ok, text) = run_checker(&root);
+    assert!(
+        !ok && text.contains("non-lane lines"),
+        "smuggled lockfile line must fail the provenance guard, got:\n{text}"
+    );
+}
+
+#[test]
+fn checker_sees_past_cfg_test_fn_span() {
+    // A `#[cfg(test)]` helper's span must not swallow the following
+    // top-level item: the struct's battery hit stays production-visible
+    // (an empty inventory then reports it missing, naming the line).
+    let root = scratch_root("span");
+    let _cleanup = Cleanup { root: root.clone() };
+    let src = "pub struct Holder {\n    pub x: usize,\n}\nimpl Holder {\n    #[cfg(test)]\n    pub fn state_for_test(&self) -> usize { self.x }\n}\npub struct FdLease { pub owner: usize }\n";
+    two_commit_fixture(&root, &[("src/sw.rs", src)], &[]);
+    let (ok, text) = run_checker(&root);
+    assert!(
+        !ok && text.contains("MISSING row for src/sw.rs:8 [fd-lease]"),
+        "struct past a cfg(test) fn must stay a production hit, got:\n{text}"
+    );
+}
+
+#[test]
+fn checker_ignores_out_of_scope_test_hit() {
+    // A raw `.pin(` in a test-path file outside the lease-file scope is
+    // not a battery hit: no blanket row may be demanded for it.
+    let root = scratch_root("scope");
+    let _cleanup = Cleanup { root: root.clone() };
+    let src = "fn t() {\n    let _ = child.pin();\n}\n";
+    two_commit_fixture(&root, &[("src/foo_tests.rs", src)], &[]);
+    let (ok, text) = run_checker(&root);
+    assert!(
+        ok && text.contains("OK: inventory closed"),
+        "out-of-scope test hit must need no blanket row, got:\n{text}"
+    );
+}
+
+#[test]
+fn checker_fails_closed_without_git() {
+    let root = scratch_root("nogit");
+    let _cleanup = Cleanup { root: root.clone() };
+    std::fs::write(root.join("src/output.rs"), "fn main() {}\n").expect("file writes");
+    write_callers(&root, "85a4fb307");
+    // Deliberately no `git init`: the reviewer's scratch-copy scenario.
+    let (ok, text) = run_checker(&root);
+    assert!(
+        !ok && text.contains("git status failed"),
+        "missing .git must fail closed, got:\n{text}"
+    );
+}
+
+struct Cleanup {
+    root: PathBuf,
+}
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}

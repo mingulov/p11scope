@@ -179,17 +179,51 @@ EXPECTED_PULL_RETRY_BLOCKS = (
     'discover_pull_attempt=$((discover_pull_attempt + 1)) '
     'if timeout --signal=TERM --kill-after=5s 300s docker pull -q '
     '"$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"; then break fi '
-    'if [ "$discover_pull_attempt" -ge 3 ]; then exit 1 fi sleep 30 done',
+    'if [ "$discover_pull_attempt" -ge 3 ]; then '
+    'echo "discover lane: glibc-run image pull failed after 3 attempts" '
+    '>&2 exit 1 fi sleep 30 done',
     'discover_pull_attempt=0 while [ "$discover_pull_attempt" -lt 3 ]; do '
     'discover_pull_attempt=$((discover_pull_attempt + 1)) '
     'if timeout --signal=TERM --kill-after=5s 300s docker pull -q '
     '"$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE"; then break fi '
-    'if [ "$discover_pull_attempt" -ge 3 ]; then exit 1 fi sleep 30 done',
+    'if [ "$discover_pull_attempt" -ge 3 ]; then '
+    'echo "discover lane: glibc-build image pull failed after 3 attempts" '
+    '>&2 exit 1 fi sleep 30 done',
     'discover_pull_attempt=0 while [ "$discover_pull_attempt" -lt 3 ]; do '
     'discover_pull_attempt=$((discover_pull_attempt + 1)) '
     'if timeout --signal=TERM --kill-after=5s 300s docker pull -q '
     '"$DISCOVER_MUSL_PLATFORM_IMAGE"; then break fi '
-    'if [ "$discover_pull_attempt" -ge 3 ]; then exit 1 fi sleep 30 done',
+    'if [ "$discover_pull_attempt" -ge 3 ]; then '
+    'echo "discover lane: musl image pull failed after 3 attempts" '
+    '>&2 exit 1 fi sleep 30 done',
+)
+# The musl fetch retry block in the same compacted form: the exact
+# pinned apk install (same 28 packages as EXPECTED_APK_PACKAGES, plus
+# the status-capture suffix the loop needs under set -e) wrapped in
+# three attempts with a backoff and a typed exhausted-fetch refusal.
+# The tuple check below still parses the install word list (stopping
+# at the capture operator), so the block and the tuple pin each other:
+# a re-pin must move production, EXPECTED_APK_PACKAGES, the closure,
+# the heredoc and this block together, or the self-test fails.
+EXPECTED_APK_RETRY_BLOCK = (
+    'apk_attempt=0 while [ "$apk_attempt" -lt 3 ]; do '
+    'apk_attempt=$((apk_attempt + 1)) apk_retry=0 '
+    'apk --no-cache --repositories-file /dev/null '
+    '--repository "$ALPINE_MAIN_REPOSITORY" add -q '
+    'binutils=2.44-r3 file=5.46-r2 gcc=14.2.0-r6 '
+    'gmp=6.3.0-r3 isl26=0.26-r1 jansson=2.14.1-r0 '
+    'jq=1.8.2-r0 libatomic=14.2.0-r6 libcap-ng=0.8.5-r0 '
+    'libcrypto3=3.5.9-r0 libgcc=14.2.0-r6 libgomp=14.2.0-r6 '
+    'libmagic=5.46-r2 libncursesw=6.5_p20250503-r0 libstdc++=14.2.0-r6 '
+    'mpc1=1.3.1-r1 mpfr4=4.2.1_p1-r0 musl=1.2.5-r13 '
+    'musl-dev=1.2.5-r13 ncurses-terminfo-base=6.5_p20250503-r0 '
+    'oniguruma=6.9.10-r0 readline=8.2.13-r1 setpriv=2.41.6-r1 '
+    'softhsm=2.6.1-r6 sqlite=3.49.2-r1 sqlite-libs=3.49.2-r1 '
+    'zlib=1.3.2-r1 zstd-libs=1.5.7-r0 || apk_retry=$? '
+    'if [ "$apk_retry" -eq 0 ]; then break; fi '
+    'if [ "$apk_attempt" -ge 3 ]; then '
+    'echo "discover lane: musl apk fetch failed after 3 attempts" '
+    '>&2 exit 1 fi sleep 30 done'
 )
 
 
@@ -271,8 +305,17 @@ def check_container_pins(script, matrix):
         add_index = apk_words.index("add")
     except ValueError as error:
         raise ValueError("Alpine package install lacks add operation") from error
+    # The install word list ends at the first shell operator: the retry
+    # loop's status capture (`|| apk_retry=$?`) trails the install on
+    # the same collapsed line but is not an install argument. Anything
+    # after the operator is retry machinery, never a package.
+    apk_tail = []
+    for word in apk_words[add_index + 1:]:
+        if word in ("||", "&&", ";"):
+            break
+        apk_tail.append(word)
     apk_packages = tuple(
-        word for word in apk_words[add_index + 1:]
+        word for word in apk_tail
         if not word.startswith("-")
     )
     for package in apk_packages:
@@ -311,6 +354,8 @@ def check_container_pins(script, matrix):
     for block in EXPECTED_PULL_RETRY_BLOCKS:
         if compact_production.count(block) != 1:
             raise ValueError("missing or duplicated registry-pull retry block")
+    if compact_production.count(EXPECTED_APK_RETRY_BLOCK) != 1:
+        raise ValueError("missing or duplicated apk-fetch retry block")
 
 
 script_source = script_path.read_text()
@@ -460,7 +505,7 @@ pin_mutations = (
         matrix_source,
     ),
     (
-        "unretried registry pull",
+        "unretried registry pull (glibc-run)",
         mutate_production(
             script_source,
             '    if timeout --signal=TERM --kill-after=5s 300s docker pull -q \\\n        "$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"; then\n        break\n    fi',
@@ -469,7 +514,7 @@ pin_mutations = (
         matrix_source,
     ),
     (
-        "single-attempt pull bound",
+        "single-attempt pull bound (glibc-run)",
         mutate_production(
             script_source,
             'while [ "$discover_pull_attempt" -lt 3 ]; do',
@@ -478,11 +523,83 @@ pin_mutations = (
         matrix_source,
     ),
     (
-        "pull retry without backoff",
+        "pull retry without backoff (glibc-run)",
         mutate_production(
             script_source,
             '    fi\n    sleep 30\ndone',
             '    fi\ndone',
+        ),
+        matrix_source,
+    ),
+    (
+        "pull retry without typed refusal (glibc-run)",
+        mutate_production(
+            script_source,
+            '        echo "discover lane: glibc-run image pull failed after 3 attempts" >&2\n',
+            '',
+        ),
+        matrix_source,
+    ),
+    (
+        "pull retry without backoff (glibc-build)",
+        mutate_production(
+            script_source,
+            '        echo "discover lane: glibc-build image pull failed after 3 attempts" >&2\n        exit 1\n    fi\n    sleep 30\ndone',
+            '        echo "discover lane: glibc-build image pull failed after 3 attempts" >&2\n        exit 1\n    fi\ndone',
+        ),
+        matrix_source,
+    ),
+    (
+        "pull retry without backoff (musl)",
+        mutate_production(
+            script_source,
+            '        echo "discover lane: musl image pull failed after 3 attempts" >&2\n        exit 1\n    fi\n    sleep 30\ndone',
+            '        echo "discover lane: musl image pull failed after 3 attempts" >&2\n        exit 1\n    fi\ndone',
+        ),
+        matrix_source,
+    ),
+    (
+        "single-attempt apk bound",
+        mutate_production(
+            script_source,
+            'while [ "$apk_attempt" -lt 3 ]; do',
+            'while [ "$apk_attempt" -lt 1 ]; do',
+        ),
+        matrix_source,
+    ),
+    (
+        "apk retry without backoff",
+        mutate_production(
+            script_source,
+            '  fi\n  sleep 30\n  done\n  apk info -v',
+            '  fi\n  done\n  apk info -v',
+        ),
+        matrix_source,
+    ),
+    (
+        "apk retry without typed refusal",
+        mutate_production(
+            script_source,
+            '      echo "discover lane: musl apk fetch failed after 3 attempts" >&2\n',
+            '',
+        ),
+        matrix_source,
+    ),
+    (
+        "apk failure capture removed",
+        mutate_production(
+            script_source,
+            '      zstd-libs=1.5.7-r0 \\\n      || apk_retry=$?',
+            '      zstd-libs=1.5.7-r0',
+        ),
+        matrix_source,
+    ),
+    (
+        "package smuggled past the capture operator",
+        mutate_production(
+            script_source,
+            '      zstd-libs=1.5.7-r0 \\\n      || apk_retry=$?',
+            '      zstd-libs=1.5.7-r0 curl=8.12.1-r0 \\\n      || apk_retry=$?',
         ),
         matrix_source,
     ),
@@ -846,6 +963,7 @@ while [ "$discover_pull_attempt" -lt 3 ]; do
         break
     fi
     if [ "$discover_pull_attempt" -ge 3 ]; then
+        echo "discover lane: glibc-run image pull failed after 3 attempts" >&2
         exit 1
     fi
     sleep 30
@@ -858,6 +976,7 @@ while [ "$discover_pull_attempt" -lt 3 ]; do
         break
     fi
     if [ "$discover_pull_attempt" -ge 3 ]; then
+        echo "discover lane: glibc-build image pull failed after 3 attempts" >&2
         exit 1
     fi
     sleep 30
@@ -870,6 +989,7 @@ while [ "$discover_pull_attempt" -lt 3 ]; do
         break
     fi
     if [ "$discover_pull_attempt" -ge 3 ]; then
+        echo "discover lane: musl image pull failed after 3 attempts" >&2
         exit 1
     fi
     sleep 30
@@ -944,7 +1064,14 @@ MUSL_BUILD_ID=$(create_owned --name "$MUSL_BUILD" \
   # No --no-deps: apk v2 has no such option. Exclusivity comes from the
   # exact-versioned closure below plus the single pinned repository, and
   # the host verifies the recorded installed set equals the approved
-  # 42-package closure, so no solver-pulled extra can slip in.
+  # 42-package closure, so no solver-pulled extra can slip in. The fetch
+  # itself gets the same bounded retry as the registry pulls: apk has no
+  # native retry flag, so the loop captures its status (a bare failing
+  # apk would trip set -e before any retry) and refuses loudly at the end.
+  apk_attempt=0
+  while [ "$apk_attempt" -lt 3 ]; do
+  apk_attempt=$((apk_attempt + 1))
+  apk_retry=0
   apk --no-cache --repositories-file /dev/null \
       --repository "$ALPINE_MAIN_REPOSITORY" add -q \
       binutils=2.44-r3 file=5.46-r2 gcc=14.2.0-r6 \
@@ -956,7 +1083,15 @@ MUSL_BUILD_ID=$(create_owned --name "$MUSL_BUILD" \
       musl-dev=1.2.5-r13 ncurses-terminfo-base=6.5_p20250503-r0 oniguruma=6.9.10-r0 \
       readline=8.2.13-r1 setpriv=2.41.6-r1 softhsm=2.6.1-r6 \
       sqlite=3.49.2-r1 sqlite-libs=3.49.2-r1 zlib=1.3.2-r1 \
-      zstd-libs=1.5.7-r0
+      zstd-libs=1.5.7-r0 \
+      || apk_retry=$?
+  if [ "$apk_retry" -eq 0 ]; then break; fi
+  if [ "$apk_attempt" -ge 3 ]; then
+      echo "discover lane: musl apk fetch failed after 3 attempts" >&2
+      exit 1
+  fi
+  sleep 30
+  done
   apk info -v 2>/dev/null | sort > /receipt/musl-apk-info.txt
   cat /receipt/musl-apk-info.txt
   chown "$(stat -c %u:%g /receipt)" /receipt/musl-apk-info.txt

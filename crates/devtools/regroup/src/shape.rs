@@ -4,7 +4,7 @@
 //! fields in order, the constructor's entries in order, the plain-data and
 //! plain-initialiser classifications, and drop/initialiser order flips.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use quote::ToTokens as _;
@@ -128,9 +128,16 @@ pub fn load_shape(
     path: &Path,
     struct_name: &str,
     ctor_name: &str,
+    declared: &BTreeSet<&str>,
 ) -> Result<Result<StructShape, ShapeRefusal>, RegroupError> {
     let text = crate::read_text(path)?;
-    load_shape_text(&text, &path.display().to_string(), struct_name, ctor_name)
+    load_shape_text(
+        &text,
+        &path.display().to_string(),
+        struct_name,
+        ctor_name,
+        declared,
+    )
 }
 
 /// [`load_shape`] over in-memory text (`display` names it in errors).
@@ -139,6 +146,7 @@ pub fn load_shape_text(
     display: &str,
     struct_name: &str,
     ctor_name: &str,
+    declared: &BTreeSet<&str>,
 ) -> Result<Result<StructShape, ShapeRefusal>, RegroupError> {
     let file = syn::parse_file(text).map_err(|error| RegroupError::Parse {
         file: display.to_string(),
@@ -194,7 +202,7 @@ pub fn load_shape_text(
         };
         fields.push(FieldShape {
             name: ident.to_string(),
-            plain_type: is_plain_type(&field.ty),
+            plain_type: is_plain_type(&field.ty, declared),
             ty,
             vis,
             first_line: first,
@@ -332,15 +340,34 @@ impl StructShape {
     }
 }
 
-/// True for numbers, flags, and maps, sets, vectors and options of those
-/// (plan section 3.3): `u*`/`i*`/`usize`/`isize`/`f32`/`f64`/`bool`/`char`
-/// and `Option`/`Vec`/`BTreeMap`/`BTreeSet`/`HashMap`/`HashSet` of plain
-/// types. Everything else (references, arrays, tuples, boxes, custom
-/// types) is outside the list.
-pub fn is_plain_type(ty: &syn::Type) -> bool {
-    let syn::Type::Path(path) = ty else {
-        return false;
-    };
+/// True when dropping a value of this type runs no user code (so
+/// reordering its destruction against a drop-trivial neighbour is
+/// unobservable). Structural cases are language facts: scalars;
+/// references, raw pointers and fn pointers (never drop glue); tuples
+/// and arrays of plain types; `Option`/`Vec`/`VecDeque`/`BTreeMap`/
+/// `BTreeSet`/`HashMap`/`HashSet`/`Cell`/`RefCell`/`UnsafeCell`/
+/// `Result` of plain types. Custom types are plain only when
+/// `declared` (the spec's `[[plain_type]]` names, matched on the last
+/// path segment) names them. Everything else fails closed.
+pub fn is_plain_type(ty: &syn::Type, declared: &BTreeSet<&str>) -> bool {
+    match ty {
+        syn::Type::Reference(_)
+        | syn::Type::Ptr(_)
+        | syn::Type::BareFn(_)
+        | syn::Type::Never(_)
+        | syn::Type::Infer(_) => true,
+        syn::Type::Tuple(tuple) => tuple.elems.iter().all(|elem| is_plain_type(elem, declared)),
+        syn::Type::Array(array) => is_plain_type(&array.elem, declared),
+        syn::Type::Slice(slice) => is_plain_type(&slice.elem, declared),
+        syn::Type::Paren(paren) => is_plain_type(&paren.elem, declared),
+        syn::Type::Group(group) => is_plain_type(&group.elem, declared),
+        syn::Type::Path(path) => is_plain_path(path, declared),
+        _ => false,
+    }
+}
+
+/// Plain-data check for path types.
+fn is_plain_path(path: &syn::TypePath, declared: &BTreeSet<&str>) -> bool {
     if path.qself.is_some() {
         return false;
     }
@@ -355,8 +382,21 @@ pub fn is_plain_type(ty: &syn::Type) -> bool {
     if SCALARS.contains(&name.as_str()) {
         return matches!(last.arguments, syn::PathArguments::None);
     }
+    if declared.contains(name.as_str()) && matches!(last.arguments, syn::PathArguments::None) {
+        return true;
+    }
     const WRAPPERS: &[&str] = &[
-        "Option", "Vec", "BTreeMap", "BTreeSet", "HashMap", "HashSet",
+        "Option",
+        "Vec",
+        "VecDeque",
+        "BTreeMap",
+        "BTreeSet",
+        "HashMap",
+        "HashSet",
+        "Cell",
+        "RefCell",
+        "UnsafeCell",
+        "Result",
     ];
     if !WRAPPERS.contains(&name.as_str()) {
         return false;
@@ -368,7 +408,9 @@ pub fn is_plain_type(ty: &syn::Type) -> bool {
         return false;
     }
     args.args.iter().all(|arg| match arg {
-        syn::GenericArgument::Type(inner) => is_plain_type(inner),
+        syn::GenericArgument::Type(inner) => is_plain_type(inner, declared),
+        // Lifetimes and const arguments carry no destructors.
+        syn::GenericArgument::Lifetime(_) | syn::GenericArgument::Const(_) => true,
         _ => false,
     })
 }
@@ -468,23 +510,36 @@ mod tests {
 
     #[test]
     fn plain_types() {
-        let yes = ["u32", "bool", "Option<u64>", "Option<BTreeSet<usize>>"];
+        let declared: BTreeSet<&str> = ["SeedId"].into_iter().collect();
+        let yes = [
+            "u32",
+            "bool",
+            "Option<u64>",
+            "Option<BTreeSet<usize>>",
+            "&str",
+            "&mut Engine",
+            "fn(u32)",
+            "*const u8",
+            "[u8; 4]",
+            "(u32, bool)",
+            "BTreeMap<SeedId, u32>",
+            "Result<u32, SeedId>",
+            "RefCell<Vec<u8>>",
+        ];
         for ty in yes {
             let parsed: syn::Type = syn::parse_str(ty).unwrap();
-            assert!(is_plain_type(&parsed), "{ty}");
+            assert!(is_plain_type(&parsed, &declared), "{ty}");
         }
         let no = [
             "String",
-            "Vec<String>",
-            "BTreeMap<SeedId, u32>",
-            "&u32",
-            "[u8; 4]",
+            "Result<u32, String>",
             "Box<Engine>",
             "TracePhase",
+            "Vec<TracePhase>",
         ];
         for ty in no {
             let parsed: syn::Type = syn::parse_str(ty).unwrap();
-            assert!(!is_plain_type(&parsed), "{ty}");
+            assert!(!is_plain_type(&parsed, &declared), "{ty}");
         }
     }
 

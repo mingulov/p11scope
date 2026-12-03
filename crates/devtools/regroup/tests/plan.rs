@@ -72,6 +72,177 @@ fn plan_replay() {
     );
 }
 
+/// Struct + constructor where moving `a` and `b` flips exactly one
+/// pair: `mid` vs `b` (the component nests at `a`).
+fn flip_fixture(mid_ty: &str, b_ty: &str, mid_init: &str, b_init: &str) -> (String, String) {
+    let engine = format!(
+        "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine {{\n    a: u32,\n    mid: {mid_ty},\n    b: {b_ty},\n}}\nimpl Engine {{\n    fn empty() -> Self {{\n        Self {{\n            a: 0,\n            mid: {mid_init},\n            b: {b_init},\n        }}\n    }}\n}}\n"
+    );
+    (engine, TRACE.to_string())
+}
+
+fn flip_spec(extra: &str) -> String {
+    spec_text("trace", "TraceState", "src/engine.rs", &["a", "b"]) + extra
+}
+
+fn plan_ok(tree: &std::path::Path) -> p11scope_regroup::report::Report {
+    p11scope_regroup::plan::plan(&tree.join("spec.toml"), tree, &[]).expect("plan runs")
+}
+
+#[test]
+fn plan_drop_both_effectful_refuses() {
+    let (engine, _trace) = flip_fixture("Custom", "Other", "Custom::make()", "Other::make()");
+    let tree = fixture_tree(
+        "plan-drop-both",
+        &[("spec.toml", &flip_spec("")), ("src/engine.rs", &engine)],
+    );
+    let report = plan_ok(&tree);
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "drop_flip_uncovered"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+}
+
+#[test]
+fn plan_drop_single_sided_passes() {
+    // `mid` is a plain scalar: reordering against it is unobservable.
+    let (engine, _trace) = flip_fixture("u32", "Other", "1", "Other::make()");
+    let tree = fixture_tree(
+        "plan-drop-single",
+        &[("spec.toml", &flip_spec("")), ("src/engine.rs", &engine)],
+    );
+    let report = plan_ok(&tree);
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "drop_flip"),
+        "flip still reported as info"
+    );
+}
+
+#[test]
+fn plan_drop_declared_plain_passes() {
+    let (engine, _trace) = flip_fixture("Custom", "Other", "Custom::make()", "Other::make()");
+    let spec = flip_spec(
+        "\n[[plain_type]]\nname = \"Custom\"\nreason = \"test fixture: no Drop\"\n\n[[plain_type]]\nname = \"Other\"\nreason = \"test fixture: no Drop\"\n",
+    );
+    let tree = fixture_tree(
+        "plan-drop-declared",
+        &[("spec.toml", &spec), ("src/engine.rs", &engine)],
+    );
+    let report = plan_ok(&tree);
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "plain_type_used"),
+        "declarations reported used"
+    );
+}
+
+#[test]
+fn plan_drop_ambiguous_declaration_refuses() {
+    let (engine, _trace) = flip_fixture("Custom", "u32", "Custom::make()", "2");
+    let dup_a = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Custom;\n";
+    let dup_b = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Custom(u32);\n";
+    let spec = flip_spec("\n[[plain_type]]\nname = \"Custom\"\nreason = \"ambiguous\"\n");
+    let tree = fixture_tree(
+        "plan-drop-ambiguous",
+        &[
+            ("spec.toml", &spec),
+            ("src/engine.rs", &engine),
+            ("src/dup_a.rs", dup_a),
+            ("src/dup_b.rs", dup_b),
+        ],
+    );
+    let report = plan_ok(&tree);
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "plain_type_ambiguous"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+}
+
+#[test]
+fn plan_init_both_nonplain_refuses() {
+    let (engine, _trace) = flip_fixture("u32", "u32", "vec![1][0]", "vec![2][0]");
+    let tree = fixture_tree(
+        "plan-init-both",
+        &[("spec.toml", &flip_spec("")), ("src/engine.rs", &engine)],
+    );
+    let report = plan_ok(&tree);
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "init_flip"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+}
+
+#[test]
+fn plan_init_single_sided_passes() {
+    let (engine, _trace) = flip_fixture("u32", "u32", "vec![1][0]", "2");
+    let tree = fixture_tree(
+        "plan-init-single",
+        &[("spec.toml", &flip_spec("")), ("src/engine.rs", &engine)],
+    );
+    let report = plan_ok(&tree);
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+}
+
+#[test]
+fn plan_guard_exclude() {
+    let user = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub fn probe(text: &str) -> bool {\n    text.contains(\"engine.ta\")\n}\n";
+    let spec = spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"]).replacen(
+        "schema_version = 1\n",
+        "schema_version = 1\n\nguard_exclude = [\"crates/devtools/**\"]\n",
+        1,
+    );
+    let tree = fixture_tree(
+        "plan-exclude",
+        &[
+            ("spec.toml", &spec),
+            ("src/engine.rs", ENGINE),
+            ("src/engine/trace.rs", TRACE),
+            ("crates/devtools/tool/src/user.rs", user),
+        ],
+    );
+    let report = plan_ok(&tree);
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert_eq!(report.summary.get("guard_excluded_files"), Some(&1));
+}
+
 #[test]
 fn plan_guard_uncovered_and_covered() {
     let user = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub fn probe(text: &str) -> bool {\n    text.contains(\"engine.ta\")\n}\n";

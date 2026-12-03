@@ -9,6 +9,9 @@
 //! ```toml
 //! schema_version = 1
 //!
+//! # Paths excluded from guard-literal scanning.
+//! guard_exclude = ["crates/devtools/**"]
+//!
 //! [struct]
 //! name = "Engine"
 //! file = "src/discovery/engine.rs"
@@ -20,12 +23,20 @@
 //! owner_file = "src/discovery/engine/trace.rs"
 //! fields = ["trace_seeds", "trace_by_view"]
 //!
-//! # One per flipped field pair that the plan reports where either type is
-//! # outside the plain-data list. A flip without a reason is a refusal.
+//! # Custom types the author asserts drop-trivial (no `Drop` impl,
+//! # drop-trivial fields), so their flips need no pair reason. Each
+//! # needs a reason citing the evidence.
+//! [[plain_type]]
+//! name = "TraceCandidate"
+//! reason = "plain data struct, no Drop impl (engine.rs)"
+//!
+//! # One per flipped field pair that the plan reports where BOTH types
+//! # are effectful (may run user code on drop). A flip without a
+//! # reason is a refusal.
 //! [[order_reason]]
-//! first = "trace_seeds"
-//! second = "modules"
-//! reason = "BTreeMap drop order against Vec is unobservable: <why>"
+//! first = "hooks"
+//! second = "pinned"
+//! reason = "<why this drop reorder is unobservable>"
 //!
 //! # One per string literal that names a moved path. A candidate literal
 //! # without a row is a refusal.
@@ -60,9 +71,18 @@ pub struct Spec {
     /// Drop-order flip justifications, matched as unordered pairs.
     #[serde(default)]
     pub order_reason: Vec<OrderReason>,
+    /// Drop-trivial custom types: no `Drop` impl and drop-trivial
+    /// fields, so reordering their destruction is unobservable. Each
+    /// needs a reason citing the evidence; ambiguous names refuse.
+    #[serde(default)]
+    pub plain_type: Vec<PlainType>,
     /// String-literal dispositions, one per candidate site.
     #[serde(default)]
     pub guard: Vec<GuardRow>,
+    /// Tree-relative glob patterns excluded from guard-literal
+    /// scanning (`*` within a segment, `**` across segments).
+    #[serde(default)]
+    pub guard_exclude: Vec<String>,
 }
 
 /// The struct whose fields move.
@@ -180,6 +200,16 @@ pub struct OrderReason {
     pub reason: String,
 }
 
+/// A custom type the spec author asserts drop-trivial.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlainType {
+    /// Last path segment of the type, e.g. `TraceCandidate`.
+    pub name: String,
+    /// One-line reason citing the evidence (required, non-empty).
+    pub reason: String,
+}
+
 /// Disposition of one string literal that names a moved path.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -290,6 +320,32 @@ impl Spec {
                 )));
             }
         }
+        let mut plain_names = BTreeSet::new();
+        for row in &self.plain_type {
+            if row.name.trim().is_empty() {
+                return Err(fail("plain_type with an empty name".to_string()));
+            }
+            if !plain_names.insert(row.name.clone()) {
+                return Err(fail(format!("plain_type `{}` listed twice", row.name)));
+            }
+            if row.reason.trim().is_empty() {
+                return Err(fail(format!(
+                    "plain_type `{}` has an empty reason",
+                    row.name
+                )));
+            }
+            if row.reason.contains('\n') {
+                return Err(fail(format!(
+                    "plain_type `{}` reason must be one line",
+                    row.name
+                )));
+            }
+        }
+        for pattern in &self.guard_exclude {
+            if pattern.trim().is_empty() {
+                return Err(fail("guard_exclude with an empty pattern".to_string()));
+            }
+        }
         let mut guards = BTreeSet::new();
         for row in &self.guard {
             if row.line == 0 {
@@ -334,6 +390,14 @@ impl Spec {
             }
         }
         Ok(out)
+    }
+
+    /// Declared drop-trivial type names.
+    pub fn plain_names(&self) -> BTreeSet<&str> {
+        self.plain_type
+            .iter()
+            .map(|row| row.name.as_str())
+            .collect()
     }
 
     /// Map every moved field to its component field name.

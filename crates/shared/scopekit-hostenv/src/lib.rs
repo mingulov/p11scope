@@ -2,8 +2,9 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //!
 //! The observer's own environment: file-descriptor limits and counts,
-//! effective capability bits, the user namespace the observer runs in,
-//! the observer's own security label, and glibc allocator tuning.
+//! reserve leases, effective capability bits, the user namespace the
+//! observer runs in, the observer's own security label, and glibc
+//! allocator tuning.
 //!
 //! Build-beside port of the mechanism parts of `src/fd_budget.rs`,
 //! `src/caps.rs`, `src/userns.rs`, `src/process_access.rs`,
@@ -22,4 +23,5 @@ pub mod allocator;
 pub mod caps;
 pub mod fd;
 pub mod label;
+pub mod lease;
 pub mod userns;

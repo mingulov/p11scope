@@ -493,16 +493,16 @@ impl<'ast> syn::visit::Visit<'ast> for SelfProbe {
             if let Some(turbofish) = &node.turbofish {
                 syn::visit::visit_angle_bracketed_generic_arguments(self, turbofish);
             }
-        } else if let Some(first) = self_root_first(&node.receiver) {
-            // A call through the component. Pre-lift trees have no
-            // component methods, so this shape cannot occur there;
-            // fail closed.
-            self.comp_uses.insert(first);
-            self.self_other = true;
-            syn::visit::visit_expr_method_call(self, node);
-        } else {
-            syn::visit::visit_expr_method_call(self, node);
+            return;
         }
+        // Any other receiver (including `self.field` and
+        // `self.component.field` chains like `self.x.len()`): visit
+        // normally. The receiver's field uses record themselves, and
+        // the callee is a method on some other type, never an Engine
+        // method, so it constrains nothing. A call through the
+        // component to an already-lifted method resolves before and
+        // after any move.
+        syn::visit::visit_expr_method_call(self, node);
     }
 
     fn visit_expr_path(&mut self, node: &'ast syn::ExprPath) {

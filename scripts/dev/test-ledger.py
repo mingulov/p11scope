@@ -2,14 +2,21 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 """Test-name ledger: collect and compare the test inventory (v0.7.3 M0.1).
 
+Test identity is the full (target, name) pair everywhere: ledger rows,
+rename rows and removal rows all carry the target. Test names alone are
+ambiguous (29 names repeat across targets in the B0-candidate ledger).
+
 collect: build every test target once (`cargo test --no-run`), run each
 test executable with `--list --format terse` (normal and `--ignored`), and
 write one row per test with its target, name and ignored flag.
 
 compare: check two ledgers for equality through an optional rename map
-(bijection old-name -> new-name) and an optional removed-names file (exact
-match). Prints typed JSON; exits 0 only when missing, added and
-ignored-set differences are all empty.
+(bijection on full identity, cross-target moves allowed) and an optional
+removal file (exact set match on full identity). Prints typed JSON
+(schema p11scope-test-ledger-compare/2); exits 0 only when missing and
+added rows, ignored-set differences and target-set differences are all
+empty. Target inventory (including empty targets) is compared strictly;
+there is no flag to accept a removed target.
 
 Ledger schema p11scope-test-ledger/1:
   {"schema": ..., "commit": ..., "collected_at": ...,
@@ -17,14 +24,21 @@ Ledger schema p11scope-test-ledger/1:
 Target ids: "<pkg>::lib" for the library unittests, "<pkg>::<name>" for an
 integration test, "<pkg>::bin:<name>" for a binary's unittests.
 
-Rename-map schema p11scope-rename-map/1:
-  {"schema": ..., "renames": {"<old-name>": "<new-name>", ...}}
-Only "renames" is read; other keys (e.g. file renames for the mover) are
-ignored. The map must be one-to-one (no two old names share a new name).
+Rename map: the shared architecture/rename-map.json, schema
+p11scope-rename-map/1 (owned jointly with the mover: its "files",
+"modules" and "tests" tables drive registry rewrites and are partial).
+Ledger bijection rows live in "ledger_renames" (total: one row per moved
+test):
+  {"schema": ..., "ledger_renames": [
+    {"target": ..., "old_name": ..., "new_target": ..., "new_name": ...}]}
+Old identities must exist in the base ledger; old and new identities are
+each unique (bijection). A top-level "renames" dict is rejected: it was a
+draft shape that could not express cross-target moves.
 
-Removed file: plain text, one test name per line (the "name" field).
-A missing test is accepted iff its name is listed; the listed set must
-exactly equal the missing set (no extra entries).
+Removed file: plain text, one "target<TAB>name" row per removed test.
+Neither field may be empty or contain whitespace. A missing test is
+accepted iff its full identity is listed; the listed set must exactly
+equal the missing set (no extra entries). Bare names are rejected.
 
 Usage:
   python3 -I scripts/dev/test-ledger.py collect --output LEDGER [--target-dir DIR]
@@ -42,8 +56,9 @@ import sys
 from pathlib import Path
 
 LEDGER_SCHEMA = "p11scope-test-ledger/1"
-COMPARE_SCHEMA = "p11scope-test-ledger-compare/1"
+COMPARE_SCHEMA = "p11scope-test-ledger-compare/2"
 RENAME_SCHEMA = "p11scope-rename-map/1"
+RENAME_ROW_KEYS = ("target", "old_name", "new_target", "new_name")
 
 
 class LedgerError(Exception):
@@ -255,7 +270,7 @@ def load_ledger(path):
 
 
 def load_rename_map(path):
-    """Validated old-name -> new-name map (one-to-one)."""
+    """Validated ledger_renames rows: old identity -> new identity."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except OSError as exc:
@@ -268,79 +283,131 @@ def load_rename_map(path):
         raise LedgerError(
             f"rename map {path}: schema {doc.get('schema')!r} "
             f"is not {RENAME_SCHEMA!r}")
-    renames = doc.get("renames", {})
-    if not isinstance(renames, dict):
-        raise LedgerError(f"rename map {path}: 'renames' must be an object")
-    for old, new in renames.items():
-        if not isinstance(old, str) or not old:
-            raise LedgerError(f"rename map {path}: empty old name")
-        if not isinstance(new, str) or not new:
+    if "renames" in doc:
+        raise LedgerError(
+            f"rename map {path}: top-level 'renames' was removed; "
+            "express test moves as 'ledger_renames' rows with targets")
+    rows = doc.get("ledger_renames", [])
+    if not isinstance(rows, list):
+        raise LedgerError(
+            f"rename map {path}: 'ledger_renames' must be a list")
+    renames = {}
+    new_keys = set()
+    for pos, row in enumerate(rows):
+        if not isinstance(row, dict) or set(row) != set(RENAME_ROW_KEYS):
             raise LedgerError(
-                f"rename map {path}: empty new name for {old!r}")
-    targets = sorted(renames.values())
-    if len(set(targets)) != len(targets):
-        seen = set()
-        for target in targets:
-            if target in seen:
+                f"rename map {path}: row {pos} must hold exactly "
+                f"{list(RENAME_ROW_KEYS)}")
+        for key in RENAME_ROW_KEYS:
+            value = row[key]
+            if not isinstance(value, str) or not value:
                 raise LedgerError(
-                    f"rename map {path}: new name {target!r} "
-                    "is hit twice (not a bijection)")
-            seen.add(target)
+                    f"rename map {path}: row {pos} has an empty {key!r}")
+        old = (row["target"], row["old_name"])
+        new = (row["new_target"], row["new_name"])
+        if old in renames:
+            raise LedgerError(
+                f"rename map {path}: old identity {old[0]}::{old[1]} "
+                "is mapped twice")
+        if new in new_keys:
+            raise LedgerError(
+                f"rename map {path}: new identity {new[0]}::{new[1]} "
+                "is hit twice (not a bijection)")
+        renames[old] = new
+        new_keys.add(new)
     return renames
 
 
 def load_removed(path):
-    """Test names listed in a removed file (one per line)."""
+    """(target, name) identities listed in a removed file.
+
+    One "target<TAB>name" row per line; "#" comments and blank lines are
+    skipped. Anything else (including bare names) is a typed failure.
+    """
     try:
         text = Path(path).read_text(encoding="utf-8")
     except OSError as exc:
         raise LedgerError(f"cannot read removed file {path}: {exc}")
-    names = set()
-    for line in text.splitlines():
+    identities = set()
+    for lineno, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
-        if stripped and not stripped.startswith("#"):
-            names.add(stripped)
-    return names
+        if not stripped or stripped.startswith("#"):
+            continue
+        parts = stripped.split("\t")
+        if len(parts) != 2 or not parts[0] or not parts[1]:
+            raise LedgerError(
+                f"removed file {path}:{lineno}: want 'target<TAB>name', "
+                f"got {line!r}")
+        target, name = parts
+        if any(char.isspace() for char in target + name):
+            raise LedgerError(
+                f"removed file {path}:{lineno}: whitespace inside "
+                f"an identity: {line!r}")
+        identities.add((target, name))
+    return identities
+
+
+def _row_key(row):
+    return (row["target"], row["name"])
 
 
 def cmd_compare(args):
-    base_entries, _base_doc = load_ledger(args.base)
-    head_entries, _head_doc = load_ledger(args.head)
+    base_entries, base_doc = load_ledger(args.base)
+    head_entries, head_doc = load_ledger(args.head)
     renames = load_rename_map(args.rename_map) if args.rename_map else {}
     removed = load_removed(args.removed) if args.removed else set()
 
+    for old in renames:
+        if old not in base_entries:
+            raise LedgerError(
+                f"rename of {old[0]}::{old[1]} has no base test (stale map)")
     renamed = 0
     mapped_base = {}
-    for (tid, name), ignored in base_entries.items():
-        new_name = renames.get(name, name)
-        if new_name != name:
+    for key, ignored in base_entries.items():
+        new_key = renames.get(key, key)
+        if new_key != key:
             renamed += 1
-        key = (tid, new_name)
-        if key in mapped_base:
+        if new_key in mapped_base:
             raise LedgerError(
-                f"rename collision: two base tests map to {tid}::{new_name}")
-        mapped_base[key] = ignored
+                "rename collision: two base tests map to "
+                f"{new_key[0]}::{new_key[1]}")
+        mapped_base[new_key] = ignored
 
+    missing_keys = mapped_base.keys() - head_entries.keys()
+    added_keys = head_entries.keys() - mapped_base.keys()
     missing = sorted(
-        {"target": tid, "name": name}
-        for (tid, name) in mapped_base.keys() - head_entries.keys())
+        ({"target": tid, "name": name} for (tid, name) in missing_keys),
+        key=_row_key)
     added = sorted(
-        {"target": tid, "name": name}
-        for (tid, name) in head_entries.keys() - mapped_base.keys())
+        ({"target": tid, "name": name} for (tid, name) in added_keys),
+        key=_row_key)
     ignored_changed = sorted(
-        {"target": tid, "name": name,
-         "base_ignored": mapped_base[(tid, name)],
-         "head_ignored": head_entries[(tid, name)]}
-        for (tid, name) in mapped_base.keys() & head_entries.keys()
-        if mapped_base[(tid, name)] != head_entries[(tid, name)])
+        ({"target": tid, "name": name,
+          "base_ignored": mapped_base[(tid, name)],
+          "head_ignored": head_entries[(tid, name)]}
+         for (tid, name) in mapped_base.keys() & head_entries.keys()
+         if mapped_base[(tid, name)] != head_entries[(tid, name)]),
+        key=_row_key)
 
-    missing_names = {row["name"] for row in missing}
-    removed_accepted = sorted(missing_names & removed)
-    removed_unexpected = sorted(removed - missing_names)
+    removed_accepted = sorted(
+        ({"target": tid, "name": name}
+         for (tid, name) in set(missing_keys) & removed),
+        key=_row_key)
+    removed_unexpected = sorted(
+        ({"target": tid, "name": name}
+         for (tid, name) in removed - set(missing_keys)),
+        key=_row_key)
     missing_unexpected = [row for row in missing
-                          if row["name"] not in removed]
+                          if (row["target"], row["name"]) not in removed]
+
+    base_targets = set(base_doc["targets"])
+    head_targets = set(head_doc["targets"])
+    missing_targets = sorted(base_targets - head_targets)
+    added_targets = sorted(head_targets - base_targets)
+
     ok = (not missing_unexpected and not added and not ignored_changed
-          and not removed_unexpected)
+          and not removed_unexpected
+          and not missing_targets and not added_targets)
     verdict = {
         "schema": COMPARE_SCHEMA,
         "base": args.base,
@@ -351,6 +418,8 @@ def cmd_compare(args):
         "ignored_changed": ignored_changed,
         "removed_accepted": removed_accepted,
         "removed_unexpected": removed_unexpected,
+        "missing_targets": missing_targets,
+        "added_targets": added_targets,
     }
     print(json.dumps(verdict, indent=2))
     return 0 if ok else 1

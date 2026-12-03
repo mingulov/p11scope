@@ -26,8 +26,18 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "dev" / "test-ledger.py"
 
 LEDGER_SCHEMA = "p11scope-test-ledger/1"
-COMPARE_SCHEMA = "p11scope-test-ledger-compare/1"
+COMPARE_SCHEMA = "p11scope-test-ledger-compare/2"
 RENAME_SCHEMA = "p11scope-rename-map/1"
+
+
+def rename_map(rows):
+    """Shared rename-map document with ledger_renames rows."""
+    return {"schema": RENAME_SCHEMA, "ledger_renames": rows}
+
+
+def rename_row(target, old_name, new_target, new_name):
+    return {"target": target, "old_name": old_name,
+            "new_target": new_target, "new_name": new_name}
 
 
 def load_script():
@@ -172,12 +182,41 @@ class CompareTests(unittest.TestCase):
     def test_rename_map_passes(self):
         base = make_ledger([("pkg::lib", "old::t1", False)])
         head = make_ledger([("pkg::lib", "new::t1", False)])
-        rename = {"schema": RENAME_SCHEMA, "renames": {"old::t1": "new::t1"}}
+        rename = rename_map([
+            rename_row("pkg::lib", "old::t1", "pkg::lib", "new::t1")])
         rc, verdict = run_compare(base, head, rename_map=rename)
         self.assertEqual(rc, 0, verdict)
         self.assertEqual(verdict.get("renamed"), 1)
         self.assertEqual(verdict.get("missing"), [])
         self.assertEqual(verdict.get("added"), [])
+
+    def test_cross_target_rename_passes(self):
+        base = make_ledger([("pkg::lib", "a::t1", False),
+                            ("pkg::lib", "l::keep", False),
+                            ("pkg::suite", "s::keep", False)])
+        head = make_ledger([("pkg::lib", "l::keep", False),
+                            ("pkg::suite", "a::t1", False),
+                            ("pkg::suite", "s::keep", False)])
+        rename = rename_map([
+            rename_row("pkg::lib", "a::t1", "pkg::suite", "a::t1")])
+        rc, verdict = run_compare(base, head, rename_map=rename)
+        self.assertEqual(rc, 0, verdict)
+        self.assertEqual(verdict.get("renamed"), 1)
+
+    def test_rename_applies_to_one_duplicate_only(self):
+        base = make_ledger([
+            ("t1", "same::test", False),
+            ("t2", "same::test", False),
+        ])
+        head = make_ledger([
+            ("t1", "same::test", False),
+            ("t2", "moved::test", False),
+        ])
+        rename = rename_map([
+            rename_row("t2", "same::test", "t2", "moved::test")])
+        rc, verdict = run_compare(base, head, rename_map=rename)
+        self.assertEqual(rc, 0, verdict)
+        self.assertEqual(verdict.get("renamed"), 1)
 
     def test_rename_map_duplicate_target_fails(self):
         base = make_ledger([
@@ -185,8 +224,26 @@ class CompareTests(unittest.TestCase):
             ("pkg::lib", "b::t2", False),
         ])
         head = make_ledger([("pkg::lib", "c::t3", False)])
-        rename = {"schema": RENAME_SCHEMA,
-                  "renames": {"a::t1": "c::t3", "b::t2": "c::t3"}}
+        rename = rename_map([
+            rename_row("pkg::lib", "a::t1", "pkg::lib", "c::t3"),
+            rename_row("pkg::lib", "b::t2", "pkg::lib", "c::t3")])
+        rc, verdict = run_compare(base, head, rename_map=rename)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("error", verdict)
+
+    def test_stale_rename_row_fails(self):
+        base = make_ledger([])
+        head = make_ledger([])
+        rename = rename_map([
+            rename_row("pkg::lib", "gone::t1", "pkg::lib", "new::t1")])
+        rc, verdict = run_compare(base, head, rename_map=rename)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("error", verdict)
+
+    def test_draft_renames_dict_is_rejected(self):
+        base = make_ledger([])
+        head = make_ledger([])
+        rename = {"schema": RENAME_SCHEMA, "renames": {"a": "b"}}
         rc, verdict = run_compare(base, head, rename_map=rename)
         self.assertNotEqual(rc, 0)
         self.assertIn("error", verdict)
@@ -203,24 +260,109 @@ class CompareTests(unittest.TestCase):
 
     def test_removed_accepts_exactly(self):
         base = make_ledger([("pkg::lib", "a::gone", False)])
-        head = make_ledger([])
-        rc, verdict = run_compare(base, head, removed="a::gone\n")
+        head = {"schema": LEDGER_SCHEMA, "commit": "x",
+                "targets": {"pkg::lib": []}}
+        rc, verdict = run_compare(base, head, removed="pkg::lib\ta::gone\n")
         self.assertEqual(rc, 0, verdict)
         self.assertEqual(verdict.get("missing"), [])
-        self.assertEqual(verdict.get("removed_accepted"), ["a::gone"])
+        self.assertEqual(verdict.get("removed_accepted"),
+                         [{"target": "pkg::lib", "name": "a::gone"}])
 
     def test_removed_with_extra_entry_fails(self):
         base = make_ledger([])
         head = make_ledger([])
-        rc, verdict = run_compare(base, head, removed="a::never_there\n")
+        rc, verdict = run_compare(
+            base, head, removed="pkg::lib\ta::never_there\n")
         self.assertNotEqual(rc, 0)
         self.assertIn("a::never_there", json.dumps(verdict))
 
     def test_missing_not_in_removed_fails(self):
         base = make_ledger([("pkg::lib", "a::gone", False)])
         head = make_ledger([])
-        rc, verdict = run_compare(base, head, removed="a::other\n")
+        rc, verdict = run_compare(
+            base, head, removed="pkg::lib\ta::other\n")
         self.assertNotEqual(rc, 0)
+
+    def test_wrong_target_removal_fails(self):
+        base = make_ledger([
+            ("t1", "same::test", False),
+            ("t2", "same::test", False),
+        ])
+        head = {"schema": LEDGER_SCHEMA, "commit": "x",
+                "targets": {"t1": [{"name": "same::test", "ignored": False}],
+                            "t2": []}}
+        rc, verdict = run_compare(base, head, removed="t1\tsame::test\n")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(
+            verdict.get("missing"),
+            [{"target": "t2", "name": "same::test"}])
+        self.assertEqual(
+            verdict.get("removed_unexpected"),
+            [{"target": "t1", "name": "same::test"}])
+
+    def test_two_duplicates_need_two_rows(self):
+        base = make_ledger([
+            ("t1", "same::test", False),
+            ("t2", "same::test", False),
+        ])
+        head = {"schema": LEDGER_SCHEMA, "commit": "x",
+                "targets": {"t1": [], "t2": []}}
+        one = run_compare(base, head, removed="t1\tsame::test\n")
+        self.assertNotEqual(one[0], 0, one[1])
+        two = run_compare(
+            base, head, removed="t1\tsame::test\nt2\tsame::test\n")
+        self.assertEqual(two[0], 0, two[1])
+        self.assertEqual(len(two[1].get("removed_accepted")), 2)
+
+    def test_bare_name_removal_is_rejected(self):
+        base = make_ledger([("pkg::lib", "a::gone", False)])
+        head = make_ledger([])
+        rc, verdict = run_compare(base, head, removed="a::gone\n")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("error", verdict)
+
+    def test_two_missing_rows_print_typed_json(self):
+        base = make_ledger([("t", "a::m1", False), ("t", "a::m2", False)])
+        head = make_ledger([])
+        rc, verdict = run_compare(base, head)
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(verdict.get("schema"), COMPARE_SCHEMA)
+        self.assertEqual(
+            verdict.get("missing"),
+            [{"target": "t", "name": "a::m1"},
+             {"target": "t", "name": "a::m2"}])
+
+    def test_two_added_rows_print_typed_json(self):
+        base = make_ledger([])
+        head = make_ledger([("t", "a::n1", False), ("t", "a::n2", False)])
+        rc, verdict = run_compare(base, head)
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(verdict.get("schema"), COMPARE_SCHEMA)
+        self.assertEqual(len(verdict.get("added")), 2)
+
+    def test_two_ignore_flips_print_typed_json(self):
+        base = make_ledger([("t", "a::f1", False), ("t", "a::f2", True)])
+        head = make_ledger([("t", "a::f1", True), ("t", "a::f2", False)])
+        rc, verdict = run_compare(base, head)
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(verdict.get("schema"), COMPARE_SCHEMA)
+        self.assertEqual(len(verdict.get("ignored_changed")), 2)
+
+    def test_lost_empty_target_fails(self):
+        base = {"schema": LEDGER_SCHEMA, "commit": "x",
+                "targets": {"t-empty": []}}
+        head = make_ledger([])
+        rc, verdict = run_compare(base, head)
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(verdict.get("missing_targets"), ["t-empty"])
+
+    def test_new_target_fails(self):
+        base = make_ledger([])
+        head = {"schema": LEDGER_SCHEMA, "commit": "x",
+                "targets": {"t-new": []}}
+        rc, verdict = run_compare(base, head)
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(verdict.get("added_targets"), ["t-new"])
 
     def test_rejects_unknown_schema(self):
         base = {"schema": "bogus/9", "targets": {}}

@@ -1,4 +1,7 @@
 {
+  "files": {},
+  "ledger_renames": [],
+  "modules": {},
   "schema": "p11scope-rename-map/1",
-  "renames": {}
+  "tests": {}
 }

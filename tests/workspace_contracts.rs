@@ -109,7 +109,8 @@ fn check_schema(blocks: &[TomlBlock], path: &str, want: &str) {
 /// strings to strings, and any other keys (ignored: the mover may add file
 /// renames). Returns the renames. Refuses trailing data, duplicate keys
 /// and malformed escapes.
-fn parse_rename_map(text: &str, path: &str) -> BTreeMap<String, String> {
+/// Ledger rename rows: (target, old_name, new_target, new_name).
+fn parse_rename_map(text: &str, path: &str) -> Vec<(String, String, String, String)> {
     let bytes = text.as_bytes();
     let mut pos = 0;
     let skip_ws = |pos: &mut usize| {
@@ -174,7 +175,7 @@ fn parse_rename_map(text: &str, path: &str) -> BTreeMap<String, String> {
     );
     pos += 1;
     let mut schema: Option<String> = None;
-    let mut renames: Option<BTreeMap<String, String>> = None;
+    let mut ledger_renames: Option<Vec<(String, String, String, String)>> = None;
     let mut seen_keys = BTreeSet::new();
     loop {
         skip_ws(&mut pos);
@@ -206,47 +207,104 @@ fn parse_rename_map(text: &str, path: &str) -> BTreeMap<String, String> {
         skip_ws(&mut pos);
         if key == "schema" {
             schema = Some(parse_string(&mut pos));
-        } else if key == "renames" {
+        } else if key == "ledger_renames" {
             assert_eq!(
                 bytes.get(pos),
-                Some(&b'{'),
-                "{path}: \"renames\" must be an object"
+                Some(&b'['),
+                "{path}: \"ledger_renames\" must be a list"
             );
             pos += 1;
-            let mut map = BTreeMap::new();
+            let mut rows = Vec::new();
             loop {
                 skip_ws(&mut pos);
-                if bytes.get(pos) == Some(&b'}') {
+                if bytes.get(pos) == Some(&b']') {
                     pos += 1;
                     break;
                 }
-                if !map.is_empty() {
+                if !rows.is_empty() {
                     assert_eq!(
                         bytes.get(pos),
                         Some(&b','),
-                        "{path}: expected ',' in renames at byte {pos}"
+                        "{path}: expected ',' in ledger_renames at byte {pos}"
                     );
                     pos += 1;
                     skip_ws(&mut pos);
                 }
-                let old = parse_string(&mut pos);
-                skip_ws(&mut pos);
                 assert_eq!(
                     bytes.get(pos),
-                    Some(&b':'),
-                    "{path}: expected ':' in renames at byte {pos}"
+                    Some(&b'{'),
+                    "{path}: ledger_renames row {} must be an object",
+                    rows.len(),
                 );
                 pos += 1;
-                skip_ws(&mut pos);
-                let new = parse_string(&mut pos);
-                assert!(!old.is_empty(), "{path}: empty old name in renames");
-                assert!(!new.is_empty(), "{path}: empty new name in renames");
-                assert!(
-                    map.insert(old.clone(), new).is_none(),
-                    "{path}: duplicate old name {old:?}"
+                let mut row = BTreeMap::new();
+                loop {
+                    skip_ws(&mut pos);
+                    if bytes.get(pos) == Some(&b'}') {
+                        pos += 1;
+                        break;
+                    }
+                    if !row.is_empty() {
+                        assert_eq!(
+                            bytes.get(pos),
+                            Some(&b','),
+                            "{path}: expected ',' in ledger_renames row"
+                        );
+                        pos += 1;
+                        skip_ws(&mut pos);
+                    }
+                    let field = parse_string(&mut pos);
+                    skip_ws(&mut pos);
+                    assert_eq!(
+                        bytes.get(pos),
+                        Some(&b':'),
+                        "{path}: expected ':' in ledger_renames row"
+                    );
+                    pos += 1;
+                    skip_ws(&mut pos);
+                    let value = parse_string(&mut pos);
+                    assert!(
+                        row.insert(field.clone(), value).is_none(),
+                        "{path}: duplicate field {field:?} in ledger_renames"
+                    );
+                }
+                for want in ["target", "old_name", "new_target", "new_name"] {
+                    let value = row.get(want).unwrap_or_else(|| {
+                        panic!("{path}: ledger_renames row {} lacks {want:?}", rows.len())
+                    });
+                    assert!(
+                        !value.is_empty(),
+                        "{path}: ledger_renames row {} has an empty {want:?}",
+                        rows.len()
+                    );
+                }
+                assert_eq!(
+                    row.len(),
+                    4,
+                    "{path}: ledger_renames row {} has an unexpected key",
+                    rows.len()
                 );
+                rows.push((
+                    row["target"].clone(),
+                    row["old_name"].clone(),
+                    row["new_target"].clone(),
+                    row["new_name"].clone(),
+                ));
             }
-            renames = Some(map);
+            ledger_renames = Some(rows);
+        } else if key == "files" || key == "modules" || key == "tests" {
+            // Mover-owned tables: must be objects; contents are the mover's.
+            assert_eq!(
+                bytes.get(pos),
+                Some(&b'{'),
+                "{path}: {key:?} must be an object"
+            );
+            skip_json_value(bytes, &mut pos, path);
+        } else if key == "renames" {
+            panic!(
+                "{path}: top-level 'renames' was removed; \
+                 use 'ledger_renames' rows with targets"
+            );
         } else {
             skip_json_value(bytes, &mut pos, path);
         }
@@ -261,7 +319,7 @@ fn parse_rename_map(text: &str, path: &str) -> BTreeMap<String, String> {
         Some("p11scope-rename-map/1"),
         "{path}: wrong or missing schema"
     );
-    renames.unwrap_or_else(|| panic!("{path}: missing \"renames\" object"))
+    ledger_renames.unwrap_or_default()
 }
 
 /// Skip one JSON value starting at `pos` (for ignored rename-map keys).
@@ -539,13 +597,24 @@ fn crates_table_matches_cargo_manifests() {
 fn rename_map_is_valid() {
     let path = "architecture/rename-map.json";
     let text = std::fs::read_to_string(path).unwrap_or_else(|error| panic!("read {path}: {error}"));
-    let renames = parse_rename_map(&text, path);
-    let targets: Vec<&String> = renames.values().collect();
-    let unique: BTreeSet<&String> = targets.iter().copied().collect();
+    let rows = parse_rename_map(&text, path);
+    let olds: BTreeSet<(&str, &str)> = rows
+        .iter()
+        .map(|row| (row.0.as_str(), row.1.as_str()))
+        .collect();
     assert_eq!(
-        targets.len(),
-        unique.len(),
-        "{path}: two old names share one new name (not a bijection)"
+        olds.len(),
+        rows.len(),
+        "{path}: two rows share one old identity (not a bijection)"
+    );
+    let news: BTreeSet<(&str, &str)> = rows
+        .iter()
+        .map(|row| (row.2.as_str(), row.3.as_str()))
+        .collect();
+    assert_eq!(
+        news.len(),
+        rows.len(),
+        "{path}: two rows share one new identity (not a bijection)"
     );
 }
 
@@ -575,17 +644,49 @@ fn check_configs_cover_ci_and_features() {
             "{path} misses the ci.yml command: {want:?}"
         );
     }
+    // Exact feature table: one pinned (name, feature, command) row per
+    // feature in the root manifest. A command that names a feature but
+    // does not enable it fails here.
     let features = cargo_features("Cargo.toml");
-    let covered: BTreeSet<&str> = configs
+    let mut actual: Vec<(String, String, String)> = configs
         .iter()
-        .filter_map(|config| config.fields.get("feature").map(String::as_str))
+        .filter(|config| config.fields.contains_key("feature"))
+        .map(|config| {
+            (
+                config
+                    .fields
+                    .get("name")
+                    .cloned()
+                    .unwrap_or_else(|| panic!("feature config without a name")),
+                config.fields["feature"].clone(),
+                config
+                    .fields
+                    .get("command")
+                    .cloned()
+                    .unwrap_or_else(|| panic!("feature config without a command")),
+            )
+        })
         .collect();
-    for feature in &features {
-        assert!(
-            covered.contains(feature.as_str()),
-            "{path} has no config for feature {feature:?}"
-        );
-    }
+    actual.sort();
+    let mut expected: Vec<(String, String, String)> = features
+        .iter()
+        .map(|feature| {
+            let command = if feature == "default" {
+                "check --locked --offline --workspace --all-targets".to_owned()
+            } else if feature == "stub-object-attributes" {
+                "check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes"
+                    .to_owned()
+            } else {
+                format!("check --locked --offline --workspace --all-targets --features {feature}")
+            };
+            (format!("feature-{feature}"), feature.clone(), command)
+        })
+        .collect();
+    expected.sort();
+    assert_eq!(
+        actual, expected,
+        "{path}: feature configs do not match the pinned table"
+    );
 }
 
 #[test]

@@ -4887,11 +4887,22 @@ class UpgradeGate6ProfileCompareTests(unittest.TestCase):
         good = profile_doc(F2_ROWS)
         bad_complete = profile_doc(F2_ROWS)
         bad_complete["evidence"]["completeness"] = "MAYBE"
+        bad_detail = profile_doc(F2_ROWS)
+        bad_detail["evidence"]["verdict_detail"] = "zzz_bogus"
         cases = [
             ("report is not an object", []),
             ("schema is 'other'",
              dict(good, schema="other")),
+            ("evidence is not an object",
+             dict(good, evidence=[])),
             ("completeness is 'MAYBE'", bad_complete),
+            ("verdict_detail is 'zzz_bogus'", bad_detail),
+            ("gap_classes is not an object",
+             dict(good, evidence=dict(
+                 good["evidence"], gap_classes=[]))),
+            ("skipped is not an array",
+             dict(good, evidence=dict(
+                 good["evidence"], skipped={}))),
             ("functions is not an array",
              dict(good, functions={})),
         ]
@@ -4939,6 +4950,42 @@ class UpgradeGate6ProfileCompareTests(unittest.TestCase):
             good, broken)
         self.assertFalse(ok, detail)
         self.assertIn("lacks string name/reason", detail)
+        cases = [
+            ("old", [], "old functions[0] is not an object"),
+            ("old", {"names": [], "calls": 1, "errors": 0},
+             "old functions[0].names is not a nonempty string array"),
+            ("old", {"names": ["C_A"], "calls": 1, "errors": "x"},
+             "old functions[0].errors is not an integer >= 0"),
+            ("new", {"names": ["C_A"], "calls": True, "errors": 0},
+             "new functions[0].calls is not an integer >= 0"),
+            ("new", {"names": "C_A", "calls": 1, "errors": 0},
+             "new functions[0].names is not a nonempty string array"),
+        ]
+        for side, row, want in cases:
+            with self.subTest(side=side, row=row):
+                broken = profile_doc(F2_ROWS)
+                broken["functions"][0] = row
+                if side == "old":
+                    ok, detail, _ = self.gate6.compare_observed_profiles(
+                        broken, good)
+                else:
+                    ok, detail, _ = self.gate6.compare_observed_profiles(
+                        good, broken)
+                self.assertFalse(ok, detail)
+                self.assertIn(want, detail)
+        broken = profile_doc(F2_ROWS)
+        broken["evidence"]["gap_classes"]["observation"] = {
+            "status": "test", "causes": ["skipped", 7]}
+        ok, detail, _ = self.gate6.compare_observed_profiles(
+            broken, good)
+        self.assertFalse(ok, detail)
+        self.assertIn("has a non-string cause", detail)
+        broken = profile_doc(F2_ROWS)
+        broken["evidence"]["skipped"] = ["x"]
+        ok, detail, _ = self.gate6.compare_observed_profiles(
+            broken, good)
+        self.assertFalse(ok, detail)
+        self.assertIn("old skipped[0] is not an object", detail)
 
 
 class UpgradeGate6ProfileHarness:

@@ -57,9 +57,14 @@ INVENTORY_SECTIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}
 # matching production line (comments, `use` lines and test spans excluded).
 # Plain groups only: valid in both ERE (grep) and Python re.
 # Deliberately NOT matched (documented, each with its catcher):
-# - generic directory verbs (read_dir/opendir/readdir/getdents/openat):
-#   shared with other lanes' readers; hostenv's census sites co-occur
-#   with the bare-fd-path literal, `libc::dirfd`, or fn-name hits.
+# - generic directory verbs (read_dir/getdents/openat): shared with
+#   other lanes' readers; hostenv's census sites co-occur with the
+#   bare-fd-path literal, `libc::dirfd`, or fn-name hits. (opendir,
+#   readdir and closedir ARE matched: production uses are the discover
+#   snapshot and the workload census only.)
+# - message-text contents (strerror tables, remedy prose): covered by
+#   their matcher's row; the decision points (comparisons, matchers,
+#   classifiers) are all matched.
 # - `.opened`/`.label()`/`.as_bool()`/`.is_nested_proven()` bare methods:
 #   shared method names; defs are file-scoped, uses co-occur with path
 #   hits (`userns::`) or sit in cited fns.
@@ -83,10 +88,18 @@ EXACT_PATTERNS = [
     ("fd-breach", r"\bfd_reserve_breached\b"),
     ("fd-count", r"\bopen_fd_count_in\b"),
     ("fd-tick", r"\bFdReserveTick\b"),
+    ("fd-tick-from", r"\bfrom_counts\b"),
+    ("fd-tick-breached", r"\bbreached\b"),
+    ("fd-tick-note", r"\bnote_opened\b"),
+    ("fd-tick-note-n", r"\bnote_opened_n\b"),
+    ("fd-tick-park", r"\bnote_mount_table_park\b"),
+    ("fd-tick-sample-in", r"\bsample_in\b"),
+    ("fd-tick-sample-def", r"fn\s+sample\b", r"src/fd_budget\.rs$"),
     ("fd-defers", r"\breserve_defers\b"),
     ("fd-defers-next", r"\breserve_defers_next_open\b"),
     ("fd-claim", r"\bclaim_unreadable_report\b"),
     ("fd-noted", r"\bnote_unreadable_reported\b"),
+    ("fd-noted-flag", r"\bUNREADABLE_REPORTED\b"),
     ("fd-reserve-const", r"\bFD_RESERVE\b"),
     ("fd-max-handles", r"\bMAX_CONCURRENT_LIBRARY_HANDLES\b"),
     ("fd-budget-subject", r"\bLIBRARY_HANDLE_BUDGET_SUBJECT\b"),
@@ -99,6 +112,10 @@ EXACT_PATTERNS = [
     # handle-exhaustion classifier + attach/bank/capture/sweep policy
     ("fd-is-exhaustion", r"\bis_fd_exhaustion\b"),
     ("fd-is-exhaustion-multi", r"\bis_exhaustion_err\b"),
+    ("fd-exhausted-flag", r"\bfd_exhausted\b"),
+    ("fd-tick-exhausted-flag", r"\btick_fd_exhausted\b"),
+    ("fd-emfile", r"\bEMFILE\b"),
+    ("fd-enfile", r"\bENFILE\b"),
     ("fd-chain-errno", r"\battach_chain_errno\b"),
     ("fd-enfile-flag", r"\bexhausted_enfile\b"),
     ("fd-remedy", r"\bexhaustion_remedy\b"),
@@ -114,6 +131,15 @@ EXACT_PATTERNS = [
     ("fd-cap-limited", r"\bCaptureCapacityLimited\b"),
     ("fd-census-allowance", r"\bcensus_allowance\b"),
     ("fd-segment-policy", r"\bSegmentPolicy\b"),
+    ("fd-try-snapshot", r"fn\s+try_snapshot\b", r"sweep_attribution\.rs$"),
+    ("fd-snapshot-def", r"fn\s+snapshot\b", r"sweep_attribution\.rs$"),
+    ("fd-from-headroom", r"\bfrom_headroom\b"),
+    ("fd-fallback-proving", r"\bfallback_proving\b"),
+    ("fd-reserved", r"\breserved\b", r"sweep_attribution\.rs$"),
+    ("fd-stat-batch", r"\bstat_batch\b"),
+    ("fd-range-stat", r"\bRangeStat\b"),
+    ("fd-stat-result", r"\bStatResult\b"),
+    ("fd-max-proof-threads", r"\bMAX_PROOF_STAT_THREADS\b"),
     ("fd-lease", r"\bFdLease\b"),
     ("fd-lease-class", r"\bLeaseClass\b"),
     ("fd-reservation", r"\bReservationOwner\b"),
@@ -156,7 +182,7 @@ EXACT_PATTERNS = [
     ("close-readdir", r"\breaddir\b"),
     ("close-closedir", r"\bclosedir\b"),
     # caps module: bits, reads, drop
-    ("cap-bit", r"\bCAP_[A-Z]+_BIT\b"),
+    ("cap-bit", r"\bCAP_([A-Z]+_)+BIT\b"),
     ("cap-bits-table", r"\bCAP_BITS\b"),
     ("cap-kill-wd", r"\bCAP_KILL\b", r"watchdog\.rs$"),
     ("cap-ptrace-wd", r"\bCAP_SYS_PTRACE\b", r"(watchdog|doctor)\.rs$"),

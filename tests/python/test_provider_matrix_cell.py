@@ -1172,6 +1172,30 @@ class MainTests(unittest.TestCase):
             self.assertIn("overcount", observed["detail"])
             self.assertIn("C_Encrypt", observed["detail"])
 
+    def test_run_observed_split_bucket_overcount_fails_end_to_end(self):
+        # Each rv bucket sits exactly at the alias total, but the
+        # function total across buckets exceeds it: the manifest row
+        # fails on the aggregate alone end to end.
+        with tempfile.TemporaryDirectory() as tmp:
+            base, args = self.write_cell(tmp, traced_calls=61)
+            observed = json.loads((base / "observed-c.json").read_text(
+                encoding="utf-8"))
+            observed["functions"][0]["rv_counts"] = {
+                "0x0000000000000000": 61, "0x0000000000000001": 61}
+            (base / "observed-c.json").write_text(
+                json.dumps(observed), encoding="utf-8")
+            rc = _COMPARE.main(args)
+            self.assertEqual(1, rc)
+            rows = [json.loads(line) for line in
+                    (base / "results.jsonl").read_text(
+                        encoding="utf-8").splitlines()]
+            observed = next(row for row in rows
+                            if row["cell"] == "kryoptic-run-observed")
+            self.assertFalse(observed["pass"])
+            self.assertIn("overcount", observed["detail"])
+            self.assertIn("C_Initialize (all rv)", observed["detail"])
+            self.assertIn("captured total 122", observed["detail"])
+
     def test_suite_yes_empty_oracle_fails_vacuous(self):
         # A suite leg whose oracle logged nothing fails the
         # exact-recall row as vacuous-oracle, even with 61 attributed

@@ -241,13 +241,12 @@ def judge_run_observed(observed, module_path, oracle=None, capture=None,
         else:
             recall = call_recall
             undercount = call_recall != 1.0
-            over = _BASE.overcount_check(oracle, capture, alias_totals)
+            over = _BASE.overcount_check(capture, alias_totals)
             detail += (f"; oracle call_recall={call_recall:.4f} "
                        f"pair_recall={pair_recall:.4f} over {total} calls; "
                        f"overcount={len(over)}")
-            for (fn, rv_hex), upper, got in over[:5]:
-                detail += (f"; {fn} {rv_hex}: alias total {upper} "
-                           f"< captured {got}")
+            for part in _BASE.format_overcount(over):
+                detail += f"; {part}"
     if vacuous_oracle:
         return False, f"vacuous-oracle: {detail}", recall
     if undercount:

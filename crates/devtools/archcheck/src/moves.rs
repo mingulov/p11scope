@@ -4,7 +4,9 @@
 //!
 //! [`verify`] parses the listed files on both sides with `syn` and compares
 //! the multiset of items (functions, methods, types, constants, statics,
-//! trait impls, foreign items, macros) by normalised token text.
+//! trait impls, foreign items, macros) by canonical token sequence
+//! ([`crate::canon_tokens`]): attributes, header, body and literal bytes
+//! must match exactly.
 //!
 //! Ignored differences (the plan's comparison rules):
 //!
@@ -14,12 +16,12 @@
 //!   [`MoveReport::reexports_added`]);
 //! * `mod` declarations (`mod child;`, with any attributes); inline `mod`
 //!   blocks are flattened so their items are still compared;
-//! * a visibility widened from private to a restricted visibility
-//!   (`pub(super)`, `pub(crate)` or `pub(in path)`), counted in
-//!   [`MoveReport::visibility_widened`]. A widening to `pub` is not
-//!   ignored: the plan's rule names "at most `pub(in <the split root
-//!   module>)`", and this function is not told the split root, so any
-//!   restricted visibility is accepted and a fully public one is rejected.
+//! * a visibility widened from private to `pub(super)`, counted in
+//!   [`MoveReport::visibility_widened`]. The plan allows "at most `pub(in
+//!   <the split root module>)`", but this function is not told the split
+//!   root, so only the mover's safe form (`pub(super)` from a child) is
+//!   accepted; `pub(crate)`, `pub(in path)` and `pub` are rejected until
+//!   the interface carries the split root.
 //!
 //! Everything else is reported as [`MoveReport::changed`] (same kind and
 //! name on both sides, different tokens), [`MoveReport::missing`] (only on
@@ -29,12 +31,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use proc_macro2::TokenStream;
-use quote::ToTokens;
 use serde::{Deserialize, Serialize};
 use syn::spanned::Spanned;
 
-use crate::{ArchError, normalize_ws, read_source};
+use crate::{ArchError, canon_item, canon_tokens, read_source};
 
 /// Schema id written by the `moves` CLI output.
 pub const SCHEMA: &str = "p11scope-archcheck-moves/1";
@@ -51,7 +51,7 @@ pub struct MoveReport {
     pub items_head: usize,
     /// Matched items whose file differs between the sides.
     pub moved: usize,
-    /// Same kind and name on both sides but different normalised tokens.
+    /// Same kind and name on both sides but different canonical tokens.
     pub changed: Vec<String>,
     /// Items found only on the base side.
     pub missing: Vec<String>,
@@ -123,26 +123,34 @@ fn join(root: &Path, file: &Path) -> PathBuf {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Vis {
     Private,
-    Restricted,
-    Public,
+    /// Exactly `pub(super)`: the only accepted widening target.
+    Super,
+    /// `pub`, `pub(crate)` or `pub(in path)`: rejected widenings.
+    Other,
+}
+
+/// True for `pub(kind)` with a single-segment `kind` and no `in`.
+fn is_pub_kind(restricted: &syn::VisRestricted, kind: &str) -> bool {
+    restricted.in_token.is_none()
+        && restricted.path.leading_colon.is_none()
+        && restricted.path.segments.len() == 1
+        && restricted.path.segments[0].ident == kind
 }
 
 fn vis_class(vis: &syn::Visibility) -> Vis {
     match vis {
         syn::Visibility::Inherited => Vis::Private,
-        syn::Visibility::Public(_) => Vis::Public,
+        syn::Visibility::Public(_) => Vis::Other,
         syn::Visibility::Restricted(restricted) => {
-            // `pub(self)` is private; every other restriction is a
-            // genuine widening target.
-            let path = &restricted.path;
-            if restricted.in_token.is_none()
-                && path.leading_colon.is_none()
-                && path.segments.len() == 1
-                && path.segments[0].ident == "self"
-            {
+            // `pub(self)` is private. Only `pub(super)` is an accepted
+            // widening; `pub(crate)` and `pub(in path)` exceed the split
+            // root the mover may widen to.
+            if is_pub_kind(restricted, "self") {
                 Vis::Private
+            } else if is_pub_kind(restricted, "super") {
+                Vis::Super
             } else {
-                Vis::Restricted
+                Vis::Other
             }
         }
     }
@@ -152,9 +160,9 @@ fn vis_class(vis: &syn::Visibility) -> Vis {
 struct NormItem {
     kind: String,
     name: String,
-    /// Full normalised token text, visibility included.
+    /// Full canonical token sequence, visibility included.
     norm: String,
-    /// Normalised token text with the visibility stripped.
+    /// Canonical token sequence with the visibility stripped.
     bare: String,
     vis: Vis,
     /// Display path (root-joined) for descriptions.
@@ -173,9 +181,9 @@ impl NormItem {
 #[derive(Debug, Default)]
 struct Side {
     items: Vec<NormItem>,
-    /// Normalised `use` texts with multiplicity.
+    /// Canonical `use` texts with multiplicity.
     uses: HashMap<String, usize>,
-    /// Normalised `pub(crate) use` texts with multiplicity.
+    /// Canonical `pub(crate) use` texts with multiplicity.
     reexports: HashMap<String, usize>,
 }
 
@@ -235,7 +243,7 @@ impl Collector<'_> {
         for item in items {
             match item {
                 syn::Item::Use(item_use) => {
-                    let norm = normalize_ws(&item_use.to_token_stream().to_string());
+                    let norm = canon_item(item_use);
                     *self.side.uses.entry(norm.clone()).or_insert(0) += 1;
                     if is_pub_crate_use(item_use) {
                         *self.side.reexports.entry(norm).or_insert(0) += 1;
@@ -254,8 +262,8 @@ impl Collector<'_> {
                     self.push(
                         "fn",
                         item_fn.sig.ident.to_string(),
-                        normalize_ws(&item_fn.to_token_stream().to_string()),
-                        normalize_ws(&bare.to_token_stream().to_string()),
+                        canon_item(item_fn),
+                        canon_item(&bare),
                         vis_class(&item_fn.vis),
                         item_fn.span().start().line,
                     );
@@ -266,8 +274,8 @@ impl Collector<'_> {
                     self.push(
                         "struct",
                         item.ident.to_string(),
-                        normalize_ws(&item.to_token_stream().to_string()),
-                        normalize_ws(&bare.to_token_stream().to_string()),
+                        canon_item(item),
+                        canon_item(&bare),
                         vis_class(&item.vis),
                         item.span().start().line,
                     );
@@ -278,8 +286,8 @@ impl Collector<'_> {
                     self.push(
                         "enum",
                         item.ident.to_string(),
-                        normalize_ws(&item.to_token_stream().to_string()),
-                        normalize_ws(&bare.to_token_stream().to_string()),
+                        canon_item(item),
+                        canon_item(&bare),
                         vis_class(&item.vis),
                         item.span().start().line,
                     );
@@ -290,8 +298,8 @@ impl Collector<'_> {
                     self.push(
                         "union",
                         item.ident.to_string(),
-                        normalize_ws(&item.to_token_stream().to_string()),
-                        normalize_ws(&bare.to_token_stream().to_string()),
+                        canon_item(item),
+                        canon_item(&bare),
                         vis_class(&item.vis),
                         item.span().start().line,
                     );
@@ -302,8 +310,8 @@ impl Collector<'_> {
                     self.push(
                         "const",
                         item.ident.to_string(),
-                        normalize_ws(&item.to_token_stream().to_string()),
-                        normalize_ws(&bare.to_token_stream().to_string()),
+                        canon_item(item),
+                        canon_item(&bare),
                         vis_class(&item.vis),
                         item.span().start().line,
                     );
@@ -314,8 +322,8 @@ impl Collector<'_> {
                     self.push(
                         "static",
                         item.ident.to_string(),
-                        normalize_ws(&item.to_token_stream().to_string()),
-                        normalize_ws(&bare.to_token_stream().to_string()),
+                        canon_item(item),
+                        canon_item(&bare),
                         vis_class(&item.vis),
                         item.span().start().line,
                     );
@@ -326,8 +334,8 @@ impl Collector<'_> {
                     self.push(
                         "type",
                         item.ident.to_string(),
-                        normalize_ws(&item.to_token_stream().to_string()),
-                        normalize_ws(&bare.to_token_stream().to_string()),
+                        canon_item(item),
+                        canon_item(&bare),
                         vis_class(&item.vis),
                         item.span().start().line,
                     );
@@ -338,8 +346,8 @@ impl Collector<'_> {
                     self.push(
                         "trait",
                         item.ident.to_string(),
-                        normalize_ws(&item.to_token_stream().to_string()),
-                        normalize_ws(&bare.to_token_stream().to_string()),
+                        canon_item(item),
+                        canon_item(&bare),
                         vis_class(&item.vis),
                         item.span().start().line,
                     );
@@ -350,8 +358,8 @@ impl Collector<'_> {
                     self.push(
                         "trait-alias",
                         item.ident.to_string(),
-                        normalize_ws(&item.to_token_stream().to_string()),
-                        normalize_ws(&bare.to_token_stream().to_string()),
+                        canon_item(item),
+                        canon_item(&bare),
                         vis_class(&item.vis),
                         item.span().start().line,
                     );
@@ -368,7 +376,7 @@ impl Collector<'_> {
                         .as_ref()
                         .map(ToString::to_string)
                         .unwrap_or_else(|| format!("{}!", path_text(&item.mac.path)));
-                    let norm = normalize_ws(&item.to_token_stream().to_string());
+                    let norm = canon_item(item);
                     let line = item.span().start().line;
                     self.push("macro", name, norm.clone(), norm, Vis::Private, line);
                 }
@@ -383,21 +391,21 @@ impl Collector<'_> {
                     self.push(
                         "extern-crate",
                         name,
-                        normalize_ws(&item.to_token_stream().to_string()),
-                        normalize_ws(&bare.to_token_stream().to_string()),
+                        canon_item(item),
+                        canon_item(&bare),
                         vis_class(&item.vis),
                         item.span().start().line,
                     );
                 }
                 syn::Item::Verbatim(tokens) => {
-                    let norm = normalize_ws(&tokens.to_string());
+                    let norm = canon_tokens(tokens);
                     let name = self.verbatim_name();
                     // Verbatim carries no span; use line 0 so a description
                     // never claims a false position.
                     self.push("verbatim", name, norm.clone(), norm, Vis::Private, 0);
                 }
                 _ => {
-                    let norm = normalize_ws(&item.to_token_stream().to_string());
+                    let norm = canon_item(item);
                     let name = self.verbatim_name();
                     let line = item.span().start().line;
                     self.push("item", name, norm.clone(), norm, Vis::Private, line);
@@ -407,34 +415,39 @@ impl Collector<'_> {
     }
 
     /// One entry per associated item, each prefixed with the full impl
-    /// header (generics, trait, self type) so a moved method still proves
-    /// its header.
+    /// header, plus one `impl` entry for an empty block.
+    ///
+    /// The header is the whole [`syn::ItemImpl`] with its items removed,
+    /// canonicalized token-wise, so outer attributes, `default`, `unsafe`,
+    /// generics, trait polarity and path, self type and the `where` clause
+    /// all prove out. A split keeps each method's header identical on both
+    /// sides; only the methods move. Empty blocks (notably marker trait
+    /// impls) have no associated item to carry the header, so the block
+    /// itself is the entry: deleting one is a missing item.
     fn impl_block(&mut self, item: &syn::ItemImpl) {
-        let owner = ty_simple_name(&item.self_ty);
-        let mut header = TokenStream::new();
-        item.unsafety.to_tokens(&mut header);
-        item.impl_token.to_tokens(&mut header);
-        item.generics.to_tokens(&mut header);
-        if let Some((_, trait_path, _)) = &item.trait_ {
-            trait_path.to_tokens(&mut header);
-            syn::token::For::default().to_tokens(&mut header);
+        let mut headless = item.clone();
+        headless.items = Vec::new();
+        let header = canon_item(&headless);
+        if item.items.is_empty() {
+            self.push(
+                "impl",
+                impl_block_name(item),
+                header.clone(),
+                header,
+                Vis::Private,
+                item.span().start().line,
+            );
+            return;
         }
-        item.self_ty.to_tokens(&mut header);
-        let header = normalize_ws(&header.to_string());
+        let owner = ty_simple_name(&item.self_ty);
         for associated in &item.items {
             match associated {
                 syn::ImplItem::Fn(method) => {
                     let mut bare = method.clone();
                     bare.vis = syn::Visibility::Inherited;
                     let name = format!("{owner}::{}", method.sig.ident);
-                    let norm = format!(
-                        "{header} {}",
-                        normalize_ws(&method.to_token_stream().to_string())
-                    );
-                    let bare_text = format!(
-                        "{header} {}",
-                        normalize_ws(&bare.to_token_stream().to_string())
-                    );
+                    let norm = format!("{header} {}", canon_item(method));
+                    let bare_text = format!("{header} {}", canon_item(&bare));
                     let line = method.span().start().line;
                     self.push(
                         "method",
@@ -449,14 +462,8 @@ impl Collector<'_> {
                     let mut bare = associated.clone();
                     bare.vis = syn::Visibility::Inherited;
                     let name = format!("{owner}::{}", associated.ident);
-                    let norm = format!(
-                        "{header} {}",
-                        normalize_ws(&associated.to_token_stream().to_string())
-                    );
-                    let bare_text = format!(
-                        "{header} {}",
-                        normalize_ws(&bare.to_token_stream().to_string())
-                    );
+                    let norm = format!("{header} {}", canon_item(associated));
+                    let bare_text = format!("{header} {}", canon_item(&bare));
                     let line = associated.span().start().line;
                     self.push(
                         "assoc-const",
@@ -468,28 +475,19 @@ impl Collector<'_> {
                     );
                 }
                 syn::ImplItem::Type(associated) => {
-                    let norm = format!(
-                        "{header} {}",
-                        normalize_ws(&associated.to_token_stream().to_string())
-                    );
+                    let norm = format!("{header} {}", canon_item(associated));
                     let name = format!("{owner}::{}", associated.ident);
                     let line = associated.span().start().line;
                     self.push("assoc-type", name, norm.clone(), norm, Vis::Private, line);
                 }
                 syn::ImplItem::Macro(associated) => {
-                    let norm = format!(
-                        "{header} {}",
-                        normalize_ws(&associated.to_token_stream().to_string())
-                    );
+                    let norm = format!("{header} {}", canon_item(associated));
                     let name = format!("{owner}::{}!", path_text(&associated.mac.path));
                     let line = associated.span().start().line;
                     self.push("assoc-macro", name, norm.clone(), norm, Vis::Private, line);
                 }
                 _ => {
-                    let norm = format!(
-                        "{header} {}",
-                        normalize_ws(&associated.to_token_stream().to_string())
-                    );
+                    let norm = format!("{header} {}", canon_item(associated));
                     let name = format!("{owner}::{}", self.verbatim_name());
                     let line = associated.span().start().line;
                     self.push("assoc-item", name, norm.clone(), norm, Vis::Private, line);
@@ -503,8 +501,8 @@ impl Collector<'_> {
             syn::ForeignItem::Fn(foreign) => {
                 let mut bare = foreign.clone();
                 bare.vis = syn::Visibility::Inherited;
-                let norm = normalize_ws(&foreign.to_token_stream().to_string());
-                let bare_text = normalize_ws(&bare.to_token_stream().to_string());
+                let norm = canon_item(foreign);
+                let bare_text = canon_item(&bare);
                 let line = foreign.span().start().line;
                 self.push(
                     "extern-fn",
@@ -518,8 +516,8 @@ impl Collector<'_> {
             syn::ForeignItem::Static(foreign) => {
                 let mut bare = foreign.clone();
                 bare.vis = syn::Visibility::Inherited;
-                let norm = normalize_ws(&foreign.to_token_stream().to_string());
-                let bare_text = normalize_ws(&bare.to_token_stream().to_string());
+                let norm = canon_item(foreign);
+                let bare_text = canon_item(&bare);
                 let line = foreign.span().start().line;
                 self.push(
                     "extern-static",
@@ -533,8 +531,8 @@ impl Collector<'_> {
             syn::ForeignItem::Type(foreign) => {
                 let mut bare = foreign.clone();
                 bare.vis = syn::Visibility::Inherited;
-                let norm = normalize_ws(&foreign.to_token_stream().to_string());
-                let bare_text = normalize_ws(&bare.to_token_stream().to_string());
+                let norm = canon_item(foreign);
+                let bare_text = canon_item(&bare);
                 let line = foreign.span().start().line;
                 self.push(
                     "extern-type",
@@ -546,7 +544,7 @@ impl Collector<'_> {
                 );
             }
             syn::ForeignItem::Macro(foreign) => {
-                let norm = normalize_ws(&foreign.to_token_stream().to_string());
+                let norm = canon_item(foreign);
                 let line = foreign.span().start().line;
                 self.push(
                     "extern-macro",
@@ -558,7 +556,7 @@ impl Collector<'_> {
                 );
             }
             _ => {
-                let norm = normalize_ws(&item.to_token_stream().to_string());
+                let norm = canon_item(item);
                 let name = self.verbatim_name();
                 let line = item.span().start().line;
                 self.push("extern-item", name, norm.clone(), norm, Vis::Private, line);
@@ -586,8 +584,23 @@ fn path_text(path: &syn::Path) -> String {
         .join("::")
 }
 
+/// Display name of an empty impl block: the trait (with `!` polarity)
+/// and self type, or the self type for an inherent block. Generic
+/// arguments are dropped here; they still prove out through the header
+/// tokens, so two headers for one name compare as changed, not as a match.
+fn impl_block_name(item: &syn::ItemImpl) -> String {
+    let owner = ty_simple_name(&item.self_ty);
+    match &item.trait_ {
+        Some((polarity, path, _)) => {
+            let negative = if polarity.is_some() { "!" } else { "" };
+            format!("{negative}{} for {owner}", path_text(path))
+        }
+        None => format!("inherent {owner}"),
+    }
+}
+
 /// The shortest readable name of a self type: the last path segment, or
-/// the full normalised type when it is not a plain path.
+/// the full canonical type when it is not a plain path.
 fn ty_simple_name(ty: &syn::Type) -> String {
     match ty {
         syn::Type::Path(typed) if typed.qself.is_none() => typed
@@ -595,9 +608,9 @@ fn ty_simple_name(ty: &syn::Type) -> String {
             .segments
             .last()
             .map(|segment| segment.ident.to_string())
-            .unwrap_or_else(|| normalize_ws(&ty.to_token_stream().to_string())),
+            .unwrap_or_else(|| canon_item(ty)),
         syn::Type::Reference(reference) => ty_simple_name(&reference.elem),
-        _ => normalize_ws(&ty.to_token_stream().to_string()),
+        _ => canon_item(ty),
     }
 }
 
@@ -607,7 +620,7 @@ fn compare(base: Side, head: Side) -> MoveReport {
     let mut moved = 0;
     let mut visibility_widened = 0;
 
-    // Stage 1: exact normalised-text matches, preferring same-file pairs
+    // Stage 1: exact canonical-token matches, preferring same-file pairs
     // so only genuine cross-file matches count as moved.
     let mut base_by_norm: HashMap<&str, Vec<usize>> = HashMap::new();
     for (index, item) in base.items.iter().enumerate() {
@@ -636,7 +649,7 @@ fn compare(base: Side, head: Side) -> MoveReport {
     }
 
     // Stage 2: visibility-insensitive matches where the widening is
-    // private to restricted.
+    // private to `pub(super)`.
     let mut base_by_bare: HashMap<(&str, &str, &str), Vec<usize>> = HashMap::new();
     for (index, item) in base.items.iter().enumerate() {
         if !base_matched[index] {
@@ -659,7 +672,7 @@ fn compare(base: Side, head: Side) -> MoveReport {
             continue;
         };
         let Some(position) = candidates.iter().position(|base_index| {
-            base.items[*base_index].vis == Vis::Private && head_item.vis == Vis::Restricted
+            base.items[*base_index].vis == Vis::Private && head_item.vis == Vis::Super
         }) else {
             continue;
         };

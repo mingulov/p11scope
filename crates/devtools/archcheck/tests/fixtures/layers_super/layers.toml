@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Fixture layer table (layers_resolves_super_and_self_edges).
+schema = "p11scope-layers/1"
+layers = ["model", "observer", "commands"]
+
+[modules]
+discovery = "observer"
+inspect_system = "commands"

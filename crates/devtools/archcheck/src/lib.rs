@@ -138,11 +138,91 @@ pub fn walk_rs_files(dir: &Path) -> Result<Vec<PathBuf>, ArchError> {
 
 /// Collapse every run of whitespace in `text` to a single space.
 ///
-/// `TokenStream::to_string` already separates tokens with single spaces;
-/// this additionally normalises string literals and comments that carry
-/// newlines so fixtures can be compared across layouts.
+/// Display only: this also collapses whitespace *inside* string and doc
+/// literals, so two different literals can compare equal. Guard comparisons
+/// must use [`canon_tokens`] instead, which preserves literal bytes.
 pub fn normalize_ws(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Canonical token sequence of `tokens`, for guard comparisons.
+///
+/// Each token becomes one `\x1f`-separated part: idents by text, literals
+/// byte-for-byte (whitespace inside a literal is significant), punctuation
+/// by character and joint/alone spacing (so `::` differs from `: :`),
+/// groups by delimiter with their contents recursed. Inter-token whitespace
+/// and spans are ignored. Comments never appear: `syn` drops non-doc
+/// comments and doc comments arrive as literal attributes.
+pub fn canon_tokens(tokens: &proc_macro2::TokenStream) -> String {
+    let mut parts = Vec::new();
+    canon_stream(tokens, &mut parts);
+    parts.join("\x1f")
+}
+
+/// Canonical token sequence of any `ToTokens` value (see [`canon_tokens`]).
+pub fn canon_item<T: quote::ToTokens + ?Sized>(item: &T) -> String {
+    canon_tokens(&item.to_token_stream())
+}
+
+fn canon_stream(tokens: &proc_macro2::TokenStream, out: &mut Vec<String>) {
+    for tree in tokens.clone() {
+        match tree {
+            proc_macro2::TokenTree::Group(group) => {
+                let delimiter = match group.delimiter() {
+                    proc_macro2::Delimiter::Parenthesis => "()",
+                    proc_macro2::Delimiter::Brace => "{}",
+                    proc_macro2::Delimiter::Bracket => "[]",
+                    proc_macro2::Delimiter::None => "--",
+                };
+                out.push(format!("g<{delimiter}"));
+                canon_stream(&group.stream(), out);
+                out.push("g>".to_owned());
+            }
+            proc_macro2::TokenTree::Ident(ident) => out.push(format!("i:{ident}")),
+            proc_macro2::TokenTree::Punct(punct) => {
+                let spacing = match punct.spacing() {
+                    proc_macro2::Spacing::Alone => "a",
+                    proc_macro2::Spacing::Joint => "j",
+                };
+                out.push(format!("p:{}{spacing}", punct.as_char()));
+            }
+            proc_macro2::TokenTree::Literal(literal) => {
+                out.push(format!("l:{literal}"));
+            }
+        }
+    }
+}
+
+/// The string value of `#[path = "…"]`, if present.
+pub fn path_attr_value(attrs: &[syn::Attribute]) -> Option<String> {
+    for attr in attrs {
+        if !attr.path().is_ident("path") {
+            continue;
+        }
+        if let syn::Meta::NameValue(named) = &attr.meta
+            && let syn::Expr::Lit(literal) = &named.value
+            && let syn::Lit::Str(text) = &literal.lit
+        {
+            return Some(text.value());
+        }
+    }
+    None
+}
+
+/// Lexically clean a joined path (`.` and `..` resolved, no filesystem
+/// access), so `#[path]` values with parent segments still match.
+pub fn clean_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// Module path of `file` relative to `src_root`, using `::` separators.

@@ -74,6 +74,27 @@ fn layers_resolves_path_attr_modules() {
 }
 
 #[test]
+fn layers_resolves_super_and_self_edges() {
+    // A deeply nested child naming a higher layer through `super::`
+    // chains is an upward edge; `super::`/`self::` paths staying inside
+    // the same top-level module are not.
+    let root = stage_fixture("layers_super");
+    let table = layers::load_table(&root.join("layers.toml")).unwrap();
+    let edges = layers::upward_edges(&root.join("src"), &table).unwrap();
+    assert_eq!(edges.len(), 1, "expected one edge group, got {edges:?}");
+    let edge = &edges[0];
+    assert_eq!(edge.from_module, "discovery", "{edge:?}");
+    assert_eq!(edge.to_module, "inspect_system", "{edge:?}");
+    assert_eq!(edge.from_layer, "observer", "{edge:?}");
+    assert_eq!(edge.to_layer, "commands", "{edge:?}");
+    // One `use super::…` plus one `super::…` path in tick(), plus one more
+    // path inside the inline `inner` module (four `super::` hops); the
+    // same-module `super::helper`/`self::local` imports add nothing.
+    assert_eq!(edge.count, 3, "{edge:?}");
+    assert!(edge.sample.contains("tick.rs"), "{edge:?}");
+}
+
+#[test]
 fn layers_unknown_module_is_an_error() {
     // A module without a table row must fail closed, not silently fall out
     // of the ratchet.

@@ -111,6 +111,46 @@ fn census_lists_collection_fields_and_classifies_metered() {
         assert!(row.line > 0, "{row:?}");
         assert!(!row.ty.is_empty(), "{row:?}");
         assert!(row.file.ends_with(".rs"), "{row:?}");
+        assert!(!row.optional, "{row:?}");
+    }
+}
+
+#[test]
+fn census_reports_optional_collections() {
+    // `Option<BTreeMap<…>>` is an owned table when `Some`: it is a census
+    // row with the wrapper recorded, as is `Option` around `Metered<…>`.
+    let root = stage_fixture("census_option");
+    let owners = ["Engine".to_owned()];
+    let rows = census::collection_fields(&root.join("src"), &owners).unwrap();
+    let summary: Vec<(String, String, bool, bool)> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.field.clone(),
+                row.container.clone(),
+                row.metered,
+                row.optional,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("optional".to_owned(), "BTreeMap".to_owned(), false, true),
+            ("direct".to_owned(), "BTreeMap".to_owned(), false, false),
+            ("maybe_metered".to_owned(), "HashMap".to_owned(), true, true),
+        ],
+        "unexpected census rows: {rows:?}"
+    );
+    let optional = rows.iter().find(|row| row.field == "optional").unwrap();
+    assert!(
+        optional.ty.contains("Option"),
+        "wrapper lost from type text: {}",
+        optional.ty
+    );
+    for row in &rows {
+        assert!(row.line > 0, "{row:?}");
+        assert!(row.file.ends_with(".rs"), "{row:?}");
     }
 }
 

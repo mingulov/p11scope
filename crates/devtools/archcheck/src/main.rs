@@ -265,12 +265,13 @@ fn cmd_census(args: &[String]) -> i32 {
         println!("collection fields: {}", fields.len());
         for field in &fields {
             println!(
-                "  {}::{}: {} [{}]{} ({}:{})",
+                "  {}::{}: {} [{}]{}{} ({}:{})",
                 field.owner,
                 field.field,
                 field.ty,
                 field.container,
                 if field.metered { " metered" } else { "" },
+                if field.optional { " optional" } else { "" },
                 field.file,
                 field.line
             );

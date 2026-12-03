@@ -3,10 +3,19 @@
 //! Upward layer edges per module pair, for the `layers.toml` ratchet.
 //!
 //! [`upward_edges`] walks every `*.rs` file under `src`, reads every `use`
-//! item and every `crate::`-rooted path, attributes each to its top-level
-//! module pair, and reports the pairs whose target layer is higher than the
-//! source layer. Layer order is the order of the `layers` array in the
-//! table (lowest first).
+//! item and every `crate::`-, `self::`- or `super::`-rooted path,
+//! attributes each to its top-level module pair, and reports the pairs
+//! whose target layer is higher than the source layer. Layer order is the
+//! order of the `layers` array in the table (lowest first).
+//!
+//! `self::` and `super::…` paths resolve against the visitor's logical
+//! module stack (the file's module plus enclosing inline `mod` blocks), so
+//! a deeply nested child naming a higher layer through a `super::` chain
+//! still counts. Paths that escape the crate root or nest keywords past
+//! the leading run cannot compile and are skipped, never misattributed.
+//! Bare first segments (`foo::bar`) name extern crates, scoped imports or
+//! locals in edition 2018+: a cross-module reference without a `use` does
+//! not compile, and the matching `use` is counted instead.
 //!
 //! File layout decides the module, except for `#[path]` module
 //! declarations: every declaration-form `#[path = "…"] mod name;` is read
@@ -16,21 +25,21 @@
 //! root declarations). Only declaration-form paths are followed; a module
 //! reached through three nested `#[path]` hops falls back to file layout.
 //!
-//! A `crate::` path inside a macro invocation is still counted: macro
-//! token streams are scanned for `crate :: …` runs (a `quote!` template
-//! counts too; recall beats precision here as in `sites`). One deliberate
-//! limit remains: a single-segment `crate::name` reference is counted
-//! only when `name` is a known module, otherwise it is assumed to be a
-//! crate-root item and skipped.
+//! A `crate::`/`super::`/`self::` path inside a macro invocation is still
+//! counted: macro token streams are scanned for those runs (a `quote!`
+//! template counts too; recall beats precision here as in `sites`). One
+//! deliberate limit remains: a single-segment `crate::name` reference is
+//! counted only when `name` is a known module, otherwise it is assumed to
+//! be a crate-root item and skipped.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
-use crate::{ArchError, module_path_for, read_source, walk_rs_files};
+use crate::{ArchError, clean_path, module_path_for, path_attr_value, read_source, walk_rs_files};
 
 /// Schema id written by the `layers` CLI output.
 pub const SCHEMA: &str = "p11scope-archcheck-layers/1";
@@ -172,6 +181,7 @@ pub fn upward_edges(src: &Path, table: &LayerTable) -> Result<Vec<Edge>, ArchErr
         let mut visitor = EdgeVisitor {
             edges: Vec::new(),
             sample_base,
+            stack: path_map.full_segments(src, file),
         };
         visitor.visit_file(&parsed);
         for (segments, line) in visitor.edges {
@@ -263,9 +273,12 @@ fn target_module(segments: &[String], table: &LayerTable) -> Option<String> {
 }
 
 struct EdgeVisitor {
-    /// (`crate::`-relative segments, `file:line` sample).
+    /// (crate-relative segments, `file:line` sample).
     edges: Vec<(Vec<String>, String)>,
     sample_base: String,
+    /// Logical module stack: the file's module plus enclosing inline
+    /// `mod` blocks, for `self::`/`super::` resolution.
+    stack: Vec<String>,
 }
 
 impl EdgeVisitor {
@@ -275,66 +288,108 @@ impl EdgeVisitor {
     }
 }
 
+/// Resolve a `crate::`/`self::`/`super::…` segment list against `stack` to
+/// crate-relative segments. `None` when the path escapes the crate root or
+/// nests keywords past the leading run (invalid code; skipped, never
+/// misattributed).
+fn resolve_absolute(stack: &[String], segments: &[String]) -> Option<Vec<String>> {
+    let (mut base, index) = match segments.first().map(String::as_str) {
+        Some("crate") => (Vec::new(), 1),
+        Some("self") => (stack.to_vec(), 1),
+        Some("super") => {
+            let mut base = stack.to_vec();
+            let mut index = 0;
+            while segments
+                .get(index)
+                .is_some_and(|segment| segment == "super")
+            {
+                base.pop()?;
+                index += 1;
+            }
+            (base, index)
+        }
+        _ => return None,
+    };
+    let rest = &segments[index..];
+    for (position, segment) in rest.iter().enumerate() {
+        let last = position + 1 == rest.len();
+        if segment == "super" || segment == "crate" || (segment == "self" && !last) {
+            return None;
+        }
+    }
+    base.extend_from_slice(rest);
+    Some(base)
+}
+
 impl<'ast> Visit<'ast> for EdgeVisitor {
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
-        // Only `crate::`-rooted imports are intra-crate edges; anything
-        // else is external.
-        let mut tree = &item.tree;
-        if let syn::UseTree::Path(path) = tree
-            && path.ident == "crate"
-        {
-            tree = &path.tree;
-        } else {
-            return;
-        }
+        // Only `crate::`/`self::`/`super::`-rooted imports are intra-crate
+        // edges; anything else names an extern crate.
         let line = item.span().start().line;
-        // Expand leaves: each leaf records the module path (all segments
-        // but the imported item).
         let mut leaves: Vec<Vec<String>> = Vec::new();
-        collect_leaves(tree, &mut Vec::new(), &mut leaves);
-        for mut leaf in leaves {
-            if leaf.len() > 1 {
-                leaf.pop();
-            }
-            // A single-segment leaf borrows the singleton rule in
-            // `target_module`; an empty leaf (`use crate;`) is skipped.
-            if leaf.is_empty() {
+        collect_leaves(&item.tree, &mut Vec::new(), &mut leaves);
+        for leaf in leaves {
+            let Some(first) = leaf.first() else {
+                continue;
+            };
+            if first != "crate" && first != "self" && first != "super" {
                 continue;
             }
-            self.record(leaf, line);
+            let Some(absolute) = resolve_absolute(&self.stack, &leaf) else {
+                continue;
+            };
+            if absolute.is_empty() {
+                continue;
+            }
+            self.record(absolute, line);
+        }
+    }
+
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        if node.content.is_some() {
+            self.stack.push(node.ident.to_string());
+            syn::visit::visit_item_mod(self, node);
+            self.stack.pop();
         }
     }
 
     fn visit_path(&mut self, path: &'ast syn::Path) {
         if path.leading_colon.is_none()
             && let Some(first) = path.segments.first()
-            && first.ident == "crate"
+            && (first.ident == "crate" || first.ident == "self" || first.ident == "super")
         {
             let segments: Vec<String> = path
                 .segments
                 .iter()
-                .skip(1)
                 .map(|segment| segment.ident.to_string())
                 .collect();
-            if !segments.is_empty() {
-                self.record(segments, path.span().start().line);
+            if let Some(absolute) = resolve_absolute(&self.stack, &segments)
+                && !absolute.is_empty()
+            {
+                self.record(absolute, path.span().start().line);
             }
         }
         syn::visit::visit_path(self, path);
     }
 
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
-        scan_crate_paths(&node.tokens, &self.sample_base, &mut self.edges);
+        scan_macro_paths(
+            &node.tokens,
+            &self.sample_base,
+            &self.stack,
+            &mut self.edges,
+        );
         syn::visit::visit_macro(self, node);
     }
 }
 
-/// Find `crate :: a :: b …` runs in macro tokens (recursing into groups).
-/// `pub(crate)` and `extern crate` never match: both lack the `::` after
-/// `crate`.
-fn scan_crate_paths(
+/// Find `crate :: …`, `super :: …` and `self :: …` runs in macro tokens
+/// (recursing into groups), resolved against `stack`. `pub(crate)` and
+/// `extern crate` never match: both lack the `::` after `crate`.
+fn scan_macro_paths(
     tokens: &proc_macro2::TokenStream,
     sample_base: &str,
+    stack: &[String],
     edges: &mut Vec<(Vec<String>, String)>,
 ) {
     let tokens: Vec<_> = tokens.clone().into_iter().collect();
@@ -342,12 +397,14 @@ fn scan_crate_paths(
     while index < tokens.len() {
         match &tokens[index] {
             proc_macro2::TokenTree::Group(group) => {
-                scan_crate_paths(&group.stream(), sample_base, edges);
+                scan_macro_paths(&group.stream(), sample_base, stack, edges);
                 index += 1;
             }
-            proc_macro2::TokenTree::Ident(krate) if krate == "crate" => {
-                let line = krate.span().start().line;
-                let mut run = Vec::new();
+            proc_macro2::TokenTree::Ident(keyword)
+                if keyword == "crate" || keyword == "super" || keyword == "self" =>
+            {
+                let line = keyword.span().start().line;
+                let mut run = vec![keyword.to_string()];
                 let mut cursor = index + 1;
                 while is_double_colon(&tokens, cursor) {
                     if let Some(proc_macro2::TokenTree::Ident(segment)) = tokens.get(cursor + 2) {
@@ -357,8 +414,12 @@ fn scan_crate_paths(
                         break;
                     }
                 }
-                if !run.is_empty() {
-                    edges.push((run, format!("{sample_base}:{line}")));
+                // A lone keyword without `::` is not a path.
+                if run.len() > 1
+                    && let Some(absolute) = resolve_absolute(stack, &run)
+                    && !absolute.is_empty()
+                {
+                    edges.push((absolute, format!("{sample_base}:{line}")));
                 }
                 index = cursor.max(index + 1);
             }
@@ -379,8 +440,8 @@ fn is_double_colon(tokens: &[proc_macro2::TokenTree], index: usize) -> bool {
     )
 }
 
-/// Every leaf import path under `tree` (idents only, `crate` stripped by
-/// the caller).
+/// Every leaf import path under `tree` (idents only, leading keyword
+/// kept for the caller to resolve).
 fn collect_leaves(tree: &syn::UseTree, prefix: &mut Vec<String>, out: &mut Vec<Vec<String>>) {
     match tree {
         syn::UseTree::Path(path) => {
@@ -424,17 +485,57 @@ impl PathMap {
         if let Some(top) = self.files.get(file) {
             return Some(top.clone());
         }
-        let mut best: Option<&(PathBuf, String)> = None;
+        self.dir_for(file).map(|(_, top)| top.clone())
+    }
+
+    /// The longest matching target directory for `file`, if any.
+    fn dir_for(&self, file: &Path) -> Option<(&PathBuf, &String)> {
+        let mut best: Option<(&PathBuf, &String)> = None;
         for entry in &self.dirs {
             let inside = file.starts_with(&entry.0);
-            let longer = best.is_none_or(|current| {
+            let longer = best.is_none_or(|current: (&PathBuf, &String)| {
                 entry.0.components().count() > current.0.components().count()
             });
             if inside && longer {
-                best = Some(entry);
+                best = Some((&entry.0, &entry.1));
             }
         }
-        best.map(|entry| entry.1.clone())
+        best
+    }
+
+    /// Full module segments of `file` for `super`/`self` resolution: an
+    /// exact `#[path]` target is its declared top; a file under a mapped
+    /// `…/mod.rs` directory is the top plus the relative path; every other
+    /// file uses file layout. The crate root is the empty stack.
+    fn full_segments(&self, src: &Path, file: &Path) -> Vec<String> {
+        if let Some(top) = self.files.get(file) {
+            return vec![top.clone()];
+        }
+        if let Some((dir, top)) = self.dir_for(file) {
+            let mut segments = vec![top.clone()];
+            if let Ok(relative) = file.strip_prefix(dir) {
+                let mut parts: Vec<String> = relative
+                    .components()
+                    .map(|component| component.as_os_str().to_string_lossy().into_owned())
+                    .collect();
+                if let Some(last) = parts.last_mut()
+                    && let Some(stem) = last.strip_suffix(".rs")
+                {
+                    *last = stem.to_owned();
+                }
+                if parts.last().is_some_and(|last| last == "mod") {
+                    parts.pop();
+                }
+                segments.extend(parts);
+            }
+            return segments;
+        }
+        let layout = module_path_for(src, file);
+        if layout.is_empty() {
+            Vec::new()
+        } else {
+            layout.split("::").map(str::to_owned).collect()
+        }
     }
 }
 
@@ -541,36 +642,4 @@ impl<'ast> Visit<'ast> for PathDeclVisitor<'_> {
             self.map.dirs.push((dir.to_path_buf(), top));
         }
     }
-}
-
-/// The string value of `#[path = "…"]`, if present.
-fn path_attr_value(attrs: &[syn::Attribute]) -> Option<String> {
-    for attr in attrs {
-        if !attr.path().is_ident("path") {
-            continue;
-        }
-        if let syn::Meta::NameValue(named) = &attr.meta
-            && let syn::Expr::Lit(literal) = &named.value
-            && let syn::Lit::Str(text) = &literal.lit
-        {
-            return Some(text.value());
-        }
-    }
-    None
-}
-
-/// Lexically clean a joined path (`.` and `..` resolved, no filesystem
-/// access), so `#[path]` values with parent segments still match.
-fn clean_path(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
 }

@@ -95,3 +95,25 @@ fn api_lists_public_items_with_signatures() {
         assert!(!item.signature.is_empty(), "{item:?}");
     }
 }
+
+#[test]
+fn api_respects_privacy_and_path_attr() {
+    // A `pub` item in a file loaded by a private `mod` is not API; items
+    // in a `#[path]`-mapped file are reported under the declared module
+    // name, not the file layout; a `#[macro_export]` macro escapes its
+    // private module to the crate root.
+    let root = stage_fixture("api_privacy");
+    let items = api::public_items(&root).unwrap();
+    let paths: Vec<&str> = items.iter().map(|item| item.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        vec!["exposed", "exposed::shown", "leaked"],
+        "unexpected API inventory: {items:?}"
+    );
+    let shown = items
+        .iter()
+        .find(|item| item.path == "exposed::shown")
+        .unwrap();
+    assert_eq!(shown.kind, "fn", "{shown:?}");
+    assert!(shown.file.ends_with("file.rs"), "{shown:?}");
+}

@@ -674,6 +674,21 @@ class BothDirectionsEndToEndTests(unittest.TestCase):
         self.assertIn("verdict=False", row["detail"])
         self.assertIn("terminal:", row["detail"])
 
+    def test_empty_oracle_fails_vacuous_end_to_end(self):
+        # No traced calls on either leg is a qualified vacuous
+        # failure on both oracle rows, never a pass.
+        rv = "0x0000000000000000"
+        rows = [function_row(["C_GetSlotList"], 3, {rv: 3})]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows, traced_calls=0)
+            result, rows = self.run_cell(cell)
+        self.assertEqual(result.returncode, 1,
+                         result.stdout + result.stderr)
+        for name in ("pkcs11-check-manifest-exact",
+                     "pkcs11-check-default-coverage"):
+            self.assertFalse(rows[name]["pass"], rows[name]["detail"])
+            self.assertIn("vacuous", rows[name]["detail"])
+
     def test_full_mode_does_not_gate_the_verdict_end_to_end(self):
         # UNVERIFIED: even a drifted full-mode verdict passes the
         # gate end to end, with the marker in the row detail.

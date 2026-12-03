@@ -1577,15 +1577,65 @@ PROFILE_DETAIL_VALUES = frozenset({
 })
 
 
+# Strict schema for the gap_classes loss-class entries: each named
+# class must be an object with exactly the LOSS_CLASS_KEYS keys, a
+# string status inside its enum, and a unique string causes array.
+# Mirrors the stable v0.7.1/current observed-profile-v3 gap_classes
+# contract for the three loss classes; scalar leaves are out of scope
+# by design. A frozen data table, never code: the closure scan
+# exempts exactly this assignment.
+LOSS_CLASS_SCHEMAS = {
+    "observation": frozenset({"exact", "lossy"}),
+    "attribution": frozenset({"attested", "withheld"}),
+    "semantics": frozenset({"complete", "degraded", "not_applicable"}),
+}
+LOSS_CLASS_KEYS = frozenset({"status", "causes"})
+
+
+def loss_classes_error(gap_classes: dict) -> str:
+    """First loss-class schema violation, else "".
+
+    Parses the three loss-class entries against LOSS_CLASS_SCHEMAS:
+    unknown field, missing field, wrong type and unknown enum value
+    each refuse with a typed message naming the class and rule.
+    """
+    for name, statuses in LOSS_CLASS_SCHEMAS.items():
+        entry = gap_classes.get(name)
+        if not isinstance(entry, dict):
+            return f"gap_classes.{name} is not an object"
+        keys = set(entry)
+        if keys != LOSS_CLASS_KEYS:
+            missing = sorted(LOSS_CLASS_KEYS - keys)
+            if missing:
+                return f"gap_classes.{name} is missing {missing}"
+            extra = sorted(keys - LOSS_CLASS_KEYS)
+            return f"gap_classes.{name} has unknown fields {extra}"
+        status = entry["status"]
+        if not isinstance(status, str):
+            return f"gap_classes.{name}.status is not a string"
+        if status not in statuses:
+            return (f"gap_classes.{name}.status {status!r} is not in "
+                    f"{sorted(statuses)}")
+        causes = entry["causes"]
+        if not isinstance(causes, list):
+            return f"gap_classes.{name}.causes is not an array"
+        if any(not isinstance(item, str) for item in causes):
+            return f"gap_classes.{name}.causes has a non-string cause"
+        if len(set(causes)) != len(causes):
+            return f"gap_classes.{name}.causes has duplicate causes"
+    return ""
+
+
 def profile_report_shape_error(document: dict) -> str:
     """First typed-shape mismatch of an observed-profile doc, else "".
 
     Reads only envelope keys (never counts): the F2 compare below
-    owns every count and cause read. Each side must carry the three
-    loss-class objects, checked here independently of the comparison
-    so a class that is missing or scalar on both sides refuses
-    instead of silently skipping its causes. Genuine scalar leaves
-    (open_calls, settlement, stdout_data_sink) are not constrained.
+    owns every count and cause read. Both sides parse their
+    loss-class entries through LOSS_CLASS_SCHEMAS first, so unknown
+    fields, missing fields, wrong types and unknown enum values
+    refuse per side instead of silently skipping causes during the
+    comparison. Genuine scalar leaves (open_calls, settlement,
+    stdout_data_sink) are not constrained.
     """
     if not isinstance(document, dict):
         return "report is not an object"
@@ -1601,9 +1651,9 @@ def profile_report_shape_error(document: dict) -> str:
     classes = evidence.get("gap_classes")
     if not isinstance(classes, dict):
         return "gap_classes is not an object"
-    for name in ("observation", "attribution", "semantics"):
-        if not isinstance(classes.get(name), dict):
-            return f"gap_classes.{name} is not an object"
+    loss_error = loss_classes_error(classes)
+    if loss_error:
+        return loss_error
     if not isinstance(evidence.get("skipped"), list):
         return "skipped is not an array"
     if not isinstance(document.get("functions"), list):
@@ -1636,9 +1686,11 @@ def compare_observed_profiles(old: dict, new: dict) -> tuple:
 
     Both observed-profile v3 documents come from the same workload
     (PROFILE_EXITS_COUNT short-lived exits plus one SoftHSM child)
-    under `run --manifest`. Per-function (calls, errors) compare
-    exactly over rows joined by sorted names (a duplicated join or a
-    row the other side lacks fails); the new (completeness,
+    under `run --manifest`. Both sides parse their loss-class entries
+    through LOSS_CLASS_SCHEMAS first; the cause comparison below then
+    walks exactly the schema classes. Per-function (calls, errors)
+    compare exactly over rows joined by sorted names (a duplicated
+    join or a row the other side lacks fails); the new (completeness,
     verdict_detail) must equal old or improve to COMPLETE with a
     clean_proven detail; every new gap cause and skipped pair must
     already occur on the old side. The old side must carry at least
@@ -1721,29 +1773,14 @@ def compare_observed_profiles(old: dict, new: dict) -> tuple:
             f"{new_pair[0]}/{new_pair[1]}"), extra
     old_classes = old["evidence"]["gap_classes"]
     new_classes = new["evidence"]["gap_classes"]
-    for key in sorted(set(old_classes) | set(new_classes)):
-        old_entry = old_classes.get(key)
-        new_entry = new_classes.get(key)
-        if isinstance(old_entry, dict) or isinstance(new_entry, dict):
-            if (not isinstance(old_entry, dict)
-                    or not isinstance(new_entry, dict)):
-                return False, (
-                    f"gap class {key!r} changes shape across builds"), extra
-            old_causes = old_entry.get("causes")
-            new_causes = new_entry.get("causes")
-            if (not isinstance(old_causes, list)
-                    or not isinstance(new_causes, list)):
-                return False, (
-                    f"gap class {key!r} lacks a causes array"), extra
-            if any(not isinstance(item, str)
-                   for item in old_causes + new_causes):
-                return False, (
-                    f"gap class {key!r} has a non-string cause"), extra
-            added = sorted(set(new_causes) - set(old_causes))
-            if added:
-                return False, (
-                    f"new gap causes exceed old in {key!r}: {added} "
-                    f"(old {sorted(set(old_causes))})"), extra
+    for key in LOSS_CLASS_SCHEMAS:
+        old_causes = old_classes[key]["causes"]
+        new_causes = new_classes[key]["causes"]
+        added = sorted(set(new_causes) - set(old_causes))
+        if added:
+            return False, (
+                f"new gap causes exceed old in {key!r}: {added} "
+                f"(old {sorted(set(old_causes))})"), extra
     old_skipped, error = skipped_pairs(
         old["evidence"]["skipped"], "old")
     if error:

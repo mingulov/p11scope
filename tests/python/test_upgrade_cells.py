@@ -292,8 +292,10 @@ def profile_doc(rows, completeness="COMPLETE", detail="clean_proven",
     classes = {"observation": [], "attribution": [], "semantics": []}
     for name, values in (causes or {}).items():
         classes[name] = list(values)
+    statuses = {"observation": "exact", "attribution": "attested",
+                "semantics": "complete"}
     gap_classes = {
-        name: {"status": "test", "causes": values}
+        name: {"status": statuses[name], "causes": values}
         for name, values in classes.items()
     }
     gap_classes.update({"open_calls": 0, "settlement": "proven",
@@ -3869,7 +3871,12 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
             "until_ns", "first_ns", "first_seen_ns", "last_seen_ns",
             "in_flight", "observation",
         }
-        allowlist_assigns = {"EXACT_ENTRIES_KEYS", "EXACT_COVERAGE_KEYS"}
+        # LOSS_CLASS_SCHEMAS is data, not a read: the strict
+        # loss-class entry schema declares the class names and status
+        # enums the parser matches against; only constants inside that
+        # one assignment are exempt, never the functions using it.
+        allowlist_assigns = {"EXACT_ENTRIES_KEYS", "EXACT_COVERAGE_KEYS",
+                             "LOSS_CLASS_SCHEMAS"}
         # report_usage_totals is the ruling-ordered exception: raw
         # per-report accounting (not measured comparison) must read
         # entries/count outside child_usage. Narrow to exactly those
@@ -3883,12 +3890,6 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
         # profile counts either.
         profile_reader = "compare_observed_profiles"
         profile_words = {"calls", "errors"}
-        # profile_report_shape_error names the loss-class keys to
-        # require their objects on each side. Narrow to exactly the
-        # class-name word that collides with the inventory closure;
-        # any other usage word there still fails.
-        shape_reader = "profile_report_shape_error"
-        shape_words = {"observation"}
         offenders = []
 
         def is_allowlist_assign(node):
@@ -3919,10 +3920,6 @@ class UpgradeGate6LedgerTests(unittest.TestCase):
                     and not (
                         func == profile_reader
                         and child.value in profile_words
-                    )
-                    and not (
-                        func == shape_reader
-                        and child.value in shape_words
                     )
                 ):
                     offenders.append(
@@ -4950,21 +4947,14 @@ class UpgradeGate6ProfileCompareTests(unittest.TestCase):
         self.assertIn(
             "new report untyped: gap_classes.observation is not an "
             "object", detail)
-        extra_old = profile_doc(F2_ROWS)
-        extra_old["evidence"]["gap_classes"]["zzz_extra"] = {
-            "status": "x", "causes": []}
-        extra_new = profile_doc(F2_ROWS)
-        extra_new["evidence"]["gap_classes"]["zzz_extra"] = 7
-        ok, detail, _ = self.gate6.compare_observed_profiles(
-            extra_old, extra_new)
-        self.assertFalse(ok, detail)
-        self.assertIn("changes shape across builds", detail)
         broken = profile_doc(F2_ROWS)
         broken["evidence"]["gap_classes"]["observation"] = {}
         ok, detail, _ = self.gate6.compare_observed_profiles(
             good, broken)
         self.assertFalse(ok, detail)
-        self.assertIn("lacks a causes array", detail)
+        self.assertIn(
+            "new report untyped: gap_classes.observation is missing "
+            "['causes', 'status']", detail)
         broken = profile_doc(F2_ROWS)
         broken["evidence"]["skipped"] = [{"name": "x"}]
         ok, detail, _ = self.gate6.compare_observed_profiles(
@@ -4996,7 +4986,7 @@ class UpgradeGate6ProfileCompareTests(unittest.TestCase):
                 self.assertIn(want, detail)
         broken = profile_doc(F2_ROWS)
         broken["evidence"]["gap_classes"]["observation"] = {
-            "status": "test", "causes": ["skipped", 7]}
+            "status": "exact", "causes": ["skipped", 7]}
         ok, detail, _ = self.gate6.compare_observed_profiles(
             broken, good)
         self.assertFalse(ok, detail)
@@ -5049,9 +5039,83 @@ class UpgradeGate6ProfileCompareTests(unittest.TestCase):
                     old, new)
                 self.assertFalse(ok, detail)
                 if shape == "missing":
-                    self.assertIn("lacks a causes array", detail)
+                    self.assertIn("is missing ['causes']", detail)
                 else:
                     self.assertIn("has a non-string cause", detail)
+
+    def test_loss_class_schema_refusals_are_typed(self):
+        # Every entry-schema rule refuses with a typed message naming
+        # the class and rule: unknown field, missing field, wrong type
+        # and unknown enum value, on both sides and on the new side
+        # alone (proving per-side parsing).
+        cases = [
+            ("missing-status",
+             lambda entry: entry.pop("status"),
+             "gap_classes.observation is missing ['status']"),
+            ("unknown-field",
+             lambda entry: entry.__setitem__("extra", 1),
+             "gap_classes.observation has unknown fields ['extra']"),
+            ("non-string-status",
+             lambda entry: entry.__setitem__("status", 7),
+             "gap_classes.observation.status is not a string"),
+            ("bad-enum-status",
+             lambda entry: entry.__setitem__("status", "bogus"),
+             "gap_classes.observation.status 'bogus' is not in "
+             "['exact', 'lossy']"),
+            ("non-list-causes",
+             lambda entry: entry.__setitem__("causes", "skipped"),
+             "gap_classes.observation.causes is not an array"),
+            ("duplicate-causes",
+             lambda entry: entry.__setitem__(
+                 "causes", ["skipped", "skipped"]),
+             "gap_classes.observation.causes has duplicate causes"),
+        ]
+        for shape, mutate, want in cases:
+            for sides in ("both", "new-only"):
+                with self.subTest(shape=shape, sides=sides):
+                    old = profile_doc(F2_ROWS)
+                    new = profile_doc(F2_ROWS)
+                    docs = (old, new) if sides == "both" else (new,)
+                    for doc in docs:
+                        mutate(doc["evidence"]["gap_classes"][
+                            "observation"])
+                    ok, detail, _ = self.gate6.compare_observed_profiles(
+                        old, new)
+                    self.assertFalse(ok, detail)
+                    self.assertIn(want, detail)
+
+    def test_loss_class_schema_accepts_every_enum_value(self):
+        # Each class passes under every one of its valid statuses, so
+        # no enum member can be dropped from the schema unnoticed.
+        statuses = {"observation": ["exact", "lossy"],
+                    "attribution": ["attested", "withheld"],
+                    "semantics": ["complete", "degraded",
+                                  "not_applicable"]}
+        for cls, values in statuses.items():
+            for status in values:
+                with self.subTest(cls=cls, status=status):
+                    old = profile_doc(F2_ROWS)
+                    new = profile_doc(F2_ROWS)
+                    for doc in (old, new):
+                        doc["evidence"]["gap_classes"][cls][
+                            "status"] = status
+                    ok, detail, _ = self.gate6.compare_observed_profiles(
+                        old, new)
+                    self.assertTrue(ok, detail)
+
+    def test_extra_gap_classes_keys_are_ignored(self):
+        # Non-schema gap_classes keys (scalar leaves and anything
+        # else) stay out of the cause comparison, even asymmetric
+        # ones: the loop walks exactly the schema classes.
+        old = profile_doc(F2_ROWS)
+        new = profile_doc(F2_ROWS)
+        old["evidence"]["gap_classes"]["zzz_extra"] = {
+            "status": "x", "causes": ["zzz"]}
+        new["evidence"]["gap_classes"]["zzz_extra"] = 7
+        old["evidence"]["gap_classes"]["open_calls"] = 4
+        ok, detail, _ = self.gate6.compare_observed_profiles(old, new)
+        self.assertTrue(ok, detail)
+        self.assertIn("profile parity", detail)
 
 
 class UpgradeGate6ProfileHarness:

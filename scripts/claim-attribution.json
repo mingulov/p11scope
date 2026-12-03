@@ -593,7 +593,7 @@
   },
   {
    "id": "UP-compat",
-   "site": "docs/releases/v0.7.2.md:85",
+   "site": "docs/releases/v0.7.2.md:87",
    "claim": "JSON compat warning",
    "commits": [
     {
@@ -611,7 +611,7 @@
   },
   {
    "id": "UP-keysizes",
-   "site": "docs/releases/v0.7.2.md:86",
+   "site": "docs/releases/v0.7.2.md:88",
    "claim": "sizes flag conditions",
    "commits": [
     {
@@ -628,7 +628,7 @@
   },
   {
    "id": "UP-fold",
-   "site": "docs/releases/v0.7.2.md:87",
+   "site": "docs/releases/v0.7.2.md:89",
    "claim": "fold consumer action",
    "commits": [
     {
@@ -646,7 +646,7 @@
   },
   {
    "id": "UP-notes",
-   "site": "docs/releases/v0.7.2.md:88",
+   "site": "docs/releases/v0.7.2.md:90",
    "claim": "notes[] surface",
    "commits": [
     {
@@ -663,7 +663,7 @@
   },
   {
    "id": "UP-versions",
-   "site": "docs/releases/v0.7.2.md:89",
+   "site": "docs/releases/v0.7.2.md:91",
    "claim": "v6/v7/v9 sections",
    "commits": [
     {
@@ -692,7 +692,7 @@
   },
   {
    "id": "UP-opcounts",
-   "site": "docs/releases/v0.7.2.md:90",
+   "site": "docs/releases/v0.7.2.md:92",
    "claim": "length-query convention",
    "commits": [
     {
@@ -710,7 +710,7 @@
   },
   {
    "id": "UP-v1v5",
-   "site": "docs/releases/v0.7.2.md:91",
+   "site": "docs/releases/v0.7.2.md:93",
    "claim": "new status reason",
    "commits": [
     {
@@ -727,7 +727,7 @@
   },
   {
    "id": "UP-B3",
-   "site": "docs/releases/v0.7.2.md:92",
+   "site": "docs/releases/v0.7.2.md:94",
    "claim": "optional evidence fields",
    "commits": [
     {
@@ -750,7 +750,7 @@
   },
   {
    "id": "UP-mixed",
-   "site": "docs/releases/v0.7.2.md:93",
+   "site": "docs/releases/v0.7.2.md:95",
    "claim": "mixed-version caveat",
    "commits": [
     {
@@ -774,7 +774,7 @@
   },
   {
    "id": "UP-prefold",
-   "site": "docs/releases/v0.7.2.md:94",
+   "site": "docs/releases/v0.7.2.md:96",
    "claim": "sided pre-fold names",
    "commits": [
     {
@@ -792,7 +792,7 @@
   },
   {
    "id": "UP-textrows",
-   "site": "docs/releases/v0.7.2.md:95",
+   "site": "docs/releases/v0.7.2.md:97",
    "claim": "text surface additions",
    "commits": [
     {
@@ -822,7 +822,7 @@
   },
   {
    "id": "UP-reasons",
-   "site": "docs/releases/v0.7.2.md:96",
+   "site": "docs/releases/v0.7.2.md:98",
    "claim": "reason vocabulary change",
    "commits": [
     {
@@ -864,7 +864,7 @@
   },
   {
    "id": "UP-v7",
-   "site": "docs/releases/v0.7.2.md:97",
+   "site": "docs/releases/v0.7.2.md:99",
    "claim": "v7 is the norm",
    "commits": [
     {
@@ -881,7 +881,7 @@
   },
   {
    "id": "UP-slower",
-   "site": "docs/releases/v0.7.2.md:98",
+   "site": "docs/releases/v0.7.2.md:100",
    "claim": "perf observation",
    "commits": [
     {
@@ -898,7 +898,7 @@
   },
   {
    "id": "UP-pausenever",
-   "site": "docs/releases/v0.7.2.md:99",
+   "site": "docs/releases/v0.7.2.md:101",
    "claim": "pause-never stops",
    "commits": [
     {
@@ -916,7 +916,7 @@
   },
   {
    "id": "UP-stophold",
-   "site": "docs/releases/v0.7.2.md:100",
+   "site": "docs/releases/v0.7.2.md:102",
    "claim": "rejected-identity resume",
    "commits": [
     {
@@ -939,7 +939,7 @@
   },
   {
    "id": "UP-churn",
-   "site": "docs/releases/v0.7.2.md:101",
+   "site": "docs/releases/v0.7.2.md:103",
    "claim": "churn attach rate",
    "commits": [
     {
@@ -2579,6 +2579,23 @@
    "limits": []
   },
   {
+   "id": "CL-F-gapsubject",
+   "site": "CHANGELOG.md:531",
+   "claim": "gap subjects name the latest pass",
+   "commits": [
+    {
+     "sha": "a332edb29",
+     "symbols": [
+      "processes missed by the latest scan"
+     ]
+    }
+   ],
+   "measurement": null,
+   "guard": "cl-fixed#u49",
+   "unit": "CHANGELOG:Fixed:48",
+   "limits": []
+  },
+  {
    "id": "KI-30",
    "site": "docs/known-limitations.md:358",
    "claim": "retire PARTIAL remainder",
@@ -3108,7 +3125,7 @@
   {
    "id": "X-1",
    "unit": "X-1",
-   "site": "docs/known-limitations.md:3132",
+   "site": "docs/known-limitations.md:3146",
    "claim": "loader recycle",
    "commits": [
     {
@@ -3222,7 +3239,7 @@
   {
    "id": "UP-rvbound",
    "unit": "notes:upgrade:17",
-   "site": "docs/releases/v0.7.2.md:102",
+   "site": "docs/releases/v0.7.2.md:104",
    "claim": "RV lower bound",
    "commits": [
     {
@@ -3238,7 +3255,7 @@
   {
    "id": "UP-detach",
    "unit": "notes:upgrade:18",
-   "site": "docs/releases/v0.7.2.md:103",
+   "site": "docs/releases/v0.7.2.md:105",
    "claim": "first detach signal",
    "commits": [
     {
@@ -3314,6 +3331,36 @@
    "limits": [
     {
      "symbol": "observe_pin_rejoins",
+     "v071": "absent"
+    }
+   ]
+  },
+  {
+   "id": "KI-41",
+   "site": "docs/known-limitations.md:474",
+   "claim": "time-namespace kernels refuse reuse and binding",
+   "commits": [],
+   "measurement": "first-report on candidate; v0.7.1 bound these shapes",
+   "guard": "kl-ki41#u02",
+   "unit": "KI-41",
+   "limits": [
+    {
+     "symbol": "ClocksIncomparable",
+     "v071": "absent"
+    }
+   ]
+  },
+  {
+   "id": "KI-42",
+   "site": "docs/known-limitations.md:481",
+   "claim": "deferred re-arm loss files permanent PARTIAL",
+   "commits": [],
+   "measurement": "first-report on candidate",
+   "guard": "kl-ki42#u02",
+   "unit": "KI-42",
+   "limits": [
+    {
+     "symbol": "deferred_rearm",
      "v071": "absent"
     }
    ]

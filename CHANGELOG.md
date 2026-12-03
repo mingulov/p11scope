@@ -522,12 +522,17 @@ versioned separately and are opaque, exact dispatch keys.
   permanent gap beside exact counts. Retries stay within the existing
   pass limits and apply only where the attach would hook; cases that
   cannot be retried still report a gap. Startup races no longer leave
-  a stale PARTIAL skip.
+  a stale PARTIAL skip, except stride-overflow leftovers.
 - Pass markers and periodic totals in the event stream now carry the
   settled losses still awaiting disclosure (`pending_aggregates`),
   so a mid-run stream reads partial like the text coverage line
   instead of a clean zero. The count is additive and settles to zero
   once the final flush discloses the rows.
+- Inventory gap subjects name the latest completed pass: the stop-time
+  gap subject changed from `processes missed by every scan` to
+  `processes missed by the latest scan`, with its reason text updated
+  to match. Gap subjects are not a closed vocabulary, but scripts
+  matching the old text must update.
 
 ### Known limitations
 
@@ -571,6 +576,8 @@ Known issues in 0.7.2 (details in [Known limitations in 0.7.2](docs/known-limita
 - [KI-38](docs/known-limitations.md#ki-38): a cgroup capture reads PARTIAL when a process in the cgroup forks.
 - [KI-39](docs/known-limitations.md#ki-39): an `inventory --system` run can end PARTIAL when processes exit before discovery finishes.
 - [KI-40](docs/known-limitations.md#ki-40): the pin-omission check after a gap does work that grows with the capture and is not charged to the work budget.
+- [KI-41](docs/known-limitations.md#ki-41): on kernels without time namespaces, loader-arm slot reuse and native per-caller binding are refused.
+- [KI-42](docs/known-limitations.md#ki-42): a deferred loader re-arm that loses its generation files a permanent PARTIAL row.
 
 Other limits retained from earlier releases include:
 
@@ -933,8 +940,8 @@ after the tag is published; the release notes carry the draft
   processes already running keep exact call counts but lose
   per-key rows for the rest of the run, while processes started
   later are tracked. Refusals at other steps still stop the lane,
-  with the step and the reason named. Rerun the capture or narrow
-  the scope (`--pid`).
+  with the step and the reason named. Rerun the capture when coverage
+  matters.
 - The v0.7.0 limits not fixed above still apply, including the
   late-provider admission delay under steady churn (newcomer-priority
   scheduling remains planned for 0.8.0), silent stderr diagnostics in
@@ -1314,7 +1321,7 @@ The v0.7.0 limits live in
 - On a busy host, a long `inventory --system --key-operations`
   capture could stop recording key operations partway through; the
   report stays PARTIAL with exact counts and no lost calls. Rerun
-  the capture or narrow the scope (`--pid`). The lane continues past
+  the capture when coverage matters. The lane continues past
   transient audit-step interruptions since 0.7.1; see the 0.7.1
   limitations.
 

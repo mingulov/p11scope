@@ -954,7 +954,7 @@ the observation lossy by design: the process could have used an unattached
 provider before admission left no trace (see the
 [known limitations](known-limitations.md)). A forking workload,
 or a `--system` capture with ambient process churn, therefore reports exact
-counts with `PARTIAL` observation; only a quiescent scope can be exact.
+counts with `PARTIAL` observation; the PARTIAL names the unadmitted processes.
 `p11scope doctor` needs no scope flags for a system capture: its host
 program preflight already covers the whole-machine lane.
 `--duration` (bare
@@ -3240,7 +3240,7 @@ Kernel-side capture state has its own fixed limits, all disclosed in
   in-flight calls. Each refusal is counted in
   `evidence.kernel_control.identity_unavailable`, and
   `identity_budget_exhausted` reads `true`. For long captures of busy
-  hosts, prefer `--pid` or a narrow `--cgroup`, or split the capture.
+  hosts, bound the capture (`--duration`).
 - **Concurrent owners.** At most 16,448 threads can hold an in-flight call
   record at once; an admission beyond that is refused and counted
   (`start_insert_failures`, `kernel_control.owner_admission_failures`).

@@ -33,18 +33,18 @@ Readiness bounds are disclosed harness parameters, never a cold-start SLA.
 ## Known limitations in 0.7.2
 
 <!-- p11scope-known-issues-v1
-{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false}]}
+{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false}]}
 -->
 
 The following limits are current for v0.7.2. Each entry says what you
 see, when it happens, what to do, and when a fix is planned. Entries
 marked as code-review findings were not reproduced live. Older sections
-below retain their historical context. Four further known check failures
+below retain their historical context. Two further known check failures
 are not product entries: the two 32-bit provider cells run only in the
 dedicated 32-bit job, because the shared test legs have no 32-bit
-provider installed; and two kernel-identity checks over btrfs fixtures
-still fail while it stays open whether the check or the product is at
-fault.
+provider installed. Those two cells are the only known check failures
+excluded from the product entries; every other check must pass on the
+release candidate.
 
 <a id="ki-01"></a>
 ### KI-01: Calls into the p11-kit proxy itself can be missed under `run`
@@ -204,7 +204,7 @@ healthy, without waiting for another void. Staged calls discarded by a
 stuck-session re-arm stay counted in the re-arm loss row; if the reseed itself
 keeps staging into stuck audits, the feed degrades after the bounded streak
 under a `joint_reentry_stuck_degraded` gap. Call counts stay exact throughout.
-Rerun the capture or narrow the scope with `--pid` when coverage matters.
+Rerun the capture when coverage matters; the report names the voided window and the recovered feeds.
 
 Since: improved in 0.7.2; v0.7.1 never resumed after a void. Planned fix:
 further coverage work in 0.8.x.
@@ -214,8 +214,8 @@ further coverage work in 0.8.x.
 
 Observer memory still grows slowly with process churn, even though exited
 callers fold into per-module `departed_use` aggregates. The growth rate
-depends on the host and workload. For long busy captures, bound the
-duration or narrow the scope.
+depends on the host and workload. The growth shows in the observer's
+peak memory.
 
 Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 
@@ -225,8 +225,8 @@ Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 On a host that starts many processes per second, a provider that a
 running program loads after the capture started can attach late, or not
 at all in a short capture. The calls before it attaches are not counted,
-and the report names them. Use `--prearm-module PATH`, `run`, or a
-narrower scope.
+and the report names them. Use `--prearm-module PATH` or `run`
+when first-use coverage matters.
 
 Since: v0.7.0. Planned fix: a later release (currently planned: 0.8.0).
 
@@ -257,7 +257,7 @@ to the wrong generation. Refusal marks no longer carry over: since
 cannot contradict its successor's filings. Also since 0.7.2, gap
 counting (a newcomer's gap closes at its exit, prune or finish sweep)
 never reuses an id whose generation still has a committed carried
-row.
+row. Separately, when a gone member's pid is reused, a queue-full consumed refresh can be filed as unfinished instead of the dropped-work row; the run still reads PARTIAL with a named row.
 
 Since: the pid-only match behaves the same in v0.7.1; refusal-mark
 pruning and carried-row id holding are new in 0.7.2. Planned fix: 0.8.0
@@ -295,8 +295,8 @@ Since: new with `--provider-info` in v0.7.2. Planned fix: 0.8.0.
 With default flags, other modules can take attach slots before Chromium's
 own provider is discovered, and a browser started with no delay can make
 its first calls before the observer is ready. The browser's signatures are
-then not counted; the report shows the refusals. Narrow the capture with
-`--module`.
+then not counted; the report shows the refusals. Name the browser's
+provider with `--module`.
 
 Since: v0.7.0 behaves the same. Planned fix: 0.8.0.
 
@@ -455,19 +455,33 @@ the new process used no other provider before it was first examined.
 This applies to `profile` and to `profile --mode metrics`; metrics
 reports show the gap since 0.7.2.
 
-Since: profile behaves the same in v0.7.1; metrics did not show the gap there. Planned fix: 0.7.3.
+Since: profile behaves the same in v0.7.1; metrics did not show the gap there. Planned fix: 0.8.0.
 
 <a id="ki-39"></a>
 ### KI-39: An `inventory --system` run can end PARTIAL when processes exit before discovery finishes
 
-A short `inventory --system` capture can read PARTIAL when processes exit before the observer's first examination reaches them: the observer files a named short-lived-process gap counting the missed processes and the capture continues. Counts for examined processes stay exact. Narrow the scope with `--pid` when a clean verdict matters.
+A short `inventory --system` capture can read PARTIAL when processes exit before the observer's first examination reaches them: the observer files a named short-lived-process gap counting the missed processes and the capture continues. Counts for examined processes stay exact. The run continues and counts every examined process exactly; the gap names how many processes were missed.
 
 Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 
 <a id="ki-40"></a>
 ### KI-40: Pin-omission checks do uncharged work that grows with the capture
 
-After a pin-omission gap, the check that re-proves healed windows walks every open window on each commit, and that work is not charged to the capture work budget. The work is in-memory only; on long churn captures it can delay the run without tripping the budget. Bound the duration or narrow the scope when it matters.
+After a pin-omission gap, the check that re-proves healed windows walks every open window on each commit, and that work is not charged to the capture work budget. The work is in-memory only; on long churn captures it can delay the run without tripping the budget. The run's elapsed time shows the delay; the budget counters stay exact.
+
+Since: new in v0.7.2. Planned fix: 0.7.3.
+
+<a id="ki-41"></a>
+### KI-41: On kernels without time namespaces, loader reuse and native per-caller binding are refused
+
+On kernels built without time namespaces (`CONFIG_TIME_NS` off), every loader-arm slot reuse is refused and every first live native per-caller binding is refused as `clocks_incomparable`; v0.7.1 bound them. Every refusal is named in the report; nothing is lost silently.
+
+Since: new in v0.7.2; v0.7.1 bound these shapes. Planned fix: 0.7.3.
+
+<a id="ki-42"></a>
+### KI-42: A deferred loader re-arm that loses its generation files a permanent PARTIAL row
+
+When a deferred loader re-arm loses its process generation before the retry lands, the observer files the permanent `no unique attached loader context` PARTIAL row instead of retrying. The row is named; the run stays PARTIAL with exact counts for what was observed.
 
 Since: new in v0.7.2. Planned fix: 0.7.3.
 
@@ -554,8 +568,8 @@ A `--system` capture on a machine with process churn reports PARTIAL
 with `pid_descendant_gaps` and `{discovery subject, discovery
 unavailable}` skips: that verdict is true (newcomers the observer
 never admitted, or discovery deferred by racing exits), not noise.
-Owned-provider counts stay exact with zero loss counters; exact
-observation needs a quiescent scope. Initial loader arming also
+Owned-provider counts stay exact with zero loss counters; the PARTIAL
+names the unadmitted newcomers. Initial loader arming also
 finishes after the `capturing:` line on `--system` and `--cgroup`
 captures the observer does not own; the report carries that window as
 a counted gap only when the post-ready completion added counting
@@ -621,8 +635,8 @@ of 262144 identities spent)`; the JSON report is PARTIAL with
 `kernel_control.identity_unavailable`,
 `identity_budget_exhausted: true`, and the `newcomer_queue` counts.
 
-Workaround: bound the capture (`--duration`) or split by `--pid` or
-`--cgroup`. Ticket recycling (bank/incarnation reuse) is planned for
+Workaround: bound the capture (`--duration`). Ticket recycling
+(bank/incarnation reuse) is planned for
 a later release. This supersedes the v0.3.0 DR-06 rate wording ("about an hour
 at 5/s") for v0.7.0.
 
@@ -641,8 +655,8 @@ Measured: one run counted 0 of 1,197 calls on the late provider, and
 a scale cell joined 0 of 309,861 calls. Missed calls are shed with
 exact counts and named causes, never silently dropped.
 
-Avoid it with `--prearm-module PATH`, `run`, or a narrower
-`--pid`/`--cgroup` scope. A newcomer-priority scheduling fix is planned
+Avoid it with `--prearm-module PATH` or `run`. A newcomer-priority
+scheduling fix is planned
 for a later release.
 
 ### Manifest captures at very large endpoint counts shed calls in v0.7.0 (fixed in v0.7.1)
@@ -693,7 +707,7 @@ exited callers fold into per-module `departed_use` aggregates instead of
 holding their rows open. This stops caller churn itself from filling the
 caller budget, but it does not make observer memory constant. Memory still grows
 slowly on long, busy system-wide captures; the rate depends on the host
-and workload. Bound the duration or narrow the scope for those captures.
+and workload, and shows in the observer's peak memory.
 A tighter bound is planned for 0.8.0.
 
 ### Short-lived processes never scanned
@@ -1087,8 +1101,8 @@ captures attempt the seal since v0.7.0 (previously it never ran
 there). Broad inventory continues with mechanisms and API results
 either way. Workaround for short runs: build a manifest with the
 offline helper (`p11scope-discover --module <path> -o manifest.json`)
-and pass `--manifest manifest.json`, or capture the process by
-`--pid`.
+and pass `--manifest manifest.json`. The gap names the seal state
+when the run ends first.
 
 ### Key operations can still stop recording partway through a long system-wide capture
 
@@ -1121,7 +1135,7 @@ lane continues. The stop gap names the step where the lane stopped
 and why it could not continue. Whether it stops depends on host
 activity. The broad inventory keeps running to the end of the
 window with exact counts and no lost calls. Workaround: rerun the
-capture, or narrow the scope (`--pid`).
+capture. The stop gap names the step and cause.
 
 ### A call caught mid-flight by a tracking interruption can lose its per-key detail
 
@@ -1389,8 +1403,8 @@ truncation (only when distinct shapes exceed 1024). The default is
 `RLIMIT_NOFILE` soft limit to the hard limit at startup and holds a
 fixed fd reserve so fanotify/file learning and later attaches never
 hit `EMFILE`; 2048 stays behind `--max-scan-pids` pending a clean
-re-measure. Narrow the scope (`--pid`, `--cgroup`) or pass
-`--max-scan-pids` to cover more.
+re-measure. Pass `--max-scan-pids` to cover more; the coverage line
+and `evidence.deep_scan_selection` name what was not examined.
 
 ### Diagnostics on stderr can be lost silently in three cases
 
@@ -1832,7 +1846,7 @@ observer's admission (and loader arming), it could have mapped, used, and
 unmapped a provider the observer never attached, leaving no trace the
 later scan could find. A capture whose scope forks, or a `--system`
 capture on a machine with any process churn, is therefore inherently
-`PARTIAL` on this axis; exact observation needs a quiescent scope. Loader
+`PARTIAL` on this axis; the PARTIAL names the unadmitted scope. Loader
 hits are different: a load whose record resolves benignly — accepted,
 scan complete, no new provider, no suspicious close — is counted in
 `loader_discovery.benign_hits` and no longer gates exactness. What still
@@ -2719,7 +2733,7 @@ The old bounds are measurements, not a product startup SLA.
   naming the probe failure), `observation.retirement: "unsettled"` plus
   the `native capture retirement unsettled` gap, and the stderr detach
   progress lines.
-- Workaround: fewer endpoints (`--module`, narrower scope), or a 6.8+
+- Workaround: fewer endpoints (`--module`), or a 6.8+
   kernel for system scale.
 - Planned: v0.3.0 only if 5.15 system-scale stop time matters
   (5.15-only reaper, DR-C511-REAPER, gated on the Multi probe failing).
@@ -2910,7 +2924,7 @@ The old bounds are measurements, not a product startup SLA.
   about 1.06–1.09 s to about 0.61 s on CPUs 8–11 (sweep p95 about
   545 ms to 220 ms, confirm about 475 ms to 345 ms) and from about
   1.06 s to about 0.75 s on CPUs 10,11, with identical output.
-- Workaround: narrow scope (`--pid`, `--module`).
+- Workaround: `--module` to select fewer providers.
 - Planned: the 1 s route is v0.3.0 kernel-side identity (C7). M1 at 10,000
   and the ≤15%-over-scan gate move to v0.3.0 with it.
 
@@ -3089,7 +3103,7 @@ The old bounds are measurements, not a product startup SLA.
   claimed.
 - Kernels/conditions: `--system` at 10,000 processes.
 - Disclosure: stage timings, pass duration, newcomer queue age.
-- Workaround: `--max-scan-pids`, `--module`, narrower scopes.
+- Workaround: `--max-scan-pids`, `--module`.
 - Planned: v0.3.0 (C7 kernel-side identity; M1 at 10,000).
 
 ### Lifetime identity/ticket budget 262,144 (DR-06; 16,384 before v0.7.0)
@@ -3108,7 +3122,7 @@ The old bounds are measurements, not a product startup SLA.
   ticket burn in `--system` Detailed subsets is unmeasured.
 - Disclosure: `evidence.kernel_control` (`identity_budget_exhausted`,
   `identity_unavailable`, `owner_admission_failures`), gaps, `PARTIAL`.
-- Workaround: `--pid` or a narrow `--cgroup`, or split the capture.
+- Workaround: bound the capture (`--duration`).
 - Planned: reusable identity slots are not in 0.6.0; v0.6.0 keeps
   the 16,384 budget with the named gaps above. v0.7.0 widens the budget
   to 262,144 per capture, still never reused; ticket recycling (bank
@@ -3146,7 +3160,7 @@ The old bounds are measurements, not a product startup SLA.
 - Kernels/conditions: all kernels; compounds per-process loader hooks
   (`OneProcess` scope, deep-scanned views only).
 - Disclosure: `discovery_truncated`, `evidence.skipped`, `PARTIAL`.
-- Workaround: narrower scope, longer-lived providers.
+- Workaround: longer-lived providers.
 - Planned: reusable loader contexts are not in 0.6.0; they landed in
   0.7.2 (freed slots recycle under pressure; only 256 simultaneously
   live contexts exhaust the registry).
@@ -3160,7 +3174,7 @@ The old bounds are measurements, not a product startup SLA.
   the measured peak disclosed.
 - Kernels/conditions: all kernels; the stop of a large capture.
 - Disclosure: the incomplete-stop report with the measured peak.
-- Workaround: fewer endpoints (`--module`, narrower scope).
+- Workaround: fewer endpoints (`--module`).
 - Planned: stays one fixed accounting limit for every `--max-endpoints`
   value.
 
@@ -3171,7 +3185,7 @@ The old bounds are measurements, not a product startup SLA.
   rate-limiting/dedupe). No v0.2.0 rate limit or dedupe is claimed.
 - Kernels/conditions: `--system` scans of large process sets.
 - Disclosure: none yet beyond stage timings; M6 moves to v0.3.0.
-- Workaround: `--module`, narrower scopes.
+- Workaround: `--module`.
 - Planned: v0.3.0 (C5 R1: measure target-side stall against an unobserved
   control; rate-limit/dedupe if shown).
 
@@ -3223,7 +3237,7 @@ The old bounds are measurements, not a product startup SLA.
   bounded recovery rescan (never two in a row). The ring's high-water
   fill is `P11SCOPE_STAGE_TIMINGS=1` stderr telemetry only (pass lines
   and stop line), not a schema key.
-- Workaround: quiet host, narrower scope.
+- Workaround: none; the loss stays explicit with its demotion rate.
 - Planned: the v0.2.0 numbers landed in the short tier; the 2 MiB
   inventory-only ring (C7 B2) removed the 1,000 exec/s loss. At 3,000
   exec/s and beyond any loss stays explicit, with its demotion rate
@@ -3323,7 +3337,7 @@ The old bounds are measurements, not a product startup SLA.
 - Kernels/conditions: all native runs with loss.
 - Disclosure: `usage coverage health regression` gap, `native capture
   lifecycle evidence lost` gap, coverage `unknown`/`loss`.
-- Workaround: quiet host, narrower scope.
+- Workaround: none; the loss stays explicit with its demotion rate.
 - Planned: v0.3.0 (measure demotion frequency in 30-min churn; localize per
   provider/scope or accept and document).
 

@@ -32707,8 +32707,8 @@ impl Engine {
             &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
         );
         // After every settle step that files skips; the steps below only
-        // withdraw other records or close coverage, so the proof below
-        // judges the final filed state.
+        // withdraw other records, file the fixed late-attach row, or close
+        // coverage, so the proof below judges the final filed state.
         self.settle_healed_pin_omissions();
         let pending_views = self.pending_leader_exit_views.clone();
         // Terminal re-poll: mid-capture settlement samples the retained

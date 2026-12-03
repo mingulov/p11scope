@@ -1,0 +1,307 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+"""Mutation sweep for scopekit-hostenv (fix round 2).
+
+Applies one source mutant at a time to the lane, runs the targeted
+test selectors, and reports KILLED/SURVIVED against the expected
+verdict. A mutant that passes every targeted selector is re-checked
+with the full crate suite before it may be called SURVIVED (an
+elsewhere-kill still counts as killed). Restores the file after every
+mutant (verified byte-identical), including on SIGTERM.
+
+Mutant ID families: L (lease mechanism), C (caps live syscalls), R
+(fix-1 regression sample; the round-1 script was uncommitted scratch
+and did not survive, so the full round-1 set is not re-runnable —
+these five guard test rot per area), K (checker guards, killed by
+tests/checker_controls.rs).
+
+Usage: mutation-sweep.py [results-path] [--only=A,B] [--skip=C]
+(default: $TMPDIR/scopekit-hostenv-mutation-results.txt).
+Verdicts append incrementally (survive kills); remove a stale results
+file before a fresh full run. Exit 0 iff every mutant meets its
+expected verdict. Cargo runs through p11-lock; the caller sets TMPDIR
+to a private disk directory.
+"""
+import os
+import signal
+import subprocess
+import sys
+
+LANE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+P11_LOCK = os.environ.get(
+    "P11_LOCK", "/home/user/src/m/p11scope-ws/muse/bin/p11-lock"
+)
+
+# (id, relpath, find, replace, expect, note)
+# expect: "kill" or "survive-<reason>".
+MUTANTS = [
+    # --- lease mechanism (finding #1) ---
+    ("L01", "src/lease.rs",
+     ".filter(|next| *next <= limit)",
+     ".filter(|next| *next < limit)",
+     "kill", "class limit off-by-one"),
+    ("L02", "src/lease.rs",
+     "LeaseClass::Worker => (1, 2 * policy.workers),",
+     "LeaseClass::Worker => (1, policy.workers),",
+     "kill", "worker pair factor dropped"),
+    ("L03", "src/lease.rs",
+     "usize::from(self.headroom >= self.immediate_fds) * self.immediate_fds",
+     "usize::from(self.headroom > self.immediate_fds) * self.immediate_fds",
+     "kill", "envelope gate strict"),
+    ("L04", "src/lease.rs",
+     "if state.census_complete || state.used != [0; 4] || policy.reserved() > policy.headroom {",
+     "if state.census_complete || policy.reserved() > policy.headroom {",
+     "kill", "reconcile ignores live leases"),
+    ("L05", "src/lease.rs",
+     "if state.census_complete || state.used != [0; 4] || policy.reserved() > policy.headroom {",
+     "if state.used != [0; 4] || policy.reserved() > policy.headroom {",
+     "kill", "reconcile allows double census"),
+    ("L06", "src/lease.rs",
+     "if state.census_complete || state.examined >= state.examined_limit {",
+     "if state.census_complete || state.examined > state.examined_limit {",
+     "kill", "examined budget off-by-one"),
+    ("L07", "src/lease.rs",
+     "LeaseClass::ImmediatePin\n            } else {\n                LeaseClass::Retained",
+     "LeaseClass::Retained\n            } else {\n                LeaseClass::ImmediatePin",
+     "kill", "pin immediate/batch swap"),
+    ("L08", "src/lease.rs",
+     "LeaseClass::ImmediateIo\n            } else {\n                LeaseClass::Worker",
+     "LeaseClass::Worker\n            } else {\n                LeaseClass::ImmediateIo",
+     "kill", "transient immediate/batch swap"),
+    ("L09", "src/lease.rs",
+     "        *cell = cell\n            .checked_sub(self.count)",
+     "        let _ = cell\n            .checked_sub(self.count)",
+     "kill", "drop discards the return"),
+    ("L10", "src/lease.rs",
+     "            owner: self.clone(),\n            cell: 4,",
+     "            owner: self.clone(),\n            cell: 0,",
+     "kill", "examined lease charges cell 0"),
+    ("L11", "src/lease.rs",
+     "        state.peak[cell] = state.peak[cell].max(next);",
+     "        state.peak[cell] = next;",
+     "kill", "peaks not sticky"),
+    ("L12", "src/lease.rs",
+     "            immediate_io: matches!(class, LeaseClass::ImmediateIo),",
+     "            immediate_io: matches!(class, LeaseClass::ImmediatePin),",
+     "kill", "routing flag on pin not io"),
+    ("L13", "src/lease.rs",
+     "        state.examined_limit = cap.min(policy.headroom.saturating_sub(policy.reserved()));",
+     "        state.examined_limit = cap;",
+     "kill", "examined cap unclamped"),
+    ("L14", "src/lease.rs",
+     "        Arc::ptr_eq(&self.owner.state, &owner.state)",
+     "        true",
+     "kill", "same_owner always true"),
+    ("L15", "src/lease.rs",
+     "        if state.census_complete || state.examined >= state.examined_limit {\n            return Err(LeaseError::NoHeadroom);",
+     "        if state.census_complete || state.examined >= state.examined_limit {\n            return Err(LeaseError::BoundaryNotQuiescent);",
+     "kill", "examined error kind swapped"),
+    ("L16", "src/lease.rs",
+     "        if state.census_complete {\n            0\n        } else {\n            state.examined_limit\n        }",
+     "        state.examined_limit",
+     "kill", "capacity open after census"),
+    ("L17", "src/lease.rs",
+     "                LeaseClass::Worker\n            },\n            2,",
+     "                LeaseClass::Worker\n            },\n            1,",
+     "kill", "transient spends one handle"),
+    ("L18", "src/lease.rs",
+     "        state.peak_total = state\n            .peak_total\n            .max(state.examined + state.used.iter().sum::<usize>());",
+     "        let _ = state.peak_total;",
+     "kill", "examined skips peak_total"),
+    # --- caps live syscalls (finding #2) ---
+    ("C01", "src/caps.rs",
+     "    if unsafe { libc::syscall(libc::SYS_capset, &mut header, masked.as_ptr()) } != 0 {",
+     "    if false {",
+     "survive-nopriv", "capset skipped: unobservable from empty sets"),
+    ("C02", "src/caps.rs",
+     "    }\n    Ok(())\n}\n\n#[cfg(test)]",
+     "    }\n    Err(io::Error::other(\"mutant\"))\n}\n\n#[cfg(test)]",
+     "kill", "drop always errors"),
+    ("C03", "src/caps.rs",
+     "        effective: join_cap_words(data[0].effective, data[1].effective),\n        permitted: join_cap_words(data[0].permitted, data[1].permitted),",
+     "        effective: join_cap_words(data[0].permitted, data[1].permitted),\n        permitted: join_cap_words(data[0].effective, data[1].effective),",
+     "survive-nopriv", "eff/prm swap: both 0 unprivileged"),
+    ("C04", "src/caps.rs",
+     "pub fn read_sets_via_capget() -> io::Result<CapSets> {\n    let mut header = CapHeader {\n        version: 0x2008_0522,",
+     "pub fn read_sets_via_capget() -> io::Result<CapSets> {\n    let mut header = CapHeader {\n        version: 0x2008_0521,",
+     "kill", "capget version lie"),
+    # --- fix-1 regression sample ---
+    ("R1", "src/fd.rs",
+     "held.saturating_add(scan_new) >= cap",
+     "held.saturating_add(scan_new) > cap",
+     "kill", "M02 breach off-by-one"),
+    ("R2", "src/fd.rs",
+     "errno == libc::EMFILE || errno == libc::ENFILE",
+     "errno == libc::EMFILE",
+     "kill", "M05 ENFILE arm dropped"),
+    ("R3", "src/caps.rs",
+     "pub const CAP_BPF_BIT: u32 = 39;",
+     "pub const CAP_BPF_BIT: u32 = 38;",
+     "kill", "M15 bit 39->38"),
+    ("R4", "src/userns.rs",
+     "matches!(self, Self::Nested)",
+     "matches!(self, Self::Initial)",
+     "kill", "M26 verdict flip"),
+    ("R5", "src/allocator.rs",
+     "pub const MALLOC_ARENA_CAP: i32 = 2;",
+     "pub const MALLOC_ARENA_CAP: i32 = 4;",
+     "kill", "M30 arena 2->4"),
+    # --- checker guards (finding #3 class closure) ---
+    ("K01", "scripts/check-callers.py",
+     'bad_manifest = check_manifest_delta(root, base, set(touched) & manifest)',
+     'bad_manifest = ""',
+     "kill", "manifest validation dropped"),
+    ("K02", "scripts/check-callers.py",
+     "        depth0_starts = sorted(i for i, _, _, _ in items)",
+     "        depth0_starts = []",
+     "kill", "fn-span depth-0 cap dropped"),
+    ("K03", "scripts/check-callers.py",
+     "        if not attribute(EXACT_PATTERNS + COVER_PATTERNS, path, text):\n            continue",
+     "        pass  # mutant: no attribution",
+     "kill", "blanket attribution dropped"),
+]
+
+
+def selectors_for(mid):
+    # One cargo run per mutant: the full lib suite is 0.03s, so no
+    # name filter (a filter would also wrongly empty the integration
+    # target it shares the run with).
+    if mid.startswith("L"):
+        return [["--lib", "--test", "differential_lease"]]
+    if mid.startswith("C"):
+        return [["--test", "differential_caps"]]
+    if mid in ("R1", "R2"):
+        return [["--lib", "--test", "differential_fd"]]
+    if mid == "R3":
+        return [["--lib", "--test", "differential_caps"]]
+    if mid == "R4":
+        return [["--lib", "--test", "differential_userns"]]
+    if mid == "R5":
+        return [["--lib", "--test", "differential_arena"]]
+    if mid.startswith("K"):
+        # Two runs: the controls must fail on their own. (A combined
+        # run executes callers_closure first, whose verdict then
+        # shadows the controls.)
+        return [["--test", "checker_controls"], ["--test", "callers_closure"]]
+    raise AssertionError(f"no selectors for {mid}")
+
+
+def worktree_root():
+    out = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        cwd=LANE, capture_output=True, text=True, check=True,
+    )
+    return out.stdout.strip()
+
+
+def run_cargo(root, args):
+    cmd = [
+        P11_LOCK, "./scripts/cargo.sh", "+1.99.1", "test",
+        "-p", "scopekit-hostenv",
+    ] + args
+    proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True)
+    # Scan stdout and stderr: an aborting test binary (double panic in
+    # a `Drop`, e.g. L10) loses its block-buffered stdout, but the
+    # unbuffered stderr keeps the panicking thread names.
+    killers = set()
+    for line in proc.stdout.splitlines():
+        stripped = line.strip()
+        if stripped.endswith("FAILED") or stripped.startswith("---- "):
+            killers.add(stripped)
+    for line in proc.stderr.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("thread '") and "panicked at" in stripped:
+            killers.add(stripped.split("panicked")[0].strip() + " panicked")
+    return proc.returncode, sorted(killers)
+
+
+# Outstanding (path, original-bytes) for the SIGTERM handler: a kill in
+# the middle of a mutant run must still restore the file.
+_restoring = []
+
+
+def _on_term(signum, _frame):
+    for path, original in _restoring:
+        with open(path, "wb") as fh:
+            fh.write(original)
+    sys.exit(128 + signum)
+
+
+def main():
+    root = worktree_root()
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    only = set()
+    skip = set()
+    for a in sys.argv[1:]:
+        if a.startswith("--only="):
+            only = set(a[len("--only="):].split(","))
+        elif a.startswith("--skip="):
+            skip = set(a[len("--skip="):].split(","))
+    results_path = (
+        args[0]
+        if args
+        else os.path.join(
+            os.environ.get("TMPDIR", "/tmp"),
+            "scopekit-hostenv-mutation-results.txt",
+        )
+    )
+    signal.signal(signal.SIGTERM, _on_term)
+    log = open(results_path, "a")
+    rows = []
+    for mid, rel, find, replace, expect, note in MUTANTS:
+        if only and mid not in only:
+            continue
+        if mid in skip:
+            continue
+        path = os.path.join(LANE, rel)
+        with open(path, "rb") as fh:
+            original = fh.read()
+        occurrences = original.count(find.encode())
+        if occurrences != 1:
+            rows.append((mid, expect, "SETUP-FAIL",
+                         f"pattern occurs {occurrences}x, want 1x", note))
+            continue
+        with open(path, "wb") as fh:
+            fh.write(original.replace(find.encode(), replace.encode(), 1))
+        _restoring.append((path, original))
+        try:
+            verdict, detail = "SURVIVED", "green"
+            for selector in selectors_for(mid):
+                code, killers = run_cargo(root, selector)
+                if code != 0:
+                    verdict = "KILLED"
+                    detail = ("; ".join(killers[:4])
+                              if killers else f"exit {code}")
+                    break
+            else:
+                code, killers = run_cargo(root, [])
+                if code != 0:
+                    verdict = "KILLED-ELSEWHERE"
+                    detail = ("; ".join(killers[:4])
+                              if killers else f"exit {code}")
+                else:
+                    detail = "full suite green"
+        finally:
+            with open(path, "wb") as fh:
+                fh.write(original)
+            with open(path, "rb") as fh:
+                assert fh.read() == original, f"{mid}: restore mismatch"
+            _restoring.pop()
+        rows.append((mid, expect, verdict, detail, note))
+        print(f"{mid} expect={expect} verdict={verdict} :: {detail}", flush=True)
+        log.write(f"{mid} expect={expect} verdict={verdict} note={note} :: {detail}\n")
+        log.flush()
+        os.fsync(log.fileno())
+    bad = [r for r in rows
+           if (r[1] == "kill") != r[2].startswith("KILLED")]
+    log.write(f"# {len(rows) - len(bad)}/{len(rows)} as expected\n")
+    log.close()
+    print(f"\n{len(rows) - len(bad)}/{len(rows)} as expected; "
+          f"results at {results_path}")
+    for mid, expect, verdict, detail, note in bad:
+        print(f"UNEXPECTED: {mid} expect={expect} verdict={verdict} :: {detail}")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

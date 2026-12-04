@@ -451,6 +451,10 @@ class Checker:
         self.visited_files = set()
         self.file_funcs = {}
         self.scopes = {}
+        # Every retry_fetch call shape (label plus the literal argv
+        # words, None for unresolvable ones), for the workflow
+        # call-shape test to pin exactly.
+        self.retry_calls = []
         self.calls = 0
         self.units = 0
 
@@ -555,7 +559,11 @@ class Checker:
             return
         if cmd == "retry_fetch":
             # The one owner: its argv IS the fetch, verified by the
-            # behavioral suite and pinned per call site.
+            # behavioral suite and pinned per call site. Shapes are
+            # recorded for the call-shape test (quote removal already
+            # applied by the parser, so spellings normalize).
+            self.retry_calls.append(
+                (label, tuple(word_literal(word) for word in remaining[1:])))
             return
         if cmd in FOLLOW_SHELLS:
             self.check_shell_exec(cmd, remaining[1:], label, relpath)

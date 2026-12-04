@@ -21,6 +21,10 @@
 //! `env!("CARGO_MANIFEST_DIR")`. A missing file panics with its path.
 //! No new crate dependency; `std` only.
 
+//! Integration tests include this file via `#[path]` and use a subset of
+//! its three functions; unused ones must not warn.
+#![allow(dead_code)]
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};

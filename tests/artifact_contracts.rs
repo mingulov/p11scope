@@ -12554,7 +12554,22 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 43,
         parts: &[
-            "- [KI-44](docs/known-limitations.md#ki-44): `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host.",
+            "- [KI-44](docs/known-limitations.md#ki-44): a late process that reuses a freed slot is missing from the late-arrival count.",
+        ],
+        evidence: "0.7.2 KI index",
+    },
+    // CHANGELOG.md:583-583 [bullet]
+    KeyopsUnitRow {
+        id: "cl-index#u52",
+        class: "K",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Known limitations",
+        end: Some("### Qualification of this release"),
+        shape_is_table: false,
+        index: 44,
+        parts: &[
+            "- [KI-45](docs/known-limitations.md#ki-45): `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host.",
         ],
         evidence: "0.7.2 KI index",
     },
@@ -12567,7 +12582,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 44,
+        index: 45,
         parts: &["Other limits retained from earlier releases include:"],
         evidence: "0.7.2 KI index",
     },
@@ -12580,7 +12595,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 45,
+        index: 46,
         parts: &["- `run` member stops can still surface one `EINTR`."],
         evidence: "0.7.2 KI index",
     },
@@ -12593,7 +12608,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 46,
+        index: 47,
         parts: &["- Unproven mid-scan exits still file skips while call counts stay exact."],
         evidence: "0.7.2 KI index",
     },
@@ -12606,7 +12621,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 47,
+        index: 48,
         parts: &[
             "- A mid-load plan rebuild can still lose first calls in its replace window; disclosing that window is planned for 0.8.0.",
         ],
@@ -12621,7 +12636,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 48,
+        index: 49,
         parts: &["- Stub-pool provider manifests still cover one getter-call order."],
         evidence: "0.7.2 KI index",
     },
@@ -12634,7 +12649,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 49,
+        index: 50,
         parts: &["- Silent stderr diagnostics in three cases remain planned for 0.9."],
         evidence: "0.7.2 KI index",
     },
@@ -12647,7 +12662,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 50,
+        index: 51,
         parts: &[
             "- Exact per-call rows above 6,250 key operations/s need the independent event reader, now planned for 0.9 (was 0.8.0).",
         ],
@@ -12662,7 +12677,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 51,
+        index: 52,
         parts: &[
             "- The live `--key-sizes` sentinel canary covers LP64 only; see the assurance limit in the [known limitations](docs/known-limitations.md#key-sizes-canary-lp64-only).",
         ],
@@ -13818,7 +13833,22 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 42,
         parts: &[
-            "- [KI-44](../known-limitations.md#ki-44): `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host.",
+            "- [KI-44](../known-limitations.md#ki-44): a late process that reuses a freed slot is missing from the late-arrival count.",
+        ],
+        evidence: "release-notes KI index",
+    },
+    // docs/releases/v0.7.2.md:85-85 [bullet]
+    KeyopsUnitRow {
+        id: "notes-index#u43",
+        class: "K",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        end: Some("Upgrade notes:"),
+        shape_is_table: false,
+        index: 43,
+        parts: &[
+            "- [KI-45](../known-limitations.md#ki-45): `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host.",
         ],
         evidence: "release-notes KI index",
     },
@@ -14247,7 +14277,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "<!-- p11scope-known-issues-v1 {\"schema\":\"p11scope/known-issues/v1\",\"issues\":[{\"id\":\"KI-01\",\"test\":true},{\"id\":\"KI-02\",\"test\":true},{\"id\":\"KI-03\",\"test\":true},{\"id\":\"KI-04\",\"test\":true},{\"id\":\"KI-05\",\"test\":false},{\"id\":\"KI-06\",\"test\":true},{\"id\":\"KI-07\",\"test\":false},{\"id\":\"KI-08\",\"test\":true},{\"id\":\"KI-09\",\"test\":false},{\"id\":\"KI-11\",\"test\":false},{\"id\":\"KI-12\",\"test\":false},{\"id\":\"KI-13\",\"test\":false},{\"id\":\"KI-14\",\"test\":false},{\"id\":\"KI-15\",\"test\":false},{\"id\":\"KI-16\",\"test\":false},{\"id\":\"KI-17\",\"test\":false},{\"id\":\"KI-18\",\"test\":false},{\"id\":\"KI-19\",\"test\":false},{\"id\":\"KI-20\",\"test\":false},{\"id\":\"KI-21\",\"test\":false},{\"id\":\"KI-22\",\"test\":false},{\"id\":\"KI-23\",\"test\":false},{\"id\":\"KI-24\",\"test\":false},{\"id\":\"KI-25\",\"test\":true},{\"id\":\"KI-26\",\"test\":false},{\"id\":\"KI-27\",\"test\":false},{\"id\":\"KI-28\",\"test\":true},{\"id\":\"KI-30\",\"test\":false},{\"id\":\"KI-31\",\"test\":false},{\"id\":\"KI-32\",\"test\":false},{\"id\":\"KI-33\",\"test\":false},{\"id\":\"KI-34\",\"test\":false},{\"id\":\"KI-35\",\"test\":false},{\"id\":\"KI-36\",\"test\":false},{\"id\":\"KI-37\",\"test\":false},{\"id\":\"KI-38\",\"test\":false},{\"id\":\"KI-39\",\"test\":false},{\"id\":\"KI-40\",\"test\":false},{\"id\":\"KI-41\",\"test\":false},{\"id\":\"KI-42\",\"test\":false},{\"id\":\"KI-43\",\"test\":false},{\"id\":\"KI-44\",\"test\":false}]} -->",
+            "<!-- p11scope-known-issues-v1 {\"schema\":\"p11scope/known-issues/v1\",\"issues\":[{\"id\":\"KI-01\",\"test\":true},{\"id\":\"KI-02\",\"test\":true},{\"id\":\"KI-03\",\"test\":true},{\"id\":\"KI-04\",\"test\":true},{\"id\":\"KI-05\",\"test\":false},{\"id\":\"KI-06\",\"test\":true},{\"id\":\"KI-07\",\"test\":false},{\"id\":\"KI-08\",\"test\":true},{\"id\":\"KI-09\",\"test\":false},{\"id\":\"KI-11\",\"test\":false},{\"id\":\"KI-12\",\"test\":false},{\"id\":\"KI-13\",\"test\":false},{\"id\":\"KI-14\",\"test\":false},{\"id\":\"KI-15\",\"test\":false},{\"id\":\"KI-16\",\"test\":false},{\"id\":\"KI-17\",\"test\":false},{\"id\":\"KI-18\",\"test\":false},{\"id\":\"KI-19\",\"test\":false},{\"id\":\"KI-20\",\"test\":false},{\"id\":\"KI-21\",\"test\":false},{\"id\":\"KI-22\",\"test\":false},{\"id\":\"KI-23\",\"test\":false},{\"id\":\"KI-24\",\"test\":false},{\"id\":\"KI-25\",\"test\":true},{\"id\":\"KI-26\",\"test\":false},{\"id\":\"KI-27\",\"test\":false},{\"id\":\"KI-28\",\"test\":true},{\"id\":\"KI-30\",\"test\":false},{\"id\":\"KI-31\",\"test\":false},{\"id\":\"KI-32\",\"test\":false},{\"id\":\"KI-33\",\"test\":false},{\"id\":\"KI-34\",\"test\":false},{\"id\":\"KI-35\",\"test\":false},{\"id\":\"KI-36\",\"test\":false},{\"id\":\"KI-37\",\"test\":false},{\"id\":\"KI-38\",\"test\":false},{\"id\":\"KI-39\",\"test\":false},{\"id\":\"KI-40\",\"test\":false},{\"id\":\"KI-41\",\"test\":false},{\"id\":\"KI-42\",\"test\":false},{\"id\":\"KI-43\",\"test\":false},{\"id\":\"KI-44\",\"test\":false},{\"id\":\"KI-45\",\"test\":false}]} -->",
         ],
         evidence: "KI registry block",
     },
@@ -14654,7 +14684,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "KI-39 early-exit PARTIAL",
     },
-    // docs/known-limitations.md:450-450 [para]
+    // docs/known-limitations.md:438-438 [para]
     KeyopsUnitRow {
         id: "kl-ki39#u03",
         class: "K",
@@ -14664,6 +14694,21 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-40\"></a>"),
         shape_is_table: false,
         index: 3,
+        parts: &[
+            "Other `--system` PARTIAL rows lose no calls either: non-ELF and memfd mappings, the unused p11-kit closure library, and providers loaded after their hooks were attached are each named in the report, and none of them can hide calls.",
+        ],
+        evidence: "KI-39 early-exit PARTIAL",
+    },
+    // docs/known-limitations.md:440-440 [para]
+    KeyopsUnitRow {
+        id: "kl-ki39#u04",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-39\"></a>",
+        end: Some("<a id=\"ki-40\"></a>"),
+        shape_is_table: false,
+        index: 4,
         parts: &["Since: v0.7.1 behaves the same. Planned fix: 0.8.0."],
         evidence: "KI-39 early-exit PARTIAL",
     },
@@ -14872,11 +14917,11 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 2,
         parts: &[
-            "Since v0.7.1, when the first scan of a newly seen process is refused because its mappings changed during acquisition and the process is assigned an internal slot number previously used for a process whose scan found provider modules, p11scope does not rescan it, so its PKCS#11 provider stays unattached and its calls are not counted for the rest of the run. The report shows a `mapping changed during acquisition` skip for that process.",
+            "In a live `--cgroup` or `--system` capture, when the first scan of a newly seen process is refused because its mappings changed during acquisition and the process is assigned an internal slot number previously used for a process whose scan found provider modules, p11scope does not rescan it, so its PKCS#11 provider stays unattached and its calls are missed unless another process keeps the same provider file attached. The run reads PARTIAL: the report shows `1 discovery step unavailable` and `discovery retries: 1`, but no retry happens. Inventory and collected modes do not reuse the slot and are unaffected.",
         ],
         evidence: "KI-43 refused first scan never rescanned",
     },
-    // docs/known-limitations.md:493-493 [para]
+    // docs/known-limitations.md:466-466 [para]
     KeyopsUnitRow {
         id: "kl-ki43#u03",
         class: "K",
@@ -14886,64 +14931,120 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-44\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: v0.7.1 behaves the same. Planned fix: 0.7.3."],
+        parts: &["Since: 0.1.0 behaves the same. Planned fix: 0.7.3."],
         evidence: "KI-43 refused first scan never rescanned",
     },
-    // docs/known-limitations.md:468-468 [anchor]
+    // docs/known-limitations.md:470-470 [anchor]
     KeyopsUnitRow {
         id: "kl-ki44#u00",
         class: "K",
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-44\"></a>",
-        end: Some("### Retired-owner omission gap in multi-view runs"),
+        end: Some("<a id=\"ki-45\"></a>"),
         shape_is_table: false,
         index: 0,
         parts: &["<a id=\"ki-44\"></a>"],
-        evidence: "KI-44 metrics short-lived PARTIAL",
+        evidence: "KI-44 late-arrival undercount",
     },
-    // docs/known-limitations.md:469-469 [head]
+    // docs/known-limitations.md:471-471 [head]
     KeyopsUnitRow {
         id: "kl-ki44#u01",
         class: "K",
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-44\"></a>",
-        end: Some("### Retired-owner omission gap in multi-view runs"),
+        end: Some("<a id=\"ki-45\"></a>"),
         shape_is_table: false,
         index: 1,
         parts: &[
-            "### KI-44: `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host",
+            "### KI-44: A late process that reuses a freed slot is missing from the late-arrival count",
         ],
-        evidence: "KI-44 metrics short-lived PARTIAL",
+        evidence: "KI-44 late-arrival undercount",
     },
-    // docs/known-limitations.md:471-471 [para]
+    // docs/known-limitations.md:473-473 [para]
     KeyopsUnitRow {
         id: "kl-ki44#u02",
         class: "K",
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-44\"></a>",
-        end: Some("### Retired-owner omission gap in multi-view runs"),
+        end: Some("<a id=\"ki-45\"></a>"),
         shape_is_table: false,
         index: 2,
         parts: &[
-            "On a busy host, a `profile --mode metrics --system` or `--cgroup` capture that misses short-lived processes reads PARTIAL with the `metrics short-lived scope` gap. Providers loaded only by those missed processes are never attached in metrics mode, because metrics never runs file learning. Counts for examined processes stay exact.",
+            "In a live `--cgroup` capture, a process that joins the cgroup after the capture starts is not counted in the `processes started during the capture` gap when it reuses an internal slot freed by a process that exited. The run still reads PARTIAL in every case tested (64 of 64 live runs) because other gap causes are present, but the count of late arrivals in the report can be too low (often 0).",
         ],
-        evidence: "KI-44 metrics short-lived PARTIAL",
+        evidence: "KI-44 late-arrival undercount",
     },
-    // docs/known-limitations.md:473-473 [para]
+    // docs/known-limitations.md:475-475 [para]
     KeyopsUnitRow {
         id: "kl-ki44#u03",
         class: "K",
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-44\"></a>",
+        end: Some("<a id=\"ki-45\"></a>"),
+        shape_is_table: false,
+        index: 3,
+        parts: &["Since: 0.2.0 behaves the same. Planned fix: 0.7.3."],
+        evidence: "KI-44 late-arrival undercount",
+    },
+    // docs/known-limitations.md:477-477 [anchor]
+    KeyopsUnitRow {
+        id: "kl-ki45#u00",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-45\"></a>",
+        end: Some("### Retired-owner omission gap in multi-view runs"),
+        shape_is_table: false,
+        index: 0,
+        parts: &["<a id=\"ki-45\"></a>"],
+        evidence: "KI-45 metrics short-lived PARTIAL",
+    },
+    // docs/known-limitations.md:478-478 [head]
+    KeyopsUnitRow {
+        id: "kl-ki45#u01",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-45\"></a>",
+        end: Some("### Retired-owner omission gap in multi-view runs"),
+        shape_is_table: false,
+        index: 1,
+        parts: &[
+            "### KI-45: `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host",
+        ],
+        evidence: "KI-45 metrics short-lived PARTIAL",
+    },
+    // docs/known-limitations.md:480-480 [para]
+    KeyopsUnitRow {
+        id: "kl-ki45#u02",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-45\"></a>",
+        end: Some("### Retired-owner omission gap in multi-view runs"),
+        shape_is_table: false,
+        index: 2,
+        parts: &[
+            "On a busy host, a `profile --mode metrics --system` or `--cgroup` capture that misses short-lived processes reads PARTIAL with the `metrics short-lived scope` gap. Providers loaded only by those missed processes are never attached in metrics mode, because metrics never runs file learning. Counts for examined processes stay exact.",
+        ],
+        evidence: "KI-45 metrics short-lived PARTIAL",
+    },
+    // docs/known-limitations.md:482-482 [para]
+    KeyopsUnitRow {
+        id: "kl-ki45#u03",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-45\"></a>",
         end: Some("### Retired-owner omission gap in multi-view runs"),
         shape_is_table: false,
         index: 3,
         parts: &["Since: new in v0.7.2; v0.7.1 read COMPLETE. Planned fix: 0.8.0."],
-        evidence: "KI-44 metrics short-lived PARTIAL",
+        evidence: "KI-45 metrics short-lived PARTIAL",
     },
     // docs/known-limitations.md:327-327 [anchor]
     KeyopsUnitRow {
@@ -25517,41 +25618,340 @@ fn pin_omission_proof_prose_carries_no_bare_merge_observer_claims() {
     );
 }
 
-/// The 0.7.2 KI section must not advise narrowing scope via `run` or a
-/// larger host (owner rule, round 17): KI-06/08/11/17 dropped their
-/// "or use `run`" advice and KI-12/13 their host/overlap advice for
-/// "Workaround: none" plus what the report shows. This guard refuses
-/// those exact advice phrases if they return to the 0.7.2 section.
-/// Historical sections below keep their context and are out of scope.
-#[test]
-fn ki_072_section_carries_no_narrowing_run_or_host_advice() {
-    let text = read("docs/known-limitations.md");
-    let start = text
-        .find("## Known limitations in 0.7.2")
-        .expect("0.7.2 section must exist");
-    let end = text[start..]
-        .find("## Known limitations in 0.7.0")
-        .map(|offset| start + offset)
-        .expect("0.7.0 section must follow 0.7.2");
-    let section = &text[start..end];
-    let forbidden = [
-        "or use `run`",
-        "or `run` with",
-        "or `run` when",
-        "use a larger host",
-        "Reduce the overlap",
-        "Reduce the concurrency",
-    ];
-    let mut hits: Vec<&str> = Vec::new();
-    for needle in forbidden {
-        if section.contains(needle) {
-            hits.push(needle);
+/// Owner-rule negative contract: user-facing docs must not advise escaping
+/// busy `--system` limitations by narrowing scope, switching to another
+/// scope/`run`, or requiring a quiet/larger host.
+///
+/// Ruled surface: `docs/known-limitations.md`, `docs/usage.md`,
+/// `docs/releases/v0.7.2.md`, `CHANGELOG.md`, `README.md`, including
+/// historical sections. Rules P1..P7 below are normalized-sentence matchers
+/// over the ruled phrases; every remaining non-advice mention needs an exact
+/// allowlist entry with a reason, and each allowlist entry must still occur
+/// (stale entries fail).
+const OWNER_RULE_SURFACE: &[&str] = &[
+    "docs/known-limitations.md",
+    "docs/usage.md",
+    "docs/releases/v0.7.2.md",
+    "CHANGELOG.md",
+    "README.md",
+];
+
+/// (file, exact snippet, reason) for each permitted non-advice mention.
+const OWNER_RULE_ALLOWLIST: &[(&str, &str, &str)] = &[
+    (
+        "docs/known-limitations.md",
+        "0 of 2 quiet-host Chromium runs at baseline",
+        "measurement condition (browser baseline), not a host requirement",
+    ),
+    (
+        "docs/known-limitations.md",
+        "No miss was seen on quiet hosts (0/120 on Fedora)",
+        "measurement condition (scale-cell result), not a host requirement",
+    ),
+    (
+        "docs/known-limitations.md",
+        "on a quiet 3-vCPU host the twelve-thread flood lost",
+        "measurement condition (flood benchmark), not a host requirement",
+    ),
+    (
+        "docs/known-limitations.md",
+        "2026-10-06, quiet host (load gate 4, kind paused)",
+        "measurement condition (benchmark campaign), not a host requirement",
+    ),
+    (
+        "docs/known-limitations.md",
+        "2026-10-08, quiet host (load gates 4/4, kind paused, builds paused)",
+        "measurement condition (benchmark campaign), not a host requirement",
+    ),
+    (
+        "docs/known-limitations.md",
+        "candidate binary, quiet host, one 30 s sample per leg",
+        "measurement condition (kernel cell), not a host requirement",
+    ),
+    (
+        "docs/usage.md",
+        "selects kernel aggregation for `profile` or `run` with `--mode metrics`",
+        "command-syntax listing, not scope-narrowing advice",
+    ),
+    (
+        "docs/usage.md",
+        "It inherits the command's scope: it never narrows the memory scan",
+        "factual negation about `--prearm-module` scope behavior, not narrowing advice",
+    ),
+    (
+        "docs/usage.md",
+        "`--select-endpoint <FUNCTION>` — `profile` or `run` with `--mode metrics` and `--counter-mode` only",
+        "command-syntax listing, not scope-narrowing advice",
+    ),
+    (
+        "CHANGELOG.md",
+        "while a `profile` or `run` metrics capture with `--counter-mode` keeps counting",
+        "factual behavior description, not scope-narrowing advice",
+    ),
+    (
+        "CHANGELOG.md",
+        "A `--pid` or `run` capture whose target exits while live discovery is arming",
+        "factual behavior description, not scope-narrowing advice",
+    ),
+];
+
+/// Split text into normalized sentences: blank-line blocks with lines joined
+/// on single spaces, then split after `.`/`!`/`?` followed by whitespace.
+fn owner_rule_sentences(text: &str) -> Vec<String> {
+    let mut blocks: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            if !cur.is_empty() {
+                blocks.push(std::mem::take(&mut cur));
+            }
+        } else {
+            if !cur.is_empty() {
+                cur.push(' ');
+            }
+            cur.push_str(line.trim());
         }
+    }
+    if !cur.is_empty() {
+        blocks.push(cur);
+    }
+    let mut out = Vec::new();
+    for block in blocks {
+        let joined = block.split_whitespace().collect::<Vec<_>>().join(" ");
+        let bytes = joined.as_bytes();
+        let mut start = 0;
+        let mut i = 0;
+        while i < bytes.len() {
+            let end = bytes[i] == b'.' || bytes[i] == b'!' || bytes[i] == b'?';
+            if end && i + 1 < bytes.len() && bytes[i + 1].is_ascii_whitespace() {
+                let mut j = i + 1;
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                out.push(joined[start..i + 1].trim().to_string());
+                start = j;
+                i = j;
+            } else {
+                i += 1;
+            }
+        }
+        let tail = joined[start..].trim();
+        if !tail.is_empty() {
+            out.push(tail.to_string());
+        }
+    }
+    out
+}
+
+/// Lowercase alphanumeric word tokens of one sentence.
+fn owner_rule_words(sentence: &str) -> Vec<String> {
+    sentence
+        .to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn owner_rule_pos(toks: &[String], want: &[&str]) -> Vec<usize> {
+    toks.iter()
+        .enumerate()
+        .filter(|(_, t)| want.iter().any(|w| t == w))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+fn owner_rule_pos_pref(toks: &[String], pref: &str) -> Vec<usize> {
+    toks.iter()
+        .enumerate()
+        .filter(|(_, t)| t.starts_with(pref))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+fn owner_rule_within(a: &[usize], b: &[usize], n: usize) -> bool {
+    a.iter().any(|x| b.iter().any(|y| x.abs_diff(*y) <= n))
+}
+
+fn owner_rule_before_within(a: &[usize], b: &[usize], n: usize) -> bool {
+    a.iter().any(|x| b.iter().any(|y| *y > *x && *y - *x <= n))
+}
+
+/// Substring match with a word boundary before the needle.
+fn owner_rule_phrase(hay: &str, needle: &str) -> bool {
+    hay.match_indices(needle).any(|(i, _)| {
+        i == 0 || {
+            let b = hay.as_bytes()[i - 1];
+            !b.is_ascii_alphanumeric() && b != b'_'
+        }
+    })
+}
+
+/// True when `--system` follows `instead of` within three whitespace words
+/// (backtick-wrapped spellings count).
+fn owner_rule_instead_of_system(low: &str) -> bool {
+    for (i, _) in low.match_indices("instead of") {
+        let after = &low[i + "instead of".len()..];
+        for word in after.split_whitespace().take(3) {
+            let word = word.trim_matches(|c: char| c == '`' || c == '"' || c == '\'');
+            if word == "--system" {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Rule ids (P1..P7) matched by one normalized sentence.
+fn owner_rule_match(sentence: &str) -> Vec<&'static str> {
+    let low = sentence.to_lowercase();
+    let toks = owner_rule_words(sentence);
+    let mut hits = Vec::new();
+    // P1: wrap/wrapping + run.
+    if (toks.iter().any(|t| t == "wrap") || toks.iter().any(|t| t == "wrapping"))
+        && toks.iter().any(|t| t == "run")
+    {
+        hits.push("P1");
+    }
+    // P2: "or `run`" with a word boundary (excludes verb forms like "for `run`").
+    if owner_rule_phrase(&low, "or `run`") {
+        hits.push("P2");
+    }
+    // P3: narrow* within three words of scope/scopes.
+    if owner_rule_within(
+        &owner_rule_pos_pref(&toks, "narrow"),
+        &owner_rule_pos(&toks, &["scope", "scopes"]),
+        3,
+    ) {
+        hits.push("P3");
+    }
+    // P4a/P4b: quiet/quieter/larger within four words before host/hosts.
+    let htoks = owner_rule_words(&low.replace('-', " "));
+    let hosts = owner_rule_pos(&htoks, &["host", "hosts"]);
+    if owner_rule_before_within(&owner_rule_pos(&htoks, &["quiet", "quieter"]), &hosts, 4) {
+        hits.push("P4a");
+    }
+    if owner_rule_before_within(&owner_rule_pos(&htoks, &["larger"]), &hosts, 4) {
+        hits.push("P4b");
+    }
+    // P5: reduc* + overlap*/concurr*.
+    if !owner_rule_pos_pref(&toks, "reduc").is_empty()
+        && (!owner_rule_pos_pref(&toks, "overlap").is_empty()
+            || !owner_rule_pos_pref(&toks, "concurr").is_empty())
+    {
+        hits.push("P5");
+    }
+    // P6: fewer + jobs.
+    if toks.iter().any(|t| t == "fewer") && toks.iter().any(|t| t == "jobs") {
+        hits.push("P6");
+    }
+    // P7: a scope token with "instead of --system".
+    if (low.contains("--pid")
+        || low.contains("--cgroup")
+        || low.contains("`run`")
+        || low.contains("p11scope run"))
+        && owner_rule_instead_of_system(&low)
+    {
+        hits.push("P7");
+    }
+    hits
+}
+
+#[test]
+fn docs_carry_no_scope_narrowing_or_quiet_host_advice() {
+    let mut hits: Vec<String> = Vec::new();
+    let mut used = vec![false; OWNER_RULE_ALLOWLIST.len()];
+    for &path in OWNER_RULE_SURFACE {
+        let text = read(path);
+        for sentence in owner_rule_sentences(&text) {
+            let rules = owner_rule_match(&sentence);
+            if rules.is_empty() {
+                continue;
+            }
+            let mut permitted = None;
+            for (i, &(file, snippet, _)) in OWNER_RULE_ALLOWLIST.iter().enumerate() {
+                if file == path && sentence.contains(snippet) {
+                    permitted = Some(i);
+                    break;
+                }
+            }
+            match permitted {
+                Some(i) => used[i] = true,
+                None => hits.push(format!("{path}: [{}] {sentence}", rules.join(","))),
+            }
+        }
+    }
+    for (i, &(file, snippet, reason)) in OWNER_RULE_ALLOWLIST.iter().enumerate() {
+        assert!(
+            used[i],
+            "stale owner-rule allowlist entry ({file}: {snippet:?}; reason: {reason})"
+        );
     }
     assert!(
         hits.is_empty(),
-        "narrowing advice returned to the 0.7.2 KI section: {:?}",
-        hits
+        "scope/quiet-host advice in user docs ({}):\n{}",
+        hits.len(),
+        hits.join("\n")
+    );
+}
+
+/// The matcher must stay red on the pre-fix advice forms: each ruled pattern
+/// flags its known sample (reworded live sites plus the removed earlier forms).
+#[test]
+fn owner_rule_matcher_flags_prefix_advice_samples() {
+    let cases = [
+        (
+            "wrap such tools in `sudo p11scope run --user $USER -- <tool>` when first-run coverage matters.",
+            "P1",
+        ),
+        (
+            "wrapping the tool in `run` or passing `--prearm-module` covers a known provider.",
+            "P1",
+        ),
+        ("Avoid it with `--prearm-module PATH` or `run`.", "P2"),
+        (
+            "longer captures and narrowed scopes (`--pid`, `--module`) seal with no flag.",
+            "P3",
+        ),
+        (
+            "capture on a quiet host for exact `--system` results.",
+            "P4a",
+        ),
+        ("use a larger host for clean `--system` captures.", "P4b"),
+        ("Reduce the overlap between concurrent captures.", "P5"),
+        ("rerun the capture with fewer jobs on the host.", "P6"),
+        (
+            "use `--pid` instead of `--system` for a clean result.",
+            "P7",
+        ),
+    ];
+    for (sample, want) in cases {
+        let hits = owner_rule_match(sample);
+        assert!(
+            hits.contains(&want),
+            "sample {sample:?} must flag {want}, got {hits:?}"
+        );
+    }
+}
+
+/// KI-41: the claim registry must carry the corrected split (v0.7.1 never
+/// recycled loader slots on kernels without time namespaces; it did bind
+/// native per-caller shapes), matching the known-limitations prose.
+#[test]
+fn ki41_registry_matches_corrected_split() {
+    let kl = read("docs/known-limitations.md");
+    assert!(
+        kl.contains("freed loader-arm slots are not reused"),
+        "KI-41 docs must state freed slots are not reused"
+    );
+    let reg = read("scripts/claim-attribution.json");
+    assert!(
+        !reg.contains("v0.7.1 bound these shapes"),
+        "KI-41 registry must not reuse the uncorrected comparison"
+    );
+    assert!(
+        reg.contains("v0.7.1 never recycled slots and bound native callers"),
+        "KI-41 registry must carry the corrected split"
     );
 }
 

@@ -579,7 +579,8 @@ Known issues in 0.7.2 (details in [Known limitations in 0.7.2](docs/known-limita
 - [KI-41](docs/known-limitations.md#ki-41): on kernels without time namespaces, loader-arm slot reuse and native per-caller binding are refused.
 - [KI-42](docs/known-limitations.md#ki-42): a deferred loader re-arm that loses its generation files a permanent PARTIAL row.
 - [KI-43](docs/known-limitations.md#ki-43): a process whose first scan is refused for changed mappings is never rescanned.
-- [KI-44](docs/known-limitations.md#ki-44): `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host.
+- [KI-44](docs/known-limitations.md#ki-44): a late process that reuses a freed slot is missing from the late-arrival count.
+- [KI-45](docs/known-limitations.md#ki-45): `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host.
 
 Other limits retained from earlier releases include:
 
@@ -1077,10 +1078,9 @@ after the tag is published; the release notes carry the draft
   are covered; a kernel whose LTO status cannot be verified still
   refuses. (New dependency: `flate2` for gzip decoding.)
 - `inventory --system --key-operations` without `--manifest` shows
-  per-key rows once the scan seal seats: longer captures and narrowed
-  scopes (`--pid`, `--module`) seal with no flag, and `--cgroup`
-  captures attempt the seal. Short runs that end first carry a `key
-  operations unavailable` gap naming the seal state and the remedies
+  per-key rows once the scan seal seats: longer captures seal with no
+  flag, and `--cgroup` captures attempt the seal. Short runs that end
+  first carry a `key operations unavailable` gap naming the seal state
   instead of the misleading `needs --manifest` line.
 - Quiet Docker and `--cgroup` captures no longer report PARTIAL when
   post-ready completion attached only publication hooks: the window
@@ -1311,9 +1311,8 @@ The v0.7.0 limits live in
   wait for the event reader planned for 0.8.0.
 - A one-shot tool's first use of a provider no running program holds
   is still missed under `--system`; later runs in the same capture are
-  caught by kernel file-open learning. Wrap such tools in
-  `sudo p11scope run --user $USER -- <tool>` (or pass `--prearm-module
-  PATH`) when first-run coverage matters.
+  caught by kernel file-open learning. Pass `--prearm-module PATH`
+  for a known provider file when first-run coverage matters.
 - Diagnostics on stderr can be lost silently in three cases:
   p11scope running as a different user than the owner of the terminal
   or pipe it writes to, an extremely low open-files limit (about 4)

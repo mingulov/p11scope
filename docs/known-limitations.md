@@ -33,7 +33,7 @@ Readiness bounds are disclosed harness parameters, never a cold-start SLA.
 ## Known limitations in 0.7.2
 
 <!-- p11scope-known-issues-v1
-{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false},{"id":"KI-43","test":false},{"id":"KI-44","test":false}]}
+{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false},{"id":"KI-43","test":false},{"id":"KI-44","test":false},{"id":"KI-45","test":false}]}
 -->
 
 The following limits are current for v0.7.2. Each entry says what you
@@ -435,6 +435,8 @@ Since: profile behaves the same in v0.7.1; metrics did not show the gap there. P
 
 A short `inventory --system` capture can read PARTIAL when processes exit before the observer's first examination reaches them: the observer files a named short-lived-process gap counting the missed processes and the capture continues. Counts for examined processes stay exact.
 
+Other `--system` PARTIAL rows lose no calls either: non-ELF and memfd mappings, the unused p11-kit closure library, and providers loaded after their hooks were attached are each named in the report, and none of them can hide calls.
+
 Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 
 <a id="ki-40"></a>
@@ -461,12 +463,19 @@ Since: new in v0.7.2. Planned fix: 0.8.0.
 <a id="ki-43"></a>
 ### KI-43: A process whose first scan is refused for changed mappings is never rescanned
 
-Since v0.7.1, when the first scan of a newly seen process is refused because its mappings changed during acquisition and the process is assigned an internal slot number previously used for a process whose scan found provider modules, p11scope does not rescan it, so its PKCS#11 provider stays unattached and its calls are not counted for the rest of the run. The report shows a `mapping changed during acquisition` skip for that process.
+In a live `--cgroup` or `--system` capture, when the first scan of a newly seen process is refused because its mappings changed during acquisition and the process is assigned an internal slot number previously used for a process whose scan found provider modules, p11scope does not rescan it, so its PKCS#11 provider stays unattached and its calls are missed unless another process keeps the same provider file attached. The run reads PARTIAL: the report shows `1 discovery step unavailable` and `discovery retries: 1`, but no retry happens. Inventory and collected modes do not reuse the slot and are unaffected.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.7.3.
+Since: 0.1.0 behaves the same. Planned fix: 0.7.3.
 
 <a id="ki-44"></a>
-### KI-44: `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host
+### KI-44: A late process that reuses a freed slot is missing from the late-arrival count
+
+In a live `--cgroup` capture, a process that joins the cgroup after the capture starts is not counted in the `processes started during the capture` gap when it reuses an internal slot freed by a process that exited. The run still reads PARTIAL in every case tested (64 of 64 live runs) because other gap causes are present, but the count of late arrivals in the report can be too low (often 0).
+
+Since: 0.2.0 behaves the same. Planned fix: 0.7.3.
+
+<a id="ki-45"></a>
+### KI-45: `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host
 
 On a busy host, a `profile --mode metrics --system` or `--cgroup` capture that misses short-lived processes reads PARTIAL with the `metrics short-lived scope` gap. Providers loaded only by those missed processes are never attached in metrics mode, because metrics never runs file learning. Counts for examined processes stay exact.
 
@@ -709,7 +718,7 @@ Measured: one run counted 0 of 1,197 calls on the late provider, and
 a scale cell joined 0 of 309,861 calls. Missed calls are shed with
 exact counts and named causes, never silently dropped.
 
-Avoid it with `--prearm-module PATH` or `run`. A newcomer-priority
+Avoid it with `--prearm-module PATH`. A newcomer-priority
 scheduling fix is planned
 for a later release.
 
@@ -791,10 +800,10 @@ and files the unavailable-learning gap), caps at 32 learned files per
 capture (named aggregate refusal beyond), and cannot see providers
 only on filesystems invisible to the observer's mount namespace (such
 as a container-private tmpfs): those stay unknown, never guessed.
-Wrap such tools in `sudo p11scope run --user $USER -- <tool>` (or
-pass `--prearm-module PATH`) when first-run coverage matters.
+Pass `--prearm-module PATH` for a known provider file when first-run
+coverage matters.
 In metrics mode, short-lived-process loss reads PARTIAL; see
-[KI-44](#ki-44).
+[KI-45](#ki-45).
 
 `run` learns the same way from its own tree, without fanotify: the
 observer watches its owned descendants, proves a mapped provider
@@ -940,8 +949,8 @@ unavailable-learning gap, which makes desktop `--system` runs
 `PARTIAL` for learning only: ordinary discovery, call counts and
 attribution are unaffected, and busy desktops are usually `PARTIAL`
 already for process churn. There is no per-filesystem workaround;
-wrapping the tool in `run` or passing `--prearm-module` covers a
-known provider regardless of learning.
+passing `--prearm-module` covers a known provider regardless of
+learning.
 
 ### A PKCS#11 module copied into /dev is not learned
 

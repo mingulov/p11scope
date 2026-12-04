@@ -41,12 +41,17 @@
 //! a typed refusal in every build. The table audit lands with the
 //! switch.
 //!
-//! Parity method: the old methods are private to `super::engine`, so no
-//! sibling module can call them directly. The twin tests below replay
-//! the old unit-test vectors (each cites its source test) with the old
+//! Parity method, two layers. The twin tests below replay the old
+//! unit-test vectors (each cites its source test) with the old
 //! expectations, plus generated edge cases for the orders and bounds
-//! the old tests leave implicit. The old tests keep passing unchanged
-//! and pin the old side; the twins pin this side to the same values.
+//! the old tests leave implicit; they pin this side to absolute values
+//! and run under the sibling wire. The live differential suite in
+//! `view_ids/differential.rs` runs recorded admit/retire/holdback
+//! traces against the real old methods and this allocator and asserts
+//! equal typed outcomes and state after every event; it needs the
+//! engine-child wire documented in that file, since the old methods are
+//! private to `super::engine`. The old tests keep passing unchanged
+//! and pin the old side.
 //!
 //! Observer tier: this module names no PKCS#11 item.
 
@@ -433,12 +438,17 @@ mod tests {
         }
     }
 
-    /// Twin of `carried_fix2_release_holds_only_named_ids`
-    /// (`engine_tests.rs:123074`): a release holds its ID exactly when
-    /// a committed row still names it; while held, allocation mints
-    /// past it and the ID waits on the free list; once the rebuild
-    /// re-owns the row under the carrier, the freed ID recycles first
-    /// and a rowless release recycles at once with no commit between.
+    /// Twin of the maintained-set phases of
+    /// `carried_fix2_release_holds_only_named_ids`
+    /// (`engine_tests.rs:123117-123193`, and the maintained-state
+    /// releases at `:123194-123232`): with the named set already built,
+    /// a release holds its ID exactly when a committed row still names
+    /// it; while held, allocation mints past it and the ID waits on the
+    /// free list; once the rebuild re-owns the row under the carrier,
+    /// the freed ID recycles first and a rowless release recycles at
+    /// once with no commit between. The lazy first-release vector
+    /// (`:123085-123104`) runs live in the differential suite, which
+    /// also proves the call-site composition.
     #[test]
     fn twin_holdback_skips_named_ids() {
         const MO_R: u32 = 90;

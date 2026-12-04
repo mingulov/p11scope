@@ -3,9 +3,11 @@
 #
 # MIRRORS.toml: the mirror contract of the beside-built `view_ids` module.
 # Every row is live (no frozen copy): the old methods are private to
-# `discovery::engine`, so no sibling test can call them; the twin tests
-# in `src/discovery/view_ids.rs` replay the old unit-test vectors with
-# the old expectations instead. Schema:
+# `discovery::engine`, so the live differential suite in
+# `src/discovery/view_ids/differential.rs` calls them directly through
+# its engine-child wire and asserts equal typed outcomes and state on
+# every trace; the twin tests in `src/discovery/view_ids.rs` pin the
+# same vectors to absolute values. Schema:
 # `scripts/dev/MIRRORS.template.toml` on `task/v073-mirror-check`.
 # Sibling: `src/discovery/view_ids/CALLERS.md` (PORTED/SHAPE rows ground
 # every item). The four old fields move into the component at the

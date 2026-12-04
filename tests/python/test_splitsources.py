@@ -253,6 +253,44 @@ class SplitsourcesTests(unittest.TestCase):
             splitsources.read("src/foo.rs")
         self.assertIn("malformed architecture/split-index.tsv", str(ctx.exception))
 
+    def test_read_matches_direct_for_rust_twin_targets(self):
+        # Byte-equality parity with the Rust twin read tests on real files.
+        targets = [
+            "src/discovery/scan.rs",
+            "src/attach.rs",
+            "src/discovery/engine.rs",
+            "src/run.rs",
+            "src/semantic_capture.rs",
+            "src/discovery/caller_registry/instance_input.rs",
+            "src/events.rs",
+            "src/discovery/inventory_coordinator/semantics.rs",
+            "src/discovery/pause.rs",
+            "src/doctor.rs",
+            "src/render.rs",
+            "src/output.rs",
+            "src/semantics_objects/journal.rs",
+        ]
+        for target in targets:
+            with self.subTest(target=target):
+                expected = (ROOT / target).read_text(encoding="utf-8")
+                self.assertEqual(splitsources.read(target), expected)
+
+    def test_production_matches_legacy_cut_on_real_engine(self):
+        source = (ROOT / "src/discovery/engine.rs").read_text(encoding="utf-8")
+        old = source.split("pub(crate) mod tests", 1)[0]
+        self.assertEqual(splitsources.production("src/discovery/engine.rs"), old)
+
+    def test_item_span_on_real_doctor(self):
+        # Same exact-span contract as the Rust `real_doctor_span` test.
+        span = splitsources.item_body("src/doctor.rs", "capability_tier")
+        self.assertTrue(
+            span.startswith("fn capability_tier(checks: &[Check]) -> CapabilityTierResult {"),
+            span[:100],
+        )
+        self.assertTrue(span.endswith("}"))
+        self.assertNotIn("capability_tier_line", span)
+        self.assertNotIn("uretprobe", span)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
